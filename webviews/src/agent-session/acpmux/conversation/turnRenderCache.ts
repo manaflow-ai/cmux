@@ -14,6 +14,7 @@
 // - Writes batch in idle time (`requestIdleCallback` / `setTimeout`), never blocking a 16 ms scroll frame.
 // - Reads hydrate L1 in a single batched readonly transaction when a chat or older window arrives.
 
+import type { RowHeight as LayoutHeight } from "../model";
 import type { MdBlock } from "./markdownModel";
 import type { RowHeight } from "./keptLayouts";
 import { heightPasses } from "./heightChanges";
@@ -680,7 +681,7 @@ export class TurnRenderCache {
 
   private putSingleRowHeight(
     row: CacheableRow,
-    heights: WeakMap<object, RowHeight>,
+    heights: WeakMap<object, LayoutHeight>,
     width: number,
     scale: number,
     lookKey: string,
@@ -688,12 +689,17 @@ export class TurnRenderCache {
     if (row.streaming) return false;
     if (!row.text) return true;
     const measured = heights.get(row);
-    if (!measured || Math.abs(measured.width - width) > 0.5 || !isValidRowHeight(measured)) return false;
+    if (!measured) return false;
+    // A drag can return to a remembered width without promoting its sample (model.ts heightAt).
+    // withHeight keeps older widths only while edge, scale and open state are shared.
+    const older = measured.width === width ? undefined : measured.older?.find((entry) => entry.width === width);
+    const sample = older ?? measured;
+    if (Math.abs(sample.width - width) > 0.5 || !isValidRowHeight(sample)) return false;
     const cached = this.hashes.get(row);
     if (
       cached !== undefined &&
       cached.putMeasured === measured &&
-      cached.putHeight === measured.height &&
+      cached.putHeight === sample.height &&
       cached.putDrops === this.drops &&
       cached.putWidth === width &&
       cached.putScale === scale &&
@@ -710,14 +716,17 @@ export class TurnRenderCache {
       !existing ||
       existing.kind !== "row" ||
       !isValidRowHeight(existing.payload) ||
-      Math.abs(existing.payload.height - measured.height) >= 0.5
+      Math.abs(existing.payload.height - sample.height) >= 0.5 ||
+      existing.payload.edge !== measured.edge ||
+      (existing.payload.scale ?? 1) !== (measured.scale ?? 1) ||
+      (existing.payload.open ?? "") !== (measured.open ?? "")
     ) {
-      this.putRowHeightWithKey(key, measured);
+      this.putRowHeightWithKey(key, older ? { ...measured, ...older } : measured);
     }
     const entry = this.hashes.get(row);
     if (entry !== undefined) {
       entry.putMeasured = measured;
-      entry.putHeight = measured.height;
+      entry.putHeight = sample.height;
       entry.putDrops = this.drops;
       entry.putWidth = width;
       entry.putScale = scale;
@@ -732,7 +741,7 @@ export class TurnRenderCache {
   /// last finished text row before the tail in case an appended footer changed its edge height.
   putRowHeights(
     rows: readonly CacheableRow[],
-    heights: WeakMap<object, RowHeight>,
+    heights: WeakMap<object, LayoutHeight>,
     width: number,
     scale: number,
     lookKey: string,
