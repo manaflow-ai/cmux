@@ -1,6 +1,10 @@
 public import AppKit
 public import CmuxNextDesignTokens
 
+public typealias SidebarCardAnchor = CmuxNextDesignTokens.SidebarCardAnchor
+public typealias SidebarCardDrag = CmuxNextDesignTokens.SidebarCardDrag
+public typealias SidebarCardPlace = CmuxNextDesignTokens.SidebarCardPlace
+
 /// One React surface the App mounts in a sidebar host (a page view). The
 /// page reports its content height; the host sizes itself to it.
 @MainActor

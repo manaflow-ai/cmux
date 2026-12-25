@@ -1,6 +1,6 @@
 public import CmuxNextHome
 public import CmuxNextDaemon
-import CmuxNextHomeModel
+public import CmuxNextHomeModel
 import Foundation
 public import Observation
 
