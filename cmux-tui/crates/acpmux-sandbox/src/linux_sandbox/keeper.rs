@@ -705,21 +705,30 @@ async fn run(options: Options) -> Result<i32> {
         signal(SignalKind::interrupt()).map_err(|e| e.to_string())?,
         signal(SignalKind::hangup()).map_err(|e| e.to_string())?,
     ];
-    tries(signals, async |signals| attempt(&options, signals).await).await
+    tries(TRY_FOR, signals, async |signals| attempt(&options, signals).await).await
 }
 
-/// Runs `attempt` until it ends for good or [`TRIES`] times; it hands back what the next one
-/// needs only when another try can help.
+/// Runs `attempt` until it ends for good, [`TRIES`] times or for `at_most`; it hands back what the
+/// next one needs only when another try can help. The last error then says what kept changing.
 async fn tries<S>(
+    at_most: Duration,
     mut state: S,
     mut attempt: impl AsyncFnMut(S) -> (Result<i32>, Option<(&'static str, S)>),
 ) -> Result<i32> {
+    let started = tokio::time::Instant::now();
     let mut n = 1;
     loop {
         let (result, again) = attempt(state).await;
-        let Some((kind, back)) = again.filter(|_| result.is_err() && n < TRIES) else {
-            return result;
+        let (error, (kind, back)) = match (result, again) {
+            (Err(error), Some(again)) => (error, again),
+            (result, _) => return result,
         };
+        if n == TRIES || started.elapsed() >= at_most {
+            return Err(format!(
+                "{error}; files of the home folder kept changing while the chat started \
+                 ({kind}, {n} tries): send it again when they rest"
+            ));
+        }
         eprintln!("remote sandbox keeper: {REPLACED}{kind} try={n}");
         state = back;
         n += 1;
@@ -728,15 +737,25 @@ async fn tries<S>(
 
 /// How often [`run`] plans the sandbox before it gives up.
 const TRIES: u32 = 5;
+/// No try starts later than this after the first one. A try takes some 20 ms; one that hangs ends
+/// after the 20 s of [`session`]'s handoff and is then the last.
+const TRY_FOR: Duration = Duration::from_secs(5);
 /// How a plan's error starts when a file of the HOME came, went or was replaced while it was read.
-const CHANGED: [&str; 6] = [
+/// Only these: a changed folder on the way to a denied file, a denied file that now resolves
+/// elsewhere, and every other refusal end the start.
+const CHANGED: [&str; 7] = [
     "HOME child changed",
     "cannot stat HOME child",
     "cannot snapshot",
+    "cannot read symlink",
     "bind source changed",
     "cannot canonicalize bind source",
     "cannot open bind source",
 ];
+fn changed_while_planning(error: &str) -> bool {
+    CHANGED.iter().any(|says| error.starts_with(says))
+}
+
 /// The line [`run`] writes to stderr before another try, followed by the kind of the replaced
 /// source ([`source_kind`]): a fixed word, never a name.
 pub const REPLACED: &str = "pinned source replaced before start: kind=";
@@ -845,7 +864,7 @@ async fn attempt_inner(
     let (mut argv, bind_fds) = match bwrap::plan(paths, &denies, &mountinfo, &prefix) {
         Ok(plan) => plan,
         Err(error) => {
-            if CHANGED.iter().any(|says| error.starts_with(says)) {
+            if changed_while_planning(&error) {
                 *retry = Some(("while_planning", signals));
             }
             return Err(error);
