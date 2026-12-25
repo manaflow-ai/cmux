@@ -44,8 +44,8 @@ extension CloudHandlers {
                 return .init(account: account, userID: cloud.auth.user?.id, platformUserID: cloud.auth.platformUserID, released: context.design.releaseGate("cloudRelease"))
             },
             appOp: cloud.appOps, rules: CloudHandlerRules(), errorText: CloudStrings.errorText)
-        discovery.install(into: registry, unavailable: reason, words: CloudHandlerRules.text) { summary, details in
-            CloudPresenter.show(CloudStrings.diagnosticsTitle, summary: summary, details: details, in: window(context))
+        discovery.install(into: registry, unavailable: reason, words: CloudHandlerRules.text) { title, summary, details in
+            CloudPresenter.show(title, summary: summary, details: details, in: window(context))
         }
     }
 }

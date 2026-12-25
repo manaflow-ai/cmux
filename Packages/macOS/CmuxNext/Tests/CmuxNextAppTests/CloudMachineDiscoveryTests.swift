@@ -23,6 +23,7 @@ struct CloudMachineDiscoveryTests {
         let registry = ActionRegistry(catalog: [
             ActionDescriptor(id: "cloudListMachines", title: "List", category: .cloud),
             ActionDescriptor(id: "cloudDiagnostics", title: "Diagnostics", category: .cloud),
+            ActionDescriptor(id: "palette.cloud.status", title: "Status", category: .cloud),
         ])
 
         func bind(listWait: Duration = .seconds(25)) {
@@ -38,7 +39,7 @@ struct CloudMachineDiscoveryTests {
                 #expect(origin == .script)
                 return try await self.page(args)
             }, rules: CloudHandlerRules(), errorText: CloudStrings.errorText)
-            reader.install(into: registry, unavailable: { [unowned self] in self.unavailable }, words: CloudHandlerRules.text) { _, _ in
+            reader.install(into: registry, unavailable: { [unowned self] in self.unavailable }, words: CloudHandlerRules.text) { _, _, _ in
                 Issue.record("A CLI read presented a window")
             }
             registry.addReleaseGates(cloudOpen: { [unowned self] in self.released }, pricingOpen: { false })
@@ -49,9 +50,9 @@ struct CloudMachineDiscoveryTests {
             return try respond(calls.count)
         }
 
-        func run(_ id: ActionID = "cloudListMachines") async throws -> [String: ActionResultValue] {
+        func run(_ id: ActionID = "cloudListMachines", target: ActionTargetRef? = nil) async throws -> [String: ActionResultValue] {
             let captured = registry.capturingRun {
-                let performed = registry.perform(id, invocation: ActionInvocation(origin: .cli))
+                let performed = registry.perform(id, invocation: ActionInvocation(target: target, origin: .cli))
                 #expect(performed)
             }
             let task = try #require(captured.results.first)
@@ -100,6 +101,33 @@ struct CloudMachineDiscoveryTests {
             #expect(fields["created_by"] == .string(creator))
         }
         #expect(machines.compactMap { $0["status"]?.stringValue } == ["running", "paused", "starting", "failed"])
+    }
+
+    @Test func statusFindsAMachineByIdOrItsOnlyTitle() async throws {
+        let fixture = Fixture()
+        fixture.respond = { _ in
+            let rows: [Value] = [("vm-1", "box", "paused"), ("vm-2", "twin", "running"), ("vm-3", "twin", "running")].map { id, name, status in
+                .object(["id": .string(id), "name": .string(name), "status": .string(status)])
+            }
+            return .object(["machines": .array(rows), "next_cursor": .null])
+        }
+        fixture.bind()
+        for name in ["vm-1", "box"] {
+            let status = try await fixture.run("palette.cloud.status", target: .init(kind: .machine, id: name))
+            #expect(status["machine_id"] == .string("vm-1"))
+            #expect(status["title"] == .string("box"))
+            #expect(status["status"] == .string("paused"))
+        }
+        for name in ["twin", "vm-9"] {
+            await #expect(throws: ActionWorkFailure.self) {
+                try await fixture.run("palette.cloud.status", target: .init(kind: .machine, id: name))
+            }
+        }
+        fixture.signedIn = false
+        await #expect(throws: ActionWorkFailure.self) {
+            try await fixture.run("palette.cloud.status", target: .init(kind: .machine, id: "vm-1"))
+        }
+        #expect(fixture.calls.count == 4)
     }
 
     @Test func signedOutAndRestoredEmptyAreDifferent() async throws {

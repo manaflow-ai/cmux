@@ -43,7 +43,7 @@ public struct CloudMachineDiscovery {
 
     public func install(into registry: ActionRegistry, unavailable: @escaping @MainActor () -> String?,
                         words: @escaping @MainActor (CloudHandlerRules.Said) -> String,
-                        show: @escaping @MainActor (String, String) -> Void) {
+                        show: @escaping @MainActor (_ title: String, _ summary: String, _ details: String) -> Void) {
         registry.bindEffect("cloudListMachines", unavailable: unavailable) { [weak registry] _ in
             // task-owner: the deadline below cancels an unfinished list.
             let work: ActionResultWork = Task {
@@ -62,6 +62,24 @@ public struct CloudMachineDiscovery {
             }
             return track(answer, in: registry)
         }
+        registry.bindEffect("palette.cloud.status", unavailable: unavailable) { [weak registry] invocation in
+            guard let target = invocation.target, target.kind == .machine else { return .refused(CloudStrings.noMachine) }
+            let byPerson = invocation.origin == .user
+            // task-owner: the registry tracks this action until its network read resolves.
+            let answer: ActionResultWork = Task {
+                let list = await read()
+                guard let machines = list.machines else {
+                    return .failure(ActionWorkFailure(refusal: .unavailable, reason: list.error ?? CloudStrings.signInFirst))
+                }
+                guard let machine = Self.machine(target.id, in: machines) else {
+                    return .failure(ActionWorkFailure(refusal: .notFound, reason: CloudStrings.noMachine))
+                }
+                let status = Self.status(machine, rules)
+                if byPerson { show(CloudStrings.statusTitle, status.text, "") }
+                return .success(status.fields)
+            }
+            return track(answer, in: registry)
+        }
         registry.bindEffect("cloudDiagnostics", unavailable: { nil }) { [weak registry] invocation in
             let byPerson = invocation.origin == .user
             // task-owner: the registry tracks this action until its network read resolves.
@@ -69,11 +87,31 @@ public struct CloudMachineDiscovery {
                 let list = await read()
                 let summary = words(list.summary(rules))
                 let details = list.details
-                if byPerson { show(summary, details) }
+                if byPerson { show(CloudStrings.diagnosticsTitle, summary, details) }
                 return .success(["summary": .string(summary), "details": .string(details)])
             }
             return track(answer, in: registry)
         }
+    }
+
+    /// The machine `name` means: its id, else the only one with that title. Two of one title are no answer.
+    static func machine(_ name: String, in machines: [CloudMachine]) -> CloudMachine? {
+        if let exact = machines.first(where: { $0.id == name }) { return exact }
+        let titled = machines.filter { $0.title == name }
+        return titled.count == 1 ? titled.first : nil
+    }
+
+    /// What the record says, in the words and fields of `cloud_handler_status`. The server has no live CPU or memory
+    /// figures for these machines, so those fields stay out, as before.
+    private static func status(_ machine: CloudMachine, _ rules: CloudHandlerRules) -> (text: String, fields: [String: ActionResultValue]) {
+        var facts: [String: Any] = [
+            "machineId": machine.id, "title": machine.title, "status": machine.shownStatus.rawValue, "state": machine.shownStatus.rawValue,
+            "ipv4": machine.address?.ipv4 as Any, "desktop": machine.opensCarrierDesktop, "disk": machine.diskFacts as Any,
+        ]
+        if let failure = machine.lastChangeFailure { facts["failure"] = ["code": failure.code, "message": failure.message] }
+        let reply = rules.ask("cloud_handler_status", ["status": facts.compacted])
+        guard case .object(let fields)? = reply?["fields"].map(CloudHandlerRules.result) else { return (machine.title, [:]) }
+        return (reply?["text"] as? String ?? machine.title, fields)
     }
 
     private func track(_ answer: ActionResultWork, in registry: ActionRegistry?) -> ActionEffect {
