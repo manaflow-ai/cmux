@@ -170,6 +170,33 @@ def capped(first: list[str], then: list[str], cap: int) -> tuple[list[str], list
     return kept, left
 
 
+def held_suites(root: Path, graph: dict, names: list[str], isolated: frozenset[str]) -> set[str]:
+    """The suites `names` really stand for: a name taken from a test file is replaced by the suites whose compiled
+    tests the file holds. `EmptyDockTabDropTests.swift` only extends WindowDockWindowTests, and one unknown name
+    refuses the whole run (cmux#88644, 2026-12-25). A name with no file of its own stays."""
+    try:
+        import swift_static_suites as static  # noqa: PLC0415 - a sparse checkout may lack it: the names stay
+    except ImportError:
+        return set(names)
+    wanted = set(names)
+    files: dict[str, list[Path]] = {}
+    for target in graph["targets"].values():
+        if target.get("kind") == "test" and target.get("path"):
+            for source in (root / target["path"]).rglob("*.swift"):
+                if source.stem in wanted:
+                    files.setdefault(source.stem, []).append(source)
+    defines = static.package_defines(root / PACKAGE, "debug")
+    suites: set[str] = set()
+    for name in names:
+        texts = [_swift_text(source) for source in files.get(name, [])]
+        if not texts or None in texts:
+            suites.add(name)
+            continue
+        held = set().union(*(static.scan(text, defines)[1] for text in texts))
+        suites |= {name} if name in held else held - isolated
+    return suites
+
+
 def shard(root: Path, graph: dict, changed: list[str], result, cap: int, isolated: frozenset[str]) -> set[str]:
     """The route's priority shard: `result.priority_suites` (the changed suites) first, then the dependent suites
     of `result.tests`, within `cap` names and MAX_FILTER_BYTES. A wide diff keeps a capped shard rather than none,
@@ -185,4 +212,4 @@ def shard(root: Path, graph: dict, changed: list[str], result, cap: int, isolate
         result.reasons.append(f"{len(left)} Swift suites left out of the priority shard (over {cap} names or"
                               f" {MAX_FILTER_BYTES} bytes, its filter stalls swift-testing): "
                               + ", ".join(left[:20]) + (" ..." if len(left) > 20 else ""))
-    return set(kept)
+    return held_suites(root, graph, kept, isolated)
