@@ -1850,7 +1850,11 @@ jobs:
           OBJC_PROBE_ANSWERS: ${{ runner.temp }}/objc-probe/answers.json
         run: |
           set -euo pipefail
-          scripts/cmux-next/base-autofix-repair.sh "$GITHUB_WORKSPACE" | tee "$RUNNER_TEMP/autofix.txt"
+          # 3: some repairs failed and the others are made. Those land; "Name the repairs that failed" ends the job red.
+          status=0
+          scripts/cmux-next/base-autofix-repair.sh "$GITHUB_WORKSPACE" | tee "$RUNNER_TEMP/autofix.txt" || status=$?
+          sed -n 's/^failed: //p' "$RUNNER_TEMP/autofix.txt" > "$RUNNER_TEMP/base-autofix-failed.txt"
+          if ((status != 0 && status != 3)); then exit "$status"; fi
           { echo "### Base autofix at ${GITHUB_SHA:0:12}"; echo; sed 's/^/- /' "$RUNNER_TEMP/autofix.txt"; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Commit the repairs
@@ -2034,6 +2038,7 @@ jobs:
           # no own-exports marker and the next run's "since" keeps the file. The settings and action exports
           # are judged from the commit the Mac job made them at.
           export CMUX_BASE_AUTOFIX_LEFT="$RUNNER_TEMP/base-autofix-left.txt"
+          export CMUX_BASE_AUTOFIX_FAILED="$RUNNER_TEMP/base-autofix-failed.txt"
           rm -f "$CMUX_BASE_AUTOFIX_LEFT"
           status=0
           if [[ "$PUSH_REFUSED" == refused ]]; then
@@ -2057,6 +2062,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/cmux-next/publish-bot-head-tree.sh feat-cmux-next 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # After the push, so a failed repair never holds back the others, and before the own-exports marker, so the next
+      # run's "since" still covers it. Until 2026-12-25 one failed repair ended the job before the commit.
+      - name: Name the repairs that failed
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          failed="$RUNNER_TEMP/base-autofix-failed.txt"
+          [[ -s "$failed" ]] || exit 0
+          sort -u "$failed" | while IFS= read -r line; do
+            echo "::error title=Base autofix::this repair failed (the others were still made): $line"
+          done
+          exit 1
 
       # A green run moves the next run's "since" past its changes: when its own Mac job made the exports
       # and the settings area is on, it fails when the settings exports are still stale for the sources
