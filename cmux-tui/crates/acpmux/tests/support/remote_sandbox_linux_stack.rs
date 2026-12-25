@@ -216,8 +216,8 @@ async fn production_spawn(tag: &str, vm_host: bool) {
 /// host bridges the person's link to the daemon's carrier socket as the owner, and the person's
 /// own daemon marks what it forwards for a paired machine `via: device` and for a phone or
 /// browser `via: web` (`remote_guard.rs` `mark_forwarded`). Such a chat is a remote chain, so its
-/// Claude Code runs in the sandbox. It starts, answers, and after a daemon restart (what a paused
-/// machine's start may bring) the same chat takes a second message, in the sandbox again.
+/// Claude Code runs in the sandbox. It starts, answers, and after its agent and the daemon ended
+/// (a machine's reboot) the same chat takes a second message, in the sandbox again.
 ///
 /// Red with a sandbox profile this machine cannot read (`[^/]` refused, cmux#88864): every such
 /// start was then `remote.sandbox_refused`, while a chat started on the machine went on.
@@ -264,6 +264,11 @@ async fn a_chat_from_another_device_starts_and_goes_on_after_a_restart() {
         chats.push((via, session));
     }
     tokio::time::timeout(Duration::from_secs(5), daemon.kill()).await.unwrap().unwrap();
+    // The next daemon would take over an agent that still runs. A rebooted machine has none.
+    let agents = acpmux::agent_host::sweep::running_hosts(&d.join("hosts"));
+    let clock = acpmux::clock::TokioClock::new();
+    let left = acpmux::agent_host::sweep::end_hosts(&*clock, agents, Duration::from_secs(5)).await;
+    assert!(left.is_empty(), "agents still run: {left:?}");
 
     let mut daemon = machine_daemon(&d).await;
     for (via, session) in &chats {
