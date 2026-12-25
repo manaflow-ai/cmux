@@ -371,7 +371,6 @@ describe("TanStackTranscript chat-switch batch measurement & spacer sync", () =>
   });
 
   test("switching into a working chat whose real rows are shorter than estimates creates zero phantom tail room", async () => {
-    resetSessionHeights();
     resetTranscriptDisclosure();
     const dom = new JSDOM("<!doctype html><html><body></body></html>", {
       url: "http://localhost/",
@@ -466,7 +465,7 @@ describe("TanStackTranscript chat-switch batch measurement & spacer sync", () =>
       (_, i) => `- item ${i} with enough words to estimate tall`,
     ).join("\n");
     const makeWorkingChat = (prefix: string): AcpmuxRow[] => [
-      { id: `${prefix}-u1`, kind: "user", text: "work on this", version: 1 },
+      { id: `${prefix}-u1`, kind: "user", text: "work on this", version: 1, at: 0 },
       ...Array.from({ length: 12 }, (_, i) => reply(`${prefix}-r${i}`, longEstimateText)),
     ];
     const rowsA = makeWorkingChat("a");
