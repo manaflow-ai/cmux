@@ -4,13 +4,14 @@
 use super::*;
 use futures_util::{SinkExt, StreamExt};
 use std::process::Stdio;
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite::Message as WsMessage};
-
-type Ws = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
+use tokio_tungstenite::{WebSocketStream, tungstenite::Message as WsMessage};
 
 /// Stops when the matching reply arrives, the connection closes, or the deadline expires.
-async fn call(ws: &mut Ws, id: i64, method: &str, params: Value) -> Value {
+async fn call<S>(ws: &mut WebSocketStream<S>, id: i64, method: &str, params: Value) -> Value
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     tokio::time::timeout(Duration::from_secs(45), async {
         ws.send(WsMessage::Text(Message::request(id, method, params).to_line().into()))
             .await
@@ -217,4 +218,151 @@ async fn production_spawn(tag: &str, vm_host: bool) {
     drop(ws);
     tokio::time::timeout(Duration::from_secs(5), daemon.kill()).await.unwrap().unwrap();
     let _ = std::fs::remove_dir_all(d);
+}
+
+/// Another device's chat on a Cloud machine, over the route it takes there: the machine's session
+/// host bridges the person's link to the daemon's carrier socket as the owner, and the person's
+/// own daemon marks what it forwards for a paired machine `via: device` and for a phone or
+/// browser `via: web` (`remote_guard.rs` `mark_forwarded`). Such a chat is a remote chain, so its
+/// Claude Code runs in the sandbox. It starts, answers, and after a daemon restart (what a paused
+/// machine's start may bring) the same chat takes a second message, in the sandbox again.
+///
+/// Red with a sandbox profile this machine cannot read (`[^/]` refused, cmux#88864): every such
+/// start was then `remote.sandbox_refused`, while a chat started on the machine went on.
+#[tokio::test]
+async fn a_chat_from_another_device_starts_and_goes_on_after_a_restart() {
+    if let Err(error) = Hub::linux_sandbox_probe_for_tests() {
+        assert!(std::env::var_os("ACPMUX_REQUIRE_BWRAP").is_none(), "{error}");
+        eprintln!("remote_sandbox: skipped ({error})");
+        return;
+    }
+    let d = dir("device-chat");
+    use std::os::unix::fs::DirBuilderExt;
+    for path in [d.join("home"), d.join("runtime")] {
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path).unwrap();
+    }
+    let config = json!({
+        "harnesses": {"fakeclaude": {"argv": ["python3", FAKE_CLAUDE], "kind": "claude-stdio"}},
+        "defaultHarness": "fakeclaude", "permissionPolicy": "ask",
+        "webRoots": [d.join("work")], "pool": {"debounceMs": 0}
+    });
+    std::fs::write(d.join("config.json"), config.to_string()).unwrap();
+    let trust = acpmux::trust::Paths {
+        claude_json: d.join("home/.claude.json"),
+        codex_config: d.join("home/.codex/config.toml"),
+        record: d.join("trust.json"),
+        agent_home: None,
+        cmux_worktrees: None,
+        peer_scratch: None,
+    };
+    acpmux::trust::set(&trust, &d.join("work").to_string_lossy(), "trusted").unwrap();
+
+    let mut daemon = machine_daemon(&d).await;
+    let mut chats = Vec::new();
+    for (via, cwd) in [("device", None), ("web", Some(d.join("work")))] {
+        let mut ws = carrier(&d).await;
+        let mut start = json!({"mcpServers": [], "_meta": {"acpmux": {"via": via}}});
+        if let Some(cwd) = cwd {
+            start["cwd"] = json!(cwd);
+        }
+        let reply = call(&mut ws, 1, "session/new", start).await;
+        assert!(reply.get("error").is_none(), "a start via {via} was refused: {reply}");
+        let session = reply["result"]["sessionId"].as_str().unwrap().to_owned();
+        answers(&mut ws, &session, via, "first").await;
+        chats.push((via, session));
+    }
+    tokio::time::timeout(Duration::from_secs(5), daemon.kill()).await.unwrap().unwrap();
+
+    let mut daemon = machine_daemon(&d).await;
+    for (via, session) in &chats {
+        let mut ws = carrier(&d).await;
+        answers(&mut ws, session, via, "second").await;
+    }
+    tokio::time::timeout(Duration::from_secs(5), daemon.kill()).await.unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// A daemon that keeps its chats on disk and serves the carrier socket, as on a Cloud machine.
+/// Returns once it is ready, within 45 seconds.
+async fn machine_daemon(d: &Path) -> tokio::process::Child {
+    let mut daemon = daemon_env::tokio_command(d, daemon_env::Agents::StandIn)
+        .args(["daemon", "run", "--listen", "127.0.0.1:0", "--ready-fd", "1", "--log", "warn"])
+        .env("ACPMUX_HOME", d)
+        .env("ACPMUX_SOCKET", d.join("s.sock"))
+        .env(acpmux::server::carrier::ENV, "1")
+        .env("ACPMUX_LOGIN_ENV", "0")
+        .env("XDG_RUNTIME_DIR", d.join("runtime"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut ready = String::new();
+    let mut out = BufReader::new(daemon.stdout.take().unwrap());
+    tokio::time::timeout(Duration::from_secs(45), out.read_line(&mut ready))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(ready.starts_with('{'), "daemon not ready: {ready:?}");
+    daemon
+}
+
+/// A connection as the machine's session host opens one for its owner.
+async fn carrier(d: &Path) -> WebSocketStream<tokio::net::UnixStream> {
+    let mut request =
+        tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
+            "ws://localhost/",
+        )
+        .unwrap();
+    let owner = json!({"vmk": "owner", "sub": "u_test", "team": "t_test"}).to_string();
+    request.headers_mut().insert(acpmux::server::carrier::HEADER, owner.parse().unwrap());
+    tokio::time::timeout(Duration::from_secs(45), async {
+        // Bound: the deadline around this loop.
+        let socket = loop {
+            match tokio::net::UnixStream::connect(acpmux::server::carrier::socket_path(d)).await {
+                Ok(socket) => break socket,
+                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        };
+        tokio_tungstenite::client_async(request, socket).await.unwrap().0
+    })
+    .await
+    .expect("carrier socket")
+}
+
+/// One message `via` a device, answered from inside the sandbox: the agent cannot write beside
+/// its folder, and the chat's record says the sandbox was checked before the agent ran.
+async fn answers<S>(ws: &mut WebSocketStream<S>, session: &str, via: &str, which: &str)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let outside = std::env::temp_dir().join(format!("ars-outside-{}-{which}", std::process::id()));
+    let text = format!("linux-sandbox-probe {} 9", outside.display());
+    let prompt = json!({
+        "sessionId": session, "prompt": [{"type": "text", "text": text}],
+        "_meta": {"acpmux": {"via": via}}
+    });
+    let reply = call(ws, 10, "session/prompt", prompt).await;
+    assert_eq!(reply["result"]["stopReason"], "end_turn", "{which} message via {via}: {reply}");
+    let events = call(ws, 11, "_acpmux/events", json!({"sessionId": session, "limit": 1000})).await;
+    let events = events["result"]["events"].as_array().unwrap();
+    let answer: Value = events
+        .iter()
+        .filter(|e| {
+            e.pointer("/msg/params/update/sessionUpdate") == Some(&json!("agent_message_chunk"))
+        })
+        .filter_map(|e| e.pointer("/msg/params/update/content/text").and_then(Value::as_str))
+        .filter_map(|text| serde_json::from_str(text).ok())
+        .next_back()
+        .expect("the agent answered the probe");
+    assert_eq!(answer["outside"], "denied", "{which} message via {via}: {answer}");
+    assert_eq!(answer["cwd"], "allowed", "{which} message via {via}: {answer}");
+    assert!(!outside.exists(), "a file landed outside the chat's folder");
+    let checked = events
+        .iter()
+        .filter(|e| e["kind"] == "remote_sandbox" && e["msg"]["canary"] == "passed")
+        .count();
+    let starts = if which == "first" { 1 } else { 2 };
+    assert!(checked >= starts, "{which} message via {via}: {checked} sandbox checks");
 }
