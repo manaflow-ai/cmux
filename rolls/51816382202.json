@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51816382202",
+  "recorded_at": "2026-12-25T16:56:42Z",
+  "reason": "cmux-tui a58b2dc7b344 changes the image's cmux-tui (pinned e12087d52513)",
+  "dry_run": false,
+  "cmux_tui": "a58b2dc7b344150b581a98e18e9bbe02c9af0ebd",
+  "fixes": [
+    {
+      "sha": "a58b2dc7b344150b581a98e18e9bbe02c9af0ebd",
+      "mergedAt": "2026-12-25T16:23:41Z",
+      "subject": "perf(cmux-git-cache): zero-copy PackDemux & PktIter, zero-alloc AuthCache/switch/credential, direct statvfs room::space (#89057)"
+    },
+    {
+      "sha": "8d508946bd78cdaf9ab5ff4ac9a1c2ecfb4cf15f",
+      "mergedAt": "2026-12-25T16:17:52Z",
+      "subject": "perf(cmux-encode): 5.3x-5.6x branchless 2x2 I420->BGRX, 2.0x-2.1x SWAR BGRX->I420, and 7.5x-6,138x SWAR lazy Annex-B NAL scanner (#89047)"
+    },
+    {
+      "sha": "84c6466060dc46ced54f5295d6da055e4a5e381f",
+      "mergedAt": "2026-12-25T08:03:12-08:00",
+      "subject": "perf(acpmux): compact bloated permission_auto tool payloads on byte-bounded pages (#89013)"
+    },
+    {
+      "sha": "0492d4c3c691a8ed18120234dc055c835e14b235",
+      "mergedAt": "2026-12-25T15:58:47Z",
+      "subject": "care: an old worktree archive stays while it holds the only copy (#89011)"
+    },
+    {
+      "sha": "c12caee8e1735cd35edeed4f26c8a1ca3a253297",
+      "mergedAt": "2026-12-25T15:58:11Z",
+      "subject": "test(remote): the relay close test closes its link before it waits for the server (#89035)"
+    },
+    {
+      "sha": "c3c899051b9d0583d96ad265d0cb12f1e2b0b4e0",
+      "mergedAt": "2026-12-25T15:57:52Z",
+      "subject": "test(wg): a congestion pin holds for its own test only (#88921)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T16:56:42Z",
+    "snapshot_id": "sh-5d0f4047f274434f84a80d11db0cf4cf",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51816382202): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a9d7fc30761e45c8581d3c7f50bcdd1079968337",
+    "image": "cloud-native-auto-a58b2dc7-51816382202-1",
+    "revision": "ci-51816382202-1",
+    "at": "2026-12-25T16:56:42Z"
+  },
+  "rolled_back": false
+}
