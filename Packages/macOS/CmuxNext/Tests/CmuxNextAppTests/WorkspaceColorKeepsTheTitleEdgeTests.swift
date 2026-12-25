@@ -10,7 +10,8 @@ import Testing
 /// down the row's left edge (`leftRail`), says the color without a slot.
 ///
 /// The contract, with default settings at every density: a colored text-only workspace draws no dot before its name,
-/// its title starts where an uncolored row's title starts, and its color still shows as a bar left of that title.
+/// its title starts where an uncolored row's title starts, and its color still shows, as the row's glass tint
+/// (`glass`, the default since #75022; `WorkspaceColorFillTests` covers the bar and the fill).
 @MainActor @Suite(.serialized, .closesItsWindows) struct WorkspaceColorKeepsTheTitleEdgeTests {
     static let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
     static let colored = WorkspaceID("ws-color-red"), plain = WorkspaceID("ws-color-plain")
@@ -59,16 +60,19 @@ import Testing
     }
 
     @Test(arguments: SidebarDensity.allCases)
-    func theColorStillShowsLeftOfTheTitle(_ density: SidebarDensity) throws {
+    func theColorStillShowsAsTheRowsTint(_ density: SidebarDensity) throws {
         try SidebarGroupRailAlignmentTests.with(density, .off) {
             let (list, window) = Self.list()
             defer { window.close() }
             let red = try Self.row(list, Self.colored)
-            #expect(!red.colorRail.isHidden && red.colorRail.superview != nil, "\(density): the red row shows its color nowhere")
-            let textX = red.title.frame.minX + WorkspaceRowView.labelInset
-            #expect(red.colorRail.frame.width > 0 && red.colorRail.frame.minX >= 0, "\(density): the bar is \(red.colorRail.frame)")
-            #expect(red.colorRail.frame.maxX + 1 <= textX,
-                    "\(density): the bar ends at \(red.colorRail.frame.maxX), the title's text starts at \(textX)")
+            red.updateLayer()
+            let wash = try #require(red.glassLayer, "\(density): the red row shows its color nowhere")
+            #expect(!wash.isHidden && wash.superlayer === red.layer, "\(density): the tint is not on the row")
+            #expect(wash.frame == red.layer?.bounds && wash.frame.width > 0, "\(density): the tint is \(wash.frame)")
+            #expect(red.colorRail.isHidden, "\(density): a tinted row draws a bar too")
+            let plain = try Self.row(list, Self.plain)
+            plain.updateLayer()
+            #expect(plain.glassLayer == nil, "\(density): an uncolored row is tinted")
         }
     }
 }

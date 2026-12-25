@@ -183,7 +183,9 @@ class ARedBaseHidesNoNewMiss(unittest.TestCase):
     def verdict(self, base: str, change: str) -> tuple[int, str]:
         env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t",
                "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x"}
-        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "CI_STEP_DEADLINE", "NEW_RED_ONLY_EXIT_ONLY"):
+        # The base legs set NEW_RED_ONLY_BASE_TIER, which makes every red the tip's own: the fixture is a pull request.
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "CI_STEP_DEADLINE", "NEW_RED_ONLY_EXIT_ONLY",
+                     "NEW_RED_ONLY_BASE_TIER"):
             env.pop(name, None)
         with tempfile.TemporaryDirectory(prefix="member-routes.") as d:
             subprocess.run(["git", "init", "-q"], cwd=d, check=True, env=env)
@@ -206,6 +208,12 @@ class ARedBaseHidesNoNewMiss(unittest.TestCase):
         added = out.split("this change adds failures the base lacks:")[-1]
         self.assertIn(second, added)
         self.assertNotIn(first, added)
+
+    def test_a_base_leg_judges_the_fixture_as_a_pull_request_does(self) -> None:
+        base = self.red_output(f"{self.MEMBER}/src/zz_first_miss/a.rs")
+        with mock.patch.dict(os.environ, {"NEW_RED_ONLY_BASE_TIER": "1"}):
+            rc, out = self.verdict(base, base)
+        self.assertEqual(rc, 0, f"the base leg's own flag reached the fixture\n{out}")
 
 
 IDLE_STEP = "cmux-next-idle-wakeups"

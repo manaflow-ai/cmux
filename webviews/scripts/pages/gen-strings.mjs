@@ -344,6 +344,24 @@ export const PAGES = {
     out: "webviews/src/pages/cloud/generated/strings.json",
     catalogs: [{ file: "webviews/src/pages/cloud/Localizable.xcstrings" }],
   },
+  // The agent pane's Cloud environment sheet (CloudEnvironmentEditorContent.tsx -> EnvironmentSheet)
+  // only needs the environment editor keys from the Cloud catalog, not the full 337-key Cloud table.
+  "cloud-env": {
+    out: "webviews/src/pages/cloud/environment/generated/strings.json",
+    catalogs: [
+      {
+        file: "webviews/src/pages/cloud/Localizable.xcstrings",
+        keys: (all) =>
+          all.filter(
+            (key) =>
+              key.startsWith("environment.") ||
+              key === "action.cancel" ||
+              key === "page.loading" ||
+              key === "page.retry",
+          ),
+      },
+    ],
+  },
   // The changelog page (cmux-page://cmux.changelog/, R114); its table lives next to it.
   changelog: {
     out: "webviews/src/pages/changelog/generated/strings.json",
