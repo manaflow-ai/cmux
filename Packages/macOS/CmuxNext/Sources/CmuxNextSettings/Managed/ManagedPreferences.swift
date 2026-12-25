@@ -30,30 +30,9 @@ public nonisolated struct ManagedPreferences: Sendable, Equatable {
     /// reads. Not a bundle id, so the app's own `UserDefaults` never mix in;
     /// non-forced values there act only as defaults (a user could write them).
     public static let domain = "com.manaflow.cmux"
-    /// Classic cmux's domain: only the forced ``legacyKeys`` are read, so a profile
+    /// Classic cmux's domain: only the forced ``classicKeys`` are read, so a profile
     /// written for it keeps its locks after the update to 2.0 (cmux#86216).
     public static let legacyDomain = "com.cmuxterm.app"
-    /// What cmux-config's `managed::classic` has a rule for (a test holds the two equal).
-    public static let legacyKeys = [
-        "DisableAutoUpdate", "DisableTelemetry",
-        "DisableCloud", "DisableComputerUse", "DisableRemoteConnections",
-        "DisableRemoteControl", "DisableIncomingDeviceAccess", "DisableIrohNetworking",
-    ]
-
-    /// These values with the forced classic ones added, by cmux-config's `managed::classic`.
-    /// `lookup` answers a key's value in ``legacyDomain`` and whether it is forced: that is the
-    /// app's own domain, so any other value could be the person's.
-    func addingClassic(_ lookup: (String) -> (value: JSONValue, forced: Bool)?) -> ManagedPreferences {
-        var classic: [String: JSONValue] = [:]
-        for key in Self.legacyKeys {
-            if let found = lookup(key), found.forced { classic[key] = found.value }
-        }
-        guard !classic.isEmpty,
-              case .object(let merged)? = SettingsRust.answer(
-                  "managed.classic", ["forced": .object(forced), "classic": .object(classic)])["forced"]
-        else { return self }
-        return ManagedPreferences(forced: merged, recommended: recommended)
-    }
     /// DEV and test builds read this plist instead of the domain.
     public static let fileOverrideKey = "CMUX_NEXT_MANAGED_PREFS_FILE"
 

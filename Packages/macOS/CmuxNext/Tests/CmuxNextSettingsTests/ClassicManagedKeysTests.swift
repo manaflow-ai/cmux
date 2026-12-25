@@ -36,6 +36,43 @@ struct ClassicManagedKeysTests {
             Issue.record("no keys: \(answer)")
             return
         }
-        #expect(Set(keys.compactMap(\.stringValue)) == Set(ManagedPreferences.legacyKeys))
+        #expect(Set(keys.compactMap(\.stringValue)) == Set(ManagedPreferences.classicKeys.keys))
+    }
+
+    /// The locks when Rust gives no answer (an error, or a reply without `forced`).
+    private func readWithoutRust(own: [String: JSONValue], classic: [String: JSONValue],
+                                 reply: JSONValue? = nil) -> [String: JSONValue] {
+        ManagedPreferences(forced: own).addingClassic({ key in classic[key].map { ($0, true) } }, rust: { _, _ in
+            guard let reply else { throw SettingsRust.Failure(status: 1) }
+            return reply
+        }).forced
+    }
+
+    @Test func noLockGoesAwayWhenRustGivesNoAnswer() {
+        let all = Dictionary(uniqueKeysWithValues: ManagedPreferences.classicKeys.keys.map { ($0, JSONValue.bool(true)) })
+        for reply in [nil, [:]] as [JSONValue?] {
+            let policy = readWithoutRust(own: [:], classic: all, reply: reply)
+            #expect(policy["DisableAutoUpdate"] == .bool(true))
+            #expect(policy["DisableTelemetry"] == .bool(true))
+            #expect(policy["mobile.allowIPhoneConnections"] == .bool(false))
+            #expect(ManagedPreferences.disabledFeatures(in: policy).features == [.cloud, .computerUse, .remoteHosts])
+        }
+    }
+
+    @Test func theLocksAreTheSameWithAndWithoutRust() {
+        let owns: [[String: JSONValue]] = [
+            [:],
+            ["DisabledFeatures": ["apps", "cloud"], "DisableAutoUpdate": false, "mobile.allowIPhoneConnections": false],
+            ["DisabledFeatures": "cloud"],
+        ]
+        for key in ManagedPreferences.classicKeys.keys {
+            for value in [true, false, "yes", 1] as [JSONValue] {
+                for own in owns {
+                    let classic = [key: value]
+                    #expect(readWithoutRust(own: own, classic: classic) == read(own: own, classic: classic).forced,
+                            "\(key) = \(value), own \(own)")
+                }
+            }
+        }
     }
 }
