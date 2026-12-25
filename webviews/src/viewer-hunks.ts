@@ -2,6 +2,7 @@ import type { CommentFileDiff } from "./comments/anchor";
 
 type HunkNavItem = {
   id: string;
+  collapsed?: boolean;
   fileDiff?: CommentFileDiff | null;
 };
 
@@ -20,6 +21,9 @@ export type HunkAnchor = {
 export function buildHunkAnchors(items: readonly HunkNavItem[]): HunkAnchor[] {
   const anchors: HunkAnchor[] = [];
   for (const item of items) {
+    if (item.collapsed) {
+      continue;
+    }
     for (const hunk of item.fileDiff?.hunks ?? []) {
       if (hunk.additionCount > 0) {
         anchors.push({ itemId: item.id, lineNumber: hunk.additionStart, side: "additions" });
@@ -57,4 +61,30 @@ export function nextHunkIndex(
     return direction === 1 ? 0 : anchors.length - 1;
   }
   return Math.min(anchors.length - 1, Math.max(0, currentIndex + direction));
+}
+
+/**
+ * Whether `pinnedItemId` (set by `jumpAdjacentHunk` with `align: "center"`) is still visible in
+ * the viewport `[scrollTop, scrollTop + viewportHeight]` so scroll-spy does not revert
+ * `activeItemId` back to an earlier file sitting above it at `scrollTop` (which would cause
+ * repeated Next Hunk presses to ping-pong across the file boundary).
+ */
+export function keepsPinnedHunkItem(
+  pinnedItemId: string,
+  scrollSpyItemId: string,
+  scrollTop: number,
+  viewportHeight: number,
+  getTopForItem: (itemId: string) => number | undefined,
+): boolean {
+  if (!pinnedItemId) {
+    return false;
+  }
+  if (scrollSpyItemId === pinnedItemId) {
+    return true;
+  }
+  if (viewportHeight <= 0) {
+    return false;
+  }
+  const top = getTopForItem(pinnedItemId);
+  return top != null && top >= scrollTop && top < scrollTop + viewportHeight;
 }
