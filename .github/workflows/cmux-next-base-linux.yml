@@ -91,9 +91,9 @@ jobs:
       matrix:
         include:
           - job: linux
-            shard: "2/4"
-            key: linux-2of4
-            name: base linux (2/4)
+            shard: "1/4"
+            key: linux-1of4
+            name: base linux (1/4)
             minutes: 330
             only: cmux-next-idle-wakeups
     name: ${{ matrix.name }}
