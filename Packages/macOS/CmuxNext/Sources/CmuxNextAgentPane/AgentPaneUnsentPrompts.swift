@@ -115,7 +115,7 @@ public nonisolated final class AgentPaneUnsentPrompts: Sendable {
     private static func decode(_ url: URL, sessionId: String) -> Read {
         guard FileManager.checked.fileExists(atPath: url.path) else { return .none }
         guard let data = try? Data(blockingContentsOf: url),
-              let document = try? decoder.decode(Document.self, from: data), document.sessionId == sessionId else { return .unreadable }
+              let document = try? JSONCoders.decodeISO8601(Document.self, from: data), document.sessionId == sessionId else { return .unreadable }
         return .entries(document.prompts)
     }
 
@@ -170,7 +170,7 @@ public nonisolated final class AgentPaneUnsentPrompts: Sendable {
                 try? files.removeItem(at: bak)
                 try files.copyItem(at: url, to: bak)
             }
-            let data = try Self.encoder.encode(Document(sessionId: sessionId, prompts: entries))
+            let data = try JSONCoders.encodeISO8601(Document(sessionId: sessionId, prompts: entries))
             try data.blockingWrite(to: url, options: [.atomic])
             return true
         } catch {
@@ -179,17 +179,6 @@ public nonisolated final class AgentPaneUnsentPrompts: Sendable {
         }
     }
 
-    private static var encoder: JSONEncoder {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        return encoder
-    }
-
-    private static var decoder: JSONDecoder {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
-    }
 }
 
 extension AgentPaneUnsentPrompts {

@@ -24,13 +24,44 @@ extension CmuxDialogView {
         return limit
     }
 
+    /// The width `buttons` need on one line.
+    static func lineWidth(_ buttons: [CmuxDialogButtonView]) -> CGFloat {
+        buttons.reduce(0) { $0 + $1.intrinsicContentSize.width } + Metrics.space2 * CGFloat(max(buttons.count - 1, 0))
+    }
+
+    /// The column of a card whose buttons stack, or need more than the text's column: as wide as the card, under the
+    /// icon and the text. Stacked in the column beside the icon, they sat off the card's center.
+    static func footer() -> NSStackView {
+        let foot = NSStackView()
+        foot.orientation = .vertical
+        foot.alignment = .leading
+        foot.spacing = CmuxDialogMetrics.spacing
+        foot.translatesAutoresizingMaskIntoConstraints = false
+        return foot
+    }
+
+    /// `head` (the icon and the text) over `foot`, with the card's padding around both.
+    static func card(_ head: NSStackView, over foot: NSStackView, padding: CGFloat) -> NSStackView {
+        head.edgeInsets = NSEdgeInsets()
+        // A top-aligned row does not hold its views above its bottom: the icon would run into the buttons.
+        for view in head.arrangedSubviews {
+            view.bottomAnchor.constraint(lessThanOrEqualTo: head.bottomAnchor).isActive = true
+        }
+        let card = NSStackView(views: [head, foot])
+        card.orientation = .vertical
+        card.alignment = .leading
+        card.spacing = CmuxDialogMetrics.buttonsGap
+        card.edgeInsets = NSEdgeInsets(top: padding, left: padding, bottom: padding, right: padding)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        return card
+    }
+
     /// The buttons on one line, right-aligned, when they fit in `width`; else stacked, each `width` wide and the
     /// default on top, as NSAlert stacks buttons that do not fit (a long locale).
     static func fillButtonRow(_ row: NSStackView, _ buttons: [CmuxDialogButtonView], width: CGFloat) {
         row.translatesAutoresizingMaskIntoConstraints = false
         row.spacing = Metrics.space2
-        let needed = buttons.reduce(0) { $0 + $1.intrinsicContentSize.width }
-            + row.spacing * CGFloat(max(buttons.count - 1, 0))
+        let needed = lineWidth(buttons)
         guard needed > width else {
             row.orientation = .horizontal
             row.addArrangedSubview(NSView())
@@ -51,8 +82,7 @@ extension CmuxDialogView {
     static func fillNeutralButtonRow(_ row: NSStackView, _ buttons: [CmuxDialogButtonView], width: CGFloat) {
         row.translatesAutoresizingMaskIntoConstraints = false
         row.spacing = Metrics.space2
-        let needed = buttons.reduce(0) { $0 + $1.intrinsicContentSize.width }
-            + row.spacing * CGFloat(max(buttons.count - 1, 0))
+        let needed = lineWidth(buttons)
         guard needed <= width else {
             row.orientation = .vertical
             row.alignment = .leading
@@ -72,17 +102,21 @@ extension CmuxDialogView {
         for button in trailing { row.addArrangedSubview(button) }
     }
 
-    /// A stacked dialog's buttons (``CmuxDialogSpec/Layout/stacked``): one under another, each `width` wide.
-    static func fillStack(_ row: NSStackView, _ buttons: [CmuxDialogButtonView], width: CGFloat) {
+    /// A stacked dialog's buttons (``CmuxDialogSpec/Layout/stacked``): one under another, each `width` wide; the default
+    /// first, the other answers in the spec's order, the cancel answer last. Returned as drawn.
+    static func fillStack(_ row: NSStackView, _ buttons: [CmuxDialogButtonView], width: CGFloat) -> [CmuxDialogButtonView] {
+        let order: (CmuxDialogButtonView) -> Int = { $0.button.role == .default ? 0 : $0.button.role == .cancel ? 2 : 1 }
+        let stack = buttons.enumerated().sorted { (order($0.element), $0.offset) < (order($1.element), $1.offset) }.map(\.element)
         row.translatesAutoresizingMaskIntoConstraints = false
         row.orientation = .vertical
         row.alignment = .leading
         row.spacing = Metrics.space2
-        for button in buttons {
+        for button in stack {
             row.addArrangedSubview(button)
             button.widthAnchor.constraint(equalToConstant: width).isActive = true
         }
         row.widthAnchor.constraint(equalToConstant: width).isActive = true
+        return stack
     }
 
     /// A safe-default dialog's destructive choices: quiet text buttons, leading, on one line when they fit in
@@ -91,7 +125,7 @@ extension CmuxDialogView {
         let row = NSStackView(views: buttons)
         row.translatesAutoresizingMaskIntoConstraints = false
         row.spacing = Metrics.space2
-        let needed = buttons.reduce(0) { $0 + $1.intrinsicContentSize.width } + row.spacing * CGFloat(max(buttons.count - 1, 0))
+        let needed = lineWidth(buttons)
         row.orientation = needed > width ? .vertical : .horizontal
         row.alignment = row.orientation == .vertical ? .leading : .centerY
         return row

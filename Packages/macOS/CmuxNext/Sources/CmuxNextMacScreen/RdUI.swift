@@ -1,5 +1,6 @@
 import CCmuxRdFFI
 import Foundation
+import CmuxNextCompat
 
 /// Mac Screen and cmux Remote's app rules, decided in Rust (crate cmux-rd-ffi, `ui/`): one JSON op
 /// in (`{"op": "<area>.<name>", "args": {...}}`), its answer out. Rust answers string keys, never
@@ -17,7 +18,7 @@ nonisolated enum RdUI {
 
     /// The op with Codable args, as `answer`.
     static func answer(_ op: String, encoding args: some Encodable) -> (ok: Any?, err: String?) {
-        guard let data = try? JSONEncoder().encode(args),
+        guard let data = try? JSONCoders.encode(args),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return (nil, "bad request") }
         return answer(op, object)
     }
@@ -25,7 +26,7 @@ nonisolated enum RdUI {
     /// An answer's JSON value as a Codable type (a daemon `JSONValue`), nil when it does not read as one.
     static func decode<T: Decodable>(_ value: Any?, as type: T.Type = T.self) -> T? {
         guard let value, let data = try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed) else { return nil }
-        return try? JSONDecoder().decode(type, from: data)
+        return try? JSONCoders.decode(type, from: data)
     }
 
     /// The op's `ok` value, or its refusal's text (`err`).

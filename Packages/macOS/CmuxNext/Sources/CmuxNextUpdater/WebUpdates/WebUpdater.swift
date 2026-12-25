@@ -507,7 +507,7 @@ public final class WebUpdater {
         /// The last line of the CLI's output, when it is the report.
         public static func parse(_ output: Data) -> CasReport? {
             guard let line = String(decoding: output, as: UTF8.self).split(whereSeparator: \.isNewline).last else { return nil }
-            return try? JSONDecoder().decode(CasReport.self, from: Data(line.utf8))
+            return try? JSONCoders.decode(CasReport.self, from: Data(line.utf8))
         }
     }
 

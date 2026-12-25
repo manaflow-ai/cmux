@@ -67,6 +67,7 @@ nonisolated enum AgentPaneRenderActionValidator {
         "workspace", "pane", "tab", "session", "chief", "agent", "group",
     ]
 
+    private nonisolated static let idnaDots = CharacterSet(charactersIn: "\u{3002}\u{FF0E}\u{FF61}"), slashSet = CharacterSet(charactersIn: "/")
     /// Local cmux control ports beyond Tag Opener (17320) that receive an explicit warning.
     static let localControlPorts: Set<Int> = [17321, 17322, 31415]
 
@@ -248,8 +249,7 @@ nonisolated enum AgentPaneRenderActionValidator {
                 return value
             }
             let normalized = stripHost(encodedHost)
-            let idnaDots = CharacterSet(charactersIn: "\u{3002}\u{FF0E}\u{FF61}")
-            let compatNormalized = stripHost(rawHost.precomposedStringWithCompatibilityMapping.components(separatedBy: idnaDots).joined(separator: "."))
+            let compatNormalized = stripHost(rawHost.precomposedStringWithCompatibilityMapping.components(separatedBy: Self.idnaDots).joined(separator: "."))
             guard !normalized.isEmpty, !compatNormalized.isEmpty,
                   !isObfuscatedIPv4Host(normalized), !isObfuscatedIPv4Host(compatNormalized) else { return nil }
 
@@ -257,7 +257,7 @@ nonisolated enum AgentPaneRenderActionValidator {
             let isLoopback = isLoopbackHost(normalized) || isLoopbackHost(compatNormalized)
             var warnings: [String] = []
             if isLoopback && components.port == 17320 {
-                let tag = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                let tag = url.path.trimmingCharacters(in: Self.slashSet)
                 warnings.append(tag.isEmpty
                     ? "Launches a local dev build on this Mac via Tag Opener."
                     : "Launches local dev build \"\(tag)\" on this Mac via Tag Opener.")

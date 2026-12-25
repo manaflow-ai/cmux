@@ -6,6 +6,7 @@ import CoreGraphics
 import EventKit
 #endif
 public import Foundation
+import CmuxNextCompat
 
 /// Whether cmux may read the person's calendar, as `system_calendar.*` answers it (`CmuxCalendarAccess`).
 public nonisolated enum CalendarAccess: String, Sendable, Equatable {
@@ -129,14 +130,14 @@ public nonisolated struct CalendarAppOps: AppHostCapabilityHandler {
     /// One op of `cmux_system_calendar_call`; `unsupported` where the app FFI is not linked.
     static func call(_ op: String, _ request: [String: AppJSON]) throws(AppHostCapabilityError) -> AppJSON {
         #if canImport(CCmuxSystemCalendarFFI)
-        guard let body = try? JSONEncoder().encode(AppJSON.object(request)) else { throw .unsupported("system_calendar.\(op)") }
+        guard let body = try? JSONCoders.encode(AppJSON.object(request)) else { throw .unsupported("system_calendar.\(op)") }
         var out = CmuxSystemCalendarBytes(ptr: nil, len: 0)
         let code = body.withUnsafeBytes { raw in
             op.withCString { cmux_system_calendar_call($0, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out) }
         }
         defer { cmux_system_calendar_bytes_free(out) }
         guard code == CMUX_SYSTEM_CALENDAR_OK, let bytes = out.ptr,
-              let reply = try? JSONDecoder().decode(AppJSON.self, from: Data(bytes: bytes, count: out.len))
+              let reply = try? JSONCoders.decode(AppJSON.self, from: Data(bytes: bytes, count: out.len))
         else { throw .unsupported("system_calendar.\(op)") }
         return reply
         #else

@@ -383,7 +383,7 @@ public final class MacScreenDevicesSettings {
     }
 
     nonisolated static func historyRows(_ entries: [AuditEntry], names: [String: String]) -> [State.HistoryRow] {
-        guard let encoded = try? JSONEncoder().encode(entries), let list = try? JSONSerialization.jsonObject(with: encoded),
+        guard let encoded = try? JSONCoders.encode(entries), let list = try? JSONSerialization.jsonObject(with: encoded),
               let rows = MacScreenRules.rdDevices("rd_devices_history", ["entries": list, "names": names], as: [Wire.Row].self) else { return [] }
         return zip(entries, rows).map { entry, row in
             State.HistoryRow(id: row.id, time: entry.ts.map(Self.timeText) ?? "—", event: row.event, eventText: row.event_text.string,
@@ -530,8 +530,8 @@ public final class MacScreenDevicesSettings {
     }
 
     nonisolated private static func relay<T: Decodable>(_ operation: String, _ draft: Run.RelayDraft, existing: RelaySecret?, as type: T.Type) -> T? {
-        guard let encoded = try? JSONEncoder().encode(draft), let object = try? JSONSerialization.jsonObject(with: encoded) else { return nil }
-        let secret = existing.flatMap { try? JSONEncoder().encode($0) }.flatMap { try? JSONSerialization.jsonObject(with: $0) }
+        guard let encoded = try? JSONCoders.encode(draft), let object = try? JSONSerialization.jsonObject(with: encoded) else { return nil }
+        let secret = existing.flatMap { try? JSONCoders.encode($0) }.flatMap { try? JSONSerialization.jsonObject(with: $0) }
         return MacScreenRules.rdDevices(operation, ["draft": object, "existing": secret as Any], as: type)
     }
 

@@ -67,3 +67,31 @@ fn an_old_schema_without_top_frame_site_key_still_compares() {
         held_newer(&target, &[candidate("github.com", "user_session", CHROME_SIGN_IN)]).unwrap();
     assert_eq!(held, vec![true]);
 }
+
+#[test]
+fn duplicate_candidates_and_over_256_hosts_fallback_are_exact() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("Cookies");
+    let conn = create(&target, MODERN);
+    conn.execute_batch("BEGIN").unwrap();
+    for i in 0..300u32 {
+        let host = format!("h{i}.example.com");
+        insert_at(&conn, &host, "sid", b"v10", "", CHROME_SIGN_IN + i64::from(i));
+    }
+    conn.execute_batch("COMMIT").unwrap();
+    drop(conn);
+
+    // >256 distinct hosts exercises the non-IN fallback path, plus duplicate
+    // candidates for the same key with different timestamps.
+    let mut candidates: Vec<Candidate> = (0..300u32)
+        .map(|i| candidate(&format!("h{i}.example.com"), "sid", CHROME_SIGN_IN + 100))
+        .collect();
+    candidates.push(candidate("h50.example.com", "sid", CHROME_SIGN_IN));
+    candidates.push(candidate("h50.example.com", "sid", CHROME_SIGN_IN + 50));
+
+    let held = held_newer(&target, &candidates).unwrap();
+    let mut expected: Vec<bool> = (0..300u32).map(|i| i > 100).collect();
+    expected.push(true); // h50 created at +50 > +0
+    expected.push(false); // h50 created at +50 == +50
+    assert_eq!(held, expected);
+}

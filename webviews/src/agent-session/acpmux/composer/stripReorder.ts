@@ -101,6 +101,19 @@ function finishSlides(chip: HTMLElement) {
 /// The chip inside a slot: what moves on screen (the slot itself draws nothing, display: contents).
 const chipOf = (slot: HTMLElement) => slot.querySelector<HTMLElement>(".acpmux-attachment") ?? slot;
 
+/// The staged chip for `id` in `strip`, looked up directly by its slot index without scanning every chip.
+function chipAt(strip: HTMLElement, ids: readonly string[], id: string): HTMLElement | undefined {
+  const index = ids.indexOf(id);
+  if (index < 0) return undefined;
+  const slot = strip.querySelector<HTMLElement>(`[data-attachment-index="${index}"]`);
+  return slot ? chipOf(slot) : undefined;
+}
+
+/// Writes `chip.style.translate` only when the value actually changes.
+function setChipTranslate(chip: HTMLElement, value: string) {
+  if (chip.style.translate !== value) chip.style.translate = value;
+}
+
 /// Each staged chip of `strip` by id, in the strip's order.
 function chipsById(strip: HTMLElement, ids: readonly string[]): Map<string, HTMLElement> {
   const chips = new Map<string, HTMLElement>();
@@ -167,7 +180,7 @@ export function useStripReorder(
   follow.current = () => {
     const drag = ride.current;
     if (!strip || !drag) return;
-    const chip = chipsById(strip, live.current.ids).get(drag.id);
+    const chip = chipAt(strip, live.current.ids, drag.id);
     if (!chip) return;
     const box = chip.getBoundingClientRect();
     const bounds = strip.getBoundingClientRect();
@@ -179,7 +192,7 @@ export function useStripReorder(
       bounds.left,
       bounds.right,
     );
-    chip.style.translate = `${offset}px 0`;
+    setChipTranslate(chip, `${offset}px 0`);
   };
   // A move re-lays the strip: the chips the dragged one passed slide from their old slots to their
   // new ones, and the dragged one stays under the pointer.
@@ -207,29 +220,79 @@ export function useStripReorder(
           pointer: number;
           moved: boolean;
           dragged: boolean;
+          rtl: boolean;
+          bounds: { top: number; bottom: number; left: number; right: number } | undefined;
         }
       | undefined;
+    let dragFrame = 0;
+    const cancelDragFrame = () => {
+      if (dragFrame) {
+        cancelAnimationFrame(dragFrame);
+        dragFrame = 0;
+      }
+    };
     const canReorder = () => Boolean(live.current.onReorder) && live.current.ids.length > 1;
     const slotOf = (target: EventTarget | null) =>
       target instanceof Element ? (target.closest(SLOT) as HTMLElement | null) : null;
     const idOf = (slot: HTMLElement | null) =>
       slot ? live.current.ids[Number(slot.dataset.attachmentIndex)] : undefined;
-    // The other chips' centers where their slots put them: a chip mid-slide counts at its new slot.
-    const centers = (skip: string) =>
-      [...strip.querySelectorAll<HTMLElement>(SLOT)]
-        .filter((slot) => idOf(slot) !== skip)
-        .map((slot) => {
-          const chip = chipOf(slot);
-          const box = chip.getBoundingClientRect();
-          return box.left - translateOf(chip) + box.width / 2;
-        });
+    // FastDOM read-then-write pass for a coalesced drag frame: measures strip bounds and every slot
+    // once, reuses those slot lefts for FLIP slides on reorder, and writes the dragged chip translate
+    // without triggering a second DOM walk or style read.
+    const applyDragMove = () => {
+      dragFrame = 0;
+      const active = press;
+      const drag = ride.current;
+      if (!active || !active.dragged || !drag) return;
+      const { ids: order, onReorder: reorder } = live.current;
+      const bounds = strip.getBoundingClientRect();
+      active.bounds = bounds;
+      const otherCenters: number[] = [];
+      let draggedChip: HTMLElement | undefined;
+      let draggedSlotLeft = 0;
+      let draggedWidth = 0;
+      let measuredLefts: Map<string, number> | undefined;
+      for (const slot of strip.querySelectorAll<HTMLElement>(SLOT)) {
+        const id = idOf(slot);
+        if (id === undefined) continue;
+        const chip = chipOf(slot);
+        const box = chip.getBoundingClientRect();
+        const slotLeft = box.left - translateOf(chip);
+        if (!measuredLefts) measuredLefts = new Map<string, number>();
+        measuredLefts.set(id, slotLeft);
+        if (id === active.id) {
+          draggedChip = chip;
+          draggedSlotLeft = slotLeft;
+          draggedWidth = box.width;
+        } else {
+          otherCenters.push(slotLeft + box.width / 2);
+        }
+      }
+      const index = dropIndex(drag.pointerX, otherCenters, active.rtl);
+      if (order.indexOf(active.id) !== index && reorder) {
+        // Where every chip sits before the move, so the re-laid strip slides them from there.
+        before.current = measuredLefts;
+        reorder(active.id, index);
+      }
+      if (draggedChip) {
+        const offset = followOffset(drag.pointerX, drag.grab, draggedSlotLeft, draggedWidth, bounds.left, bounds.right);
+        setChipTranslate(draggedChip, `${offset}px 0`);
+      }
+    };
+    const scheduleDragMove = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        applyDragMove();
+        return;
+      }
+      if (!dragFrame) dragFrame = requestAnimationFrame(applyDragMove);
+    };
     // Release: the dragged chip glides from under the pointer into its slot.
     const settle = (id: string) => {
       ride.current = undefined;
-      const chip = chipsById(strip, live.current.ids).get(id);
+      const chip = chipAt(strip, live.current.ids, id);
       if (!chip) return;
       const offset = Number.parseFloat(chip.style.translate) || 0;
-      chip.style.translate = "";
+      setChipTranslate(chip, "");
       if (offset && !reducedMotion()) slide(chip, offset);
     };
     const down = (event: PointerEvent) => {
@@ -246,6 +309,8 @@ export function useStripReorder(
         pointer: event.pointerId,
         moved: false,
         dragged: false,
+        rtl: false,
+        bounds: undefined,
       };
     };
     const move = (event: PointerEvent) => {
@@ -260,7 +325,7 @@ export function useStripReorder(
         tornOff(
           event.clientX,
           event.clientY,
-          strip.getBoundingClientRect(),
+          press.bounds ?? (press.bounds = strip.getBoundingClientRect()),
           view?.innerWidth ?? Infinity,
           view?.innerHeight ?? Infinity,
         ) &&
@@ -272,6 +337,7 @@ export function useStripReorder(
       if (!press.moved) {
         if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < DRAG_SLOP_PX) return;
         press.moved = true;
+        press.bounds = strip.getBoundingClientRect();
         try {
           // Held past the strip's edges, so its moves still come here for a drag out.
           strip.setPointerCapture?.(event.pointerId);
@@ -284,7 +350,8 @@ export function useStripReorder(
       if (!canReorder()) return;
       if (!press.dragged) {
         press.dragged = true;
-        const chip = chipsById(strip, live.current.ids).get(press.id);
+        press.rtl = getComputedStyle(strip).direction === "rtl";
+        const chip = chipAt(strip, live.current.ids, press.id);
         // A slide or settle still running on it stops: the chip is picked up where its slot is.
         if (chip) finishSlides(chip);
         const left = chip ? chip.getBoundingClientRect().left : press.x;
@@ -293,17 +360,10 @@ export function useStripReorder(
       }
       const drag = ride.current;
       if (drag) drag.pointerX = event.clientX;
-      const { ids: order, onReorder: reorder } = live.current;
-      const rtl = getComputedStyle(strip).direction === "rtl";
-      const index = dropIndex(event.clientX, centers(press.id), rtl);
-      if (order.indexOf(press.id) !== index && reorder) {
-        // Where every chip sits before the move, so the re-laid strip slides them from there.
-        before.current = slotLefts(chipsById(strip, order));
-        reorder(press.id, index);
-      }
-      follow.current();
+      scheduleDragMove();
     };
     const end = () => {
+      cancelDragFrame();
       if (press?.dragged) {
         settle(press.id);
         setDragging(undefined);
@@ -312,6 +372,13 @@ export function useStripReorder(
     };
     const up = (event: PointerEvent) => {
       if (!press || event.pointerId !== press.pointer) return;
+      if (event.type === "pointerup" && dragFrame && press.dragged) {
+        cancelDragFrame();
+        if (ride.current) ride.current.pointerX = event.clientX;
+        applyDragMove();
+      } else {
+        cancelDragFrame();
+      }
       if (press.moved) {
         // The press was a drag: the click it ends with opens nothing and removes nothing.
         const swallow = (click: MouseEvent) => {
@@ -354,6 +421,7 @@ export function useStripReorder(
     view?.addEventListener("pointercancel", away, true);
     view?.addEventListener("blur", end);
     return () => {
+      cancelDragFrame();
       view?.removeEventListener("pointerup", away, true);
       view?.removeEventListener("pointercancel", away, true);
       view?.removeEventListener("blur", end);

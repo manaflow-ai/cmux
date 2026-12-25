@@ -1,5 +1,6 @@
 public import CmuxNextSettings
 public import Foundation
+import CmuxNextCompat
 
 /// What the app asks the Cloud control plane about the plan's included models, for Settings > Cloud > Included models
 /// and Settings > Accounts > Billing: the inference status, the data tier's switch, the account's usage and a credit
@@ -75,7 +76,7 @@ public nonisolated struct CloudIncludedInference: Sendable {
 
     /// Sends `change`, then answers the status after it. A refused change throws and nothing is read.
     @concurrent public func set(_ change: Change) async throws -> JSONValue {
-        _ = try await Self.object(call("PUT", Self.retentionPath, JSONEncoder().encode(change.body)))
+        _ = try await Self.object(call("PUT", Self.retentionPath, JSONCoders.encode(change.body)))
         return try await status()
     }
 
@@ -96,7 +97,7 @@ public nonisolated struct CloudIncludedInference: Sendable {
     @concurrent public func checkoutURL(pack: String, returnTo: URL) async -> URL? {
         let body: JSONValue = ["kind": "inference", "pack": .string(pack), "success_url": .string(returnTo.absoluteString),
                                "cancel_url": .string(returnTo.absoluteString)]
-        guard let data = try? JSONEncoder().encode(body), let answer = try? await Self.object(call("POST", Self.checkoutPath, data)),
+        guard let data = try? JSONCoders.encode(body), let answer = try? await Self.object(call("POST", Self.checkoutPath, data)),
               let raw = answer["url"]?.stringValue, let url = URL(string: raw), url.scheme?.lowercased() == "https" else { return nil }
         return url
     }

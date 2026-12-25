@@ -19,73 +19,108 @@ pub struct Sun {
 /// The vertical sky gradient (`stops` by height, 0 top) with the sun's glow over it.
 pub fn sky(canvas: &mut Canvas, stops: &[(f32, Rgb)], sun: Sun) {
     let (u, h) = (canvas.unit(), canvas.height as f32);
-    canvas.shade(|x, y, _| {
-        let (dx, dy) = (x / u - sun.x, y / u - sun.y);
-        let d2 = dx * dx + dy * dy;
-        let glow = sun.core * (-d2 * 22.0).exp() + sun.halo * (-d2.sqrt() * 2.2).exp();
-        gradient(stops, y / h).plus(sun.color.scale(glow))
+    let (w, height) = (canvas.width, canvas.height);
+    let row_base: Vec<Rgb> = (0..height).map(|yi| gradient(stops, (yi as f32 + 0.5) / h)).collect();
+    canvas.shade_rows_par(0, 0, w, height, |yi, x0, row| {
+        let base = row_base.get(yi).copied().unwrap_or_default();
+        let dy = (yi as f32 + 0.5) / u - sun.y;
+        let dy2 = dy * dy;
+        for (dx_i, pixel) in row.iter_mut().enumerate() {
+            let dx = (x0 + dx_i) as f32 + 0.5;
+            let dx = dx / u - sun.x;
+            let d2 = dx * dx + dy2;
+            let glow = sun.core * (-d2 * 22.0).exp() + sun.halo * (-d2.sqrt() * 2.2).exp();
+            *pixel = base.plus(sun.color.scale(glow));
+        }
     });
 }
 
 /// Soft white cloud wisps, stretched sideways, thinning toward `floor` (a height fraction).
 pub fn clouds(canvas: &mut Canvas, seed: u64, amount: f32, floor: f32, puffiness: f32) {
     let (u, h) = (canvas.unit(), canvas.height as f32);
+    let (w, height) = (canvas.width, canvas.height);
     let seed = seed ^ 0xC10D;
-    canvas.shade(|x, y, c| {
-        let (px, py) = (x / u, y / u);
-        let warp = fbm(px * 0.8, py * 0.8, seed ^ 7, 3);
-        let n = fbm(px * 0.9 * puffiness + warp * 1.4, py * 2.4 * puffiness + warp, seed, 6);
-        let shape = smoothstep(0.50, 0.78, n);
-        // Lit tops, slightly shaded undersides.
-        let lit = smoothstep(
-            0.45,
-            0.85,
-            fbm(px * 0.9 * puffiness + warp * 1.4, (py - 0.02) * 2.4 * puffiness + warp, seed, 6),
-        );
+    let y1 = ((floor * h).ceil().max(0.0) as usize).min(height);
+    if y1 == 0 {
+        return;
+    }
+    canvas.shade_rows_par(0, 0, w, y1, |yi, x0, row| {
+        let y = yi as f32 + 0.5;
         let fade = 1.0 - smoothstep(floor * 0.6, floor, y / h);
-        let white = Rgb::WHITE.mix(Rgb::new(0.72, 0.82, 0.95), (1.0 - lit) * 0.5);
-        c.mix(white, shape * amount * fade)
+        if fade <= 0.0 {
+            return;
+        }
+        let py = y / u;
+        let py_scaled = py * 2.4 * puffiness;
+        let py_lit = (py - 0.02) * 2.4 * puffiness;
+        for (dx_i, pixel) in row.iter_mut().enumerate() {
+            let px = ((x0 + dx_i) as f32 + 0.5) / u;
+            let warp = fbm(px * 0.8, py * 0.8, seed ^ 7, 3);
+            let n = fbm(px * 0.9 * puffiness + warp * 1.4, py_scaled + warp, seed, 6);
+            let shape = smoothstep(0.50, 0.78, n);
+            if shape <= 0.0 {
+                continue;
+            }
+            // Lit tops, slightly shaded undersides.
+            let lit = smoothstep(
+                0.45,
+                0.85,
+                fbm(px * 0.9 * puffiness + warp * 1.4, py_lit + warp, seed, 6),
+            );
+            let white = Rgb::WHITE.mix(Rgb::new(0.72, 0.82, 0.95), (1.0 - lit) * 0.5);
+            *pixel = pixel.mix(white, shape * amount * fade);
+        }
     });
 }
 
 /// Rays fanning out of the sun, each a soft wedge of light.
 pub fn rays(canvas: &mut Canvas, sun: Sun, seed: u64, amount: f32) {
     let u = canvas.unit();
-    canvas.shade(|x, y, c| {
-        let (dx, dy) = (x / u - sun.x, y / u - sun.y);
-        let d = (dx * dx + dy * dy).sqrt().max(1e-4);
-        let (ax, ay) = (dx / d, dy / d);
-        let n = value(ax * 6.0 + 50.0, ay * 6.0 + 50.0, seed ^ 0x4A75);
-        let fine = value(ax * 19.0 + 9.0, ay * 19.0 + 9.0, seed ^ 0x77);
-        let ray = (n * 0.75 + fine * 0.25).powf(4.0) * 3.0;
-        c.screen(sun.color, ray * amount * (-d * 1.1).exp() * smoothstep(0.0, 0.12, d))
+    let (w, height) = (canvas.width, canvas.height);
+    canvas.shade_rows_par(0, 0, w, height, |yi, x0, row| {
+        let dy = (yi as f32 + 0.5) / u - sun.y;
+        let dy2 = dy * dy;
+        for (dx_i, pixel) in row.iter_mut().enumerate() {
+            let dx = ((x0 + dx_i) as f32 + 0.5) / u - sun.x;
+            let d = (dx * dx + dy2).sqrt().max(1e-4);
+            let (ax, ay) = (dx / d, dy / d);
+            let n = value(ax * 6.0 + 50.0, ay * 6.0 + 50.0, seed ^ 0x4A75);
+            let fine = value(ax * 19.0 + 9.0, ay * 19.0 + 9.0, seed ^ 0x77);
+            let ray = (n * 0.75 + fine * 0.25).powf(4.0) * 3.0;
+            *pixel =
+                pixel.screen(sun.color, ray * amount * (-d * 1.1).exp() * smoothstep(0.0, 0.12, d));
+        }
     });
 }
 
 /// Long, thin streaks of light crossing the frame from the sun, like a lens catching it.
 pub fn streaks(canvas: &mut Canvas, sun: Sun, rng: &mut Rng, count: usize, amount: f32) {
     let u = canvas.unit();
+    let (w, height) = (canvas.width, canvas.height);
     let lines: Vec<(f32, f32, f32, f32)> = (0..count)
         .map(|_| {
             let angle = rng.range(0.15, 1.2);
             (angle.cos(), angle.sin(), rng.range(0.0015, 0.006), rng.range(0.3, 1.0))
         })
         .collect();
-    canvas.shade(|x, y, c| {
-        let (px, py) = (x / u - sun.x, y / u - sun.y);
-        let mut light = 0.0;
-        for &(cx, cy, width, strength) in &lines {
-            let along = px * cx + py * cy;
-            let across = px * cy - py * cx;
-            if along > 0.0 {
-                let w = width * (1.0 + along * 1.5);
-                light += strength
-                    * (-(across / w).powi(2)).exp()
-                    * (-along * 0.9).exp()
-                    * smoothstep(0.0, 0.2, along);
+    canvas.shade_rows_par(0, 0, w, height, |yi, x0, row| {
+        let py = (yi as f32 + 0.5) / u - sun.y;
+        for (dx_i, pixel) in row.iter_mut().enumerate() {
+            let px = ((x0 + dx_i) as f32 + 0.5) / u - sun.x;
+            let mut light = 0.0;
+            for &(cx, cy, width, strength) in &lines {
+                let along = px * cx + py * cy;
+                let across = px * cy - py * cx;
+                if along > 0.0 {
+                    let w = width * (1.0 + along * 1.5);
+                    light += strength
+                        * (-(across / w).powi(2)).exp()
+                        * (-along * 0.9).exp()
+                        * smoothstep(0.0, 0.2, along);
+                }
             }
+            *pixel = pixel.screen(sun.color, light * amount);
         }
-        c.screen(sun.color, light * amount)
     });
 }
 
@@ -134,58 +169,136 @@ impl Ribbon {
     }
 }
 
+#[derive(Clone, Copy)]
+struct RibbonCol {
+    fade: f32,
+    center: f32,
+    th: f32,
+}
+
 pub fn ribbon(canvas: &mut Canvas, r: Ribbon) {
     let u = canvas.unit();
     let hair = 1.0 / u;
-    canvas.shade(|x, y, c| {
-        let (px, py) = (x / u, y / u);
+    let (w, height) = (canvas.width, canvas.height);
+    let mut cols: Vec<Option<RibbonCol>> = Vec::with_capacity(w);
+    let mut x_first = w;
+    let mut x_last = 0usize;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for xi in 0..w {
+        let px = (xi as f32 + 0.5) / u;
         let fade = smoothstep(r.span.0, r.span.0 + 0.35, px)
             * (1.0 - smoothstep(r.span.1 - 0.35, r.span.1, px));
         if fade <= 0.0 {
-            return c;
+            cols.push(None);
+            continue;
         }
         let pinch = 0.5 + 0.5 * (r.pinch.0 * px + r.pinch.1).sin();
         let th = r.thickness * (0.08 + 0.92 * pinch * pinch) + hair;
-        let d = (py - r.center(px)) / th;
-        let ad = d.abs();
-        if ad > 2.5 {
-            return c;
+        let center = r.center(px);
+        let reach = 2.5 * th;
+        min_y = min_y.min((center - reach) * u);
+        max_y = max_y.max((center + reach) * u);
+        x_first = x_first.min(xi);
+        x_last = xi + 1;
+        cols.push(Some(RibbonCol { fade, center, th }));
+    }
+    if x_first >= x_last || !min_y.is_finite() {
+        return;
+    }
+    let y0 = (min_y.floor().max(0.0) as usize).min(height);
+    let y1 = ((max_y.ceil().max(0.0) as usize) + 1).min(height);
+    canvas.shade_rows_par(x_first, y0, x_last, y1, |yi, x0, row| {
+        let py = (yi as f32 + 0.5) / u;
+        for (dx_i, pixel) in row.iter_mut().enumerate() {
+            let Some(col) = cols.get(x0 + dx_i).and_then(|c| *c) else {
+                continue;
+            };
+            let d = (py - col.center) / col.th;
+            let ad = d.abs();
+            if ad > 2.5 {
+                continue;
+            }
+            // The band: brighter toward its upper edge, like light catching a curved sheet.
+            let body = smoothstep(1.0 + hair / col.th, 1.0 - hair / col.th, ad)
+                * (0.18 + 0.32 * smoothstep(1.0, -1.0, d));
+            // Bright hairlines along both edges, the top one stronger.
+            let edge_w = (1.4 * hair) / col.th;
+            let top = (-((d + 1.0) / edge_w).powi(2)).exp() * 0.9;
+            let bottom = (-((d - 1.0) / edge_w).powi(2)).exp() * 0.45;
+            let glow = (-(ad - 1.0).max(0.0) * 5.0).exp() * 0.06;
+            *pixel = pixel.screen(r.color, (body + top + bottom + glow) * r.alpha * col.fade);
         }
-        // The band: brighter toward its upper edge, like light catching a curved sheet.
-        let body = smoothstep(1.0 + hair / th, 1.0 - hair / th, ad)
-            * (0.18 + 0.32 * smoothstep(1.0, -1.0, d));
-        // Bright hairlines along both edges, the top one stronger.
-        let edge_w = (1.4 * hair) / th;
-        let top = (-((d + 1.0) / edge_w).powi(2)).exp() * 0.9;
-        let bottom = (-((d - 1.0) / edge_w).powi(2)).exp() * 0.45;
-        let glow = (-(ad - 1.0).max(0.0) * 5.0).exp() * 0.06;
-        c.screen(r.color, (body + top + bottom + glow) * r.alpha * fade)
     });
 }
 
 /// Faint stars, denser and brighter toward the top.
 pub fn stars(canvas: &mut Canvas, seed: u64, floor: f32) {
-    let h = canvas.height as f32;
+    let (w, height) = (canvas.width, canvas.height);
+    let h = height as f32;
     let cell = (canvas.unit() / 140.0).max(3.0);
-    canvas.shade(|x, y, c| {
-        let (cx, cy) = ((x / cell).floor(), (y / cell).floor());
-        let n = hash2(cx as i32, cy as i32, seed ^ 0x57A8);
-        if n < 0.965 {
-            return c;
+    let y_limit = height;
+    let max_cx = (((w as f32 - 0.5) / cell).floor().max(0.0) as i32) + 1;
+    let max_cy = (((y_limit as f32 - 0.5) / cell).floor().max(0.0) as i32) + 1;
+    let star_color = Rgb::new(0.85, 0.92, 1.0);
+    for iy in 0..=max_cy {
+        let cy = iy as f32;
+        let py_start = ((cy * cell - 0.5).floor().max(0.0) as usize).min(y_limit);
+        let py_end = ((((cy + 1.0) * cell).ceil().max(0.0) as usize) + 1).min(y_limit);
+        for ix in 0..=max_cx {
+            let n = hash2(ix, iy, seed ^ 0x57A8);
+            if n < 0.965 {
+                continue;
+            }
+            let cx = ix as f32;
+            let ox = hash2(ix, iy, seed ^ 0x51) * cell;
+            let oy = hash2(ix, iy, seed ^ 0x52) * cell;
+            let sx = cx * cell + ox;
+            let sy = cy * cell + oy;
+            let size = 0.5 + (n - 0.965) * 30.0;
+            let size2 = size * size;
+            let brightness = 0.4 + (n - 0.965) * 18.0;
+            let px_start = ((cx * cell - 0.5).floor().max(0.0) as usize).min(w);
+            let px_end = ((((cx + 1.0) * cell).ceil().max(0.0) as usize) + 1).min(w);
+            for yi in py_start..py_end {
+                let y = yi as f32 + 0.5;
+                if (y / cell).floor() as i32 != iy {
+                    continue;
+                }
+                let fade = 1.0 - smoothstep(0.0, floor, y / h);
+                let dy = y - sy;
+                let dy2 = dy * dy;
+                if let Some(row) = canvas.row_mut(yi)
+                    && let Some(span) = row.get_mut(px_start..px_end)
+                {
+                    for (dx_i, pixel) in span.iter_mut().enumerate() {
+                        let x = (px_start + dx_i) as f32 + 0.5;
+                        if (x / cell).floor() as i32 != ix {
+                            continue;
+                        }
+                        let dx = x - sx;
+                        let star = (-(dx * dx + dy2) / size2).exp() * fade;
+                        *pixel = pixel.screen(star_color, star * brightness);
+                    }
+                }
+            }
         }
-        let ox = hash2(cx as i32, cy as i32, seed ^ 0x51) * cell;
-        let oy = hash2(cx as i32, cy as i32, seed ^ 0x52) * cell;
-        let (dx, dy) = (x - (cx * cell + ox), y - (cy * cell + oy));
-        let size = 0.5 + (n - 0.965) * 30.0;
-        let star =
-            (-(dx * dx + dy * dy) / (size * size)).exp() * (1.0 - smoothstep(0.0, floor, y / h));
-        c.screen(Rgb::new(0.85, 0.92, 1.0), star * (0.4 + (n - 0.965) * 18.0))
-    });
+    }
+}
+
+#[derive(Clone, Copy)]
+struct AuroraCol {
+    line: f32,
+    up_scale: f32,
+    rays: f32,
+    presence: f32,
+    strength: f32,
 }
 
 /// Aurora curtains: folds of light hanging from a wavering line, rays rising from it.
 pub fn aurora(canvas: &mut Canvas, rng: &mut Rng, curtains: usize, colors: [Rgb; 3], amount: f32) {
     let u = canvas.unit();
+    let (w, height) = (canvas.width, canvas.height);
     let [low, mid, high] = colors;
     let seed = rng.next_u64();
     let folds: Vec<(f32, f32, f32, f32, f32)> = (0..curtains)
@@ -200,17 +313,17 @@ pub fn aurora(canvas: &mut Canvas, rng: &mut Rng, curtains: usize, colors: [Rgb;
             )
         })
         .collect();
-    canvas.shade(|x, y, c| {
-        let (px, py) = (x / u, y / u);
-        let mut out = c;
+    if folds.is_empty() {
+        return;
+    }
+    // Every noise octave and wave term depends only on `px`, never `py`: precompute once per column.
+    let mut table: Vec<AuroraCol> = Vec::with_capacity(w.saturating_mul(folds.len()));
+    for xi in 0..w {
+        let px = (xi as f32 + 0.5) / u;
         for (k, &(base, amp, freq, phase, strength)) in folds.iter().enumerate() {
             let k = k as u64;
             let wander = fbm(px * 0.9, k as f32 * 3.0, seed ^ k, 4) - 0.5;
             let line = base + amp * (freq * px + phase).sin() + 0.12 * wander;
-            let dy = py - line;
-            let fall =
-                if dy > 0.0 { (-dy / 0.018).exp() } else { (dy / (0.15 + 0.08 * wander)).exp() };
-            // Curtains come and go along the sky rather than spanning it.
             let presence = smoothstep(
                 0.3,
                 0.56,
@@ -219,13 +332,37 @@ pub fn aurora(canvas: &mut Canvas, rng: &mut Rng, curtains: usize, colors: [Rgb;
             let warp = fbm(px * 2.0, 0.5 + k as f32, seed ^ 0xF0 ^ k, 3) * 3.0;
             let striae = value(px * 34.0 + warp * 6.0, k as f32 * 5.0, seed ^ 0xA1 ^ k);
             let rays = 0.2 + 0.8 * striae * striae;
-            let height = (-dy).max(0.0);
-            let color = low
-                .mix(mid, smoothstep(0.02, 0.14, height))
-                .mix(high, smoothstep(0.12, 0.34, height));
-            let core = (-(dy / 0.008).powi(2)).exp() * 0.3;
-            out = out.plus(color.scale((fall * rays + core) * presence * strength * amount));
+            table.push(AuroraCol {
+                line,
+                up_scale: 0.15 + 0.08 * wander,
+                rays,
+                presence,
+                strength,
+            });
         }
-        out
+    }
+    let fold_count = folds.len();
+    canvas.shade_rows_par(0, 0, w, height, |yi, x0, row| {
+        let py = (yi as f32 + 0.5) / u;
+        for (dx_i, pixel) in row.iter_mut().enumerate() {
+            let base_idx = (x0 + dx_i).saturating_mul(fold_count);
+            let Some(cols) = table.get(base_idx..base_idx.saturating_add(fold_count)) else {
+                continue;
+            };
+            let mut out = *pixel;
+            for col in cols {
+                let dy = py - col.line;
+                let fall = if dy > 0.0 { (-dy / 0.018).exp() } else { (dy / col.up_scale).exp() };
+                let height = (-dy).max(0.0);
+                let color = low
+                    .mix(mid, smoothstep(0.02, 0.14, height))
+                    .mix(high, smoothstep(0.12, 0.34, height));
+                let core = (-(dy / 0.008).powi(2)).exp() * 0.3;
+                out = out.plus(
+                    color.scale((fall * col.rays + core) * col.presence * col.strength * amount),
+                );
+            }
+            *pixel = out;
+        }
     });
 }

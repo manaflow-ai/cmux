@@ -3,6 +3,7 @@
 //! whose facts are attributes, so a small reader serves it without an XML
 //! library in the app.
 use serde::Serialize;
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Frame {
@@ -34,59 +35,114 @@ impl Element {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unreadable;
 
+fn parse_bound_number(part: &str) -> Option<f64> {
+    if part.len() <= 15 && part.bytes().all(|byte| byte.is_ascii_digit()) {
+        let mut value: u64 = 0;
+        for byte in part.bytes() {
+            value = value * 10 + u64::from(byte - b'0');
+        }
+        return Some(value as f64);
+    }
+    part.parse::<f64>().ok()
+}
+
 /// "[105,525][420,630]" -> a rect in dp.
 pub fn frame(bounds: &str, pixels_per_point: f64) -> Frame {
-    let numbers: Vec<f64> = bounds
-        .split(|ch: char| !ch.is_numeric() && ch != '-')
+    let mut nums = bounds
+        .split(
+            |ch: char| {
+                if ch.is_ascii() { !ch.is_ascii_digit() && ch != '-' } else { !ch.is_numeric() }
+            },
+        )
         .filter(|part| !part.is_empty())
-        .filter_map(|part| part.parse().ok())
-        .collect();
-    let [left, top, right, bottom] = numbers.as_slice() else {
+        .filter_map(parse_bound_number);
+    let (Some(left), Some(top), Some(right), Some(bottom), None) =
+        (nums.next(), nums.next(), nums.next(), nums.next(), nums.next())
+    else {
         return ZERO;
     };
     let s = pixels_per_point;
     Frame { x: left / s, y: top / s, width: (right - left) / s, height: (bottom - top) / s }
 }
 
-fn decode_entities(text: &str) -> Result<String, Unreadable> {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some((before, after)) = rest.split_once('&') {
-        out.push_str(before);
-        let (name, tail) = after.split_once(';').ok_or(Unreadable)?;
-        let ch = match name {
-            "amp" => '&',
-            "lt" => '<',
-            "gt" => '>',
-            "quot" => '"',
-            "apos" => '\'',
-            _ => {
-                let code = if let Some(hex) =
-                    name.strip_prefix("#x").or_else(|| name.strip_prefix("#X"))
-                {
+fn decode_entity_name(name: &str) -> Result<char, Unreadable> {
+    match name {
+        "amp" => Ok('&'),
+        "lt" => Ok('<'),
+        "gt" => Ok('>'),
+        "quot" => Ok('"'),
+        "apos" => Ok('\''),
+        _ => {
+            let code =
+                if let Some(hex) = name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")) {
                     u32::from_str_radix(hex, 16).map_err(|_| Unreadable)?
                 } else if let Some(decimal) = name.strip_prefix('#') {
                     decimal.parse().map_err(|_| Unreadable)?
                 } else {
                     return Err(Unreadable);
                 };
-                char::from_u32(code).ok_or(Unreadable)?
-            }
-        };
-        out.push(ch);
-        rest = tail;
+            char::from_u32(code).ok_or(Unreadable)
+        }
     }
-    out.push_str(rest);
-    Ok(out)
 }
 
-/// The attributes of a start tag's body (after its name).
-fn attributes(mut body: &str) -> Result<Vec<(String, String)>, Unreadable> {
-    let mut out = Vec::new();
+fn validate_entities(mut rest: &str) -> Result<(), Unreadable> {
+    while let Some((_, after)) = rest.split_once('&') {
+        let (name, tail) = after.split_once(';').ok_or(Unreadable)?;
+        let _ = decode_entity_name(name)?;
+        rest = tail;
+    }
+    Ok(())
+}
+
+/// Normalizes literal XML attribute whitespace (`\n`, `\r`, `\t` -> `' '`) and
+/// decodes validated entities in one pass, borrowing directly when neither is present.
+fn decode_attr_value(raw: &str) -> Cow<'_, str> {
+    if !raw.as_bytes().iter().any(|byte| matches!(byte, b'&' | b'\n' | b'\r' | b'\t')) {
+        return Cow::Borrowed(raw);
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    let push_normalized = |dst: &mut String, segment: &str| {
+        for ch in segment.chars() {
+            dst.push(if matches!(ch, '\n' | '\r' | '\t') { ' ' } else { ch });
+        }
+    };
+    while let Some((before, after)) = rest.split_once('&') {
+        push_normalized(&mut out, before);
+        if let Some((name, tail)) = after.split_once(';') {
+            if let Ok(ch) = decode_entity_name(name) {
+                out.push(ch);
+            }
+            rest = tail;
+        } else {
+            break;
+        }
+    }
+    push_normalized(&mut out, rest);
+    Cow::Owned(out)
+}
+
+#[derive(Default)]
+struct NodeAttrs<'a> {
+    class: Option<&'a str>,
+    text: Option<&'a str>,
+    content_desc: Option<&'a str>,
+    resource_id: Option<&'a str>,
+    bounds: Option<&'a str>,
+}
+
+/// Validates every attribute in a start tag's body without heap allocations,
+/// capturing only the five attributes `<node>` reads (first occurrence wins).
+fn parse_attributes<'a>(
+    mut body: &'a str,
+    capture_node: bool,
+) -> Result<NodeAttrs<'a>, Unreadable> {
+    let mut attrs = NodeAttrs::default();
     loop {
         body = body.trim_start();
         if body.is_empty() {
-            return Ok(out);
+            return Ok(attrs);
         }
         let (name, value) = body.split_once('=').ok_or(Unreadable)?;
         let name = name.trim();
@@ -99,15 +155,29 @@ fn attributes(mut body: &str) -> Result<Vec<(String, String)>, Unreadable> {
         if raw.contains('<') {
             return Err(Unreadable);
         }
-        // XML normalizes literal whitespace characters in attribute values to spaces.
-        let normalized = raw.replace(['\n', '\r', '\t'], " ");
-        out.push((name.to_owned(), decode_entities(&normalized)?));
+        validate_entities(raw)?;
+        if capture_node {
+            match name {
+                "class" => {
+                    attrs.class.get_or_insert(raw);
+                }
+                "text" => {
+                    attrs.text.get_or_insert(raw);
+                }
+                "content-desc" => {
+                    attrs.content_desc.get_or_insert(raw);
+                }
+                "resource-id" => {
+                    attrs.resource_id.get_or_insert(raw);
+                }
+                "bounds" => {
+                    attrs.bounds.get_or_insert(raw);
+                }
+                _ => {}
+            }
+        }
         body = tail;
     }
-}
-
-fn attribute<'a>(attributes: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    attributes.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
 }
 
 /// Parses a dump; `pixels_per_point` is the screen's pixels per dp.
@@ -120,7 +190,7 @@ pub fn parse(output: &str, pixels_per_point: f64) -> Result<Element, Unreadable>
     let scale = pixels_per_point.max(0.01);
     let mut stack: Vec<Element> = Vec::new();
     let mut root: Option<Element> = None;
-    let mut open: Vec<String> = Vec::new();
+    let mut open: Vec<&str> = Vec::new();
     let mut rest = text;
     while let Some((before, tag)) = rest.split_once('<') {
         if !before.trim().is_empty() && open.is_empty() {
@@ -138,7 +208,7 @@ pub fn parse(output: &str, pixels_per_point: f64) -> Result<Element, Unreadable>
         rest = after;
         if let Some(name) = inner.strip_prefix('/') {
             let name = name.trim();
-            if open.pop().as_deref() != Some(name) {
+            if open.pop() != Some(name) {
                 return Err(Unreadable);
             }
             end_element(name, &mut stack, &mut root);
@@ -155,26 +225,31 @@ pub fn parse(output: &str, pixels_per_point: f64) -> Result<Element, Unreadable>
         if name.is_empty() || (open.is_empty() && root.is_some()) {
             return Err(Unreadable);
         }
-        let attributes = attributes(attribute_text)?;
+        let attrs = parse_attributes(attribute_text, name == "node")?;
         match name {
             "hierarchy" => {
                 stack.push(Element::new("Screen".into(), String::new(), String::new(), ZERO));
             }
             "node" => {
-                let role = attribute(&attributes, "class").unwrap_or("View");
+                let class = attrs.class.map(decode_attr_value);
+                let role_src = class.as_deref().unwrap_or("View");
                 let role =
-                    role.split('.').rfind(|part| !part.is_empty()).unwrap_or("View").to_owned();
-                let text = attribute(&attributes, "text").unwrap_or("");
-                let label = if text.is_empty() {
-                    attribute(&attributes, "content-desc").unwrap_or("")
-                } else {
-                    text
+                    role_src.split('.').rfind(|part| !part.is_empty()).unwrap_or("View").to_owned();
+                let label = match attrs.text {
+                    Some(raw) if !raw.is_empty() => decode_attr_value(raw).into_owned(),
+                    _ => attrs
+                        .content_desc
+                        .map_or_else(String::new, |raw| decode_attr_value(raw).into_owned()),
                 };
+                let identifier = attrs
+                    .resource_id
+                    .map_or_else(String::new, |raw| decode_attr_value(raw).into_owned());
+                let bounds = attrs.bounds.map(decode_attr_value);
                 stack.push(Element::new(
                     role,
-                    label.to_owned(),
-                    attribute(&attributes, "resource-id").unwrap_or("").to_owned(),
-                    frame(attribute(&attributes, "bounds").unwrap_or(""), scale),
+                    label,
+                    identifier,
+                    frame(bounds.as_deref().unwrap_or(""), scale),
                 ));
             }
             _ => {}
@@ -182,7 +257,7 @@ pub fn parse(output: &str, pixels_per_point: f64) -> Result<Element, Unreadable>
         if closes {
             end_element(name, &mut stack, &mut root);
         } else {
-            open.push(name.to_owned());
+            open.push(name);
         }
     }
     if !open.is_empty() || !rest.trim().is_empty() {

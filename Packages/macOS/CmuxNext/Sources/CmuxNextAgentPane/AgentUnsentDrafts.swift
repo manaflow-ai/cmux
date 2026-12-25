@@ -45,7 +45,7 @@ public final class AgentUnsentDrafts {
         unreadable = UnreadableFile()
         guard let store else { return }
         let data = store.read()
-        if let data, let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
+        if let data, let decoded = try? JSONCoders.decode([String: String].self, from: data) {
             drafts = decoded
             undelivered = decoded
         } else {
@@ -233,7 +233,7 @@ public final class AgentUnsentDrafts {
             // On the file's queue, before the write: an unreadable file is kept beside it, so what
             // it held can still be recovered; a failed move throws, which leaves the file as it is.
             try unreadable.setAside(url)
-            return drafts.isEmpty ? nil : try JSONEncoder().encode(drafts)
+            return drafts.isEmpty ? nil : try JSONCoders.encode(drafts)
         }
     }
 
