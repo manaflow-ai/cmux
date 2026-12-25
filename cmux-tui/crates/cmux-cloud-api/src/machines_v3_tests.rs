@@ -28,6 +28,12 @@ fn api(status: u16, backend: Option<&str>, body: &Value) -> (String, Arc<Mutex<V
             while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
                 head.push(byte[0]);
             }
+            let text = String::from_utf8_lossy(&head).to_ascii_lowercase();
+            let length =
+                text.split("content-length: ").nth(1).and_then(|rest| rest.split('\r').next());
+            let mut body = vec![0; length.map_or(0, |n| n.parse().unwrap())];
+            stream.read_exact(&mut body).unwrap();
+            head.extend(body);
             heads.lock().unwrap().push(String::from_utf8_lossy(&head).into_owned());
             let _ = stream.write_all(answer.as_bytes());
         }
@@ -36,9 +42,23 @@ fn api(status: u16, backend: Option<&str>, body: &Value) -> (String, Arc<Mutex<V
 }
 
 fn ask(origin: &str, auth: Auth, chosen: Option<&str>, args: Value) -> Result<Value, Failure> {
+    call("machine.personal_read", origin, auth, chosen, args)
+}
+
+fn change(origin: &str, args: Value) -> Result<Value, Failure> {
+    call("machine.personal_change", origin, Auth::Owner, Some("v3"), args)
+}
+
+fn call(
+    name: &str,
+    origin: &str,
+    auth: Auth,
+    chosen: Option<&str>,
+    args: Value,
+) -> Result<Value, Failure> {
     let args: Map<String, Value> = args.as_object().unwrap().clone();
     let request = Request {
-        call: "machine.personal_read".into(),
+        call: name.into(),
         api: origin.into(),
         auth,
         credential: "person-token".into(),
@@ -118,4 +138,90 @@ fn a_wrong_id_action_or_credential_sends_nothing() {
     assert!(ask(&origin, Auth::Owner, None, json!({"action": "delete", "id": "m-1"})).is_err());
     assert!(ask(&origin, Auth::Stack, None, json!({"action": "list"})).is_err());
     assert!(seen.lock().unwrap().is_empty());
+}
+
+/// Method, path and body of the one request the stand-in got.
+fn one_request(seen: &Mutex<Vec<String>>) -> (String, Value) {
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    let (head, body) = seen[0].split_once("\r\n\r\n").unwrap();
+    let line = head.lines().next().unwrap().trim_end_matches(" HTTP/1.1").to_owned();
+    (line, serde_json::from_str(body).unwrap_or(Value::Null))
+}
+
+#[test]
+fn a_new_machine_is_asked_for_with_only_what_was_given() {
+    let vm = json!({"id": "m-1", "name": "one", "status": "running", "provider": "v3"});
+    let (origin, seen) = api(201, Some("v3"), &vm);
+    let args = json!({"action": "create", "name": "one", "vcpus": 1, "other": true});
+    assert_eq!(change(&origin, args).unwrap(), json!({"backend": "v3", "machine": vm}));
+    let sent = one_request(&seen);
+    assert_eq!(sent, (format!("POST {MOUNT}"), json!({"name": "one", "vcpus": 1})));
+}
+
+#[test]
+fn a_machine_is_started_stopped_paused_and_resumed_by_its_id() {
+    for action in ["start", "stop", "pause", "resume"] {
+        let vm = json!({"id": "m-1", "status": "running", "action": action, "provider": "v3"});
+        let (origin, seen) = api(200, Some("v3"), &vm);
+        let answer = change(&origin, json!({"action": action, "id": "m-1"})).unwrap();
+        assert_eq!(answer, json!({"backend": "v3", "machine": vm}));
+        assert_eq!(one_request(&seen).0, format!("POST {MOUNT}/m-1/{action}"));
+    }
+}
+
+/// A delete is told as done only when the API says so.
+#[test]
+fn a_delete_names_the_machine_that_is_gone() {
+    let args = json!({"action": "delete", "id": "m-1"});
+    let (origin, seen) = api(200, Some("v3"), &json!({"ok": true, "deleted": true, "id": "m-1"}));
+    assert_eq!(change(&origin, args.clone()).unwrap(), json!({"backend": "v3", "deleted": "m-1"}));
+    assert_eq!(one_request(&seen).0, format!("DELETE {MOUNT}/m-1"));
+    let (origin, _) = api(200, Some("v3"), &json!({"ok": true}));
+    assert!(matches!(change(&origin, args), Err(Failure::Decoding(_))));
+}
+
+/// A command that ends with an error is an answer, not a failure of the call.
+#[test]
+fn a_command_answers_its_exit_code_and_output() {
+    let said = json!({"exitCode": 3, "stdout": "", "stderr": "no\n"});
+    let (origin, seen) = api(200, Some("v3"), &said);
+    let args = json!({"action": "exec", "id": "m-1", "command": "echo no >&2; exit 3"});
+    let answer = change(&origin, args).unwrap();
+    let want = json!({"backend": "v3", "exitCode": 3, "stdout": "", "stderr": "no\n"});
+    assert_eq!(answer, want);
+    let body = json!({"command": "echo no >&2; exit 3", "timeoutMs": 30_000});
+    assert_eq!(one_request(&seen), (format!("POST {MOUNT}/m-1/exec"), body));
+}
+
+#[test]
+fn a_change_that_is_not_one_sends_nothing() {
+    let (origin, seen) = api(200, Some("v3"), &json!({}));
+    for args in [
+        json!({"id": "m-1"}),
+        json!({"action": "list"}),
+        json!({"action": "delete"}),
+        json!({"action": "delete", "id": ".."}),
+        json!({"action": "stop", "id": "a/b"}),
+        json!({"action": "exec", "id": "m-1"}),
+        json!({"action": "exec", "id": "m-1", "command": "true", "timeoutMs": 99}),
+        json!({"action": "exec", "id": "m-1", "command": "true", "timeoutMs": 300_001}),
+        json!({"action": "exec", "id": "m-1", "command": "true", "timeoutMs": "5"}),
+    ] {
+        assert!(change(&origin, args.clone()).is_err(), "{args}");
+    }
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+/// Another backend must never be the one that made, changed or deleted a machine unnoticed.
+#[test]
+fn a_change_answered_by_another_backend_is_a_failure() {
+    for (args, body) in [
+        (json!({"action": "create"}), json!({"id": "m-1"})),
+        (json!({"action": "stop", "id": "m-1"}), json!({"id": "m-1"})),
+        (json!({"action": "delete", "id": "m-1"}), json!({"deleted": true})),
+    ] {
+        let (origin, _) = api(200, Some("v1"), &body);
+        assert!(matches!(change(&origin, args.clone()), Err(Failure::Decoding(_))), "{args}");
+    }
 }

@@ -86,6 +86,7 @@ pub(super) const fn handles(operation: ResourceOperation) -> bool {
             | Op::CloudMachineIo
             | Op::CloudMachineChatAccess
             | Op::CloudMachinePersonalRead
+            | Op::CloudMachinePersonalChange
             | Op::CloudMachineShareChat
             | Op::CloudMachineChatSecrets
             | Op::CloudMachineChiefStart

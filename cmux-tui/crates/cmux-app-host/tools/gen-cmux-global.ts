@@ -65,6 +65,7 @@ const CLOUD_API_CALLS = [
   "cloud.artifacts.read",
   "cloud.machine.chat_access",
   "cloud.machine.personal_read",
+  "cloud.machine.personal_change",
   "cloud.machine.io",
   "cloud.machine.share_chat",
   "cloud.machine.chat_secrets",
