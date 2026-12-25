@@ -487,12 +487,16 @@ for top, dirs, files in os.walk(root):
             links.append(rel); continue
         if not os.path.isfile(full):
             continue
-        digest = hashlib.sha256()
         with open(full, "rb") as handle:
-            for chunk in iter(lambda: handle.read(1 << 20), b""):
-                digest.update(chunk)
+            if hasattr(hashlib, "file_digest"):
+                hex_d = hashlib.file_digest(handle, "sha256").hexdigest()
+            else:
+                digest = hashlib.sha256()
+                for chunk in iter(lambda: handle.read(1 << 20), b""):
+                    digest.update(chunk)
+                hex_d = digest.hexdigest()
         size += os.path.getsize(full)
-        lines.append("%s %s %s" % (digest.hexdigest(), "x" if os.access(full, os.X_OK) else "-", rel))
+        lines.append("%s %s %s" % (hex_d, "x" if os.access(full, os.X_OK) else "-", rel))
 lines.sort(key=lambda line: line.split(" ", 2)[2])
 canary = sys.argv[2] if len(sys.argv) > 2 else ""
 hits = []
@@ -529,42 +533,98 @@ def git_ignored(folder: Path) -> set[str]:
     return {path for path in out.split("\0") if path}
 
 
+_ORIG_OS_WALK = os.walk
+
+
+def _sha256_path(path_str: str) -> str:
+    with open(path_str, "rb") as handle:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+        return digest.hexdigest()
+
+
 def local_manifest(folder: Path, canary: str) -> dict:
     """The manifest of what this Mac should send: MANIFEST_PY's form, over the files a copy keeps."""
     lines, size, left_out = [], 0, {}
     ignored = git_ignored(folder)
-    for top, dirs, files in os.walk(folder):
-        top_path = Path(top)
-        rel_top = os.path.relpath(top, folder)
-        keep = []
-        for name in sorted(dirs):
-            rel = os.path.normpath(os.path.join(rel_top, name))
-            if rel_top == "." and name == ".git":
+    if os.walk is _ORIG_OS_WALK:
+        sep = os.sep
+        stack = [(os.fspath(folder), "")]
+        while stack:
+            cur, rel_dir = stack.pop()
+            top_path = Path(cur)
+            subdirs = []
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        rel = f"{rel_dir}{sep}{name}" if rel_dir else name
+                        try:
+                            is_sym = entry.is_symlink()
+                            if is_sym:
+                                if not rel_dir and name == ".git" and entry.is_dir(follow_symlinks=True):
+                                    continue
+                                left_out["symlink"] = left_out.get("symlink", 0) + 1
+                                continue
+                            if entry.is_dir(follow_symlinks=False):
+                                if not rel_dir and name == ".git":
+                                    continue
+                                why = skipped(rel, True, top_path, name)
+                                if why:
+                                    left_out[why] = left_out.get(why, 0) + 1
+                                else:
+                                    subdirs.append((name, entry.path, rel))
+                                continue
+                            why = "gitignored" if rel in ignored else skipped(rel, False, top_path, name)
+                            if why:
+                                left_out[why] = left_out.get(why, 0) + 1
+                                continue
+                            if not entry.is_file(follow_symlinks=False):
+                                continue
+                            st = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        hex_d = _sha256_path(entry.path)
+                        size += st.st_size
+                        lines.append(f"{hex_d} {'x' if os.access(entry.path, os.X_OK) else '-'} {rel}")
+            except OSError:
                 continue
-            why = "symlink" if (top_path / name).is_symlink() else skipped(rel, True, top_path, name)
-            if why:
-                left_out[why] = left_out.get(why, 0) + 1
-            else:
-                keep.append(name)
-        dirs[:] = keep
-        for name in files:
-            full = top_path / name
-            rel = os.path.normpath(os.path.join(rel_top, name))
-            if full.is_symlink():
-                left_out["symlink"] = left_out.get("symlink", 0) + 1
-                continue
-            why = "gitignored" if rel in ignored else skipped(rel, False, top_path, name)
-            if why:
-                left_out[why] = left_out.get(why, 0) + 1
-                continue
-            if not full.is_file():
-                continue
-            digest = hashlib.sha256()
-            with open(full, "rb") as handle:
-                for chunk in iter(lambda: handle.read(1 << 20), b""):
-                    digest.update(chunk)
-            size += full.stat().st_size
-            lines.append(f"{digest.hexdigest()} {'x' if os.access(full, os.X_OK) else '-'} {rel}")
+            subdirs.sort(reverse=True)
+            for _, spath, srel in subdirs:
+                stack.append((spath, srel))
+    else:
+        for top, dirs, files in os.walk(folder):
+            top_path = Path(top)
+            rel_top = os.path.relpath(top, folder)
+            keep = []
+            for name in sorted(dirs):
+                rel = os.path.normpath(os.path.join(rel_top, name))
+                if rel_top == "." and name == ".git":
+                    continue
+                why = "symlink" if (top_path / name).is_symlink() else skipped(rel, True, top_path, name)
+                if why:
+                    left_out[why] = left_out.get(why, 0) + 1
+                else:
+                    keep.append(name)
+            dirs[:] = keep
+            for name in files:
+                full = top_path / name
+                rel = os.path.normpath(os.path.join(rel_top, name))
+                if full.is_symlink():
+                    left_out["symlink"] = left_out.get("symlink", 0) + 1
+                    continue
+                why = "gitignored" if rel in ignored else skipped(rel, False, top_path, name)
+                if why:
+                    left_out[why] = left_out.get(why, 0) + 1
+                    continue
+                if not full.is_file():
+                    continue
+                hex_d = _sha256_path(os.fspath(full))
+                size += full.stat().st_size
+                lines.append(f"{hex_d} {'x' if os.access(full, os.X_OK) else '-'} {rel}")
     lines.sort(key=lambda line: line.split(" ", 2)[2])
     by_top: dict[str, list[str]] = {}
     for line in lines:

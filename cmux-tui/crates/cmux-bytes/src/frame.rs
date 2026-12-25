@@ -9,10 +9,14 @@
 //! and a reference frame (a chunk the receiver already has) is 34 bytes
 //! whatever the chunk's size.
 
+use std::cell::RefCell;
 use std::io;
 
 /// Most header bytes a frame adds to its raw payload (tag, a 10-byte varint, a dictionary id).
 pub const MAX_OVERHEAD: usize = 1 + 10 + 4;
+
+/// Upper bound on retained thread-local zstd scratch buffer so a rare giant chunk does not stay pinned.
+const MAX_RETAINED_SCRATCH: usize = 2 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoding {
@@ -31,7 +35,34 @@ const TAG_ZSTD: u8 = 1;
 const TAG_ZSTD_DICT: u8 = 2;
 const TAG_REF: u8 = 3;
 
+struct ZstdCompressSlot {
+    level: i32,
+    compressor: zstd::bulk::Compressor<'static>,
+    scratch: Vec<u8>,
+}
+
+thread_local! {
+    static ZSTD_COMPRESSOR: RefCell<Option<ZstdCompressSlot>> = const { RefCell::new(None) };
+    static ZSTD_DECOMPRESSOR: RefCell<Option<zstd::bulk::Decompressor<'static>>> =
+        const { RefCell::new(None) };
+}
+
+#[inline]
+fn varint_len(mut v: u64) -> usize {
+    let mut n = 1;
+    while v >= 0x80 {
+        v >>= 7;
+        n += 1;
+    }
+    n
+}
+
+#[inline]
 fn put_varint(out: &mut Vec<u8>, mut v: u64) {
+    if v < 0x80 {
+        out.push(v as u8);
+        return;
+    }
     while v >= 0x80 {
         out.push((v as u8) | 0x80);
         v >>= 7;
@@ -39,9 +70,15 @@ fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     out.push(v as u8);
 }
 
+#[inline]
 fn get_varint(buf: &[u8], at: &mut usize) -> io::Result<u64> {
-    let mut v = 0u64;
-    for shift in (0..70).step_by(7) {
+    let first = *buf.get(*at).ok_or_else(short)?;
+    *at += 1;
+    if first < 0x80 {
+        return Ok(u64::from(first));
+    }
+    let mut v = u64::from(first & 0x7f);
+    for shift in (7..70).step_by(7) {
         let b = *buf.get(*at).ok_or_else(short)?;
         *at += 1;
         v |= u64::from(b & 0x7f) << shift;
@@ -58,6 +95,66 @@ fn array<const N: usize>(b: &[u8]) -> io::Result<[u8; N]> {
 
 fn short() -> io::Error {
     io::Error::new(io::ErrorKind::UnexpectedEof, "short frame")
+}
+
+/// Compresses `raw` using a thread-local `zstd::bulk::Compressor` + scratch buffer, returning a
+/// fully-framed `TAG_ZSTD` packet iff the compressed size is strictly below `limit`.
+fn encode_zstd_if_smaller(raw: &[u8], level: i32, limit: usize) -> Option<Vec<u8>> {
+    ZSTD_COMPRESSOR.with(|cell| {
+        let Ok(mut guard) = cell.try_borrow_mut() else {
+            let payload = zstd::bulk::compress(raw, level).ok()?;
+            if payload.len() >= limit {
+                return None;
+            }
+            let len = raw.len() as u64;
+            let mut out = Vec::with_capacity(1 + varint_len(len) + payload.len());
+            out.push(TAG_ZSTD);
+            put_varint(&mut out, len);
+            out.extend_from_slice(&payload);
+            return Some(out);
+        };
+        let need_new = !matches!(guard.as_ref(), Some(s) if s.level == level);
+        if need_new {
+            let scratch = guard.take().map_or_else(Vec::new, |s| s.scratch);
+            let compressor = zstd::bulk::Compressor::new(level).ok()?;
+            *guard = Some(ZstdCompressSlot { level, compressor, scratch });
+        }
+        let slot = guard.as_mut()?;
+        let bound = zstd::zstd_safe::compress_bound(raw.len());
+        if slot.scratch.len() < bound {
+            slot.scratch.resize(bound, 0);
+        }
+        let written = slot.compressor.compress_to_buffer(raw, slot.scratch.as_mut_slice()).ok();
+        let result = written.and_then(|n| {
+            if n >= limit {
+                return None;
+            }
+            let payload = slot.scratch.get(..n)?;
+            let len = raw.len() as u64;
+            let mut out = Vec::with_capacity(1 + varint_len(len) + n);
+            out.push(TAG_ZSTD);
+            put_varint(&mut out, len);
+            out.extend_from_slice(payload);
+            Some(out)
+        });
+        if slot.scratch.capacity() > MAX_RETAINED_SCRATCH {
+            slot.scratch = Vec::new();
+        }
+        result
+    })
+}
+
+fn zstd_decompress(payload: &[u8], raw_len: usize) -> io::Result<Vec<u8>> {
+    ZSTD_DECOMPRESSOR.with(|cell| {
+        let Ok(mut guard) = cell.try_borrow_mut() else {
+            return zstd::bulk::decompress(payload, raw_len);
+        };
+        let decompressor = match guard.as_mut() {
+            Some(d) => d,
+            None => guard.insert(zstd::bulk::Decompressor::new()?),
+        };
+        decompressor.decompress(payload, raw_len)
+    })
 }
 
 /// Dictionaries by id, for the encoder and decoder.
@@ -95,34 +192,38 @@ pub fn encode(
     keep_ratio: f64,
     dicts: &dyn Dicts,
 ) -> (Vec<u8>, Encoding) {
-    let mut out = Vec::with_capacity(raw.len().min(1 << 20) + MAX_OVERHEAD);
+    let len = raw.len() as u64;
     if want == Encoding::Ref {
+        let mut out = Vec::with_capacity(1 + varint_len(len) + 32);
         out.push(TAG_REF);
-        put_varint(&mut out, raw.len() as u64);
+        put_varint(&mut out, len);
         out.extend_from_slice(blake3::hash(raw).as_bytes());
         return (out, Encoding::Ref);
     }
     let limit = ((raw.len() as f64) * keep_ratio.min(1.0)) as usize;
-    let compressed = match want {
-        Encoding::Zstd(level) => zstd::bulk::compress(raw, level).ok().map(|p| (p, TAG_ZSTD, None)),
+    match want {
+        Encoding::Zstd(level) => {
+            if let Some(out) = encode_zstd_if_smaller(raw, level, limit) {
+                return (out, want);
+            }
+        }
         Encoding::ZstdDict(level, id) => {
-            dicts.compress(id, level, raw).map(|p| (p, TAG_ZSTD_DICT, Some(id)))
+            if let Some(payload) = dicts.compress(id, level, raw)
+                && payload.len() < limit
+            {
+                let mut out = Vec::with_capacity(1 + varint_len(len) + 4 + payload.len());
+                out.push(TAG_ZSTD_DICT);
+                put_varint(&mut out, len);
+                out.extend_from_slice(&id.to_le_bytes());
+                out.extend_from_slice(&payload);
+                return (out, want);
+            }
         }
-        _ => None,
-    };
-    if let Some((payload, tag, dict)) = compressed
-        && payload.len() < limit
-    {
-        out.push(tag);
-        put_varint(&mut out, raw.len() as u64);
-        if let Some(id) = dict {
-            out.extend_from_slice(&id.to_le_bytes());
-        }
-        out.extend_from_slice(&payload);
-        return (out, want);
+        Encoding::Store | Encoding::Ref => {}
     }
+    let mut out = Vec::with_capacity(1 + varint_len(len) + raw.len());
     out.push(TAG_STORE);
-    put_varint(&mut out, raw.len() as u64);
+    put_varint(&mut out, len);
     out.extend_from_slice(raw);
     (out, Encoding::Store)
 }
@@ -155,7 +256,7 @@ pub fn decode(frame: &[u8], dicts: &dyn Dicts) -> io::Result<Decoded> {
             Ok(Decoded::Bytes(body.to_vec()))
         }
         TAG_ZSTD => {
-            let out = zstd::bulk::decompress(frame.get(at..).ok_or_else(short)?, raw_len as usize)?;
+            let out = zstd_decompress(frame.get(at..).ok_or_else(short)?, raw_len as usize)?;
             if out.len() as u64 != raw_len {
                 return Err(bad("zstd length mismatch"));
             }

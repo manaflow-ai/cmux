@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-import CmuxNextCompat
+public import CmuxNextCompat
 public import CmuxNextWakeups
 
 /// The one path from the control socket to main-actor state
@@ -153,15 +153,14 @@ public final class MainActorWorkQueue: Sendable {
         workClass: MainWorkClass = .automation,
         marksSnapshotStale: Bool = true,
         deadline: ContinuousClock.Instant,
-        countingFrom mark: Duration? = nil,
+        countingFrom mark: MainThreadEngineStart.Mark? = nil,
         _ work: @escaping @MainActor @Sendable () throws -> T
     ) async throws -> T {
         let now = ContinuousClock.now
         let timeout = ControlError.timeout(method, after: max(deadline - now, .zero))
         // Main-thread time in Chromium's start after `mark` does not count
         // (MainThreadEngineStart): an item queued behind CefInitialize runs when it ends.
-        let engineStart = MainThreadEngineStart.shared
-        let mark = mark ?? engineStart.total
+        let mark = mark ?? MainThreadEngineStart.shared.mark
         // Interned when the method was registered; otherwise here, off the main thread. Either way
         // the drain starts the task without a lock.
         let owner = owner ?? frameSource.mainTaskBoard?.owner(method)
@@ -176,7 +175,7 @@ public final class MainActorWorkQueue: Sendable {
                 enqueuedAt: now,
                 body: {
                     do {
-                        continuation.resume(returning: try work())
+                        continuation.resume(returning: try mark.runningOwnWork { try work() })
                     } catch {
                         continuation.resume(throwing: error)
                     }
@@ -187,7 +186,7 @@ public final class MainActorWorkQueue: Sendable {
             // main actor, such as an `action.batch` transaction after a slow one): it times out
             // here and never runs. Queued, it would race its deadline timer for the drain, and a
             // transaction the caller was told timed out could still run.
-            if engineStart.movedDeadline(deadline, countingFrom: mark) <= .now {
+            if mark.movedDeadline(deadline) <= .now {
                 item.expire(timeout)
                 state.withLock { $0.stats.expired += 1 }
                 return
@@ -198,7 +197,7 @@ public final class MainActorWorkQueue: Sendable {
             }
             let task = Task { [weak self] in
                 // wakeup-allow: one-shot work-item deadline, cancelled when the item runs
-                do { try await engineStart.waitPast(deadline, countingFrom: mark) } catch { return }
+                do { try await mark.waitPast(deadline) } catch { return }
                 if item.expire(timeout) { self?.state.withLock { $0.stats.expired += 1 } }
             }
             item.attachTimer(task)

@@ -29,6 +29,7 @@ import { CloudRepositoryPicker } from "./CloudRepositoryPicker";
 import { loadAttachedCloudRepos, type AttachedCloudRepo, type PendingCloudRepo } from "./cloudRepositoryPickerModel";
 import {
   type Summary,
+  sessionInfoMachineSource,
   REMOTE_CONTROL_ICON,
   SESSION_INFO_MACHINE_MOVES,
   SESSION_INFO_MACHINE_WORDS,
@@ -178,19 +179,22 @@ export function EnvironmentSection({
   screenSharingLook?: "row" | "trailing" | "grouped";
 }) {
   const t = useT();
-  const machine = chatMachine(summary, machineName, peerKinds, place);
+  const source = useMemo(() => sessionInfoMachineSource(summary), [summary]);
+  const machine = chatMachine(source, machineName, peerKinds, place);
   // A Cloud v2 chat's machine (cloudV2.ts): its size and state are the bridge's word, and the app has no route to
   // its screen, so View screen is not offered.
   // The account's machine list names the chat's v2 machine and says its own state (cloudV2.ts `cloudV2Machine`);
   // read again while the panel shows a v2 chat, so Awake or Asleep is the machine's word now.
   const listed = useCloudMachines();
-  const v2Chat = isCloudV2Chat(summary);
-  useMachineRefresh(v2Chat, refreshCloudMachines);
+  useMachineRefresh(isCloudV2Chat(source), refreshCloudMachines);
   const v2Machine = useMemo(
-    () => cloudV2Machine(summary, t, machine.name ?? "", listed),
-    [summary, t, machine.name, listed],
+    () => cloudV2Machine(source, t, machine.name ?? "", listed),
+    [source, t, machine.name, listed],
   );
-  const screenSharing = useScreenSharing(summary?.sessionId, v2Chat ? undefined : screenSharingKind(machine));
+  const screenSharing = useScreenSharing(
+    summary?.sessionId,
+    isCloudV2Chat(summary) ? undefined : screenSharingKind(machine),
+  );
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -257,6 +261,7 @@ export function EnvironmentSection({
   const parent = project && homePath(project.path.slice(0, project.path.lastIndexOf("/")) || "/");
   useEffect(() => {
     if (!cloudSession || !canUseCloudRepositories) {
+      setRepositoryPickerOpen(false);
       setAttachedRepos([]);
       setPendingRepos([]);
       return;

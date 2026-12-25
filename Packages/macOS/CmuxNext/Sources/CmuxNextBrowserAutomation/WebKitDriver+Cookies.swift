@@ -1,4 +1,4 @@
-import CmuxNextBrowser
+public import CmuxNextBrowserCore
 import Foundation
 import WebKit
 import CmuxNextCompat
@@ -156,7 +156,7 @@ extension WebKitDriver {
     }
 
     /// Cookie reads with no target: the session's first tab names the profile.
-    private func anyTab(_ params: DriverParams) throws(DriverError) -> WebKitTab {
+    private func anyTab(_ params: DriverParams) throws(DriverError) -> any BrowserAutomationWebKitTab {
         if params.has("targetId") { return try target(params).0 }
         guard let tab = provider?.automationTabs(all: false).first?.tab else {
             throw DriverError(.notFound, "\(params.method): no tab to read cookies from")

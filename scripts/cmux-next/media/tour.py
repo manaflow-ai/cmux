@@ -1465,8 +1465,49 @@ def run_tour(app_path: Path, tour: dict[str, Any], out: Path, session: Session, 
     return manifest
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _pgrep_is_system() -> bool:
+    which = shutil.which("pgrep")
+    return which is not None and os.path.realpath(which) in ("/usr/bin/pgrep", "/bin/pgrep")
+
+
 def running_from(session: Session, bundle: Path) -> list[int]:
     """Processes whose executable is in the bundle: the command starts with its path."""
+    if (sys.platform == "linux" and not getattr(session, "prefix", None)
+            and type(session).run is Session.run and subprocess.run is _ORIG_SUBPROCESS_RUN
+            and _pgrep_is_system()):
+        prefix_b = f"{bundle}/Contents/".encode("utf-8", "surrogateescape")
+        my_pid = os.getpid()
+        pids: list[int] = []
+        try:
+            with os.scandir("/proc") as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.isdigit():
+                        continue
+                    pid = int(name)
+                    if pid == my_pid:
+                        continue
+                    fd = -1
+                    try:
+                        fd = os.open(f"/proc/{name}/cmdline", os.O_RDONLY)
+                        raw = os.read(fd, 65536)
+                    except OSError:
+                        continue
+                    finally:
+                        if fd >= 0:
+                            try:
+                                os.close(fd)
+                            except OSError:
+                                pass
+                    if raw.startswith(prefix_b):
+                        pids.append(pid)
+        except OSError:
+            return []
+        pids.sort()
+        return pids
     found = session.run(["pgrep", "-f", "^" + re.escape(f"{bundle}/Contents/")]).stdout.split()
     return [int(pid) for pid in found if pid.isdigit()]
 
