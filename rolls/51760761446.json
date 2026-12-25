@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51760761446",
+  "recorded_at": "2026-12-25T09:24:55Z",
+  "reason": "cmux-tui 79de7a70c7b7 changes the image's cmux-tui (pinned 89ef78bf94ae)",
+  "dry_run": false,
+  "cmux_tui": "79de7a70c7b7806a521f77dd2915d794afdadb84",
+  "fixes": [
+    {
+      "sha": "79de7a70c7b7806a521f77dd2915d794afdadb84",
+      "mergedAt": "2026-12-25T08:50:48Z",
+      "subject": "acpmux tests: the unread-steer scan test bounds its waits (#88778)"
+    },
+    {
+      "sha": "b876c9fb86dec7958cea1ea4603f91910c48fff1",
+      "mergedAt": "2026-12-25T08:30:47Z",
+      "subject": "perf(cmux-motion): LUT/streaming light_field, zero-trig/fused goo SDF, and StepMatrix springs (#88745)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T09:24:55Z",
+    "snapshot_id": "sh-120c5702a8ea424ba698f49e77c1c3cc",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51760761446): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5b5af06e893c741c673c6084ba291a49191946e9",
+    "image": "cloud-native-auto-79de7a70-51760761446-1",
+    "revision": "ci-51760761446-1",
+    "at": "2026-12-25T09:24:55Z"
+  },
+  "rolled_back": false
+}
