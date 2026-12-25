@@ -61,10 +61,30 @@ type Entry = Pick | null;
 /// the next write that succeeds.
 const unsaved = new Map<string, Entry>();
 const listeners = new Set<() => void>();
+const rawMapCache = new Map<string, { raw: string | null; parsed: Record<string, unknown> }>();
+let localStateVersion = 0;
+let lastRereadKey:
+  | { ownRaw: string | null; presRaw: string | null; viewRaw: string | null; version: number }
+  | undefined;
+
+function rememberUnsaved(sessionId: string, entry: Entry): void {
+  unsaved.delete(sessionId);
+  unsaved.set(sessionId, entry);
+  while (unsaved.size > LIMIT) {
+    const oldest = unsaved.keys().next().value;
+    if (oldest === undefined) break;
+    unsaved.delete(oldest);
+  }
+}
 
 function readMap(storage: Storage, key: string): Record<string, unknown> {
-  const value = JSON.parse(storage.getItem(key) ?? "null") as unknown;
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const raw = storage.getItem(key);
+  const hit = rawMapCache.get(key);
+  if (hit && hit.raw === raw) return hit.parsed;
+  const value = JSON.parse(raw ?? "null") as unknown;
+  const parsed = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  rawMapCache.set(key, { raw, parsed });
+  return parsed;
 }
 
 /// The new map alone, as stored now; undefined when storage cannot be read.
@@ -128,9 +148,37 @@ function entries(): Map<string, Entry> {
 }
 
 /// The choices. While a level is drawn the storage listener keeps this page's copy current; with none
-/// drawn nothing hears another pane, so a read then reads storage again.
+/// drawn nothing hears another pane, so a read checks storage's raw strings and re-parses only on change.
 function load(): Map<string, Pick> {
-  if (!own || listeners.size === 0) own = reread();
+  if (!own) {
+    own = reread();
+    return own;
+  }
+  if (listeners.size === 0) {
+    try {
+      const storage = globalThis.localStorage;
+      if (storage) {
+        const ownRaw = storage.getItem(STORAGE_KEY);
+        const presRaw = storage.getItem(LEGACY_PRESENTATION_KEY);
+        const viewRaw = storage.getItem(LEGACY_VIEW_KEY);
+        if (
+          lastRereadKey &&
+          lastRereadKey.version === localStateVersion &&
+          lastRereadKey.ownRaw === ownRaw &&
+          lastRereadKey.presRaw === presRaw &&
+          lastRereadKey.viewRaw === viewRaw
+        ) {
+          return own;
+        }
+        own = reread();
+        lastRereadKey = { ownRaw, presRaw, viewRaw, version: localStateVersion };
+        return own;
+      }
+    } catch {
+      // Storage unavailable: fall through to reread().
+    }
+    own = reread();
+  }
   return own;
 }
 
@@ -154,18 +202,21 @@ function writeAll(changes: ReadonlyMap<string, Pick | undefined>): void {
   }
   while (mine.size > LIMIT) mine.delete(mine.keys().next().value!);
   ownEntries = mine;
+  localStateVersion += 1;
+  lastRereadKey = undefined;
   try {
     const storage = globalThis.localStorage;
     // l10n-allow: an internal bug message, not shown
     if (!storage) throw new Error("no storage");
-    storage.setItem(
-      STORAGE_KEY,
-      JSON.stringify(Object.fromEntries([...mine].map(([id, entry]) => [id, entry && storedPick(entry)]))),
+    const serialized = JSON.stringify(
+      Object.fromEntries([...mine].map(([id, entry]) => [id, entry && storedPick(entry)])),
     );
+    storage.setItem(STORAGE_KEY, serialized);
+    rawMapCache.delete(STORAGE_KEY);
     unsaved.clear();
   } catch {
     // The in-memory choice still lasts for this page.
-    for (const [sessionId, pick] of changes) unsaved.set(sessionId, pick ?? null);
+    for (const [sessionId, pick] of changes) rememberUnsaved(sessionId, pick ?? null);
   }
   own = reread();
 }
@@ -187,6 +238,8 @@ function dropSuperseded(fallback: ChatDetail): void {
 // while a level is drawn (`subscribe`), so loading this module adds no listener.
 function onStorage(event: StorageEvent): void {
   if (event.key !== null && !KEYS.has(event.key)) return;
+  rawMapCache.clear();
+  lastRereadKey = undefined;
   own = reread();
   for (const listener of listeners) listener();
 }
@@ -269,6 +322,16 @@ export function setChatDetail(sessionId: string, level: ChatDetail): void {
 /// it followed the default. Memory only: a reload returns a Verbose chat to the default.
 const beforeVerbose = new Map<string, ChatDetail | undefined>();
 
+function rememberBeforeVerbose(sessionId: string, level: ChatDetail | undefined): void {
+  beforeVerbose.delete(sessionId);
+  beforeVerbose.set(sessionId, level);
+  while (beforeVerbose.size > LIMIT) {
+    const oldest = beforeVerbose.keys().next().value;
+    if (oldest === undefined) break;
+    beforeVerbose.delete(oldest);
+  }
+}
+
 onDefaultChatDetail(dropSuperseded);
 
 /// Show Verbose Transcript (palette, `agentPane.toggleVerboseTranscript`; Claude Code's Ctrl-O): puts
@@ -277,7 +340,7 @@ onDefaultChatDetail(dropSuperseded);
 /// Leo, 2026-12-03: "why dont we have verbose mode for claude code/the transcript".
 export function toggleVerbose(sessionId: string): ChatDetail {
   if (chatDetailOf(sessionId) !== "verbose") {
-    beforeVerbose.set(sessionId, ownLevel(sessionId));
+    rememberBeforeVerbose(sessionId, ownLevel(sessionId));
     setChatDetail(sessionId, "verbose");
     return "verbose";
   }
@@ -318,6 +381,9 @@ export function resetChatDetails(): void {
   own = new Map();
   beforeVerbose.clear();
   ownEntries = new Map();
+  rawMapCache.clear();
+  lastRereadKey = undefined;
+  localStateVersion += 1;
   unsaved.clear();
   try {
     for (const key of KEYS) globalThis.localStorage?.removeItem(key);
