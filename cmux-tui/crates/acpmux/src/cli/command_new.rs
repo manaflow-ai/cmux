@@ -49,8 +49,8 @@ impl InferenceMode {
 pub struct MissingInferenceFeature;
 
 impl MissingInferenceFeature {
-    pub const ENGLISH: &str = "The running daemon does not support --inference-mode. Update or restart cmux, then try again.";
-    pub const JAPANESE: &str = "実行中のデーモンは --inference-mode に対応していません。cmux を更新または再起動してから、もう一度お試しください。";
+    pub const ENGLISH: &str = "The running daemon does not support --inference-mode. Restart cmux and run this command again.";
+    pub const JAPANESE: &str = "実行中のデーモンは --inference-mode に対応していません。cmux を再起動して、このコマンドをもう一度実行してください。";
 
     pub(crate) fn message(self) -> &'static str {
         if crate::sender_env::japanese(crate::tool_env::var) {
