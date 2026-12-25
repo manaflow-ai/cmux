@@ -26,18 +26,15 @@ import Testing
         #expect(plan.mcp?.isOffered == true, "\(id): no MCP tool")
     }
 
-    /// The row menu's More has Chrome's two bulk closes and the one archive counterpart a person asked for
-    /// most, Archive Other Workspaces, after them; the Below, Above and In Group variants are in the
-    /// palette (#66977: "too much stuff here").
-    @Test func theRowMenuListsArchiveOthersAfterTheCloseRows() throws {
+    /// The redesigned row menu has no More (#76346): the bulk closes and their archive counterparts are in the
+    /// palette, and the menu of several selected rows keeps the closes (ContextMenuEssentials.selectionMenus).
+    @Test func theRowMenuLeavesTheBulkRowsToThePalette() throws {
         let shown = ContextMenuCatalog.shared.referencedIDs(ContextMenuCatalog.shared.entries(for: .workspaceRow))
-        let archive = try #require(shown.firstIndex(of: "workspace.archiveOtherWorkspaces"), "Archive Other Workspaces left the row menu")
-        for close: ActionID in ["palette.closeOtherWorkspaces", "palette.closeWorkspacesBelow"] {
-            let index = try #require(shown.firstIndex(of: close), "\(close) left the row menu")
-            #expect(index < archive, "\(close) comes after Archive Other Workspaces")
-        }
-        for id in Self.pairs.map(\.archive) where id != "workspace.archiveOtherWorkspaces" {
+        #expect(shown.contains("workspace.toggleArchive") && shown.contains("closeWorkspace"))
+        for id in Self.pairs.map(\.archive) + ["palette.closeOtherWorkspaces", "palette.closeWorkspacesBelow"] {
             #expect(!shown.contains(id), "\(id) is back in the row menu")
+            let descriptor = try #require(ActionCatalog.all.first { $0.id == id })
+            #expect(descriptor.isPaletteVisible, "\(id) is in neither the row menu nor the palette")
         }
     }
 }

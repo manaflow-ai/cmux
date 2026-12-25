@@ -23,8 +23,8 @@ use std::sync::Arc;
 
 #[path = "sidebar_doc_follow.rs"]
 mod sidebar_doc_follow;
-use sidebar_doc_follow::Follower as SidebarDocFollower;
 pub(crate) use sidebar_doc_follow::SIDEBAR_DOC_DELTAS_CAPABILITY;
+pub(super) use sidebar_doc_follow::{Follower as SidebarDocFollower, Judged};
 
 #[path = "personal_follow.rs"]
 mod personal_follow;
@@ -204,8 +204,8 @@ pub(super) fn subscribe_command(
             // first, through the same incognito filter as the event (`sidebar-doc-deltas-v1`).
             if let Some(follower) = sidebar_doc.as_mut()
                 && SidebarDocFollower::triggers(&event)
-                && let Some(mut changed) = follower.changed(&event_mux)
-                && !incognito.hides(&event_mux, client, &event, &mut changed)
+                && let Some(changed) = follower
+                    .changed(&event_mux, |rows| incognito.judge_rows(&event_mux, client, rows))
                 && let Err(error) = writer.send_stream_backpressured(&changed, &outbound_stream)
             {
                 transport_overflow = error.kind() == std::io::ErrorKind::WouldBlock;
@@ -404,6 +404,9 @@ pub(super) fn subscribe_command(
                 }
                 // With the rows that changed since this subscription was last told, for a
                 // subscriber that follows them (`personal-deltas-v1`).
+                // Sent even when none of its rows changed for this client: it then carries the
+                // revision only, and a client reads other parts again on it (`sidebar_layout.get`),
+                // so leaving it out would lose real changes.
                 MuxEvent::PersonalChanged { personal_revision } if personal_rows.is_some() => {
                     match personal_rows.as_mut() {
                         Some(follower) => follower.changed(&event_mux, *personal_revision),

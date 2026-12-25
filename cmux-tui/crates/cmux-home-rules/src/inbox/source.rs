@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::{HashMap, HashSet};
 
 /// `HomeInboxRequest.Row` as far as the edits read or change it; every other key rides along.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -125,23 +126,29 @@ pub fn set_pinned(rows: Option<&[InboxRow]>, id: &str, on: bool, now: u64) -> Ed
 /// is sent.
 pub fn place(rows: Option<&[InboxRow]>, positions: &[(String, u64)]) -> Edit {
     let Some(rows) = rows else { return Edit { rows: None, ops: Vec::new() } };
-    let mut list = rows.to_vec();
-    let pinned: Vec<InboxRow> = positions
-        .iter()
-        .filter_map(|(id, position)| {
-            let mut row = list.iter().find(|row| &row.id == id)?.clone();
+    let mut index_by_id: HashMap<&str, usize> = HashMap::with_capacity(rows.len());
+    for (i, row) in rows.iter().enumerate() {
+        index_by_id.entry(row.id.as_str()).or_insert(i);
+    }
+    let mut placed_ids: HashSet<&str> = HashSet::with_capacity(positions.len());
+    let mut pinned = Vec::with_capacity(positions.len());
+    let mut ops = Vec::with_capacity(positions.len());
+    for (id, position) in positions {
+        placed_ids.insert(id.as_str());
+        if let Some(&idx) = index_by_id.get(id.as_str())
+            && let Some(orig) = rows.get(idx)
+        {
+            let mut row = orig.clone();
             row.pinned = true;
             row.pin_position = Some(*position);
-            Some(row)
-        })
-        .collect();
-    list.retain(|row| !positions.iter().any(|(id, _)| id == &row.id));
+            ops.push(PinOp { id: row.id.clone(), on: true, position: Some(*position) });
+            pinned.push(row);
+        }
+    }
+    let mut list: Vec<InboxRow> = Vec::with_capacity(rows.len());
+    list.extend(rows.iter().filter(|row| !placed_ids.contains(row.id.as_str())).cloned());
     let at = first_unpinned(&list);
-    list.splice(at..at, pinned.iter().cloned());
-    let ops = pinned
-        .iter()
-        .map(|row| PinOp { id: row.id.clone(), on: true, position: row.pin_position })
-        .collect();
+    list.splice(at..at, pinned);
     Edit { rows: Some(list), ops }
 }
 

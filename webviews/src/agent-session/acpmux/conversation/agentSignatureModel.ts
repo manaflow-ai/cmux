@@ -75,21 +75,42 @@ export function readGlyph(raw: unknown): SignatureGlyph | undefined {
   };
 }
 
+/// Cap on cached session signature glyphs in LRU order (active mounted sessions are pinned).
+export const MAX_SIGNATURE_GLYPHS = 256;
+
 /// Glyphs by session id, and the asks in flight; `null` is an id acpmux gave no glyph for.
 const glyphs = new Map<string, SignatureGlyph | null>();
 const asking = new Map<string, Promise<SignatureGlyph | null>>();
+const drawn = new Map<string, number>();
+let signatureEpoch = 0;
+
+function trimGlyphs(): void {
+  if (glyphs.size <= MAX_SIGNATURE_GLYPHS) return;
+  for (const key of glyphs.keys()) {
+    if (glyphs.size <= MAX_SIGNATURE_GLYPHS) break;
+    if (drawn.has(key) || asking.has(key)) continue;
+    glyphs.delete(key);
+  }
+}
+
+function rememberGlyph(sessionId: string, glyph: SignatureGlyph | null): void {
+  glyphs.delete(sessionId);
+  glyphs.set(sessionId, glyph);
+  trimGlyphs();
+}
 
 function ask(source: AgentSignatureSource): Promise<SignatureGlyph | null> {
   const { sessionId } = source;
   const pending = asking.get(sessionId);
   if (pending) return pending;
+  const epoch = signatureEpoch;
   const request = source
     .fetch([sessionId])
     .then((result) => readGlyph((result as { signatures?: Record<string, unknown> } | null)?.signatures?.[sessionId]))
     .catch(() => undefined)
     .then((glyph) => {
-      glyphs.set(sessionId, glyph ?? null);
-      asking.delete(sessionId);
+      if (asking.get(sessionId) === request) asking.delete(sessionId);
+      if (epoch === signatureEpoch) rememberGlyph(sessionId, glyph ?? null);
       return glyph ?? null;
     });
   asking.set(sessionId, request);
@@ -104,11 +125,23 @@ export function useAgentSignature(): SignatureGlyph | undefined {
   const sessionId = enabled ? source?.sessionId : undefined;
   const [, redraw] = useState(0);
   useEffect(() => {
-    if (!sessionId || !source || glyphs.has(sessionId)) return;
+    if (!sessionId) return;
+    drawn.set(sessionId, (drawn.get(sessionId) ?? 0) + 1);
+    const cached = glyphs.get(sessionId);
+    if (cached !== undefined) {
+      glyphs.delete(sessionId);
+      glyphs.set(sessionId, cached);
+    }
     let live = true;
-    void ask(source).then(() => live && redraw((n) => n + 1));
+    if (source && cached === undefined) {
+      void ask(source).then(() => live && redraw((n) => n + 1));
+    }
     return () => {
       live = false;
+      const count = (drawn.get(sessionId) ?? 1) - 1;
+      if (count <= 0) drawn.delete(sessionId);
+      else drawn.set(sessionId, count);
+      trimGlyphs();
     };
   }, [sessionId, source]);
   return sessionId ? (glyphs.get(sessionId) ?? undefined) : undefined;
@@ -116,8 +149,10 @@ export function useAgentSignature(): SignatureGlyph | undefined {
 
 /// Tests: forget every glyph and the setting.
 export function resetAgentSignatures(): void {
+  signatureEpoch += 1;
   glyphs.clear();
   asking.clear();
+  drawn.clear();
   configureAgentSignature(false);
   paneSource = null;
 }
