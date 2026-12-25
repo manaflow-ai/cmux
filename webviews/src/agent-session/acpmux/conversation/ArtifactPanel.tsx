@@ -29,6 +29,7 @@ import {
 import { useArtifactCoversPane } from "./artifactPanelModel";
 import { renderFrameCSS } from "./renderBase";
 import { copyText } from "./clipboard";
+import { COPIED_MS } from "./copyButtonModel";
 import { CodeBlock } from "./CodeBlock";
 import { languageLabel } from "./codeBlockModel";
 import { Check, ChevronLeft, ChevronRight, Close, Copy, Pin, SaveTray } from "./icons";
@@ -136,7 +137,7 @@ export function ArtifactPanel({
   }, [copied]);
   useEffect(() => {
     if (!saved) return;
-    const timer = setTimeout(() => setSaved(false), 1500);
+    const timer = window.setTimeout(() => setSaved(false), COPIED_MS);
     return () => clearTimeout(timer);
   }, [saved]);
   // Opening the panel narrows the chat and its composer beside it, and closing it widens them again: a

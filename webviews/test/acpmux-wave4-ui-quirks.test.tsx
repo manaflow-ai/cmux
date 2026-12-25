@@ -200,7 +200,7 @@ test("ArtifactPanel ignores IME composing Escape, stops Escape propagation, and 
   const aside = container.querySelector<HTMLElement>("aside.acpmux-artifact")!;
   expect(aside).not.toBeNull();
 
-  // Save sets Saved then resets back to Save after 1500ms.
+  // Save sets Saved then resets back to Save after COPIED_MS.
   jest.useFakeTimers();
   const saveBtn = () => aside.querySelector<HTMLButtonElement>('button[aria-label="Save"]');
   expect(saveBtn()).not.toBeNull();
@@ -211,7 +211,7 @@ test("ArtifactPanel ignores IME composing Escape, stops Escape propagation, and 
   });
   expect(aside.querySelector('button[aria-label="Saved"]')).not.toBeNull();
   await act(async () => {
-    jest.advanceTimersByTime(1500);
+    jest.advanceTimersByTime(COPIED_MS);
   });
   expect(aside.querySelector('button[aria-label="Saved"]')).toBeNull();
   expect(saveBtn()).not.toBeNull();
