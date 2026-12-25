@@ -146,18 +146,40 @@ def scan(root: str) -> dict[str, list[tuple[int, str]]]:
         base = os.path.join(root_norm, scope)
         if not os.path.isdir(base):
             continue
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-            for name in sorted(filenames):
-                if not name.endswith(".swift") or name.endswith("Tests.swift"):
-                    continue
-                path = os.path.join(dirpath, name)
-                rel = path[prefix_len:] if path.startswith(root_prefix) else os.path.relpath(path, root)
-                if os.sep != "/":
-                    rel = rel.replace(os.sep, "/")
-                if "/Tests/" in rel or "/vendor/" in rel:
-                    continue
-                work.append((path, rel))
+        scope_clean = scope.strip("/")
+        init_prefix = "" if not scope_clean or scope_clean == "." else f"{scope_clean}/"
+        stack = [(base, init_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            subdirs = []
+            swifts = []
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in SKIP_DIRS:
+                                    subdirs.append((name, entry.path, f"{rel_prefix}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith(".swift") or name.endswith("Tests.swift"):
+                            continue
+                        rel = f"{rel_prefix}{name}"
+                        if "/Tests/" in rel or "/vendor/" in rel:
+                            continue
+                        swifts.append((name, entry.path, rel))
+            except OSError:
+                continue
+            if swifts:
+                swifts.sort(key=lambda item: item[0])
+                for _, path, rel in swifts:
+                    work.append((path, rel))
+            if subdirs:
+                subdirs.sort(key=lambda item: item[0], reverse=True)
+                for _, dpath, dprefix in subdirs:
+                    stack.append((dpath, dprefix))
 
     workers = min(os.cpu_count() or 1, 8)
     if (

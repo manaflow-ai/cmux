@@ -315,7 +315,7 @@ export class FilesStore {
       window.addEventListener("pointerup", endDrag, true);
       window.addEventListener("pointercancel", endDrag, true);
       window.addEventListener("pointerdown", endDrag, true);
-      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("pointermove", onMove, { capture: true, passive: true });
       window.addEventListener("keydown", onKey, true);
       window.addEventListener("blur", endDrag);
     }

@@ -176,9 +176,8 @@ pub static ACTIONS: &[Action] = &[
         group: GROUP,
         title: t("ActionCatalog", "action.openBrowser", "New Browser Tab"),
         keywords: &["tab", "web", "create"],
-        // Shift-Cmd-L opens the New Tab page with its omnibar (bindings::SCOPED_DEFAULTS),
-        // while this action remains available for explicit browser-tab requests.
-        default_shortcut: None,
+        // Shift-Cmd-L opens a new browser tab from every surface, including a terminal.
+        default_shortcut: Some(Shortcut { key: "l", modifiers: SHIFT | CMD }),
         category: "tab",
         symbol: "globe.badge.chevron.backward",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,

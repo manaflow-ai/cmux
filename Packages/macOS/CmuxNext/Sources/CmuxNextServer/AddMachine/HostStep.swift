@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// One step of `cmux-tui acp host enroll|doctor --json`, one JSON line each
 /// (cmux-tui/crates/acpmux/src/cli/host_steps.rs, plans/cmux-next/add-machine-DESIGN.md):
@@ -135,9 +136,8 @@ public nonisolated enum HostLine: Equatable, Sendable {
         let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.hasPrefix("{") else { return nil }
         let data = Data(text.utf8)
-        let decoder = JSONDecoder()
-        if let wrapped = try? decoder.decode(ReportLine.self, from: data) { return .report(wrapped.report) }
-        if let step = try? decoder.decode(HostStepResult.self, from: data) { return .step(step) }
+        if let wrapped = try? JSONCoders.decode(ReportLine.self, from: data) { return .report(wrapped.report) }
+        if let step = try? JSONCoders.decode(HostStepResult.self, from: data) { return .step(step) }
         return nil
     }
 

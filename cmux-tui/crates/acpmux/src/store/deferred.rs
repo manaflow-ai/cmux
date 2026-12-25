@@ -594,7 +594,7 @@ fn without_content(msg: &Value) -> Option<Value> {
     let params = msg.get("params")?.as_object()?;
     let update = params.get("update")?.as_object()?;
     let mut stub_update = copy(update, "content");
-    let bytes = serde_json::to_string(update.get("content")?).map_or(0, |s| s.len());
+    let bytes = crate::hub::page_bytes::json_bytes(update.get("content")?);
     let meta = stub_update.entry("_meta").or_insert_with(|| Value::Object(Map::new()));
     if let Some(meta) = meta.as_object_mut() {
         let acpmux = meta.entry("acpmux").or_insert_with(|| Value::Object(Map::new()));

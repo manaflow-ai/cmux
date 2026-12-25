@@ -91,6 +91,13 @@ pub fn clues(value: &Map<String, Value>, home: &str) -> Clues {
     }
 }
 
+/// Whether the person gave `value` its title. Classic marks a title it chose
+/// itself `auto`; a save from before that mark holds only typed ones.
+pub fn named_by_person(value: &Map<String, Value>) -> bool {
+    non_empty(value, &["customTitle"]).is_some()
+        && value.get("customTitleSource").and_then(Value::as_str) != Some("auto")
+}
+
 /// The person's own title; else a running command or tab title, the agent
 /// it ran, or the folder's name. Names several workspaces share take each
 /// one's branch, and a number only as the last resort.

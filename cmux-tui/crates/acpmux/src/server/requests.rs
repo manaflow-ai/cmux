@@ -3945,11 +3945,11 @@ async fn dispatch_method(
             if restart {
                 hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst);
             }
-            hub.stop_idle_reaper();
-            // Committed only here, with no await before the stop is woken: a request that failed
-            // above leaves nothing armed for a later stop. Listeners already handed to a
-            // take-over start are that process's to serve: this stop then does not exec in place.
+            // Committed before waking `hub.shutdown` (including via `stop_idle_reaper()`):
+            // otherwise the daemon loop can reach `handoff::confirm()` first and turn a checked
+            // restart into a plain exit. Handed listeners stay with the take-over process.
             let handoff = checked && handed.is_empty() && crate::daemon::commit_handoff();
+            hub.stop_idle_reaper();
             hub.shutdown.notify_waiters();
             hub.shutdown.notify_one();
             let kept = if end_agents {

@@ -50,7 +50,10 @@ export function startRailDrag(
   let pointerAt = origin;
   let lifted = false;
   let to = from;
+  let lastTo = -1;
   let frame = 0;
+  let moveFrame = 0;
+  const shift = (px: number) => (y ? `translate3d(0, ${px}px, 0)` : `translate3d(${px}px, 0, 0)`);
 
   const place = () => {
     const moved = pointerAt - origin + (scrollAt() - startScroll);
@@ -61,13 +64,16 @@ export function startRailDrag(
     for (let index = 1; index < centers.length; index++)
       if (Math.abs(centers[index]! - center) < Math.abs(centers[nearest]! - center)) nearest = index;
     to = nearest;
-    const shift = (px: number) => (y ? `translate3d(0, ${px}px, 0)` : `translate3d(${px}px, 0, 0)`);
     tab.style.transform = shift(offset);
-    tabs.forEach((element, index) => {
-      if (index === from) return;
-      const by = from < to && index > from && index <= to ? -step : to < from && index >= to && index < from ? step : 0;
-      element.style.transform = by ? shift(by) : "";
-    });
+    if (to !== lastTo) {
+      lastTo = to;
+      tabs.forEach((element, index) => {
+        if (index === from) return;
+        const by =
+          from < to && index > from && index <= to ? -step : to < from && index >= to && index < from ? step : 0;
+        element.style.transform = by ? shift(by) : "";
+      });
+    }
   };
 
   // Near the rail's edge, scroll it each frame while the pointer stays there. A rail the menu took
@@ -107,6 +113,11 @@ export function startRailDrag(
     win.removeEventListener("blur", blur);
     if (frame) win.cancelAnimationFrame(frame);
     frame = 0;
+    if (moveFrame) {
+      win.cancelAnimationFrame(moveFrame);
+      moveFrame = 0;
+      if (drop && lifted) place();
+    }
     if (!lifted) return;
     // The click the release makes on the tab is the drag's, never a pick of the tab. The next click
     // anywhere ends this guard; one elsewhere goes on as usual. A cancelled press (pointercancel, the
@@ -138,7 +149,12 @@ export function startRailDrag(
       tab.setAttribute("data-lifted", "");
     }
     next.preventDefault();
-    place();
+    if (!moveFrame) {
+      moveFrame = win.requestAnimationFrame(() => {
+        moveFrame = 0;
+        if (lifted) place();
+      });
+    }
     if (!frame) frame = win.requestAnimationFrame(scrollEdge);
   };
   const up = (next: PointerEvent) => {

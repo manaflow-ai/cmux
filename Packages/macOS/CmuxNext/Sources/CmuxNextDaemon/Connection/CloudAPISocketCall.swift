@@ -40,7 +40,7 @@ public struct CloudAPISocketCall {
         let parts = input.split(separator: 0x0A, maxSplits: 1, omittingEmptySubsequences: false)
         let line = parts.first ?? Data()
         let tail = parts.dropFirst().first ?? Data()
-        guard case .object(let request)? = try? JSONDecoder().decode(JSONValue.self, from: line) else { return nil }
+        guard case .object(let request)? = try? JSONCoders.decode(JSONValue.self, from: line) else { return nil }
         return (request, Data(tail))
     }
 
@@ -72,9 +72,7 @@ public struct CloudAPISocketCall {
     }
 
     static func line(_ answer: JSONValue) -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.withoutEscapingSlashes]
-        return ((try? encoder.encode(answer)) ?? Data(#"{"ok":false,"error":{"kind":"decoding","message":"unencodable answer"}}"#.utf8)) + Data([0x0A])
+        return ((try? JSONCoders.encodeWithoutEscapingSlashes(answer)) ?? Data(#"{"ok":false,"error":{"kind":"decoding","message":"unencodable answer"}}"#.utf8)) + Data([0x0A])
     }
 
     /// Sends the call `input` names on `connection` and answers as the child would.
