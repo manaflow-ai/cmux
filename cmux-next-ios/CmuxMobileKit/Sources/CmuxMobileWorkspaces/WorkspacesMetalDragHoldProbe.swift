@@ -72,7 +72,7 @@ import os
     // MARK: The frame-gap window
 
     /// How long after a list joins a window the `GAP-` lines log.
-    static let gapWindow = 4.0
+    nonisolated static let gapWindow = 4.0
 
     /// The select clip's back showed the Metal list's screen still for 117 then 133 ms about 0.8 s after the list
     /// came back (2977f00d, shimmer and spinner frozen mid-sweep, old's screen never still there). For `gapWindow`
