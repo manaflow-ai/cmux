@@ -524,7 +524,7 @@ impl Writer {
 
     /// A transport object of about the payload's size less the capabilities.
     fn transport(&mut self, session: usize, put: u64) -> Value {
-        let capabilities = serde_json::to_string(&self.capabilities).map_or(0, |text| text.len());
+        let capabilities = crate::json_bytes::serialized_bytes(&self.capabilities).unwrap_or(0);
         let room = self
             .options
             .payload_bytes

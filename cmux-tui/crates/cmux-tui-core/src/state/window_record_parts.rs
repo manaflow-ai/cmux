@@ -247,7 +247,7 @@ pub(crate) fn readable_record(
 ) -> anyhow::Result<Value> {
     let head = head_of(head).as_object().cloned().unwrap_or_default();
     let counts = part_counts(connection, install_id, window_id)?;
-    let head_bytes = serde_json::to_string(&head)?.len();
+    let head_bytes = crate::json_bytes::object_bytes(&head);
     // The rows' sizes say whether the whole record can fit, before it is read.
     let list_bytes = counts.values().fold(0_usize, |sum, (_, bytes)| sum.saturating_add(*bytes));
     if head_bytes.saturating_add(list_bytes) <= MAX_RECORD_BYTES {
@@ -259,7 +259,7 @@ pub(crate) fn readable_record(
         whole.insert("selected_tabs".into(), json!({}));
         whole.extend(lists(connection, install_id, window_id)?);
         let whole = Value::Object(whole);
-        if serde_json::to_string(&whole)?.len() <= MAX_RECORD_BYTES {
+        if crate::json_bytes::json_bytes(&whole) <= MAX_RECORD_BYTES {
             return Ok(whole);
         }
     }
