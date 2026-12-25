@@ -32,6 +32,8 @@ use cmux_json::JsonSet as _;
 /// The machine name the folds qualify ids with. It matches the Swift app's
 /// `MachineRegistry.localID`, so hides it stored (`local/<provider>/<id>`)
 /// keep applying.
+/// The marker a rename adds to `history-changed`'s kinds (webviews history store).
+pub(crate) const RENAMED_KIND: &str = "renamed";
 pub(super) const LOCAL_MACHINE: &str = "local";
 
 /// How long `history.entries.list` folds new journal records before it
@@ -255,9 +257,15 @@ impl HistoryHost {
         let agents = pick(HistoryKind::Agent);
         let mut changed = Vec::new();
         if !agents.is_empty() {
-            state.agents.apply(&agents);
+            // The fold's cursor moves with every record (the save keeps it);
+            // only a record that changed a row tells open pages to re-read.
+            // Most `agent.*` records (turns, state changes of a session whose
+            // row shows the same time, folder and run state) change none.
+            let rows_changed = state.agents.apply(&agents);
             state.unsaved_agents = true;
-            changed.push(HistoryKind::Agent);
+            if rows_changed {
+                changed.push(HistoryKind::Agent);
+            }
         }
         // Closed items live in the closed-history store; a record that
         // changed one only marks the kind (an open History page re-reads).
@@ -294,6 +302,20 @@ impl HistoryHost {
         mux.emit(crate::MuxEvent::HistoryChanged {
             revision,
             kinds: kinds.iter().map(|kind| kind.as_str().to_owned()).collect(),
+        });
+    }
+
+    /// A rename: `history-changed` for the agent rows with the `renamed` marker,
+    /// so an open page reads at once past its change-read gap.
+    pub(crate) fn changed_renamed(&self, mux: &Mux) {
+        let revision = {
+            let mut state = self.lock();
+            state.revision += 1;
+            state.revision
+        };
+        mux.emit(crate::MuxEvent::HistoryChanged {
+            revision,
+            kinds: vec![HistoryKind::Agent.as_str().to_owned(), RENAMED_KIND.to_owned()],
         });
     }
 

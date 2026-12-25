@@ -17,6 +17,7 @@ mod environments;
 mod error;
 #[cfg(feature = "replica")]
 mod host_replica;
+mod inbox_cache;
 pub mod platform;
 mod service;
 mod session;
