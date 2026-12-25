@@ -120,7 +120,7 @@ import Testing
     }
 
     /// Whoever pays can still see the plan, change it and cancel it on a Mac where Cloud is off.
-    @Test func noLockTakesBillingAway() throws {
+    @MainActor @Test func noLockTakesBillingAway() throws {
         let every = Set(ActionFeature.allCases)
         for method in ["billing.status", "billing.portal", "billing.checkout"] {
             #expect(ControlError.policyRefusal(method, disabled: every) == nil, "\(method)")
