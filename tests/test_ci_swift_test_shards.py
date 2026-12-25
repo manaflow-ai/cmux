@@ -361,6 +361,13 @@ HANGS_SWIFT_TEST = """#!/bin/bash
 # crashes; --skip leaves a suite out.
 echo "$*" >> "$FAKE_DIR/args"
 echo "◇ Test run started."
+if [[ -n "${FAKE_BESIDE:-}" && " $* " != *" --no-parallel "* ]]; then
+  # Tests side by side: A is done, B, C and D are open, and nothing says which of them hangs.
+  printf '%s\\n' A B C D >> "$FAKE_DIR/ran"
+  printf '◇ Suite %s started.\\n' A B C D
+  echo "✔ Suite A passed after 0.001 seconds."
+  echo "::error title=cmux-next swift test cut short::cut short by the stall rule (swift test exited 143)"; exit 143
+fi
 for suite in A B C D; do
   skipped=0; previous=""
   for arg in "$@"; do
@@ -401,6 +408,33 @@ class Hangs(unittest.TestCase):
         self.summary = (tmp / "summary.md").read_text()
         self.assertTrue(all("--skip Heavy" in line for line in (tmp / "args").read_text().splitlines()))
         return status, (tmp / "ran").read_text().split(), "\n".join(str(c.args[0]) for c in printed.call_args_list if c.args)
+
+    def run_step(self, *extra: str, **env: str) -> tuple[int, list[str], str]:
+        tmp = Path(tempfile.mkdtemp())
+        wrapper = tmp / "hangs.sh"
+        wrapper.write_text(HANGS_SWIFT_TEST)
+        wrapper.chmod(0o755)
+        self.sources("T1").write_text("".join(f"struct {name} {{\n    @Test func test() {{}}\n}}\n" for name in "ABCD"))
+        env = {"FAKE_DIR": str(tmp), "GITHUB_STEP_SUMMARY": str(tmp / "summary.md"), shards.ONE_AT_A_TIME: "", **env}
+        with mock.patch.dict("os.environ", env), \
+                mock.patch("builtins.print") as printed, mock.patch("sys.stdout"):
+            status = shards.main(["one", "--name", "changed suites", "--tests-root", str(self.root / "Tests"), "--wrapper",
+                                  str(wrapper), "--deadline", str(time.time() + 600), "--", *extra])
+        return status, (tmp / "ran").read_text().split(), "\n".join(str(c.args[0]) for c in printed.call_args_list if c.args)
+
+    def test_a_steps_one_process_goes_on_after_a_hang_and_a_crash(self) -> None:
+        # The changed suites and the control package run in one process each: a hang there took the rest with it.
+        status, ran, printed = self.run_step("--no-parallel", "--filter", "T1\\.", "--skip", "Heavy")
+        self.assertEqual((status, ran), (1, ["A", "B", "C", "D"]))
+        self.assertIn("suite hung::B hung in changed suites;", printed)
+        self.assertIn("suite crashed::C crashed in changed suites after B;", printed)
+
+    def test_a_hang_beside_other_tests_runs_the_unfinished_suites_again_one_at_a_time(self) -> None:
+        status, ran, printed = self.run_step("--filter", "T1\\.", FAKE_BESIDE="1")
+        self.assertEqual((status, ran), (143, ["A", "B", "C", "D", "B", "C", "D"]))
+        self.assertIn("cut short with 1 of 4 suites done", printed)
+        self.assertIn("suite hung::B hung in changed suites;", printed)
+        self.assertIn("suite crashed::C crashed in changed suites after B;", printed)
 
     def test_a_hung_and_a_crashed_suite_are_named_and_the_rest_runs_once(self) -> None:
         status, ran, printed = self.run_hangs()

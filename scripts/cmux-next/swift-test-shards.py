@@ -315,6 +315,8 @@ SEEN = re.compile(r"""^\S+ (?:Suite|Test) (?!run |case )(?:"(.+)"|([A-Za-z_]\w*)
 SEEN_XCTEST = re.compile(r"^Test Suite '(?:\w+\.)?(\w+)' started", re.M)
 # How many suites of a shard the annotation names; the log lists them all.
 NAMED = 20
+# Swift Testing's own switch: 1 runs one test at a time, which after_cut needs to tell a hung test's suite.
+ONE_AT_A_TIME = "SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH"
 # How long a shard may take to get its helper running before the next one starts anyway.
 START_SECONDS = 180
 # The least time a shard starts with. Each shard's hang limit was the time left to the pass's deadline, so one slow
@@ -688,6 +690,64 @@ def run_heavy(groups: list[tuple[list[dict], int]], wrapper: str, end: float | N
     return 1 if red or skipped else 0
 
 
+def one_process(name: str, extra: list[str], tests_root: Path) -> dict:
+    """What a step runs in one process, as a shard: EXTRA is its `--filter`, `--skip`s and other `swift test` arguments."""
+    chosen = "|".join(f"(?:{b})" for a, b in zip(extra, extra[1:]) if a == "--filter")
+    names = {f"{target.name}.{suite}": shown for target in sorted(tests_root.iterdir()) if target.is_dir()
+             for suite, shown in suites_to_run(target).items() if re.search(chosen, f"{target.name}.{suite}/")}
+    where: dict[str, list[str]] = {}
+    for suite in names:
+        target, _, short = suite.rpartition(".")
+        where.setdefault(short, []).append(target)
+    return {"name": name, "filter": chosen, "tests": 0, "suites": names,
+            "twice": {short: targets for short, targets in where.items() if len(targets) > 1}}
+
+
+def run_one(name: str, wrapper: str, extra: list[str], tests_root: Path, deadline: float) -> int:
+    """Runs a step's one process with the shards' rule for a hang or a crash: the suite that ended it is red by name and
+    the others run on in a fresh process.
+
+    A pass that runs tests side by side has several suites open when it is cut short, and its log does not say which of
+    them hung. Its unfinished suites then run again one at a time, where the log does say it."""
+    shard = one_process(name, extra, tests_root)
+    rest = [arg for i, arg in enumerate(extra) if arg != "--filter" and extra[i - 1:i] != ["--filter"]]
+    if "--no-parallel" in rest or os.environ.get(ONE_AT_A_TIME) == "1":
+        return run([shard], 1, wrapper, rest, deadline)
+
+    def ended_by(signum, _frame):
+        raise Ended(signum)
+
+    with tempfile.TemporaryDirectory(prefix="swift-test-one-", dir=os.environ.get("RUNNER_TEMP")) as tmp:
+        log = Path(tmp) / "log"
+        previous = {sig: signal.signal(sig, ended_by) for sig in (signal.SIGTERM, signal.SIGINT)}
+        with log.open("w") as out:
+            proc = subprocess.Popen([wrapper, "--skip-build", "--filter", shard["filter"], *rest], stdout=out,
+                                    stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                code = proc.wait()
+            except Ended as signum:
+                print(f"the step was signalled ({signum}): ending {name}", flush=True)
+                return 143
+            finally:
+                for sig, handler in previous.items():
+                    signal.signal(sig, handler)
+                end_group(proc)
+                sys.stdout.write(log.read_text(encoding="utf-8", errors="replace"))
+                sys.stdout.flush()
+        text = log.read_text(encoding="utf-8", errors="replace")
+    if code == 0 or not CUT_SHORT.search(text):
+        return code
+    ended = {m.group(1) for m in map(SUITE_ENDED.match, text.splitlines()) if m} - set(shard["twice"])
+    print(f"::error title=cmux-next swift test pass cut short::{name} was cut short with {len(ended)} of "
+          f"{len(shard['suites'])} suites done; the others run again one at a time", flush=True)
+    shard["ran"] = sorted(seen(text))
+    if ended:
+        shard["skip"] = [r"[./](" + "|".join(sorted(ended)) + ")/"]
+    os.environ[ONE_AT_A_TIME] = "1"
+    run([shard], 1, wrapper, ["--no-parallel", *rest], deadline)
+    return code
+
+
 def run_spilled(spill: Path, wrapper: str, deadline: float) -> int:
     """Runs the shards SPILL lists with the broad pass's skips and same-tree path, no floor and no further spill. A
     missing or unreadable file fails: the broad pass writes one whenever it ends, so its shards' verdicts are lost."""
@@ -713,6 +773,12 @@ def main(argv: list[str] | None = None) -> int:
     spilled.add_argument("--from", dest="spill", type=Path, required=True)
     spilled.add_argument("--wrapper", required=True)
     spilled.add_argument("--deadline", type=float, required=True)
+    one = sub.add_parser("one", help="run a step's one process: after a hang or a crash its other suites run on")
+    one.add_argument("--name", required=True, help="what the log calls it")
+    one.add_argument("--tests-root", type=Path, default=Path("Tests"))
+    one.add_argument("--wrapper", required=True)
+    one.add_argument("--deadline", type=float, required=True, help="epoch seconds it must end by")
+    one.add_argument("extra", nargs=argparse.REMAINDER, help="-- then --filter and the other `swift test` arguments")
     for name in ("plan", "run"):
         p = sub.add_parser(name)
         p.add_argument("--package", type=Path, default=Path("Package.swift"))
@@ -752,6 +818,9 @@ def main(argv: list[str] | None = None) -> int:
         return run_heavy([(beside, runner_width()), (by_themselves, 1)], args.wrapper,
                          float(args.end) if args.end.strip() else None, args.leave,
                          args.extra[1:] if args.extra[:1] == ["--"] else args.extra, args.product_tool)
+    if args.command == "one":
+        given = args.extra[1:] if args.extra[:1] == ["--"] else args.extra
+        return run_one(args.name, args.wrapper, given, args.tests_root, args.deadline)
     at_once = runner_width()
     # The shard count stays at least SHARDS whatever the width: a process's windows pile up over its run, so a
     # bigger shard slows down (one process of ~6,300 tests fell from ~2,000 to ~100 tests a minute).
