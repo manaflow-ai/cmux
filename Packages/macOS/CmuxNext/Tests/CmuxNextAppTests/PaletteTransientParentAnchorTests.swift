@@ -33,14 +33,10 @@ struct PaletteTransientParentAnchorTests {
         let defaultParent = services.palette.defaultParentWindow?()
         #expect(defaultParent === mainWindow, "AppServices must wire palette.defaultParentWindow to the active main window")
 
-        let resolvedFromPopup = PaletteAnchor.resolveParentWindow(
-            explicit: nil, keyWindow: popup, mainWindow: nil, defaultParent: defaultParent
-        )
-        #expect(resolvedFromPopup === mainWindow)
+        let fromPopup = PaletteParentResolver(keyWindow: { popup }, mainWindow: { nil }, defaultParent: { defaultParent })
+        #expect(fromPopup.resolve(relativeTo: nil) === mainWindow)
 
-        let resolvedFromPopupPage = PaletteAnchor.resolveParentWindow(
-            explicit: nil, keyWindow: popupPage, mainWindow: nil, defaultParent: defaultParent
-        )
-        #expect(resolvedFromPopupPage === mainWindow)
+        let fromPopupPage = PaletteParentResolver(keyWindow: { popupPage }, mainWindow: { nil }, defaultParent: { defaultParent })
+        #expect(fromPopupPage.resolve(relativeTo: nil) === mainWindow)
     }
 }

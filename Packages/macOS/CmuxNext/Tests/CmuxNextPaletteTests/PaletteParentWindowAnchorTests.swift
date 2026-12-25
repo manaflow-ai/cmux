@@ -21,12 +21,8 @@ struct PaletteParentWindowAnchorTests {
             mainWindow.closeAfterTest()
         }
 
-        let resolved = PaletteAnchor.resolveParentWindow(
-            explicit: nil,
-            keyWindow: quickPanel,
-            mainWindow: nil,
-            defaultParent: mainWindow
-        )
+        let resolver = PaletteParentResolver(keyWindow: { quickPanel }, mainWindow: { nil }, defaultParent: { mainWindow })
+        let resolved = resolver.resolve(relativeTo: nil)
         #expect(resolved === mainWindow, "Palette must never parent to a transient NSPanel like QuickComposerPanel")
     }
 
@@ -44,12 +40,8 @@ struct PaletteParentWindowAnchorTests {
             mainWindow.closeAfterTest()
         }
 
-        let resolved = PaletteAnchor.resolveParentWindow(
-            explicit: nil,
-            keyWindow: webChild,
-            mainWindow: nil,
-            defaultParent: mainWindow
-        )
+        let resolver = PaletteParentResolver(keyWindow: { webChild }, mainWindow: { nil }, defaultParent: { mainWindow })
+        let resolved = resolver.resolve(relativeTo: nil)
         #expect(resolved === mainWindow, "Child page window of a transient NSPanel must not anchor the palette to the panel")
     }
 
@@ -65,15 +57,9 @@ struct PaletteParentWindowAnchorTests {
             keyWin.closeAfterTest()
         }
 
-        let fromKey = PaletteAnchor.resolveParentWindow(
-            explicit: nil, keyWindow: keyWin, mainWindow: fallbackWin, defaultParent: fallbackWin
-        )
-        #expect(fromKey === keyWin)
-
-        let fromExplicit = PaletteAnchor.resolveParentWindow(
-            explicit: explicitWin, keyWindow: keyWin, mainWindow: fallbackWin, defaultParent: fallbackWin
-        )
-        #expect(fromExplicit === explicitWin)
+        let resolver = PaletteParentResolver(keyWindow: { keyWin }, mainWindow: { fallbackWin }, defaultParent: { fallbackWin })
+        #expect(resolver.resolve(relativeTo: nil) === keyWin)
+        #expect(resolver.resolve(relativeTo: explicitWin) === explicitWin)
     }
 
     @Test func defaultParentWindowCallbackIsUsedWhenPresentingWithoutExplicitWindow() throws {

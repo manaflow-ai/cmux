@@ -36,8 +36,11 @@ public final class PaletteController {
     /// of guessing it from the active window, which the palette's own
     /// `relativeTo:` and the key window can both disagree with.
     public var onVisibilityChange: ((Bool, NSWindow?) -> Void)?
-    /// Fallback main window when `show(..., relativeTo: nil)` runs from a transient panel or browser popup.
-    public var defaultParentWindow: (@MainActor () -> NSWindow?)?
+    var parentResolver = PaletteParentResolver()
+    public var defaultParentWindow: (@MainActor () -> NSWindow?)? {
+        get { parentResolver.defaultParent }
+        set { parentResolver.defaultParent = newValue ?? { nil } }
+    }
     /// Work waiting for the palette's first open (``onFirstShow(_:)``); empty after it.
     private var firstShowWork: [@MainActor () -> Void] = []
     /// Work for each open (``onShows(_:)``).
@@ -298,7 +301,7 @@ public final class PaletteController {
         openStarted = nil
         modelReady = nil
         let createdPanel = panel == nil
-        let parent = PaletteAnchor.resolveParentWindow(explicit: window, defaultParent: defaultParentWindow?())
+        let parent = parentResolver.resolve(relativeTo: window)
         let panel = self.panel ?? makePanel()
         let panelDone = ContinuousClock.now
         presentationGeneration += 1
