@@ -13,7 +13,7 @@
 //! `daemonId`, never by its name: `peers`, keyed by host, hides one that sleeps while its
 //! namesake is up, and keeps it and its chats.
 
-use super::mesh_book::{MAX_BOOK_ROWS, is_mine, where_of};
+use super::{MAX_BOOK_ROWS, is_mine, where_of};
 use crate::mesh::AddressBook;
 use crate::protocol::peer_state::MachineLink;
 use serde_json::{Value, json};
@@ -83,7 +83,7 @@ impl Away {
             let mine = asleep.iter().filter(|a| {
                 a.user == own_user
                     && own_daemon != Some(a.daemon_id.as_str())
-                    && !super::mesh_rows::is_own_host(&a.host)
+                    && !crate::hub::mesh_rows::is_own_host(&a.host)
             });
             for a in mine {
                 let machine =
