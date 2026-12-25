@@ -189,7 +189,7 @@ public actor CmuxConfigFile {
         let profilesText = try CmuxConfigFile.source(at: snapshot)
         if !profilesText.isEmpty {
             let path = ["agents", "harnesses"]
-            let profiles = try JSONDecoder().decode([String: JSONValue].self, from: Data(profilesText.utf8))
+            let profiles = try JSONCoders.decode([String: JSONValue].self, from: Data(profilesText.utf8))
             let existing = classicRoot.value(at: path)?.objectValue ?? [:]
             classicRoot = classicRoot.setting(.object(existing.merging(profiles) { _, copied in copied }), at: path)
         }
