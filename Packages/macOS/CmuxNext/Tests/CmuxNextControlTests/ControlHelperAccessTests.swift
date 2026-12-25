@@ -206,7 +206,9 @@ import Testing
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources", isDirectory: true)
         let pattern = try NSRegularExpression(pattern: #"\.(?:async|mainActor|snapshot)\("([A-Za-z_][A-Za-z0-9_.]*)""#)
-        var names: Set<String> = []
+        // A name kept in a constant (`FeedbackControl.methodName`) is registered through it, not as a literal.
+        let constant = try NSRegularExpression(pattern: #"let \w*[mM]ethod(?:Name)? = "([A-Za-z_][A-Za-z0-9_.]*)""#)
+        var names: Set<String> = [], constants: Set<String> = []
         let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)
         while let file = files?.nextObject() as? URL {
             guard file.pathExtension == "swift", let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
@@ -214,12 +216,15 @@ import Testing
             for match in pattern.matches(in: text, range: range) {
                 if let name = Range(match.range(at: 1), in: text) { names.insert(String(text[name])) }
             }
+            for match in constant.matches(in: text, range: range) {
+                if let name = Range(match.range(at: 1), in: text) { constants.insert(String(text[name])) }
+            }
         }
         #expect(names.count > 100, "the scan found the app's methods")
         let unclassified = names.filter { ControlHelperPolicy.classification($0) == nil }.sorted()
         #expect(unclassified.isEmpty, "give each a class in ControlHelperPolicy.methods (see, control or never): \(unclassified)")
         // And the table names no method that is gone, so it stays a list of what exists.
-        let stale = ControlHelperPolicy.methods.keys.filter { !names.contains($0) && $0 != "auth.login" && $0 != "events.stream" }.sorted()
+        let stale = ControlHelperPolicy.methods.keys.filter { !names.contains($0) && !constants.contains($0) && $0 != "auth.login" && $0 != "events.stream" }.sorted()
         #expect(stale.isEmpty, "remove from ControlHelperPolicy.methods: \(stale)")
     }
 }
