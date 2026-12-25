@@ -210,8 +210,12 @@ fn particle_chat_starts_carry_the_mode_or_refuse_an_older_daemon() {
         (result, requests)
     };
     for (locale, prefix, recovery) in [
-        ("C", "Could not start the chat.", "Update or restart cmux"),
-        ("ja_JP.UTF-8", "チャットを開始できませんでした。", "cmux を更新または再起動"),
+        ("C", "Could not start the chat.", "Restart cmux and run this command again."),
+        (
+            "ja_JP.UTF-8",
+            "チャットを開始できませんでした。",
+            "cmux を再起動して、このコマンドをもう一度実行してください。",
+        ),
     ] {
         let (refused, requests) = launch("cmux", "particle-ai/particle-1", "zdr", locale);
         assert!(!refused.status.success(), "{refused:?}");
