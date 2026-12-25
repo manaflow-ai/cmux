@@ -86,11 +86,53 @@ class Plan(unittest.TestCase):
         self.assertEqual([s["skip"] for s in cloud], [[], []])
 
     def test_shards_are_balanced_and_the_largest_runs_first(self) -> None:
+        """By seconds, not by test count: one suite can take as long as thousands of other tests."""
         plan = shards.plan(PACKAGE / "Tests", PACKAGE / "Package.swift", "all", 10)
-        sizes = [s["tests"] for s in plan]
-        self.assertEqual(sizes, sorted(sizes, reverse=True))
-        packed = [s["tests"] for s in plan if s["skip"]]
+        seconds = [s["seconds"] for s in plan]
+        self.assertEqual(seconds, sorted(seconds, reverse=True))
+        packed = [s["seconds"] for s in plan if s["skip"]]
         self.assertLess(max(packed), 1.5 * sum(packed) / len(packed))
+        # Nor does a shard of quick tests hold many more than the others: a process's windows pile up over its run.
+        tests = [s["tests"] for s in plan if s["skip"]]
+        self.assertLess(max(tests), 1.5 * sum(tests) / len(tests))
+
+    def test_slow_suites_never_pile_up_in_one_shard(self) -> None:
+        # Job 5a00a5b22e93: seven suites, 40 tests, were a third of the pass's time, and by count most of them fell in
+        # two shards, which ran 27 minutes beside others of 4.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Package.swift").write_text('.testTarget(name: "ATests")')
+            (root / "Tests" / "ATests").mkdir(parents=True)
+            names = [a + b + "Tests" for a in "ABCDEFGH" for b in "abcdefgh"]
+            (root / "Tests" / "ATests" / "X.swift").write_text(
+                "".join(f"struct {n} {{\n" + "    @Test func a() {}\n" * 20 + "}\n" for n in names))
+            slow = {f"ATests.{n}": 100.0 for n in ("AaTests", "AbTests", "BaTests", "CaTests")}
+            plan = shards.plan(root / "Tests", root / "Package.swift", "all", 4, measured=slow)
+        self.assertEqual([len(matching(plan, f"{suite}/a()")) for suite in slow], [1] * 4)
+        self.assertEqual(len({matching(plan, f"{suite}/a()")[0] for suite in slow}), 4, plan)
+        self.assertEqual(sum(s["tests"] for s in plan), 20 * len(names), "every test is still counted once")
+
+    def test_every_measured_suite_exists(self) -> None:
+        # A renamed or removed suite's seconds would weigh on nothing: refresh the file with `seconds`.
+        measured = json.loads(shards.SUITE_SECONDS.read_text())
+        self.assertGreater(len(measured), 20)
+        counts = {t: shards.suite_counts(PACKAGE / "Tests" / t) for t in {k.split(".")[0] for k in measured}}
+        gone = [k for k in measured if k.split(".")[1] not in counts[k.split(".")[0]]]
+        self.assertLess(len(gone), len(measured) / 4, gone)
+
+    def test_the_seconds_come_from_a_pass_log(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Package.swift").write_text('.testTarget(name: "ATests")\n.testTarget(name: "BTests")')
+            for target in ("ATests", "BTests"):
+                (root / "Tests" / target).mkdir(parents=True)
+                (root / "Tests" / target / "X.swift").write_text(
+                    "struct SlowTests {\n    @Test func a() {}\n    @Test(arguments: [1]) func b(_ n: Int) {}\n}\n")
+            log = ("started shard 1 (~2 tests): ^(ATests\\.)\nstarted shard 2 (~2 tests, ~3 s): ^(BTests\\.)\n"
+                   "::group::shard 2: exit 0 after 9 s\n✔ Test a() passed after 2.000 seconds.\n"
+                   "::group::shard 1: exit 1 after 40 s\n✔ Test a() passed after 12.500 seconds.\n"
+                   "✘ Test b(_:) with 1 test case failed after 7.100 seconds with 1 issue.\n")
+            self.assertEqual(shards.seconds_from_log(root / "Tests", root / "Package.swift", log), {"ATests.SlowTests": 20})
 
     def test_every_test_of_every_target_is_counted_in_a_suite(self) -> None:
         # A `nonisolated struct` suite went uncounted: CmuxNextAgentPaneTests read as 737 tests of its 803.
@@ -125,7 +167,7 @@ class Plan(unittest.TestCase):
     def test_one_target_whose_suites_share_a_long_prefix_still_splits_evenly(self) -> None:
         # Under a 4-character prefix cap, AgentPane* (489 tests) stayed one unit: shards of 489, 152, 49 and 47.
         plan = shards.plan(PACKAGE / "Tests", PACKAGE / "Package.swift", "CmuxNextAgentPaneTests", 4)
-        sizes = [s["tests"] for s in plan]
+        sizes = [s["seconds"] for s in plan]
         self.assertGreater(len(plan), 1)
         self.assertLess(max(sizes), 1.5 * sum(sizes) / len(sizes))
         for suite in shards.suite_counts(PACKAGE / "Tests" / "CmuxNextAgentPaneTests"):
