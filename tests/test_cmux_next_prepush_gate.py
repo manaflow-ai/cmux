@@ -2737,6 +2737,118 @@ pub fn reset(snapshot: &Snapshot) {
         self.assertEqual(self.remote_head(), before, "the added site must not reach origin")
         self.assertIn(moved, output)
 
+    # A reviewed process-scan row (Process-scan-OK): the hook reads the installed table, so a new reviewed exception
+    # needs the trailer that names its path and count; CI reads the pushed table and asks for the same trailer.
+    HELD = "cmux-tui/crates/fixture/src/held.rs"
+
+    def commit_scan_row(self, sites=2, count=None, kind="keep", reason="one held child", trailer=None, path=None):
+        """A commit that adds HELD with SITES process-scan lines, its row (COUNT None: SITES; 0: no row), and TRAILER
+        after `Process-scan-OK: ` ("" for none; None: the one that fits)."""
+        path, count = path or self.HELD, sites if count is None else count
+        self.write(self.HELD, self.scan_source(sites))
+        if count:
+            table = self.repo / "scripts/cmux-next/process-scan-baseline.tsv"
+            kept = [line for line in table.read_text().splitlines() if not line.startswith(path + "\t")]
+            table.write_text("\n".join([*kept, f"{path}\t{count}\t{kind}\t{reason}"]) + "\n")
+        trailer = f"{path} {count} review 7" if trailer is None else trailer
+        self.commit("reads one held child" + (f"\n\nProcess-scan-OK: {trailer}" if trailer else ""))
+
+    def ci_gate(self, *args):
+        """CI's step "Pushed commits add no violations": the pushed tree's own gate, with no installed copy."""
+        return subprocess.run(["python3", "-I", "scripts/cmux-next/prepush-gate.py", "--only",
+                               "scanners,process-scan-allow", *args], cwd=self.repo, env=self.env, text=True,
+                              capture_output=True)
+
+    def assert_scan_row_refused(self, *said, ci=True):
+        """The hook refuses the push and says each of SAID, and so does CI in both of its forms."""
+        before = self.remote_head()
+        result = self.push()
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertEqual(self.remote_head(), before, "the unreviewed site must not reach origin")
+        self.assertIn(f"{self.HELD} has ", output)
+        for words in said:
+            self.assertIn(words, output)
+        for form in (("--base", before, "--head", "HEAD"), ("--commits", f"{before}..HEAD")):
+            result = self.ci_gate(*form)
+            output = result.stdout + result.stderr
+            self.assertNotEqual(result.returncode, 0, output)
+            for words in said:
+                self.assertIn(words, output)
+
+    def test_a_reviewed_process_scan_row_passes_and_is_named(self):
+        self.commit_scan_row()
+        before = self.remote_head()
+
+        ci = [self.ci_gate("--base", before, "--head", "HEAD"), self.ci_gate("--commits", f"{before}..HEAD")]
+        result = self.push()
+
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn(f"(review 7): {self.HELD} 2 line(s)", output)
+        self.assertEqual(self.remote_head(), self.git("rev-parse", "HEAD").stdout.strip())
+        for run in ci:
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_a_process_scan_row_without_the_trailer_is_refused(self):
+        self.commit_scan_row(trailer="")
+
+        self.assert_scan_row_refused("Process-scan row review", "has no Process-scan-OK trailer")
+
+    def test_a_process_scan_trailer_without_a_row_is_refused(self):
+        self.commit_scan_row(count=0, trailer=f"{self.HELD} 2 review 7")
+
+        self.assert_scan_row_refused("baseline 0")
+
+    def test_a_process_scan_trailer_that_names_another_count_is_refused(self):
+        for named in (1, 3):
+            with self.subTest(named=named):
+                self.commit_scan_row(trailer=f"{self.HELD} {named} review 7")
+                self.assert_scan_row_refused("is not the row its Process-scan-OK trailer names")
+                self.git("reset", "--quiet", "--hard", "HEAD^")
+
+    def test_more_process_scan_lines_than_the_reviewed_row_are_refused(self):
+        self.commit_scan_row(sites=3, count=2)
+
+        self.assert_scan_row_refused("has 3 process-scan line(s), baseline 2")
+
+    def test_a_process_scan_trailer_for_another_file_is_refused(self):
+        self.commit_scan_row(trailer=f"{self.SCAN} 2 review 7")
+
+        self.assert_scan_row_refused("has no Process-scan-OK trailer")
+
+    def test_a_process_scan_trailer_without_a_reviewer_is_refused(self):
+        self.commit_scan_row(trailer=f"{self.HELD} 2")
+
+        self.assert_scan_row_refused("has no Process-scan-OK trailer")
+
+    def test_a_process_scan_row_that_is_not_keep_or_has_no_reason_is_refused(self):
+        for kind, reason in (("remove", "later"), ("keep", " ")):
+            with self.subTest(kind=kind, reason=reason):
+                self.commit_scan_row(kind=kind, reason=reason)
+                self.assert_scan_row_refused("is not a `keep` row with a reason")
+                self.git("reset", "--quiet", "--hard", "HEAD^")
+
+    def test_a_process_scan_trailer_covers_only_its_own_commit(self):
+        self.commit_scan_row(trailer="")
+        self.write("docs/notes.md", "notes\n")
+        self.commit(f"other work\n\nProcess-scan-OK: {self.HELD} 2 review 7")
+
+        self.assert_scan_row_refused("has no Process-scan-OK trailer")
+
+    def test_a_process_scan_row_raised_after_its_review_is_refused(self):
+        self.commit_scan_row()
+        self.commit_scan_row(sites=3, trailer="")
+
+        self.assert_scan_row_refused("Process-scan row review")
+
+    def test_a_moved_process_scan_row_needs_no_trailer_in_ci(self):
+        self.move_the_scan_file(2)
+
+        result = self.ci_gate("--base", "HEAD^", "--head", "HEAD")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     # Packages/iOS: of the scanners only the visible-only one (and the fixture host names) judge it, so the fixture
     # repo needs none of the macOS package scanners' data.
     EAGER = "Packages/iOS/CmuxFixture/Sources/CmuxFixture/EagerTable.swift"
