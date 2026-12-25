@@ -1,0 +1,37 @@
+# The built files of the app platform that a pull request can leave stale: the host's runtime bundle, and the
+# dist/main.js of the sample apps, the example extensions and the first-party apps. app-platform checks the first three
+# too, but it is push tier: it says so after the merge. No check read the first-party apps: ten were stale, one of them
+# (usage) two months behind its source. The extension templates went stale the same way (cmux#88708; ext-templates.toml).
+# gen-cmux-global.ts --check stays there: the base autofix writes its output again after each merge.
+[step.app-platform-builds]
+job = "linux"
+# reads_diff = false: packs the tree's sources and compares them with the tree's files; never reads git diff or HEAD^1.
+reads_diff = false
+# Push tier like every step that needs a tool; land_gate keeps it in the pull request's own run and on the landing head.
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 120
+title = "App platform builds are current (runtime, samples, examples, first-party apps)"
+about = "build.ts --check of the app host's runtime bundle, the sample apps, the example extensions and the first-party apps: every committed dist file equals the build of its sources, and every manifest is valid"
+needs = ["bun"]
+inputs = [
+  "ci/steps.d/app-platform-builds.toml",
+  "cmux-tui/crates/cmux-app-host/js/build.ts",
+  "cmux-tui/crates/cmux-app-host/js/src/**",
+  "cmux-tui/crates/cmux-app-host/js/dist/**",
+  "cmux-tui/crates/cmux-app-host/tools/**",
+  "cmux-tui/crates/cmux-app-host/schema/v2/**",
+  "cmux-tui/crates/cmux-app-host/generated/scopes.json",
+  "cmux-tui/crates/cmux-extension-sdk/typescript/**",
+  "samples/apps/**",
+  "examples/extensions/**",
+  "first-party-apps/**",
+]
+ignore = ["**/*.md"]
+run = '''
+bun cmux-tui/crates/cmux-app-host/js/build.ts --check
+bun samples/apps/build.ts --check
+bun examples/extensions/build.ts --check
+bun first-party-apps/build.ts --check
+'''

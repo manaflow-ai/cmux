@@ -23,8 +23,6 @@
     renderPane: () => renderPane,
     renderSection: () => renderSection
   });
-
-  // first-party-apps/integrations/strings/ja.json
   var ja_default = {
     "about.executor": "汎用 API の取り込みは executor (MIT ライセンス、© 2026 Rhys Sullivan) を基にしています。",
     "action.add": "追加",

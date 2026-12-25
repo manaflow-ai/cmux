@@ -65,8 +65,6 @@
     attachToAgent: (items, gesture) => call("agent.attach", { items }, { gesture: gesture ?? undefined }),
     openPane: (gesture) => call("app.pane.open", { kind: "browser" }, { gesture: gesture ?? undefined })
   };
-
-  // first-party-apps/finder/strings/en.json
   var en_default = {
     "action.retry": "Try Again",
     "action.up": "Enclosing Folder",
@@ -180,8 +178,6 @@
     "toolbar.paste": "Paste",
     "toolbar.trash": "Move to Trash"
   };
-
-  // first-party-apps/finder/strings/ja.json
   var ja_default = {
     "action.retry": "再試行",
     "action.up": "親フォルダ",

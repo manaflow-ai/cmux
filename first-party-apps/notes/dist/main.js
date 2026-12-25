@@ -491,8 +491,6 @@ ${body}
     return { id };
   });
   var cycleVariant2 = () => cycleVariant();
-
-  // first-party-apps/notes/strings/en.json
   var en_default = {
     "action.attach": "Attach to This Workspace",
     "action.delete": "Delete",
@@ -533,8 +531,6 @@ ${body}
     "server.unavailable": "Notes are not available yet",
     "server.unavailableHelp": "This version of cmux does not run the notes server."
   };
-
-  // first-party-apps/notes/strings/ja.json
   var ja_default = {
     "action.attach": "このワークスペースに付ける",
     "action.delete": "削除",
