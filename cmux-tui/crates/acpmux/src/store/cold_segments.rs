@@ -36,7 +36,8 @@
 //! is removed only when its `.ndjson` is still there (else it is kept aside, never removed); a
 //! temporary file goes.
 //!
-//! Readers that open a segment by path go through [`open_segment`]: forward scans, `scan_back`,
+//! Readers that open a segment by path go through [`open_segment`]: forward scans, `scan_heads`,
+//! `scan_heads_from`, `scan_back`, `newest_window`,
 //! the kind copies (a cold segment's named by its bytes, `kind_index::Stamp::cold`, and carried
 //! over from its `.ndjson` at the commit) and text copies (none for a cold segment), the v2 raw
 //! reader (`log_bytes.rs`),
