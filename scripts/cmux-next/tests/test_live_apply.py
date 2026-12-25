@@ -90,6 +90,14 @@ class ClassifyTests(unittest.TestCase):
         added = {VIEW: [("+", "    func helper() -> Int {"), ("+", "        1"), ("+", "    }")]}
         self.assertEqual(self.verdict([("M", VIEW)], added), "swift-live")
 
+    def test_a_function_moved_to_another_file_of_the_change_is_not_a_signature_change(self):
+        other = VIEW.replace("HomeHostView", "Moved")
+        gone = {VIEW: [("-", "    func draw(_ a: Int) {"), ("-", "        a"), ("-", "    }")]}
+        moved = {**gone, other: [("+", "    func draw(_ a: Int) {"), ("+", "        a"), ("+", "    }")]}
+        self.assertEqual(self.verdict([("M", VIEW), ("M", other)], moved), "swift-live")
+        # Removed with nothing re-adding it anywhere: an unpatched caller would still call the old symbol.
+        self.assertEqual(self.verdict([("M", VIEW)], gone), "rebuild")
+
     def test_new_types_enum_cases_and_resources_need_a_rebuild(self):
         self.assertEqual(self.verdict([("M", VIEW)], {VIEW: [("+", "struct Chip: View {")]}), "rebuild")
         self.assertEqual(self.verdict([("M", VIEW)], {VIEW: [("+", "    case pinned")]}), "rebuild")
