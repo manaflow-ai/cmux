@@ -71,6 +71,7 @@ struct DensityPlaygroundTests {
         "fontSize": { "\(Typography.body.pointSize)" },
         "omnibarHeight": { "\(OmnibarMetrics.current.barHeight)" },
         "omnibarFontSize": { "\(OmnibarMetrics.current.fontSize)" },
+        "omnibarCornerRadius": { "\(OmnibarStyle.cardCornerRadius)" },
         "omnibarIconSize": { "\(OmnibarStyle.iconSide)" },
         "omnibarTextGap": { "\(OmnibarStyle.textLeading)" },
         "omnibarButtonSpacing": { "\(OmnibarStyle.buttonSpacing)" },
@@ -96,12 +97,14 @@ struct DensityPlaygroundTests {
     }
 
     /// The omnibar values the tab decides now, in both address bar layouts (Lucas 2026-12-04): the bar takes the tab's
-    /// height (`browserRowHeight`), title size (`tabTitleSize`), icon side (`tabIconSize`) and icon gap
-    /// (`tabIconTitleGap`), so these four values of the playground change nothing chrome draws
-    /// (`OmnibarMetrics.derived`, `OmnibarStyle.tabColumn`). Remove a key here when the catalog drops it or the bar
+    /// height (`browserRowHeight`), title size (`tabTitleSize`), icon side (`tabIconSize`), icon gap
+    /// (`tabIconTitleGap`) and corner (`tabCornerRadius`), so these five values of the playground change nothing chrome
+    /// draws (`OmnibarMetrics.derived`, `OmnibarStyle.tabColumn`). The corner is out of the catalog and listed until the
+    /// app's pinned one follows. Remove a key here when the catalog drops it or the bar
     /// reads it again.
     static let decidedByTheTab: [String: String] = ["omnibarHeight": "browserRowHeight", "omnibarFontSize": "tabTitleSize",
-                                                    "omnibarIconSize": "tabIconSize", "omnibarTextGap": "tabIconTitleGap"]
+                                                    "omnibarIconSize": "tabIconSize", "omnibarTextGap": "tabIconTitleGap",
+                                                    "omnibarCornerRadius": "tabCornerRadius"]
 
     @Test func everyEntryHasAProbe() {
         let missing = Self.entries.map(\.key).filter { Self.probes[$0] == nil }

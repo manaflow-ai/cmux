@@ -75,7 +75,12 @@ import Testing
         let size = CGSize(width: 2 * Self.width + 72, height: 250)
         let root = NSView(frame: CGRect(origin: .zero, size: size))
         root.wantsLayer = true
-        root.layer?.backgroundColor = NSColor(white: 0.08, alpha: 1).cgColor
+        // Mid gray, so a dark bar and a light one both show their corners.
+        root.layer?.backgroundColor = NSColor(white: 0.5, alpha: 1).cgColor
+        let window = NSWindow(contentRect: root.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = root
+        defer { window.close() }
         let rest = bar(.idle), open = bar(.card), behind = top(), under = list()
         rest.setFrameOrigin(NSPoint(x: 24, y: 24 + Self.rows))
         let column = Self.width + 48
@@ -85,7 +90,12 @@ import Testing
         let views: [NSView] = [rest, behind, under, open]
         for view in views { root.addSubview(view) }
         root.layoutSubtreeIfNeeded()
-        for view in views { view.layer?.displayIfNeeded() }
+        // Never shown, so every view is asked to draw itself.
+        var waiting = views
+        while let view = waiting.popLast() {
+            view.displayIfNeeded()
+            waiting += view.subviews
+        }
         let scale: CGFloat = 2
         let context = try #require(CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8,
                                              bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),

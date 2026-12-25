@@ -61,7 +61,7 @@ public nonisolated struct OmnibarGlassLook: Sendable, Hashable {
     public static let standard = OmnibarGlassLook()
 
     /// The look in effect now (cmux.json).
-    @MainActor public static var current: OmnibarGlassLook { OmnibarGlassAppearance.shared.look }
+    @MainActor public static var current: OmnibarGlassLook { OmnibarGlassAppearance.current.look }
 
     /// Whether the bar draws glass: a material, and Reduce Transparency off (else the flat fill).
     @MainActor var drawsGlass: Bool {
