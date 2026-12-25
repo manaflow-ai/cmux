@@ -33,9 +33,11 @@ struct DaemonLauncherExitWithTests {
     /// The shipped app's owner outlives it: no app name gets a test owner, and one in the app's environment is dropped.
     @Test(arguments: ["cmux", "cmux NIGHTLY", "cmux RC", "cmux STAGING", "cmux DEV", "cmux DEV my-tag", "cmux-next", ""])
     func anAppNeverNamesATestOwner(app: String) {
-        let owner = DaemonLauncher.testOwner(of: app, pid: 4242)
+        let owner = DaemonOwnerEnvironment.testOwner(of: app, pid: 4242)
         #expect(owner == nil)
-        #expect(DaemonLauncher.namingTestOwner(owner, in: ["CMUX_TUI_TEST_OWNER": "4242", "HOME": "/h"]) == ["HOME": "/h"])
+        let environment = DaemonOwnerEnvironment.make(from: ["CMUX_TUI_TEST_OWNER": "4242"],
+                                                      configuration: .init(binary: binary, session: "cmux-app"), testOwner: owner)
+        #expect(environment["CMUX_TUI_TEST_OWNER"] == nil)
     }
 
     @Test func aWarmTakeoverNamesTheOwnerItTakesOver() throws {
