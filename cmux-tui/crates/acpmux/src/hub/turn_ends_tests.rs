@@ -55,8 +55,7 @@ fn turn_ends_name_a_failure_by_a_fixed_word_only() {
     }
 }
 
-/// A refused start has no turn: without its own count a build that refuses every chat of another
-/// device reports nothing at all.
+/// A refused start has no turn, so it needs its own count.
 #[test]
 fn turn_ends_count_a_refused_start_of_another_device() {
     let mut e = TurnEnds::new(100);

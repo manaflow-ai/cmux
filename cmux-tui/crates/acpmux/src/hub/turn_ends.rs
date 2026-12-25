@@ -4,7 +4,7 @@
 //! settled says the build runs, not that a chat on it still gets an answer.
 //!
 //! A start another device asked for and this machine refused has no turn, so it is counted on its
-//! own, as a failed one of [`Kind::Device`]: that is how every such chat failed until cmux#88864.
+//! own, as a failed one of [`Kind::Device`].
 //!
 //! Counts and fixed words only: a kind of chat ([`Kind`]), how a turn ended, and a failure code of
 //! [`CODES`] (any other is `other`). No chat, person, model or text is kept or sent. They live in
