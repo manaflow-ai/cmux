@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Which cmux-tui packages can hold a test whose name contains FILTER, as cargo arguments: `-p a -p b`, or
-`--workspace` when no package's sources name it (a name a macro puts together).
+"""Which cmux-tui packages can hold a test whose name contains FILTER, as cargo arguments: `-p a -p b --features
+a/x`, or `--workspace` when no package's sources name it (a name a macro puts together).
 
   scripts/ci/cmux-tui-test-packages.py FILTER            (from cmux-tui/)
   scripts/ci/cmux-tui-test-packages.py --verify < LIST   (each line: PACKAGE<TAB>TEST; exit 1 names every miss)
@@ -10,6 +10,10 @@ Mac. libtest matches FILTER as a substring of a test's path, `module::submodule:
 stands in the package's sources: after `fn` or `mod`, or as a file's or folder's name. So a package with no such name
 for some part of FILTER has no such test, and cargo need not build it. What the chosen packages depend on is cargo's
 own question; there is no list of that here.
+
+Cargo gives a package more features in the whole workspace than alone (25 of 247 packages, 2026-12-25), and tests stand
+behind some of them (acpmux's hub-carrier), so the chosen packages get theirs by name. Their dependencies can still have
+fewer features than in the whole workspace (224 packages): the full run stays the one that counts.
 """
 from __future__ import annotations
 
@@ -74,10 +78,22 @@ class Names:
                    for at, part in enumerate(parts) if part)
 
 
-def packages(repo: Path) -> dict[str, Names]:
-    done = subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"], cwd=repo,
+def metadata(repo: Path, *args: str) -> dict:
+    done = subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked", *args], cwd=repo,
                           check=True, stdout=subprocess.PIPE, text=True)
-    found = [package for package in json.loads(done.stdout)["packages"]]
+    return json.loads(done.stdout)
+
+
+def features(repo: Path, chosen: list[str]) -> list[str]:
+    """`package/feature` for every feature the whole workspace gives a chosen package."""
+    whole = metadata(repo)
+    names = {package["id"]: package["name"] for package in whole["packages"] if package["id"] in whole["workspace_members"]}
+    return sorted(f"{names[node['id']]}/{feature}" for node in whole["resolve"]["nodes"]
+                  if names.get(node["id"]) in chosen for feature in node["features"])
+
+
+def packages(repo: Path) -> dict[str, Names]:
+    found = metadata(repo, "--no-deps")["packages"]
     folders = {Path(package["manifest_path"]).parent for package in found}
     return {package["name"]: Names(package_files(package, folders)) for package in found}
 
@@ -99,7 +115,10 @@ def main(argv: list[str]) -> int:
             print(f"missed: {package} {test}")
         print(f"{len(rows)} tests, {len(missed)} missed")
         return 1 if missed or not rows else 0
-    print(" ".join(f"-p {name}" for name in choose(known, argv[0])) or "--workspace")
+    chosen = choose(known, argv[0])
+    named = features(Path.cwd(), chosen) if chosen else []
+    print(" ".join([*(f"-p {name}" for name in chosen), *(["--features", ",".join(named)] if named else [])])
+          or "--workspace")
     return 0
 
 
