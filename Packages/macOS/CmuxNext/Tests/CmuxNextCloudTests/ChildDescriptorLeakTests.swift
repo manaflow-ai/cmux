@@ -47,11 +47,18 @@ import Testing
 
     @Test func processRunnerLeavesNoPipeOpen() async throws {
         let baseline = try #require(OpenDescriptors.current())
-        for _ in 0..<Self.children {
-            let result = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "read a; sleep 20 & echo $a"],
-                                                     environment: [:], stdin: Data("token\n".utf8), timeout: .seconds(30),
-                                                     clock: ContinuousClock())
-            #expect(result.status == 0)
+        // Each run waits about a second for the grandchild that holds its output: one after another that is over
+        // three minutes, so twenty run at a time.
+        try await withThrowingTaskGroup(of: Int32.self) { group in
+            for index in 0..<Self.children {
+                if index >= 20 { #expect(try await group.next() == 0) }
+                group.addTask {
+                    try await ProcessRunner.run(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "read a; sleep 20 & echo $a"],
+                                                environment: [:], stdin: Data("token\n".utf8), timeout: .seconds(30),
+                                                clock: ContinuousClock()).status
+                }
+            }
+            for try await status in group { #expect(status == 0) }
         }
         let left = await Self.settledPipes(baseline: baseline.pipes)
         let total = (OpenDescriptors.current()?.total ?? 0) - baseline.total
