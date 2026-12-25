@@ -102,7 +102,7 @@ extension DaemonLauncher {
         let line = String(decoding: result.stderr, as: UTF8.self)
             .split(whereSeparator: \.isNewline)
             .last { $0.trimmingCharacters(in: .whitespaces).hasPrefix("{") }
-        return line.flatMap { try? JSONDecoder().decode(EnsureFailure.self, from: Data($0.utf8)) }
+        return line.flatMap { try? JSONCoders.decode(EnsureFailure.self, from: Data($0.utf8)) }
     }
 
     /// True for a plain ensure failure a stuck owner causes: the restore bound
