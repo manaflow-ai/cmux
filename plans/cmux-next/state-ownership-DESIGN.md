@@ -100,7 +100,10 @@ A fold, end to end:
 5. The echo batch holds one `sidebar_item` row. `SidebarDocRecords.apply(batch:)` finds that the
    batch only folds groups. The store updates `records` and `groupFolds` and moves
    `foldRevision`; `version` does not move, so no projection is rebuilt. Other windows (and folds
-   from the TUI or iOS) apply `lastFolds` to their own rows with the same fast path.
+   from the TUI or iOS) apply the fold batches to their own rows with the same fast path: every
+   batch since the window last read (`SidebarDocFoldLog`), in order. A window is woken once for
+   a burst of batches (Collapse All, Collapse Others), so the newest batch alone would leave the
+   other groups' folds pending in it, and a pending fold ignores a later fold to the other value.
 6. The daemon's mirror write into `personal_groups` still emits `personal-changed`. The app now
    refetches `list-personal` alone (`DaemonStore.refetchPersonal`), never the tree. The applied
    sequence waits below that event until the fetch lands, so read-your-writes waiters stay
