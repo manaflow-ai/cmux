@@ -350,6 +350,33 @@ fn http_answers_are_classified_as_the_swift_did() {
     );
 }
 
+/// The table names the routes; an [`Effect::Post`] says only the path, so both must stay POSTs. The
+/// words a refusal or a lost request ends in are written out here, not read from the table.
+#[test]
+fn a_sign_in_lost_or_refused_at_the_token_says_the_same_as_ever() {
+    assert_eq!(cmux_cloud_routes::auth_challenge().method, "POST");
+    assert_eq!(cmux_cloud_routes::auth_token().method, "POST");
+    let at_the_token = |reply: Event| {
+        let mut run = Run { state: None };
+        run.go(start(Some(record()), None, Mode::Mint));
+        run.go(challenge_reply("production", "inst_1", None));
+        let (path, ..) = post(&run.go(Event::Signature { signature: STANDARD.encode([1, 2]) }));
+        assert_eq!(path, "/v1/auth/token");
+        run.go(reply)
+    };
+    assert_eq!(
+        at_the_token(Event::TransportError { url_error_code: Some(-1005) }),
+        Effect::Fail(Error::Transport {
+            path: "/v1/auth/token".into(),
+            url_error_code: Some(-1005)
+        })
+    );
+    assert_eq!(
+        at_the_token(http(403, &json!({ "code": "team.sso_required" }))),
+        Effect::Fail(Error::refused("team.sso_required"))
+    );
+}
+
 /// A dev build pointed at production is refused by the build-space gate, whose code sits inside
 /// `error`: the refusal names it (cloud-chat-proof run 45746953100 logged only `http_403`), the
 /// personal mint does not rotate, and a top-level code still wins.

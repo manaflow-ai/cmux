@@ -13,6 +13,9 @@
 use serde_json::{Value, json};
 
 #[cfg(feature = "daemon")]
+use cmux_cloud_routes::{self as routes, Route};
+
+#[cfg(feature = "daemon")]
 use super::apps_call::AppsCall;
 use super::github::refusal;
 
@@ -27,26 +30,18 @@ pub fn check_ask(value: &Value) -> Result<u16, String> {
     }
 }
 
-/// The refresh route for `machine`.
-pub fn refresh_path(machine: &str) -> String {
-    format!("/v1/cloud/machines/{machine}/previews/refresh")
-}
-
-/// The share-link route for `port` of `machine`.
-pub fn links_path(machine: &str, port: u16) -> String {
-    format!("/v1/cloud/machines/{machine}/previews/{port}/links")
-}
-
-/// One POST as this machine, through the same send the apps routes use.
+/// One call as this machine, through the same send the apps routes use.
 #[cfg(feature = "daemon")]
-fn post(path: String) -> AppsCall {
-    AppsCall { method: "POST".to_owned(), path, body: Some(json!({})), idempotency_key: None }
+fn call(route: Route) -> AppsCall {
+    let Route { method, path } = route;
+    AppsCall { method: method.to_owned(), path, body: Some(json!({})), idempotency_key: None }
 }
 
 /// The calls, in order.
 #[cfg(feature = "daemon")]
 pub fn calls(machine: &str, port: u16) -> [AppsCall; 2] {
-    [post(refresh_path(machine)), post(links_path(machine, port))]
+    let link = routes::cloud_previews_create_link(machine, &port.to_string());
+    [call(routes::cloud_previews_refresh(machine)), call(link)]
 }
 
 /// The status and body of an apps-shaped reply, or the refusal it carries.
