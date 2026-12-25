@@ -1,5 +1,6 @@
 import CmuxNextSettings
 import Foundation
+import CmuxNextCompat
 
 /// A large page reply stays a value up to the encoder. Quoting the entire reply as one
 /// Runtime.evaluate expression made Foundation request 2,161,705,454 bytes of scratch
@@ -18,9 +19,7 @@ struct ChromiumPageReply {
         // Reject oversized graphs before allocating an output buffer. Escaping can make the
         // encoded form larger, so check the actual bytes as well.
         guard value.fits(PageScriptBudget(nodes: 2_000_000, stringBytes: limit)) else { throw tooLarge }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.withoutEscapingSlashes]
-        let data = try encoder.encode(value)
+        let data = try JSONCoders.encodeWithoutEscapingSlashes(value)
         guard data.count <= limit else { throw tooLarge }
         return data
     }

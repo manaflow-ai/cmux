@@ -267,6 +267,8 @@ PLATFORM_MSGS = frozenset({
     # A Cloud v2 wake's split (cmux-platform#3676): the platform's ownerResume (CloudV2Platform.ts, the carrier's read,
     # join, call and wait to running) and the cloud-v2 driver's (platform.ts PlatformDriver.resume: the call, the exec
     # wait, the install exec). Production 2026-12-10 had wakes with 5 s and 1.9 s that no trace held.
+    # Why the platform made no Cloud v2 machine, for a chat or for a spare (platform.ts createRefused): fixed words.
+    "cloud.v2.create_refused",
     "cloud.v2.owner_resume",
     "cloud.v2.resume",
     "cloud.verify.slow",
@@ -289,6 +291,8 @@ PLATFORM_MSGS = frozenset({
     "environment encryption configuration is invalid; secrets are refused",
     "environment.activity.failed",
     "error",
+    # One line per request the Worker answers (cmux-platform RequestLog.ts): its method, route shape and status.
+    "http.request",
     "extensions.crawl",
     "extensions.link_deferred",
     "grant check",
@@ -1125,6 +1129,13 @@ def edge_dns_guest(g):
     return out
 
 
+# cloud.idle.kept's `rule` (whose idle window the machine has), `made` (what made it) and the owner window's bands.
+IDLE_KEPT_RULE = frozenset("never never_no_backstop owner_window deployment".split())
+IDLE_KEPT_MADE = frozenset(
+    "platform fleet standby unclaimed_spare claimed_spare workflow lane agent person app fork cloud_v2 unsaid".split())
+WINDOW_BANDS = ((900, "lt15m"), (3_601, "le1h"), (86_401, "le24h"))
+
+
 def idle_kept(j):
     """cloud.idle.kept's typed projection: why, a timer_only flag for `workload`, the daemon version and a running
     band. The line's team and machine are ids and its process, port and timer names are the guest's own words: only
@@ -1159,6 +1170,12 @@ def idle_kept(j):
         a = j.get("active_s")
         if isinstance(a, int) and not isinstance(a, bool) and a >= 0:
             out["active"] = next((band for limit, band in ACTIVE_BANDS if a < limit), "ge1h")
+    for k, words in (("rule", IDLE_KEPT_RULE), ("made", IDLE_KEPT_MADE)):
+        if k in j:
+            out[k] = j[k] if isinstance(j[k], str) and j[k] in words else "other"
+    w = j.get("window_s")
+    if isinstance(w, int) and not isinstance(w, bool) and w > 0:
+        out["window"] = next((band for limit, band in WINDOW_BANDS if w < limit), "gt24h")
     d = j.get("daemon")
     if isinstance(d, str) and DAEMON_VERSION.match(d):
         out["daemon"] = base.tag(d) if base.ID_LIKE.search(d) else d
@@ -1659,6 +1676,55 @@ def cv2_event(j):
     return out
 
 
+# RequestLog.ts routeOf: the platform's own route words, any other segment ":", and "…" past its last kept segment.
+HTTP_ROUTE = re.compile(r"/|(?:/(?:[a-z0-9_.-]{1,48}|:|…)){1,13}")
+
+
+def http_request(j):
+    """http.request's typed projection: the method, status and route shape of a refused or failed request (400 and up),
+    and only `ok` for any other, so an hour's rows stay few while the total still counts every request. `ms` differs on
+    every line and would split the counts; a route off the platform's shape, or one with an id in it, reads "other"."""
+    out = {"msg": "http.request"}
+    status = j.get("status")
+    if isinstance(status, bool) or not isinstance(status, int) or not 100 <= status <= 599:
+        return {**out, "refused": "unknown"}
+    if status < 400:
+        return {**out, "refused": "no"}
+    route, method = j.get("route"), j.get("method")
+    ok = isinstance(route, str) and HTTP_ROUTE.fullmatch(route) and not any(base.ID_LIKE.search(seg) for seg in route.split("/"))
+    out.update(refused="yes", http=str(status), method=method if method in base.METHODS else "OTHER",
+               route=route if ok else "other")
+    if j.get("threw") is True:
+        out["threw"] = True
+    return out
+
+
+# cloud.v2.create_refused's `code`: the refusals a machine's create answers (cmux-platform Refusals.ts CLOUD_REFUSALS),
+# the sign-in's, and the caller's own word for no answer.
+CREATE_REFUSED_CODES = frozenset("""
+    auth.required auth.unauthenticated auth.unauthorized auth.denied auth.forbidden auth.sso_required
+    team.not_member team.roles_required policy.denied
+    approval.denied approval.pending cloud.plan.required cloud.quota.exceeded cloud.quota.vm_limit cloud.rate_limited
+    cloud.size.locked cloud.spend_cap.reached cloud.member_budget.reached cloud.agent_budget.reached
+    cloud.intro.week_used cloud.intro.used cloud.intro.usage_unknown cloud.pool.used cloud.pool.week_used
+    cloud.no_snapshot_configured cloud.provider.image_withdrawn cloud.provider.refused cloud.provider.unavailable
+    cloud.machine.unavailable cloud.machine.create_in_flight cloud.capacity.unavailable machine.placement_unavailable
+    machine.provider_unavailable workspace_machine.machine_gone validation.invalid idempotency.conflict
+    mutation.indeterminate owner.unreachable platform.unreachable
+""".split())
+
+
+def create_refused(j):
+    """cloud.v2.create_refused's typed projection: what the machine was for and the refusal's code, each from a fixed
+    list ("other" for any other), and whether the platform called it retryable."""
+    out = {"msg": "cloud.v2.create_refused"}
+    for k, words in (("for", ("spare", "chat")), ("code", CREATE_REFUSED_CODES)):
+        out[k] = j[k] if isinstance(j.get(k), str) and j[k] in words else "other"
+    if isinstance(j.get("retryable"), bool):
+        out["retryable"] = j["retryable"]
+    return out
+
+
 def public_log(j):
     """(fields, why): fields only for an allowlisted platform msg or cmux-vm event, else None and the drop reason."""
     if any(k in j for k in base.TENANT_KEYS):
@@ -1680,6 +1746,10 @@ def public_log(j):
         return None, "unlisted"
     if msg == "cloud.idle.kept":
         return idle_kept(j), None
+    if msg == "http.request":
+        return http_request(j), None
+    if msg == "cloud.v2.create_refused":
+        return create_refused(j), None
     if msg.startswith("cloud.work_machine."):
         return work_machine(j), None
     if msg == "machine.reap_stranded":

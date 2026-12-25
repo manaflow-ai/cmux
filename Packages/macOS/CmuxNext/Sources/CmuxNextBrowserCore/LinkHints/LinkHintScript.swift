@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// The page side of link hints, run in the tab's isolated world (never the
 /// page's world or an agent's): it lists clickable elements in the viewport
@@ -177,7 +178,7 @@ public nonisolated extension LinkHintSession {
     private static func answer(from value: BrowserJSValue) -> Answer? {
         guard case .string(let json) = value else { return nil }
         let data = Data(json.utf8)
-        return (try? JSONDecoder().decode(Answer.self, from: data)) ?? (try? JSONDecoder().decode([LinkHintTarget].self, from: data)).map { Answer(editing: nil, targets: $0) }
+        return (try? JSONCoders.decode(Answer.self, from: data)) ?? (try? JSONCoders.decode([LinkHintTarget].self, from: data)).map { Answer(editing: nil, targets: $0) }
     }
 
     /// Whether the page said a text field has the keyboard.

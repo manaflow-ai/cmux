@@ -1,6 +1,6 @@
 //! Comments and relations.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 
 use serde_json::json;
 
@@ -12,11 +12,29 @@ use crate::op::{CommentAdd, CommentUpdate, RelationAdd};
 
 /// Whether adding `from blocks to` would close a cycle in the blocks graph.
 pub(crate) fn blocks_path_exists(state: &State, start: &str, goal: &str) -> bool {
-    let mut edges: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    if start == goal {
+        return true;
+    }
+    let (mut has_out, mut has_in) = (false, false);
+    for r in state.relations.values().filter(|r| r.kind == RelationKind::Blocks) {
+        if r.from == start {
+            if r.to == goal {
+                return true;
+            }
+            has_out = true;
+        }
+        if r.to == goal {
+            has_in = true;
+        }
+    }
+    if !has_out || !has_in {
+        return false;
+    }
+    let mut edges: HashMap<&str, Vec<&str>> = HashMap::new();
     for r in state.relations.values().filter(|r| r.kind == RelationKind::Blocks) {
         edges.entry(r.from.as_str()).or_default().push(r.to.as_str());
     }
-    let mut seen = BTreeSet::new();
+    let mut seen = HashSet::new();
     let mut stack = vec![start];
     while let Some(node) = stack.pop() {
         if node == goal {

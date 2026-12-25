@@ -1,5 +1,6 @@
 public import Foundation
 import CryptoKit
+import CmuxNextCompat
 
 /// Release media the changelog page can show (cx-urd.61.1). The page's CSP admits only `data:`
 /// and same-origin media, so the owner side inlines each checked picture or short video as a `data:` URL after checking
@@ -140,7 +141,7 @@ nonisolated public struct ReleaseMediaStore: Sendable {
         let folder = reelBase.appending(path: build, directoryHint: .isDirectory)
         var url: URL?
         if let data = try? await fetcher.fetch(folder.appending(path: "reel.json")), data.count <= 1 << 20,
-           (try? JSONDecoder().decode(Report.self, from: data))?.reel == "reel.mp4" {
+           (try? JSONCoders.decode(Report.self, from: data))?.reel == "reel.mp4" {
             url = folder.appending(path: "reel.mp4")
         }
         await memo.set(key, url)
