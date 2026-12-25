@@ -3252,6 +3252,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_build_slots.py
 
+      - name: ios-live runs a waited-for build at normal priority, unbounded by reach's defaults
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_waited_build_bound.py
+
       - name: Validate iOS live supervise reads a running app from the host's process list
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_app_running.py
