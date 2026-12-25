@@ -314,6 +314,9 @@ export type ComposerQueueHandle = {
 };
 
 /// Memoised: the composer renders on every key; unchanged props draw and lay out nothing.
+const restoredWireText = (original: string, clean: string, skills: SkillWords) =>
+  withRequest(original, withSkillDollars(clean, skills, pickedSkillsOf(original, skills)));
+
 export const ComposerQueue = React.memo(function ComposerQueue({
   queue,
   chat,
@@ -443,7 +446,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const queueNow = useRef(queue);
   queueNow.current = queue;
   // Typed text of Saves that failed before acpmux had them while another editor was open (or a sibling's recovery was claimed): each waits per row for a free editor.
-  const recovered = useRef(new Map<string, { text: string; original: string; generation: number }>());
+  const recovered = useRef(new Map<string, { text: string; original: string; initial?: string; generation: number }>());
   // The images the open edit drops from its prompt.
   const [dropped, setDropped] = useState<ReadonlySet<string>>(new Set());
   const setEditing = (id: string | undefined) => {
@@ -641,10 +644,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const draft = useRef<{ id: string; original: string; initial?: string; text: string }>(undefined);
   // A refreshed listing can replace a row while its editor still has focus.
   // Hold the text the editor opened on, including before the first keystroke.
+  const editableText = (prompt: string) =>
+    withoutSkillDollars(withoutAttachedFileNotes(parseAnnotatedPrompt(prompt)?.request ?? prompt), skills);
   const beginEdit = (entry: QueuedEntry) => {
     if (entry.previewOnly || entry.author !== undefined) return;
-    const request = parseAnnotatedPrompt(entry.prompt)?.request ?? entry.prompt;
-    const initial = withoutSkillDollars(withoutAttachedFileNotes(request), skills);
+    const initial = editableText(entry.prompt);
     draft.current = { id: entry.id, original: entry.prompt, initial, text: initial };
     setEditing(entry.id);
   };
@@ -657,10 +661,10 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       const row = queueNow.current.find((entry) => entry.id === id && entry.author === undefined);
       if (row && leavingNow.current.has(id)) continue;
       recovered.current.delete(id);
-      if (!row) onLost?.(waiting.text, id);
+      if (!row) onLost?.(restoredWireText(waiting.original, waiting.text, skills), id);
       else if (saveGeneration.current.get(id) === waiting.generation) {
         editingNow.current = id;
-        draft.current = { id, original: waiting.original, text: waiting.text };
+        draft.current = { id, original: waiting.original, initial: waiting.initial, text: waiting.text };
         setEditing(id);
         return;
       }
@@ -709,14 +713,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     if (editing && !queue.some((entry) => entry.id === editing && entry.author === undefined)) {
       const open = draft.current;
       if (open?.id === editing && open.text.trim() && open.text !== (open.initial ?? open.original))
-        onLost?.(open.text.trim(), editing);
+        onLost?.(restoredWireText(open.original, open.text.trim(), skills), editing);
       draft.current = undefined;
       setDropped(new Set());
       setEditingId(undefined);
       editingNow.current = undefined;
       reopenRecoveredRef.current();
     }
-  }, [queue, editing, onLost]);
+  }, [queue, editing, onLost, skills]);
   // Whole rows only: fit the list height after every draw, on width change, and on row height change
   // (prompt opened fully, images read).
   const watched = useRef<{
@@ -1198,8 +1202,10 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   };
   const save = (entry: QueuedEntry, text: string) => {
     const open = draft.current;
+    const initial = open?.id === entry.id ? (open.initial ?? editableText(entry.prompt)) : editableText(entry.prompt);
     if (entry.author !== undefined || entry.previewOnly || (open?.id === entry.id && open.original !== entry.prompt)) {
-      if (open?.id === entry.id && text.trim() && text !== (open.initial ?? open.original)) onLost?.(text, entry.id);
+      if (open?.id === entry.id && text.trim() && text !== (open.initial ?? open.original))
+        onLost?.(restoredWireText(open.original, text.trim(), skills), entry.id);
       return cancel(shown.indexOf(entry));
     }
     const images = entry.images ?? [];
@@ -1214,7 +1220,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     // The editor shows a Codex skill as `/name` (withoutSkillDollars): each returns as `/$name`, a
     // skill the prompt named keeping its name where a command shares it.
     // Its response annotations block (annotationModel.ts) is kept: the editor showed the words alone.
-    const next = withRequest(entry.prompt, withSkillDollars(text.trim(), skills, pickedSkillsOf(entry.prompt, skills)));
+    const clean = text.trim();
+    const next = restoredWireText(entry.prompt, clean, skills);
     // Text alone keeps every image; a removed image sends the rest.
     const removed = kept.length < images.length;
     const keepsMedia =
@@ -1247,11 +1254,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         // Another edit is open (or a sibling recovery just claimed the editor): its draft isn't ours to
         // drop, so this text waits and the row stays queued.
         if (editingNow.current !== undefined || leavingNow.current.has(entry.id)) {
-          recovered.current.set(entry.id, { text: next, original: entry.prompt, generation });
+          recovered.current.set(entry.id, { text: clean, original: entry.prompt, initial, generation });
           return;
         }
         editingNow.current = entry.id;
-        draft.current = { id: entry.id, original: entry.prompt, text: next };
+        draft.current = { id: entry.id, original: entry.prompt, initial, text: clean };
         setEditing(entry.id);
       },
     );
@@ -1661,7 +1668,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           onRemove={editing === entry.id ? (id) => setDropped((current) => new Set(current).add(id)) : undefined}
           onLeave={
             editing === entry.id
-              ? () => save(entry, draft.current?.id === entry.id ? draft.current.text : entry.prompt)
+              ? () =>
+                  save(entry, draft.current?.id === entry.id ? draft.current.text : withoutSkillDollars(prompt, skills))
               : undefined
           }
           onCancel={editing === entry.id ? () => cancel(index) : undefined}

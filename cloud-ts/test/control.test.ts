@@ -59,6 +59,43 @@ test("a redialed machine is told the last session message taken, and one sent ag
   }
 });
 
+test("only an agent that takes a message once gets one twice, and a word neither side knows is passed over", async () => {
+  const app = await start({ port: 0, dataDir: tempDir("test-control-named"), pool: {}, warmAgents: "", idlePauseMs: 0, development: false });
+  try {
+    const c = app.control;
+    const t = c.createThread({ agent: "echo", prompt: "Reply with exactly: ok" });
+    for (let i = 0; i < 300 && c.getThread(t.id)!.marks.turn_end === undefined; i++) await Bun.sleep(50);
+    const machineId = c.getThread(t.id)!.machineId!;
+    type Said = { op: string; mid?: string; promptId?: string };
+    /** A link of this machine whose agent is of this kind; what it is sent. */
+    const linked = (takesOnce?: boolean) => {
+      const got: Said[] = [];
+      const link = c.onMachineOpen(machineId, (m) => got.push(m as Said));
+      c.onMachineMessage(machineId, link, { op: "hello", machineId, version: 1, warm: {}, ...(takesOnce ? { takesOnce } : {}) });
+      return { got, link, prompts: () => got.filter((m) => m.op === "session.prompt") };
+    };
+    // An agent from before `takesOnce`: what may have reached it is never sent again.
+    const old = linked();
+    await c.prompt(t.id, "first");
+    expect(old.prompts().length).toBe(1);
+    expect(linked().prompts().length).toBe(0);
+    // An agent of now: again until it says it has it, in order with the Stop of something else, and not after.
+    const a = linked(true);
+    const id = await c.prompt(t.id, "second");
+    expect(a.prompts().map((m) => m.mid)).toEqual([id]);
+    const b = linked(true);
+    expect(b.prompts().map((m) => m.mid)).toEqual([id]);
+    c.onMachineMessage(machineId, b.link, { op: "session.got", mid: id });
+    expect(linked(true).prompts().length).toBe(0);
+    // This is what an older control plane does with `session.got`: a word it does not know changes nothing.
+    const seen = app.store.events(t.id).length;
+    c.onMachineMessage(machineId, b.link, { op: "no.such.word", mid: id } as never);
+    expect(app.store.events(t.id).length).toBe(seen);
+  } finally {
+    await app.stop();
+  }
+});
+
 test("no two machines share a name: a name freed by a delete is not counted into, and a spare a chat took is named as a chat's machine", async () => {
   const dataDir = tempDir("test-control-names");
   const app = await start({ port: 0, dataDir, pool: { sm: 1 }, warmAgents: "", idlePauseMs: 0, development: false });

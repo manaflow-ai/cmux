@@ -124,12 +124,6 @@ class WebLintPrePushTests(unittest.TestCase):
         self.global_config = self.root / "gitconfig"
         self.global_config.write_text("[user]\n\tname = Fixture\n\temail = fixture@example.com\n")
         self.eslint_log = self.root / "eslint.log"
-        # The cross-process heavy-check pool keys its lock files by cgroup under the shared temp dir: on a CI runner
-        # the job's own fast gates hold those slots, so an in-process lint.main() here waited on them and its light
-        # checks finished first (cmux#71067's red: "light checks run beside the type-aware one"). Each test, its own.
-        pool = mock.patch.dict(os.environ, {"CMUX_HEAVY_POOL_DIR": str(self.root / "heavy-pool")})
-        pool.start()
-        self.addCleanup(pool.stop)
         self.env = {key: value for key, value in os.environ.items()
                     if not key.startswith("GIT_") and key not in AGENT_VARS}
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(self.global_config),
@@ -231,7 +225,15 @@ class WebLintPrePushTests(unittest.TestCase):
         template, old_root, patch_files, patch_symlinks = kept
         new_root = str(self.root)
         old, new = old_root.encode(), new_root.encode()
-        shutil.copytree(template, self.root, symlinks=True, dirs_exist_ok=True)
+        def _copy_or_link(src_file, dst_file):
+            if "/objects/" in src_file:
+                try:
+                    os.link(src_file, dst_file)
+                    return dst_file
+                except OSError:
+                    pass
+            return shutil.copy2(src_file, dst_file)
+        shutil.copytree(template, self.root, symlinks=True, copy_function=_copy_or_link, dirs_exist_ok=True)
         for rel in patch_symlinks:
             path = self.root / rel
             target = os.readlink(path)
