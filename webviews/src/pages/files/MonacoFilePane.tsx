@@ -28,8 +28,8 @@ function loadMonaco(): Promise<typeof Monaco> {
         };
       }
       const mod = await import("monaco-editor/editor/editor.api.js");
-      await import("monaco-editor/features/register.all.js");
-      await import("monaco-editor/basic-languages/monaco.contribution.js");
+      await import("../editor/monacoSingleFileFeatures");
+      await import("./monacoLanguages");
       defineCmuxThemes(mod);
       return mod;
     })().catch((error) => {
@@ -101,7 +101,7 @@ function currentTheme(): string {
   return dark ? DARK_THEME : LIGHT_THEME;
 }
 
-const EXT_LANG: Record<string, string> = {
+export const EXT_LANG: Record<string, string> = {
   ts: "typescript",
   tsx: "typescript",
   mts: "typescript",

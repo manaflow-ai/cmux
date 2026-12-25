@@ -15,11 +15,10 @@ import { AgentMark } from "../../agent-session/shared/AgentMark";
 import { agentBrand, AGENT_BRANDS, type AgentBrandSpec, type BrandTone } from "../../agent-session/shared/agentBrand";
 import { AGENT_BRAND_SMALL_POINT_SIZE } from "../../agent-session/shared/agentBrands.generated";
 import { harnessIconsSnapshot, subscribeHarnessIcons } from "../../agent-session/shared/harnessIcons";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
-import { MISSING_ICON, resolveIcon } from "../../agent-session/acpmux/icons/iconPack";
+import { SubsetIcon } from "../../agent-session/acpmux/icons/SubsetIcon";
 import { ICON_FLOOR, ICON_STROKE, ROW_VIEWBOX } from "../../agent-session/acpmux/icons/iconSize";
-import { useIcons } from "../../agent-session/acpmux/icons/iconsContextModel";
-import type { IconAccent, IconLayer, IconPack } from "../../agent-session/acpmux/icons/types";
+import type { IconLayer } from "../../agent-session/acpmux/icons/types";
+import { SIDEBAR_CHATS_ICONS } from "./sidebarChatsIcons";
 import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 import {
   blockHeight,
@@ -253,18 +252,13 @@ function buildAccountSvg(layers: IconLayer[], color: string): string | null {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${ROW_VIEWBOX}" overflow="visible">${body}</svg>`;
 }
 
-function getAccountMarkPresentation(
-  pack: IconPack,
-  accent: IconAccent,
-  markColor: string | null,
-): { className: string; style: CSSProperties } | null {
+function getAccountMarkPresentation(markColor: string | null): { className: string; style: CSSProperties } | null {
   const colorExpr = markColor ?? "var(--cmux-text-secondary)";
   const resolved = resolveCssColor(colorExpr);
-  const cacheKey = `${pack.id}:${accent}:${colorExpr}:${resolved ?? "mask"}`;
+  const cacheKey = `${colorExpr}:${resolved ?? "mask"}`;
   const cached = accountMarkStyleCache.get(cacheKey);
   if (cached) return cached;
-  const layers = resolveIcon(pack, "account", "line", accent) ?? resolveIcon(pack, MISSING_ICON, "line", accent);
-  if (!layers) return null;
+  const layers = SIDEBAR_CHATS_ICONS.account.line;
   // colour-allow: opaque alpha-mask geometry for CSS mask-image; visible color comes from currentColor
   const svg = buildAccountSvg(layers, resolved ?? "#000");
   if (!svg) return null;
@@ -303,7 +297,12 @@ const SidebarHeader = memo(function SidebarHeader({ foldable, folded, title, che
     <button type="button" className="sc-header sc-header-foldable" aria-expanded={!folded} onClick={onFold}>
       <span className="sc-header-name">{title}</span>
       <span className="sc-chevron" aria-hidden="true">
-        <Icon name={folded ? "disclosure.collapsed" : "disclosure.expanded"} size={chevron} row />
+        <SubsetIcon
+          catalog={SIDEBAR_CHATS_ICONS}
+          name={folded ? "disclosure.collapsed" : "disclosure.expanded"}
+          size={chevron}
+          row
+        />
       </span>
     </button>
   );
@@ -364,9 +363,13 @@ const ChatRow = memo(function ChatRow({
     mark = (
       <span className="sc-mark" style={markColor ? { color: markColor } : undefined}>
         {markColor ? (
-          <Icon name="account" size={glyph} row />
+          <SubsetIcon catalog={SIDEBAR_CHATS_ICONS} name="account" size={glyph} row />
         ) : (
-          <AgentMark agent={harness ?? undefined} size={glyph} fallback={<Icon name="account" size={glyph} row />} />
+          <AgentMark
+            agent={harness ?? undefined}
+            size={glyph}
+            fallback={<SubsetIcon catalog={SIDEBAR_CHATS_ICONS} name="account" size={glyph} row />}
+          />
         )}
       </span>
     );
@@ -429,7 +432,6 @@ export function SidebarChats({ block, slice, strings, onOpen, onFold, onMore, on
   // Subscribed once per block (not once per row) so mounted rows carry zero store/observer overhead.
   const harnessIcons = useSyncExternalStore(subscribeHarnessIcons, harnessIconsSnapshot, harnessIconsSnapshot);
   const appearance = useSyncExternalStore(subscribeAppearance, readAppearance, readServerAppearance);
-  const { pack, accent } = useIcons();
   const dark = !appearance.startsWith("light");
   const brandStyle = !appearance.includes("mono");
 
@@ -445,7 +447,7 @@ export function SidebarChats({ block, slice, strings, onOpen, onFold, onMore, on
       let customMark = false;
       if (harness) {
         if (markColor) {
-          const account = getAccountMarkPresentation(pack, accent, markColor);
+          const account = getAccountMarkPresentation(markColor);
           if (account) {
             markClass = account.className;
             markStyle = account.style;
@@ -473,7 +475,7 @@ export function SidebarChats({ block, slice, strings, onOpen, onFold, onMore, on
               markStyle = brandCss;
             } else {
               brandKey = null;
-              const account = getAccountMarkPresentation(pack, accent, null);
+              const account = getAccountMarkPresentation(null);
               if (account) {
                 markClass = account.className;
                 markStyle = account.style;

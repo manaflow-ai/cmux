@@ -14,6 +14,7 @@ import { SITE_DATA_ICONS } from "../src/browser-chrome/page-info/siteDataIcons";
 import { SITE_SETTINGS_ICONS } from "../src/browser-chrome/page-info/siteSettingsIcons";
 import { ADD_DEVICE_ICONS } from "../src/pages/add-device/addDeviceIcons";
 import { GITHUB_ICONS } from "../src/pages/github/githubIcons";
+import { SIDEBAR_CHATS_ICONS } from "../src/pages/sidebar-chats/sidebarChatsIcons";
 import { TASKS_ICONS } from "../src/pages/tasks/tasksIcons";
 
 const normalizeIds = (html: string) => html.replace(/cmux-icon-[^"']+/g, "cmux-icon-ID");
@@ -25,9 +26,10 @@ const SUBSETS: readonly { label: string; catalog: SubsetIconCatalog }[] = [
   { label: "SITE_SETTINGS_ICONS", catalog: SITE_SETTINGS_ICONS },
   { label: "TASKS_ICONS", catalog: TASKS_ICONS },
   { label: "GITHUB_ICONS", catalog: GITHUB_ICONS },
+  { label: "SIDEBAR_CHATS_ICONS", catalog: SIDEBAR_CHATS_ICONS },
 ];
 
-test("every entry in all 6 lightweight page icon subsets matches cmuxIcons.json verbatim", () => {
+test("every entry in all 7 lightweight page icon subsets matches cmuxIcons.json verbatim", () => {
   const fullCatalog = bundled.icons as Record<string, unknown>;
   for (const { label, catalog } of SUBSETS) {
     const entries = Object.entries(catalog);
@@ -81,6 +83,7 @@ test("lightweight page modules do not statically import the full icon pack", () 
     "../src/pages/github/GitHubPage.tsx",
     "../src/pages/github/GitHubIssues.tsx",
     "../src/pages/github/ReadinessBlock.tsx",
+    "../src/pages/sidebar-chats/SidebarChats.tsx",
   ];
   for (const rel of files) {
     const source = readFileSync(path.resolve(import.meta.dir, rel), "utf8");
