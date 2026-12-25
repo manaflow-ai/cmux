@@ -551,6 +551,46 @@ pub(crate) struct HttpSource {
     clients: cmux_cloud_client::connect_retry::Clients,
 }
 
+/// The clients every [`HttpSource`] in this process shares. One `carrier supervise-hub` runs a
+/// source per Cloud machine the app knows; a pair of clients each (two connection pools per
+/// machine) held about 4.7 idle TLS connections per listed machine to the platform's two
+/// Cloudflare addresses (779 inet sockets for 166 machines, cosmic-gray NIGHTLY 2026-11-30).
+/// Shared, every machine's fetches ride the same few HTTP/2 connections. The settings are the
+/// same for every source but the space headers; a source with other headers builds its own.
+static SHARED_CLIENTS: Mutex<
+    Option<(reqwest::header::HeaderMap, cmux_cloud_client::connect_retry::Clients)>,
+> = Mutex::new(None);
+
+/// How many times [`shared_clients`] built a pair (its test reads it).
+static CLIENT_BUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The shared pair for `space`, built on first use.
+fn shared_clients(
+    space: reqwest::header::HeaderMap,
+) -> Result<cmux_cloud_client::connect_retry::Clients, String> {
+    let mut shared = SHARED_CLIENTS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((built_for, clients)) = shared.as_ref()
+        && *built_for == space
+    {
+        return Ok(clients.clone());
+    }
+    // A black-holed SYN costs 1 s per address, then a new socket (`connect_retry`); the last
+    // try connects with no connect timeout. Both clients carry the space, and go through the
+    // system's proxy when it names one for the platform (macOS PAC included; `cmux-proxy`).
+    let clients = cmux_cloud_client::connect_retry::Clients::build(|| {
+        cmux_egress::client_builder("cmux_tui::carrier::answer")
+            .proxy(reqwest::Proxy::custom(cmux_proxy::proxy::http_proxy_url))
+            .default_headers(space.clone())
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(FETCH_TIMEOUT)
+            .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
+    })
+    .map_err(|_| "the HTTP client is unavailable".to_owned())?;
+    CLIENT_BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    *shared = Some((space, clients.clone()));
+    Ok(clients)
+}
+
 impl HttpSource {
     /// `api` is an origin checked by `secure_origin`.
     pub(super) fn new(
@@ -560,18 +600,7 @@ impl HttpSource {
     ) -> Result<Self, String> {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let space = cmux_build_space::headers().map_err(|e| e.to_string())?;
-        // A black-holed SYN costs 1 s per address, then a new socket (`connect_retry`); the last
-        // try connects with no connect timeout. Both clients carry the space, and go through the
-        // system's proxy when it names one for the platform (macOS PAC included; `cmux-proxy`).
-        let clients = cmux_cloud_client::connect_retry::Clients::build(|| {
-            cmux_egress::client_builder("cmux_tui::carrier::answer")
-                .proxy(reqwest::Proxy::custom(cmux_proxy::proxy::http_proxy_url))
-                .default_headers(space.clone())
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(FETCH_TIMEOUT)
-                .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
-        })
-        .map_err(|_| "the HTTP client is unavailable".to_owned())?;
+        let clients = shared_clients(space)?;
         Ok(Self { api, credential, replaced: Mutex::new(None), team, clients })
     }
 
@@ -814,3 +843,7 @@ impl Prefetched {
         self.take(now_unix())
     }
 }
+
+#[cfg(test)]
+#[path = "answer_shared_clients_tests.rs"]
+mod shared_clients_tests;
