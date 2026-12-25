@@ -2,7 +2,7 @@
 // An opened command's Shell block draws the command in its code colors (shellHighlight.ts) over its
 // output. The command is tokenized once per command string: output streaming under it, chunk by
 // chunk, never re-renders or re-tokenizes it, nor a sibling step's command.
-import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -280,6 +280,25 @@ test("ShellBlock keeps chunk identity when the live output tail slides", async (
   const middle = line("line 200\n", "line 200");
   await act(async () => root!.render(<ShellBlock command="sleep 5" output={lines(501)} live />));
   expect(line("line 200\n", "line 200")).toBe(middle);
+});
+
+test("streaming a long shell output never splits the hidden lines", async () => {
+  let output = "passed\n".repeat(20_000);
+  const render = () => act(async () => root!.render(<ShellBlock command="bun test" output={output} live />));
+  await render();
+  const split = spyOn(String.prototype, "split");
+  let largeSplits = 0;
+  try {
+    for (let n = 0; n < 12; n++) {
+      output += `test ${n} passed\n`;
+      await render();
+    }
+    largeSplits = split.mock.contexts.filter((text) => String(text).length > 100_000).length;
+  } finally {
+    split.mockRestore();
+  }
+  expect(container.querySelector(".cv-shell__output")?.textContent).toBe(output.split("\n").slice(-401).join("\n"));
+  expect(largeSplits).toBe(0);
 });
 
 test("a live suffix keeps its final line free of an extra newline", async () => {
