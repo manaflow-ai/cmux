@@ -17,13 +17,17 @@ public final class FileIconProvider {
     private static let maxTypeIcons = 256
     private static let maxPackageIcons = 128
 
-    private var typeIcons: [String: NSImage] = [:]
+    private let typeIcons = NSCache<NSString, NSImage>()
+    private let typeKinds = NSCache<NSString, NSString>()
+    private var typeKindsLocale = Locale.current.identifier
     private let packageIcons = NSCache<NSString, NSImage>()
     private let thumbnails = NSCache<NSString, NSImage>()
     private var pending: [NSString: Task<(image: NSImage, cost: Int)?, Never>] = [:]
 
     /// Makes a provider. One per app is enough; panes share it.
     public init() {
+        typeIcons.countLimit = Self.maxTypeIcons
+        typeKinds.countLimit = Self.maxTypeIcons
         packageIcons.countLimit = Self.maxPackageIcons
         thumbnails.countLimit = 2_000
         thumbnails.totalCostLimit = Self.maxThumbnailBytes
@@ -36,27 +40,43 @@ public final class FileIconProvider {
         case .folder: key = "/folder"
         case .symlink: key = "/symlink"
         case .package: return packageIcon(entry)
-        case .file, .other: key = entry.pathExtension
+        case .file, .other: key = entry.pathExtension.lowercased()
         }
-        if let cached = typeIcons[key] { return cached }
+        let cacheKey = key as NSString
+        if let cached = typeIcons.object(forKey: cacheKey) { return cached }
         let image: NSImage
         switch entry.kind {
         case .folder: image = NSWorkspace.shared.icon(for: .folder)
         case .symlink: image = NSWorkspace.shared.icon(for: .symbolicLink)
         default: image = NSWorkspace.shared.icon(for: UTType(filenameExtension: key) ?? .data)
         }
-        if typeIcons.count >= Self.maxTypeIcons { typeIcons.removeAll(keepingCapacity: true) }
-        typeIcons[key] = image
+        typeIcons.setObject(image, forKey: cacheKey)
         return image
     }
 
     /// The system's localized kind for `entry` ("Folder", "PNG image").
     public func kind(for entry: FileEntry) -> String {
-        switch entry.kind {
-        case .folder: return UTType.folder.localizedDescription ?? ""
-        case .symlink: return UTType.symbolicLink.localizedDescription ?? ""
-        default: return UTType(filenameExtension: entry.pathExtension)?.localizedDescription ?? UTType.data.localizedDescription ?? ""
+        let locale = Locale.current.identifier
+        if locale != typeKindsLocale {
+            typeKinds.removeAllObjects()
+            typeKindsLocale = locale
         }
+        let key: String
+        switch entry.kind {
+        case .folder: key = "/folder"
+        case .symlink: key = "/symlink"
+        default: key = entry.pathExtension.lowercased()
+        }
+        let cacheKey = key as NSString
+        if let cached = typeKinds.object(forKey: cacheKey) { return cached as String }
+        let description: String
+        switch entry.kind {
+        case .folder: description = UTType.folder.localizedDescription ?? ""
+        case .symlink: description = UTType.symbolicLink.localizedDescription ?? ""
+        default: description = UTType(filenameExtension: key)?.localizedDescription ?? UTType.data.localizedDescription ?? ""
+        }
+        typeKinds.setObject(description as NSString, forKey: cacheKey)
+        return description
     }
 
     /// A cached thumbnail of `entry` at `size` points, or nil when none is made yet.

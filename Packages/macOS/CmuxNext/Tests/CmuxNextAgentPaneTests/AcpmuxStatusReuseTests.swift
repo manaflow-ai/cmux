@@ -21,7 +21,7 @@ struct AcpmuxStatusReuseTests {
             counter.withLock { $0 += 1 }
             let transport = MockStatusTransport(closeAfterCalls: nil)
             transports.withLock { $0.append(transport) }
-            return AcpmuxManagedTransport(transport: transport, close: { Task { await transport.markClosed() } })
+            return AcpmuxStatusPool.ManagedTransport(transport: transport, close: { Task { await transport.markClosed() } })
         }
 
         let first = try await pool.call(socketPath: "/tmp/sock-a", method: "_acpmux/status", params: ["hostPressure": true], deadline: .seconds(5))
@@ -54,7 +54,7 @@ struct AcpmuxStatusReuseTests {
             }
             // First socket serves 1 call then returns EOF on the second call.
             let transport = MockStatusTransport(closeAfterCalls: index == 1 ? 1 : nil)
-            return AcpmuxManagedTransport(transport: transport, close: { Task { await transport.markClosed() } })
+            return AcpmuxStatusPool.ManagedTransport(transport: transport, close: { Task { await transport.markClosed() } })
         }
 
         _ = try await pool.call(socketPath: "/tmp/sock-b", method: "_acpmux/status", params: ["hostPressure": true], deadline: .seconds(5))
@@ -68,7 +68,7 @@ struct AcpmuxStatusReuseTests {
         let pool = AcpmuxStatusPool(idleTimeout: .seconds(60)) { _ in
             counter.withLock { $0 += 1 }
             let transport = MockStatusTransport(closeAfterCalls: nil)
-            return AcpmuxManagedTransport(transport: transport, close: { Task { await transport.markClosed() } })
+            return AcpmuxStatusPool.ManagedTransport(transport: transport, close: { Task { await transport.markClosed() } })
         }
 
         _ = try await pool.call(socketPath: "/tmp/sock-c", method: "_acpmux/status", params: [:], deadline: .seconds(5))

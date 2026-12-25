@@ -37,12 +37,20 @@ describe("forged and replayed credentials", { timeout: 120_000 }, () => {
       await stackSession(a.sub, a.email, a.name, {}, "-5m"),
       await sign(stackKey, { aud: "someone-else" }),
       await sign(stackKey, { iss: "https://evil.example/api/v1/projects/x" }),
+      await sign(stackKey, { iss: `https://api.hexclave.com.evil.example/api/v1/projects/${stack}` }),
+      await sign(stackKey, { iss: "https://api.hexclave.com/api/v1/projects/other" }),
       `${b64u(new TextEncoder().encode(JSON.stringify({ alg: "none", typ: "JWT" })))}.${b64u(new TextEncoder().encode(JSON.stringify({ sub: a.sub, aud: stack })))}.`
     ]
     for (const [i, token] of forged.entries()) {
       const r = await callRead(token, "inbox.list", { limit: 5 })
       expect(r.status, `forged #${i}: ${r.raw.slice(0, 120)}`).toBe(401)
       expect(r.raw).not.toContain(a.canary)
+    }
+    // Stack names the host that served the sign-in: cmux.com signs in through api.hexclave.com, the apps refresh
+    // through api.stack-auth.com. One session, so both are its user.
+    for (const host of ["https://api.stack-auth.com", "https://api.hexclave.com"]) {
+      const r = await callRead(await sign(stackKey, { iss: `${host}/api/v1/projects/${stack}` }), "install.list", {})
+      expect(r.status, `${host}: ${r.raw.slice(0, 120)}`).toBe(200)
     }
   })
 

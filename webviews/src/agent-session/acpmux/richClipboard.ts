@@ -250,12 +250,20 @@ export function copyMarkdownResult(markdown: string): Promise<boolean> {
   return copyEntry({ "text/plain": markdown, "text/html": markdownHtml(markdown) });
 }
 
+const BLANK_INDENT_CACHE_LIMIT = 64;
 const blankIndentCache = new Map<number, RegExp>();
 function blankIndentRegex(length: number): RegExp {
-  let re = blankIndentCache.get(length);
-  if (!re) {
-    re = new RegExp(`\\n${" ".repeat(length)}(?=\\n)`, "g");
-    blankIndentCache.set(length, re);
+  const existing = blankIndentCache.get(length);
+  if (existing !== undefined) {
+    blankIndentCache.delete(length);
+    blankIndentCache.set(length, existing);
+    return existing;
   }
+  const re = new RegExp(`\\n${" ".repeat(length)}(?=\\n)`, "g");
+  if (blankIndentCache.size >= BLANK_INDENT_CACHE_LIMIT) {
+    const oldest = blankIndentCache.keys().next().value;
+    if (oldest !== undefined) blankIndentCache.delete(oldest);
+  }
+  blankIndentCache.set(length, re);
   return re;
 }

@@ -15,8 +15,8 @@ extension AcpmuxEnvironment {
     /// reports none (an older daemon). It never starts a daemon.
     /// Passes `hostPressure: true` so newer daemons skip peers/disk/agents (~97% smaller);
     /// older daemons ignore the param and return full status. Reuses `session` when provided.
-    public nonisolated func hostPressure(session: AcpmuxStatusSession? = nil,
-                                         deadline: Duration = AcpmuxEnvironment.answerDeadline) async -> Data? {
+    @concurrent public nonisolated func hostPressure(session: AcpmuxStatusSession? = nil,
+                                                     deadline: Duration = AcpmuxEnvironment.answerDeadline) async -> Data? {
         let result: [String: Any]?
         if let session {
             result = try? await session.call(method: "_acpmux/status", params: ["hostPressure": true], deadline: deadline)
@@ -30,7 +30,7 @@ extension AcpmuxEnvironment {
 
     /// Stops a session's agent process and keeps the session to resume
     /// (`_acpmux/kill` without purge, `acpmux session stop`).
-    public nonisolated func stopSession(id: String, deadline: Duration = .seconds(5)) async throws {
+    @concurrent public nonisolated func stopSession(id: String, deadline: Duration = .seconds(5)) async throws {
         _ = try await AcpmuxStatusClient.call(socketPath: socketPath, method: "_acpmux/kill",
                                               params: ["sessionId": id, "purge": false], deadline: deadline)
     }

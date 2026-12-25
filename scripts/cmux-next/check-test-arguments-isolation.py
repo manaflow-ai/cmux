@@ -79,15 +79,29 @@ def _walk_packages(root: Path) -> tuple[list[Path], list[Path]]:
         return [], []
     manifests: list[Path] = []
     test_swifts: list[Path] = []
-    for dirpath, dirs, files in os.walk(packages_dir):
-        dirs[:] = [d for d in dirs if d != ".build" and d != ".git"]
-        rel = os.path.relpath(dirpath, packages_dir)
-        in_tests = "Tests" in rel.split(os.sep) if rel != "." else False
-        for name in files:
-            if name == "Package.swift":
-                manifests.append(Path(dirpath) / name)
-            elif in_tests and name.endswith(".swift"):
-                test_swifts.append(Path(dirpath) / name)
+    stack = [(os.fspath(packages_dir), False)]
+    while stack:
+        cur, in_tests = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name in (".build", ".git"):
+                                continue
+                            if not in_tests and name == "Sources":
+                                continue
+                            stack.append((entry.path, in_tests or name == "Tests"))
+                            continue
+                    except OSError:
+                        continue
+                    if name == "Package.swift":
+                        manifests.append(Path(entry.path))
+                    elif in_tests and name.endswith(".swift"):
+                        test_swifts.append(Path(entry.path))
+        except OSError:
+            pass
     manifests.sort()
     test_swifts.sort()
     return manifests, test_swifts

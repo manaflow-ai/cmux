@@ -484,10 +484,21 @@ def _swift_files_in(folder: Path) -> list[str]:
     if not folder.is_dir():
         return []
     out: list[str] = []
-    for dirpath, _, filenames in os.walk(folder):
-        for fname in filenames:
-            if fname.endswith(".swift"):
-                out.append(os.path.join(dirpath, fname))
+    stack = [os.fspath(folder)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.name.endswith(".swift"):
+                            out.append(entry.path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     out.sort()
     return out
 

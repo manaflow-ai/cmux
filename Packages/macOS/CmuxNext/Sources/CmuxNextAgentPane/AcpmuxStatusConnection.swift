@@ -4,41 +4,18 @@ import Foundation
 import Network
 import os
 
-/// One transport paired with its teardown hook so timeouts, cancellations and idle closes cancel
-/// the underlying Unix socket cleanly.
-nonisolated struct AcpmuxManagedTransport: Sendable {
-    let transport: any AcpmuxRPCTransport
-    let close: @Sendable () -> Void
-}
-
-/// Thread-safe handle to cancel whichever socket a call is currently using when its deadline or
-/// task cancellation fires. Holds the closure inside a struct so the lock never re-wraps it (#40144).
-nonisolated final class AcpmuxCancelHandle: Sendable {
-    private struct Box {
-        var close: (@Sendable () -> Void)?
-    }
-
-    private let state = OSAllocatedUnfairLock(initialState: Box())
-
-    func set(_ close: (@Sendable () -> Void)?) {
-        state.withLock { $0.close = close }
-    }
-
-    func cancel() {
-        let fn = state.withLock { box -> (@Sendable () -> Void)? in
-            let copy = box.close
-            box.close = nil
-            return copy
-        }
-        fn?()
-    }
-}
-
 /// Reuses a single initialized Unix-socket JSON-RPC connection per daemon `socketPath` for
 /// repeated read-only calls (`_acpmux/status`, `_acpmux/web_modes`) instead of opening a fresh
 /// socket and `initialize` handshake on every poll. Owned by its caller (no global singleton).
 actor AcpmuxStatusPool {
-    typealias TransportFactory = @Sendable (String) throws -> AcpmuxManagedTransport
+    /// One transport paired with its teardown hook so timeouts, cancellations and idle closes
+    /// cancel the underlying Unix socket cleanly.
+    nonisolated struct ManagedTransport: Sendable {
+        let transport: any AcpmuxRPCTransport
+        let close: @Sendable () -> Void
+    }
+
+    typealias TransportFactory = @Sendable (String) throws -> ManagedTransport
 
     private let factory: TransportFactory
     private let idleTimeout: Duration
@@ -49,10 +26,10 @@ actor AcpmuxStatusPool {
         self.factory = factory
     }
 
-    static func defaultFactory(socketPath: String) throws -> AcpmuxManagedTransport {
+    static func defaultFactory(socketPath: String) throws -> AcpmuxStatusPool.ManagedTransport {
         let connection = CmuxEgress.connection(to: try AcpmuxStatusClient.unixEndpoint(socketPath), using: .tcp,
                                                site: "CmuxNextAgentPane.AcpmuxStatusClient")
-        return AcpmuxManagedTransport(transport: AcpmuxSocketTransport(connection: connection),
+        return AcpmuxStatusPool.ManagedTransport(transport: AcpmuxSocketTransport(connection: connection),
                                       close: { connection.cancel() })
     }
 
@@ -84,8 +61,32 @@ actor AcpmuxStatusPool {
 /// Concurrent callers while a request is already in flight fall back to a one-shot connection so
 /// tight-deadline probes never block behind a slower read.
 public actor AcpmuxStatusSession {
+    /// Thread-safe handle to cancel whichever socket a call is currently using when its deadline
+    /// or task cancellation fires. Keeps the closure inside a struct so the lock never re-wraps
+    /// it (#40144).
+    private nonisolated final class CancelHandle: Sendable {
+        private struct Box {
+            var close: (@Sendable () -> Void)?
+        }
+
+        private let state = OSAllocatedUnfairLock(initialState: Box())
+
+        func set(_ close: (@Sendable () -> Void)?) {
+            state.withLock { $0.close = close }
+        }
+
+        func cancel() {
+            let fn = state.withLock { box -> (@Sendable () -> Void)? in
+                let copy = box.close
+                box.close = nil
+                return copy
+            }
+            fn?()
+        }
+    }
+
     private struct Live {
-        let managed: AcpmuxManagedTransport
+        let managed: AcpmuxStatusPool.ManagedTransport
         var nextID: Int
         var buffer: Data
     }
@@ -131,7 +132,7 @@ public actor AcpmuxStatusSession {
             busy = false
             scheduleIdleClose()
         }
-        let cancelHandle = AcpmuxCancelHandle()
+        let cancelHandle = CancelHandle()
         let operation: @Sendable () async throws -> ResultBox = {
             try await self.perform(method: method, params: params, limit: limit, cancelHandle: cancelHandle)
         }
@@ -143,7 +144,7 @@ public actor AcpmuxStatusSession {
     }
 
     private func perform(method: String, params: [String: any Sendable], limit: Int,
-                         cancelHandle: AcpmuxCancelHandle) async throws -> ResultBox {
+                         cancelHandle: CancelHandle) async throws -> ResultBox {
         defer { cancelHandle.set(nil) }
         // Try the existing initialized socket once; on transport error (daemon restarted or idle
         // close), transparently reconnect and initialize once.
@@ -180,7 +181,7 @@ public actor AcpmuxStatusSession {
         return reply
     }
 
-    private func startAndSend(_ managed: AcpmuxManagedTransport, method: String,
+    private func startAndSend(_ managed: AcpmuxStatusPool.ManagedTransport, method: String,
                               params: [String: any Sendable], limit: Int) async throws -> [String: Any] {
         try await managed.transport.start()
         let initialize: [String: Any] = [
