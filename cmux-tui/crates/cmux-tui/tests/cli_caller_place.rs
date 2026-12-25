@@ -442,6 +442,12 @@ fn fake_daemon(socket: &Path) -> JoinHandle<Vec<Value>> {
         while reader.read_line(&mut line).unwrap_or(0) > 0 {
             let request: Value = serde_json::from_str(&line).expect("CLI sent invalid JSON");
             line.clear();
+            // The hello every CLI connection opens with (tab_capabilities.rs), before its request.
+            if request["cmd"] == "set-client-info" {
+                let hello = json!({"id": request["id"], "ok": true, "data": {}});
+                writeln!(writer, "{hello}").and_then(|()| writer.flush()).unwrap();
+                continue;
+            }
             let response = match daemon_result(&request) {
                 Ok(result) => json!({"protocol": "cmux.protocol/2", "type": "response",
                     "id": request["id"], "ok": true, "result": result}),
