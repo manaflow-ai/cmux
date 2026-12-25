@@ -7,7 +7,8 @@ import Testing
 /// AppKit's, a window of its own. Opening it took the keys from the bubble, and the host read
 /// that key loss as a dismiss: a click on the picker closed the bubble. A menu opened from inside
 /// a popup is part of it: a click, Escape or a pick closes only the menu, and the popup stays.
-@MainActor @Suite(.serialized, .closesItsWindows) struct NativePopupHostChildMenuTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .enabled("no screen: the popup opens on its window's screen") { await MainActor.run { !NSScreen.screens.isEmpty } })
+struct NativePopupHostChildMenuTests {
     /// The notices this test posts go here only (a fresh center per test).
     private let center = NotificationCenter()
 
