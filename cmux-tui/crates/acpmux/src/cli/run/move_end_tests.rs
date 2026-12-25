@@ -43,6 +43,8 @@ struct State {
     counts: HashMap<String, usize>,
     /// `(method, nth call, fault)`.
     faults: Vec<(&'static str, usize, Fault)>,
+    /// Extra events returned by `MUX_EVENTS` alongside any real `transferred_in` receipt.
+    extra_events: Vec<Value>,
     connections: usize,
 }
 
@@ -148,8 +150,14 @@ fn handle(s: &mut State, m: &str, p: &Value) -> Result<Value, RpcError> {
         }
         "_acpmux/transfer_forget" => Ok(json!({"transferId": TID, "landed": s.finished})),
         m if m == method::MUX_EVENTS => {
-            let events =
-                if s.finished { vec![json!({"msg": {"transferId": TID}})] } else { vec![] };
+            let mut events = s.extra_events.clone();
+            if s.finished {
+                events.push(json!({
+                    "dir": "mux",
+                    "kind": "transferred_in",
+                    "msg": {"transferId": TID},
+                }));
+            }
             Ok(json!({"events": events}))
         }
         m if m == method::MUX_INFO => Ok(json!({"sessionId": "chat-there", "name": "Chat"})),
@@ -419,4 +427,69 @@ async fn a_request_whose_daemon_was_swapped_is_sent_again_to_the_new_one() {
     asked.dedup();
     let (hello, page) = (method::INITIALIZE.to_owned(), "_acpmux/transfer_read".to_owned());
     assert_eq!(asked, vec![hello.clone(), page.clone(), hello, page], "asked again on the new one");
+}
+
+#[tokio::test]
+async fn an_agent_authored_transferred_in_does_not_commit_an_unlanded_finish() {
+    let cases = [
+        (
+            "agent-authored dir=in",
+            json!({"dir": "in", "kind": "transferred_in", "msg": {"transferId": TID}}),
+        ),
+        (
+            "outbound dir=out",
+            json!({"dir": "out", "kind": "transferred_in", "msg": {"transferId": TID}}),
+        ),
+        ("missing dir", json!({"kind": "transferred_in", "msg": {"transferId": TID}})),
+        (
+            "wrong kind with dir=mux",
+            json!({"dir": "mux", "kind": "agent_message_chunk", "msg": {"transferId": TID}}),
+        ),
+    ];
+
+    for (label, spoofed) in cases {
+        let src = fake(State { bundle: bundle(64 * 1024), ..Default::default() });
+        let dst = fake(State {
+            // Cut before the target handles transfer_finish so the move never lands there.
+            faults: vec![("_acpmux/transfer_finish", 1, Fault::Cut)],
+            extra_events: vec![spoofed],
+            ..Default::default()
+        });
+        let journal = tempfile::tempdir().unwrap();
+        let err = run_move(&src, &dst, true, journal.path())
+            .await
+            .expect_err(&format!("{label}: unlanded finish must fail instead of committing"));
+        let _ = err;
+        let d = dst.state.lock().unwrap();
+        assert!(!d.finished, "{label}: target never finished");
+        assert_eq!(d.counts[method::MUX_EVENTS], 1, "{label}: target was queried via MUX_EVENTS");
+        let s = src.state.lock().unwrap();
+        assert!(
+            s.committed.is_none(),
+            "{label}: non-daemon or wrong-kind transferred_in must not commit on source"
+        );
+        assert!(s.aborted, "{label}: unlanded move must abort on source");
+        assert!(noted(journal.path()).is_empty(), "{label}: aborted move leaves no journal entry");
+    }
+}
+
+#[tokio::test]
+async fn a_finish_whose_answer_is_lost_with_spoofed_and_daemon_transferred_in_commits() {
+    let src = fake(State { bundle: bundle(64 * 1024), ..Default::default() });
+    let dst = fake(State {
+        faults: vec![("_acpmux/transfer_finish", 1, Fault::AnswerLost)],
+        extra_events: vec![json!({
+            "dir": "in",
+            "kind": "transferred_in",
+            "msg": {"transferId": TID},
+        })],
+        ..Default::default()
+    });
+    let journal = tempfile::tempdir().unwrap();
+    let moved = run_move(&src, &dst, true, journal.path()).await.unwrap();
+    assert_eq!(moved["sessionId"], "chat-there");
+    assert_eq!(dst.state.lock().unwrap().counts[method::MUX_EVENTS], 1);
+    assert!(src.state.lock().unwrap().committed.is_some());
+    assert!(!src.state.lock().unwrap().aborted);
+    assert!(noted(journal.path()).is_empty());
 }
