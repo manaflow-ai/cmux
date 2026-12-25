@@ -109,6 +109,19 @@ enum HomeNoticeRows {
         return head.trimmingCharacters(in: .whitespaces) + "…"
     }
 
+    /// True when the notice line is a preserved completed-turn receipt rather than an active shimmer line.
+    static func isCompletedReceipt(_ notice: String) -> Bool {
+        let trimmed = notice.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("Inspect "), trimmed.contains(" call"), trimmed.contains(" · ") {
+            return true
+        }
+        if let first = trimmed.first, first.isNumber, trimmed.contains(" · ") {
+            return trimmed.contains(" step") || trimmed.contains(" tool")
+        }
+        guard trimmed.hasSuffix("⌄") else { return false }
+        return trimmed.hasPrefix("Worked ") || trimmed.hasPrefix("Trace · ")
+    }
+
     /// The whole line's width, for the clickable status line frame.
     static func width(_ notice: String) -> CGFloat {
         TextDraw.width(line(notice), font: HomeFonts.system(ofSize: 11)) // HomeFonts (cx-qpqs)
