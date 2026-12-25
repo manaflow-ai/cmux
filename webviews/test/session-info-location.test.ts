@@ -91,6 +91,26 @@ await requireBrowserLane("session-info-location.test.ts", async () => {
         await observe(place);
         await checkDraft("unsent draf!");
       }
+      // A wake on another device changes the machine list without a new message in this idle chat.
+      // The other machine has the same name. Only m1's status belongs on this card.
+      const listed = async (stage: string, word: string) => {
+        await page.evaluate(async (stage) => {
+          const url = "/cloudMachines.ts";
+          const machines = (await import(
+            /* @vite-ignore */ url
+          )) as typeof import("../src/agent-session/acpmux/cloudMachines");
+          machines.setCloudMachinesForTest([
+            { id: "m2", name: "Studio", stage: "ready" },
+            { id: "m1", name: "Studio", stage },
+          ]);
+        }, stage);
+        await card.getByText(word, { exact: true }).waitFor({ timeout: 3000 });
+      };
+      await listed("paused", "Asleep");
+      await listed("booting", "Waking");
+      await listed("failed", "Failed");
+      await listed("ready", "Awake");
+      await checkDraft("unsent draf!");
       expect(pane.prompts).toHaveLength(0);
     } finally {
       await browser.close();
