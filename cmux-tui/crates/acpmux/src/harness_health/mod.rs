@@ -618,8 +618,10 @@ impl HealthService {
     /// A successful `session/new` or `session/load` can be stronger evidence
     /// than an unavailable provider probe (Muse has no verified status command).
     /// It holds until a later check reads that harness signed out or expired.
+    /// Never for Ollama: its chats run on local models with no account, and its server says
+    /// whether it is signed in.
     pub fn record_acp_auth_success(&self, id: &str, detail: impl Into<String>) {
-        if self.fixed() {
+        if self.fixed() || id == crate::ollama::PROFILE {
             return;
         }
         let detail = detail.into();

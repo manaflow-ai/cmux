@@ -94,8 +94,8 @@ async fn the_check_answers_from_inside_a_runtime() {
     assert_eq!(auth(&env(&[("OLLAMA_HOST", &base)])).unwrap().0, Auth::SignedIn);
 }
 
-/// No server: a key alone still works, and with neither the refusal is one the picker reads as a
-/// sign-in to offer.
+/// No server: a key alone still works. With neither, the harness never reads signed out: that
+/// refuses Send, and the chat is what starts Ollama.
 #[tokio::test]
 async fn with_no_server_only_a_key_is_ready() {
     let closed = {
@@ -108,8 +108,40 @@ async fn with_no_server_only_a_key_is_ready() {
     let none = survey(&env(&[("OLLAMA_HOST", &closed)]), false).await;
     assert!(!none.ready());
     let (auth, detail) = auth_of(&none);
+    assert_eq!(auth, Auth::Unknown);
+    assert!(!crate::harness_health::names_sign_in(&detail.unwrap()));
+}
+
+/// A running server with nothing to run owes a sign-in or a pull.
+#[test]
+fn a_running_server_with_no_usable_model_is_signed_out() {
+    let empty = Survey { running: true, signed_in: Some(false), ..Survey::default() };
+    let (auth, detail) = auth_of(&empty);
     assert_eq!(auth, Auth::SignedOut);
     assert!(detail.unwrap().contains(LOGIN));
+}
+
+/// The server a chat starts is no child of it: ending the chat ended the Ollama every other chat
+/// was using (the host ends its harness's descendants, and every process with its mark).
+#[cfg(unix)]
+#[test]
+fn a_started_server_is_not_the_chats_process() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("ollama");
+    std::fs::write(&program, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let server = serve_detached(&program).unwrap();
+    let ours = crate::agent_host::tree::descendants(&[std::process::id()]);
+    let alive = cmux_process::pid::alive(server);
+    // SAFETY: the process this test started.
+    unsafe { libc::kill(i32::try_from(server).unwrap(), libc::SIGKILL) };
+    assert!(alive, "it outlives the shell that started it");
+    assert!(!ours.iter().any(|p| p.pid == server), "it is no descendant of the chat");
+    for key in ["ACPMUX_HOST_NONCE", "ACPMUX_SESSION_TOKEN", "ACPMUX_SESSION_TMPDIR", PROBE_ENV] {
+        assert!(is_chats_own(key), "{key}");
+    }
+    assert!(!is_chats_own("OLLAMA_HOST"));
 }
 
 #[test]

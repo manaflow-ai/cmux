@@ -131,6 +131,36 @@ async fn pool_evict_harness_drops_only_that_harness_and_blocks_in_flight_starts(
     assert_eq!(after, vec!["codex".to_owned()]);
 }
 
+/// Starting the Ollama harness starts Ollama, so nothing prewarms it in the background.
+#[tokio::test]
+async fn ollama_is_never_prewarmed() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::store::LocalStore::new(root.path().join("sessions"), 64 * 1024).unwrap();
+    let hub = Hub::new(crate::config::Config::default(), Box::new(store));
+    hub.enable_agent_hosts();
+    let spawn: HarnessProfile = serde_json::from_value(
+        json!({"argv": ["cmux-tui", "acp", "ollama-agent", "--", "opencode", "acp"]}),
+    )
+    .unwrap();
+    let draft = super::super::resolve::draft_meta(super::super::resolve::Draft {
+        id: String::new(),
+        agent: "ollama",
+        profile: &spawn,
+        family: "ollama",
+        preset: None,
+        model_request: None,
+        cwd: PathBuf::from("/a"),
+        agent_session_id: None,
+        policy: None,
+        remote: false,
+    });
+    let key = PoolKey { harness: "ollama".into(), ..super::key_tests::key("a") };
+    let answer = crate::agent_tools::CodexAnswer::default();
+    let spec = PoolSpec { pi_context: None, key, spawn, draft, answer };
+    assert!(!hub.pool_want_checked(Role::Spare, spec, None, true, None).await);
+    assert!(lock(&hub.pool.pool).view().is_empty());
+}
+
 /// An immediate prewarm (`immediate: true`, sent by `agent-session-prewarm` for a committed Cloud
 /// start) skips `pool.debounce_ms` so the following `agent-session-start` sees the warming entry
 /// instead of missing the pool.

@@ -75,7 +75,12 @@ pub(super) fn no_provider_refusal(
         "omp" => "oh-my-pi has no model provider signed in. Run `omp login`.",
         "hermes" => "Hermes has no model provider set up. Run `hermes model`.",
         "muse" | "muse-code" => "Muse Code is not signed in. Run `muse login`.",
-        "ollama" => "Ollama is not running, or has no model that can use tools. Sign in to Ollama.",
+        // Not running is no sign-in owed: read as one, it refuses the chat that starts Ollama.
+        "ollama" if signed_in_on_file != Some(false) => {
+            return (!session_new_has_models(session_new))
+                .then(|| "Ollama is not running. A chat starts it.".to_owned());
+        }
+        "ollama" => "Ollama has no model that can use tools. Sign in to use its cloud models.",
         _ => return None,
     };
     (!session_new_has_models(session_new)).then(|| format!("Authentication required: {refusal}"))
@@ -166,6 +171,15 @@ pub(super) fn signed_in_on_file(
     env: &std::collections::BTreeMap<String, String>,
 ) -> Option<bool> {
     use crate::harness_health::agent_files;
+    if family == crate::ollama::PROFILE {
+        // Its server says, not a file: signed out only when it runs with nothing to run.
+        let env = crate::login_env::effective_for(Some(family), env);
+        return match crate::ollama::auth(&env)?.0 {
+            crate::harness_health::Auth::SignedIn => Some(true),
+            crate::harness_health::Auth::SignedOut => Some(false),
+            _ => None,
+        };
+    }
     let program = program?.file_name()?.to_string_lossy().to_lowercase();
     if !agent_files::own_program(family, &program) {
         return None;

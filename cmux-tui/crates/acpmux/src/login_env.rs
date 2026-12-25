@@ -72,7 +72,8 @@ fn run_marker() -> String {
 // Older caches could contain machine declarations imported through a shell hook;
 // version 3 caches lack the provider keys (`PROVIDER_KEYS`), so the shell runs once more.
 // version 4 caches lack AZURE_* (Foundry's Entra ID sign-in).
-const CACHE_VERSION: u32 = 5;
+// version 5 caches lack OLLAMA_* (its server's address and its API key).
+const CACHE_VERSION: u32 = 6;
 
 #[derive(Debug, Default, Clone)]
 struct Imported {
@@ -1132,6 +1133,7 @@ fn storable(key: &str, value: &str) -> bool {
             "GEMINI_",
             "MUSE_",
             "META_",
+            "OLLAMA_",
         ]
         .iter()
         .any(|p| key.starts_with(p))
@@ -1149,6 +1151,7 @@ pub fn allowed_var(key: &str) -> Option<String> {
         || allowed(key, &v, Some("codex"))
         || allowed(key, &v, Some("gemini"))
         || allowed(key, &v, Some("muse"))
+        || allowed(key, &v, Some("ollama"))
         || PROVIDER_FAMILIES.iter().any(|f| allowed(key, &v, Some(f))))
     .then_some(v)
 }

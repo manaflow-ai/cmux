@@ -190,7 +190,7 @@ impl Survey {
                  pull one with `ollama pull`."
             )
         } else {
-            format!("Ollama is not running at {}. Run `{LOGIN}` to start it.", self.base)
+            format!("No Ollama answers at {}.", self.base)
         }
     }
 }
@@ -281,9 +281,11 @@ pub(crate) fn opencode_config(existing: Option<&str>, survey: &Survey) -> Option
                     "output": ["text"],
                 },
             });
-            if let Some(context) = model.context {
-                entry["limit"] =
-                    json!({"context": context, "output": (context / 4).min(MAX_OUTPUT)});
+            if let (Some(context), Some(fields)) = (model.context, entry.as_object_mut()) {
+                fields.insert(
+                    "limit".into(),
+                    json!({"context": context, "output": (context / 4).min(MAX_OUTPUT)}),
+                );
             }
             (model.name.clone(), entry)
         })
@@ -304,6 +306,55 @@ pub(crate) fn opencode_config(existing: Option<&str>, survey: &Survey) -> Option
     crate::opencode_ask::with_entries(existing, &entries)
 }
 
+/// Whether a server started here must not get `key`: what names the chat that started it (its
+/// host ends every process with its mark) and what only that chat may use.
+#[cfg(unix)]
+fn is_chats_own(key: &str) -> bool {
+    key.starts_with("ACPMUX_") || key == PROBE_ENV || key == crate::opencode_ask::CONFIG_ENV
+}
+
+/// Starts `program serve` as no chat's process, as the Mac app is none's: its parent exits at
+/// once, so ending the chat that started it, or that chat's host, never ends the server another
+/// chat uses. On Linux it also leaves the chat's scope, whose memory limit a model would hit.
+/// Returns its process id.
+#[cfg(unix)]
+fn serve_detached(program: &Path) -> Result<u32> {
+    const SCRIPT: &str = r#""$0" serve >/dev/null 2>&1 & echo $!"#;
+    #[cfg(target_os = "linux")]
+    let runner = crate::session_scope::scope_runner()
+        .filter(|runner| crate::session_scope::can_make_scope(runner));
+    #[cfg(not(target_os = "linux"))]
+    let runner: Option<PathBuf> = None;
+    let mut serve = match runner {
+        Some(runner) => {
+            let mut scope = cmux_process::Command::new(runner);
+            scope.args(["--user", "--scope", "--quiet", "--collect", "--description=Ollama", "--"]);
+            scope.arg("/bin/sh");
+            scope
+        }
+        None => cmux_process::Command::new("/bin/sh"),
+    };
+    serve.args(["-c", SCRIPT]).arg(program).new_session();
+    if let Some(home) = dirs::home_dir() {
+        serve.current_dir(home);
+    }
+    let chats_tmp = std::env::var_os(crate::agent::session_tmp::SESSION_TMPDIR_ENV);
+    for (key, value) in std::env::vars_os() {
+        // The chat's temporary folder goes with the chat.
+        if is_chats_own(&key.to_string_lossy()) || (chats_tmp.as_ref() == Some(&value)) {
+            serve.env_remove(key);
+        }
+    }
+    if std::env::var_os("OLLAMA_CONTEXT_LENGTH").is_none() {
+        serve.env("OLLAMA_CONTEXT_LENGTH", CONTEXT_LENGTH);
+    }
+    let out = serve.output().map_err(|e| anyhow!("Ollama did not start: {e}"))?;
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .map_err(|_| anyhow!("Ollama did not start: `ollama serve` could not be run"))
+}
+
 /// Starts the Ollama of this machine and waits until it answers: the Mac app when `program` is its
 /// CLI (`ollama list` opens it), else `ollama serve`, which outlives this process as the app does.
 async fn start(program: &Path, base: &str) -> Result<()> {
@@ -314,25 +365,26 @@ async fn start(program: &Path, base: &str) -> Result<()> {
     if running(base).await {
         return Ok(());
     }
-    let mut serve = std::process::Command::new(program);
-    serve.arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    if std::env::var_os("OLLAMA_CONTEXT_LENGTH").is_none() {
-        serve.env("OLLAMA_CONTEXT_LENGTH", CONTEXT_LENGTH);
-    }
     #[cfg(unix)]
-    {
-        // Its own group: ending this chat never ends the server another chat may use.
-        use std::os::unix::process::CommandExt as _;
-        serve.process_group(0);
-    }
-    let mut child = serve.spawn().map_err(|e| anyhow!("Ollama did not start: {e}"))?;
+    let server = serve_detached(program)?;
+    #[cfg(not(unix))]
+    let mut server = {
+        let mut serve = std::process::Command::new(program);
+        serve.arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        serve.env("OLLAMA_CONTEXT_LENGTH", CONTEXT_LENGTH);
+        serve.spawn().map_err(|e| anyhow!("Ollama did not start: {e}"))?
+    };
     let deadline = tokio::time::Instant::now() + SERVE_TIMEOUT;
     while tokio::time::Instant::now() < deadline {
         if running(base).await {
             return Ok(());
         }
-        if let Ok(Some(status)) = child.try_wait() {
-            bail!("Ollama did not start: `ollama serve` ended ({status})");
+        #[cfg(unix)]
+        let ended = !cmux_process::pid::alive(server);
+        #[cfg(not(unix))]
+        let ended = matches!(server.try_wait(), Ok(Some(_)));
+        if ended {
+            bail!("Ollama did not start: `ollama serve` ended");
         }
         tokio::time::sleep(SERVE_RETRY).await;
     }
@@ -367,7 +419,7 @@ pub(crate) async fn run(opencode: &[String]) -> Result<()> {
         start(&program, &found.base).await?;
         found = survey(&env, true).await;
     }
-    // A probe reports an empty list, which the hub words as the sign-in owed.
+    // A probe reports an empty list, which the hub words (`no_provider_refusal`).
     if !probe && !found.ready() {
         bail!(found.refusal());
     }
@@ -417,14 +469,17 @@ pub(crate) fn auth(env: &BTreeMap<String, String>) -> Option<(Auth, Option<Strin
     Some(auth_of(&found))
 }
 
-/// A model that runs here needs no account, so only an Ollama with nothing to run is signed out.
-/// One that runs local models with no account reads unknown: it is ready to use, and Settings
-/// still offers its sign-in, which adds the cloud models.
+/// A model that runs here needs no account, so only a running Ollama with nothing to run is signed
+/// out. One that runs local models with no account reads unknown: it is ready to use, and Settings
+/// still offers its sign-in, which adds the cloud models. So does one that is not running: signed
+/// out refuses Send, and the chat it would refuse is what starts Ollama.
 pub(crate) fn auth_of(found: &Survey) -> (Auth, Option<String>) {
     if found.signed_in == Some(true) {
         (Auth::SignedIn, Some("Ollama is signed in to ollama.com".into()))
     } else if found.key {
         (Auth::SignedIn, Some("OLLAMA_API_KEY is set".into()))
+    } else if !found.running {
+        (Auth::Unknown, Some("Ollama is not running; a chat starts it".into()))
     } else if !found.models.is_empty() {
         (Auth::Unknown, Some("Ollama runs its models here with no account".into()))
     } else {
