@@ -12,11 +12,11 @@ import Testing
 /// A switch shows a window's height of rows, so each count must stay at what is shown: one that grows with the
 /// session is work the frame of the switch waits for. The list laid out every row of the space on each switch
 /// (`SidebarLayout.make`), also on a switch back to a space whose rows did not change.
-/// The size is the one argument: 20, 60 and 826 workspaces (826 is the count of the session the budget is for),
+/// The size is the one argument: 20, 50, 300 and 826 workspaces (826 is the count of the session the budget is for),
 /// half in each space, one pane with two tabs in each. Run this suite alone: the sidebar's counters are per process.
 @MainActor @Suite(.serialized)
 struct SpaceSwitchListWorkTests {
-    @Test(arguments: [20, 60, 826])
+    @Test(arguments: [20, 50, 300, 826])
     func aSwitchBackLaysOutNoRowAgain(_ total: Int) async throws {
         let bench = try await SpaceSwitchBench(total: total, panes: true, registered: true)
         defer { bench.close() }
@@ -38,6 +38,8 @@ struct SpaceSwitchListWorkTests {
             #expect(count("layout_rows") == 0,
                     "switch \(round) at \(total) workspaces: the list laid out \(count("layout_rows")) rows for a space whose rows did not change")
         }
+        // The time of the same switches, printed and not checked: a limit in ms would be the machine's, not the app's.
+        print(SpaceSwitchBench.summary(total, try await bench.run(rounds: 24)) + " | list work")
     }
 
     /// A row whose title changed while its space was hidden: the switch back shows the new title and lays out no
