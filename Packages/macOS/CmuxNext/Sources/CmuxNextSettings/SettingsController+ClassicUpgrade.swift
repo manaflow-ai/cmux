@@ -50,7 +50,7 @@ public nonisolated struct ClassicUpgradeDefaults {
 extension SettingsController {
     /// ``applyClassicUpgradeDefaults(marker:)`` at launch: a failure is logged and the next launch tries again.
     public func applyClassicUpgradeDefaults(marker: UserDefaults, log: Logger) async {
-        do { try await applyClassicUpgradeDefaults(marker: marker) } catch {
+        do { try await applyClassicUpgradeDefaults(marker: marker, otherChannels: Self.otherClassicChannels()) } catch {
             log.error("classic upgrade defaults not written: \(String(describing: error), privacy: .public)")
         }
     }
@@ -58,9 +58,16 @@ extension SettingsController {
     /// Writes ``ClassicUpgradeDefaults``, each part once (its marker records it), only where `cmux.json` holds no
     /// value yet: `tabs.newTabTemplate: terminal` at once, and classic's default keys once the classic shortcut import
     /// ran (`classicShortcutsImported`), so a key the person recorded in classic wins. A key goes in only while no
-    /// action in the file holds it, with its `takesFrom` unbind only while that action is unset too. Returns the paths written.
+    /// action in the file holds it, with its `takesFrom` unbind only while that action is unset too. A file another channel
+    /// already brought classic into (``ClassicImportRecord``) gets none: an unset key there is the person's choice.
+    /// Returns the paths written.
     @discardableResult
-    public func applyClassicUpgradeDefaults(marker: UserDefaults) async throws -> [[String]] {
+    public func applyClassicUpgradeDefaults(marker: UserDefaults, otherChannels: [UserDefaults] = []) async throws -> [[String]] {
+        if try await classicImportRecord(marker: marker, otherChannels: otherChannels) != nil, !marker.bool(forKey: ClassicImportRecord.ownerKey) {
+            marker.set(true, forKey: ClassicUpgradeDefaults.terminalAppliedKey)
+            marker.set(true, forKey: ClassicUpgradeDefaults.appliedKey)
+            return []
+        }
         var edits: [(path: [String], value: JSONValue)] = []
         let terminalPending = !marker.bool(forKey: ClassicUpgradeDefaults.terminalAppliedKey)
         if terminalPending { edits.append((NewTabTemplate.configPath, .string(NewTabTemplate.terminal.rawValue))) }
@@ -93,6 +100,7 @@ extension SettingsController {
         }
         let applied = edits.isEmpty ? [] : try await file.setUnset(edits)
         if !applied.isEmpty { await reloadAfterWrite() }
+        try await recordClassicImport([:], marker: marker)
         if terminalPending { marker.set(true, forKey: ClassicUpgradeDefaults.terminalAppliedKey) }
         if keysPending { marker.set(true, forKey: ClassicUpgradeDefaults.appliedKey) }
         return applied

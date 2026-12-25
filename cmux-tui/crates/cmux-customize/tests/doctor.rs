@@ -524,12 +524,12 @@ fn json_outside_the_usual_settings_names_what_it_sets_and_random_json_is_named_u
     // "not a cmux file").
     home.write("cmux-next.json.defaults-forgotten.json", "{ \"forgotten\": [] }\n");
     home.write("cmux-next.json.defaults-restored.json", "{ \"restored\": [] }\n");
+    home.write("cmux-next.json.classic-imported.json", "{ \"config\": [] }\n");
     let report = home.customize().doctor(&at(NOW));
     assert!(
-        report
-            .findings
-            .iter()
-            .all(|f| !f.id.contains("defaults-forgotten") && !f.id.contains("defaults-restored")),
+        report.findings.iter().all(|f| !f.id.contains("defaults-forgotten")
+            && !f.id.contains("defaults-restored")
+            && !f.id.contains("classic-imported")),
         "{:#?}",
         report.findings.iter().map(|f| &f.id).collect::<Vec<_>>()
     );

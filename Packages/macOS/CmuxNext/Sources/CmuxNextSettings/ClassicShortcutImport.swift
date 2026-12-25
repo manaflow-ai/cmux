@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextCompat
 public import Foundation
 
 /// Shortcuts a person recorded in classic cmux's Settings. Classic kept them
@@ -77,26 +76,35 @@ extension SettingsController {
     public func importClassicShortcuts(marker: UserDefaults, bundleIdentifier: String? = Bundle.main.bundleIdentifier)
         async throws -> Bool {
         guard !marker.bool(forKey: ClassicShortcutImport.importedKey) else { return false }
-        // A DEV build never derives its settings from another build's preferences (BuildStatePaths): its own only.
-        let others = BuildIdentity(bundleID: bundleIdentifier, bundledTag: nil).isolatesSharedState ? []
-            : ClassicShortcutImport.domains.filter { $0 != bundleIdentifier }.compactMap { UserDefaults(suiteName: $0) }
-        return try await importClassicShortcuts(from: [marker] + others, marker: marker)
+        return try await importClassicShortcuts(from: [marker] + Self.otherClassicChannels(bundleIdentifier: bundleIdentifier), marker: marker)
+    }
+
+    /// The shortcuts recorded in classic for an action next has, with the keys ``ClassicImportRecord`` keeps for each
+    /// (next's ID and classic's, so a later rename still finds it).
+    func classicShortcuts(in sources: [UserDefaults]) -> [(id: String, classicID: String, binding: JSONValue, keys: Set<String>)] {
+        let registry = applier.registry
+        return ClassicShortcutImport.recorded(in: sources).sorted(by: { $0.key < $1.key }).compactMap { classicID, binding in
+            let id = registry.canonicalID(for: ActionID(rawValue: classicID)).rawValue
+            guard registry.descriptor(for: ActionID(rawValue: id)) != nil else { return nil }
+            return (id, classicID, binding, Set([id, classicID].map { "shortcuts.bindings.\($0)" }))
+        }
     }
 
     /// Writes each shortcut recorded in classic's Settings (`sources`, one
     /// per `ClassicShortcutImport.domains`) to `shortcuts.bindings`
-    /// under next's ID, once (`marker` records it). A binding `cmux.json`
+    /// under next's ID, once (`marker` records it for this channel, ``ClassicImportRecord`` for
+    /// every channel on the file). A binding `cmux.json`
     /// already has wins, and an action next doesn't have is skipped.
     /// Returns whether it wrote.
     @discardableResult
     public func importClassicShortcuts(from sources: [UserDefaults], marker: UserDefaults) async throws -> Bool {
         guard !marker.bool(forKey: ClassicShortcutImport.importedKey) else { return false }
+        let done = try await classicImportRecord(marker: marker, otherChannels: sources)?.keys[.shortcuts] ?? []
         let registry = applier.registry
         var edits: [(path: [String], value: JSONValue)] = []
-        for (classicID, binding) in ClassicShortcutImport.recorded(in: sources).sorted(by: { $0.key < $1.key }) {
-            let id = registry.canonicalID(for: ActionID(rawValue: classicID)).rawValue
-            guard registry.descriptor(for: ActionID(rawValue: id)) != nil,
-                  let parsed = ShortcutBindingFormat.parse(binding),
+        let recorded = classicShortcuts(in: sources)
+        for (id, classicID, binding, keys) in recorded where done.isDisjoint(with: keys) {
+            guard let parsed = ShortcutBindingFormat.parse(binding),
                   ClassicShortcutImport.usable(parsed, for: ActionID(rawValue: id), in: registry) else { continue }
             var bound = false
             for key in Set([id, classicID]) {
@@ -105,9 +113,9 @@ extension SettingsController {
             }
             if !bound { edits.append((["shortcuts", "bindings", id], binding)) }
         }
-        let applied = edits.isEmpty ? [] : try await file.setUnset(edits)
-        if !applied.isEmpty { await reloadAfterWrite() }
+        let wrote = try await writeClassicImport(edits, as: .shortcuts, marker: marker)
+        try await recordClassicImport([.shortcuts: Set(recorded.flatMap(\.keys))], marker: marker)
         marker.set(true, forKey: ClassicShortcutImport.importedKey)
-        return !applied.isEmpty
+        return wrote
     }
 }

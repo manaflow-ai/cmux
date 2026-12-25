@@ -366,7 +366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.onboarding.importClassicSettings = { [weak services] in
             GhosttyRuntime.shared.reloadConfig()
             var failure: (any Error)?
-            do { try await settings.importClassicConfig(marker: .standard, preserveNextSidebarRowDefaults: classicUpgrade) } catch { failure = error }
+            do { try await settings.importClassicConfig(marker: .standard, otherChannels: SettingsController.otherClassicChannels(), preserveNextSidebarRowDefaults: classicUpgrade) } catch { failure = error }
             do { try await settings.importClassicDefaults(marker: .standard) } catch { failure = failure ?? error }
             do { try await services?.paletteUsage.importClassicHistory() } catch { failure = failure ?? error }
             if let failure { throw failure }
@@ -457,7 +457,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.bookmarks.follow(settings)
         services.apps.start()
         Task {
-            Task { [daemon = services.daemon] in await settings.waitForLoad(atLeast: 1); await daemon.untilLive(); await settings.runLaunchMigrations(marker: .standard) } // legacy NEXT keys and stored defaults: written by the daemon once it is live; the control socket does not wait
+            Task { [daemon = services.daemon] in await settings.waitForLoad(atLeast: 1); await daemon.untilLive(); await settings.runLaunchMigrations(marker: .standard, otherChannels: SettingsController.otherClassicChannels()) } // legacy NEXT keys and stored defaults: written by the daemon once it is live; the control socket does not wait
             DebugTimings.markLaunch("app.control_start"); do {
                 try await control.start(registry: registry, settings: settings, launch: environment.launch, services: services, afterFirstFrame: { [firstFrame] in await firstFrame.opened() }); DebugTimings.markLaunch("app.control_started")
                 control.registerCloudMethods(services)
