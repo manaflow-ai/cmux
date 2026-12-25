@@ -283,8 +283,8 @@ extension PageWebView: ChromiumPasteAndMatchStyleHost {
     /// elsewhere): the window follows its view only when told (`CEFHostView.pagesNeedUpdate`).
     public func chromiumWindowMoved() {
         guard chromiumSession != nil, let window else { return }
-        NotificationCenter.default.post(name: Notification.Name.browserChildWindowPagesNeedUpdate, object: window,
-                                        userInfo: [browserPagesForceUpdateKey: true])
+        NotificationCenter.default.post(name: browserChildWindowPagesNeedUpdateName, object: window,
+                                        userInfo: [browserPagesForceUpdateKeyName: true])
     }
 
     /// WebKit's next presentation update (the layer tree the window shows), then `body`.
