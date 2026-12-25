@@ -502,14 +502,12 @@ pub(crate) fn managed_model_override(
 fn plist_value_to_json(value: plist::Value) -> Option<Value> {
     match value {
         plist::Value::Array(items) => {
-            Some(Value::Array(items.into_iter().filter_map(plist_value_to_json).collect()))
+            items.into_iter().map(plist_value_to_json).collect::<Option<Vec<_>>>().map(Value::Array)
         }
         plist::Value::Dictionary(dict) => {
             let mut map = serde_json::Map::with_capacity(dict.len());
             for (k, v) in dict {
-                if let Some(jv) = plist_value_to_json(v) {
-                    map.insert(k, jv);
-                }
+                map.insert(k, plist_value_to_json(v)?);
             }
             Some(Value::Object(map))
         }
@@ -518,7 +516,9 @@ fn plist_value_to_json(value: plist::Value) -> Option<Value> {
         plist::Value::Integer(i) => {
             i.as_signed().map(Value::from).or_else(|| i.as_unsigned().map(Value::from))
         }
-        plist::Value::Real(r) => serde_json::Number::from_f64(r).map(Value::Number),
+        plist::Value::Real(r) => {
+            Some(serde_json::Number::from_f64(r).map_or(Value::Null, Value::Number))
+        }
         plist::Value::Data(bytes) => {
             Some(Value::Array(bytes.into_iter().map(Value::from).collect()))
         }
