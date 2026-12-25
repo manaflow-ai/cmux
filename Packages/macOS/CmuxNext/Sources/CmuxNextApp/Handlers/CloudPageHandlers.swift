@@ -7,7 +7,10 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign
+import CmuxNextHomeEngine
+import CmuxNextLayout
 import CmuxNextPages
+import CmuxNextSidebar
 
 /// The Cloud page as a pane tab: `palette.openCloudPane` (the palette, the Window menu,
 /// `cmux pane open-cloud-as` and MCP) shows the active window's Cloud tab or opens one. A user run
@@ -58,10 +61,20 @@ extension ClassicCloudController {
     }
 }
 
-extension ClassicCloudDock {
-    /// `window`'s sidebar cloud button: there only for a paid Classic account, and it toggles the dock's Cloud v1 tab.
-    static func install(in window: WindowController) {
-        let services = window.services, button = window.sidebar.container.sidebarView.cloudV1
+extension DockEmptyView {
+    /// The empty right dock (`isMain`) of `window` also offers Chief, and Cloud v1 to a paid Classic account.
+    func configure(in window: WindowController, isMain: Bool, openChief: @escaping @MainActor (String) -> Void) {
+        let services = window.services
+        configureChief(title: isMain ? HomeStrings.chiefName : nil, conversation: { [weak services] in services.flatMap { TopHomePageView.chief($0.home) } }, open: openChief)
+        configureCloud(title: isMain ? ClassicCloudController.title : nil, isAvailable: { [weak services] in services?.machines.classicInventory.isClassicEntitled == true },
+                       open: { [weak window] in window?.sidebar.container.sidebarView.cloudV1.onPress?() })
+    }
+}
+
+extension SidebarCloudButton {
+    /// `window`'s cloud button: there only for a paid Classic account, and it toggles the right dock's Cloud v1 tab.
+    func install(in window: WindowController) {
+        let services = window.services
         // A docked workspace draws while another one is the window's content.
         let pane: @MainActor (PaneModel) -> PaneController? = { [weak window] model in
             window?.mountedContents.lazy.compactMap { $0.controller(for: model) }.first
@@ -79,12 +92,12 @@ extension ClassicCloudDock {
                 try await services.emptyWorkspaces.fillFirstTab(key, body)
             },
             showPage: { [weak services, weak window] in _ = services?.pages.show(.cloudV1, in: window, focus: true) }))
-        button.onPress = { dock.toggle() }
+        onPress = { dock.toggle() }
         // task-owner: this window's button; it ends with the button.
-        Task { [weak button, inventory = services.machines.classicInventory] in
+        Task { [weak self, inventory = services.machines.classicInventory] in
             for await entitled in ObservationStream({ inventory.isClassicEntitled }) {
-                guard let button else { return }
-                button.isAvailable = entitled
+                guard let self else { return }
+                isAvailable = entitled
             }
         }
     }

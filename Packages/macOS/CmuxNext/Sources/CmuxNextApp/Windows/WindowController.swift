@@ -137,7 +137,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         window.isReleasedWhenClosed = false; window.isRestorable = false // cmux persists its own windows (WindowRecordSaver); skip AppKit Saved Application State
         window.tabbingMode = .disallowed
         super.init(window: window); DebugTimings.markLaunch("window.shell_made")
-        installHistoryButtons(); ClassicCloudDock.install(in: self)
+        installHistoryButtons(); sidebar.container.sidebarView.cloudV1.install(in: self)
         // Kind, scope and backdrop before the content view (the root paints
         // the backdrop: `WindowSurfacePainting`).
         window.install(kind: .main, content: root, scope: themeScope, activeLook: services.activeLook)
