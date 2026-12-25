@@ -129,6 +129,7 @@ export function mountIconPicker(
       const next = createStrings(table);
       if (next.language === strings.language) return;
       strings = next;
+      store.setLanguage(strings.language);
       document.title = strings.t("iconPicker.title");
       flushSync(render);
     });

@@ -12,6 +12,8 @@ import {
 import { setAppLanguage } from "../src/pages/shared/appLanguage";
 import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
+import { EmojiRecord } from "../src/icon-picker/emojiData";
+import { PickerStore } from "../src/icon-picker/store";
 import { createStrings } from "../src/pages/shared/i18n";
 import { renderLocalized } from "../src/pages/shared/localizedRoot";
 
@@ -187,5 +189,29 @@ describe("followDocumentLanguage with split string tables", () => {
       globalThis.window = prevWin;
       await win.close();
     }
+  });
+
+  test("PickerStore.setLanguage refreshes cached emoji labels and category titles", () => {
+    let lang = "en";
+    const store = new PickerStore({
+      emoji: {
+        records: [
+          new EmojiRecord(0, "😀", "smileys-emotion", 10, { en: "grinning face", ja: "にっこり笑顔" }, "smile", [
+            "grinning",
+          ]),
+        ],
+        unicode: { emoji: "15.1", cldr: "45" },
+        groups: ["smileys-emotion"],
+      },
+      language: lang,
+      titles: (id) => `${lang}:${id}`,
+    });
+    expect(store.getSnapshot().categories[0]?.label).toBe("en:all");
+    expect(store.getSnapshot().layout.items[0]?.label).toBe("grinning face");
+
+    lang = "ja";
+    store.setLanguage("ja");
+    expect(store.getSnapshot().categories[0]?.label).toBe("ja:all");
+    expect(store.getSnapshot().layout.items[0]?.label).toBe("にっこり笑顔");
   });
 });
