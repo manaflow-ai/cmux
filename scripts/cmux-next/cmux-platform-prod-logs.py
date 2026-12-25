@@ -1127,6 +1127,13 @@ def edge_dns_guest(g):
     return out
 
 
+# cloud.idle.kept's `rule` (whose idle window the machine has), `made` (what made it) and the owner window's bands.
+IDLE_KEPT_RULE = frozenset("never never_no_backstop owner_window deployment".split())
+IDLE_KEPT_MADE = frozenset(
+    "platform fleet standby unclaimed_spare claimed_spare workflow lane agent person app fork cloud_v2 unsaid".split())
+WINDOW_BANDS = ((900, "lt15m"), (3_601, "le1h"), (86_401, "le24h"))
+
+
 def idle_kept(j):
     """cloud.idle.kept's typed projection: why, a timer_only flag for `workload`, the daemon version and a running
     band. The line's team and machine are ids and its process, port and timer names are the guest's own words: only
@@ -1161,6 +1168,12 @@ def idle_kept(j):
         a = j.get("active_s")
         if isinstance(a, int) and not isinstance(a, bool) and a >= 0:
             out["active"] = next((band for limit, band in ACTIVE_BANDS if a < limit), "ge1h")
+    for k, words in (("rule", IDLE_KEPT_RULE), ("made", IDLE_KEPT_MADE)):
+        if k in j:
+            out[k] = j[k] if isinstance(j[k], str) and j[k] in words else "other"
+    w = j.get("window_s")
+    if isinstance(w, int) and not isinstance(w, bool) and w > 0:
+        out["window"] = next((band for limit, band in WINDOW_BANDS if w < limit), "gt24h")
     d = j.get("daemon")
     if isinstance(d, str) and DAEMON_VERSION.match(d):
         out["daemon"] = base.tag(d) if base.ID_LIKE.search(d) else d
