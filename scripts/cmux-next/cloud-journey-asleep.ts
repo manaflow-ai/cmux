@@ -5,6 +5,9 @@
  */
 export type MeshPlace = "awake" | "asleep" | "gone" | "untold";
 
+/** The list is read on staging only: production's journey makes no call it did not make before. */
+export const readsMachineList = (backend: string): boolean => backend === "staging";
+
 type MeshRow = { daemonId?: unknown; host?: unknown };
 const rows = (value: unknown): MeshRow[] => (Array.isArray(value) ? value : []);
 

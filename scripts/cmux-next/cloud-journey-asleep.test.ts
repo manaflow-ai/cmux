@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { meshDaemonOf, meshPlace, waitMeshPlace } from "./cloud-journey-asleep";
+import { meshDaemonOf, meshPlace, readsMachineList, waitMeshPlace } from "./cloud-journey-asleep";
 
 const awake = { daemons: [{ daemonId: "ins_a", host: "vm-a" }, { daemonId: "ins_b", host: "vm-b" }], asleep: [] };
 const asleep = { daemons: [{ daemonId: "ins_b", host: "vm-b" }], asleep: [{ daemonId: "ins_a", host: "vm-a" }] };
@@ -20,6 +20,10 @@ describe("a machine's place in the mesh hub's list", () => {
     expect(meshDaemonOf(awake, "vm-a")).toBe("ins_a");
     expect(meshDaemonOf(asleep, "vm-a")).toBeNull();
     expect([awake, asleep, gone, { daemons: [] }].map((list) => meshPlace(list, "ins_a"))).toEqual(["awake", "asleep", "gone", "untold"]);
+  });
+
+  test("read on staging only, never by production's journey", () => {
+    expect(["staging", "production", "dev", ""].filter(readsMachineList)).toEqual(["staging"]);
   });
 
   test("a pause is seen once its live row ends", async () => {
