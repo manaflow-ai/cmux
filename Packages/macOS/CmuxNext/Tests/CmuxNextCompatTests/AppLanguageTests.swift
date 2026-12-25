@@ -263,8 +263,8 @@ struct AppLanguageTests {
         #expect(Bundle.languagePackFile(for: appPaneDe) == nil)
 
         Bundle.activateLanguagePack(root: packRoot)
-        #expect(Bundle.languagePackFile(for: appDe)?.standardizedFileURL == packDe.standardizedFileURL)
-        #expect(Bundle.languagePackFile(for: appPaneDe)?.standardizedFileURL == packPaneDe.standardizedFileURL)
+        #expect(Bundle.languagePackFile(for: appDe)?.resolvingSymlinksInPath().standardizedFileURL == packDe.resolvingSymlinksInPath().standardizedFileURL)
+        #expect(Bundle.languagePackFile(for: appPaneDe)?.resolvingSymlinksInPath().standardizedFileURL == packPaneDe.resolvingSymlinksInPath().standardizedFileURL)
         #expect(Bundle.languagePackFile(for: appEn) == nil)
 
         Bundle.deactivateLanguagePack()
