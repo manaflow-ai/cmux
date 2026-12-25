@@ -562,9 +562,9 @@ public final class IPhoneHostService {
         let first = !allowedRead
         allowedRead = true
         guard allowed != self.allowed else {
-            // Read off at launch: the phones' records end too (``refreshPhones()``).
-            if first { refreshPhones() }
-            return
+            guard first else { return }
+            standby.apply() // The first off can complete the pair of settings reads.
+            return refreshPhones()
         }
         // Turning the setting on again is the person allowing connections again.
         if allowed, removed { clearRemoval() }

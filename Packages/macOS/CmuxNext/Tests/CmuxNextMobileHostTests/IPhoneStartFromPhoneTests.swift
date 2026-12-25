@@ -24,13 +24,17 @@ import Testing
     @MainActor final class Login {
         struct Refused: Error {}
         var status: SMAppService.Status = .notRegistered
+        var statusReads = 0
         var calls: [String] = []
         var registerStatus: SMAppService.Status = .enabled
         /// How many registers throw before one succeeds (macOS refusing the login item).
         var failures = 0
         var agent: MobileStandbyAgent {
             MobileStandbyAgent(isBundled: { true }, service: .init(
-                status: { self.status },
+                status: {
+                    self.statusReads += 1
+                    return self.status
+                },
                 register: {
                     self.calls.append("register")
                     if self.failures > 0 { self.failures -= 1; throw Refused() }
@@ -59,6 +63,64 @@ import Testing
             try Task.checkCancellation()
             await Task.yield()
         }
+    }
+
+    @Test func anUnreadStartSettingLeavesTheLoginItemAloneDuringRestore() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let login = Login()
+        login.status = .enabled
+        let host = Self.host(login: login, directory: directory)
+        defer { host.stop() }
+        host.follow(allowed: { true })
+        try await Self.until { host.allowedRead }
+
+        // follow installs the host synchronously. Reconcile before its first observation can run.
+        host.standby.follow({ true }, host: host)
+        host.reconcile()
+        #expect(host.standby.applies == nil)
+        #expect(login.statusReads == 0)
+        try await Self.until { host.standby.setting == true }
+        #expect(login.statusReads == 0, "the account is still restoring")
+        host.accountChanged(Self.account)
+        #expect(host.standby.applies == true)
+        #expect(login.calls.isEmpty, "a restored login item stays registered")
+        host.accountChanged(nil)
+        #expect(login.calls == ["unregister"])
+    }
+
+    @Test func connectionsOffRemovesTheLoginItemWhenTheConnectionsReadArrivesLast() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let login = Login()
+        login.status = .enabled
+        let host = Self.host(login: login, directory: directory)
+        defer { host.stop() }
+        host.standby.follow({ true }, host: host)
+        try await Self.until { host.standby.setting == true }
+        host.accountChanged(Self.account)
+        #expect(login.statusReads == 0)
+        host.follow(allowed: { false })
+        try await Self.until { host.allowedRead }
+        #expect(host.standby.applies == false)
+        #expect(login.calls == ["unregister"])
+    }
+
+    @Test func explicitOffRemovesPendingApprovalBeforeAccountRestore() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let login = Login()
+        login.status = .requiresApproval
+        let host = Self.host(login: login, directory: directory)
+        defer { host.stop() }
+        host.follow(allowed: { true })
+        try await Self.until { host.allowedRead }
+        host.standby.follow({ false }, host: host)
+        try await Self.until { host.standby.applies == false }
+        host.accountChanged(Self.account)
+        host.accountChanged(nil)
+        #expect(login.calls == ["unregister"])
+        #expect(login.statusReads == 1)
     }
 
     @Test func theLoginItemFollowsTheSettingOnlyWhileItApplies() async throws {

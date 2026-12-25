@@ -29,8 +29,8 @@ final class IPhoneHostStandby {
     /// The service this belongs to (it owns this object): its setting, account and hostd.
     @ObservationIgnored private weak var host: IPhoneHostService?
     @ObservationIgnored private var following: Task<Void, Never>?
-    /// `mobile.startFromPhone` as last read.
-    @ObservationIgnored private(set) var setting = false
+    /// `mobile.startFromPhone` as last read. Until its first observation, the login item must stay untouched.
+    @ObservationIgnored private(set) var setting: Bool?
     /// An account was signed in at some point this launch: before that, none may be a session still restoring,
     /// which must not take the login item away.
     @ObservationIgnored private var accountSeen = false
@@ -76,7 +76,7 @@ final class IPhoneHostStandby {
         if host.account != nil { accountSeen = true }
         // Until the setting and the account are read, nothing changes: a launch must not drop the login item the
         // helper runs from while the session restores.
-        guard host.allowedRead, accountSeen || !setting else { return }
+        guard host.allowedRead, let setting, accountSeen || !setting else { return }
         let applies = setting && host.allowed && host.account != nil && !host.removed
         guard applies != self.applies else { return }
         self.applies = applies
