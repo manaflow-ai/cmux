@@ -1271,18 +1271,17 @@ impl Mux {
 
 impl Drop for Mux {
     fn drop(&mut self) {
-        if let Some(maintenance) =
+        self.browser_providers.wake_waiters();
+        if let Some(m) =
             self.journal_maintenance.get_mut().unwrap_or_else(PoisonError::into_inner).take()
         {
-            maintenance.stop();
+            m.stop();
         }
         self.stop_output_cleanup();
         self.journal_plugin.shutdown();
         self.finalize_terminal_journal("mux drop", false);
         self.journal_kernel.shutdown();
-        if let Ok(runtime) = self.browser_runtime.get_mut()
-            && let Some(runtime) = runtime.take()
-        {
+        if let Some(runtime) = self.browser_runtime.get_mut().ok().and_then(Option::take) {
             runtime.shutdown();
         }
     }

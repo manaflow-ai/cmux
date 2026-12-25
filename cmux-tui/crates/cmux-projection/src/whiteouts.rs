@@ -23,7 +23,7 @@ pub(crate) fn parse_whiteouts(bytes: &[u8]) -> (BTreeSet<String>, usize, bool) {
     let ends = if bytes.contains(&0) { 0 } else { b'\n' };
     let mut skipped = false;
     let mut logged = 0;
-    let mut live = BTreeSet::new();
+    let mut live: BTreeSet<&str> = BTreeSet::new();
     for entry in bytes
         .split_inclusive(|byte| *byte == ends)
         .filter_map(|path| path.strip_suffix(&[ends]))
@@ -39,10 +39,11 @@ pub(crate) fn parse_whiteouts(bytes: &[u8]) -> (BTreeSet<String>, usize, bool) {
                 live.remove(gone);
             }
             None => {
-                live.insert(entry.to_owned());
+                live.insert(entry);
             }
         }
     }
+    let live = live.into_iter().map(str::to_owned).collect();
     (live, logged, !bytes.is_empty() && (ends != 0 || bytes.last() != Some(&0) || skipped))
 }
 

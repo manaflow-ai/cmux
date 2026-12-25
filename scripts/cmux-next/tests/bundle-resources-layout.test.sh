@@ -59,6 +59,22 @@ for dirpath, dirnames, filenames in os.walk(src_root):
             continue
         copied.append((rel + name, os.path.join(dirpath, name)))
 if mode == "names":
+    # An excluded directory only excludes its subtree when Xcode also treats it as an explicitFolder;
+    # otherwise Xcode traverses the folder and flattens every file inside it into Contents/Resources/.
+    missing_explicit = sorted(
+        e for e in exceptions
+        if os.path.isdir(os.path.join(src_root, e))
+        and os.path.splitext(e)[1] not in packages
+        and e not in explicit
+    )
+    if missing_explicit:
+        print(
+            f"FAIL: excluded Resources/ directories missing from explicitFolders: {missing_explicit}. "
+            "Add them to explicitFolders on the Resources PBXFileSystemSynchronizedRootGroup so Xcode "
+            "does not flatten their files into Contents/Resources/.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     # The Resources build phase's own files (the project has one target) are members by name too.
     phase = re.search(r"isa = PBXResourcesBuildPhase;.*?files = \((.*?)\);", text, re.S)
     listed = re.findall(r"/\* (.+?) in Resources \*/", phase.group(1)) if phase else []

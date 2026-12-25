@@ -39,7 +39,7 @@ nonisolated enum AcpmuxStatusClient {
     /// nothing answers there. `deadline` nil: waits for the answer, the daemon's close (it
     /// exited) or the caller's cancel, as a slow daemon is not a dead one.
     @concurrent static func status(socketPath: String, deadline: Duration? = AcpmuxEnvironment.answerDeadline) async throws -> AcpmuxStatus {
-        let result = try await call(socketPath: socketPath, method: "_acpmux/status", deadline: deadline)
+        let result = try await call(socketPath: socketPath, method: "_acpmux/status", params: ["omitPeers": true], deadline: deadline)
         return AcpmuxStatus(result)
     }
 

@@ -26,7 +26,7 @@ ip_network.workspace = true
 # past 4 holes (a few percent loss on a full window) it dropped every further
 # out-of-order segment, and SACK can only describe ranges it keeps.
 smoltcp = { workspace = true, features = ["assembler-max-segment-count-32"] }
-tokio.workspace = true
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-util.workspace = true
 x25519-dalek.workspace = true
 zeroize.workspace = true

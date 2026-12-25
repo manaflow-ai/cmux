@@ -12,7 +12,8 @@
 //! `git status` there sees it unchanged, not deleted, and no byte of it ever leaves the Mac (RFD
 //! 0007, "Tracked files the skip rules keep home").
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Read as _;
 
 use serde::{Deserialize, Serialize};
@@ -104,8 +105,7 @@ struct Node {
     size: u64,
     mtime_ns: i64,
     link: Option<String>,
-    children: BTreeMap<String, Node>,
-    folded_names: BTreeMap<String, String>,
+    children: HashMap<String, usize>,
 }
 
 impl Manifest {
@@ -118,36 +118,70 @@ impl Manifest {
 
     /// Builds a manifest with the source filesystem's case policy.
     pub fn build_with(root_mtime_ns: i64, items: Vec<Item>, case: Case) -> anyhow::Result<Self> {
-        let mut root =
-            Node { kind: Some(Kind::Dir), mode: 0o755, mtime_ns: root_mtime_ns, ..Node::default() };
+        let mut nodes = Vec::with_capacity(items.len().saturating_add(1).min(MAX_ENTRIES));
+        nodes.push(Node {
+            kind: Some(Kind::Dir),
+            mode: 0o755,
+            mtime_ns: root_mtime_ns,
+            ..Node::default()
+        });
         for item in items {
-            let names = split(&item.path)?;
-            let (last, above) = names.split_last().ok_or_else(|| anyhow::anyhow!("empty path"))?;
-            let mut at = &mut root;
-            for name in above {
-                if case == Case::Insensitive {
-                    ensure_case_unique(&mut at.folded_names, name, &item.path)?;
+            let (above, last) = match item.path.rsplit_once('/') {
+                Some((above, last)) => (Some(above), last),
+                None => (None, item.path.as_str()),
+            };
+            check_name(last).map_err(|error| anyhow::anyhow!("{}: {error}", item.path))?;
+            let mut at_idx = 0usize;
+            if let Some(above) = above {
+                for name in above.split('/') {
+                    check_name(name).map_err(|error| anyhow::anyhow!("{}: {error}", item.path))?;
+                    let existing = {
+                        let at = nodes
+                            .get(at_idx)
+                            .ok_or_else(|| anyhow::anyhow!("missing folder node"))?;
+                        anyhow::ensure!(
+                            matches!(at.kind, None | Some(Kind::Dir)),
+                            "{} is below a file",
+                            item.path
+                        );
+                        at.children.get(name).copied()
+                    };
+                    at_idx = if let Some(child_idx) = existing {
+                        child_idx
+                    } else {
+                        let child_idx = nodes.len();
+                        nodes.push(Node {
+                            mode: 0o755,
+                            mtime_ns: root_mtime_ns,
+                            ..Node::default()
+                        });
+                        if let Some(parent) = nodes.get_mut(at_idx) {
+                            parent.children.insert(name.to_owned(), child_idx);
+                        }
+                        child_idx
+                    };
                 }
+            }
+            let existing = {
+                let at = nodes.get(at_idx).ok_or_else(|| anyhow::anyhow!("missing folder node"))?;
                 anyhow::ensure!(
                     matches!(at.kind, None | Some(Kind::Dir)),
                     "{} is below a file",
                     item.path
                 );
-                at = at.children.entry((*name).to_owned()).or_insert_with(|| Node {
-                    mode: 0o755,
-                    mtime_ns: root_mtime_ns,
-                    ..Node::default()
-                });
-            }
-            anyhow::ensure!(
-                matches!(at.kind, None | Some(Kind::Dir)),
-                "{} is below a file",
-                item.path
-            );
-            if case == Case::Insensitive {
-                ensure_case_unique(&mut at.folded_names, last, &item.path)?;
-            }
-            let node = at.children.entry((*last).to_owned()).or_default();
+                at.children.get(last).copied()
+            };
+            let node_idx = if let Some(child_idx) = existing {
+                child_idx
+            } else {
+                let child_idx = nodes.len();
+                nodes.push(Node::default());
+                if let Some(parent) = nodes.get_mut(at_idx) {
+                    parent.children.insert(last.to_owned(), child_idx);
+                }
+                child_idx
+            };
+            let node = nodes.get_mut(node_idx).ok_or_else(|| anyhow::anyhow!("missing node"))?;
             anyhow::ensure!(
                 node.kind.is_none() || (node.kind == Some(Kind::Dir) && item.kind == Kind::Dir),
                 "{} is listed twice",
@@ -168,29 +202,50 @@ impl Manifest {
             node.mtime_ns = item.mtime_ns;
             node.link = if item.kind == Kind::Link { item.link } else { None };
         }
-        let mut entries = Vec::new();
-        let mut queue: VecDeque<(u32, BTreeMap<String, Node>)> = VecDeque::new();
-        let children = std::mem::take(&mut root.children);
-        entries.push(entry(String::new(), ROOT, root));
-        queue.push_back((ROOT, children));
-        while let Some((index, children)) = queue.pop_front() {
+        anyhow::ensure!(nodes.len() <= MAX_ENTRIES, "more than {MAX_ENTRIES} paths");
+        let mut entries = Vec::with_capacity(nodes.len());
+        let mut queue: VecDeque<(u32, usize)> = VecDeque::new();
+        let mut child_buf: Vec<(String, usize)> = Vec::new();
+        if let Some(root) = nodes.get_mut(0) {
+            entries.push(entry(String::new(), ROOT, root));
+        }
+        queue.push_back((ROOT, 0));
+        while let Some((index, node_idx)) = queue.pop_front() {
+            let children_map = nodes
+                .get_mut(node_idx)
+                .map(|node| std::mem::take(&mut node.children))
+                .unwrap_or_default();
+            child_buf.clear();
+            child_buf.extend(children_map);
+            child_buf.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            if case == Case::Insensitive
+                && child_buf.len() > 1
+                && child_buf.iter().any(|(name, _)| has_upper_or_non_ascii(name))
+            {
+                let mut folded: HashSet<Cow<'_, str>> = HashSet::with_capacity(child_buf.len());
+                for (name, _) in &child_buf {
+                    anyhow::ensure!(
+                        folded.insert(fold_cow(name)),
+                        "{name} collides by case with another path"
+                    );
+                }
+            }
             let first = u32::try_from(entries.len())?;
-            let count = u32::try_from(children.len())?;
+            let count = u32::try_from(child_buf.len())?;
             if let Some(folder) = entries.get_mut(index as usize) {
                 folder.first_child = first;
                 folder.children = count;
             }
-            for (name, mut node) in children {
+            for (name, child_node_idx) in child_buf.drain(..) {
                 let at = u32::try_from(entries.len())?;
-                let below = std::mem::take(&mut node.children);
+                let Some(node) = nodes.get_mut(child_node_idx) else { continue };
                 let dir = node.kind.unwrap_or(Kind::Dir) == Kind::Dir;
                 entries.push(entry(name, index, node));
                 if dir {
-                    queue.push_back((at, below));
+                    queue.push_back((at, child_node_idx));
                 }
             }
         }
-        anyhow::ensure!(entries.len() <= MAX_ENTRIES, "more than {MAX_ENTRIES} paths");
         Ok(Self { entries, ..Self::default() })
     }
 
@@ -373,6 +428,14 @@ impl Manifest {
         &self.entries
     }
 
+    pub(crate) fn hashes_map(&self) -> &BTreeMap<u32, [u8; 32]> {
+        &self.hashes
+    }
+
+    pub(crate) fn kept_map(&self) -> &BTreeMap<u32, String> {
+        &self.kept
+    }
+
     /// A manifest of `entries` already laid out as [`Manifest::build`] lays them, checked as a
     /// decode checks them.
     pub(crate) fn from_entries(entries: Vec<Entry>) -> anyhow::Result<Self> {
@@ -394,6 +457,7 @@ impl Manifest {
         if let Some(first) = seen.first_mut() {
             *first = true;
         }
+        let mut folded_names: HashSet<Cow<'_, str>> = HashSet::new();
         for (index, entry) in self.entries.iter().enumerate() {
             if index != 0 {
                 anyhow::ensure!(seen.get(index) == Some(&true), "entry {index} has no folder");
@@ -409,29 +473,39 @@ impl Manifest {
                 .filter(|end| *end <= self.entries.len())
                 .ok_or_else(|| anyhow::anyhow!("entry {index}'s children are out of range"))?;
             anyhow::ensure!(entry.children == 0 || start > index, "entry {index} loops");
-            let mut before: Option<&Entry> = None;
-            let mut folded_names = BTreeSet::new();
-            for ((child, seen), node) in seen
-                .iter_mut()
-                .enumerate()
-                .take(end)
-                .skip(start)
-                .zip(self.entries.iter().take(end).skip(start))
+            let (Some(seen_slice), Some(children_slice)) =
+                (seen.get_mut(start..end), self.entries.get(start..end))
+            else {
+                anyhow::bail!("entry {index}'s children are out of range");
+            };
+            let mut before: Option<&str> = None;
+            let mut needs_fold = false;
+            for (offset, (child_seen, node)) in
+                seen_slice.iter_mut().zip(children_slice.iter()).enumerate()
             {
-                anyhow::ensure!(!*seen, "entry {child} has two folders");
-                *seen = true;
+                let child = start + offset;
+                anyhow::ensure!(!*child_seen, "entry {child} has two folders");
+                *child_seen = true;
                 anyhow::ensure!(node.parent as usize == index, "entry {child}'s folder disagrees");
-                if let Some(before) = before {
+                if let Some(prev) = before {
                     anyhow::ensure!(
-                        before.name < node.name,
+                        prev < node.name.as_str(),
                         "entry {index}'s children are not sorted"
                     );
                 }
-                anyhow::ensure!(
-                    folded_names.insert(node.name.to_lowercase()),
-                    "entry {index} has case-insensitive sibling collisions"
-                );
-                before = Some(node);
+                if !needs_fold && has_upper_or_non_ascii(&node.name) {
+                    needs_fold = true;
+                }
+                before = Some(node.name.as_str());
+            }
+            if entry.children > 1 && needs_fold {
+                folded_names.clear();
+                for node in children_slice {
+                    anyhow::ensure!(
+                        folded_names.insert(fold_cow(&node.name)),
+                        "entry {index} has case-insensitive sibling collisions"
+                    );
+                }
             }
         }
         for (index, reason) in &self.kept {
@@ -454,7 +528,7 @@ impl Manifest {
     }
 }
 
-fn entry(name: String, parent: u32, node: Node) -> Entry {
+fn entry(name: String, parent: u32, node: &mut Node) -> Entry {
     Entry {
         name,
         parent,
@@ -464,35 +538,32 @@ fn entry(name: String, parent: u32, node: Node) -> Entry {
         mtime_ns: node.mtime_ns,
         first_child: 0,
         children: 0,
-        link: node.link,
+        link: node.link.take(),
     }
 }
 
-fn ensure_case_unique(
-    used: &mut BTreeMap<String, String>,
-    name: &str,
-    path: &str,
-) -> anyhow::Result<()> {
-    let folded = name.to_lowercase();
-    if let Some(previous) = used.get(&folded) {
-        anyhow::ensure!(previous == name, "{path} collides by case with another path");
+#[inline]
+fn has_upper_or_non_ascii(name: &str) -> bool {
+    name.as_bytes().iter().any(|&byte| byte.is_ascii_uppercase() || byte >= 0x80)
+}
+
+#[inline]
+fn fold_cow(name: &str) -> Cow<'_, str> {
+    if !has_upper_or_non_ascii(name) {
+        Cow::Borrowed(name)
+    } else if name.is_ascii() {
+        Cow::Owned(name.to_ascii_lowercase())
     } else {
-        used.insert(folded, name.to_owned());
+        Cow::Owned(name.to_lowercase())
     }
-    Ok(())
-}
-
-fn split(path: &str) -> anyhow::Result<Vec<&str>> {
-    let names: Vec<&str> = path.split('/').collect();
-    for name in &names {
-        check_name(name).map_err(|error| anyhow::anyhow!("{path}: {error}"))?;
-    }
-    Ok(names)
 }
 
 fn check_name(name: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
-        !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\0']),
+        !name.is_empty()
+            && name != "."
+            && name != ".."
+            && !name.as_bytes().iter().any(|&byte| byte == b'/' || byte == 0),
         "bad name {name:?}"
     );
     anyhow::ensure!(name.len() <= MAX_NAME_BYTES, "name longer than {MAX_NAME_BYTES} bytes");
