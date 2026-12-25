@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51850883571",
+  "recorded_at": "2026-12-25T21:46:51Z",
+  "reason": "cmux-tui 9863d7c2e0bd changes the image's cmux-tui (pinned 4b6a99c4d079)",
+  "dry_run": false,
+  "cmux_tui": "9863d7c2e0bd057410fe951bf4f9cc3115dd1aa4",
+  "fixes": [
+    {
+      "sha": "ab244a9139b2188328978069c48b4026ac25ae48",
+      "mergedAt": "2026-12-25T21:08:55Z",
+      "subject": "perf(cmux-app-closed-tabs): eliminate O(K*N log N) lookups, full sorts, and per-item Vec/String allocs (#89261)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T21:46:51Z",
+    "snapshot_id": "sh-8db5525241bf44898978e54857e8bc1e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51850883571): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1e10df611f859593ee02dc4a2bf9c1a4764f4780",
+    "image": "cloud-native-auto-9863d7c2-51850883571-1",
+    "revision": "ci-51850883571-1",
+    "at": "2026-12-25T21:46:51Z"
+  },
+  "rolled_back": false
+}
