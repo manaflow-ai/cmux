@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51700237091",
+  "recorded_at": "2026-12-25T01:32:40Z",
+  "reason": "cmux-tui 18e493b9c249 changes the image's cmux-tui (pinned 8b52beb5e984)",
+  "dry_run": false,
+  "cmux_tui": "18e493b9c24960ca4f512d6984f944edef66eef4",
+  "fixes": [
+    {
+      "sha": "18e493b9c24960ca4f512d6984f944edef66eef4",
+      "mergedAt": "2026-12-25T00:55:18Z",
+      "subject": "perf(cmux-projection): cut CACHEDIR.TAG openat storm, arena Manifest build/check, lockstep diff, O(log N) patched (Wave 13) (#88605)"
+    },
+    {
+      "sha": "455deb3562062057e7d940f3ad52b5ae6b55d2a2",
+      "mergedAt": "2026-12-24T19:53:52-05:00",
+      "subject": "build(rust): drop xattr, chrono/plist bloat, and proc-macro feature edges across cmux-tui, cmux-app-ffi, and cmux-rd-host (wave 44) (#88466)"
+    },
+    {
+      "sha": "c07aab350cbaf9add776e03e7d5e11596479c098",
+      "mergedAt": "2026-12-25T00:50:32Z",
+      "subject": "perf(cmux-migrate): eliminate laptop plan readlink, ENOENT statx, and JSONL Value-AST storms (Wave 11) (#88596)"
+    },
+    {
+      "sha": "8bd3c00e6c574c8a62b59c2ae4ed0516516544a1",
+      "mergedAt": "2026-12-24T19:47:18-05:00",
+      "subject": "perf(acpmux): reuse mesh-read relay connection, forward _acpmux/info row/omitTimeBreakdown, and fit before RPC serialization (#88594)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T01:32:40Z",
+    "snapshot_id": "sh-7599d58a15474ac381ec1debb69a7c4b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51700237091): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "792119e51b6bc7b30b5180f30ea0e1554d298673",
+    "image": "cloud-native-auto-18e493b9-51700237091-1",
+    "revision": "ci-51700237091-1",
+    "at": "2026-12-25T01:32:40Z"
+  },
+  "rolled_back": false
+}
