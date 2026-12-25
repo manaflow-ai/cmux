@@ -418,6 +418,10 @@ pub struct SessionMeta {
     /// and `resolve` follows it there (`hub/locate.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<Value>,
+    /// The chat runs in Cloud, or is on its way there (`hub/in_cloud.rs`): it takes no turn and
+    /// starts no agent here until it is brought back. Unlike `moved_to` the chat stays open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_cloud: Option<crate::hub::in_cloud::InCloud>,
     /// The profile whose Claude store (its CLAUDE_CONFIG_DIR) holds the current Claude
     /// conversation: the one that started or forked it. A respawn on another profile (a failover)
     /// resumes only when that profile's store has the conversation, else starts fresh (E1).

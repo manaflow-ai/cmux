@@ -1,6 +1,7 @@
 // l10n-allow-file: gallery fixtures (sample prompts and replies), not shipped UI.
 // The transcript's row kinds and states (conversation/*, App.tsx VirtualTranscript), each as the
 // snapshot the pane bridge would deliver. src/gallery/format.ts describes the format.
+import { failedSendText } from "../sendFailure";
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, summary, thought, tool, user } from "../../../gallery/fixtures/acpmux";
 import { SUBAGENTS } from "../subagents/subagentFold";
@@ -3340,6 +3341,31 @@ export default agentPaneEntry({
       ]),
     },
     ...promptPendingLooks(),
+    "failed-in-cloud": {
+      note: "A message to the copy here of a chat that runs in Cloud, and one sent while it moved there: where it is and what to do, without acpmux's thread id and command.",
+      snapshot: chat([
+        user(prompt, 6),
+        assistant("Added retries with backoff.", 5.5),
+        summary(5.5, { status: "completed" }),
+        ...["chat.moving_to_cloud", "chat.in_cloud"].map((reason, at) => {
+          const error = failedSendText({ reason, message: `${reason}: acpmux's words for its CLI` }, false);
+          return user(at ? "Then open a PR" : "Add a test for the backoff", 3 - at, {
+            failed: true,
+            error,
+            delivery: {
+              state: "failed",
+              promptId: `c${at}`,
+              sessionId: "s",
+              sentAt: 0,
+              failedAt: 40,
+              hop: "acpmux",
+              reason,
+              error,
+            },
+          });
+        }),
+      ]),
+    },
     "failed-sends-grouped": {
       note: 'Three prompts acpmux held behind the folder\'s trust question (Leo 2026-10-21): one short line under the last of them with Trust folder, once for the three, and no Retry, Edit, Remove or Details (Leo, 2026-11-24: "these 4 buttons are really bad tho"); a Trust answer sends them.',
       snapshot: chat([

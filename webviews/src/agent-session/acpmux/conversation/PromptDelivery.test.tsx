@@ -211,3 +211,12 @@ test("a prompt too large to send names its largest attachment in one line, and i
   expect(messageMenuTarget(snapshot, "a")?.retryRowId).toBeUndefined();
   expect(messageMenuTarget(snapshot, "b")?.retryRowId).toBe("b");
 });
+
+test("a message to a chat that runs in Cloud says where it is, with no thread id and no command", () => {
+  for (const reason of ["chat.in_cloud", "chat.moving_to_cloud"]) {
+    const error = Object.assign(new Error("chat.in_cloud: in thread th_1; `cmux chat move s --on local`"), { reason });
+    const said = failedSendText(error, false);
+    expect(said).toContain("Cloud");
+    expect(said).not.toMatch(/th_1|cmux chat|chat\.|_/);
+  }
+});
