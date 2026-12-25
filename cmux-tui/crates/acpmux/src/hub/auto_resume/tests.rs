@@ -167,7 +167,7 @@ async fn a_continuation_overtaken_during_admission_never_joins_the_queue() {
             },
         ));
         let config_lock = if during_probe {
-            assert!(futures::poll!(&mut continuation).is_pending());
+            assert!(futures_util::poll!(&mut continuation).is_pending());
             assert_eq!(session.queued(), 0);
             // Admission must recheck the cut before it enters queue_slot, whose first step
             // needs a config read. Keep that read blocked until the continuation refuses.
@@ -176,7 +176,7 @@ async fn a_continuation_overtaken_during_admission_never_joins_the_queue() {
             // timeout: a test's hang bound; it fails the case instead of hanging the suite.
             tokio::time::timeout(std::time::Duration::from_secs(10), async {
                 loop {
-                    assert!(futures::poll!(&mut continuation).is_pending());
+                    assert!(futures_util::poll!(&mut continuation).is_pending());
                     if session.queued() == 1 {
                         break;
                     }

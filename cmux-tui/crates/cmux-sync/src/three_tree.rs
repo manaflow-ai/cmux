@@ -19,7 +19,7 @@
 //! synced and absent on the side. A file's state is its content hash, or `None` when absent. The
 //! module is pure: the caller hashes files, moves bytes, and writes the new synced revision.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// What to do with one path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,14 +112,38 @@ pub fn decide_tree<P: Ord + Clone, H: Clone + Eq>(
     local: &BTreeMap<P, H>,
     remote: &BTreeMap<P, H>,
 ) -> BTreeMap<P, Decision<H>> {
-    let paths: BTreeSet<&P> = synced.keys().chain(local.keys()).chain(remote.keys()).collect();
-    paths
-        .into_iter()
-        .filter_map(|p| {
-            let d = decide(synced.get(p), local.get(p), remote.get(p));
-            (d != Decision::Nothing).then(|| (p.clone(), d))
-        })
-        .collect()
+    let mut out = BTreeMap::new();
+    let mut si = synced.iter().peekable();
+    let mut li = local.iter().peekable();
+    let mut ri = remote.iter().peekable();
+    loop {
+        let mut min_key: Option<&P> = None;
+        if let Some(&(k, _)) = si.peek() {
+            min_key = Some(k);
+        }
+        if let Some(&(k, _)) = li.peek()
+            && min_key.is_none_or(|m| k < m)
+        {
+            min_key = Some(k);
+        }
+        if let Some(&(k, _)) = ri.peek()
+            && min_key.is_none_or(|m| k < m)
+        {
+            min_key = Some(k);
+        }
+        let Some(key) = min_key else { break };
+        let s = si.next_if(|&(k, _)| k == key).map(|(_, v)| v);
+        let l = li.next_if(|&(k, _)| k == key).map(|(_, v)| v);
+        let r = ri.next_if(|&(k, _)| k == key).map(|(_, v)| v);
+        if s == l && s == r {
+            continue;
+        }
+        let d = decide(s, l, r);
+        if d != Decision::Nothing {
+            out.insert(key.clone(), d);
+        }
+    }
+    out
 }
 
 impl<H: Clone> Decision<H> {

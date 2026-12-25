@@ -19,7 +19,7 @@ extension JoinConsentServices {
     static let askShownKey = "cmux.join.consentAskShown"
 
     static func app(_ services: AppServices) -> JoinConsentServices {
-        let cli = SSHService.bundledCLI?.onPlatform(of: services.environment.terminalEnvironment)
+        let cli = SSHService.bundledCLI?.onPlatform(of: services.environment.terminalEnvironment), session = AcpmuxPersonSession()
         #if DEBUG
         let fixtures = services.debugFixtures
         #endif
@@ -43,7 +43,7 @@ extension JoinConsentServices {
                 #if DEBUG
                 if fixtures.joinStatus != nil { return .line(fixtures.joinLine) }
                 #endif
-                return await JoinConsentPersonLine.open(services.flatMap(QuitAgents.environment))
+                return await JoinConsentPersonLine.open(services.flatMap(QuitAgents.environment), session: session)
             })
     }
 }
@@ -52,15 +52,14 @@ extension JoinConsentServices {
 @MainActor
 final class JoinConsentPersonLine: JoinConsentLine {
     static let capability = "machine-consent-v1"
-    private let line: AcpmuxPersonLine
+    private let line: AcpmuxPersonLease
 
-    init(_ line: AcpmuxPersonLine) {
-        self.line = line
-    }
+    init(_ line: AcpmuxPersonLease) { self.line = line }
+    convenience init(_ line: AcpmuxPersonLine) { self.init(AcpmuxPersonLease(line)) }
 
-    static func open(_ environment: AcpmuxEnvironment?) async -> JoinConsentOpen {
+    static func open(_ environment: AcpmuxEnvironment?, session: AcpmuxPersonSession = AcpmuxPersonSession()) async -> JoinConsentOpen {
         guard let environment else { return .failed(.notRunning(path: nil)) }
-        return switch await AcpmuxPersonLine.connectEnrolling(environment) {
+        return switch await session.connectEnrolling(environment) {
         case .success(let line): .line(JoinConsentPersonLine(line))
         case .failure(.noSocket(let path)): .failed(.notRunning(path: path))
         case .failure(.refused(let why)): .failed(.refused(why))

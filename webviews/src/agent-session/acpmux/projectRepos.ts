@@ -466,6 +466,29 @@ export function isMainCheckout(folder: RepoFolder): boolean {
 /// lead gets a row of its own only when the words name it, not just its repository (typing "cmux"
 /// lists cmux once, not each of its fifty worktrees). With no words, the `expanded` groups list
 /// all their worktrees.
+type ShownRepoQueryEntry = {
+  lower: string;
+  words: string[];
+  rows: { group: RepoGroup<RepoFolder>; worktrees: RepoFolder[] }[];
+};
+const SHOWN_REPO_HISTORY = 8;
+const shownRepoQueryCache = new WeakMap<readonly RepoGroup<RepoFolder>[], ShownRepoQueryEntry[]>();
+
+function wordsNarrow(prevWords: readonly string[], nextWords: readonly string[]): boolean {
+  for (let p = 0; p < prevWords.length; p += 1) {
+    const prev = prevWords[p]!;
+    let covered = false;
+    for (let n = 0; n < nextWords.length; n += 1) {
+      if (nextWords[n]!.includes(prev)) {
+        covered = true;
+        break;
+      }
+    }
+    if (!covered) return false;
+  }
+  return true;
+}
+
 export function shownRepoRows<T extends RepoFolder>(
   groups: readonly RepoGroup<T>[],
   query: string,
@@ -474,9 +497,10 @@ export function shownRepoRows<T extends RepoFolder>(
   const trimmed = query.trim();
   if (!trimmed) {
     const out: { group: RepoGroup<T>; worktrees: T[] }[] = [];
+    const hasExpanded = expanded.size > 0;
     for (let i = 0; i < groups.length; i += 1) {
       const group = groups[i]!;
-      if (!expanded.has(group.key)) {
+      if (!hasExpanded || !expanded.has(group.key)) {
         out.push({ group, worktrees: [] });
       } else {
         const worktrees: T[] = [];
@@ -489,11 +513,36 @@ export function shownRepoRows<T extends RepoFolder>(
     }
     return out;
   }
-  const words = trimmed.toLowerCase().split(QUERY_WS_RE);
+  const lower = trimmed.toLowerCase();
+  let history = shownRepoQueryCache.get(groups);
+  let words: string[] | undefined;
+  let narrowed: ShownRepoQueryEntry | undefined;
+  if (history) {
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      const entry = history[i]!;
+      if (entry.lower === lower) {
+        if (i !== history.length - 1) {
+          history.splice(i, 1);
+          history.push(entry);
+        }
+        return entry.rows as { group: RepoGroup<T>; worktrees: T[] }[];
+      }
+    }
+    words = lower.split(QUERY_WS_RE);
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      const entry = history[i]!;
+      if ((!narrowed || entry.rows.length < narrowed.rows.length) && wordsNarrow(entry.words, words)) {
+        narrowed = entry;
+      }
+    }
+  } else {
+    words = lower.split(QUERY_WS_RE);
+  }
   const rows: { group: RepoGroup<T>; worktrees: T[] }[] = [];
   const unshared: string[] = [];
-  for (let g = 0; g < groups.length; g += 1) {
-    const group = groups[g]!;
+  const sourceLen = narrowed ? narrowed.rows.length : groups.length;
+  for (let g = 0; g < sourceLen; g += 1) {
+    const group = (narrowed ? narrowed.rows[g]!.group : groups[g]!) as RepoGroup<T>;
     const { shared, own, worktree } = groupTexts(group);
     const members = group.members;
     unshared.length = 0;
@@ -531,6 +580,12 @@ export function shownRepoRows<T extends RepoFolder>(
     }
     if (any) rows.push({ group, worktrees });
   }
+  if (!history) {
+    history = [];
+    shownRepoQueryCache.set(groups, history);
+  }
+  history.push({ lower, words, rows });
+  if (history.length > SHOWN_REPO_HISTORY) history.shift();
   return rows;
 }
 

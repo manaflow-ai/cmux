@@ -7,7 +7,7 @@
 //!
 //! Two complementary guards keep `agy acp` bounded without hurting normal operation:
 //!
-//! 1. **Go runtime defaults at spawn (`apply_go_runtime_env`)**: sets `GOMEMLIMIT` (scaled to
+//! 1. **Go runtime defaults at spawn (`go_runtime_env`, applied via `harness_memory::apply_runtime_memory_env`)**: sets `GOMEMLIMIT` (scaled to
 //!    installed RAM / 16, clamped to `[768 MiB, 1536 MiB]`, fallback `1536 MiB`) and `GOGC=50`
 //!    whenever `acpmux` spawns an Antigravity (`agy`) binary and the launch environment does not
 //!    already set those keys. Any value from the profile, defaults, preset, `agents.env`, login
@@ -24,7 +24,6 @@
 
 use crate::config::{HarnessProfile, base_agent, canonical_antigravity_agent, derive_family};
 use std::path::Path;
-use tokio::process::Command;
 
 const MIB: u64 = 1 << 20;
 
@@ -105,28 +104,6 @@ pub(crate) fn go_runtime_env(
         out.push((GOGC_ENV, DEFAULT_GOGC.to_owned()));
     }
     out
-}
-
-/// Applies default `GOMEMLIMIT` and `GOGC` to `cmd` when launching Antigravity (`agy`), preserving
-/// any explicit values already present in the effective launch environment.
-pub(crate) fn apply_go_runtime_env(
-    cmd: &mut Command,
-    name: &str,
-    profile: &HarnessProfile,
-    program: &str,
-    inherit_ambient: bool,
-) {
-    if !is_antigravity_launch(name, profile, program) {
-        return;
-    }
-    let existing = if inherit_ambient {
-        crate::agent::command_env(cmd)
-    } else {
-        crate::agent::command_env_cleared(cmd)
-    };
-    for (key, value) in go_runtime_env(crate::hub_parts::ram_total(), &existing) {
-        cmd.env(key, value);
-    }
 }
 
 /// Default RSS recycle threshold in MiB on a host with `ram_bytes` of RAM.

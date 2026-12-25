@@ -245,14 +245,9 @@ extension AppOnboardingServices {
         }
         let firstWindow = resumeWindow ?? firstWorkspace.flatMap { windows.registry.value.owner(of: $0) } ?? windows.active?.state.id
 
-        // A cut-off run's half-made workspaces close before they are made again.
+        // A cut-off run's half-made workspaces close before they are made again, except one the person works in: that one stays beside its remake.
         let store = services.daemon.store
-        if let connection = services.daemon.connection {
-            for half in plan.cleanup {
-                guard let key = store.workspace(id: half)?.key else { continue }
-                _ = try? await connection.closeWorkspace(key, endTerminals: true)
-            }
-        }
+        for half in plan.cleanup { await HalfMadeWorkspace(half, on: services.daemon).closeUnlessUsed() }
         let groups = await makeClassicGroups(plan.groups, client: client)
 
         // Every SSH host starts connecting now, all together. A workspace whose
@@ -296,6 +291,9 @@ extension AppOnboardingServices {
             for turn in later.sorted(by: { $0.index < $1.index }) { try await makeClassicWorkspace(turn.saved, window: turn.index, run: run) }
         }
         outcome = run.outcome
+        // Below the person's own rows, in classic's order. An SSH host's workspaces are its own section's, placed as they were made.
+        let newGroups = plan.groups.compactMap { $0.existing == nil ? groups[$0.classic.id] : nil }
+        await services.sidebarDoc.placeImported(outcome.opened.compactMap { store.workspace(id: $0) }, session: store.registryID, groups: newGroups)
         let lastError = run.lastError, reveal = run.reveal, openedInFirstWindow = run.openedInFirstWindow
         // Leave a wholly or partially failed import in progress so the next launch/retry resumes only what failed.
         if outcome.opened.isEmpty, let lastError { throw lastError }

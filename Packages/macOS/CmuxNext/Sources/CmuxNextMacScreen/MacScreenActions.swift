@@ -3,7 +3,6 @@ import CmuxNextAgentActivity
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextDevices
-public import CmuxNextPalette
 import Foundation
 
 /// AppKit bindings shared by menus, the palette and CLI. The app supplies only tab placement
@@ -61,7 +60,7 @@ public struct MacScreenActions {
     private static func noListedDevices() async -> [MacScreenListedDevice] { [] }
 
     /// - Parameter paletteRows: Adds a root palette provider: one "Screen Sharing: <device>" row per device.
-    public func bind(into registry: ActionRegistry, paletteRows: ((AsyncPaletteProvider) -> Void)? = nil) {
+    public func bind(into registry: ActionRegistry, paletteRows: ((MacScreenPaletteProviderSpec) -> Void)? = nil) {
         paletteRows?(pages.paletteProvider(registry: registry))
         // Screen Sharing ▸: the machines to view, one click each (MacScreenPickerMenu).
         registry.rowSubmenus["macScreen.open"] = { [weak registry] target, machineID in

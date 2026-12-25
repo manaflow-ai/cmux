@@ -97,6 +97,50 @@ def run(argv: list[str], *, input: bytes | None = None, check: bool = True,
 # --- the app and its helpers ---------------------------------------------------------------------
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_DEFAULT_RUN = run
+
+
+def _linux_ps_table(proc: str = "/proc") -> list[tuple[int, int, str]]:
+    procs: list[tuple[int, int, str]] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    with open(f"{proc}/{name}/stat", "rb") as fh:
+                        stat_raw = fh.read()
+                    with open(f"{proc}/{name}/cmdline", "rb") as fh:
+                        cmd_raw = fh.read()
+                except OSError:
+                    continue
+                if not cmd_raw:
+                    continue
+                rparen = stat_raw.rfind(b")")
+                if rparen < 0:
+                    continue
+                fields = stat_raw[rparen + 2:].split()
+                if len(fields) < 2 or not fields[1].isdigit():
+                    continue
+                args = cmd_raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                if args:
+                    procs.append((int(name), int(fields[1]), args))
+    except OSError:
+        return []
+    return procs
+
+
+def _linux_pid_args(pid: int, proc: str = "/proc") -> str:
+    try:
+        with open(f"{proc}/{pid}/cmdline", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return ""
+    return raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+
+
 def parse_ps(text: str) -> list[tuple[int, int, str]]:
     procs = []
     for line in text.splitlines():
@@ -128,7 +172,10 @@ def helpers_to_end(procs: list[tuple[int, int, str]], app_pid: int, gpu: bool) -
 
 def running_app() -> Path:
     """The running cmux app bundle that embeds Chromium (one, else --app is needed)."""
-    procs = parse_ps(run(["ps", "-axww", "-o", "pid=,ppid=,args="]).stdout.decode(errors="replace"))
+    if sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        procs = _linux_ps_table()
+    else:
+        procs = parse_ps(run(["ps", "-axww", "-o", "pid=,ppid=,args="], timeout=10).stdout.decode(errors="replace"))
     apps = set()
     for _, _, args in procs:
         if "--type=" in args or ".app/Contents/MacOS/" not in args:
@@ -194,7 +241,10 @@ def chromium_tabs() -> list[str]:
 
 
 def respawn(app: Path, gpu: bool = False) -> dict:
-    procs = parse_ps(run(["ps", "-axww", "-o", "pid=,ppid=,args="]).stdout.decode(errors="replace"))
+    if sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        procs = _linux_ps_table()
+    else:
+        procs = parse_ps(run(["ps", "-axww", "-o", "pid=,ppid=,args="], timeout=10).stdout.decode(errors="replace"))
     app_pid = app_process(app, procs)
     tabs = chromium_tabs()  # before the renderers end, while every page can still answer
     ended = helpers_to_end(procs, app_pid, gpu)
@@ -381,19 +431,35 @@ class Builder:
 
 
 def sha256(path: Path) -> str:
-    h = hashlib.sha256()
     with path.open("rb") as fh:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(fh, "sha256").hexdigest()
+        h = hashlib.sha256()
         for block in iter(lambda: fh.read(1 << 20), b""):
             h.update(block)
-    return h.hexdigest()
+        return h.hexdigest()
 
 
 def scan(root: Path) -> dict[str, int]:
-    seen = {}
-    if root.is_dir():
-        for p in root.rglob("*"):
-            if p.is_file() and not p.name.startswith("."):
-                seen[p.relative_to(root).as_posix()] = p.stat().st_mtime_ns
+    seen: dict[str, int] = {}
+    if not root.is_dir():
+        return seen
+    stack = [(os.fspath(root), "")]
+    while stack:
+        cur, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{rel_prefix}{name}/"))
+                        elif not name.startswith(".") and entry.is_file(follow_symlinks=True):
+                            seen[f"{rel_prefix}{name}"] = entry.stat(follow_symlinks=True).st_mtime_ns
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return seen
 
 
@@ -451,7 +517,10 @@ def pid_file(state: Path) -> Path:
 
 def is_watcher(pid: int) -> bool:
     """Whether PID is still this tool's watcher: a recorded pid can be reused by an unrelated process."""
-    out = run(["ps", "-ww", "-o", "args=", "-p", str(pid)], check=False).stdout.decode(errors="replace")
+    if sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        out = _linux_pid_args(pid)
+    else:
+        out = run(["ps", "-ww", "-o", "args=", "-p", str(pid)], check=False, timeout=10).stdout.decode(errors="replace")
     return "chromium-live.py" in out and ("_watch" in out or "--foreground" in out)
 
 

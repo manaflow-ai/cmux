@@ -228,7 +228,7 @@ cmux-computer-use.workspace = true
 # daemon socket itself (`cmux::local_socket`, AF_UNIX with its same-user checks).
 cmux-sdk = { path = "../../bindings/rust", default-features = false, features = ["local-socket"] }
 # The path selector (RTT with hysteresis) a peer link picks its carrier with (`peer_paths.rs`).
-cmux-transport = { path = "../cmux-transport" }
+cmux-transport = { path = "../cmux-transport", default-features = false }
 # Where the running cmux link registers its socket (`peer_carriers.rs`).
 cmux-tui-platform.workspace = true
 # SKILL.md frontmatter, read as YAML (`agent_guidance::frontmatter`), shared with `cmux agent-config skills`.
@@ -262,7 +262,7 @@ cmux-intent.workspace = true
 dirs = "6"
 # Read the containing app identity for DEV helper discovery and the app orphan exit
 # (src/daemon/app_orphan.rs).
-plist = "1.10"
+plist = { version = "1.10", default-features = false }
 # Production code only uses futures combinators/streams/sinks (not `futures::executor` or
 # `futures-macro` proc-macros like `select!`/`join!`); `[dev-dependencies]` enables
 # `executor` and `async-await` for unit tests (`block_on`, `poll!`).
@@ -301,7 +301,7 @@ zstd.workspace = true
 # A moved chat's history follows it as a session pack (`hub/transfer_history.rs`).
 cmux-session-pack = { path = "../cmux-session-pack" }
 tokio-util = { version = "0.7", features = ["codec"] }
-tracing = "0.1"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1.20", features = ["v7"] }
 x25519-dalek.workspace = true
@@ -386,7 +386,7 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 cmux-redact = { path = "../cmux-redact", features = ["test-support"] }
-futures = { version = "0.3", features = ["executor", "async-await"] }
+futures-util = { version = "0.3", default-features = false, features = ["async-await", "sink", "std"] }
 # The wire lockstep: the manifest snapshot and the old-against-new runs (tests/wire_lockstep.rs).
 cmux-wire-lockstep.workspace = true
 cmux-build-space = { workspace = true, features = ["testing"] }

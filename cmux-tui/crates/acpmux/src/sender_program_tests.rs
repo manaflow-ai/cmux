@@ -222,12 +222,12 @@ async fn a_walks_end_answers_every_waiting_send_at_once() {
             .expect("the test released the walk");
         Some(json!({"name": "fanin"}))
     }));
-    assert!(futures::poll!(first.as_mut()).is_pending(), "the walk is running");
+    assert!(futures_util::poll!(first.as_mut()).is_pending(), "the walk is running");
     let mut waiting: Vec<_> = (0..32)
         .map(|_| Box::pin(walks.get(42, || panic!("a send waiting on a walk walks again"))))
         .collect();
     for send in &mut waiting {
-        assert!(futures::poll!(send.as_mut()).is_pending());
+        assert!(futures_util::poll!(send.as_mut()).is_pending());
     }
     release.send(()).unwrap();
     assert_eq!(first.await, Some(json!({"name": "fanin"})));

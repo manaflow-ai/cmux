@@ -111,7 +111,29 @@ class Tree:
             base = self.repo / prefix
             if base.is_file():
                 return [prefix]
-            return sorted(p.relative_to(self.repo).as_posix() for p in base.rglob("*") if p.is_file())
+            if not base.is_dir():
+                return []
+            found: list[str] = []
+            rel_base = prefix.strip("/")
+            prefix_str = f"{rel_base}/" if rel_base else ""
+            stack: list[tuple[str, str]] = [(os.fspath(base), prefix_str)]
+            while stack:
+                cur, cur_rel = stack.pop()
+                try:
+                    with os.scandir(cur) as it:
+                        for entry in it:
+                            rel = f"{cur_rel}{entry.name}"
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    stack.append((entry.path, f"{rel}/"))
+                                elif entry.is_file(follow_symlinks=True):
+                                    found.append(rel)
+                            except OSError:
+                                pass
+                except OSError:
+                    pass
+            found.sort()
+            return found
         out = self.git("ls-tree", "-r", "-z", self.rev, "--", prefix)
         names = []
         for entry in out.split(b"\0"):

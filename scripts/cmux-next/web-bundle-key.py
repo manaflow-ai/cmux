@@ -706,11 +706,13 @@ def pathspec_matcher(pathspecs):
 
 
 def _read_digest(path):
-    h = hashlib.sha256()
     with open(path, "rb") as f:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(f, "sha256").hexdigest()
+        h = hashlib.sha256()
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
-    return h.hexdigest()
+        return h.hexdigest()
 
 
 class DigestCache:
@@ -955,19 +957,43 @@ def output_digest(root, *, seen_out=None, save=True):
     for top in OUTPUTS:
         base = os.path.join(abs_root, top)
         if os.path.isfile(base):
-            files = [base]
+            file_pairs = [(os.path.relpath(base, abs_root), base)]
         elif os.path.isdir(base):
-            files = []
-            for d, dirs, names in os.walk(base):
-                dirs.sort()
-                files += [os.path.join(d, n) for n in sorted(names) if n not in IGNORED_NAMES]
+            file_pairs = []
+            init_rel = os.path.relpath(base, abs_root)
+            init_prefix = "" if init_rel == "." else f"{init_rel}{os.sep}"
+            stack = [(base, init_prefix)]
+            while stack:
+                cur, rel_prefix = stack.pop()
+                subdirs = []
+                names = []
+                try:
+                    with os.scandir(cur) as it:
+                        for entry in it:
+                            ename = entry.name
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    subdirs.append((ename, entry.path))
+                                elif ename not in IGNORED_NAMES:
+                                    names.append((ename, entry.path))
+                            except OSError:
+                                pass
+                except OSError:
+                    continue
+                if names:
+                    names.sort(key=lambda pair: pair[0])
+                    for ename, epath in names:
+                        file_pairs.append((f"{rel_prefix}{ename}", epath))
+                if subdirs:
+                    subdirs.sort(key=lambda pair: pair[0], reverse=True)
+                    for ename, epath in subdirs:
+                        stack.append((epath, f"{rel_prefix}{ename}{os.sep}"))
         else:
             h.update(f"missing {top}\n".encode())
             continue
-        if not files:
+        if not file_pairs:
             h.update(f"empty {top}\n".encode())
-        for path in files:
-            rel = os.path.relpath(path, abs_root)
+        for rel, path in file_pairs:
             seen.add(path)
             h.update(f"{rel}\0{file_digest(path, abs_key=path)}\n".encode())
     if seen_out is not None:

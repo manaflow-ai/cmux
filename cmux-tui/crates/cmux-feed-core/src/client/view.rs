@@ -3,8 +3,10 @@
 //! mirror's ordered list (no sort per read), with each item's row content,
 //! pending mark and GitHub detail.
 
+use std::collections::HashMap;
+
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Number, Value, json};
 
 use super::filter::{Filter, Matcher};
 use super::github::{self, GitHubSync};
@@ -75,13 +77,18 @@ impl ViewContext<'_> {
         let place = (self.place)(item);
         let detail = self.github.and_then(|github| github.detail(item));
         if let Some(object) = value.as_object_mut() {
-            object.insert("pending".to_owned(), json!(self.mirror.is_pending(&item.id)));
-            object.insert("row".to_owned(), json!(Row::of(item, place.as_ref())));
+            object.insert("pending".to_owned(), Value::Bool(self.mirror.is_pending(&item.id)));
+            object.insert("row".to_owned(), Row::of(item, place.as_ref()).into_value());
             if let Some(detail) = detail {
                 object.insert("github".to_owned(), detail.to_value());
             }
             if let Some(actions) = github::actions(item, detail) {
-                object.insert("github_actions".to_owned(), json!(actions));
+                object.insert(
+                    "github_actions".to_owned(),
+                    Value::Array(
+                        actions.into_iter().map(|a| Value::String(a.to_owned())).collect(),
+                    ),
+                );
             }
         }
         value
@@ -92,11 +99,9 @@ impl ViewContext<'_> {
     pub fn view(&self, request: &ViewRequest) -> Value {
         let matcher = Matcher::new(request.filter.clone().unwrap_or_default());
         let limit = request.limit.unwrap_or(MAX_VIEW_ENTRIES).min(MAX_VIEW_ENTRIES);
-        let kept = || self.mirror.list().filter(|item| matcher.keeps(item));
         // Each group: its id, the entries built (at least the shown ones),
         // and how many entries it has in all.
-        let mut groups: Vec<(&str, Vec<Entry<'_>>, usize)> = Vec::new();
-        let requests = || kept().filter(|item| item.is_open_request()).map(Entry::single);
+        let mut groups: Vec<(&str, Vec<Entry<'_>>, usize)> = Vec::with_capacity(3);
         let everything = matcher.is_everything();
         match request.layout {
             // Unfiltered, the list is already in group order (open requests
@@ -115,22 +120,75 @@ impl ViewContext<'_> {
                 }
             }
             Layout::List => {
-                groups.push(whole("requests", requests().collect()));
-                let rest = kept().filter(|item| !item.is_open_request()).map(Entry::single);
-                groups.push(whole("rest", rest.collect()));
+                // Single pass over the mirror list: open requests always precede the rest, so
+                // `reqs.len()` is already final when the first non-request arrives.
+                let mut reqs = Vec::new();
+                let mut req_total = 0usize;
+                let mut rest = Vec::new();
+                let mut rest_total = 0usize;
+                for item in self.mirror.list() {
+                    if !matcher.keeps(item) {
+                        continue;
+                    }
+                    if item.is_open_request() {
+                        if reqs.len() < limit {
+                            reqs.push(Entry::single(item));
+                        }
+                        req_total += 1;
+                    } else {
+                        if reqs.len() + rest.len() < limit {
+                            rest.push(Entry::single(item));
+                        }
+                        rest_total += 1;
+                    }
+                }
+                groups.push(("requests", reqs, req_total));
+                groups.push(("rest", rest, rest_total));
             }
-            Layout::NeedsYou => groups.push(whole("needs_you", requests().collect())),
+            Layout::NeedsYou => {
+                // Open requests occupy the prefix of `mirror.list()`; stop at the first non-request.
+                let mut reqs = Vec::new();
+                let mut req_total = 0usize;
+                for item in self.mirror.list().take_while(|item| item.is_open_request()) {
+                    if matcher.keeps(item) {
+                        if reqs.len() < limit {
+                            reqs.push(Entry::single(item));
+                        }
+                        req_total += 1;
+                    }
+                }
+                groups.push(("needs_you", reqs, req_total));
+            }
             Layout::Inbox => {
+                // Single pass over `mirror.list()`, collapsing Today and Earlier threads inline
+                // without building intermediate item vectors or running `matcher.keeps` twice.
                 let offset = i64::from(request.tz_offset_min.unwrap_or(0)).saturating_mul(60_000);
                 let day = |ms: i64| ms.saturating_add(offset).div_euclid(DAY_MS);
                 let today = day(self.now);
-                let (mut recent, mut older) = (Vec::new(), Vec::new());
-                for item in kept().filter(|item| !item.is_open_request()) {
-                    if day(item.created_at) == today { recent.push(item) } else { older.push(item) }
+                let mut needs_you = Vec::new();
+                let mut needs_you_total = 0usize;
+                let mut today_entries: Vec<Entry<'_>> = Vec::new();
+                let mut today_index: HashMap<&str, usize> = HashMap::new();
+                let mut earlier_entries: Vec<Entry<'_>> = Vec::new();
+                let mut earlier_index: HashMap<&str, usize> = HashMap::new();
+                for item in self.mirror.list() {
+                    if !everything && !matcher.keeps(item) {
+                        continue;
+                    }
+                    if item.is_open_request() {
+                        if needs_you.len() < limit {
+                            needs_you.push(Entry::single(item));
+                        }
+                        needs_you_total += 1;
+                    } else if day(item.created_at) == today {
+                        push_threaded(&mut today_entries, &mut today_index, item);
+                    } else {
+                        push_threaded(&mut earlier_entries, &mut earlier_index, item);
+                    }
                 }
-                groups.push(whole("needs_you", requests().collect()));
-                groups.push(whole("today", threads(recent)));
-                groups.push(whole("earlier", threads(older)));
+                groups.push(("needs_you", needs_you, needs_you_total));
+                groups.push(whole("today", today_entries));
+                groups.push(whole("earlier", earlier_entries));
             }
         }
         let total: usize = groups.iter().map(|(_, _, len)| len).sum();
@@ -142,7 +200,7 @@ impl ViewContext<'_> {
                 left = left.saturating_sub(shown);
                 let entries: Vec<Value> =
                     entries.iter().take(shown).map(|entry| entry.to_value(self)).collect();
-                object([("id", json!(id)), ("entries", Value::Array(entries))])
+                object([("id", Value::String(id.to_owned())), ("entries", Value::Array(entries))])
             })
             .collect();
         let counts = self.mirror.counts();
@@ -202,36 +260,35 @@ impl<'a> Entry<'a> {
             .filter(|item| item.is_unread())
             .count();
         object([
-            ("id", json!(id)),
+            ("id", Value::String(id)),
             ("item", context.item(head)),
             ("members", Value::Array(members)),
-            ("unread", json!(unread)),
+            ("unread", Value::Number(Number::from(unread))),
         ])
     }
 }
 
-/// Collapses items that share a thread; `items` are newest first, so each
-/// entry's head is its newest item and entries stay newest first.
-fn threads(items: Vec<&FeedItem>) -> Vec<Entry<'_>> {
-    let mut entries: Vec<Entry<'_>> = Vec::new();
-    let mut index: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    for item in items {
-        match &item.thread {
-            Some(thread) => match index.get(thread.as_str()) {
-                Some(&at) => {
-                    if let Some(entry) = entries.get_mut(at) {
-                        entry.members.push(item);
-                    }
+/// Appends `item` into a newest-first collapsed thread list, folding members
+/// that share `item.thread` under the newest head.
+fn push_threaded<'a>(
+    entries: &mut Vec<Entry<'a>>,
+    index: &mut HashMap<&'a str, usize>,
+    item: &'a FeedItem,
+) {
+    match &item.thread {
+        Some(thread) => match index.get(thread.as_str()) {
+            Some(&at) => {
+                if let Some(entry) = entries.get_mut(at) {
+                    entry.members.push(item);
                 }
-                None => {
-                    index.insert(thread.as_str(), entries.len());
-                    entries.push(Entry::single(item));
-                }
-            },
-            None => entries.push(Entry::single(item)),
-        }
+            }
+            None => {
+                index.insert(thread.as_str(), entries.len());
+                entries.push(Entry::single(item));
+            }
+        },
+        None => entries.push(Entry::single(item)),
     }
-    entries
 }
 
 /// A group whose entries are all built: its id, entries and their count.

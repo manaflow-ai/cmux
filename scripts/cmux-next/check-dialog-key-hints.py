@@ -82,21 +82,39 @@ def _swift_dialog_chunk(chunk):
 def swift_findings(root):
     root_norm = os.path.normpath(root)
     base = os.path.join(root_norm, SWIFT_ROOT)
-    base_prefix = base.rstrip(os.sep) + os.sep
-    base_prefix_len = len(base_prefix)
-    root_prefix = root_norm.rstrip(os.sep) + os.sep
-    root_prefix_len = len(root_prefix)
     work = []
-    for directory, _, files in os.walk(base):
-        for name in sorted(files):
-            if not name.endswith(".swift"):
+    if os.path.isdir(base):
+        sr_clean = SWIFT_ROOT.strip("/")
+        sr_prefix = "" if not sr_clean or sr_clean == "." else f"{sr_clean}/"
+        stack = [(base, "")]
+        while stack:
+            cur, rel_base = stack.pop()
+            subdirs = []
+            swifts = []
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                subdirs.append((entry.path, f"{rel_base}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith(".swift"):
+                            continue
+                        relative = f"{rel_base}{name}"
+                        if relative.startswith(SWIFT_OWNERS):
+                            continue
+                        swifts.append((name, entry.path, f"{sr_prefix}{relative}"))
+            except OSError:
                 continue
-            path = os.path.join(directory, name)
-            relative = path[base_prefix_len:] if path.startswith(base_prefix) else os.path.relpath(path, base)
-            if relative.startswith(SWIFT_OWNERS):
-                continue
-            rel_root = path[root_prefix_len:] if path.startswith(root_prefix) else os.path.relpath(path, root)
-            work.append((path, rel_root))
+            if swifts:
+                swifts.sort(key=lambda item: item[0])
+                for _, path, rel_root in swifts:
+                    work.append((path, rel_root))
+            for item in reversed(subdirs):
+                stack.append(item)
 
     workers = min(os.cpu_count() or 1, 8)
     if (
@@ -122,21 +140,42 @@ def swift_findings(root):
 def web_findings(root):
     root_norm = os.path.normpath(root)
     base = os.path.join(root_norm, WEB_ROOT)
-    base_prefix = base.rstrip(os.sep) + os.sep
-    base_prefix_len = len(base_prefix)
     root_prefix = root_norm.rstrip(os.sep) + os.sep
     root_prefix_len = len(root_prefix)
-    for directory, dirnames, files in os.walk(base):
-        dirnames[:] = [d for d in dirnames if d != "node_modules"]
-        if "node_modules" in directory:
-            continue
-        for name in sorted(files):
-            if not name.endswith(".tsx") or name.endswith((".test.tsx", ".gallery.tsx")):
+    web_work = []
+    if os.path.isdir(base) and "node_modules" not in base:
+        stack = [(base, "")]
+        while stack:
+            cur, rel_base = stack.pop()
+            subdirs = []
+            tsx_files = []
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name != "node_modules":
+                                    subdirs.append((entry.path, f"{rel_base}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith(".tsx") or name.endswith((".test.tsx", ".gallery.tsx")):
+                            continue
+                        relative = f"{rel_base}{name}"
+                        if relative in WEB_OWNERS:
+                            continue
+                        tsx_files.append((name, entry.path))
+            except OSError:
                 continue
-            path = os.path.join(directory, name)
-            relative = path[base_prefix_len:] if path.startswith(base_prefix) else os.path.relpath(path, base)
-            if relative in WEB_OWNERS:
-                continue
+            if tsx_files:
+                tsx_files.sort(key=lambda item: item[0])
+                for _, path in tsx_files:
+                    web_work.append(path)
+            for item in reversed(subdirs):
+                stack.append(item)
+    for path in web_work:
+        if True:
             with open(path, "rb") as handle:
                 raw = handle.read()
             if b"<button" not in raw or not any(tok in raw for tok in _WEB_DIALOG_NEEDLES_B):

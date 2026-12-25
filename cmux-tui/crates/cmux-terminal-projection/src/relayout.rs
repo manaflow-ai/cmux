@@ -111,7 +111,7 @@ fn frame_of(term: &Terminal, row: &Row, host_cols: usize) -> Frame {
 /// glyph then text (a paragraph's first row), or an indent then text (a row
 /// that goes on with it).
 fn shape_of(term: &Terminal, row: &Row, host_cols: usize) -> Option<Shape> {
-    if row.wrapped {
+    if row.wrapped || row.cells.is_empty() {
         return None;
     }
     let frame = frame_of(term, row, host_cols);
@@ -125,7 +125,15 @@ fn shape_of(term: &Terminal, row: &Row, host_cols: usize) -> Option<Shape> {
         }
         Frame::Bar | Frame::Plain => (0, host_cols),
     };
-    let lead = (from..to).take_while(|&x| is_blank(cell(row, x))).count();
+    let limit = to.min(row.cells.len());
+    let lead = if from < limit {
+        (from..limit).take_while(|&x| is_blank(cell(row, x))).count()
+    } else {
+        return None;
+    };
+    if from + lead >= limit {
+        return None;
+    }
     let at = from + lead;
     let glyph = cell(row, at);
     if lead <= MAX_LEAD && glyph.kind == NARROW && is_gutter(glyph.ch) {
