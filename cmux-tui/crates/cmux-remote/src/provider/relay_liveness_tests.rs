@@ -328,7 +328,7 @@ fn a_full_relay_is_asked_a_handful_of_times_a_minute_not_dozens() {
 fn a_held_registration_sends_nothing_until_its_vm_runs_again() {
     let (mono, wall) = start();
     let mut live = Liveness::with_young(HEARTBEAT, Duration::ZERO, mono, wall);
-    live.hold(mono, Duration::from_secs(120));
+    live.hold(mono, wall, Duration::from_secs(120));
     let at = |s: u64| (mono + Duration::from_secs(s), wall + Duration::from_secs(s));
     for s in 1..60 {
         let (m, w) = at(s);
@@ -344,7 +344,7 @@ fn a_held_registration_sends_nothing_until_its_vm_runs_again() {
 fn a_hold_with_no_pause_ends_at_its_bound() {
     let (mono, wall) = start();
     let mut live = Liveness::with_young(HEARTBEAT, Duration::ZERO, mono, wall);
-    live.hold(mono, Duration::from_secs(120));
+    live.hold(mono, wall, Duration::from_secs(120));
     let at = |s: u64| (mono + Duration::from_secs(s), wall + Duration::from_secs(s));
     for s in 1..120 {
         let (m, w) = at(s);
@@ -352,4 +352,113 @@ fn a_hold_with_no_pause_ends_at_its_bound() {
     }
     let (m, w) = at(120);
     assert_eq!(live.check(m, w), Check::Ping);
+}
+
+/// Steady-state idle registrations sleep directly to the next heartbeat instead of waking at 1 Hz,
+/// while young, in-flight ping, and held phases retain their exact `CHECK_INTERVAL` (1 s) cadence
+/// anchored on the last check (never drifting on unrelated loop events).
+#[test]
+fn next_check_at_skips_idle_1hz_ticks_in_steady_state() {
+    let (mono, wall) = start();
+    let heartbeat = Duration::from_secs(10);
+    let mut live = Liveness::new(heartbeat, mono, wall);
+
+    // Young phase (< 20 s): keeps 1 s probing cadence.
+    assert_eq!(live.next_check_at(), mono + CHECK_INTERVAL);
+
+    // Advance past YOUNG (last_ping at 19 s, Pong arrives immediately).
+    let t19 = mono + Duration::from_secs(19);
+    let w19 = wall + Duration::from_secs(19);
+    assert_eq!(live.check(t19, w19), Check::Ping);
+    // While awaiting Pong, deadline stays fixed at `t19 + CHECK_INTERVAL` regardless of unrelated
+    // loop wakeups (e.g. busy circuits completing every 200 ms).
+    assert_eq!(live.next_check_at(), t19 + CHECK_INTERVAL);
+    assert_eq!(live.next_check_at(), t19 + CHECK_INTERVAL);
+    live.on_inbound();
+
+    // Right at YOUNG boundary (20 s): next check jumps straight to last_ping + heartbeat (29 s).
+    let t20 = mono + YOUNG;
+    let w20 = wall + YOUNG;
+    assert_eq!(live.check(t20, w20), Check::Idle);
+    assert_eq!(live.next_check_at(), t19 + heartbeat);
+
+    // Count steady-state wakeups over 5 minutes (300 s) with 10 s heartbeat: 30 pings instead of 300.
+    let mut now = t20;
+    let mut now_w = w20;
+    let end = t20 + Duration::from_secs(300);
+    let mut wakeups = 0_usize;
+    let mut pings = 0_usize;
+    while now < end {
+        let next = live.next_check_at();
+        assert!(next > now, "next_check_at must strictly advance");
+        now_w += next.duration_since(now);
+        now = next;
+        wakeups += 1;
+        if live.check(now, now_w) == Check::Ping {
+            pings += 1;
+            live.on_inbound();
+        }
+    }
+    assert_eq!(wakeups, 30);
+    assert_eq!(pings, 30);
+
+    // Held for a VM pause: returns to 1 s cadence until the hold clears.
+    live.hold(now, now_w, Duration::from_secs(60));
+    assert_eq!(live.next_check_at(), now + CHECK_INTERVAL);
+}
+
+/// Entering `hold()` several seconds into a steady-state idle sleep must not mistake the prior
+/// idle time for a post-pause resume and prematurely cancel the hold on the first held check.
+#[test]
+fn a_hold_after_idle_sleep_is_not_cancelled_by_prior_idle_time() {
+    let (mono, wall) = start();
+    let mut live = Liveness::with_young(HEARTBEAT, Duration::ZERO, mono, wall);
+
+    // 5 s of normal steady-state idle elapsed since the last check (no 1 Hz checks happened).
+    let t5 = mono + Duration::from_secs(5);
+    let w5 = wall + Duration::from_secs(5);
+    live.hold(t5, w5, Duration::from_secs(120));
+
+    // First held check 1 s later must stay Idle (not cancel the hold and ping).
+    let t6 = t5 + CHECK_INTERVAL;
+    let w6 = w5 + CHECK_INTERVAL;
+    assert_eq!(live.check(t6, w6), Check::Idle);
+    assert!(live.is_held(), "prior idle sleep must not cancel an active pause hold");
+
+    // A genuine 30 s freeze after entering the hold still wakes immediately with a Ping.
+    let t7 = t6 + CHECK_INTERVAL;
+    let w_resumed = w6 + CHECK_INTERVAL + Duration::from_secs(30);
+    assert_eq!(live.check(t7, w_resumed), Check::Ping);
+    assert!(!live.is_held());
+}
+
+/// A relay lease whose heartbeat exceeds `RELAY_RETIRES_SILENT` caps each sleep below 45 s so a
+/// healthy host never triggers `Look::outlived_relay` or spins.
+#[test]
+fn next_check_at_caps_long_heartbeats_below_relay_retirement() {
+    let (mono, wall) = start();
+    let long_hb = Duration::from_secs(120);
+    let mut live = Liveness::with_young(long_hb, Duration::ZERO, mono, wall);
+    let mut now = mono;
+    let mut now_w = wall;
+    let mut ticks = 0_usize;
+    loop {
+        let next = live.next_check_at();
+        let step = next.duration_since(now);
+        assert!(step > Duration::ZERO && step < RELAY_RETIRES_SILENT, "step={step:?}");
+        now_w += step;
+        now = next;
+        ticks += 1;
+        match live.check(now, now_w) {
+            Check::Idle => assert!(ticks < 4, "must reach ping in 3 steps, got {ticks}"),
+            Check::Ping => {
+                assert_eq!(now.duration_since(mono), long_hb);
+                break;
+            }
+            other => {
+                assert_eq!(other, Check::Ping, "unexpected check outcome for healthy long lease");
+                break;
+            }
+        }
+    }
 }

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
@@ -112,7 +112,13 @@ export async function snapshot(cwd: string): Promise<Snapshot> {
   try {
     const realIndex = line(await git(root, ["rev-parse", "--path-format=absolute", "--git-path", "index"]));
     const env = { GIT_INDEX_FILE: join(tmp, "index") };
-    if (existsSync(realIndex)) copyFileSync(realIndex, env.GIT_INDEX_FILE);
+    if (existsSync(realIndex)) {
+      copyFileSync(realIndex, env.GIT_INDEX_FILE);
+      // The copy keeps the index's time. git reads a file whose time is not older than the index's, as it may have been
+      // edited in the same tick; a copy that looks newer hid such an edit of the same length, and the move lost it.
+      const { atime, mtimeMs } = statSync(realIndex);
+      utimesSync(env.GIT_INDEX_FILE, atime, Math.floor(mtimeMs) / 1000);
+    }
     await git(root, ["add", "-u", "--", "."], { env });
     if (add.length) await git(root, ["update-index", "--add", "-z", "--stdin"], { env, input: `${add.join("\0")}\0` });
     const tree = line(await git(root, ["write-tree"], { env }));
