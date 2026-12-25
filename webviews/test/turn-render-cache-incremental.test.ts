@@ -208,3 +208,24 @@ test("an oversized height batch does not evict and queue its own settled rows ag
   await reopened.hydrateRows(finished, 760, 1, "look");
   for (const row of finished) expect(reopened.getRowHeight(row, 760, 1, "look")).toEqual(heights.get(row));
 });
+
+test("rewinding an oversized chat rechecks the newly exposed edge and honors later trims", async () => {
+  const disk = createDisk();
+  const cache = new TurnRenderCache({ backend: disk.backend, l1MaxEntries: 2 });
+  const heights = new WeakMap<object, RowHeight>();
+  const rows = Array.from({ length: 12 }, (_, i) => {
+    const row = { id: String(i), version: 1, text: "Reply " + i };
+    heights.set(row, { width: 760, height: 50 });
+    return row;
+  });
+  cache.putRowHeights(rows, heights, 760, 1, "look");
+  const kept = rows.slice(0, 2);
+  const edge = kept.at(-1)!;
+  heights.set(edge, { width: 760, height: 72 });
+  cache.putRowHeights(kept, heights, 760, 1, "look");
+  expect(cache.getRowHeight(edge, 760, 1, "look")?.height).toBe(72);
+  cache.trimL1(0, 0);
+  cache.putRowHeights([...kept], heights, 760, 1, "look");
+  for (const row of kept) expect(cache.getRowHeight(row, 760, 1, "look")).toEqual(heights.get(row));
+  await cache.flush();
+});

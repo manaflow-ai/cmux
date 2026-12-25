@@ -757,7 +757,9 @@ export class TurnRenderCache {
       const reusable = Math.min(kept, prev.settledPrefix);
       if (reusable > 0) {
         start = reusable;
-        lastTextIndex = prev.lastTextIndex < reusable ? prev.lastTextIndex : -1;
+        // A rewind can expose a different edge whose old measurement has left L1.
+        lastTextIndex = Math.min(prev.lastTextIndex, reusable - 1);
+        while (lastTextIndex >= 0 && !rows[lastTextIndex]!.text) lastTextIndex -= 1;
         // A row appended or changed at `kept` can change the edge height of the last finished
         // text row immediately preceding it (e.g. a footer arriving after a reply): re-check it.
         if (lastTextIndex >= 0 && (kept < rows.length || kept < prevRows.length)) {
@@ -785,19 +787,19 @@ export class TurnRenderCache {
         prefixSettling = false;
       }
     }
-    this.lastPut =
-      this.drops === dropsBefore
-        ? {
-            rows: new WeakRef(rows),
-            heights: new WeakRef(heights),
-            width,
-            scale,
-            lookKey,
-            drops: this.drops,
-            settledPrefix,
-            lastTextIndex,
-          }
-        : undefined;
+    // This batch can evict its own first rows before reaching the end. They were still
+    // recorded. Restarting at zero on the next token would evict the tail and queue the
+    // entire chat again. Only drops *between* passes invalidate this cursor.
+    this.lastPut = {
+      rows: new WeakRef(rows),
+      heights: new WeakRef(heights),
+      width,
+      scale,
+      lookKey,
+      drops: this.drops,
+      settledPrefix,
+      lastTextIndex,
+    };
   }
 
   /// Hydrates L1 from disk in a single batched transaction for any finished rows (both their
