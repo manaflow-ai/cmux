@@ -50,6 +50,8 @@ public final class TerminalHostView: NSView {
     var sizedForChip: TerminalSizedForChip?
     /// The App's Connected Devices for this tab (`terminal.connectedDevices`): the chip's click runs it.
     public var onOpenConnectedDevices: (@MainActor () -> Void)?
+    /// "Exit 101 · Fix" bottom-trailing after a failed command, while the App gave ``onFixCommand``.
+    private var fixChip: TerminalFixChip?
     /// Classic's hatch over the pane space the grid does not use while the chip shows.
     var sizeHatch: TerminalSizeHatchView?
     private var restartAction: (@MainActor () -> Void)?
@@ -58,6 +60,11 @@ public final class TerminalHostView: NSView {
     public var onRestart: (@MainActor () -> Void)? {
         get { restartAction }
         set { restartAction = newValue; syncRestartButton(); needsLayout = true }
+    }
+    /// The App's `terminal.fixLastCommand` for this tab; nil offers no Fix chip (a daemon without
+    /// `terminal-command-context-v1`, the chip turned off).
+    public var onFixCommand: (@MainActor () -> Void)? {
+        didSet { if onFixCommand == nil { showFix(exitCode: nil) } }
     }
     /// Called before the terminal session removes this host from its pane.
     /// Transient input owners use it to cancel work pinned to this surface.
@@ -198,7 +205,7 @@ public final class TerminalHostView: NSView {
         if view === bottomAccessory { return .accessory }
         if view === statusLabel.banner { return .statusLabel }
         if view === topOverlay || view === computerUsePreview || view === restartButton || view === sizedForChip
-            || view is TerminalFindBarView { return .overlay }
+            || view === fixChip || view is TerminalFindBarView { return .overlay }
         return nil
     }
 
@@ -254,6 +261,94 @@ public final class TerminalHostView: NSView {
         return restartButton.shownTitle
     }
 
+    /// The "Sized for" chip's text, nil while hidden (diagnostics and tests).
+    var sizedForText: String? {
+        sizedForChip?.shown.map { TerminalSizedForChip.text(for: $0) }
+    }
+
+    /// The grid's rect in this view while another view sets it smaller than the terminal's area
+    /// (y up), nil otherwise: where the hatch stops.
+    var sizedForGridRect: CGRect? {
+        guard let shown = sizedForChip?.shown, let model = current?.session?.model,
+              model.cellPixelSize.width > 0, model.cellPixelSize.height > 0 else { return nil }
+        let scale = window?.backingScaleFactor ?? 2
+        let size = CGSize(width: CGFloat(shown.grid.columns) * model.cellPixelSize.width / scale,
+                          height: CGFloat(shown.grid.rows) * model.cellPixelSize.height / scale)
+        let area = CGRect(x: terminalBounds.minX, y: terminalBounds.minY,
+                          width: max(0, terminalBounds.width - scrollerWidth), height: terminalBounds.height)
+        let origin = firstCellOrigin
+        let grid = CGRect(x: area.minX + origin.x, y: area.maxY - origin.y - size.height, width: size.width, height: size.height)
+        // Hatch only where the grid leaves room: a cropped grid fills the area.
+        guard grid.maxX < area.maxX - 1 || grid.minY > area.minY + 1 else { return nil }
+        return grid.intersection(area)
+    }
+
+    private func layoutSizeHatch() {
+        let grid = sizedForGridRect
+        if grid == nil, sizeHatch == nil { return }
+        if sizeHatch == nil {
+            let hatch = TerminalSizeHatchView()
+            sizeHatch = hatch
+            addChrome(hatch, .hatch)
+        }
+        guard let sizeHatch else { return }
+        let area = CGRect(x: terminalBounds.minX, y: terminalBounds.minY,
+                          width: max(0, terminalBounds.width - scrollerWidth), height: terminalBounds.height)
+        if sizeHatch.frame != area { sizeHatch.frame = area }
+        sizeHatch.ground = hatchGround
+        sizeHatch.show(grid: grid.map { $0.offsetBy(dx: -area.minX, dy: -area.minY) })
+    }
+
+    func showSizedFor(_ sizedFor: TerminalSizedFor?) {
+        guard sizedFor != sizedForChip?.shown else { return }
+        if sizedForChip == nil {
+            let chip = TerminalSizedForChip()
+            chip.onTakeOver = { [weak self] setLatest in self?.current?.session?.takeOverSize(setLatest: setLatest) }
+            sizedForChip = chip
+            addChrome(chip, .overlay)
+        }
+        sizedForChip?.show(sizedFor)
+        needsLayout = true
+    }
+
+    /// The Fix chip's text, nil while hidden (diagnostics and tests).
+    var fixChipText: String? {
+        guard let fixChip, !fixChip.isHidden else { return nil }
+        return fixChip.shownExitCode.map { TerminalFixChip.text(exitCode: $0) }
+    }
+
+    /// A command the shell finished (OSC 133 `D`): a failure offers Fix, anything else hides it.
+    /// One call per finished command, never per output line; a hidden pane only flips the chip.
+    func commandFinished(_ result: TerminalCommandResult) {
+        showFix(exitCode: TerminalFixChip.offersFix(exitCode: result.exitCode) ? result.exitCode : nil)
+    }
+
+    /// The person pressed Return in the terminal: the next command starts, so the last one's Fix goes.
+    func commandSubmitted() {
+        if fixChip?.isHidden == false { showFix(exitCode: nil) }
+    }
+
+    /// Whether the Fix chip shows now (the surface's Return check reads it).
+    var offersFix: Bool { fixChip?.isHidden == false }
+
+    private func showFix(exitCode: Int?) {
+        let exitCode = onFixCommand == nil ? nil : exitCode
+        // The chip shows exactly while it has a status, so the same status changes nothing.
+        guard exitCode != fixChip?.shownExitCode else { return }
+        if fixChip == nil {
+            let chip = TerminalFixChip()
+            chip.onFix = { [weak self] in
+                guard let self else { return }
+                self.showFix(exitCode: nil)
+                self.onFixCommand?()
+            }
+            chip.onDismiss = { [weak self] in self?.showFix(exitCode: nil) }
+            fixChip = chip
+            addChrome(chip, .overlay)
+        }
+        fixChip?.show(exitCode: exitCode)
+        needsLayout = true
+    }
     func showHostLoss(_ loss: TerminalHostLoss?, cause: TerminalHostLossCause?) {
         hostLoss = loss
         hostLossCause = cause
@@ -442,6 +537,21 @@ public final class TerminalHostView: NSView {
         }
         let inset = Metrics.panelInset
         layoutSizeHatch()
+        // Bottom-trailing, clear of the scroller: where a padded grid leaves room, and next to the
+        // prompt a finished command leaves at the bottom. Fix stacks above "Sized for" when both show.
+        let trailing = bounds.width - scrollerWidth - inset
+        var bottom = terminalBounds.minY + inset
+        if let sizedForChip, !sizedForChip.isHidden {
+            let frame = place(sizedForChip, maxWidth: bounds.width - inset * 2) { size in
+                CGPoint(x: max(inset, trailing - size.width), y: bottom)
+            }
+            bottom = frame.maxY + 6
+        }
+        if let fixChip, !fixChip.isHidden {
+            _ = place(fixChip, maxWidth: bounds.width - inset * 2) { size in
+                CGPoint(x: max(inset, trailing - size.width), y: bottom)
+            }
+        }
         if let topOverlay, !topOverlay.isHidden {
             _ = place(topOverlay, maxWidth: bounds.width - inset * 2) { size in
                 CGPoint(x: inset, y: self.bounds.height - inset - size.height)
