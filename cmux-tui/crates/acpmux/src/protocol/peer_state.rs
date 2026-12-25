@@ -50,8 +50,8 @@ pub enum MachineLink {
     /// The peer is too old to link with: a person must update it. Not sent by acpmux yet; a
     /// renderer draws it when a carrier reports it.
     UpdateRequired,
-    /// A Cloud machine that is paused; it resumes on use. Not sent by acpmux yet (the Cloud
-    /// carrier does not carry acpmux until carrier slice 3); a renderer draws it when sent.
+    /// A Cloud machine that is paused; it resumes on use. Sent for one only the mesh hub reaches,
+    /// once its heartbeats stop (`hub/mesh_away.rs`).
     Paused,
     /// Not dialed, on purpose: nothing has used it since this daemon started, or its link closed
     /// after it went unused (`peer_demand.rs`). Using it connects it; it was reachable when last

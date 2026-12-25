@@ -1,15 +1,21 @@
 //! Part of `Hub`; see `hub/mod.rs`. The person's machines the mesh hub listed and lists no more: a
 //! computer or VM that sleeps stops its heartbeats, and the hub forgets it 30 s later. It is still
 //! that person's machine, so `peers` keeps it as `offline` with when it was last heard from
-//! (cmux#86695), and its chats stay listed as last known (`mesh_book.rs`), as an ssh peer's do. No
-//! time ends that. The hub does not say when a machine is gone for good (a deleted Cloud machine
-//! only falls silent), so `host rm` takes one out (`Hub::forget_away_machine`).
+//! (cmux#86695), and its chats stay listed as last known (`mesh_book.rs`), as an ssh peer's do.
+//! A Cloud machine's row says `paused` in `link`, the Cloud list's own word for one that sleeps.
+//! No time ends that for a person's own computer. `host rm` takes one out
+//! (`Hub::forget_away_machine`).
 
+use crate::protocol::peer_state::MachineLink;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// The most kept, the longest gone dropped first.
 const MAX_AWAY: usize = 64;
+
+/// How long a Cloud machine is kept: a deleted one only falls silent, as a sleeping one does, and
+/// the hub does not say which it is.
+const CLOUD_KEPT_MS: u64 = 24 * 60 * 60 * 1000;
 
 struct Machine {
     host: String,
@@ -55,7 +61,10 @@ impl Away {
         // One installed again has a new id on its old host.
         let hosts: std::collections::HashSet<&String> = self.listed.values().collect();
         self.machines.retain(|id, m| {
-            !self.listed.contains_key(id) && !hosts.contains(&m.host) && !skip(&m.host)
+            !self.listed.contains_key(id)
+                && !hosts.contains(&m.host)
+                && !skip(&m.host)
+                && !(m.cloud && now.saturating_sub(m.since) > CLOUD_KEPT_MS)
         });
         while self.machines.len() > MAX_AWAY {
             let oldest =
@@ -84,10 +93,12 @@ impl Away {
     /// Their `peers` rows, as `mesh_book_hosts` lists a machine that is up; `sessions` counts one's.
     pub(super) fn rows(&self, sessions: impl Fn(&str) -> usize) -> impl Iterator<Item = Value> {
         self.machines.values().map(move |m| {
+            let link = if m.cloud { MachineLink::Paused } else { MachineLink::Offline };
             json!({
                 "name": m.host,
                 "connected": false,
                 "state": "offline",
+                "link": link.as_str(),
                 "via": "hub",
                 "where": super::mesh_book::where_of(m.cloud),
                 "lastSeen": m.seen,

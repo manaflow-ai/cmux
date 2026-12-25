@@ -312,6 +312,9 @@ fn host_ls_labels_old_and_new_daemons() {
     assert_eq!(state_label(&json!({"connected": false}), 0), "offline");
     let down = json!({"connected": false, "state": "reconnecting", "lastSeen": 1_000});
     assert_eq!(state_label(&down, 181_000), "reconnecting (seen 3m ago)");
+    let asleep =
+        json!({"connected": false, "state": "offline", "link": "paused", "lastSeen": 1_000});
+    assert_eq!(state_label(&asleep, 181_000), "paused (seen 3m ago)");
     assert_eq!(ago(59_000), "59s");
     assert_eq!(ago(3 * 3_600_000), "3h");
 }

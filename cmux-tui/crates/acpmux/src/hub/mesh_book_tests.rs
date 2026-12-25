@@ -1350,12 +1350,40 @@ async fn an_offline_machine_is_never_a_second_row_nor_another_persons() {
     assert_eq!(machines(&hub), [], "signed out");
 }
 
+/// A Cloud machine that sleeps stays for a day: a deleted one sends nothing either, and nothing
+/// says which it is. A person's own machine has no such end.
+#[test]
+fn a_sleeping_cloud_machine_is_kept_for_a_day_and_an_own_machine_for_good() {
+    const HOUR: u64 = 60 * 60 * 1000;
+    let mut away = crate::hub::mesh_away::Away::default();
+    let both = BTreeMap::from([
+        ("d-1".to_owned(), "vm".to_owned()),
+        ("d-2".to_owned(), "mini".to_owned()),
+    ]);
+    let mut read = |listed: BTreeMap<String, String>, now: u64| {
+        away.read("person-1", listed, |_| Some(7), |host| host == "vm", |_| false, now);
+        let mut rows: Vec<_> = away
+            .rows(|_| 0)
+            .map(|r| ["where", "name", "link"].map(|k| r[k].as_str().unwrap_or("").to_owned()))
+            .collect();
+        rows.sort();
+        rows
+    };
+    assert!(read(both, 0).is_empty());
+    let vm = ["cloud", "vm", "paused"].map(str::to_owned);
+    let mini = ["device", "mini", "offline"].map(str::to_owned);
+    assert_eq!(read(BTreeMap::new(), HOUR), [vm.clone(), mini.clone()]);
+    assert_eq!(read(BTreeMap::new(), 25 * HOUR), [vm, mini.clone()]);
+    assert_eq!(read(BTreeMap::new(), 26 * HOUR), [mini.clone()]);
+    assert_eq!(read(BTreeMap::new(), 24 * 365 * HOUR), [mini]);
+}
+
 /// The listed row of chat `id`, if any.
 fn chat(hub: &Hub, id: &str) -> Option<Value> {
     hub.remote_sessions().into_iter().find(|r| r["sessionId"] == id)
 }
 
-/// The chats of a sleeping machine stay listed, as last known, for as long as it sleeps, and are
+/// The chats of a sleeping machine stay listed, as last known, for as long as it is, and are
 /// live rows again with their old time once it is back. A chat closed on a machine that is up
 /// still leaves at once.
 #[tokio::test]
@@ -1395,6 +1423,9 @@ async fn a_sleeping_machine_leaves_with_its_chats_when_removed_or_signed_out() {
     hub.apply_mesh_book(cloud.clone(), "person-1", Some("d-a"));
     hub.apply_mesh_book(without("d-b"), "person-1", Some("d-a"));
     assert_eq!(machines(&hub)[0].2, "cloud");
+    let row = hub.mesh_book_hosts().into_iter().find(|r| r["name"] == "machine-b").unwrap();
+    assert_eq!((&row["link"], &row["state"]), (&json!("paused"), &json!("offline")));
+    assert!(crate::peer_link::state_label(&row, 5).starts_with("paused (seen"), "{row}");
     assert!(chat(&hub, B_ID).is_some());
     hub.remove_peer("machine-b").await.expect("removed");
     assert_eq!(chat(&hub, B_ID), None);
