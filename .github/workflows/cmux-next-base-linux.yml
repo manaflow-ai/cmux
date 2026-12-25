@@ -158,10 +158,30 @@ jobs:
         with:
           path: tests
           what: tests
-      - name: Drill, only where the gate's job path exists (the cache key holds the path)
+      - name: Drill, only where the gate's job path exists and the disk is quiet and has room
+        # Minutes compare only between machines in the same state. The probe reads /proc/diskstats for 30 s.
         run: |
-          echo "drill: path $GITHUB_WORKSPACE, CARGO_HOME=${CARGO_HOME:-unset}"
+          cat > "$RUNNER_TEMP/drill-disk.py" <<'PY'
+          import re, sys, time
+          def read():
+              o = {}
+              for l in open("/proc/diskstats"):
+                  f = l.split()
+                  if re.fullmatch(r"nvme\d+n\d+", f[2]): o[f[2]] = [int(x) for x in f[3:14]]
+              return o
+          span = float(sys.argv[1]); a = read(); time.sleep(span); b = read(); worst = 0
+          for d in sorted(b):
+              x = [q - p for p, q in zip(a[d], b[d])]; ios = x[0] + x[4]; wait = (x[3] + x[7]) / max(1, ios)
+              print(f"drill: disk {d}: {wait:.1f} ms per operation, {ios / span:.0f}/s, written {x[6] * 512 / span / 1e6:.0f} MB/s, busy {x[9] / span / 10:.0f}%", flush=True)
+              worst = max(worst, wait)
+          sys.exit(3 if len(sys.argv) > 2 and worst > float(sys.argv[2]) else 0)
+          PY
+          free="$(df -Pk . | awk 'NR == 2 { printf "%d", $4 / 1048576 }')"
+          echo "drill: path $GITHUB_WORKSPACE, CARGO_HOME=${CARGO_HOME:-unset}, $(nproc) cores, $free GiB free"
           [[ "$GITHUB_WORKSPACE" == /home/runner/work/* ]] || { echo "drill: wrong slot, stopped"; exit 1; }
+          ((free >= 120)) || { echo "drill: too little room, stopped"; exit 1; }
+          python3 -I "$RUNNER_TEMP/drill-disk.py" 30 15 || { echo "drill: busy disk, stopped"; exit 1; }
+          (for _ in $(seq 1 60); do python3 -I "$RUNNER_TEMP/drill-disk.py" 120; date -u +'drill: disk read at %T'; done > "$RUNNER_TEMP/drill-disk.log" 2>&1 &)
       - name: Drill, cmux-infra#10445 and #10505 over the laid copy
         if: matrix.variant != 'today'
         run: cp -R .github/drill/files/. scripts/ci/ && chmod +x scripts/ci/*.sh && git -C . status --short scripts/ci | head -20
@@ -344,6 +364,8 @@ jobs:
               { n++; b+=$4; if ($1>$2+60) {r++; rb+=$4}; if ($3>$2-600) {w++; wb+=$4} }
               END { printf "drill: target/%s: %d files %.1f GiB; read after unpacking %d (%.1f GiB); written by this leg %d (%.1f GiB)\n", d, n, b/2^30, r, rb/2^30, w, wb/2^30 }'
           done
+          grep -E 'ms per operation|read at' "$RUNNER_TEMP/drill-disk.log" || true
+          df -h . | tail -1 | sed 's/^/drill: disk at the end: /'
           du -sxh cmux-tui/target /opt/cargo /home/runner/work/.cargo-home 2>/dev/null || true
           grep -cE '^ +Compiling ' "$RUNNER_TEMP/linux-first.log" | sed 's/^/drill: crates compiled in the first pass: /'
           grep -E '^drill |^drill:|memory peak|test result:|cmux-tui test target:|cargo-mem-jobs:|OOM-killed|Finished |cargo test took|Running .*(deps|unittests)' "$RUNNER_TEMP"/linux-*.log || true
