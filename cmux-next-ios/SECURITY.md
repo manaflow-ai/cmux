@@ -521,8 +521,10 @@ every resource operation, on any of the person's machines and sessions.
 
 ## `cloud-directory` and `cloud-acpmux`: authenticated Cloud chat
 
-This path reaches a Cloud VM, not the Mac, and is outside T45: its asking floor
-and narrowed starts below are unchanged.
+This path reaches a Cloud VM, not the Mac. Its narrowed starts below are
+unchanged by T45, and so is hostd's check before every prompt. The Cloud mobile
+marker itself no longer holds a prompt to the Web's rules (#75573): on the VM,
+as on the Mac, acpmux serves the daemon's own socket as the Mac app.
 
 `cloud-directory` asks the signed-in Mac app for a fresh snapshot of its
 authenticated owner CloudLinkSession objects. It returns only machine id, team
@@ -549,10 +551,9 @@ session summary and refuses missing or unknown modes, non-asking modes, and an
 acpmux enforcement policy other than `ask`. Its preflight accepts Claude
 `default`/`plan` and Codex `ask` only. History remains readable in other modes.
 
-This preflight is not atomic VM authorization. The VM enforces the
-authenticated owner, actual harness profile and asking-mode floor itself, and
-its daemon advertises `cloud-mobile-chat-v1` only because it does
-(hq#8003):
+This preflight is not atomic VM authorization, and it is where the asking mode
+is checked. The VM enforces the authenticated owner and what this connection may
+send, and its daemon advertises `cloud-mobile-chat-v1` because it does (hq#8003):
 
 - The carrier reaches the VM daemon as a `mux-control` stream. The session
   host writes the verified carrier grant's role (`vmk`) on it before any of
@@ -566,12 +567,12 @@ its daemon advertises `cloud-mobile-chat-v1` only because it does
   to, and `agent-session-{of,start,attach,events,prompt,cancel,detach,context}`.
   It may not send command-bearing params. The declaration lasts for the
   connection's life.
-- Its start needs an acpmux that reports the Cloud mobile floor. It must be a
-  family the floor has a mode for, and the new session must end up in a mode
-  acpmux's floor accepts for the profile it actually runs. Otherwise the
-  session is ended.
-- Every one of its prompts is stamped `via: cloud-mobile`. acpmux holds it to
-  that floor at dispatch, through the queue and for the active turn.
+- Its start runs as the person's own start on that machine, with policy `ask`
+  when the start names no permission mode.
+- Every one of its prompts is stamped `via: cloud-mobile`. The marker says where
+  the prompt came from and keeps it on this machine (it never goes on to a
+  peer). It neither grants nor takes rights: a paired phone's own Full access
+  setting decides on the Mac (tests: acpmux `tests/stand_in_tests/phone_lane.rs`).
  The adapter cannot establish a Codex bridge profile from its
 mode name, or prevent a concurrent mode change by itself. No Mac approval
 signature or Full-access setting is transplanted to the VM. Approval answers, mode changes, file operations and other native
