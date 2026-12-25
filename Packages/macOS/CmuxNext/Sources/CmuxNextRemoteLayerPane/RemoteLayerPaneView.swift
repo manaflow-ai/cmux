@@ -16,8 +16,7 @@ import QuartzCore
 /// ended or crashed).
 public final class RemoteLayerPaneView: NSView {
     weak var session: RemoteLayerPaneSession?
-    /// The pane owns the registry while its menu items hold their target weakly.
-    lazy var launchMenuActions = ActionRegistry()
+    lazy var launchMenuActions = ActionRegistry() // owned here: menu items hold their target weakly
     /// The shown context, 0 while none.
     public private(set) var contextID: UInt32 = 0
     /// What the helper's first responder is (does it take text, where is its caret).
