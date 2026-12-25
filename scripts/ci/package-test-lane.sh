@@ -1113,12 +1113,15 @@ run_suite() {
   # the base-red excuse never excuses it.
   # A suite that ran none of its tests because every one of them needs a display is not a result either
   # way, and display tests gate nothing (Leo, 2026-10-31: "i dont like doing display tests anymore"): it
-  # reads "skipped (needs a display)" with a notice and does not fail the step, unless the step asked for a
-  # display (CMUX_TEST_REQUIRE_GUI=1, or cmux-ci's --display marks it CMUX_CI_DISPLAY_ROUTED=1).
+  # reads "skipped (needs a display)" with a notice and does not fail a step whose other suites ran, unless the
+  # step asked for a display (CMUX_TEST_REQUIRE_GUI=1, or cmux-ci's --display marks it CMUX_CI_DISPLAY_ROUTED=1).
+  # A step in which no suite ran at all has no answer for whoever named the suites: it exits 77 (nothing ran, no
+  # result) and one line says why. The suites a change picks for a pull request run in swift-test-fleet-step.sh,
+  # which only reports them as not run.
   local each_found
   each_found="$(mktemp -t swift-suite-each.XXXXXX)"
   expand_each_filters "$suite_package"
-  local log filter status started result failed=0 first_failure_status=0 display_only=0 rows=()
+  local log filter status started result failed=0 first_failure_status=0 display_only=0 ran_suites=0 not_run_why="" rows=()
   local ran skipped reason reasons daemon_skips display_skips hint display_step_skips product_name product=()
   for filter in "${suite_filters[@]}"; do
     echo "::group::swift test --filter $filter"
@@ -1154,8 +1157,8 @@ run_suite() {
           echo "$filter: skipped $reason"
           reasons=$((reasons + 1))
           # The suites' own display traits: "the drag tests need a display", "needs an awake display ...",
-          # "run on a GUI host", "no GUI login session".
-          if printf '%s' "$reason" | grep -qiE 'display|screen|GUI'; then display_skips=$((display_skips + 1)); fi
+          # "run on a GUI host", "no GUI login session". Whole words, as require_swift_test_execution.py reads them.
+          if printf '%s' "$reason" | grep -qiwE 'displays?|screens?|GUI'; then display_skips=$((display_skips + 1)); fi
         done < <(tail -n +2 "$log.skips")
       fi
       if [ "$skipped" -gt 0 ] && [ "${CMUX_TEST_REQUIRE_GUI:-}" = 1 ]; then
@@ -1172,7 +1175,7 @@ run_suite() {
        [ "${CMUX_CI_DISPLAY_ROUTED:-}" != 1 ]; then
       display_only=$((display_only + 1))
       result="skipped (needs a display)"
-      echo "::notice title=Swift suite needs a display::$filter in $suite_package: none of its $skipped tests ran (each needs a display); display tests gate nothing, so the step goes on. Run it on a display worker with cmux-ci run --display"
+      echo "::notice title=Swift suite needs a display::$filter in $suite_package: none of its $skipped tests ran (each needs a display). Run it on a display worker with cmux-ci run --display"
     elif [ "$status" -eq 0 ] && [ "$ran" -eq 0 ] && [ "$daemon_skips" -eq 0 ] && [ "$skipped" -gt 0 ] &&
          grep -qxF -- "$filter" "$each_found"; then
       result="skipped (all $skipped skipped)"
@@ -1218,6 +1221,7 @@ run_suite() {
     if [ "$status" -ne 0 ]; then
       record_suite_outcome assertion "$status" "$log"
     fi
+    [ "$ran" -eq 0 ] || ran_suites=$((ran_suites + 1))
     rows+=("$(printf '%-48s %-24s %6ss' "$(filter_label "$filter")" "$result" "$((SECONDS - started))")")
   done
   local table
@@ -1230,7 +1234,16 @@ run_suite() {
     echo "$failed of ${#suite_filters[@]} suites failed or gave no result."
     exit "$first_failure_status"
   fi
-  if [ "$display_only" -gt 0 ]; then
+  if [ "$ran_suites" -eq 0 ]; then
+    not_run_why="its own traits skipped every test (the reasons are above)"
+    [ "$display_only" -ne "${#suite_filters[@]}" ] || not_run_why="needs a display; run it with cmux-ci run --display"
+    echo "::error title=No suite ran::0 of ${#suite_filters[@]} suites ran: $not_run_why (required tests did not run: no result, exit 77)"
+    [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '0 of %s suites ran: %s\n' "${#suite_filters[@]}" "$not_run_why" >> "$GITHUB_STEP_SUMMARY"
+    exit 77
+  fi
+  if [ "$ran_suites" -lt "$((${#suite_filters[@]} - display_only))" ]; then
+    echo "$ran_suites of ${#suite_filters[@]} suites passed; $((${#suite_filters[@]} - ran_suites)) skipped (their own traits, not gating)."
+  elif [ "$display_only" -gt 0 ]; then
     echo "$((${#suite_filters[@]} - display_only)) of ${#suite_filters[@]} suites passed; $display_only skipped (needs a display, not gating)."
   else
     echo "All ${#suite_filters[@]} suites passed."

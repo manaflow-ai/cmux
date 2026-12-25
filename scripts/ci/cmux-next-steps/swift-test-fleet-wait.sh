@@ -65,8 +65,10 @@ status=0
   2>&1 | tee "$log" || status=${PIPESTATUS[0]}
 # The step script prints this line last; without it the step never finished, so there is no verdict.
 grep -q '^cmux-next swift test (fleet step):' "$log" || unavailable "the fleet step did not finish (client exit $status)"
+# "not run: 2 display suites" in the heading: a green job must not read as proof of a suite none of whose tests ran.
+not_run="$(sed -n 's/^- \(not run: [0-9]* [a-z ]*\) (.*/\1/p' "$log" | paste -sd, - | sed 's/,/, /g')"
 {
-  echo "### cmux-next swift test on the build fleet at ${REF:0:12}"
+  echo "### cmux-next swift test on the build fleet at ${REF:0:12}${not_run:+; $not_run}"
   echo
   sed -n '/^cmux-next swift test (fleet step):/,$p' "$log" | grep '^- ' || true
 } >>"$summary"

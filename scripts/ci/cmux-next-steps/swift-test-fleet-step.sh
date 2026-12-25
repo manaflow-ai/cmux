@@ -157,6 +157,11 @@ if [[ -n "$SWIFT_TARGETS" ]]; then
       own="CloudBringBackTests|CommitBoundaryAppKitTests${CMUX_NEXT_MAIN_THREAD_HEAVY:+|$CMUX_NEXT_MAIN_THREAD_HEAVY}"
       priority_inventory="$work/swift-priority-discovery.txt"
       priority_log="$work/swift-priority-suites.log"
+      # The suites none of whose tests ran. The change picked them, not a person, and a pull request cannot give its
+      # job a display, so a display suite that did not run is no red; it is no pass either, so the title and the
+      # summary say "not run".
+      not_run_report="$work/swift-suites-not-run.txt"
+      : >"$not_run_report"
       discover_ok=0
       if [[ "${#scoped_products[@]}" -gt 0 ]]; then
         step "Discover compiled Swift tests" "$pkg" 5           bash -c 'set -euo pipefail; out="$1"; n="$2"; shift 2; args=(); while (( n > 0 )); do args+=("$1"); shift; n=$((n - 1)); done; : > "$out"; for p in "$@"; do swift test list --skip-build ${args[@]+"${args[@]}"} --test-product "$p" >> "$out"; done'             bash "$priority_inventory" "${#swift_test_debug_info_args[@]}" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} "${scoped_products[@]}" && discover_ok=1
@@ -205,16 +210,20 @@ for p in ([p for p in prods if p in seen] or prods):
           fi
           if [[ "$run_ok" -eq 1 ]]; then
             step "Verify changed Swift test execution" . 1 python3 -I scripts/ci/require_swift_test_execution.py \
-              --log "$priority_log" --require-executed || true
+              --log "$priority_log" --require-executed --not-run-report "$not_run_report" || true
           fi
         elif CMUX_SWIFT_STEP_LOG="$priority_log" CMUX_NEXT_TEST_HANG_SECONDS=1500 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \
           step "Run the changed Swift suites" "$pkg" 40 \
           ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --skip-build --no-parallel \
           --filter "$SWIFT_PRIORITY_FILTER" --skip "$own"; then
           step "Verify changed Swift test execution" . 1 python3 -I scripts/ci/require_swift_test_execution.py \
-            --log "$priority_log" --require-executed || true
+            --log "$priority_log" --require-executed --not-run-report "$not_run_report" || true
         fi
       fi
+      while IFS= read -r not_run; do
+        results+=("$not_run")
+        echo "::warning title=${not_run%% (*}::cmux-next swift test (fleet): $not_run"
+      done <"$not_run_report"
     else  # the broad pass and the fixed regression passes, as the job runs them
     step "Find the main-thread-heavy suites" . 5 bash -e scripts/ci/cmux-next-steps/swift-test-find-the-main-thread-heavy-suites.sh || true
     CMUX_NEXT_TEST_HANG_SECONDS=1500 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \

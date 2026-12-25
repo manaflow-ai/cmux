@@ -70,6 +70,55 @@ def skip_report(output: str) -> tuple[int, int, list[str]]:
     return ran, skipped, reasons
 
 
+# "◇ Suite X started." / "◇ Test a() started." ("◇ Test case passing 1 argument ... started." is a test that runs
+# too; "◇ Test run started." is the run's own line), and "✔ Suite X passed after ...".
+SWIFT_STARTED = re.compile(r"^\s*[^\sA-Za-z]+ (?P<kind>Suite|Test) (?P<name>(?!run started).+?) started\.\s*$")
+SWIFT_SUITE_DONE = re.compile(r"^\s*[^\sA-Za-z]+ Suite (?P<name>.+?) (?:passed|failed) after .+$")
+# The words package-test-lane.sh knows a display trait by: "the drag tests need a display", "run on a GUI host".
+# Whole words: "the style guide" and "a GUID" name no display.
+DISPLAY_REASON = re.compile(r"\b(?:displays?|screens?|GUI)\b", re.IGNORECASE)
+
+
+def suites_not_run(output: str) -> tuple[list[str], list[str]]:
+    """(suites that only a display kept from running, suites another trait kept from running) of a --no-parallel
+    log: a suite its own trait skipped, or one that started, started no test and skipped at least one."""
+    display: dict[str, None] = {}
+    other: dict[str, None] = {}
+    started: list[dict] = []
+
+    def not_run(name: str, reasons: list[str]) -> None:
+        (display if all(DISPLAY_REASON.search(reason) for reason in reasons) else other)[name] = None
+
+    for line in ANSI.sub("", output).splitlines():
+        if skipped := SWIFT_SKIPPED_SUITE.fullmatch(line):
+            not_run(skipped["name"], [skipped["reason"] or ""])
+        elif skipped := SWIFT_SKIPPED_TEST.fullmatch(line):
+            if started:
+                started[-1]["skips"].append(skipped["reason"] or "")
+        elif start := SWIFT_STARTED.fullmatch(line):
+            if start["kind"] == "Suite":
+                started.append({"name": start["name"], "ran": False, "skips": []})
+            for suite in started if start["kind"] == "Test" else ():
+                suite["ran"] = True
+        elif done := SWIFT_SUITE_DONE.fullmatch(line):
+            for at in range(len(started) - 1, -1, -1):
+                if started[at]["name"] == done["name"]:
+                    suite = started.pop(at)
+                    if suite["skips"] and not suite["ran"]:
+                        not_run(suite["name"], suite["skips"])
+                    break
+    return list(display), [name for name in other if name not in display]
+
+
+def not_run_lines(output: str) -> list[str]:
+    """One line per kind of suite that did not run, for a job's summary and title: 'not run: 2 display suites (A, B)'."""
+    display, other = suites_not_run(output)
+    return [f"not run: {len(names)} {kind}suite{'' if len(names) == 1 else 's'} ({', '.join(names)}); {why}"
+            for names, kind, why in (
+                (display, "display ", "nothing here says they pass: each needs a display, which the full suite has"),
+                (other, "", "nothing here says they pass: their own traits skipped every test")) if names]
+
+
 def execution_count(output: str) -> int:
     swift_count, xctest_count, _ = run_counts(output)
     count = swift_count + xctest_count
@@ -202,6 +251,10 @@ def main() -> int:
     parser.add_argument("--exclude-priority-filter", default="", help="the execution lane's isolated-suite skip")
     parser.add_argument("--require-executed", action="store_true",
                         help="with --log: require at least one completed, non-skipped test")
+    parser.add_argument("--not-run-report", type=Path,
+                        help="with --require-executed: write one 'not run: ...' line per kind of suite that did not run; "
+                             "a run that only a display kept from running is then no failure (a pull request cannot "
+                             "give its job a display), and the line is what says so")
     parser.add_argument("--skip-report", type=Path,
                         help="with --log: write 'RAN SKIPPED', then the skipped suites and the skips by reason")
     parser.add_argument("--full-discovery", type=Path,
@@ -218,6 +271,13 @@ def main() -> int:
                 ran, skipped, reasons = skip_report(output)
                 if args.skip_report:
                     args.skip_report.write_text("\n".join([f"{ran} {skipped}", *reasons]) + "\n", encoding="utf-8")
+                if args.not_run_report:
+                    lines = not_run_lines(output)
+                    args.not_run_report.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+                    display, other = suites_not_run(output)
+                    if not ran and display and not other:
+                        print(ran)
+                        return 0
                 if args.require_executed and not ran:
                     raise ValueError(f"required tests did not run: all {skipped} tests skipped")
                 print(ran)
