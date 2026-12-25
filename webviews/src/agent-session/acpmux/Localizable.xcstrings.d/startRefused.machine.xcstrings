@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "startRefused.machine" : {
+      "comment" : "Agent pane: a chat did not start and starting it again changes nothing. One short sentence for what is wrong, one for what the person can do. Never \"Try again\". The machine itself refuses chats started from another machine.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "لا يمكن لهذا الجهاز بدء هذه المحادثة بعد. ابدأها على الجهاز نفسه أو استخدم جهازًا آخر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ovaj uređaj još ne može pokrenuti ovaj chat. Pokrenite ga na samom uređaju ili koristite drugi uređaj."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Denne maskine kan ikke starte chatten endnu. Start den på selve maskinen, eller brug en anden maskine."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieser Rechner kann diesen Chat noch nicht starten. Starte ihn direkt auf dem Rechner oder nimm einen anderen Rechner."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This machine can't start this chat yet. Start it on the machine itself, or use another machine."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Esta máquina aún no puede iniciar este chat. Inícialo en la propia máquina o usa otra."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cette machine ne peut pas encore démarrer cette conversation. Démarrez-la sur la machine elle-même ou utilisez une autre machine."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Questa macchina non può ancora avviare questa chat. Avviala sulla macchina stessa o usa un'altra macchina."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "このマシンではまだこのチャットを開始できません。そのマシン上で直接開始するか、別のマシンを使ってください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ម៉ាស៊ីននេះមិនទាន់អាចចាប់ផ្តើមការជជែកនេះបានទេ។ ចាប់ផ្តើមវានៅលើម៉ាស៊ីននោះផ្ទាល់ ឬប្រើម៉ាស៊ីនផ្សេង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "이 컴퓨터에서는 아직 이 채팅을 시작할 수 없습니다. 해당 컴퓨터에서 직접 시작하거나 다른 컴퓨터를 사용하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Denne maskinen kan ikke starte chatten ennå. Start den på selve maskinen, eller bruk en annen maskin."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ta maszyna nie może jeszcze uruchomić tego czatu. Uruchom go bezpośrednio na niej albo użyj innej maszyny."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Esta máquina ainda não consegue iniciar este chat. Inicie-o na própria máquina ou use outra."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Эта машина пока не может начать этот чат. Начните его на самой машине или используйте другую."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เครื่องนี้ยังเริ่มแชทนี้ไม่ได้ เริ่มแชทบนเครื่องนั้นโดยตรง หรือใช้เครื่องอื่น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu makine bu sohbeti henüz başlatamıyor. Sohbeti o makinenin kendisinde başlatın veya başka bir makine kullanın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ця машина поки не може почати цей чат. Почніть його на самій машині або скористайтеся іншою."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Máy này chưa thể bắt đầu cuộc trò chuyện này. Hãy bắt đầu ngay trên máy đó hoặc dùng máy khác."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "这台机器暂时无法启动此对话。请直接在那台机器上启动，或使用其他机器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "這台機器目前無法啟動此對話。請直接在那台機器上啟動，或使用其他機器。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "startRefused.agentElsewhere" : {
+      "comment" : "Agent pane: a chat did not start and starting it again changes nothing. One short sentence for what is wrong, one for what the person can do. Never \"Try again\". The agent runs on that machine only when it is started there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "لا يمكن بدء هذا الوكيل من جهاز آخر. ابدأ المحادثة على الجهاز نفسه أو اختر وكيلًا آخر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ovaj agent se ne može pokrenuti s drugog uređaja. Pokrenite chat na samom uređaju ili odaberite drugog agenta."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Denne agent kan ikke startes fra en anden maskine. Start chatten på selve maskinen, eller vælg en anden agent."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieser Agent lässt sich nicht von einem anderen Rechner aus starten. Starte den Chat direkt auf dem Rechner oder wähle einen anderen Agenten."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This agent can't be started from another machine. Start the chat on the machine itself, or pick another agent."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Este agente no se puede iniciar desde otra máquina. Inicia el chat en la propia máquina o elige otro agente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cet agent ne peut pas être démarré depuis une autre machine. Démarrez la conversation sur la machine elle-même ou choisissez un autre agent."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Questo agente non può essere avviato da un'altra macchina. Avvia la chat sulla macchina stessa o scegli un altro agente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "このエージェントは別のマシンからは開始できません。そのマシン上でチャットを開始するか、別のエージェントを選んでください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ភ្នាក់ងារនេះមិនអាចចាប់ផ្តើមពីម៉ាស៊ីនផ្សេងបានទេ។ ចាប់ផ្តើមការជជែកនៅលើម៉ាស៊ីននោះផ្ទាល់ ឬជ្រើសភ្នាក់ងារផ្សេង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "이 에이전트는 다른 컴퓨터에서 시작할 수 없습니다. 해당 컴퓨터에서 직접 채팅을 시작하거나 다른 에이전트를 선택하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Denne agenten kan ikke startes fra en annen maskin. Start chatten på selve maskinen, eller velg en annen agent."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tego agenta nie można uruchomić z innej maszyny. Uruchom czat bezpośrednio na niej albo wybierz innego agenta."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Este agente não pode ser iniciado a partir de outra máquina. Inicie o chat na própria máquina ou escolha outro agente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Этого агента нельзя запустить с другой машины. Начните чат на самой машине или выберите другого агента."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เริ่มเอเจนต์นี้จากเครื่องอื่นไม่ได้ เริ่มแชทบนเครื่องนั้นโดยตรง หรือเลือกเอเจนต์อื่น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu ajan başka bir makineden başlatılamaz. Sohbeti o makinenin kendisinde başlatın veya başka bir ajan seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Цього агента не можна запустити з іншої машини. Почніть чат на самій машині або виберіть іншого агента."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Không thể khởi động tác nhân này từ máy khác. Hãy bắt đầu cuộc trò chuyện ngay trên máy đó hoặc chọn tác nhân khác."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "无法从其他机器启动此代理。请直接在那台机器上启动对话，或选择其他代理。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "無法從其他機器啟動此代理程式。請直接在那台機器上啟動對話，或選擇其他代理程式。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
