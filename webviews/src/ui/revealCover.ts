@@ -35,26 +35,53 @@ function overlap(controls: DOMRect, under: DOMRect, rtl: boolean): number {
   return Math.max(0, Math.min(controls.width, over));
 }
 
-function write(controls: Element) {
+type CoverPlan = {
+  host: HTMLElement;
+  width: string;
+  overlapMode: boolean;
+  crowded: boolean;
+  covers: boolean;
+  cut: boolean;
+};
+
+function readCover(controls: Element): CoverPlan | undefined {
   const host = hostOf(controls);
-  if (!host) return;
+  if (!host) return undefined;
   const box = controls.getBoundingClientRect();
   let cover = box.width;
+  let overlapMode = false;
+  let crowded = false;
+  let cut = false;
   if (host.hasAttribute("data-reveal-overlap")) {
+    overlapMode = true;
     // The host's own window: a test's DOM (or another frame) has no global getComputedStyle.
     const view = host.ownerDocument.defaultView;
     const rtl = view ? view.getComputedStyle(host).direction === "rtl" : host.closest("[dir=rtl]") !== null;
     const text = host.querySelector(".ui-reveal-text");
     cover = text ? overlap(box, text.getBoundingClientRect(), rtl) : 0;
-    const crowded = [...host.querySelectorAll(".ui-reveal-under")].some(
-      (under) => overlap(box, under.getBoundingClientRect(), rtl) > 0,
-    );
-    mark(host, CROWDED, crowded);
-    mark(host, COVERS, cover > 0);
-    mark(host, CUT, text !== null && text.scrollWidth > text.clientWidth + 1);
+    for (const under of host.querySelectorAll(".ui-reveal-under")) {
+      if (overlap(box, under.getBoundingClientRect(), rtl) > 0) {
+        crowded = true;
+        break;
+      }
+    }
+    cut = text !== null && text.scrollWidth > text.clientWidth + 1;
   }
-  const width = `${Math.ceil(cover)}px`;
-  if (host.style.getPropertyValue(VAR) !== width) host.style.setProperty(VAR, width);
+  return { host, width: `${Math.ceil(cover)}px`, overlapMode, crowded, covers: cover > 0, cut };
+}
+
+function applyCover(plan: CoverPlan) {
+  if (plan.overlapMode) {
+    mark(plan.host, CROWDED, plan.crowded);
+    mark(plan.host, COVERS, plan.covers);
+    mark(plan.host, CUT, plan.cut);
+  }
+  if (plan.host.style.getPropertyValue(VAR) !== plan.width) plan.host.style.setProperty(VAR, plan.width);
+}
+
+function write(controls: Element) {
+  const plan = readCover(controls);
+  if (plan) applyCover(plan);
 }
 
 // The controls of each measured host: a resize of the host or its words measures them again.
@@ -65,8 +92,18 @@ const observe = (el: Element) => {
     typeof ResizeObserver === "undefined"
       ? undefined
       : // A stand-in observer (a test's, a polyfill's) may call back with no entries.
+        // Dedupe targets and split reads from writes so resizing many rows causes one layout.
         new ResizeObserver((entries?: readonly ResizeObserverEntry[]) => {
-          for (const entry of entries ?? []) write(controlsOf.get(entry.target) ?? entry.target);
+          const seen = new Set<Element>();
+          const plans: CoverPlan[] = [];
+          for (const entry of entries ?? []) {
+            const controls = controlsOf.get(entry.target) ?? entry.target;
+            if (seen.has(controls)) continue;
+            seen.add(controls);
+            const plan = readCover(controls);
+            if (plan) plans.push(plan);
+          }
+          for (const plan of plans) applyCover(plan);
         });
   observer?.observe(el);
 };

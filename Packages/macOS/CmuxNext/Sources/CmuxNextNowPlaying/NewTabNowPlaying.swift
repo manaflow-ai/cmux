@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextActions
 import CmuxNextCompat
 import CmuxNextSettings
-import CmuxNextSidebar
 import Foundation
 import os
 

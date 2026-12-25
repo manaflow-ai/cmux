@@ -3,7 +3,7 @@ import CmuxNextPages
 import CmuxNextSettings
 import Foundation
 import Testing
-@testable import CmuxNextAgentPane
+@testable import CmuxNextApps
 
 /// Settings > Extensions reaches the daemon's `apps.settings.*` only from the Settings page, and a
 /// change only on the person's own click or key: with no connection behind the route, an allowed
