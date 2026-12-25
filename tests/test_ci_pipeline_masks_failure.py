@@ -10,6 +10,7 @@ Run: python3 -I TEST_PATH (no dependencies).
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import os
 import subprocess
@@ -240,6 +241,23 @@ class Ratchet(unittest.TestCase):
         r = self.run_base()
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("job.sh:3: pipeline-masks-failure[or-true]", r.stdout)
+
+
+    def test_a_served_installer_copy_is_skipped_only_while_it_is_the_file_it_names(self):
+        body = "#!/bin/sh\nmake build | sed 's/x/y/'\n"
+        folder = "web/public/tui/install-static"
+        named = f"{folder}/{hashlib.sha256(body.encode()).hexdigest()}.sh"
+        for name, text, code in ((named, body, 0), (named, body + "# edited\n", 1), (f"{folder}.sh", body, 1)):
+            with self.subTest(name=name, code=code):
+                os.makedirs(os.path.join(self.repo, folder), exist_ok=True)
+                with open(os.path.join(self.repo, name), "w") as fh:
+                    fh.write(text)
+                self.git("add", "-A")
+                self.git("commit", "-qm", "copy")
+                r = self.run_base()
+                self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+                self.git("rm", "-q", name)
+                self.git("commit", "-qm", "gone")
 
 
 class ThisRepo(unittest.TestCase):
