@@ -354,8 +354,6 @@ cmux-projection:s3_push
 cmux-projection:seeded_secret
 cmux-rd-core:it
 cmux-rd-engine:it
-cmux-rd-link:dlink_turn  # unix only; its one step runs on Windows
-cmux-rd-link:turn  # unix only; its one step runs on Windows
 cmux-rd-proto:it
 cmux-relay:cli
 cmux-remote-browser:client_vectors
