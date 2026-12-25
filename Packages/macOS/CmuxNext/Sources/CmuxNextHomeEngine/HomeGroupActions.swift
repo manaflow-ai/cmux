@@ -155,6 +155,7 @@ public struct HomeGroupActions: Sendable {
     public func setMuted(_ on: Bool, _ id: ConversationID) -> HomeGroupOutcome {
         var request = book(id)
         request.canMute = muting.canMute(id)
+        request.change = "rename" // the rule reads no change, but its request does not decode without one
         let outcome = HomeGroupActionsRules.group("muteGate", request, fallback: HomeComposeRules.Outcome.refused).groupOutcome
         if outcome == .done { muting.setMuted(on, id) }
         return outcome
