@@ -28,11 +28,18 @@ fi
 # macOS and ends it. Before, a cmux_tui binary that hung while listing ran into the job's
 # 40 minute timeout with only "The operation was canceled." (2026-11-08: 2 of 13 macOS
 # jobs, runs 42458823348 and 42461695724; the second job queued on that host waited for it).
-cargo test --workspace --locked --no-run "$filter"
-watchdog="$(cd "$(dirname "$0")" && pwd)/hung_test_watchdog.py"
+# Only the packages that can hold such a test, read from their sources (cmux-tui-test-packages.py), with what cargo
+# says they depend on. The whole workspace is 247 packages: one filter took about 30 minutes and over 30 GB on a Mac,
+# and filled two of them (runs 51829098591 and 51829109116, 2026-12-25). No answer builds the workspace, as before.
+here="$(cd "$(dirname "$0")" && pwd)"
+picked="$(python3 "$here/cmux-tui-test-packages.py" "$filter")" || picked=--workspace
+read -ra packages < <(printf '%s\n' "${picked:---workspace}")
+echo "cmux-tui focused tests: '$filter' can be in: ${packages[*]}"
+cargo test "${packages[@]}" --locked --no-run "$filter"
+watchdog="$here/hung_test_watchdog.py"
 list_tests() {
   python3 "$watchdog" --silence-seconds "${CMUX_TUI_FOCUSED_LIST_SILENCE_SECONDS:-180}" \
-    --label "cmux-tui test listing" -- cargo test --workspace --locked "$filter" -- --list "$@"
+    --label "cmux-tui test listing" -- cargo test "${packages[@]}" --locked "$filter" -- --list "$@"
 }
 list_tests | tee "$tmp/cmux-tui-focused-tests.txt"
 normal_names="$tmp/cmux-tui-focused-normal.txt"
@@ -66,4 +73,4 @@ if [[ ! -s "$normal_names" ]]; then
   echo "::error::test_filter '$filter' selected no Rust tests" >&2
   exit 1
 fi
-cargo test --workspace --locked --no-fail-fast "$filter" -- "$@"
+cargo test "${packages[@]}" --locked --no-fail-fast "$filter" -- "$@"
