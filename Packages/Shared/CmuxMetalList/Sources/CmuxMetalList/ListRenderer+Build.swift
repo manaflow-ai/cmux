@@ -3,7 +3,7 @@ import CoreGraphics
 import simd
 
 // Building a frame's quads: highlights, then each row's primitives placed for the row's motion and clipped to the
-// row's clip.
+// row's clip, the host's marks between the rows in place and the lifted ones.
 extension ListRenderer {
     func build(_ frame: ListFrame, scale: Float, pictures: ListPictures = .live) {
         self.pictures = pictures
@@ -27,6 +27,8 @@ extension ListRenderer {
             quads.append(contentsOf: stillQuads)
             drawsContinuousCorners = stillDrawsContinuousCorners
             emitTimed(time: frame.time)
+            // A still frame has no lifted row: its marks go over everything, as the whole frame's do.
+            for mark in frame.marks { emitHighlight(mark, clip: nil, scale: scale) }
             return true
         }
         still = nil
@@ -36,21 +38,11 @@ extension ListRenderer {
         beginGlyphRuns()
         var rowClips: [String: SIMD4<Float>] = [:]
         for row in frame.rows { if let clip = row.clip { rowClips[row.id] = Self.pixels(clip, scale: scale) } }
-        for placed in frame.highlights {
-            let h = placed.highlight
-            var quad = ListQuad(origin: SIMD2(Float(h.frame.minX), Float(h.frame.minY)) * scale,
-                                size: SIMD2(Float(h.frame.width), Float(h.frame.height)) * scale,
-                                color: Self.rgba(h.fill, opacity: Float(placed.opacity)), kind: .rect)
-            quad.radius = Float(h.radius) * scale
-            quad.corners = cornerBits(.all, h.cornerCurve)
-            if let stroke = h.stroke {
-                quad.stroke = Float(stroke.width) * scale
-                quad.strokeColor = Self.rgba(stroke.color, opacity: Float(placed.opacity))
-            }
-            if let clip = rowClips[placed.rowID] { quad.clip = clip }
-            quads.append(quad)
-        }
-        for row in frame.rows {
+        for placed in frame.highlights { emitHighlight(placed, clip: rowClips[placed.rowID], scale: scale) }
+        // The host's marks go over the rows in place and under the lifted and landing rows, which come last.
+        let firstLifted = frame.rows.firstIndex { $0.isLifted } ?? frame.rows.endIndex
+        for (position, row) in frame.rows.enumerated() {
+            if position == firstLifted { for mark in frame.marks { emitHighlight(mark, clip: nil, scale: scale) } }
             var place = Placement(row: row, scale: scale)
             for item in row.under {
                 emit(item, index: -1, display: row.display, place: &place, override: nil, opacity: 1, time: frame.time)
@@ -88,7 +80,24 @@ extension ListRenderer {
             stillDrawsContinuousCorners = drawsContinuousCorners
             emitTimed(time: frame.time)
         }
+        // With no lifted row the marks go last, over a working row's dots and shimmer too.
+        if firstLifted == frame.rows.endIndex { for mark in frame.marks { emitHighlight(mark, clip: nil, scale: scale) } }
         return false
+    }
+
+    private func emitHighlight(_ placed: ListPlacedHighlight, clip: SIMD4<Float>?, scale: Float) {
+        let h = placed.highlight
+        var quad = ListQuad(origin: SIMD2(Float(h.frame.minX), Float(h.frame.minY)) * scale,
+                            size: SIMD2(Float(h.frame.width), Float(h.frame.height)) * scale,
+                            color: Self.rgba(h.fill, opacity: Float(placed.opacity)), kind: .rect)
+        quad.radius = Float(h.radius) * scale
+        quad.corners = cornerBits(.all, h.cornerCurve)
+        if let stroke = h.stroke {
+            quad.stroke = Float(stroke.width) * scale
+            quad.strokeColor = Self.rgba(stroke.color, opacity: Float(placed.opacity))
+        }
+        if let clip { quad.clip = clip }
+        quads.append(quad)
     }
 
     // MARK: Still frames (iOS: `keepsStillQuads`)
@@ -114,6 +123,7 @@ extension ListRenderer {
         }
         var rows: [Row]
         var highlights: [Highlight]
+        var marks: [Highlight]
         var scale: Float
         var reducedMotion: Bool
         var generation: Int
@@ -137,11 +147,11 @@ extension ListRenderer {
             rows.append(Still.Row(id: row.id, display: ObjectIdentifier(row.display), origin: row.origin,
                                   opacity: row.opacity, scale: row.scale, clip: row.clip))
         }
-        let highlights = frame.highlights.map {
-            Still.Highlight(rowID: $0.rowID, kind: $0.kind, highlight: $0.highlight, opacity: $0.opacity)
+        func still(_ placed: ListPlacedHighlight) -> Still.Highlight {
+            Still.Highlight(rowID: placed.rowID, kind: placed.kind, highlight: placed.highlight, opacity: placed.opacity)
         }
-        return Still(rows: rows, highlights: highlights, scale: scale, reducedMotion: frame.reducedMotion,
-                     generation: atlas.generation)
+        return Still(rows: rows, highlights: frame.highlights.map(still), marks: frame.marks.map(still), scale: scale,
+                     reducedMotion: frame.reducedMotion, generation: atlas.generation)
     }
 
     private static func isTimed(_ item: ListDrawItem) -> Bool { item.kind == .dots || (item.kind == .glyphs && item.period > 0) }

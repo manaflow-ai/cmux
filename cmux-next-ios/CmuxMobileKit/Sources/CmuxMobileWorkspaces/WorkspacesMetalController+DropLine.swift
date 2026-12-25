@@ -6,8 +6,9 @@ import UIKit
 /// Where a dragged row lands in the Metal list, shown as the UIKit list shows it (`WorkspacesCollection+Drag.swift`,
 /// "Between rows: a line says where"): a 3 pt line in the tint as the system's drag dims it (the label colour, as the
 /// UIKit list's line and header highlight show in its parity run's video at 69ac7ef7), 20 pt in (44 pt when the gap
-/// joins the group above), between the still rows around the place. The engine draws it under the rows
-/// (`ListLayoutEngine.contentMark`), so the lifted row passes over it as the system's drag preview does.
+/// joins the group above), between the still rows around the place. The engine draws it over the rows
+/// (`ListLayoutEngine.contentMark`), as the UIKit list's line view sits over its cells (zPosition 1000): under them, the
+/// cells' fill hid the half of it that crosses each cell. The system's drag preview passes over it in both lists.
 extension WorkspacesMetalController {
     /// A row's cell in viewport coordinates: its slot without the room above it (a collection view cell's frame).
     func cellFrame(of id: String) -> CGRect? {

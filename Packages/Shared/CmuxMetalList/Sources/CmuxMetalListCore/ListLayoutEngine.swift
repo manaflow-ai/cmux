@@ -66,6 +66,8 @@ public struct ListFrame {
     public var rows: [ListVisibleRow] = []
     /// Drawn under the rows.
     public var highlights: [ListPlacedHighlight] = []
+    /// The host's mark (`ListLayoutEngine.contentMark`): drawn over the rows in place and under a lifted or landing row.
+    public var marks: [ListPlacedHighlight] = []
     /// The scroll offset drawn (rubber band included).
     public var offset: Double = 0
     public var contentHeight: Double = 0
@@ -173,9 +175,9 @@ public final class ListLayoutEngine {
     public var previewedRows: Set<String> = [] {
         didSet { if previewedRows != oldValue { setNeedsDisplay() } }
     }
-    /// A mark the host places in the list's content (the drop line between still rows): drawn over the rows'
-    /// highlights and under every row, so a lifted row passes over it. Content coordinates: a slot frame's y plus
-    /// `offset`.
+    /// A mark the host places in the list's content (the drop line between still rows): drawn over the rows in place,
+    /// as the phone's UIKit list puts its line over the cells (zPosition 1000), and under a lifted or landing row, so a
+    /// lifted row passes over it. Content coordinates: a slot frame's y plus `offset`.
     public var contentMark: ListHighlight? {
         didSet { if contentMark != oldValue { setNeedsDisplay() } }
     }
@@ -1081,6 +1083,10 @@ public final class ListLayoutEngine {
             frame.rows.append(row)
         }
         frame.highlights = placeHighlights(frame.rows)
+        if var mark = contentMark {
+            mark.frame = mark.frame.offsetBy(dx: 0, dy: -CGFloat(scroller.offset))
+            frame.marks = [ListPlacedHighlight(kind: .dropTarget, rowID: "", highlight: mark, opacity: 1)]
+        }
         frame.syncLayouts = sync
         counters.syncLayouts += sync
         if frame.blankRows > 0 { counters.blankFrames += 1 }
@@ -1132,10 +1138,6 @@ public final class ListLayoutEngine {
                 highlight.frame = highlight.frame.offsetBy(dx: row.origin.x, dy: row.origin.y)
                 placed.append(ListPlacedHighlight(kind: .dropTarget, rowID: row.id, highlight: highlight, opacity: 1))
             }
-        }
-        if var mark = contentMark {
-            mark.frame = mark.frame.offsetBy(dx: 0, dy: -CGFloat(scroller.offset))
-            placed.append(ListPlacedHighlight(kind: .dropTarget, rowID: "", highlight: mark, opacity: 1))
         }
         return placed
     }

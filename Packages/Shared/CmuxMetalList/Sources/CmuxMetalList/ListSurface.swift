@@ -230,12 +230,13 @@ public final class ListSurface {
     }
 
     /// Whether `next` draws exactly what `shown` drew: the same rows with the same drawings at the same places and
-    /// clips, the same highlights, nothing in motion or timed (a spinner).
+    /// clips, the same highlights and marks, nothing in motion or timed (a spinner).
     static func drawsAlike(_ shown: ListFrame, _ next: ListFrame) -> Bool {
         guard !next.rows.isEmpty, shown.viewportSize == next.viewportSize, shown.offset == next.offset,
               !shown.hasSpinner, !next.hasSpinner, shown.reducedMotion == next.reducedMotion,
               shown.rows.count == next.rows.count, shown.highlights.count == next.highlights.count else { return false }
-        for (a, b) in zip(shown.highlights, next.highlights) {
+        guard shown.marks.count == next.marks.count else { return false }
+        for (a, b) in zip(shown.highlights + shown.marks, next.highlights + next.marks) {
             guard a.kind == b.kind, a.rowID == b.rowID, a.highlight == b.highlight, a.opacity == b.opacity else { return false }
         }
         for (a, b) in zip(shown.rows, next.rows) {

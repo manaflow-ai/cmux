@@ -269,7 +269,7 @@ import Testing
         #expect(engine.frame(at: 2.008).rows.first { $0.id == "a0" }?.origin.y == 200)
     }
 
-    @MainActor @Test func theHostsMarkStaysWithTheContentAndUnderTheRows() {
+    @MainActor @Test func theHostsMarkStaysWithTheContentApartFromTheRowsHighlights() {
         let delegate = DropsWithoutAnimation()
         let engine = engine(delegate, motion: .none)
         engine.setViewport(width: 200, height: 100, scale: 2)
@@ -277,13 +277,14 @@ import Testing
                                  radius: 1.5)
         engine.contentMark = line
         var frame = engine.frame(at: 2)
-        #expect(frame.highlights.last?.highlight.frame.minY == 198.5)
-        // Highlights draw before every row, the lifted one included.
-        #expect(frame.highlights.last?.kind == .dropTarget)
+        // The mark draws over the rows in place (ListHostMarkTests), not with the highlights under them.
+        #expect(frame.marks.map(\.highlight.frame.minY) == [198.5])
+        #expect(frame.marks.first?.kind == .dropTarget)
+        #expect(frame.highlights.isEmpty)
         engine.setOffset(100)
         frame = engine.frame(at: 3)
-        #expect(frame.highlights.last?.highlight.frame.minY == 98.5)
+        #expect(frame.marks.first?.highlight.frame.minY == 98.5)
         engine.contentMark = nil
-        #expect(engine.frame(at: 4).highlights.isEmpty)
+        #expect(engine.frame(at: 4).marks.isEmpty)
     }
 }
