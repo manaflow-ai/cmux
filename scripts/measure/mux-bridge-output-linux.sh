@@ -52,10 +52,10 @@ fi
 as=(); sudo -n true 2>/dev/null && as=(sudo -n -E)
 export CARGO_PROFILE_RELEASE_STRIP=false CARGO_PROFILE_RELEASE_DEBUG=line-tables-only RUSTFLAGS="${RUSTFLAGS:-} -C force-frame-pointers=yes"
 build profiled
-"${as[@]}" env MUX_BRIDGE_CHUNKS="${chunks%%,*}" MUX_BRIDGE_KEYS=0 "$perf" record -e cpu-clock -F 499 --call-graph fp \
+${as[@]+"${as[@]}"} env MUX_BRIDGE_CHUNKS="${chunks%%,*}" MUX_BRIDGE_KEYS=0 "$perf" record -e cpu-clock -F 499 --call-graph fp \
   -o "$out/perf.data" -- "$out/profiled" --ignored --nocapture >"$out/record.log" 2>&1 || { tail -n 5 "$out/record.log"; exit 1; }
-report() { "${as[@]}" "$perf" report -i "$out/perf.data" --stdio --comm mux-bridge -g none "$@" 2>/dev/null | grep -E '^ +[0-9]'; }
+report() { ${as[@]+"${as[@]}"} "$perf" report -i "$out/perf.data" --stdio --comm mux-bridge -g none "$@" 2>/dev/null | grep -E '^ +[0-9]'; }
 echo "PROFILE self"; report --no-children --sort sym --percent-limit 0.7 | head -n 45 || true
 echo "PROFILE with callees"; report --children --sort sym --percent-limit 2 | cut -c1-200 | head -n 90 || true
 mkdir -p "$root/.build/artifacts"
-"${as[@]}" "$perf" script -i "$out/perf.data" --comm mux-bridge -F comm,tid,time,event,ip,sym 2>/dev/null | gzip >"$root/.build/artifacts/mux-bridge-stacks.gz"
+${as[@]+"${as[@]}"} "$perf" script -i "$out/perf.data" --comm mux-bridge -F comm,tid,time,event,ip,sym 2>/dev/null | gzip >"$root/.build/artifacts/mux-bridge-stacks.gz"
