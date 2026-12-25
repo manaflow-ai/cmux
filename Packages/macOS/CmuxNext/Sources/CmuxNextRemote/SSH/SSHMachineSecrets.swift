@@ -42,8 +42,8 @@ public struct SSHMachineSecrets {
     /// whose end word occurs in neither, into a 0700 folder with umask 077. The receiver is replaced by a
     /// rename, so a delivery already running keeps reading the copy it opened; tickets a delivery never
     /// used (its receiver did not start) go after 10 minutes.
-    static func installScript(ticket: Data, word: String) -> String {
-        let receiver = "CMUX_RECEIVER_\(word)", ticketEnd = "CMUX_TICKET_\(word)"
+    static func installScript(ticket: Data, word: String, receiver: String) -> String {
+        let receiverEnd = "CMUX_RECEIVER_\(word)", ticketEnd = "CMUX_TICKET_\(word)"
         let body = String(decoding: ticket, as: UTF8.self)
         let text = body.hasSuffix("\n") ? body : body + "\n"
         return """
@@ -53,9 +53,9 @@ public struct SSHMachineSecrets {
             mkdir -p "$d"
             chmod 700 "$d"
             find "$d" -name 'receive-secrets.*.ticket' -mmin +10 -exec rm -f {} + 2>/dev/null || true
-            cat > "$d/.receive-secrets.\(word)" <<'\(receiver)'
-            \(CloudMachineSecrets.receiver)
+            cat > "$d/.receive-secrets.\(word)" <<'\(receiverEnd)'
             \(receiver)
+            \(receiverEnd)
             mv -f "$d/.receive-secrets.\(word)" "$d/receive-secrets"
             cat > "$d/receive-secrets.\(word).ticket" <<'\(ticketEnd)'
             \(text)\(ticketEnd)
@@ -72,11 +72,12 @@ public struct SSHMachineSecrets {
     /// The delivery's calls over ssh to `destination` (see ``CloudMachineSecrets/deliver(_:over:nonce:key:receiverAt:ticketAt:)``,
     /// with ``receiverPath`` and ``ticketPath(_:)`` of the same `word`, a fresh hex word per delivery).
     public static func link(to destination: SSHDestination, environment: [String: String],
-                            commandLine: SSHCommandLine = SSHCommandLine(), word: String) -> CloudMachineSecrets.Link {
+                            commandLine: SSHCommandLine = SSHCommandLine(), word: String,
+                            receiver: String) -> CloudMachineSecrets.Link {
         let run = PTYBox()
         return CloudMachineSecrets.Link(
             writeTicket: { ticket in
-                let result = try await SSHProcessRunner.run(commandLine.script(destination), input: .data(Data(installScript(ticket: ticket, word: word).utf8)),
+                let result = try await SSHProcessRunner.run(commandLine.script(destination), input: .data(Data(installScript(ticket: ticket, word: word, receiver: receiver).utf8)),
                                                             environment: environment, deadline: .seconds(60), label: "secrets receiver install")
                 guard result.status == 0 else { throw Unreachable(message: lastLine(result.stderr)) }
             },

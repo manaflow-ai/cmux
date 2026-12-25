@@ -37,7 +37,7 @@ struct SSHMachineSecretsTests {
         let home = try Self.scratchHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let ticket = CloudMachineSecrets.ticket(nonce: "ab12", key: "cd34", names: ["API_KEY"])
-        let script = SSHMachineSecrets.installScript(ticket: ticket, word: "w0rd")
+        let script = SSHMachineSecrets.installScript(ticket: ticket, word: "w0rd", receiver: CloudMachineSecrets.receiver)
         let ran = try Self.shell(script, home: home)
         #expect(ran == 0)
         let folder = home.appendingPathComponent(".cmux/machine-config")
@@ -57,7 +57,7 @@ struct SSHMachineSecretsTests {
         let ssh = try Self.standInSSH(in: home)
         let link = SSHMachineSecrets.link(to: try SSHDestination(parsing: "ann@own-machine"),
                                           environment: ["HOME": home.path, "PATH": "/usr/bin:/bin"],
-                                          commandLine: SSHCommandLine(sshBinary: ssh.path), word: "a1b2")
+                                          commandLine: SSHCommandLine(sshBinary: ssh.path), word: "a1b2", receiver: CloudMachineSecrets.receiver)
         let values = [(name: "API_KEY", value: "sk-live-1'23"), (name: "DATABASE_URL", value: "postgres://u:p@db/app")]
         let count = try await CloudMachineSecrets.deliver(values, over: link, receiverAt: SSHMachineSecrets.receiverPath,
                                                           ticketAt: SSHMachineSecrets.ticketPath("a1b2"))
@@ -76,7 +76,7 @@ struct SSHMachineSecretsTests {
         let ssh = try Self.standInSSH(in: home)
         let link = SSHMachineSecrets.link(to: try SSHDestination(parsing: "ann@own-machine"),
                                           environment: ["HOME": home.path, "PATH": "/usr/bin:/bin"],
-                                          commandLine: SSHCommandLine(sshBinary: ssh.path), word: "e5f6")
+                                          commandLine: SSHCommandLine(sshBinary: ssh.path), word: "e5f6", receiver: CloudMachineSecrets.receiver)
         let values = (0..<70).map { (name: "SECRET_\($0)", value: String(repeating: "'", count: 16 * 1024)) }
         let count = try await CloudMachineSecrets.deliver(values, over: link, receiverAt: SSHMachineSecrets.receiverPath,
                                                           ticketAt: SSHMachineSecrets.ticketPath("e5f6"))
@@ -98,7 +98,7 @@ struct SSHMachineSecretsTests {
         try "#!/bin/sh\necho 'ssh: connect to host own-machine port 22: Connection refused' >&2\nexit 255\n".write(to: ssh, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ssh.path)
         let link = SSHMachineSecrets.link(to: try SSHDestination(parsing: "own-machine"), environment: ["HOME": home.path],
-                                          commandLine: SSHCommandLine(sshBinary: ssh.path), word: "c3d4")
+                                          commandLine: SSHCommandLine(sshBinary: ssh.path), word: "c3d4", receiver: CloudMachineSecrets.receiver)
         await #expect(throws: SSHMachineSecrets.Unreachable(message: "ssh: connect to host own-machine port 22: Connection refused")) {
             _ = try await CloudMachineSecrets.deliver([(name: "API_KEY", value: "sk-live-123")], over: link,
                                                       receiverAt: SSHMachineSecrets.receiverPath, ticketAt: SSHMachineSecrets.ticketPath("c3d4"))
