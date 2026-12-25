@@ -152,7 +152,7 @@ extension ControlRouter.Configuration {
     /// does one that holds the main thread itself for too long.
     static let loadTolerant: ControlRouter.Configuration = {
         var configuration = ControlRouter.Configuration(requestDeadline: .seconds(30), terminalStartDeadline: .seconds(30))
-        configuration.uncountedMainThreadTime = MainThreadQueue.time
+        if getenv("CMUX_PROBE_NOFIX") == nil { configuration.uncountedMainThreadTime = MainThreadQueue.time }
         return configuration
     }()
 }
