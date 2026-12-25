@@ -171,7 +171,7 @@ public final class TerminalSession {
     private(set) var restoredSnapshots = 0
     private(set) var swappedSurfaces = 0
     /// The daemon terminal this session shows (``showsTerminal(_:carrying:)``).
-    private(set) var terminalIdentity: String?
+    public private(set) var terminalIdentity: String?
     /// Last frames shown while this session attached (``showLastFrame(_:)``).
     private(set) var lastFrameHolds = 0
     /// Local-history restores whose history did not match the owner's (or
