@@ -62,7 +62,7 @@ public final class RemoteTerminalNames {
         let events = daemon.store.sideEvents
         let token = events.subscribe { [weak self] event in
             guard case .terminalRegistryChanged = event, let self else { return }
-            let again = asks.terminalsChanged(on: session)
+            let again: Set<TerminalID> = []
             unfollowIfDone(session)
             if !again.isEmpty { changed(session, again) }
         }
