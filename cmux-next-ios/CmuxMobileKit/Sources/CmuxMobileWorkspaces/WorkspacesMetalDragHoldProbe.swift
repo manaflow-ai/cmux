@@ -1,5 +1,6 @@
 // DEBUG: what held the Metal Workspaces list's frames during a drag.
 #if os(iOS) && DEBUG
+import CmuxMetalList
 @preconcurrency import CmuxMetalListCore
 import Foundation
 import QuartzCore
@@ -31,7 +32,11 @@ import os
     /// The list that joined a window last (`shown`) and until when its main thread turns are logged.
     private var shownList = ""
     private var shownUntil = 0.0
-    private var watching: Bool { dragging || CACurrentMediaTime() < shownUntil }
+    private var watching: Bool { dragging || CACurrentMediaTime() < max(shownUntil, gapUntil) }
+    /// The frame-gap window after a list joins a window (`shown`): until when `GAP-` lines log.
+    private var gapUntil = 0.0
+    nonisolated private static let gapUntilAnyThread = OSAllocatedUnfairLock(initialState: 0.0)
+    private var ticker: WorkspacesMetalGapTicker?
 
     /// Watches the main run loop's wakes and waits, once.
     func install() {
@@ -59,7 +64,77 @@ import os
     func shown(_ list: String) {
         install()
         shownList = list
-        shownUntil = CACurrentMediaTime() + 2.5
+        let now = CACurrentMediaTime()
+        shownUntil = now + 2.5
+        openGapWindow(list, now: now)
+    }
+
+    // MARK: The frame-gap window
+
+    /// How long after a list joins a window the `GAP-` lines log.
+    static let gapWindow = 4.0
+
+    /// The select clip's back showed the Metal list's screen still for 117 then 133 ms about 0.8 s after the list
+    /// came back (2977f00d, shimmer and spinner frozen mid-sweep, old's screen never still there). For `gapWindow`
+    /// seconds after either list joins a window this logs, each with its wall-clock time (a recording's clock):
+    /// - `GAP-TURN`: a main run loop turn over 16 ms, with the host's timed steps in it;
+    /// - `GAP-TICK`: a display link tick over 20 ms after the last (the main thread or the display held it);
+    /// - `GAP-FRAME`: each Metal frame drawn: its start, encode, GPU scheduled, start, end and completion, the drawable
+    ///   wait, whether it presented in the main thread's transaction, and the glyphs rasterized for it.
+    private func openGapWindow(_ list: String, now: Double) {
+        gapUntil = now + Self.gapWindow
+        Self.gapUntilAnyThread.withLock { $0 = now + Self.gapWindow }
+        log.notice("GAP-SHOWN list=\(list, privacy: .public) wall=\(Self.wall(now), privacy: .public)")
+        if ListRenderTracing.onFrame == nil {
+            let log = log
+            ListRenderTracing.onFrame = { trace in
+                guard CACurrentMediaTime() < Self.gapUntilAnyThread.withLock({ $0 }) else { return }
+                let ms = { (time: Double) in time > 0 ? String(Int(((time - trace.started) * 1000).rounded())) : "-" }
+                let line = "GAP-FRAME s=\(trace.serial) wall=\(Self.wall(trace.started)) enc=+\(ms(trace.encoded)) "
+                    + "sched=+\(ms(trace.scheduled)) present=+\(ms(trace.presentCalled)) "
+                    + "gpu=+\(ms(trace.gpuStart))..+\(ms(trace.gpuEnd)) done=+\(ms(trace.completed)) "
+                    + "fw=\(Int(trace.inFlightWaitMs.rounded())) dw=\(Int(trace.drawableWaitMs.rounded())) "
+                    + "tx=\(trace.inTransaction ? 1 : 0) glyphs=\(trace.rasterized) gen=\(trace.atlasGeneration)"
+                log.notice("\(line, privacy: .public)")
+            }
+        }
+        if ticker == nil {
+            let ticker = WorkspacesMetalGapTicker { [weak self] gapMs, at in
+                guard let self else { return false }
+                guard at < self.gapUntil else { return false }
+                if gapMs > 20 {
+                    self.log.notice("GAP-TICK list=\(self.shownList, privacy: .public) gap=\(Int(gapMs.rounded()))ms wall=\(Self.wall(at), privacy: .public)")
+                }
+                return true
+            }
+            self.ticker = ticker
+            ticker.onStop = { [weak self] in self?.ticker = nil }
+        }
+    }
+
+    private var lastSweepState = ""
+
+    /// The Metal list placed its shimmers and spinners over a frame: in the gap window, logs `GAP-SWEEP` when their
+    /// state changes: how many, how many hidden or out of a window, and each sweep animation's identity (a new one
+    /// is a restarted sweep) and the band's position the render server shows now.
+    func placed(shimmers: [ShimmerHighlightView], spinners: Int) {
+        guard CACurrentMediaTime() < gapUntil else { return }
+        let sweeps = shimmers.map { view -> String in
+            let band = view.subviews.first?.layer.mask
+            let sweep = band?.animation(forKey: "sweep").map { String(UInt(bitPattern: ObjectIdentifier($0).hashValue) % 100_000) } ?? "none"
+            let shown = view.isHidden || view.window == nil ? "hidden" : "shown"
+            return "\(shown):\(sweep)"
+        }.sorted()
+        let state = "shimmers=\(shimmers.count) spinners=\(spinners) [\(sweeps.joined(separator: ","))]"
+        guard state != lastSweepState else { return }
+        lastSweepState = state
+        let x = shimmers.compactMap { $0.subviews.first?.layer.mask?.presentation()?.position.x }.map { Int($0) }
+        log.notice("GAP-SWEEP \(state, privacy: .public) bandX=\(x.description, privacy: .public) wall=\(Self.wall(CACurrentMediaTime()), privacy: .public)")
+    }
+
+    /// `media` (a `CACurrentMediaTime`) as wall-clock seconds, to the millisecond.
+    nonisolated static func wall(_ media: Double) -> String {
+        String(format: "%.3f", Date().timeIntervalSince1970 - (CACurrentMediaTime() - media))
     }
 
     private func ran(_ activity: CFRunLoopActivity, at now: Double) {
@@ -69,6 +144,14 @@ import os
         }
         guard wokeAt > 0 else { return }
         let turn = now - wokeAt
+        if now < gapUntil, turn > 0.016 {
+            let woke = wokeAt
+            let inside = spans.filter { $0.start >= woke && $0.start < now }
+                .map { "\($0.name) \(Int($0.ms.rounded()))ms@\(Int((($0.start - woke) * 1000).rounded()))" }
+            let line = "GAP-TURN list=\(shownList) ms=\(Int((turn * 1000).rounded())) wall=\(Self.wall(woke)) "
+                + "host=[\(inside.joined(separator: "; "))]"
+            log.notice("\(line, privacy: .public)")
+        }
         if dragging, turn > 0.05 {
             busy.append((wokeAt, now))
             if busy.count > 32 { busy.removeFirst(busy.count - 32) }
@@ -118,6 +201,37 @@ import os
         let line = "METAL-HOLD gap=\(ms(now))ms busy=[\(held.joined(separator: ","))] host=[\(inside.joined(separator: "; "))] "
             + "frame=\(Int(cpuMs.rounded()))ms \(split.joined(separator: " "))"
         log.notice("\(line, privacy: .public)")
+    }
+}
+#endif
+
+#if os(iOS) && DEBUG
+/// A display link for `WorkspacesMetalDragHoldProbe`'s frame-gap window: each tick reports the gap since the last
+/// (ms) and its time; it stops when `tick` returns false.
+@MainActor final class WorkspacesMetalGapTicker: NSObject {
+    private var link: CADisplayLink?
+    private var last = 0.0
+    private let tick: (Double, Double) -> Bool
+    var onStop: (() -> Void)?
+
+    init(tick: @escaping (Double, Double) -> Bool) {
+        self.tick = tick
+        super.init()
+        let link = CADisplayLink(target: self, selector: #selector(ticked(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func ticked(_ link: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        let gap = last > 0 ? (now - last) * 1000 : 0
+        last = now
+        guard tick(gap, now) else {
+            link.invalidate()
+            self.link = nil
+            onStop?()
+            return
+        }
     }
 }
 #endif

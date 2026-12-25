@@ -158,6 +158,8 @@ final class ListRenderer {
     /// Builds and presents one frame. Returns false when no drawable was available (the frame is skipped).
     @discardableResult
     func draw(_ job: ListRenderJob, layer: CAMetalLayer) -> Bool {
+        let trace = ListRenderTracing.onFrame
+        let rasterizedBefore = atlas.rasterized
         apply(job.settings)
         if job.scale != atlas.scale { atlas.reset(scale: job.scale) }
         build(job.frame, scale: Float(job.scale), pictures: job.pictures)
@@ -187,6 +189,20 @@ final class ListRenderer {
         #if targetEnvironment(simulator)
         let recordsPresent = active
         #endif
+        let times = trace.map { _ in ListRenderTraceTimes() }
+        if let trace, let times {
+            let started = job.started, inTransaction = job.inTransaction, waited = (drew - asked) * 1000
+            let inFlightWait = (asked - built) * 1000
+            let rasterized = atlas.rasterized - rasterizedBefore, generation = atlas.generation
+            commands.addScheduledHandler { _ in times.scheduled = CACurrentMediaTime() }
+            commands.addCompletedHandler { buffer in
+                trace(ListRenderTrace(serial: serial, started: started, encoded: encoded, scheduled: times.scheduled,
+                                      presentCalled: times.presentCalled, gpuStart: buffer.gpuStartTime,
+                                      gpuEnd: buffer.gpuEndTime, completed: CACurrentMediaTime(),
+                                      inFlightWaitMs: inFlightWait, drawableWaitMs: waited,
+                                      inTransaction: inTransaction, rasterized: rasterized, atlasGeneration: generation))
+            }
+        }
         commands.addCompletedHandler { buffer in
             stats.recordGPU((buffer.gpuEndTime - buffer.gpuStartTime) * 1000)
             presents.gpu(ms: (buffer.gpuEndTime - buffer.gpuStartTime) * 1000)
@@ -215,6 +231,7 @@ final class ListRenderer {
             commands.present(drawable)
             commands.commit()
         }
+        times?.presentCalled = CACurrentMediaTime()
         if job.recordsFrame {
             // Where the frame's time went, from its start to its encode (`ListFrameSteps`).
             let laidOut = job.laidOut > 0 ? job.laidOut : job.started

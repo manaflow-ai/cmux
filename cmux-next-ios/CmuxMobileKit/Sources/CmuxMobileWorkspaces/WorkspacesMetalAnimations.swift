@@ -137,6 +137,9 @@ final class WorkspacesMetalAnimations {
             shimmers[id] = nil
             spareShimmers.append(view)
         }
+        #if DEBUG
+        WorkspacesMetalDragHoldProbe.shared.placed(shimmers: Array(shimmers.values), spinners: spinners.count)
+        #endif
     }
 
     /// A working row's spinner and shimmer for its menu preview, in the row's own points: new views, turning on their
