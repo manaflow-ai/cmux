@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "build": "5178126425501",
+  "notes": "notes/5178126425501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88917,
+      "title": "perf(bundle): call CEF C API directly in helper_main.mm (-74.2% binary size, -1.21 MiB/arch across 5 helpers)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88824,
+      "title": "fix(cmux-tui): a remote terminal adopted after a crash is running only with its public id",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88906,
+      "title": "perf(acpmux): eliminate toolCall deep clone in rules and per-frame allocations in stream and turn_frames",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88926,
+      "title": "perf(acpmux): reuse zero-alloc page_bytes counters across 19 hot JSON sizing sites",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88873,
+      "title": "Cloud machine channel: take a build back from the machines that run it",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88930,
+      "title": "perf(measure): zero-fork /proc and single-pass os.scandir across measure harnesses (wave 2)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88727,
+      "title": "Test clock: a wait for a sleep that never comes fails its test instead of holding its shard",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88920,
+      "title": "perf(cmux-phone-core): reverse-scan zero-DOM log_tail, single-pass XML uiautomator, streaming simctl/devicectl & zero-alloc natural sort",
+      "author": "cmux-app[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88888,
+      "title": "ci: the extracted crates step loads cargo-mem-env.sh",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88799,
+      "title": "perf(swift): decouple 15 CmuxNext edges (-581k transitive LOC, layer_hard -2) (wave 16)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88918,
+      "title": "perf(measure): zero-fork /proc, single-pass scandir, and file_digest across nightly measure harnesses (wave 1)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88916,
+      "title": "tests: the step-table's fake-tool runs are bound against a hang, not a slow host",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88905,
+      "title": "test: set the older daemon's name revision in the lost fold journal test",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88893,
+      "title": "fix(computer-use): revoking every session frees the windows they held",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88898,
+      "title": "perf(cmux-live-sync): zero-alloc ignored/walk, reusable hash_buf, single-stat rescan/refresh, zero-copy write_frame",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88889,
+      "title": "perf(cmux-team-messaging): indexed VoteBoard, O(log V) unlink, PreparedQuery/token_overlap fast paths, O(B log B) restore",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88876,
+      "title": "perf(webviews): eliminate forced synchronous layouts in scrollers.ts proximity tracking",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88876/hv-89f0632c962b-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88900,
+      "title": "cloud-ts: a refused pool spare is not asked for again for ever",
+      "author": "quota-goblin-9002[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88807,
+      "title": "ci: run the link's UDP and TURN tests on Linux",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88896,
+      "title": "perf(webviews): eliminate O(N) PaintLayer/paint work and per-row mark overhead in SidebarChats",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88896/hv-91a5505aae42-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    }
+  ]
+}
