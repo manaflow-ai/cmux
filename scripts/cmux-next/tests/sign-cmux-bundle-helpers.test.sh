@@ -7,6 +7,9 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# codesign-retry.sh points --timestamp at a loopback relay when the Mac it runs on has one. Ask Apple directly here,
+# so the arguments do not depend on the host; case 1b names a relay itself.
+export CMUX_CODESIGN_TIMESTAMP_URL=none
 
 mkdir -p "$TMP/tools"
 cat > "$TMP/tools/codesign" <<'STUB'
@@ -52,7 +55,7 @@ for f in "$APP"/Contents/Resources/libexec/* "$APP"/Contents/Resources/bin/cmux 
 done
 [[ "$(grep -c -- '--sign' "$TMP/nightly.log")" == 6 ]] || fail "expected 6 signatures: $(cat "$TMP/nightly.log")"
 helper_line=$(grep -- '/libexec/cmux-server-helper$' "$TMP/nightly.log")
-[[ "$helper_line" == *"--options runtime --timestamp"*"--identifier cmux-server-helper"* ]] \
+[[ "$helper_line" == *"--options runtime --timestamp --sign Developer ID Application: Test (TEAMID1234) --identifier cmux-server-helper"* ]] \
   || fail "root helper not signed with the hardened runtime, a timestamp and its identifier: $helper_line"
 [[ "$helper_line" != *--entitlements* ]] || fail "root helper got entitlements: $helper_line"
 grep -q -- "--entitlements .*cmux-helper.entitlements .*/libexec/cmux-extra-helper\$" "$TMP/nightly.log" \
@@ -70,6 +73,18 @@ label() { /usr/libexec/PlistBuddy -c 'Print :Label' "$1"; }
   || fail "helper plist label"
 [[ "$(label "$APP/Contents/Library/LaunchAgents/com.cmux.server.plist")" == com.cmuxterm.app.nightly.server ]] \
   || fail "server agent plist label"
+
+# 1b. Through a timestamp relay only the timestamp's URL changes: the hardened runtime, the team identity and the
+# identifier stay, and there are still no entitlements.
+APP="$TMP/nightly-relay/cmux NIGHTLY.app"
+RELAY=http://127.0.0.1:9/ts01
+make_app "$APP" com.cmuxterm.app.nightly
+CMUX_CODESIGN_TIMESTAMP_URL="$RELAY" sign "$APP" "$TMP/relay.log" >/dev/null || fail "signing through a relay failed"
+for id in cmux-server-helper cmux-remote-layer-sample; do
+  line=$(grep -- "/$id\$" "$TMP/relay.log") || fail "$id not signed through a relay"
+  [[ "$line" == "--force --options runtime --timestamp=$RELAY --sign Developer ID Application: Test (TEAMID1234) --identifier $id $APP/"* ]] \
+    || fail "$id signed through a relay without the hardened runtime, the team identity or its identifier: $line"
+done
 
 # 2. A stable bundle carries no server helper and no server agent.
 APP="$TMP/stable/cmux.app"

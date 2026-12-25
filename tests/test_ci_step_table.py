@@ -16,19 +16,24 @@ This test holds two things:
 
 from __future__ import annotations
 
+import atexit
 import contextlib
+from functools import lru_cache
 import hashlib
 import io
 import json
 import math
+import multiprocessing
 import os
 import platform
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 import zipfile
@@ -40,7 +45,14 @@ import yaml
 _YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
+@lru_cache(maxsize=256)
+def _safe_load_yaml_str(text: str):
+    return yaml.load(text, Loader=_YAML_SAFE_LOADER)
+
+
 def _safe_load_yaml(stream):
+    if isinstance(stream, str):
+        return _safe_load_yaml_str(stream)
     return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
@@ -52,6 +64,26 @@ sys.path.insert(0, str(ROOT / "tests"))
 import gh_expressions  # noqa: E402
 import ci_steps  # noqa: E402
 import crate_results  # noqa: E402
+
+_REAL_CI_STEPS_LOAD = ci_steps.load
+_CACHED_DEFAULT_TABLE: ci_steps.Table | None = None
+
+
+def _cached_ci_steps_load(path: Path = ci_steps.TABLE) -> ci_steps.Table:
+    global _CACHED_DEFAULT_TABLE
+    if path == ci_steps.TABLE:
+        if _CACHED_DEFAULT_TABLE is None:
+            _CACHED_DEFAULT_TABLE = _REAL_CI_STEPS_LOAD(path)
+        return _CACHED_DEFAULT_TABLE
+    return _REAL_CI_STEPS_LOAD(path)
+
+
+def setUpModule() -> None:
+    ci_steps.load = _cached_ci_steps_load
+
+
+def tearDownModule() -> None:
+    ci_steps.load = _REAL_CI_STEPS_LOAD
 from test_ci_post_merge_checks import BASE, branch_matches, load_workflows, triggers  # noqa: E402
 
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
@@ -116,7 +148,7 @@ class UiShellsScenesAndScaleFixtureHarnessStepMigrationTest(unittest.TestCase):
                 self.assertIn(step_name, ci_steps.route(table, [probe_path], pr_scope=True).get("linux", []))
                 self.assertIn(step_name, ci_steps.controller_land_gates(table, [probe_path]))
                 self.assertNotIn(step_name, ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("linux", []))
-                wf = yaml.safe_load((ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8"))
+                wf = _safe_load_yaml((ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8"))
                 self.assertIn("github.base_ref != 'feat-cmux-next'", str(wf["jobs"][job_name].get("if", "")))
 
 
@@ -574,6 +606,8 @@ class NightlyGateTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        if getattr(cls, "callees", None) is not None:
+            return
         sys.path.insert(0, str(ROOT / "scripts" / "ci"))
         import head_tier
         import pr_router
@@ -1453,18 +1487,73 @@ class FakeStore:
             self.passes.pop(key, None)
 
 
+@contextlib.contextmanager
+def dropping_listener():
+    """A local port that reads each request line, notes its method and closes the connection unanswered."""
+    import socket
+    import threading
+
+    methods: list[str] = []
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(16)
+    sock.settimeout(0.2)
+    done = threading.Event()
+
+    def serve() -> None:
+        while not done.is_set():
+            try:
+                conn, _addr = sock.accept()
+            except (TimeoutError, socket.timeout):
+                continue
+            except OSError:
+                return
+            with conn:
+                conn.settimeout(2)
+                try:
+                    line = conn.makefile("rb").readline()
+                except OSError:
+                    line = b""
+                if line:
+                    methods.append(line.split(b" ", 1)[0].decode("ascii", "replace"))
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        yield sock.getsockname()[1], methods
+    finally:
+        done.set()
+        thread.join(5)
+        sock.close()
+
+
 class StepResultsTest(unittest.TestCase):
     """Step results by input hash: a step whose inputs passed before is reused, not run again."""
 
+    _TEMPLATE: Path | None = None
+
+    @classmethod
+    def _ensure_template(cls) -> Path:
+        if cls._TEMPLATE is not None and cls._TEMPLATE.exists():
+            return cls._TEMPLATE
+        tmpl = Path(tempfile.mkdtemp(prefix="step-results-tmpl-"))
+        owner_pid = os.getpid()
+        atexit.register(lambda d=str(tmpl), p=owner_pid: shutil.rmtree(d, ignore_errors=True) if os.getpid() == p else None)
+        subprocess.run(["git", "init", "-q", str(tmpl)], check=True)
+        (tmpl / "a").mkdir()
+        (tmpl / "a" / "x.txt").write_text("one\n")
+        (tmpl / "b.txt").write_text("other\n")
+        git = ["git", "-C", str(tmpl), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "c"], check=True)
+        cls._TEMPLATE = tmpl
+        return tmpl
+
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
-        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-        (self.root / "a").mkdir()
-        (self.root / "a" / "x.txt").write_text("one\n")
-        (self.root / "b.txt").write_text("other\n")
-        self.commit()
-        self.marker = self.root.parent / f"{self.root.name}-ran"
+        self.root = Path(self.tmp.name) / "repo"
+        shutil.copytree(self._ensure_template(), self.root)
+        self.marker = Path(self.tmp.name) / f"{self.root.name}-ran"
         self.table = table(f'''
             [setup]
             linux = "echo setup >> {self.marker}"
@@ -1568,30 +1657,29 @@ class StepResultsTest(unittest.TestCase):
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        # The log line names the phase and the status. Its wording is the transport's: urlopen's HTTPError reads
+        # "lookup HTTP 401: <reason>", the keep-alive pool (cmux-infra#10277) "lookup failed: HTTP 401".
+        refused = r"{} (?:failed: )?HTTP {}"
         store = ci_steps.StepResults(f"http://127.0.0.1:{server.server_port}", True, {})
         code, out, _ran = self.run_job(store)
         self.assertEqual(code, 0, out)
-        self.assertIn("lookup HTTP 401", out)
+        self.assertRegex(out, refused.format("lookup", 401))
         self.assertIn("nothing reused or stored", out)
         Handler.status = 404
         store = ci_steps.StepResults(f"http://127.0.0.1:{server.server_port}", True, {})
         code, out, _ran = self.run_job(store)
         self.assertEqual(code, 0, out)
-        self.assertIn("write HTTP 404", out, "a 404 lookup is a miss; the refused write still shows")
-        self.assertNotIn("lookup HTTP", out)
+        self.assertRegex(out, refused.format("write", 404), "a 404 lookup is a miss; the refused write still shows")
+        self.assertNotRegex(out, refused.format("lookup", r"\d"))
         server.shutdown()
         server.server_close()
-        store = ci_steps.StepResults(f"http://127.0.0.1:{server.server_port}", True, {})
-        calls = []
-        real = ci_steps.urllib.request.urlopen
-
-        def counted(*args, **kwargs):
-            calls.append(args)
-            return real(*args, **kwargs)
-        with mock.patch.object(ci_steps.urllib.request, "urlopen", counted):
+        # An unreachable store: every connection is dropped once its request line is read. The calls are counted
+        # where they arrive, not by patching a client function, so the count holds whichever transport ci_steps
+        # uses (it moved from urlopen to a keep-alive pool in cmux-infra#10277 and this test stopped seeing calls).
+        with dropping_listener() as (port, methods):
+            store = ci_steps.StepResults(f"http://127.0.0.1:{port}", True, {})
             code, out, _ran = self.run_job(store)
         self.assertEqual(code, 0, out)
-        methods = [getattr(a[0], "method", None) or a[0].get_method() for a in calls]
         self.assertEqual(methods.count("GET"), ci_steps.RETRY_CALLS,
                          "an unreachable store is asked once more, then left alone for lookups")
         self.assertLessEqual(methods.count("POST"), ci_steps.RETRY_CALLS, "writes try again on their own, once")
@@ -1645,15 +1733,34 @@ class StepResultsTest(unittest.TestCase):
         self.assertNotIn("nothing reused or stored", out)
 
     def test_a_gateway_5xx_is_asked_once_more(self) -> None:
-        store = ci_steps.StepResults("http://127.0.0.1:9", True, {})
-        answers = [ci_steps.urllib.error.HTTPError("u", 530, "origin unreachable", {}, None),
-                   ci_steps.urllib.error.HTTPError("u", 404, "miss", {}, None)]
+        # A real server answers, so the retry is seen whichever transport ci_steps uses: patching urlopen stopped
+        # reaching the store when cmux-infra#10277 moved its calls to a keep-alive pool.
+        import http.server
+        import threading
 
-        def gateway(*args, **kwargs):
-            raise answers.pop(0)
-        with mock.patch.object(ci_steps.urllib.request, "urlopen", gateway):
+        answers = [530, 404]
+        asked = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                asked.append(self.command)
+                self.send_response(answers.pop(0) if answers else 500)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args) -> None:
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            store = ci_steps.StepResults(f"http://127.0.0.1:{server.server_port}", True, {})
             self.assertIsNone(store.lookup("0" * 64, "a"))
+        finally:
+            server.shutdown()
+            server.server_close()
         self.assertEqual(answers, [], "the 530 was asked again")
+        self.assertEqual(asked, ["GET", "GET"])
         self.assertEqual(store.error, "", "a 404 after a retried 530 is a plain miss")
 
     def test_a_pass_is_stored_then_reused_and_the_setup_skipped(self) -> None:
@@ -1932,7 +2039,7 @@ class ChatIndexAndRelayBenchStepMigrationTest(unittest.TestCase):
                 self.assertIn("rust", step.needs)
                 self.assertIn(step_name, ci_steps.route(table, [hit_path], pr_scope=True).get("linux", []))
                 self.assertNotIn(step_name, ci_steps.route(table, [miss_path], pr_scope=True).get("linux", []))
-                wf = yaml.safe_load((ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8"))
+                wf = _safe_load_yaml((ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8"))
                 self.assertIn("github.base_ref != 'feat-cmux-next'", str(wf["jobs"]["bench"].get("if", "")))
 
 
@@ -4052,9 +4159,9 @@ class IosJobTest(unittest.TestCase):
                 self.assertFalse([v for v in ci_steps.EVENT_VARS if v in step.run])
         # The same inputs (bar the simulator leg's own helpers and the pool phone's script), so the macOS leg routes exactly when the simulator leg does; ios-kit also reads the
         # macOS leg's verdict through the helper, and runs its measured tests alone after the rest (T43).
-        self.assertEqual(set(kit.inputs) - set(macos.inputs), {"scripts/ci/ios_macos_leg.py", "scripts/ci/ios-sim-linux-test.sh",
-                                                               "scripts/ci/ios_kit_measured_alone.py"})
-        self.assertEqual(set(macos.inputs) - set(kit.inputs), set())
+        self.assertEqual(set(kit.inputs) - set(macos.inputs), {"scripts/ci/ios_macos_leg.py", "scripts/ci/github_refusal.py",
+                                                               "scripts/ci/ios-sim-linux-test.sh", "scripts/ci/ios_kit_measured_alone.py"})
+        self.assertEqual(set(macos.inputs) - set(kit.inputs), {"scripts/ci/hung_test_watchdog.py"})
         self.assertEqual(kit.ignore, macos.ignore)
         # The ordering rule both legs had in one step: a red macOS leg skips the simulator and fails ios-kit.
         self.assertEqual(kit.run.count("python3 -I scripts/ci/ios_macos_leg.py state"), 2)
@@ -4215,15 +4322,37 @@ class CrateResults(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def repo(self, changes: dict[str, str] | None = None) -> Path:
-        root = Path(tempfile.mkdtemp())
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
-        for path, text in {**self.TREE, **(changes or {})}.items():
+    _TEMPLATE: Path | None = None
+
+    @classmethod
+    def _ensure_template(cls) -> Path:
+        if cls._TEMPLATE is not None and cls._TEMPLATE.exists():
+            return cls._TEMPLATE
+        root = Path(tempfile.mkdtemp(prefix="crate-results-tmpl-"))
+        owner_pid = os.getpid()
+        atexit.register(lambda d=str(root), p=owner_pid: shutil.rmtree(d, ignore_errors=True) if os.getpid() == p else None)
+        for path, text in cls.TREE.items():
             (root / path).parent.mkdir(parents=True, exist_ok=True)
             (root / path).write_text(text)
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)
         subprocess.run(["git", "add", "-A"], cwd=root, check=True)
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "t"], cwd=root, check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                        "commit", "-qm", "t"], cwd=root, check=True)
+        cls._TEMPLATE = root
+        return root
+
+    def repo(self, changes: dict[str, str] | None = None) -> Path:
+        parent = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, parent, True)
+        root = parent / "repo"
+        shutil.copytree(self._ensure_template(), root)
+        if changes:
+            for path, text in changes.items():
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text)
+            subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                            "commit", "-qm", "c"], cwd=root, check=True)
         return root
 
     def keys(self, changes: dict[str, str] | None = None) -> dict[str, str]:
@@ -4814,7 +4943,7 @@ class CasReplayAndRequiredChecksDriftStepMigrationTest(unittest.TestCase):
                 self.assertFalse(step.pr_scope)
                 self.assertIn(step_name, ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
                 self.assertNotIn(step_name, ci_steps.nightly_gate_steps(table, [miss], ["linux"]))
-                wf = yaml.safe_load((ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8"))
+                wf = _safe_load_yaml((ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8"))
                 on = wf.get("on", wf.get(True))
                 self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
 
@@ -5128,5 +5257,177 @@ class IOSWorkflowPathOverroutingTest(unittest.TestCase):
         ):
             self.assertTrue(self._matches_paths([hit], e2e_paths), f"ios-e2e.yml missed {hit}")
 
+_ST_HEAVY_CLASSES = (
+    "SetupTest",
+    "PipelineTest",
+    "StepResultsTest",
+    "CrateResults",
+    "AgentBrandsAuthRefreshAndSchemaGateStepMigrationTest",
+    "NightlyGateTest",
+    "RunnerTest",
+    "SwiftTestCompileGateTest",
+    "WebBrowserStepsTest",
+    "RustToolCompileCacheTest",
+    "PrChecksAdvisoryJobTest",
+    "IosJobTest",
+    "NoOpFeatCmuxNextTriggerTest",
+    "NamedStepTest",
+)
+
+
+def _st_usable_cpus() -> int:
+    cpus = os.cpu_count() or 1
+    candidates = [Path("/sys/fs/cgroup/cpu.max")]
+    try:
+        for line in Path("/proc/self/cgroup").read_text(encoding="utf-8").splitlines():
+            parts = line.split(":", 2)
+            if len(parts) == 3 and parts[2].startswith("/"):
+                rel = parts[2].lstrip("/")
+                if rel:
+                    candidates.insert(0, Path("/sys/fs/cgroup") / rel / "cpu.max")
+    except OSError:
+        pass
+    for cg in candidates:
+        try:
+            raw = cg.read_text(encoding="utf-8").split()
+            if len(raw) == 2 and raw[0] != "max":
+                quota, period = int(raw[0]), int(raw[1])
+                if quota > 0 and period > 0:
+                    cpus = min(cpus, max(1, (quota + period - 1) // period))
+                    break
+        except OSError:
+            continue
+    return max(1, cpus)
+
+
+def _run_st_item(item: tuple[str, str]) -> tuple[str, str, int, list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]], int, list[str]]:
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    case = cls(method_name)
+    result = unittest.TestResult()
+    case.run(result)
+    return (
+        cls_name,
+        method_name,
+        result.testsRun,
+        [(str(t), tb) for t, tb in result.failures],
+        [(str(t), tb) for t, tb in result.errors],
+        [(str(t), reason) for t, reason in result.skipped],
+        len(result.expectedFailures),
+        [str(t) for t in result.unexpectedSuccesses],
+    )
+
+
+def _collect_st_items() -> list[tuple[str, str]]:
+    mod = sys.modules[__name__]
+    loader = unittest.defaultTestLoader
+    priority = {name: i for i, name in enumerate(_ST_HEAVY_CLASSES)}
+    seen: set[type] = set()
+    classes: list[tuple[int, str, type]] = []
+    for name in sorted(dir(mod)):
+        obj = getattr(mod, name)
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+            and getattr(mod, obj.__name__, None) is obj
+            and obj not in seen
+        ):
+            seen.add(obj)
+            classes.append((priority.get(obj.__name__, len(priority)), obj.__name__, obj))
+    classes.sort(key=lambda row: (row[0], row[1]))
+    items: list[tuple[str, str]] = []
+    for _, cls_name, cls in classes:
+        for method_name in loader.getTestCaseNames(cls):
+            items.append((cls_name, method_name))
+    return items
+
+
+def _run_parallel_main() -> int:
+    verbose = any(arg in ("-v", "--verbose") for arg in sys.argv[1:])
+    items = _collect_st_items()
+    workers = min(8, _st_usable_cpus(), max(1, len(items)))
+    t0 = time.monotonic()
+    setUpModule()
+    # Pre-warm read-only caches and template repos once before fork() so all workers share them via COW.
+    ci_steps.load()
+    for wf_path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        _safe_load_yaml(wf_path.read_text(encoding="utf-8"))
+    NightlyGateTest.setUpClass()
+    StepResultsTest._ensure_template()
+    CrateResults._ensure_template()
+    total_run = 0
+    failures: list[tuple[str, str]] = []
+    errors: list[tuple[str, str]] = []
+    skipped: list[tuple[str, str]] = []
+    expected_failures = 0
+    unexpected_successes: list[str] = []
+    try:
+        ctx = multiprocessing.get_context("fork")
+        with ctx.Pool(processes=workers) as pool:
+            try:
+                for cls_name, method_name, run_n, f_list, e_list, s_list, ef_n, us_list in pool.imap_unordered(
+                    _run_st_item, items, chunksize=2
+                ):
+                    total_run += run_n
+                    failures.extend(f_list)
+                    errors.extend(e_list)
+                    skipped.extend(s_list)
+                    expected_failures += ef_n
+                    unexpected_successes.extend(us_list)
+                    if verbose:
+                        status = "ERROR" if e_list else ("FAIL" if f_list else ("skipped" if s_list else "ok"))
+                        sys.stderr.write(f"{method_name} ({__name__}.{cls_name}) ... {status}\n")
+                    else:
+                        sys.stderr.write("E" if e_list else ("F" if f_list else ("s" if s_list else ".")))
+                    sys.stderr.flush()
+            finally:
+                pool.close()
+                pool.join()  # bounded: fork pool finishes all finite test methods
+    finally:
+        tearDownModule()
+        unittest.case.doModuleCleanups()
+    dt = time.monotonic() - t0
+    if not verbose:
+        sys.stderr.write("\n")
+    for label, entries in (("ERROR", errors), ("FAIL", failures)):
+        for test_str, tb in entries:
+            sys.stderr.write("=" * 70 + "\n")
+            sys.stderr.write(f"{label}: {test_str}\n")
+            sys.stderr.write("-" * 70 + "\n")
+            sys.stderr.write(tb)
+            if not tb.endswith("\n"):
+                sys.stderr.write("\n")
+    sys.stderr.write("-" * 70 + "\n")
+    sys.stderr.write(f"Ran {total_run} tests in {dt:.3f}s\n\n")
+    ok = not failures and not errors and not unexpected_successes
+    infos = []
+    if failures:
+        infos.append(f"failures={len(failures)}")
+    if errors:
+        infos.append(f"errors={len(errors)}")
+    if skipped:
+        infos.append(f"skipped={len(skipped)}")
+    if expected_failures:
+        infos.append(f"expected failures={expected_failures}")
+    if unexpected_successes:
+        infos.append(f"unexpected successes={len(unexpected_successes)}")
+    suffix = f" ({', '.join(infos)})" if infos else ""
+    sys.stderr.write(("OK" if ok else "FAILED") + suffix + "\n")
+    sys.stderr.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        unittest.main is unittest.TestProgram
+        and os.environ.get("TEST_CI_STEP_TABLE_SERIAL") != "1"
+        and set(sys.argv[1:]).issubset({"-v", "--verbose"})
+        and _st_usable_cpus() > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and "fork" in multiprocessing.get_all_start_methods()
+    ):
+        raise SystemExit(_run_parallel_main())
     unittest.main()

@@ -3,6 +3,7 @@
 // (double-click puts it back), the count, and Send with a caret: Send (⌘Return) sends every annotation
 // as one message to the pane the routing picks, the caret's menu picks another visible pane or Chief.
 // Shown while the page has an annotation.
+import { sameJson } from "../sameJson";
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ViewerIcon as Icon } from "../agent-session/acpmux/icons/ViewerIcon";
 import { Button } from "../ui/Button";
@@ -116,7 +117,7 @@ export function ViewerSendDock({
     void loadTargets().then(
       (next) => {
         if (menuOpen.current) return;
-        setList((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+        setList((current) => (sameJson(current, next) ? current : next));
       },
       () => undefined,
     );
@@ -158,29 +159,71 @@ export function ViewerSendDock({
     return () => window.removeEventListener("keydown", keyDown);
   }, [shown]);
 
+  const stopDrag = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => stopDrag.current?.(), []);
+
   // The grip moves the dock with the pointer, inside the window.
   const startDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return;
     const box = dock.current?.getBoundingClientRect();
     if (!box) return;
     event.preventDefault();
+    stopDrag.current?.();
     const grip = event.currentTarget;
     grip.setPointerCapture(event.pointerId);
     const dx = event.clientX - box.left;
     const dy = event.clientY - box.top;
+    let frame = 0;
+    let latestX = event.clientX;
+    let latestY = event.clientY;
+    let dirty = false;
+    const commit = () => {
+      frame = 0;
+      if (!dirty) return;
+      dirty = false;
+      const left = Math.min(Math.max(EDGE, latestX - dx), window.innerWidth - box.width - EDGE);
+      const top = Math.min(Math.max(EDGE, latestY - dy), window.innerHeight - box.height - EDGE);
+      setMoved((prev) => (prev && prev.left === left && prev.top === top ? prev : { left, top }));
+    };
     const move = (next: PointerEvent) => {
-      const left = Math.min(Math.max(EDGE, next.clientX - dx), window.innerWidth - box.width - EDGE);
-      const top = Math.min(Math.max(EDGE, next.clientY - dy), window.innerHeight - box.height - EDGE);
-      setMoved({ left, top });
+      latestX = next.clientX;
+      latestY = next.clientY;
+      dirty = true;
+      if (typeof requestAnimationFrame !== "function") {
+        commit();
+        return;
+      }
+      if (!frame) frame = requestAnimationFrame(commit);
     };
-    const end = () => {
+    const cleanup = () => {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
       grip.removeEventListener("pointermove", move);
-      grip.removeEventListener("pointerup", end);
-      grip.removeEventListener("pointercancel", end);
+      grip.removeEventListener("pointerup", up);
+      grip.removeEventListener("pointercancel", cancel);
+      if (stopDrag.current === cleanup) stopDrag.current = undefined;
     };
-    grip.addEventListener("pointermove", move);
-    grip.addEventListener("pointerup", end);
-    grip.addEventListener("pointercancel", end);
+    const up = (next: PointerEvent) => {
+      if (dirty || frame) {
+        latestX = next.clientX;
+        latestY = next.clientY;
+        dirty = true;
+        cleanup();
+        commit();
+        return;
+      }
+      cleanup();
+    };
+    const cancel = () => {
+      dirty = false;
+      cleanup();
+    };
+    stopDrag.current = cleanup;
+    grip.addEventListener("pointermove", move, { passive: true });
+    grip.addEventListener("pointerup", up);
+    grip.addEventListener("pointercancel", cancel);
   };
 
   if (!shown) return null;

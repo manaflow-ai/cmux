@@ -4,7 +4,7 @@ import { scopedSnapshotKey } from "../auth/idempotency-key.ts";
 import { Clock, Effect, Option } from "effect";
 import { CreateSnapshotRequest, Snapshot, SnapshotCreationList, SnapshotCreationStatus, SnapshotSummary } from "../api/snapshots.ts";
 import { SnapshotStore } from "../db/snapshots.ts";
-import { actorRef, carriesRequiredLabels, type Principal } from "../domain/principal.ts";
+import { actorRef, carriesRequiredLabels, reachesCloudResource, type Principal } from "../domain/principal.ts";
 import { Conflict, Forbidden, PaymentRequired, QuotaExceeded, NotFound, ServiceUnavailable, snapshotNotFound, unavailable, vmNotFound } from "../errors.ts";
 import { newSnapshotId, parseSnapshotId, parseVmId, type SnapshotId, type VmId } from "../lib/ids.ts";
 import { TenantLimits } from "../limits/service.ts";
@@ -40,7 +40,7 @@ const slot = <C>(caller: Named<C, Principal>, resume?: SnapshotId) => Effect.gen
 const status = <C, S>(caller: Named<C, Principal>, snapshot: Named<S, SnapshotId>, proof: AuthorizedSnapshotCapture<C, S>) => Effect.gen(function* () {
   const record = snapshotCaptureEvidenceOf(proof);
   const row = yield* (yield* SnapshotStore).inspect(caller.value.tenantId, snapshot.value).pipe(Effect.mapError(() => retained(snapshot.value)));
-  if (Option.isSome(row) && (!carriesRequiredLabels(caller.value, row.value.labels) || row.value.createdBy !== record.intent.createdBy)) return yield* Effect.fail(snapshotNotFound());
+  if (Option.isSome(row) && (!carriesRequiredLabels(caller.value, row.value.labels) || !reachesCloudResource(caller.value, row.value) || row.value.createdBy !== record.intent.createdBy)) return yield* Effect.fail(snapshotNotFound());
   return new SnapshotCreationStatus({ id: snapshot.value, receipt: receiptOf(record),
     retryCreate: record.state === "claimed" || (record.state === "pending" && (record.dispatch?.state === "ready" || record.dispatch?.state === "rejected")),
     state: record.state === "cancelled" || (Option.isSome(row) && row.value.deleted) ? "deleted" : record.state === "committed" ? "committed" : "pending",
@@ -113,6 +113,7 @@ export const createSnapshotCapture = (rawVm: string, payload: CreateSnapshotRequ
       ttlSeconds: payload.ttlSeconds ?? null, autoDeleteSeconds: payload.autoDeleteSeconds ?? null });
     const prior = yield* limits.snapshotCapture(caller.value.tenantId, { op: "inspect", key }).pipe(Effect.mapError(unavailable));
     if (prior.state === "record") yield* name(prior.record.intent.id, (snapshot) => authorizedSnapshotCapture(caller, snapshot).pipe(Effect.asVoid));
+    if (prior.state === "legacyDone") yield* legacySnapshotCaptureStatus(caller, prior.id);
     if (prior.state === "absent") {
       const owns = yield* tenantOwnsVm(caller, vm).pipe(Effect.mapError(unavailable));
       if (owns === null) return yield* Effect.fail(vmNotFound());

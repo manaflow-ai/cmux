@@ -18,6 +18,7 @@ use super::ToolRow;
 use crate::no_panic::LockExt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+use serde_json::value::RawValue;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::{Deref, DerefMut};
@@ -104,6 +105,12 @@ impl SharedValue {
             }
         }
         true
+    }
+}
+
+impl Default for SharedValue {
+    fn default() -> Self {
+        Self::from(Value::Null)
     }
 }
 
@@ -259,6 +266,67 @@ impl Serialize for SharedValue {
 }
 
 impl<'de> Deserialize<'de> for SharedValue {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Value::deserialize(deserializer).map(Self::from)
+    }
+}
+
+/// Canonical compact JSON text shared via `Arc<RawValue>`.
+///
+/// Replaces `serde_json::Value` trees for large, per-session-unique JSON payloads (such as
+/// `SessionMeta::context_breakdown`) that are serialized back to disk and only parsed on demand.
+/// Storing canonical compact JSON holds zero `BTreeMap` `LeafNode<String, Value>` allocations
+/// (640 bytes each) and keeps one contiguous heap allocation per payload, clones in O(1), and
+/// avoids evicting shared catalogs from `CATALOGS`.
+#[derive(Clone)]
+pub struct CompactJson(Arc<RawValue>);
+
+impl CompactJson {
+    /// Parses the stored canonical JSON into a `serde_json::Value` on demand.
+    pub fn to_value(&self) -> Value {
+        serde_json::from_str(self.0.get()).unwrap_or(Value::Null)
+    }
+
+    /// Parses an optional payload into a `Value`, returning `Value::Null` when absent.
+    pub fn opt(value: Option<&Self>) -> Value {
+        value.map_or(Value::Null, Self::to_value)
+    }
+
+    /// The canonical compact JSON text.
+    pub fn as_str(&self) -> &str {
+        self.0.get()
+    }
+}
+
+impl std::fmt::Debug for CompactJson {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("CompactJson").field(&self.0.get()).finish()
+    }
+}
+
+impl PartialEq for CompactJson {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0.get() == other.0.get()
+    }
+}
+
+impl Eq for CompactJson {}
+
+impl From<Value> for CompactJson {
+    fn from(value: Value) -> Self {
+        let json = serde_json::to_string(&value).unwrap_or_else(|_| "null".to_owned());
+        let raw = RawValue::from_string(json).unwrap_or_else(|_| RawValue::NULL.to_owned());
+        Self(Arc::from(raw))
+    }
+}
+
+impl Serialize for CompactJson {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for CompactJson {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Value::deserialize(deserializer).map(Self::from)
     }

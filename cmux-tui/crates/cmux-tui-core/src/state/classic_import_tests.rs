@@ -1125,3 +1125,71 @@ fn this_apps_own_preferences_file_is_not_classic_settings() {
     // file, as earlier builds did, so a person who already decided is not asked again.
     assert_eq!(probe["observed"], own_only, "the observed stamp is the one earlier builds wrote");
 }
+
+/// The Mac or the daemon can stop before an imported session is typed on its
+/// new prompt: the terminal's relaunch record already names it, with its
+/// account, so the terminal's respawn resumes it.
+#[test]
+fn an_imported_session_is_kept_for_the_next_respawn_before_it_is_typed() {
+    let session = super::tests::Session::new("classic-resume-kept");
+    let mux = session.open();
+    let created = super::tests::mutate(
+        &mux,
+        "workspace.create",
+        json!({"name": "imported", "initial_content": "terminal"}),
+        "create-imported",
+    );
+    let id = created["workspace_id"].as_str().unwrap();
+    let key = mux
+        .with_state(|state| {
+            let mut all = state.workspaces.iter();
+            all.find(|workspace| workspace.public_id.as_str() == id).map(|w| w.key.clone())
+        })
+        .unwrap();
+    let terminal: String = mux
+        .read_registry_state(|connection| {
+            Ok(connection.query_row(
+                "SELECT terminal_id FROM terminal_hosts WHERE workspace_key = ?1",
+                [&key],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    let surface = mux.with_state(|state| *state.surfaces.keys().next().unwrap());
+    let agent = |harness: &str, account: Option<&str>| cmux_classic_import::model::Agent {
+        harness: harness.into(),
+        session_id: "0000-not-a-session".into(),
+        account_directory: account.map(Into::into),
+        working_directory: None,
+        auto_resume: true,
+    };
+    let record = |mux: &Mux| {
+        let registry = mux.workspace_registry.lock().unwrap();
+        let record = registry.terminal_relaunch_record(&terminal).unwrap();
+        (record.expect("a relaunch record"), registry.relaunch_agent_is_pending(&terminal).unwrap())
+    };
+    mux.resume_classic_terminal(&key, surface, &agent("codex", Some("/account one")));
+    let (kept, pending) = record(&mux);
+    assert!(pending, "not typed yet");
+    assert_eq!(kept.agent, Some(("codex".into(), "0000-not-a-session".into())));
+    assert_eq!(
+        kept.agent_launch.unwrap().env,
+        vec![("CODEX_HOME".to_string(), "/account one".to_string())]
+    );
+    // A CLI resumed by its fixed command only is kept too.
+    mux.resume_classic_terminal(&key, surface, &agent("pi", None));
+    let (kept, pending) = record(&mux);
+    assert!(pending && kept.agent_launch.is_some());
+    assert_eq!(kept.agent, Some(("pi".into(), "0000-not-a-session".into())));
+    // Typed: an ordinary record, which a later start does not type again by itself.
+    let public_id = mux.surface(surface).unwrap().terminal_public_id().unwrap().clone();
+    mux.workspace_registry
+        .lock()
+        .unwrap()
+        .settle_pending_relaunch_agent(public_id.as_str())
+        .unwrap();
+    let (kept, pending) = record(&mux);
+    assert!(!pending);
+    assert_eq!(kept.agent, Some(("pi".into(), "0000-not-a-session".into())));
+    mux.shutdown();
+}

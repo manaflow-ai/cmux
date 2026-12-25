@@ -1,0 +1,12 @@
+{
+  "caption": "Open Chief in a new tab alongside your work.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "Create a workspace", "cmux": ["workspace", "new", "--name", "Site"], "shot": false},
+    {"title": "Show the workspace", "cmux": ["workspace", "name:Site", "focus"], "wait": 1.5, "clip": true},
+    {"title": "New Chief Tab", "rpc": {"method": "action.run", "params": {"action": "home.tab", "focus": true}}, "wait": 2.5, "clip": true},
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0, 0, 1, 0.6]
+}

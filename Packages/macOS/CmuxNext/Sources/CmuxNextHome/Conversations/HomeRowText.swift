@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import MessagesLabHome
 import CmuxHomeCore
 public import Foundation
@@ -23,7 +24,13 @@ public final class HomeListTimeFormatterCache {
     }
 
     static let maxEntries = 32
+    private static let makeFormatter: @Sendable () -> DateFormatter = { DateFormatter() }
     private(set) var cache: [Key: DateFormatter] = [:]
+
+    static func fallback() -> HomeListTimeFormatterCache {
+        let dict = Thread.current.threadDictionary, key = "cmux.HomeListTimeFormatterCache.fallback"
+        return (dict[key] as? HomeListTimeFormatterCache) ?? { let c = HomeListTimeFormatterCache(); dict[key] = c; return c }()
+    }
 
     public init() {}
 
@@ -39,7 +46,7 @@ public final class HomeListTimeFormatterCache {
         )
         if let cached = cache[key] { return cached }
         if cache.count >= Self.maxEntries { cache.removeAll(keepingCapacity: true) }
-        let formatter = DateFormatter()
+        let formatter = Self.makeFormatter()
         formatter.calendar = calendar
         formatter.timeZone = timeZone
         formatter.locale = locale
@@ -65,16 +72,17 @@ extension Date {
     func homeListTime(now: Date, calendar: Calendar, locale: Locale,
                       cache: HomeListTimeFormatterCache? = nil) -> String {
         guard self > .distantPast else { return "" }
+        let resolved = cache ?? HomeListTimeFormatterCache.fallback()
         if calendar.isDate(self, inSameDayAs: now) {
-            return (cache ?? HomeListTimeFormatterCache()).formatter(calendar: calendar, locale: locale, style: .time).string(from: self)
+            return resolved.formatter(calendar: calendar, locale: locale, style: .time).string(from: self)
         }
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: self), to: calendar.startOfDay(for: now)).day ?? 0
         // Foundation's relative formatting compares with the real clock, not `now`.
         if days == 1 { return HomeConversationStrings.yesterday }
         if (2...6).contains(days) {
-            return (cache ?? HomeListTimeFormatterCache()).formatter(calendar: calendar, locale: locale, style: .weekday).string(from: self)
+            return resolved.formatter(calendar: calendar, locale: locale, style: .weekday).string(from: self)
         }
-        return (cache ?? HomeListTimeFormatterCache()).formatter(calendar: calendar, locale: locale, style: .shortDate).string(from: self)
+        return resolved.formatter(calendar: calendar, locale: locale, style: .shortDate).string(from: self)
     }
 }
 
@@ -93,11 +101,12 @@ extension InboxRow {
             return HomeRowPreview(text: preview.replacingOccurrences(of: "\n", with: " "), isReply: false)
         }
         // An agent's Markdown shows as the transcript shows it: no markers.
-        let text = HomeMarkdownPreview(preview, author: last.author, in: summary).text.replacingOccurrences(of: "\n", with: " ")
+        let previewStrings = MessagesLabHomeView.packageStrings.inAppLanguage
+        let text = HomeMarkdownPreview(preview, author: last.author, in: summary, strings: previewStrings).text.replacingOccurrences(of: "\n", with: " ")
         if let reaction = last.reactions.last {
             let who = reaction.author == me ? HomeConversationStrings.you
                 : (summary.participants.first { $0.id == reaction.author }?.displayName ?? "")
-            let quoted = HomeMarkdownPreview(last.plainText, author: last.author, in: summary).text.replacingOccurrences(of: "\n", with: " ")
+            let quoted = HomeMarkdownPreview(last.plainText, author: last.author, in: summary, strings: previewStrings).text.replacingOccurrences(of: "\n", with: " ")
             return HomeRowPreview(text: HomeConversationStrings.reaction(reaction.kind, by: who, to: quoted), isReply: false)
         }
         return HomeRowPreview(text: text, isReply: last.replyTo != nil)

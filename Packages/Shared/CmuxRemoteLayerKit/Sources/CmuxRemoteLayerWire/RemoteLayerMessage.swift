@@ -25,6 +25,8 @@ public indirect enum RemoteLayerMessage: Equatable, Sendable {
     case edit(Edit)
     case drag(Drag)
     case accessibilityAction(AccessibilityAction)
+    /// Where the helper's own elements stand in cmux's tree (RemoteLayerAccessibilityHostMessages.swift).
+    case accessibilityHost(AccessibilityHost)
     case ping(Ping)
     case snapshot(SnapshotRequest)
     /// The helper's access to cmux changed (RemoteLayerAccessMessages.swift).
@@ -41,6 +43,10 @@ public indirect enum RemoteLayerMessage: Equatable, Sendable {
     case textState(TextState)
     case dragReply(DragReply)
     case accessibilityTree(AccessibilityTree)
+    /// The helper's view as an element for cmux's tree, answering ``accessibilityHost(_:)``.
+    case accessibilityElement(AccessibilityElement)
+    /// An assistive app focused one of the helper's own elements: cmux gives the pane its keyboard.
+    case accessibilityFocus
     case title(Title)
     case error(ErrorReport)
     case picture(Picture)
@@ -72,7 +78,9 @@ public indirect enum RemoteLayerMessage: Equatable, Sendable {
     case surfaceRequest(SurfaceRequest)
     /// App-level lifecycle notification shared by all surfaces.
     case lifecycle(Lifecycle)
-
+    /// Asks cmux where the tabs behind some links are, and its answer (RemoteLayerTabMessages.swift).
+    case tabsCheck(TabsCheck)
+    case tabsStatus(TabsStatus)
 
     case unknown(String)
 }
@@ -94,6 +102,7 @@ extension RemoteLayerMessage {
         case .edit: "edit"
         case .drag: "drag"
         case .accessibilityAction: "axAction"
+        case .accessibilityHost: "axHost"
         case .ping: "ping"
         case .snapshot: "snapshot"
         case .access: "access"
@@ -107,6 +116,8 @@ extension RemoteLayerMessage {
         case .textState: "textState"
         case .dragReply: "dragReply"
         case .accessibilityTree: "axTree"
+        case .accessibilityElement: "axElement"
+        case .accessibilityFocus: "axFocus"
         case .title: "title"
         case .error: "error"
         case .picture: "picture"
@@ -121,6 +132,8 @@ extension RemoteLayerMessage {
         case .surfaceState: "surface"
         case .surfaceRequest: "surface.request"
         case .lifecycle: "lifecycle"
+        case .tabsCheck: "tabs.check"
+        case .tabsStatus: "tabs.status"
         case .unknown(let type): type
         }
     }
@@ -164,6 +177,8 @@ extension RemoteLayerMessage {
         /// True when this cmux opens a helper's web links (``OpenLink``); an older cmux leaves it out, and a helper then
         /// opens them itself.
         public var links: Bool?
+        /// True when this cmux answers ``TabsCheck``; an older cmux leaves it out and never answers.
+        public var tabs: Bool?
         public init(version: Int = remoteLayerProtocolVersion, geometry: Geometry, appearance: Appearance, focused: Bool, active: Bool,
                     canvas: Bool? = nil, cmux: CmuxAccess? = nil) {
             self.version = version

@@ -81,7 +81,24 @@ def swift_files(root: pathlib.Path) -> list[str]:
         base = root / SCOPE
         if not base.is_dir():
             return []
-        return sorted(str(p.relative_to(root)) for p in base.rglob("*.swift"))
+        found: list[str] = []
+        stack = [(os.fspath(base), f"{SCOPE}/")]
+        while stack:
+            cur, prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append((entry.path, f"{prefix}{entry.name}/"))
+                            elif entry.name.endswith(".swift"):
+                                found.append(f"{prefix}{entry.name}")
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        found.sort()
+        return found
 
 
 def imports_swiftui(path: pathlib.Path) -> bool:

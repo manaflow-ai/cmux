@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { intl, resetIntlCacheForTests } from "./intl";
+import { formatDate, intl, resetIntlCacheForTests } from "./intl";
 
 afterEach(() => resetIntlCacheForTests());
 
@@ -42,4 +42,23 @@ test("the cache starts over after a minute, so a zone or language change shows",
   } finally {
     Date.now = realNow;
   }
+});
+
+test("formatDate matches Date.prototype.toLocale*String and guards invalid timestamps", () => {
+  const at = Date.UTC(2026, 9, 20, 22, 16);
+  const opts: Intl.DateTimeFormatOptions = {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "UTC",
+  };
+  expect(formatDate(at, "en-US", opts)).toBe(new Date(at).toLocaleString("en-US", opts));
+  expect(formatDate(at, "de-DE", { dateStyle: "medium", timeZone: "UTC" })).toBe(
+    new Date(at).toLocaleDateString("de-DE", { dateStyle: "medium", timeZone: "UTC" }),
+  );
+  expect(formatDate(Number.NaN, "en-US", opts)).toBe("Invalid Date");
+  expect(formatDate(Number.POSITIVE_INFINITY, "en-US", opts)).toBe("Invalid Date");
+  expect(formatDate(8.64e15 + 1, "en-US", opts)).toBe("Invalid Date");
+  expect(formatDate(-8.64e15 - 1, "en-US", opts)).toBe("Invalid Date");
 });

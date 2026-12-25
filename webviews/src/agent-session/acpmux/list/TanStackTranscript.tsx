@@ -14,6 +14,7 @@
 //   - First-commit target projection + `data-pending-scroll` prevent top->bottom flashes and avoid
 //     mounting stale top rows on open or chat switch
 
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { pageAway } from "../../shared/pageReveal";
@@ -1936,23 +1937,32 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       !draggingThumbRef.current &&
       !activeGlideRef.current &&
       !pendingRailJumpRef.current &&
-      (committedRowsRef.current.length > 0 || placedLayoutRef.current.geometry.count > 0) &&
-      el.clientHeight > 0
+      (committedRowsRef.current.length > 0 || placedLayoutRef.current.geometry.count > 0)
     ) {
-      const placed = placedLayoutRef.current;
-      const fallback =
-        placed.geometry.count === before.rows.length
-          ? { rows: before.rows, geometry: placed.geometry, contentStart: contentStartRef.current }
-          : undefined;
-      preCommitAnchorRef.current = capturePreCommitAnchor(
-        before.sessionId,
-        el.scrollTop,
-        topInsetRef.current,
-        committedRowsRef.current,
-        virtualizerDelta,
-        el.clientHeight,
-        fallback,
-      );
+      const viewH =
+        lastClientSizeRef.current.h > 0
+          ? lastClientSizeRef.current.h
+          : boxHeightRef.current > 0
+            ? boxHeightRef.current
+            : el.clientHeight;
+      if (viewH > 0) {
+        const placed = placedLayoutRef.current;
+        const fallback =
+          placed.geometry.count === before.rows.length
+            ? { rows: before.rows, geometry: placed.geometry, contentStart: contentStartRef.current }
+            : undefined;
+        preCommitAnchorRef.current = capturePreCommitAnchor(
+          before.sessionId,
+          el.scrollTop,
+          topInsetRef.current,
+          committedRowsRef.current,
+          virtualizerDelta,
+          viewH,
+          fallback,
+        );
+      } else {
+        preCommitAnchorRef.current = null;
+      }
     } else {
       preCommitAnchorRef.current = null;
     }
@@ -2497,26 +2507,49 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const effectiveOlderFloor = Math.max(0, olderRoomPx - holdOffset);
       const pinned = pinnedAnchorRef.current?.sessionId === sessionId ? pinnedAnchorRef.current : null;
       const structuralChange = edgeKeysChanged || originChanged || holdChanged;
+      const usePinnedAnchor = Boolean(pinned) && originChanged;
       let resolvedPreCommitCandidate: ReturnType<typeof resolvePreCommitCandidate> = null;
-      if (!(pinned && originChanged) && preCommit && preCommit.sessionId === sessionId) {
+      if (!usePinnedAnchor && preCommit && preCommit.sessionId === sessionId) {
         const measurements = virtualApi.getMeasurements();
         resolvedPreCommitCandidate = resolvePreCommitCandidate(preCommit, rows, rowIndexOf, (idx) =>
           idx < measurements.length ? measurements[idx]!.start - holdOffset : undefined,
         );
       }
+      const nearOlderFloor =
+        effectiveOlderFloor > 0.5 &&
+        (lastScrollTopRef.current < effectiveOlderFloor - 0.5 ||
+          (preCommit !== null && preCommit.preCommitScrollTop < effectiveOlderFloor - 0.5));
+      const trackedViewH = boxMeasuredRef.current && boxHeightRef.current > 0 ? boxHeightRef.current : 0;
+      const trackedTotalH =
+        trackedViewH > 0 ? Math.max(virtualApi.getTotalSize(), placedLayoutRef.current.totalHeight) : 0;
+      const trackedCeiling =
+        trackedViewH > 0 ? Math.max(effectiveOlderFloor, trackedTotalH - newerRoomRef.current - trackedViewH) : 0;
+      const candidateShift =
+        resolvedPreCommitCandidate !== null
+          ? resolvedPreCommitCandidate.postCommitStart - resolvedPreCommitCandidate.preCommitStart
+          : 0;
+      const candidateNeedsCheck =
+        resolvedPreCommitCandidate !== null &&
+        (Math.abs(candidateShift) > 0.5 ||
+          (structuralChange &&
+            (trackedViewH <= 0 ||
+              preCommit === null ||
+              preCommit.preCommitScrollTop < effectiveOlderFloor - 0.5 ||
+              preCommit.preCommitScrollTop > trackedCeiling + 0.5)));
       const needsDomAdjustmentCheck =
-        (Boolean(pinned) && originChanged) ||
-        (resolvedPreCommitCandidate !== null &&
-          (structuralChange ||
-            Math.abs(resolvedPreCommitCandidate.postCommitStart - resolvedPreCommitCandidate.preCommitStart) > 0.5)) ||
+        usePinnedAnchor ||
+        candidateNeedsCheck ||
         (resolvedPreCommitCandidate === null && originChanged) ||
-        effectiveOlderFloor > 0.5;
-      if (needsDomAdjustmentCheck && el.clientHeight > 0) {
-        const viewH = el.clientHeight > 0 ? el.clientHeight : boxHeightRef.current;
-        const totalH = Math.max(el.scrollHeight, virtualApi.getTotalSize(), placedLayoutRef.current.totalHeight);
+        nearOlderFloor;
+      const viewH = needsDomAdjustmentCheck ? (trackedViewH > 0 ? trackedViewH : el.clientHeight) : 0;
+      if (needsDomAdjustmentCheck && viewH > 0) {
+        const totalH =
+          trackedViewH > 0
+            ? trackedTotalH
+            : Math.max(el.scrollHeight, virtualApi.getTotalSize(), placedLayoutRef.current.totalHeight);
         const ceiling = Math.max(effectiveOlderFloor, totalH - newerRoomRef.current - viewH);
         let nextTop: number | undefined;
-        if (pinned && originChanged) {
+        if (usePinnedAnchor && pinned) {
           const pinnedIdx = rowIndexOf(rows, pinned.rowId);
           if (pinnedIdx !== undefined) {
             const measurements = virtualApi.getMeasurements();
@@ -2654,7 +2687,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       // `el.scrollHeight` and `el.scrollTop` so a temporarily underestimated `totalSize` never
       // corrupts `lastScrollTopRef` or records a phantom programmatic write.
       const el = scroller.current;
-      if (el && el.clientHeight > 0 && rows.length > 0) {
+      const trackedH = lastClientSizeRef.current.h > 0 ? lastClientSizeRef.current.h : boxHeightRef.current;
+      const minKnownTotal = Math.min(totalSize, placedLayoutRef.current.totalHeight);
+      if (
+        el &&
+        rows.length > 0 &&
+        (trackedH <= 0 || lastScrollTopRef.current + trackedH >= minKnownTotal - 2) &&
+        el.clientHeight > 0
+      ) {
         const clamped = reconcileClampedScrollTop({
           lastScrollTop: lastScrollTopRef.current,
           domScrollTop: el.scrollTop,
@@ -2738,10 +2778,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       }
     };
     doc.addEventListener("visibilitychange", onVisibility);
-    if (typeof ResizeObserver !== "function") {
-      return () => doc.removeEventListener("visibilitychange", onVisibility);
-    }
-    const observer = new ResizeObserver(() => {
+    const onResize = () => {
       if ((!boxMeasuredRef.current || pendingScrollRef.current) && el.clientHeight > 0) {
         setLayoutReadyTick((n) => n + 1);
         return;
@@ -2791,13 +2828,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         virtualApi.syncOffset(landed);
         minimapPlaced.current?.(landed);
       }
-    });
-    observer.observe(el);
+    };
     const spacer = el.querySelector<HTMLElement>(":scope > .acpmux-spacer");
-    if (spacer) observer.observe(spacer);
+    const stopResize = observeElementsResize([el, spacer], onResize);
     return () => {
       doc.removeEventListener("visibilitychange", onVisibility);
-      observer.disconnect();
+      stopResize();
     };
   }, [canLoadNewer, virtualApi, writeProgrammaticScrollTop, restoreReadingAnchor]);
 
@@ -3663,9 +3699,15 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         const curIdx = rowIndexOf(rowsRef.current, rowId);
         if (curIdx === undefined) return el?.scrollTop ?? 0;
         const top = placedLayoutRef.current.geometry.topAt(curIdx);
-        const viewH = el && el.clientHeight > 0 ? el.clientHeight : box.height;
+        const useTracked = boxMeasuredRef.current && boxHeightRef.current > 0;
+        const viewH = useTracked ? boxHeightRef.current : el && el.clientHeight > 0 ? el.clientHeight : box.height;
         const max = el
-          ? Math.max(0, Math.max(el.scrollHeight, placedLayoutRef.current.totalHeight) - viewH)
+          ? Math.max(
+              0,
+              (useTracked
+                ? Math.max(virtualApi.getTotalSize(), placedLayoutRef.current.totalHeight)
+                : Math.max(el.scrollHeight, placedLayoutRef.current.totalHeight)) - viewH,
+            )
           : Math.max(0, placedLayoutRef.current.totalHeight);
         const floor = olderRoomRef.current;
         const ceiling = newerRoomRef.current > 0 ? Math.max(floor, max - newerRoomRef.current) : max;
@@ -3821,6 +3863,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         const existingNode = host?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(rowId)}"]`);
         // A step or bookmark jump rides to a row that is drawn, and cuts to one that is not.
         const effectiveRide = existingNode ? ride : undefined;
+        olderAsk.deferUntilPaint();
         const ok = scrollToRowById(rowId, under - THREAD_TOP, 0, "auto", effectiveRide);
         if (!ok) {
           // Child `ThreadMinimap` layout effects run before parent `rowsRef`/`placedLayoutRef` sync;
@@ -3839,7 +3882,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         return true;
       },
     }),
-    [leaveFind, scrollToRowById, stopFollowing],
+    [leaveFind, olderAsk, scrollToRowById, stopFollowing],
   );
 
   // Flush any rail jump queued from `ThreadMinimap`'s child `useLayoutEffect` now that parent refs
@@ -3849,13 +3892,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (!pending) return;
     pendingRailJumpRef.current = null;
     if ((pending.sessionId ?? "") !== sessionKey) return;
+    olderAsk.deferUntilPaint();
     const ok = scrollToRowById(pending.rowId, pending.under - THREAD_TOP, 0, "auto", pending.ride);
     if (!ok || !pending.drawn) return;
     const host = thread.current;
     const node = host?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(pending.rowId)}"]`);
     if (node) pending.drawn(node);
     else railDrawnRef.current = { rowId: pending.rowId, run: pending.drawn };
-  }, [sessionKey, rows, placedLayout, olderRoomPx, newerRoomPx, scrollToRowById]);
+  }, [sessionKey, rows, placedLayout, olderRoomPx, newerRoomPx, olderAsk, scrollToRowById]);
 
   // Deliver deferred rail-landing highlight callback once the jumped-to row mounts.
   useLayoutEffect(() => {

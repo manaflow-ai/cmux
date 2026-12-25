@@ -2,13 +2,14 @@ import AppKit
 @testable import CmuxNextComputerUsePreview
 import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextTestSupport
 import CmuxTheme
 import Testing
 
 /// The floating Computer Use preview (`computerUse.floatingPreview`, prototype). User 2026-11-22:
 /// "Where is the preview of the running situation and the ability to drag it around and
 /// HIDE IT"; its constraint: "you're foregrounding stuff", so the panel never takes focus.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct ComputerUseFloatingPreviewTests {
     static func line(_ session: String, done: Bool? = false) -> CmuxNextDaemon.JSONValue {
         var line: [String: CmuxNextDaemon.JSONValue] = ["session": .string(session), "surface": .object(["chat": .string("c1")])]

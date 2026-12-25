@@ -364,7 +364,10 @@ def daemon_of_app(app_socket):
     pid = state.get("pid")
     if not pid:
         raise SystemExit(f"session_real: the app on {app_socket} names no daemon: {state!r}")
-    line = subprocess.run(["ps", "-o", "args=", "-p", str(int(pid))], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        line = _linux_pid_args(int(pid))
+    else:
+        line = subprocess.run(["ps", "-o", "args=", "-p", str(int(pid))], capture_output=True, text=True, timeout=10).stdout
     found = re.search(r"--socket[ =](\S+)", line)
     if not found:
         raise SystemExit(f"session_real: daemon {pid} has no --socket argument: {line.strip()!r}")
@@ -1198,9 +1201,65 @@ def clients(args):
 
 # ---------------------------------------------------------------- measure
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_PAGE_KIB = os.sysconf("SC_PAGESIZE") // 1024 if hasattr(os, "sysconf") else 4
+_CLK_TCK = float(os.sysconf("SC_CLK_TCK")) if hasattr(os, "sysconf") else 100.0
+
+
+def _linux_pid_args(pid: int, proc: str = "/proc") -> str:
+    try:
+        with open(f"{proc}/{pid}/cmdline", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return ""
+    return raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+
+
+def _linux_process_table(uid: int | None = None, proc: str = "/proc") -> dict[int, tuple[int, int, float, str]]:
+    want_uid = os.getuid() if uid is None else uid
+    table: dict[int, tuple[int, int, float, str]] = {}
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    if entry.stat(follow_symlinks=False).st_uid != want_uid:
+                        continue
+                    with open(f"{proc}/{name}/stat", "rb") as fh:
+                        stat_raw = fh.read()
+                    with open(f"{proc}/{name}/cmdline", "rb") as fh:
+                        cmd_raw = fh.read()
+                except OSError:
+                    continue
+                if not cmd_raw:
+                    continue
+                rparen = stat_raw.rfind(b")")
+                if rparen < 0:
+                    continue
+                fields = stat_raw[rparen + 2:].split()
+                if len(fields) < 22:
+                    continue
+                try:
+                    ppid = int(fields[1])
+                    cpu = (int(fields[11]) + int(fields[12])) / _CLK_TCK
+                    rss = int(fields[21]) * _PAGE_KIB
+                except ValueError:
+                    continue
+                cmd = cmd_raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                if cmd:
+                    table[int(name)] = (ppid, rss, cpu, cmd)
+    except OSError:
+        return {}
+    return table
+
+
 def process_table():
     """pid -> (ppid, rss KiB, cpu seconds, command) of every process of this user."""
-    out = subprocess.run(["ps", "-U", str(os.getuid()), "-o", "pid=,ppid=,rss=,time=,command="], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_process_table()
+    out = subprocess.run(["ps", "-U", str(os.getuid()), "-o", "pid=,ppid=,rss=,time=,command="], capture_output=True, text=True, timeout=10).stdout
     table = {}
     for line in out.splitlines():
         parts = line.split(None, 4)

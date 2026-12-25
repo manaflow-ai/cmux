@@ -66,7 +66,7 @@ async fn a_host_that_ignores_sigterm_is_killed_after_the_grace_on_the_clock() {
     let clock = ManualClock::new();
     let mut ending = std::pin::pin!(end_hosts(&*clock, vec![host], GRACE));
     // Polled once: SIGTERM is sent and the deadline is set.
-    assert!(futures::poll!(&mut ending).is_pending());
+    assert!(futures_util::poll!(&mut ending).is_pending());
     assert!(child.try_wait().unwrap().is_none(), "the host ended on SIGTERM");
     clock.advance(GRACE);
     let left = tokio::time::timeout(Duration::from_secs(20), ending)
@@ -146,7 +146,7 @@ async fn a_recycled_harness_group_is_never_signalled_on_escalation() {
     let owned = owned(&dir, "s1", &host);
     let clock = ManualClock::new();
     let mut ending = std::pin::pin!(end_hosts(&*clock, vec![owned], GRACE));
-    assert!(futures::poll!(&mut ending).is_pending());
+    assert!(futures_util::poll!(&mut ending).is_pending());
     clock.advance(GRACE);
     let left = tokio::time::timeout(Duration::from_secs(10), ending).await.unwrap();
     let alive = sibling.try_wait().unwrap().is_none();

@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_cmux_next_scanners_wave7.py"
+lane = "linux-guard"

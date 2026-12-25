@@ -312,21 +312,11 @@ impl Hub {
         else {
             return;
         };
-        let landed = if let (Some(transfer_id), true) = (
-            value.get("transferId").and_then(Value::as_str),
-            super::transfer::is_plain_id(outer_id),
-        ) {
-            let mut landed = false;
-            let _ =
-                self.store.scan_kinds(outer_id, &["transferred_in"], &mut |event: EventRecord| {
-                    landed |= event.kind == "transferred_in"
-                        && event.msg.get("transferId").and_then(Value::as_str) == Some(transfer_id);
-                    !landed
-                });
-            landed
-        } else {
-            false
-        };
+        let landed = value
+            .get("transferId")
+            .and_then(Value::as_str)
+            .filter(|_| super::transfer::is_plain_id(outer_id))
+            .is_some_and(|transfer_id| self.has_transferred_in(outer_id, transfer_id));
         let outer_committed = phase == "committed"
             || landed
             || std::fs::read(root.join(format!(".{outer_id}.replacement-state.json")))
@@ -1050,17 +1040,9 @@ impl Hub {
                 let _ = crate::home_fs::remove_dir_all(entry.path());
             }
         }
-        let here = self.session_get(session_id);
-        let mut landed = false;
-        if let Some(session) = here {
-            // Its `transferred_in` records, from the kind index, off the runtime's workers.
-            let _ = crate::qos::off_worker(|| {
-                self.store.scan_kinds(&session.id, &["transferred_in"], &mut |e: EventRecord| {
-                    landed |= e.kind == "transferred_in" && e.msg["transferId"] == transfer_id;
-                    !landed
-                })
-            });
-        }
+        let landed = self.session_get(session_id).is_some_and(|session| {
+            crate::qos::off_worker(|| self.has_transferred_in(&session.id, transfer_id))
+        });
         Ok(json!({"transferId": transfer_id, "landed": landed}))
     }
 }

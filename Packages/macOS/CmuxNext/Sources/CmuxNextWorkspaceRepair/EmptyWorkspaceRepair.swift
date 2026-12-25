@@ -458,7 +458,7 @@ public final class EmptyWorkspaceRepair {
     }
 
     private func clearFailure(_ key: WorkspaceKey) {
-        failures[key] = nil
+        if failures[key] != nil { failures[key] = nil }
         failureEpochs[key] = nil
     }
 

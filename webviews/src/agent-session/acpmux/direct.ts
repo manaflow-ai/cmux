@@ -416,7 +416,6 @@ import {
   failedSteerDelivery,
   mergeQueue,
   sentPromptShape,
-  sentRowContent,
   settleOptimisticPrompt,
   promptImages,
 } from "./direct/queue";
@@ -4417,6 +4416,7 @@ export class AcpmuxDirectClient {
     // Peer notices may be lost: reread so a downed machine never shows connected.
     if (this.peerEvents.supported) void this.refreshPeerStatesAndEmit();
     // Lost ask notices: reread chats with open asks, after the session list.
+    let sessionIdSet: Set<string> | undefined;
     if (params?.watch === true)
       void this.refreshSessions()
         .then((settled) => {
@@ -4425,10 +4425,17 @@ export class AcpmuxDirectClient {
           else this.rereadSessionsLater(true);
         })
         .catch(() => this.rereadSessionsLater(true));
-    else if (Array.isArray(params?.sessionIds)) this.asks.resync(this.sessions, new Set(params.sessionIds.map(String)));
+    else if (Array.isArray(params?.sessionIds)) {
+      sessionIdSet = new Set(params.sessionIds.map(String));
+      this.asks.resync(this.sessions, sessionIdSet);
+    }
     const sessionId = this.selectedSessionId;
     if (!sessionId) return;
-    if (Array.isArray(params?.sessionIds) && !params.sessionIds.map(String).includes(sessionId)) return;
+    if (sessionIdSet) {
+      if (!sessionIdSet.has(sessionId)) return;
+    } else if (Array.isArray(params?.sessionIds) && !params.sessionIds.some((id) => String(id) === sessionId)) {
+      return;
+    }
     // No cursor before attach, and its page misses the drop (marker/reply order varies,
     // server/outbound.rs): owed, read from the page's end (`attach`).
     if (this.attachedGeneration !== this.selectionGeneration) {
@@ -9026,8 +9033,8 @@ export class AcpmuxDirectClient {
       result = await this.typed("_acpmux/events", {
         sessionId,
         afterSeq: seq - 1,
-        limit: OLDER_PAGE_RECORDS,
-        maxBytes: OLDER_PAGE_BYTES,
+        limit: OLDER_REST_PAGE_RECORDS,
+        maxBytes: OLDER_REST_PAGE_BYTES,
         kinds,
       });
     } catch {
@@ -18801,11 +18808,38 @@ export class AcpmuxDirectClient {
     const sessionId = this.selectedSessionId;
     if (!sessionId || this.chatRows.holds(sessionId)) return false;
     const held = () => generation === this.selectionGeneration && this.firstSeq !== undefined && this.firstSeq <= seq;
-    // The prompt index gives the target's seq: fetch its window, warm a page each side; older
+    // The prompt index gives the target's seq: far jumps read oldest-first from `seq - 1` (without
+    // `beforeSeq`, which walks backward and hits `maxBytes` before reaching `seq` on dense chats),
+    // returning ~18-30 whole turns in one round trip; near jumps merge an indexed page; older
     // daemons fall back to the page walker.
     const heads = this.promptIndex?.heads;
     const headAt = heads ? PromptHeads.indexOfSeq(heads, seq) : -1;
-    const indexed = headAt >= 0 ? this.indexedPage(seq) : undefined;
+    const farWindowable =
+      this.firstSeq !== undefined &&
+      this.firstSeq - seq > HELD_RECORDS &&
+      this.replayThrough === undefined &&
+      (this.events[0]?.seq ?? 1) >= 1;
+    const indexed =
+      headAt >= 0
+        ? farWindowable
+          ? this.sealedEvents(
+              {
+                sessionId,
+                afterSeq: Math.max(0, seq - 1),
+                limit: 300,
+                maxBytes: OLDER_PAGE_BYTES,
+                kinds: ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])],
+              },
+              PROMPT_INDEX_DEADLINE_MS,
+            )
+              .then((result: any) =>
+                this.closed || generation !== this.selectionGeneration || this.selectedSessionId !== sessionId
+                  ? []
+                  : records(result?.events),
+              )
+              .catch(() => [])
+          : this.indexedPage(seq)
+        : undefined;
     if (indexed) {
       let page = await indexed;
       if (generation !== this.selectionGeneration || this.selectedSessionId === undefined) return false;
@@ -18835,10 +18869,31 @@ export class AcpmuxDirectClient {
         if (generation !== this.selectionGeneration || this.selectedSessionId === undefined) return false;
         if (focused.some((event) => event.seq === seq)) page = focused;
       }
-      if (page.some((event) => event.seq === seq)) {
+      const targetEvent = page.find((event) => event.seq === seq);
+      if (targetEvent) {
         // Far: target page becomes the held window; the gap stays unread (space, rail ticks) till
-        // scrolled to, not all read and held.
+        // scrolled to, not all read and held. If `seq` is a mid-turn person steer, fetch the turn
+        // opener immediately preceding it so `jumpWindow` can start at the turn boundary.
         if (this.jumpWindow(page, seq)) return held();
+        if (farWindowable && !startsTurn(targetEvent)) {
+          const kinds = ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])];
+          const prior = await this.sealedEvents(
+            {
+              sessionId: this.selectedSessionId,
+              beforeSeq: seq,
+              limit: OLDER_REST_PAGE_RECORDS,
+              maxBytes: OLDER_REST_PAGE_BYTES,
+              kinds,
+            },
+            PROMPT_INDEX_DEADLINE_MS,
+          )
+            .then((result: any) =>
+              this.closed || generation !== this.selectionGeneration ? [] : records(result?.events),
+            )
+            .catch(() => []);
+          if (generation !== this.selectionGeneration || this.selectedSessionId === undefined) return false;
+          if (prior.length > 0 && this.jumpWindow([...prior, ...page], seq)) return held();
+        }
         this.mergeIndexedPage(page, seq);
         void this.indexedPage(Math.max(1, seq - INDEXED_PAGE_RADIUS));
         void this.indexedPage(seq + INDEXED_PAGE_RADIUS);
@@ -20127,15 +20182,36 @@ const METHOD_NOT_FOUND = -32601;
 /// Image absent (hub/prompt_images.rs) or invalid id; never retry.
 const ATTACHMENT_GONE = new Set<unknown>([-32002, -32602]);
 
+export const MAX_NOT_ALLOWLISTED = 256;
 /// Host-refused methods, warned once each.
 const notAllowlisted = new Set<string>();
 /// `transport.method_refused`: missing allowlist entry (AcpmuxPaneMethods.swift, policy.json), a
 /// bug; warn once per method.
 function warnIfNotAllowlisted(method: string, error: unknown): void {
   if (!(error instanceof AcpmuxRpcError) || !refusedByHost(error) || error.code !== "transport.method_refused") return;
-  if (notAllowlisted.has(method)) return;
+  if (notAllowlisted.has(method)) {
+    notAllowlisted.delete(method);
+    notAllowlisted.add(method);
+    return;
+  }
+  if (notAllowlisted.size >= MAX_NOT_ALLOWLISTED) {
+    const oldest = notAllowlisted.keys().next().value;
+    if (oldest !== undefined) notAllowlisted.delete(oldest);
+  }
   notAllowlisted.add(method);
   console.warn(`cmux: the host refused ${method}: it is not on the agent pane's relay allowlist`);
+}
+
+export function notAllowlistedCountForTest(): number {
+  return notAllowlisted.size;
+}
+
+export function warnIfNotAllowlistedForTest(method: string, error: unknown): void {
+  warnIfNotAllowlisted(method, error);
+}
+
+export function resetNotAllowlistedForTest(): void {
+  notAllowlisted.clear();
 }
 
 /// Host-made: `_cmux/*` keys (AgentPaneTransport+QuestionKeys.swift), `host_queue_full` lag

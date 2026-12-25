@@ -38,13 +38,13 @@ public nonisolated struct HomeChiefHostedEngine: HomeChiefEngineSource {
         self.files = files
     }
 
-    public func read() async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
+    @concurrent public func read() async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
         let config = try await call("GET", body: nil)
         return Self.snapshot(config, avatar: files.avatar())
     }
 
     /// Sets model and effort (nil: the brain's default); a harness is not the brain's to change.
-    public func set(_ fields: [String: String?]) async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
+    @concurrent public func set(_ fields: [String: String?]) async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
         let patch = Self.patch(fields)
         guard !patch.isEmpty else { return try await read() }
         let body = try? JSONSerialization.data(withJSONObject: patch, options: [.sortedKeys])

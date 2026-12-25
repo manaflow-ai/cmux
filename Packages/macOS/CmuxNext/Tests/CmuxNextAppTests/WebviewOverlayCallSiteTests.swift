@@ -27,6 +27,8 @@ struct WebviewOverlayCallSiteTests {
             "PORT OWED: the pricing sheet renders the Studio Cards page shared with the chat upgrade dialog",
         "CmuxNextOnboarding/Immersive/ImmersiveOnboardingController.swift":
             "STAYS: the immersive tour renders into its own transparent stage windows around the live app",
+        "CmuxNextOnboarding/SetupModal/SetupModalController.swift":
+            "PORT OWED: the first run's setup page over the first workspace, covering its whole window (#86725)",
         "CmuxNextOnboarding/Page/SetupCardPage.swift":
             "PORT OWED: Home's Set Up cmux card",
         "CmuxNextServer/AddDevice/AddDeviceSheet.swift":
@@ -39,7 +41,7 @@ struct WebviewOverlayCallSiteTests {
             "PORT OWED: the sidebar's chat history blocks",
         "CmuxNextPages/BrowserChromeWebHost.swift":
             "STAYS: the host itself; its only pages are Page Info's own windows, not overlays on native surfaces",
-        "CmuxNextBrowser/PageInfo/UI/PageInfoWindows.swift":
+        "CmuxNextApp/AppDelegate.swift":
             "STAYS: Page Info's Site settings, site data and certificate windows are windows of their own",
         "CmuxNextPages/GlassParity/GlassParityPlayground.swift":
             "STAYS: the debug playground that compares WebKit glass with native glass draws a web page on purpose",

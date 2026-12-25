@@ -11,7 +11,7 @@ description = "acpmux's Linux sandbox for remote chains (bwrap, seccomp, the sup
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-regex = "1"
+regex = { version = "1", default-features = false, features = ["std", "perf"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
 thiserror = "2"

@@ -57,6 +57,7 @@ public actor LiveWallpaperPrograms {
     /// `nextDrawable`, encode and commit, off the main thread.
     nonisolated let renderQueue = DispatchQueue(label: "com.cmuxterm.next.live-wallpaper.render", qos: .userInitiated)
     private var builds: [String: Task<LiveWallpaperPipeline?, Never>] = [:]
+    private static let maxStills = 64
     /// The picker's stills as PNG, by ``LiveWallpaper/stillKey(tokens:)`` and size.
     private var stills: [String: Data] = [:]
     /// Why a program did not build, by id (`debug.themes` reads it through the view).
@@ -91,6 +92,7 @@ public actor LiveWallpaperPrograms {
         let key = "\(wallpaper.stillKey(tokens: tokens))|\(width)x\(height)"
         if let data = stills[key] { return data }
         guard let data = await wallpaper.still(width: width, height: height, tokens: tokens, programs: self)?.pngData() else { return nil }
+        if stills.count >= Self.maxStills { stills.removeAll(keepingCapacity: true) }
         stills[key] = data
         return data
     }

@@ -2517,6 +2517,7 @@ jobs:
           python3 tests/test_ci_overflow_mac_xcode_pin.py
           python3 tests/test_ci_overlay_not_committed.py
           python3 tests/test_ci_overmac_shell.py
+          python3 tests/test_ci_stalled_mac_steps.py
           python3 tests/test_ci_pool_checkout_keyed_by_sparse.py
           python3 tests/test_ci_post_merge_tooling_gap.py
           python3 tests/test_ci_pr_context_shadow.py
@@ -2605,7 +2606,6 @@ jobs:
           python3 tests/test_test_reds_counts_in_units.py
           python3 tests/test_rc_darwin_cargo_cache.py
           python3 tests/test_tui_binary_cas.py
-          python3 tests/test_tui_intel_prewarm.py
           python3 tests/test_tui_clippy_seed_cargo_home.py
           python3 tests/test_ui_proof_checked_outputs.py
           python3 tests/test_webviews_batch_half.py
@@ -2635,6 +2635,7 @@ jobs:
           python3 tests/test_ci_push_runs_coalesce.py || status=1
           python3 tests/test_ci_r2_artifact_download_outage.py || status=1
           python3 tests/test_ci_tui_clippy_pool_r2_save.py || status=1
+          python3 tests/test_cmux_next_scanners_wave7.py || status=1
           python3 tests/test_cmux_tui_adopt_offline_sign.py || status=1
           python3 tests/test_cmux_tui_tree_loop_completion_gate.py || status=1
           python3 tests/test_cmux_tui_tree_loop_waits_out_limit.py || status=1
@@ -2851,6 +2852,10 @@ jobs:
       - name: Validate no workflow repeats a key
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflows_have_no_repeated_keys.py
+
+      - name: Validate no workflow writes global gitconfig for safe.directory
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_workflow_no_global_safe_directory.py
 
       - name: Validate every push- or PR-started workflow has a concurrency group
         if: ${{ !cancelled() && matrix.group == 'ci' }}

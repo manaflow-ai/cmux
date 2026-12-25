@@ -133,6 +133,7 @@ dependencies = [
  "memchr",
  "mimalloc",
  "notify",
+ "parking_lot",
  "plist",
  "png",
  "proc-macro2",
@@ -799,7 +800,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
 dependencies = [
  "axum-core",
- "axum-macros",
  "base64 0.22.1",
  "bytes",
  "form_urlencoded",
@@ -826,7 +826,6 @@ dependencies = [
  "tower",
  "tower-layer",
  "tower-service",
- "tracing",
 ]
 
 [[package]]
@@ -845,18 +844,6 @@ dependencies = [
  "sync_wrapper",
  "tower-layer",
  "tower-service",
- "tracing",
-]
-
-[[package]]
-name = "axum-macros"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7aa268c23bfbbd2c4363b9cd302a4f504fb2a9dfe7e3451d66f35dd392e20aca"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -1509,6 +1496,7 @@ dependencies = [
 name = "cmux-agent-pane-policy"
 version = "0.1.0"
 dependencies = [
+ "cmux-embed",
  "cmux-unix-socket",
  "regex",
  "serde",
@@ -2000,6 +1988,7 @@ dependencies = [
 name = "cmux-cloud-start-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-embed",
  "hex",
  "serde",
  "serde_json",
@@ -2142,6 +2131,7 @@ dependencies = [
  "cmux-action-catalog",
  "cmux-app-manifest",
  "cmux-config",
+ "cmux-embed",
  "cmux-file-lock",
  "cmux-theme-tokens",
  "fs4",
@@ -2158,6 +2148,7 @@ dependencies = [
  "cmux-action-catalog",
  "cmux-config",
  "cmux-customize",
+ "cmux-embed",
  "serde",
  "serde_json",
  "tempfile",
@@ -2213,6 +2204,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "cmux-config",
+ "cmux-embed",
  "cmux-motion",
  "cmux-theme-tokens",
  "plist",
@@ -2683,6 +2675,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-action-catalog",
  "cmux-motion",
+ "libc",
  "proptest",
  "serde",
  "serde_json",
@@ -3837,6 +3830,7 @@ dependencies = [
  "cmux-daemon-launch-core",
  "cmux-device-kind",
  "cmux-egress",
+ "cmux-embed",
  "cmux-fault",
  "cmux-file-lock",
  "cmux-focus-core",
@@ -4181,6 +4175,7 @@ dependencies = [
  "cmux-deadline",
  "cmux-device-kind",
  "cmux-egress",
+ "cmux-embed",
  "cmux-fault",
  "cmux-file-lock",
  "cmux-focus-core",
@@ -4526,10 +4521,12 @@ dependencies = [
 name = "cmux-wallpaper"
 version = "0.1.0"
 dependencies = [
+ "cmux-embed",
  "cmux-wallpaper-manifest",
  "cmux-wallpaper-signature",
  "naga",
  "serde_json",
+ "zstd",
 ]
 
 [[package]]
@@ -10698,7 +10695,6 @@ checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
 dependencies = [
  "filetime",
  "libc",
- "xattr",
 ]
 
 [[package]]
@@ -12740,16 +12736,6 @@ dependencies = [
  "rusticata-macros",
  "thiserror 2.0.21",
  "time",
-]
-
-[[package]]
-name = "xattr"
-version = "1.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "963d6fab92d5504b971dc8bd90ca743c2575e590bc8071ea5bc571598667ae08"
-dependencies = [
- "libc",
- "rustix",
 ]
 
 [[package]]

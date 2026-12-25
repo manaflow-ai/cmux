@@ -4,6 +4,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextRemote
 import Foundation
+import os
 import Testing
 
 /// Cloud's pre-chat approval preparation follows the same typed safe-to-restart signal as the
@@ -207,6 +208,48 @@ struct CloudApprovalsPrepareTests {
         #expect(started == "unkeyed")
         #expect(await prepared.read() == (restartsInStart ? 1 : 0))
         #expect(await starts.read() == 2)
+    }
+
+    /// The first chat on a machine: its keyed restart binds this app's key, and the retry carries that key (it went unkeyed,
+    /// so the chat asked under Full access and only the second one did not). A run that refuses the new key still starts unkeyed.
+    @Test(arguments: [true, false])
+    func theFirstStartAfterAKeyedRestartCarriesTheNewKey(accepted: Bool) async throws {
+        let sent = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let machine = "approvals-first-start-\(UUID().uuidString)"
+        defer { AcpmuxRemotePersonKeys.shared.drop(machine: machine) }
+        let approvals = AgentPaneRemoteApprovals(machineID: machine, label: "m", restart: { nil }, prepare: { _ in
+            guard let key = AcpmuxSecretKey() else { return false }
+            return AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: "new-run", key: key, if: { true })
+        })
+        let started: String = try await AgentRemoteStartCoordinator(approvals: approvals, servesKeyedReason: true)
+            .keyedStart(nil, nil, nil, proceed: {}, start: { _, _, _, key in
+                let word = key.map { $0.instance ?? "none" } ?? "unkeyed"
+                sent.withLock { $0.append(word) }
+                if key != nil, !(accepted && key?.instance == "new-run") {
+                    throw AgentRemoteStartRefusal(code: AgentSessionAttachError.needsKeyedStart, machine: machine, keyedRestartSafe: true)
+                }
+                return word
+            })
+        #expect(started == (accepted ? "new-run" : "unkeyed"))
+        #expect(sent.withLock { $0 } == (accepted ? ["none", "new-run"] : ["none", "new-run", "unkeyed"]))
+    }
+
+    /// The daemon's word picks the preparation: agents that run there are checked before any handover.
+    @Test(arguments: [true, false])
+    func aMachineWithRunningAgentsIsPreparedAsSuch(safe: Bool) async throws {
+        let asked = OSAllocatedUnfairLock<[AgentPaneRemoteApprovals.Preparation]>(initialState: [])
+        let machine = "approvals-running-\(UUID().uuidString)"
+        let approvals = AgentPaneRemoteApprovals(machineID: machine, label: "m", restart: { nil }, prepare: { preparation in
+            asked.withLock { $0.append(preparation) }
+            return false
+        })
+        let started: String = try await AgentRemoteStartCoordinator(approvals: approvals, servesKeyedReason: true)
+            .keyedStart(nil, nil, nil, proceed: {}, start: { _, _, _, key in
+                if key != nil { throw AgentRemoteStartRefusal(code: AgentSessionAttachError.needsKeyedStart, machine: machine, keyedRestartSafe: safe) }
+                return "unkeyed"
+            })
+        #expect(started == "unkeyed")
+        #expect(asked.withLock { $0 } == [safe ? .daemonSaidSafe : .agentsRunning])
     }
 
     private actor Prep {

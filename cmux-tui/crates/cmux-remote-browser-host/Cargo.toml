@@ -97,3 +97,32 @@ path = "tests/shared_host_bench.rs"
 [[test]]
 name = "shared_host_cef"
 path = "tests/shared_host_cef.rs"
+
+# Optimize the shipped helper binary (Contents/Helpers/cmux-remote-browser-host.app)
+# for size, matching cmux-tui, cmux-screen-sharing, and cmux-diff-sidecar. Keep panic
+# unwinding intact (cmux-rd-ffi uses catch_unwind across C FFI boundaries) and leave
+# symbol stripping to strip-release-bundle.sh.
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+
+# Proc-macro and build-script dylibs keep their symbols: Rust before 1.98 strips a
+# Mach-O without padding its LINKEDIT string pool to 8 bytes (rust-lang/rust#157750),
+# and macOS 27 dyld refuses such an image built against the Xcode 27 SDK, so rustc
+# reports `E0463 can't find crate` for the macro (cmux#17311; #60808).
+[profile.release.build-override]
+strip = false
+
+# Unify external dependency flags across local dev, fill-kache, PR, nightly, RC, and Release:
+# external crates carry no DWARF line tables (keeping workspace symbolication intact) and pin
+# dev codegen-units = 16 so CARGO_INCREMENTAL=0 vs 1 never splits kache/sccache keys.
+[profile.release.package."*"]
+debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
+strip = false
+
+[profile.dev.package."*"]
+codegen-units = 16

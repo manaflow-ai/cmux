@@ -144,7 +144,7 @@ public struct ProtectedProfileUpload: Sendable {
 
     /// One file, ``chunkBytes`` at a time (an empty file is one empty chunk). A daemon error
     /// (`tooLarge`: over its cap) throws.
-    private func send(_ file: URL, as name: String, to id: String, over transport: BrowserDataReader.Transport) async throws {
+    @concurrent private func send(_ file: URL, as name: String, to id: String, over transport: BrowserDataReader.Transport) async throws {
         let attributes = try? FileManager.checked.attributesOfItem(atPath: file.path)
         guard attributes?[.type] as? FileAttributeType == .typeRegular, let handle = try? FileHandle(forReadingFrom: file) else {
             guard let safariRead, let store = safariStore(file) else { return }
@@ -185,7 +185,7 @@ public struct ProtectedProfileUpload: Sendable {
     }
 
     /// One `upload.append`; a daemon error throws.
-    private func append(_ chunk: Data, as name: String, to id: String, over transport: BrowserDataReader.Transport) async throws {
+    @concurrent private func append(_ chunk: Data, as name: String, to id: String, over transport: BrowserDataReader.Transport) async throws {
         let reply = try await transport(try JSONEncoder().encode(Append(upload: id, name: name, base64: chunk)))
         if let error = try JSONDecoder().decode(Reply.self, from: reply).error { throw error }
     }

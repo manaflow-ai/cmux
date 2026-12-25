@@ -8,7 +8,7 @@ import CmuxNextWakeups
 public nonisolated struct AgentPaneGitHubRepository {
     public init() {}
 
-    public static func read(at path: String?) async -> String? {
+    @concurrent public static func read(at path: String?) async -> String? {
         guard let path, path.hasPrefix("/"), !path.contains("\0") else { return nil }
         let request = ProcessRequest(URL(fileURLWithPath: "/usr/bin/git"), ["-C", path, "remote", "get-url", "origin"])
         guard let outcome = try? await AsyncProcess().run(request), outcome.succeeded else { return nil }
@@ -18,8 +18,8 @@ public nonisolated struct AgentPaneGitHubRepository {
     public static func parse(_ remote: String) -> String? {
         let value = remote.trimmingCharacters(in: .whitespacesAndNewlines)
         let path: String
-        if let match = value.range(of: "^git@github\\.com:", options: .regularExpression) {
-            path = String(value[match.upperBound...])
+        if value.hasPrefix("git@github.com:") {
+            path = String(value.dropFirst("git@github.com:".count))
         } else if let url = URL(string: value), url.host?.lowercased() == "github.com" {
             path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         } else {

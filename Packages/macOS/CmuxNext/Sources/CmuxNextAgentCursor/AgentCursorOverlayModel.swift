@@ -1,5 +1,4 @@
 public import CmuxAgentCursor
-import CmuxNextDesign
 public import CoreGraphics
 
 /// The host's lease state as the cursor needs it (automation-lease.md).
@@ -49,7 +48,7 @@ public final class AgentCursorOverlayModel: AgentCursorRendering {
         self.resolver = resolver
         self.host = host
         self.motion = motion
-        self.animatesMovement = animatesMovement ?? { Motion.cursor.animatesMovement }
+        self.animatesMovement = animatesMovement ?? { true }
     }
 
     public func render(_ event: AutomationInputEvent) {

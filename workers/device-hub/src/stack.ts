@@ -22,6 +22,14 @@ export function resetStackJwksCache() {
 
 export const stackIssuer = (api: string, projectId: string) => `${api}/api/v1/projects/${projectId}`;
 
+/**
+ * The two names of Stack's one hosted API. A token's `iss` names the host that served the sign-in or refresh, so
+ * cmux.com's SDK (api.hexclave.com) and the apps (api.stack-auth.com) get different issuers for one session. Both
+ * serve the same keys; Stack's own verifier accepts both.
+ */
+const STACK_ISSUER_HOSTS = [STACK_API, "https://api.hexclave.com"];
+const stackIssuers = (api: string, projectId: string) => (STACK_ISSUER_HOSTS.includes(api) ? STACK_ISSUER_HOSTS : [api]).map((host) => stackIssuer(host, projectId));
+
 async function loadKeys(api: string, projectId: string, now: number, force: boolean): Promise<Jwk[]> {
   const cacheKey = `${api}|${projectId}`;
   const hit = cache.get(cacheKey);
@@ -37,7 +45,7 @@ async function loadKeys(api: string, projectId: string, now: number, force: bool
 /**
  * Verifies a Stack Auth access token (same rules as the cmux-next mobile
  * Worker): ES256/RS256 against the project's JWKS, iss =
- * <api>/api/v1/projects/<projectId>, aud = projectId, not expired, not
+ * <api>/api/v1/projects/<projectId> (either name of the hosted API), aud = projectId, not expired, not
  * anonymous. Stack tokens carry their project as `aud` (and in `iss`); the
  * project is taken from the unverified `aud`, must be one of `allowed`, and
  * the token is then verified against that project's own JWKS and issuer.
@@ -66,7 +74,7 @@ export async function verifyStackAccessToken(token: string, allowed: string[], a
     ok = false;
   }
   if (!ok) throw unauthorized("bad access token signature");
-  if (payload.iss !== stackIssuer(api, projectId)) throw unauthorized("bad access token issuer");
+  if (typeof payload.iss !== "string" || !stackIssuers(api, projectId).includes(payload.iss)) throw unauthorized("bad access token issuer");
   if (typeof payload.exp !== "number" || payload.exp + CLOCK_SKEW_S <= now / 1000) throw unauthorized("access token expired");
   if (typeof payload.sub !== "string" || !payload.sub) throw unauthorized("access token has no subject");
   if (payload.is_anonymous === true) throw unauthorized("anonymous Stack users cannot sign in");

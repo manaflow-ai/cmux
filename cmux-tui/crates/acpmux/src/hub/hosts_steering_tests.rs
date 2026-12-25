@@ -77,7 +77,7 @@ async fn antigravity_stale_handoff_on_adoption_keeps_the_last_prompt_in_charge()
         );
         tokio::pin!(answer);
         first.send(Ok(json!({"stopReason":"end_turn","part":1}))).unwrap();
-        assert!(futures::poll!(&mut answer).is_pending(), "provisional end escaped");
+        assert!(futures_util::poll!(&mut answer).is_pending(), "provisional end escaped");
         if stop {
             session
                 .steer_end
