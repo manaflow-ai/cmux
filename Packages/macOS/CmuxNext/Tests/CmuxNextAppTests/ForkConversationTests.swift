@@ -14,7 +14,7 @@ import Testing
 /// hook-reported terminal refused (its id is `agent_session_id`) and Muse refused outright.
 @MainActor @Suite(.serialized)
 struct ForkConversationTests {
-    nonisolated static let destinations: [(ActionID, AgentForkDestination)] = [
+    static let destinations: [(ActionID, AgentForkDestination)] = [
         ("palette.forkAgentConversationRight", .right), ("palette.forkAgentConversationLeft", .left),
         ("palette.forkAgentConversationTop", .up), ("palette.forkAgentConversationBottom", .down),
         ("palette.forkAgentConversationNewColumnRight", .columnRight), ("palette.forkAgentConversationNewColumnLeft", .columnLeft),
@@ -144,19 +144,21 @@ struct ForkConversationTests {
     /// u18673: every fork destination is a CLI verb, an MCP tool and a palette row, and none is its own
     /// catalog context-menu row (the pointer-menu redesign, #76346). The Fork Conversation To submenu
     /// (``AgentForkMenu``) offers the four split directions, each once, and no other destination (#86436).
-    @Test(arguments: destinations.map(\.0))
-    func aDestinationIsOfferedOnEverySurfaceAndOnlyASplitInTheSubmenu(id: ActionID) throws {
-        let descriptor = try #require(ActionCatalog.all.first { $0.id == id })
-        #expect(descriptor.cliName.hasPrefix("agent fork-conversation-"))
-        #expect(descriptor.surfacePlan.cli == .offered)
-        #expect(descriptor.surfacePlan.mcp == .offered)
-        #expect(descriptor.surfacePlan.palette == .offered)
-        #expect(descriptor.surfacePlan.contextMenuExemption == .pointerMenuTrim, "a catalog menu row besides the submenu")
+    @Test func everyDestinationIsOfferedOnEverySurfaceAndOnlyASplitInTheSubmenu() throws {
         let split: Set<ActionID> = ["palette.forkAgentConversationRight", "palette.forkAgentConversationLeft",
                                     "palette.forkAgentConversationTop", "palette.forkAgentConversationBottom"]
         let submenu = AgentForkMenu.groups.joined().map(\.actionID)
-        #expect(submenu.filter { $0 == id }.count == (split.contains(id) ? 1 : 0),
-                "the Fork Conversation To submenu offers \(submenu)")
+        for (id, _) in Self.destinations {
+            let descriptor = try #require(ActionCatalog.all.first { $0.id == id }, "\(id.rawValue)")
+            #expect(descriptor.cliName.hasPrefix("agent fork-conversation-"), "\(id.rawValue)")
+            #expect(descriptor.surfacePlan.cli == .offered, "\(id.rawValue)")
+            #expect(descriptor.surfacePlan.mcp == .offered, "\(id.rawValue)")
+            #expect(descriptor.surfacePlan.palette == .offered, "\(id.rawValue)")
+            #expect(descriptor.surfacePlan.contextMenuExemption == .pointerMenuTrim, "\(id.rawValue): a catalog menu row besides the submenu")
+            #expect(submenu.filter { $0 == id }.count == (split.contains(id) ? 1 : 0),
+                    "\(id.rawValue): the Fork Conversation To submenu offers \(submenu.map(\.rawValue))")
+        }
+        #expect(split.isSubset(of: Self.destinations.map(\.0)))
     }
 
     /// A strip destination's CLI verb names the new column or row it opens.
