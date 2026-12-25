@@ -152,6 +152,8 @@ pub(super) fn subscribe_command(
     .then(|| PersonalFollower::start(mux, client));
     let writer = writer.clone();
     let outbound_stream = writer.start_stream(&subscription_overflow_json())?;
+    // This connection's replies go after the events emitted before them (Cmd-W option 4).
+    writer.order_replies_after(events.fence(), &outbound_stream);
     std::thread::Builder::new().name("mux-events-out".into()).spawn(move || {
         let _permit = permit;
         let mut transport_overflow = false;
