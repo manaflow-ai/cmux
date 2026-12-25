@@ -14,7 +14,7 @@ import { withLoginProfile } from "../src/guest-login-profile.ts"
  * without a logout file is the reference. More of the shell: automation-step-exit-code.test.ts, same text.
  */
 
-const CLIENT = fileURLToPath(new URL("../../../chief-cc/image/chief-vm.mjs", import.meta.url))
+const CLIENT = fileURLToPath(new URL("../../../chief-cc/image/chief-vm.mjs", import.meta.url).href)
 const SKEL = "/etc/skel"
 
 let root = ""
