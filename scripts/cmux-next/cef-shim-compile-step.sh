@@ -20,3 +20,7 @@ if [[ -z "$cef" || ! -d "$cef" ]]; then
 fi
 out="$(scripts/cmux-next/build-cef-shim.sh "$cef" "$(scripts/cmux-next/cef-cache-root.sh)/shim")"
 echo "cef-shim-compile-step: compiled $out"
+if [[ -f "$out/libcmux_cef_shim.dylib" ]]; then
+  stat -f "%z %N" "$out/libcmux_cef_shim.dylib" "$out/cmux-cef-helper" "$out/cmux-rb-host-helper" "$out/cmux-chromium-host"
+  size "$out/libcmux_cef_shim.dylib" "$out/cmux-cef-helper" "$out/cmux-rb-host-helper" "$out/cmux-chromium-host"
+fi
