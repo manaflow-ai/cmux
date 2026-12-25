@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51826242813",
+  "recorded_at": "2026-12-25T18:22:39Z",
+  "reason": "cmux-tui 0e13c979f90f changes the image's cmux-tui (pinned 7cfac52ecf39)",
+  "dry_run": false,
+  "cmux_tui": "0e13c979f90fdc1bb2a75b6be7d50a143e10296d",
+  "fixes": [
+    {
+      "sha": "0e13c979f90fdc1bb2a75b6be7d50a143e10296d",
+      "mergedAt": "2026-12-25T17:46:23Z",
+      "subject": "Cloud agents: give wait-ci and worktree their risk class (#89116)"
+    },
+    {
+      "sha": "d149ea60cb7fe798bb3d931b13c3ff66c1655824",
+      "mergedAt": "2026-12-25T17:33:36Z",
+      "subject": "perf(cmux-home-rules): zero-alloc ASCII fold/search/compare, O(N+P) pin/contact ops, stack SHA-256 (#89091)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T18:22:39Z",
+    "snapshot_id": "sh-4987f456dfa645a6880712d81eac830e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51826242813): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0e3039116ccd826ca8db0a4ef37d46aec8e72a8e",
+    "image": "cloud-native-auto-0e13c979-51826242813-1",
+    "revision": "ci-51826242813-1",
+    "at": "2026-12-25T18:22:39Z"
+  },
+  "rolled_back": false
+}
