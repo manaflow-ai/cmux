@@ -2075,6 +2075,30 @@ def bind_exit(e):
     return None
 
 
+# The same bind when it came through: its wait until the machine took the command, how many asks that took, the time of
+# the command (both tries together when the first failed) and of its steps on the machine. Numbers and one fixed word.
+# `slow` sets apart an install of 20 s or more, so that a count, which only sums, still shows it by itself.
+BIND_DONE = "cloud v2 bind: wait="
+BIND_DONE_LINE = re.compile(re.escape(BIND_DONE) + r"(\d{1,7})ms tries=(\d{1,4}) exec=(\d{1,7})ms "
+                            r"(?:unread|(installed|started|running) files=(\d{1,7})ms agent=(\d{1,7})ms unit=(\d{1,7})ms)")
+BIND_SLOW_MS = 20_000
+
+
+def bind_done(e):
+    """A finished agent install's times, or None for any other event."""
+    for cand in (base.dig(e, "$metadata", "message"), base.dig(e, "message"), base.dig(e, "source", "message"),
+                 base.dig(e, "source")):
+        m = BIND_DONE_LINE.fullmatch(cand) if isinstance(cand, str) else None
+        if not m:
+            continue
+        out = {"msg": BIND_DONE, "did": m.group(4) or "unread", "slow": int(m.group(3)) >= BIND_SLOW_MS,
+               "wait_ms": int(m.group(1)), "tries": int(m.group(2)), "exec_ms": int(m.group(3))}
+        if m.group(4):
+            out.update(files_ms=int(m.group(5)), agent_ms=int(m.group(6)), unit_ms=int(m.group(7)))
+        return out
+    return None
+
+
 UNLISTED_NAMED_MAX = 24
 
 
@@ -2119,7 +2143,7 @@ def line(e, counts=None):
         j = vm_event_line(e)
     if j is None:
         j = forum_line(e)
-    paid = (included_paid(e) or bind_exit(e)) if j is None else None
+    paid = (included_paid(e) or bind_exit(e) or bind_done(e)) if j is None else None
     if paid is not None:
         rec["log"] = paid
         return rec
@@ -2308,7 +2332,8 @@ def window_needle(needles):
         return None
     needle = needles[0]
     if (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
-            or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in FORUM_ROWS or needle == BIND_EXIT):
+            or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in FORUM_ROWS
+            or needle in (BIND_EXIT, BIND_DONE)):
         return needle
     if len(needle) >= PHRASE_NEEDLE_MIN and any(needle in phrase for phrase in PROVIDER_ERROR_PHRASES):
         return needle
@@ -2347,7 +2372,7 @@ def count_needle_ok(needle):
     """A count asks the query for each needle's events, so each must be one of the reader's own msg or route literals."""
     return (needle in COUNT_ROUTES or needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
             or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS
-            or needle in (INCLUDED_PAID, BIND_EXIT))
+            or needle in (INCLUDED_PAID, BIND_EXIT, BIND_DONE))
 
 
 def count_chunks(frm, to, minutes=COUNT_CHUNK_MINUTES):
@@ -2467,9 +2492,9 @@ def count_main(args, service, needles, gaps=False):
             cut += c
         by_needle[needle] = (events, reads, cut)
     if gaps:
-        per, rows = gap_rows(by_needle)
-        head = {"days": days, "per_needle": per, "machines": len({r["m"] for r in rows}), "kept_any": bool(rows),
-                "rows_cut": False}
+        per, rows, hours = gap_rows(by_needle, frm)
+        head = {"days": days, "per_needle": per, "machines": len({r["m"] for r in rows}), "by_hour": hours,
+                "kept_any": bool(rows), "rows_cut": False}
     else:
         head, rows = count_totals(by_needle, days)
     started = datetime.datetime.fromtimestamp(frm / 1000, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -2484,7 +2509,8 @@ GAPS = "gaps"
 # `gaps`: each machine's pauses and wakes over whole days, for the RFD 0017 pause-policy replay (Leo, 2026-12-04: "say
 # like some sort of exponential or whtaever good timing heuristics for how paused and how resumed things go"). Each
 # machine is a row named only by its index in the run; its events are seconds since the previous one and a one-letter
-# kind, so no id, team or clock time leaves the run. A wake with `paused_for_ms` uses that logged pause duration even
+# kind, so no id, team or clock time leaves the run with a machine; totals over all machines
+# come per hour since the start (`by_hour`), to set a change in how machines pause and wake beside a deploy. A wake with `paused_for_ms` uses that logged pause duration even
 # when failed starts were interleaved. The needles are fixed: every pause (CloudCore tells its pausing notice before
 # each pause call), each wake the platform logs with the machine, a person's first reply after a start, and the
 # provider's failed start calls (a capacity refusal is one).
@@ -2540,9 +2566,55 @@ def gap_event(e, needle):
     return machine, int(ts), kind, pause_ms
 
 
-def gap_rows(by_needle):
-    """(per-needle counts, rows): each machine's events in time order, as `<seconds since previous><kind>` tokens."""
-    per, seen, timelines = {}, set(), {}
+# Who heard a machine's pausing notice (`pausing_told`'s `by`, cmux-platform WokenSource.ts clientKindOf): fixed words.
+TOLD_KINDS = frozenset({"mac", "ios", "web", "cli", "daemon", "session"})
+# A machine paused this often in one hour, at least half of its pauses ended by the same kind of wake, is in a loop.
+GAP_LOOP_PAUSES = 10
+
+
+def gap_told(e):
+    """The client kinds that heard one pause, `none` when nobody did; empty when the line does not say."""
+    by = (base.console_line(e) or {}).get("by")
+    if not isinstance(by, dict):
+        return set()
+    heard = {k if k in TOLD_KINDS else "other" for k, n in by.items()
+             if isinstance(n, int) and not isinstance(n, bool) and n > 0}
+    return heard or {"none"}
+
+
+def gap_hours(timelines, frm):
+    """Totals per hour since `frm` over all machines, none of them named. `loop` counts the machines an inbound packet
+    woke again and again, `person_loop` those whose person's pause had to be put back again and again."""
+    hours = {}
+    for machine, evs in timelines.items():
+        for ts, kind, _ in evs:
+            if ts >= frm:
+                kinds = hours.setdefault((ts - frm) // 3_600_000, {}).setdefault(machine, {})
+                kinds[kind] = kinds.get(kind, 0) + 1
+    out = []
+    for hour, machines in sorted(hours.items()):
+        row = {"hour": hour, "machines": len(machines), "pauses": 0, "inbound": 0, "rewoken": 0, "failed": 0,
+               "loop": 0, "loop_pauses": 0, "person_loop": 0, "person_loop_pauses": 0}
+        for kinds in machines.values():
+            pauses, inbound, rewoken = (kinds.get(k, 0) for k in ("p", "i", "r"))
+            row["pauses"] += pauses
+            row["inbound"] += inbound
+            row["rewoken"] += rewoken
+            row["failed"] += sum(n for k, n in kinds.items() if k == "f" or k.isupper())
+            if pauses < GAP_LOOP_PAUSES:
+                continue
+            loop = "loop" if 2 * inbound >= pauses else "person_loop" if 2 * rewoken >= pauses else None
+            if loop:
+                row[loop] += 1
+                row[f"{loop}_pauses"] += pauses
+        out.append(row)
+    return out
+
+
+def gap_rows(by_needle, frm=0):
+    """(per-needle counts, rows, totals per hour since `frm`). A row is one machine's events in time order, as
+    `<seconds since previous><kind>` tokens, and how many of its pauses each kind of client heard (`told`)."""
+    per, seen, timelines, told = {}, set(), {}, {}
     for needle, (events, reads, cut) in by_needle.items():
         kept = 0
         for e in events:
@@ -2556,9 +2628,13 @@ def gap_rows(by_needle):
                 continue
             kept += 1
             timelines.setdefault(g[0], []).append((g[1], g[2], g[3]))
+            if g[2] == "p":
+                heard = told.setdefault(g[0], {})
+                for k in gap_told(e):
+                    heard[k] = heard.get(k, 0) + 1
         per[needle] = {"events": kept, "reads": reads, "chunks_cut": cut}
     rows = []
-    for index, (_, evs) in enumerate(sorted(timelines.items(), key=lambda kv: min(t for t, _, _ in kv[1]))):
+    for index, (machine, evs) in enumerate(sorted(timelines.items(), key=lambda kv: min(t for t, _, _ in kv[1]))):
         evs.sort()
         prev, toks = evs[0][0], []
         for t, k, pause_ms in evs:
@@ -2567,7 +2643,9 @@ def gap_rows(by_needle):
             prev = t
         for part in range(0, len(toks), GAPS_EVENTS_PER_ROW):
             rows.append({"m": index, "part": part // GAPS_EVENTS_PER_ROW, "e": " ".join(toks[part:part + GAPS_EVENTS_PER_ROW])})
-    return per, rows
+            if part == 0 and told.get(machine):
+                rows[-1]["told"] = dict(sorted(told[machine].items()))
+    return per, rows, gap_hours(timelines, frm)
 
 
 def query(token, service, frm, to, offset=None, needle=None):
