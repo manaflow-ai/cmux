@@ -755,11 +755,11 @@ export class TurnRenderCache {
     ) {
       const kept = keptPrefix(prevRows, rows);
       const reusable = Math.min(kept, prev.settledPrefix);
-      if (reusable > 0) {
+      // A rewind into an oversized prefix can expose rows that already left L1.
+      // Refill them as before, including the newly exposed edge.
+      if (reusable > 0 && (kept >= prev.settledPrefix || prev.settledPrefix <= this.l1MaxEntries)) {
         start = reusable;
-        // A rewind can expose a different edge whose old measurement has left L1.
-        lastTextIndex = Math.min(prev.lastTextIndex, reusable - 1);
-        while (lastTextIndex >= 0 && !rows[lastTextIndex]!.text) lastTextIndex -= 1;
+        lastTextIndex = prev.lastTextIndex < reusable ? prev.lastTextIndex : -1;
         // A row appended or changed at `kept` can change the edge height of the last finished
         // text row immediately preceding it (e.g. a footer arriving after a reply): re-check it.
         if (lastTextIndex >= 0 && (kept < rows.length || kept < prevRows.length)) {
@@ -787,19 +787,22 @@ export class TurnRenderCache {
         prefixSettling = false;
       }
     }
-    // This batch can evict its own first rows before reaching the end. They were still
-    // recorded. Restarting at zero on the next token would evict the tail and queue the
-    // entire chat again. Only drops *between* passes invalidate this cursor.
-    this.lastPut = {
-      rows: new WeakRef(rows),
-      heights: new WeakRef(heights),
-      width,
-      scale,
-      lookKey,
-      drops: this.drops,
-      settledPrefix,
-      lastTextIndex,
-    };
+    // A prefix larger than L1 can evict its own first rows on every pass. They were
+    // already recorded, so keep the cursor for append-only updates. Drops between
+    // passes (e.g. trimming a hidden pane) still invalidate it via the check above.
+    this.lastPut =
+      this.drops === dropsBefore || settledPrefix > this.l1MaxEntries
+        ? {
+            rows: new WeakRef(rows),
+            heights: new WeakRef(heights),
+            width,
+            scale,
+            lookKey,
+            drops: this.drops,
+            settledPrefix,
+            lastTextIndex,
+          }
+        : undefined;
   }
 
   /// Hydrates L1 from disk in a single batched transaction for any finished rows (both their
