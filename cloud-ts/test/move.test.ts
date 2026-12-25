@@ -381,3 +381,16 @@ test("a machine that cannot say whether it is ready is refused in words for the 
     control.requestMachine = asked;
   }
 });
+
+test("ready uses a machine of the caller's, by the same check as to-cloud", async () => {
+  const machineId = app.control.getThread(threadId)!.machineId!;
+  const { teamId } = app.control.getMachine(machineId)!;
+  const chat = { cwd: repo, agent: "claude" as const, agentSessionId: newId("s"), title: "ready" };
+  app.control.updateMachine(machineId, { teamId: "someone-else" });
+  try {
+    await expect(readyForMove(client, chat, { machineId })).rejects.toThrow(`no machine ${machineId}`);
+  } finally {
+    app.control.updateMachine(machineId, { teamId });
+  }
+  expect((await readyForMove(client, chat, { machineId })).machineId).toBe(machineId);
+});

@@ -22,6 +22,7 @@ import type {
   ToCloudResponse,
 } from "@cloud-ts/protocol/ext/move";
 import { MOVE_CHUNK_BYTES, MOVE_MAX_BYTES, MOVE_NS } from "@cloud-ts/protocol/ext/move";
+import { visibleTo } from "../control.ts";
 import { refusalFields } from "../refusal.ts";
 import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, LiveClient, RequestCtx, Routes } from "./types.ts";
@@ -411,6 +412,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           machineId = await machineFor(t, b.size, r.team_id);
         } else if (b.machineId) {
           const m = ctx.control.getMachine(b.machineId);
+          if (m && !visibleTo(rc.principal, m.teamId)) throw new Error(`no machine ${b.machineId}`); // same check as to-cloud
           if (!m || m.state === "deleted" || m.state === "error") {
             const made = await ctx.control.createMachine({ size: b.size ?? "sm", teamId: r.team_id });
             machineId = made.id;

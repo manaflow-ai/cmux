@@ -17,6 +17,7 @@
 // Libraries with their own scrollers (Monaco, @pierre/diffs, @pierre/trees) follow the same rule: hidden at rest and on hover, shown while scrolling.
 
 import { observeRootAttributes } from "./ui/rootAttributeObserver";
+import { observeElementsResize } from "./ui/sharedResizeObserver";
 export type ScrollerStyle = "overlay" | "legacy";
 
 /** On a scrolling element until `SCROLLING_HIDE_MS` after its last scroll. */
@@ -1102,22 +1103,27 @@ export function markSidewaysEdges(box: Element): void {
  * nothing to still. Returns the stop function.
  */
 export function installScrollEdges(element: HTMLElement): () => void {
+  let lastAbove = element.hasAttribute(MORE_ABOVE_ATTRIBUTE);
+  let lastBelow = element.hasAttribute(MORE_BELOW_ATTRIBUTE);
   const update = () => {
     const edges = scrollEdges(element);
-    element.toggleAttribute(MORE_ABOVE_ATTRIBUTE, edges.above);
-    element.toggleAttribute(MORE_BELOW_ATTRIBUTE, edges.below);
+    if (edges.above !== lastAbove) {
+      lastAbove = edges.above;
+      element.toggleAttribute(MORE_ABOVE_ATTRIBUTE, edges.above);
+    }
+    if (edges.below !== lastBelow) {
+      lastBelow = edges.below;
+      element.toggleAttribute(MORE_BELOW_ATTRIBUTE, edges.below);
+    }
   };
   update();
   element.addEventListener("scroll", update, { passive: true });
-  const Observer = element.ownerDocument.defaultView?.ResizeObserver;
-  const observer = Observer ? new Observer(update) : null;
-  if (observer) {
-    observer.observe(element);
-    for (const child of element.children) observer.observe(child);
-  }
+  const targets: Element[] = [element];
+  for (const child of element.children) targets.push(child);
+  const stopResize = observeElementsResize(targets, update);
   return () => {
     element.removeEventListener("scroll", update);
-    observer?.disconnect();
+    stopResize();
   };
 }
 
