@@ -267,7 +267,7 @@ public final class AgentPaneView: NSView {
     ///   - flickerLog: The app's flicker ring file (``AgentPaneShared/flickerLog``); nil (tests) writes none.
     public init?(model: AgentPaneModel, source: AgentPaneSource? = nil, renderRate: AgentPaneRenderRate = .capped,
                  pageHost: Bool = false, testRoot: Bool = false, chromium: (any PageChromiumHosting)? = PageWebView.chromiumHosting,
-                 panelProvider: (any PageProvider)? = nil,
+                 panelProvider: (any PageProvider)? = nil, customizeRoute: PageRoute? = nil,
                  openPanel: MadeAheadOpenPanel? = nil, terminations: AgentPageTerminations? = nil,
                  eventSources: EventSourceProcesses = EventSourceProcesses(), flickerLog: AgentPageFlickerLog? = nil) {
         self.terminations = terminations ?? Self.processGroups.terminations
@@ -297,7 +297,7 @@ public final class AgentPaneView: NSView {
             let resources = AgentPageResources(session: { [weak model] in model?.sessionId }, allowed: servesChatCopy)
             pageResources = resources
             guard let page = AgentPanePageHost.makePage(root: index.deletingLastPathComponent(), testRoot: testRoot, provider: provider, renderRate: renderRate,
-                                                                 chromium: chromium, panelProvider: panelProvider, resources: resources, chatModel: model)
+                                                                 chromium: chromium, panelProvider: panelProvider, customizeRoute: customizeRoute, resources: resources, chatModel: model)
             else { return nil }
             self.page = page
             pageEvents = provider

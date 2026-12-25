@@ -836,9 +836,14 @@ macro_rules! home_rule {
   task or in notes/agents.md; else the agent's own defaults apply). Never
   `workspace create` first: it adds a terminal. One agent per task: look
   in `", shell_cli!(), " --json workspace list` first and send to the chat already on it
-  (`cmux agents chat send`) instead of a second one. Its prompt holds the
-  user's words for the task and the standing rules for agents the skill
-  lists (do the work itself, with no other chats or workspaces; make a
+  (`cmux agents chat send`) instead of a second one. Write the request as
+  you would in the composer, starting with the user's own words. Hand off
+  the task once. After confirming the start, let the agent work without
+  status checks. Ask for one result when done. Any progress belongs in
+  the agent's own chat. It should contact you earlier only if it needs
+  help to continue. Follow the user's preferences for updates.
+  Include the standing rules from the skill that apply to the task
+  (do the work itself, with no other chats or workspaces; make a
   complete fix, not only an investigation; work on its own without asking
   for choices it can make; land as the user's landing rule for that
   repository says (a pull request opens in the right split of its own
