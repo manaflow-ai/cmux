@@ -344,7 +344,17 @@ pub(crate) struct StreamState {
     /// The last presence this socket emitted was not empty: a socket that
     /// ends empties it for the clients ([`StreamState::presence_ended`]).
     presence_shown: bool,
+    /// Events of an op this build's catalog does not have, skipped (RFD 0246
+    /// rule 3: readers skip and count what they do not know; a snapshot
+    /// reload is for a sequence gap, never for novelty).
+    skipped_events: u64,
+    /// The op names skipped so far, each kept once (at most
+    /// [`MAX_SKIPPED_KINDS`]): what a newer owner sends that this build does not read.
+    skipped_kinds: std::collections::BTreeSet<String>,
 }
+
+/// At most this many unknown op names are remembered per stream.
+const MAX_SKIPPED_KINDS: usize = 32;
 
 /// At most this many participants are kept typing per socket (an owner that
 /// sends more is not a real conversation's).
@@ -370,7 +380,28 @@ impl StreamState {
             progressed: false,
             typing: std::collections::BTreeSet::new(),
             presence_shown: false,
+            skipped_events: 0,
+            skipped_kinds: std::collections::BTreeSet::new(),
         }
+    }
+
+    /// Events of an op this build does not know, skipped instead of resynced.
+    #[cfg(test)]
+    pub(crate) fn skipped_events(&self) -> u64 {
+        self.skipped_events
+    }
+
+    /// The op names [`StreamState::skipped_events`] counted, each once.
+    #[cfg(test)]
+    pub(crate) fn skipped_kinds(&self) -> &std::collections::BTreeSet<String> {
+        &self.skipped_kinds
+    }
+
+    /// Snapshots asked for because an applied frame could not be used (not
+    /// counting the first subscribe's or a gap's).
+    #[cfg(test)]
+    pub(crate) fn desyncs(&self) -> u64 {
+        self.mirror.desyncs()
     }
 
     /// True once after a snapshot or an event reached clients: the stream
@@ -683,6 +714,15 @@ impl StreamState {
                     actions.push(StreamAction::Emit(event));
                 }
                 Translated::Nothing => self.progressed = true,
+                // A newer owner's op: its position applied, nothing else
+                // changes for this build's clients, so no snapshot.
+                Translated::Skipped(op) => {
+                    self.progressed = true;
+                    self.skipped_events += 1;
+                    if self.skipped_kinds.len() < MAX_SKIPPED_KINDS {
+                        self.skipped_kinds.insert(op);
+                    }
+                }
                 // The events after it are covered by the snapshot asked for;
                 // a resume before it comes must not skip them.
                 Translated::Resync => {
@@ -750,8 +790,9 @@ impl StreamState {
             }
             Applied::Event(event) => {
                 let (seq, transaction) = (event.seq, event.tx.clone());
+                let op = event.op.clone();
                 let Ok(frame) = serde_json::to_value(&*event) else { return Translated::Resync };
-                match &self.target {
+                let translated = match &self.target {
                     Target::Conversation(conversation) => match conversation_change(&frame) {
                         Some((rev, change)) => Translated::Emit(CloudEvent::ConversationChanged {
                             conversation: conversation.clone(),
@@ -789,15 +830,30 @@ impl StreamState {
                         }),
                         None => Translated::Resync,
                     },
+                };
+                // An op the catalog has that does not map is a real desync;
+                // one it does not have is a newer owner's: skip it.
+                match translated {
+                    Translated::Resync if !known_op(&op) => Translated::Skipped(op),
+                    translated => translated,
                 }
             }
         }
     }
 }
 
+/// The op is in this build's cloud op catalog. Every `conversation.import*`
+/// op counts as known, a newer one too: an import rewrites the history, so
+/// it always resyncs.
+fn known_op(op: &str) -> bool {
+    op.starts_with("conversation.import") || cmux_cloud_wire::op_names::ALL.contains(&op)
+}
+
 enum Translated {
     Emit(CloudEvent),
     Nothing,
+    /// An event of an op this build does not know: skipped and counted.
+    Skipped(String),
     /// The frame applied but has no daemon event: resync from a snapshot.
     Resync,
     /// The snapshot applied but has no daemon event: ask again after the backoff.
