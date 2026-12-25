@@ -173,6 +173,31 @@ pub fn effective_cloud_backend(raw: Option<&str>, api: &str, call: &str) -> Opti
     effective_cloud_backend_with_gate(raw, api, call, allows_debug_cloud_backend_override())
 }
 
+/// The machine calls with a route on Cloud v3. None yet: a call joins this list with its route.
+const ON_CLOUD_V3: &[&str] = &[];
+
+/// The refusal of a machine call that has no route on Cloud v3, for a development build that chose
+/// v3: without it the call runs on the default backend and nobody is told. None for a build that
+/// chose no backend, and for a released build, which has no such choice.
+pub fn refused_on_cloud_v3(raw: Option<&str>, call: &str) -> Option<Failure> {
+    refused_on_cloud_v3_with_gate(raw, call, allows_debug_cloud_backend_override())
+}
+
+fn refused_on_cloud_v3_with_gate(
+    raw: Option<&str>,
+    call: &str,
+    allow_debug_override: bool,
+) -> Option<Failure> {
+    let chosen = allow_debug_override && parse_cloud_backend(raw) == Some("v3");
+    (chosen && is_cloud_vm_call(call) && !ON_CLOUD_V3.contains(&call)).then(|| {
+        Failure::http(
+            501,
+            Some("cloud.not_available".to_owned()),
+            Some(format!("This is not available on Cloud v3 yet ({call}). Nothing was sent.")),
+        )
+    })
+}
+
 pub(crate) fn diagnostics_from_headers(
     headers: &reqwest::header::HeaderMap,
     status_code: u16,
@@ -252,6 +277,9 @@ pub async fn perform_with_diagnostics(
     request: &Request,
     tail: Zeroizing<Vec<u8>>,
 ) -> (Result<Value, Failure>, Option<CloudBackendDiagnostics>) {
+    if let Some(refusal) = refused_on_cloud_v3(request.cloud_backend.as_deref(), &request.call) {
+        return (Err(refusal), None);
+    }
     // The GitHub App status, repository list and clone token send Authorization alone: their team
     // is in the query or the body. The feature flags send no team: the app's flags are the
     // install's and the person's, never a team's. Connect GitHub names its team in the team header, as every op

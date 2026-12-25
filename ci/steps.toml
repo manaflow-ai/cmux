@@ -1278,6 +1278,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-lib/**",
   "cmux-tui/crates/cmux-computer-use/**",
   ".github/workflows/cmux-tui-windows-check.yml",
+  "scripts/ci/new_red_only.sh",
   "scripts/ci/unix_only_on_windows.py",
   "scripts/ci/libc_windows_gnu.txt",
   "tests/test_ci_unix_only_on_windows.py",
@@ -1286,9 +1287,11 @@ ignore = ["**/*.md"]
 run = '''
 rc=0
 python3 -I tests/test_ci_unix_only_on_windows.py || rc=1
-python3 -I scripts/ci/unix_only_on_windows.py --github || rc=1
+# It reads whole crates, so uses the base already had stopped 7 pull requests that had not added them (2026-12-18 to
+# 12-24). Each scan's lines are compared with the base's: a change answers for the uses it adds.
+scripts/ci/new_red_only.sh unix-only-on-windows -- python3 -I scripts/ci/unix_only_on_windows.py --github || rc=1
 # Cover Computer Use before adding it to the shared Windows-check crate list.
-python3 -I scripts/ci/unix_only_on_windows.py --github --crate cmux-tui/crates/cmux-computer-use || rc=1
+scripts/ci/new_red_only.sh unix-only-on-windows -- python3 -I scripts/ci/unix_only_on_windows.py --github --crate cmux-tui/crates/cmux-computer-use || rc=1
 exit "$rc"
 '''
 
@@ -2518,7 +2521,9 @@ if want tt-next-line; then python3 tests/test_next_line.py || status=1; fi
 if want tt-tap-test-health; then python3 tests/test_tap_test_health.py || status=1; fi
 if want tt-pr-lane-coverage; then python3 tests/test_pr_lane_coverage.py || status=1; fi
 if want tt-test-registry; then python3 scripts/ci/validate_test_execution_registry.py --pr-lanes feat-cmux-next --base-sha "$(git rev-parse HEAD^1)" || status=1; fi
-if want tt-swift-test-coverage; then python3 -I scripts/ci/swift_test_coverage.py --base "$(git rev-parse HEAD^1)" || status=1; fi
+# It reads the whole tree, so a target the base left without a runner stopped 14 pull requests that had not added it
+# (2026-12-22 to 12-25). Its lines are compared with the base's: a change answers for the targets it adds.
+if want tt-swift-test-coverage; then scripts/ci/new_red_only.sh tooling-tests-2 -- python3 -I scripts/ci/swift_test_coverage.py --base "$(git rev-parse HEAD^1)" || status=1; fi
 if want tt-swift-test-coverage-tests; then python3 -I tests/test_swift_test_coverage.py || status=1; fi
 if want tt-swift-cloud-http; then python3 -I scripts/cmux-next/swift-cloud-http.py --check || status=1; fi
 if want tt-swift-cloud-http-tests; then python3 -I tests/test_swift_cloud_http.py || status=1; fi
