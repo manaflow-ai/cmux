@@ -54,6 +54,9 @@ test("the agent's note starts on its own line and names each tool the message na
   expect(note.startsWith("\n\n<cmux-tools-context>\n")).toBe(true);
   expect(note).toContain("cmux Computer Use");
   expect(note).toContain("cmux-browser");
+  // The REPL sees and drives the person's tabs in place; the per-tab shell CLI needed a take (2026-12-16).
+  expect(note).toContain("`browser_repl_eval`");
+  expect(note).toContain("tabs.list({ all: true })");
   expect(note.endsWith("</cmux-tools-context>")).toBe(true);
 });
 

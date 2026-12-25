@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 use super::command::{CommandPlan, ParsedCommand};
 use super::{GlobalArgs, OutputMode};
 
-const PAGE: &str = include_str!("video_view.html");
+static PAGE: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("video_view.html"));
 const EXTENSIONS: &[&str] = &["mp4", "m4v", "mov", "webm"];
 const RATES: &[(&str, f64)] =
     &[("0.5", 0.5), (".5", 0.5), ("1", 1.0), ("1.0", 1.0), ("2", 2.0), ("2.0", 2.0)];
@@ -340,13 +340,14 @@ pub(super) fn render(open: &Open) -> String {
     let config = json!({"sources": sources, "loop": open.looping, "rate": open.rate});
     // The template is cut at its placeholders before anything is put in, so a title holding
     // `{{CONFIG}}` stays text. video_tests.rs checks the page has both, once, in this order.
-    let Some((head, rest)) = PAGE.split_once("{{TITLE}}") else {
-        return PAGE.to_owned();
+    let template = PAGE.inflate();
+    let Some((head, rest)) = template.split_once("{{TITLE}}") else {
+        return template;
     };
     let Some((middle, tail)) = rest.split_once("{{CONFIG}}") else {
-        return PAGE.to_owned();
+        return template;
     };
-    let mut page = String::with_capacity(PAGE.len() + 512);
+    let mut page = String::with_capacity(template.len() + 512);
     page.push_str(head);
     page.push_str(&html_escape(&tab_name(open)));
     page.push_str(middle);

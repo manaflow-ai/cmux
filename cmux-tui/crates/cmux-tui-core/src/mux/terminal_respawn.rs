@@ -407,18 +407,26 @@ impl Mux {
 
     /// The checks that need no lock: a host loss with a respawnable reason,
     /// an incarnation, and an owner that respawns. `(cause, incarnation)`.
+    ///
+    /// A start finds a row with no incarnation and no record when the owner
+    /// before it stopped between the reopen of the row and its launch (an app
+    /// that replaces its daemon right after a reboot): that launch is tried
+    /// again. It used to leave the tab dead for good, its shell and agent lost.
     #[cfg(any(unix, windows))]
     pub(super) fn respawn_candidate(
         &self,
         incarnation: Option<&str>,
         end: &TerminalEnd,
-    ) -> Option<(String, String)> {
+    ) -> Option<(String, Option<String>)> {
         let TerminalEnd::HostLost(_) = end else { return None };
         let cause = end.wire_json()["reason"].as_str()?.to_string();
         if !RESPAWN_REASONS.contains(&cause.as_str()) || !self.respawn_enabled() {
             return None;
         }
-        Some((cause, incarnation?.to_string()))
+        if incarnation.is_none() && cause != "missing_record" {
+            return None;
+        }
+        Some((cause, incarnation.map(str::to_string)))
     }
 
     #[cfg(any(unix, windows))]
@@ -450,7 +458,7 @@ impl Mux {
         registry: &WorkspaceRegistry,
         state: &mut State,
         terminal_id: &str,
-        (cause, old_incarnation): (String, String),
+        (cause, old_incarnation): (String, Option<String>),
         end: &TerminalEnd,
     ) -> Option<RespawnDecision> {
         // Act only on the loss this caller saw. A stale caller (the start
@@ -458,7 +466,7 @@ impl Mux {
         // respawn already reopened or that ended in another way meanwhile.
         let record = registry.terminal_record(terminal_id).ok()??;
         if record.lifecycle != TerminalLifecycle::Exited
-            || record.incarnation.as_deref() != Some(old_incarnation.as_str())
+            || record.incarnation != old_incarnation
             || TerminalEnd::from_receipt(record.exit.as_ref()).exit() != end.exit()
         {
             return None;
@@ -509,8 +517,11 @@ impl Mux {
         Some(RespawnDecision::Planned(Box::new(RespawnPlan {
             terminal_id: terminal_id.to_string(),
             public_id,
-            screen_incarnation: Some(old_incarnation.clone()),
-            old_incarnation: Some(old_incarnation),
+            // The launch that was cut off counts as a failed one: its row has
+            // no incarnation left to match.
+            failed_launches: u32::from(old_incarnation.is_none()),
+            screen_incarnation: old_incarnation.clone(),
+            old_incarnation,
             cause,
             slot,
             identity: TabResourceIdentity::new(tab_id, content),
@@ -520,7 +531,6 @@ impl Mux {
             user_restart: false,
             asked: false,
             kept: Vec::new(),
-            failed_launches: 0,
         })))
     }
 
@@ -537,6 +547,8 @@ impl Mux {
         let (old_incarnation, cause) = (plan.old_incarnation.clone(), plan.cause.clone());
         let recorded = plan.recorded.clone();
         let user_restart = plan.user_restart;
+        // A tab parked to start on show stays parked when this start fails.
+        let parked = plan.kept.iter().any(|kept| kept.on_show);
         let again = plan.after_failed_launch();
         let outcome = self.respawn_terminal(plan);
         // The respawning mark of a failed launch stays until the retry rule
@@ -588,10 +600,12 @@ impl Mux {
                 let lost = TerminalEnd::host_lost(crate::terminal_end::respawn_failed_detail(
                     &error, no_pty,
                 ));
+                let mut parked = parked;
                 if no_pty {
                     self.note_pty_exhausted();
                     if !user_restart {
                         self.park_tabs_without_pty(&public_id);
+                        parked = true;
                     }
                 }
                 // A failure before the row reopened leaves the respawnable
@@ -615,7 +629,13 @@ impl Mux {
                     return AfterTurn::Again(Box::new(again));
                 }
                 clear_mark();
-                self.forget_pending_shown(public_id.as_str());
+                // A tab that stays parked lists what it listed parked: its title and
+                // directory (`shown.rs`). Forgotten here, the folder line of a parked
+                // shell whose start found no free PTY went from "~" to nothing until
+                // the next daemon start (2 of 256 per run, pair 2026-12-16).
+                if !parked {
+                    self.forget_pending_shown(public_id.as_str());
+                }
                 self.record_terminal_end(&terminal_id);
                 self.emit(MuxEvent::TreeChanged);
                 AfterTurn::Nothing
@@ -836,7 +856,20 @@ impl Mux {
                 "cmux-tui: terminal {} has a program resume record; respawn prefills {kind:?}",
                 plan.terminal_id
             );
-            if kind == Some(Prefilled::Program) {
+            // The agent's own resume (its hooks' relaunch record) and the
+            // pane's OSC 7577 record of the same session (the agent reporting
+            // through its hooks: its argv names the session id) are one
+            // resume: the record is marked as resuming too, so a later
+            // restart never runs that session a second time (the resumed
+            // agent reports again; a resume that failed is not retried).
+            // Another program's record (a Neovim started later) is left alone.
+            let same_session = record
+                .as_ref()
+                .and_then(|record| record.agent.as_ref())
+                .is_some_and(|(_, session)| program.argv.iter().skip(1).any(|arg| arg == session));
+            if kind == Some(Prefilled::Program)
+                || (kind == Some(Prefilled::Harness) && same_session)
+            {
                 self.mark_program_resuming(&plan.terminal_id, program.owner_pid);
             }
         }

@@ -195,6 +195,43 @@ pub fn is_agent_fill(params: &Value) -> bool {
         && args.and_then(|a| a.get(3)).and_then(Value::as_str) != Some(FILL_STAND_IN)
 }
 
+/// A page-agent `selectOptions` (`locator.selectOption`: `frame.evaluate`
+/// in the agent world with args `["selectOptions", handle, spec]`).
+pub fn is_agent_select(params: &Value) -> bool {
+    let args = params.get("args").and_then(Value::as_array);
+    params.get("world").and_then(Value::as_str) == Some("agent")
+        && args.and_then(|a| a.first()).and_then(Value::as_str) == Some("selectOptions")
+}
+
+/// What a `selectOptions` spec chose, as the caption shows it: each
+/// option's value or label, joined. Options are never secrets.
+pub fn selected_text(params: &Value) -> Option<String> {
+    let spec = params.get("args").and_then(Value::as_array)?.get(2)?.as_array()?;
+    let names: Vec<&str> = spec
+        .iter()
+        .filter_map(|item| {
+            ["valueOrLabel", "value", "label"].iter().find_map(|k| item.get(*k)?.as_str())
+        })
+        .filter(|name| !name.is_empty())
+        .collect();
+    (!names.is_empty()).then(|| Typing::shown(&names.join(", "), false))
+}
+
+/// The modifiers an `input.key` holds (none for any other method).
+pub fn key_modifiers(method: &str, params: &Value) -> Vec<String> {
+    match method {
+        "input.key" => params
+            .get("modifiers")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Publishes one session's inputs on its event sink.
 pub struct InputEmitter {
     session_id: String,
@@ -238,6 +275,20 @@ impl InputEmitter {
             // `locator.fill`'s value, set by the page agent (not a secret's
             // stand-in, which the host's secret typing follows).
             "frame.evaluate" if is_agent_fill(params) => planned(Kind::Type, None, None),
+            // `locator.selectOption`: the cursor goes to the select (the
+            // gate measures it) and the caption shows what it chose.
+            "frame.evaluate" if is_agent_select(params) => planned(Kind::Type, None, None),
+            // `locator.dragTo`: one call carries the whole path, grab first.
+            "input.drag" => {
+                let path = params.get("path").and_then(Value::as_array)?;
+                let from = path.first().and_then(point_of)?;
+                let to = path.last().and_then(point_of)?;
+                let mut pointers = self.pointers.lock().unwrap_or_else(PoisonError::into_inner);
+                let pointer = pointers.entry(target_id.to_owned()).or_default();
+                pointer.last = Some(to);
+                pointer.press = None;
+                planned(Kind::Drag, Some(from), Some(to))
+            }
             "input.key" => match params.get("type").and_then(Value::as_str) {
                 Some("up") => None,
                 _ => planned(Kind::Key, None, None),

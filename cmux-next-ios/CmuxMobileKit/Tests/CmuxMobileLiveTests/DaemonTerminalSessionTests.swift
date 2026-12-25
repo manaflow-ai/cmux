@@ -28,6 +28,9 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     /// `resolve-terminal` answers: terminal id to its surface (nil: the
     /// daemon does not know the command).
     var terminals: [String: Int]? = nil
+    /// `resolve-terminal {tab}` answers (`terminal-by-tab-v1`): `tab_resource_id` to the tab's
+    /// surface (nil: the daemon does not know the field).
+    var tabs: [String: Int]? = nil
     /// The next N `resolve-terminal` answers have a null surface (restoring).
     var restoring = 0
     /// Terminals whose process exited while no surface shows them:
@@ -119,6 +122,14 @@ final class FakeTerminalDaemon: @unchecked Sendable {
                 hostPolicy = policy
             }
             return [reply(["policy": policy])]
+        case "resolve-terminal" where object["tab"] != nil:
+            guard let tabs = lock.withLock({ self.tabs }) else {
+                return [Self.line(["id": id, "ok": false, "error": "bad request: missing field `terminal_id`"])]
+            }
+            guard let tab = object["tab"] as? String, let surface = tabs[tab] else {
+                return [Self.line(["id": id, "ok": false, "error": "terminal_not_found"])]
+            }
+            return [reply(["surface": surface, "tab": tab, "tabs": [tab], "terminal_id": NSNull()])]
         case "resolve-terminal":
             guard let terminals = lock.withLock({ self.terminals }) else {
                 return [Self.line(["id": id, "ok": false, "error": "unknown command resolve-terminal"])]
@@ -1222,12 +1233,15 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         #expect(order.firstIndex(of: "set-client-info")! < order.firstIndex(of: "attach-surface")!)
     }
 
-    @Test func detachedEventEndsTheTerminal() async throws {
+    /// A stream end with no id to ask the Mac by ends the terminal (``DaemonTerminalDetach``):
+    /// the page hears it as an event, and no text goes into the terminal.
+    @Test func detachedEventWithNoIdToAskEndsTheTerminal() async throws {
         let session = DaemonTerminalSession.patient(surface: 7) { throw LinkError(code: "unused", message: "") }
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
-        session.handle(FakeTerminalDaemon.line(["event": "detached", "surface": 7, "reason": "closed"]))
-        #expect(events.contains(.exited(code: 0)))
+        session.handle(FakeTerminalDaemon.line(["event": "detached", "surface": 7]))
+        #expect(events.contains(.closedOnMac))
+        #expect(!events.contains { if case .output = $0 { true } else { false } })
     }
 }
 
@@ -1484,12 +1498,14 @@ func linkDrops(_ channels: ChannelLog, under session: DaemonTerminalSession, rea
         daemon.terminals = [:]
         channels.restoreLink()
         session.reconnect()
-        try await waitUntil { events.contains(.exited(code: 0)) }
+        try await waitUntil { events.contains(.closedOnMac) }
         let text = events.compactMap { event -> String? in
             if case .output(let data) = event { return String(decoding: data, as: UTF8.self) }
             return nil
         }.joined()
-        #expect(text.contains("no longer open on the Mac"))
+        // Said in the page's top toast, never written into the terminal.
+        #expect(!text.contains("no longer open on the Mac"))
+        #expect(!events.contains { if case .exited = $0 { true } else { false } }, "gone is not an exit")
         #expect(session.connectionState != .reattaching(mac: nil), "never stuck reattaching")
         // Never attached to whatever the old number names now.
         #expect(daemon.recorded.filter { $0["cmd"] as? String == "attach-surface" }.count == 1)
@@ -1516,7 +1532,8 @@ func linkDrops(_ channels: ChannelLog, under session: DaemonTerminalSession, rea
             if case .output(let data) = event { return String(decoding: data, as: UTF8.self) }
             return nil
         }.joined()
-        #expect(text.contains("process exited"))
+        // Said in the page's top toast ("Process exited"), never written into the terminal.
+        #expect(!text.contains("exited"))
         #expect(!text.contains("Type to try again"))
         #expect(daemon.recorded.filter { $0["cmd"] as? String == "resolve-terminal" }.count == 1, "no retry round")
     }
@@ -1708,6 +1725,79 @@ final class MutableChannel: LinkChannel, @unchecked Sendable {
         session.send(Data("b".utf8))
         try await waitUntil("b typed") { typed(daemon).last == Data("b".utf8) }
         #expect(typed(daemon) == [Data("a".utf8), Data("b".utf8)])
+    }
+
+    /// A channel the Mac closes right after each attach, again and again: an attach is no proof
+    /// the channel holds, so each drop of one that never held waits the backoff's next delay, and
+    /// past its end the session gives up. Before, every attach cleared the count and the session
+    /// reattached every 250 ms for ever (the second drop's delay, again and again). A caller's
+    /// `reconnect` (a key, Retry, a new link) starts over: its channel's drop goes at once.
+    @Test(.timeLimit(.minutes(1))) func aChannelThatDropsRightAfterEachAttachBacksOffAndGivesUp() async throws {
+        let clock = LinkTestClock()
+        defer { clock.stop() }
+        let daemon = FakeTerminalDaemon()
+        daemon.afterAttach = nil
+        let channels = ChannelLog()
+        let session = session(daemon, channels, clock: clock)
+        defer { session.stop() }
+        // Delays apart from the liveness check's tick, so a sleep on the clock names its waiter.
+        session.reattachBackoff = [1, 2, 4]
+        session.start { _ in }
+        try await waitUntil("the attach") { session.isAttached }
+
+        // The first drop reattaches at once.
+        await channels.last?.close(code: "eof", reason: "daemon channel ended")
+        try await waitUntil("the first reattach") { attaches(daemon) == 2 && session.isAttached }
+        // The clock never moves while a channel is attached: each one drops before it held.
+        for (index, delay) in session.reattachBackoff.enumerated() {
+            await channels.last?.close(code: "eof", reason: "daemon channel ended")
+            let due = clock.now.advanced(by: .seconds(delay))
+            try await waitUntil("quick drop \(index + 2) waits \(delay) s") { clock.isSleeping(until: due) }
+            #expect(attaches(daemon) == index + 2, "reattached before the backoff's delay")
+            clock.advance(by: .seconds(delay))
+            try await waitUntil("reattach \(index + 3)") { attaches(daemon) == index + 3 && session.isAttached }
+        }
+        // Past the backoff's end: the session gives up and says so.
+        await channels.last?.close(code: "eof", reason: "daemon channel ended")
+        try await waitUntil("the session gives up") {
+            if case .failed = session.connectionState { true } else { false }
+        }
+        #expect(attaches(daemon) == session.reattachBackoff.count + 2)
+
+        // The person's Retry starts over: it attaches, and its channel's first drop goes at once.
+        session.reconnect()
+        try await waitUntil("the person's reattach") { session.isAttached }
+        let attached = attaches(daemon)
+        await channels.last?.close(code: "eof", reason: "daemon channel ended")
+        try await waitUntil("a reattach at once") { attaches(daemon) == attached + 1 && session.isAttached }
+    }
+
+    /// A channel that held ``DaemonTerminalSession/attachHeldAfter`` proved the link: its drop
+    /// reattaches at once, after earlier quick drops too.
+    @Test(.timeLimit(.minutes(1))) func aChannelThatHeldReattachesAtOnceAfterQuickDrops() async throws {
+        let clock = LinkTestClock()
+        defer { clock.stop() }
+        let daemon = FakeTerminalDaemon()
+        daemon.afterAttach = nil
+        let channels = ChannelLog()
+        let session = session(daemon, channels, clock: clock)
+        defer { session.stop() }
+        session.reattachBackoff = [1, 2, 4]
+        session.start { _ in }
+        try await waitUntil("the attach") { session.isAttached }
+        await channels.last?.close(code: "eof", reason: "daemon channel ended")
+        try await waitUntil("the first reattach") { attaches(daemon) == 2 && session.isAttached }
+        await channels.last?.close(code: "eof", reason: "daemon channel ended")
+        let due = clock.now.advanced(by: .seconds(1))
+        try await waitUntil("the quick drop waits") { clock.isSleeping(until: due) }
+        clock.advance(by: .seconds(1))
+        try await waitUntil("the second reattach") { attaches(daemon) == 3 && session.isAttached }
+
+        // This one holds (the liveness check pings the quiet channel; the Mac answers).
+        try await SessionClockDriver(clock: clock, session: session).run(for: DaemonTerminalSession.attachHeldAfter)
+        #expect(session.isAttached)
+        await channels.last?.close(code: "eof", reason: "daemon channel ended")
+        try await waitUntil("a reattach at once") { attaches(daemon) == 4 && session.isAttached }
     }
 
     /// (ii) The attach channel goes silent (its writes vanish) with a key on

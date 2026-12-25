@@ -220,12 +220,11 @@ final class SSHPTYRun: Sendable {
 
     /// The output so far once it matches `pattern`; throws when the run ends first or `seconds` pass.
     @concurrent func waitFor(_ pattern: String, seconds: Int) async throws -> String {
-        _ = try Regex(pattern)
+        let regex = try NSRegularExpression(pattern: pattern)
         let output = output
         let match: @Sendable () -> String? = {
-            guard let regex = try? Regex(pattern) else { return nil }
             let text = output.text
-            return text.contains(regex) ? text : nil
+            return regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil ? text : nil
         }
         let changes = changes
         return try await withDeadline(.seconds(seconds), label: "secrets receiver") {

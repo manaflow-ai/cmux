@@ -3,11 +3,13 @@
 //! the app's chat menu and the Cloud hand's gateway manage routes through the
 //! daemon. The store is `crate::routes`.
 //!
-//! Who may call them: `add`, `edit`, `remove` and `restore` change where a
-//! harness sends prompts and which secret it sends, so only the unix socket
-//! may call them (the app's host calls them over it from a user action). The
-//! local app may read (`list`, `show`), `test` and pick a route
-//! (`default.set`, `chat/route.set`). Web and peer may call none of them.
+//! Who may call them: `add`, `edit`, `remove`, `restore` and `test` mutate
+//! where a harness sends prompts/secrets or probe endpoints with resolved
+//! secrets, so all five require a proved-person connection (`conn.is_person()`,
+//! checked by `check_access`), and `add`/`edit`/`remove`/`restore` additionally
+//! require the unix socket (`Origin::Local`). The local app may read (`list`,
+//! `show`) and pick a route (`default.set`, `chat/route.set`). Web and peer
+//! may call none of them.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -171,18 +173,60 @@ fn builtin_metadata(dir: Option<&Path>, bindings: &routes::Bindings) -> Value {
     Value::Object(map)
 }
 
+struct SessionRouteInfo {
+    session_id: String,
+    workspace: Option<String>,
+    family: String,
+    chat_store: Option<std::path::PathBuf>,
+    has_home: bool,
+}
+
 fn list_response(
     dir: Option<&Path>,
     state: &Path,
-    session_info: Option<(String, Option<String>, String)>,
+    session_info: Option<SessionRouteInfo>,
 ) -> Value {
     let (list, problems) = routes::load(dir);
     let bindings = routes::bindings(state);
     let (active, family) = match session_info {
-        Some((session_id, workspace, family)) => {
-            let active = routes::bound_route(&bindings, &session_id, workspace.as_deref(), &family)
-                .map(|(id, scope)| json!({"routeId": id, "scope": scope}));
-            (active, Some(family))
+        Some(info) => {
+            let mut active = routes::bound_route(
+                &bindings,
+                &info.session_id,
+                info.workspace.as_deref(),
+                &info.family,
+            );
+            // A started chat pinned to a non-shared account home stays on that account even if
+            // the family default moved later; reflect its actual account instead of a stale default.
+            if info.has_home {
+                let bound_route_obj =
+                    active.as_ref().and_then(|(id, _)| routes::find(dir, id).ok());
+                let bound_conflicts = bound_route_obj.as_ref().is_some_and(|route| {
+                    crate::route_account::switch_allowed(info.chat_store.as_deref(), route).is_err()
+                });
+                if let Some(store) = info.chat_store.as_deref() {
+                    let needs_store_route = bound_conflicts
+                        || (active.is_none()
+                            && !(info.family == "codex"
+                                && crate::route_shadow::codex_base().is_some_and(|base| {
+                                    crate::route_shadow::shares_conversations(store, &base)
+                                })));
+                    if needs_store_route {
+                        active = list
+                            .iter()
+                            .find(|r| {
+                                !is_builtin_route_id(&r.id)
+                                    && r.serves(&info.family)
+                                    && r.file.account_home.as_deref().map(Path::new) == Some(store)
+                            })
+                            .map(|r| (r.id.clone(), "chat"));
+                    }
+                } else if bound_conflicts {
+                    active = None;
+                }
+            }
+            let active = active.map(|(id, scope)| json!({"routeId": id, "scope": scope}));
+            (active, Some(info.family))
         }
         None => (None, None),
     };
@@ -205,6 +249,22 @@ fn list_response(
         "builtins": builtins,
         "kinds": routes::RouteKind::ALL.iter().map(|k| k.as_str()).collect::<Vec<_>>(),
     })
+}
+
+pub(super) fn check_access(m: &str, conn: &super::Conn, params: &Value) -> Result<(), RpcError> {
+    if conn.is_person() {
+        return Ok(());
+    }
+    let what = match m {
+        method::MUX_ROUTE_ADD => "adding a route",
+        method::MUX_ROUTE_EDIT => "editing a route",
+        method::MUX_ROUTE_REMOVE => "removing a route",
+        method::MUX_ROUTE_RESTORE => "restoring a route",
+        method::MUX_ROUTE_TEST if params["listModels"] == true => "checking a model connection",
+        method::MUX_ROUTE_TEST => "testing a route",
+        _ => return Ok(()),
+    };
+    Err(conn.person_only(what))
 }
 
 pub(super) async fn handle(
@@ -247,7 +307,15 @@ pub(super) async fn handle(
                     let meta = s.meta();
                     let family = hub.config.read().await.family(&meta.harness).unwrap_or_default();
                     let workspace = meta.session_env.get("CMUX_WORKSPACE_ID").cloned();
-                    Some((s.id.clone(), workspace, family))
+                    let has_home = crate::route_account::has_home(&meta);
+                    let chat_store = meta.chat_store.clone();
+                    Some(SessionRouteInfo {
+                        session_id: s.id.clone(),
+                        workspace,
+                        family,
+                        chat_store,
+                        has_home,
+                    })
                 }
                 None => None,
             };
@@ -316,7 +384,9 @@ pub(super) async fn handle(
                     {
                         file.cloud_enabled = old.cloud_enabled;
                     }
-                    if file.kind == routes::RouteKind::ClaudeToken {
+                    if old.kind == routes::RouteKind::ClaudeToken
+                        || file.kind == routes::RouteKind::ClaudeToken
+                    {
                         if file.kind != old.kind || file.secret != old.secret {
                             return Err(routes::RouteError::BadParams(
                                 "sign in with Claude Code on this machine".into(),

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "queue.correctionIncomplete" : {
+      "comment" : "Agent pane notice when a correction sent during a turn could only be partly recovered after restart and was withheld.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "تعذرت استعادة تصحيحك بالكامل. يُرجى إرساله مرة أخرى."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ispravku nije bilo moguće u potpunosti vratiti. Pošaljite je ponovo."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Din rettelse kunne ikke gendannes i sin helhed. Send den igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Korrektur konnte nicht vollständig wiederhergestellt werden. Bitte sende sie erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your correction couldn’t be restored in full. Please send it again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "No se pudo recuperar tu corrección por completo. Vuelve a enviarla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Impossible de restaurer votre correction en entier. Veuillez la renvoyer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Non è stato possibile recuperare tutta la correzione. Inviala di nuovo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "修正内容の一部を復元できませんでした。もう一度送信してください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "មិនអាចស្ដារការកែតម្រូវរបស់អ្នកបានទាំងស្រុងទេ។ សូមផ្ញើម្ដងទៀត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "수정 내용을 완전히 복원하지 못했습니다. 다시 보내 주세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Rettelsen din kunne ikke gjenopprettes i sin helhet. Send den på nytt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nie udało się przywrócić całej poprawki. Wyślij ją ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Não foi possível recuperar sua correção por completo. Envie-a novamente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Не удалось полностью восстановить ваше исправление. Отправьте его ещё раз."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "กู้คืนข้อความแก้ไขของคุณได้ไม่ครบ โปรดส่งอีกครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Düzeltmeniz tamamen geri yüklenemedi. Lütfen tekrar gönderin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Не вдалося повністю відновити ваше виправлення. Надішліть його ще раз."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Không thể khôi phục đầy đủ nội dung chỉnh sửa của bạn. Vui lòng gửi lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "无法完整恢复你的更正内容。请重新发送。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "無法完整還原你的更正內容。請重新傳送。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

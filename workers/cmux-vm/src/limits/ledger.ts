@@ -102,6 +102,8 @@ export const IdempotencyRecord = Schema.Struct({
   clientFingerprint: Schema.optional(Schema.String),
   generated: Schema.optional(GeneratedCreation),
   progress: Progress,
+  /** Opaque token of the request holding the lease, fencing stale renew/abandon/advance calls. */
+  holder: Schema.optional(Schema.String),
   /** While pending: when the claim lapses if its request died. */
   leaseUntilMs: Schema.Number,
   expiresMs: Schema.Number,
@@ -157,6 +159,15 @@ export const describeCreationState = async (storage: LedgerStorage, key: string)
   if (p === undefined) return "no record";
   return p.phase === "creating" || p.phase === "cancelled" ? `${p.phase}, dispatch ${p.dispatch?.state ?? "none"}` : p.phase;
 };
+const withHolder = (record: IdempotencyRecord, holder: string | undefined): IdempotencyRecord => ({
+  fingerprint: record.fingerprint,
+  ...(record.clientFingerprint === undefined ? {} : { clientFingerprint: record.clientFingerprint }),
+  ...(record.generated === undefined ? {} : { generated: record.generated }),
+  progress: record.progress,
+  ...(holder === undefined ? {} : { holder }),
+  leaseUntilMs: record.leaseUntilMs,
+  expiresMs: record.expiresMs,
+});
 const putRecord = (storage: LedgerStorage, key: string, record: IdempotencyRecord) => storage.put(key,
   record.generated === undefined ? record : { ...record, progress: { phase: "generated", value: record.progress } },
 );
@@ -262,7 +273,7 @@ export class TenantLedger {
       const record = readRecord(await storage.get(`idem:${key}`));
       if (record?.progress.phase === "pending") return true;
       if (record?.progress.phase !== "claimed" || record.leaseUntilMs > nowMs) return false;
-      await putRecord(storage, `idem:${key}`, { ...record, progress: { phase: "pending" }, leaseUntilMs: 0 });
+      await putRecord(storage, `idem:${key}`, withHolder({ ...record, progress: { phase: "pending" }, leaseUntilMs: 0 }, undefined));
       return true;
     });
   }
@@ -274,7 +285,7 @@ export class TenantLedger {
       if (record?.progress.phase === "done" && record.progress.vmId === vmId) return;
       if (record?.progress.phase !== "creating" || record.progress.vmId !== vmId || record.progress.cancelRequested === true) throw new Error("allocation intent changed");
       await storage.delete(`reserve:${record.progress.reservationId}`);
-      await putRecord(storage, `idem:${key}`, { ...record, progress: { phase: "done", vmId }, leaseUntilMs: nowMs, expiresMs: Math.max(record.expiresMs, nowMs + IDEMPOTENCY_TTL_MS) });
+      await putRecord(storage, `idem:${key}`, withHolder({ ...record, progress: { phase: "done", vmId }, leaseUntilMs: nowMs, expiresMs: Math.max(record.expiresMs, nowMs + IDEMPOTENCY_TTL_MS) }, undefined));
     });
   }
 
@@ -435,7 +446,7 @@ export class TenantLedger {
   }
 
   /** Claims `key` for a request with `fingerprint`, or reports what an earlier request with the key did. */
-  async begin(key: string, fingerprint: string, nowMs: number, clientFingerprint?: string, generated?: GeneratedCreation): Promise<IdempotencyBegin> {
+  async begin(key: string, fingerprint: string, nowMs: number, clientFingerprint?: string, generated?: GeneratedCreation, holder?: string): Promise<IdempotencyBegin> {
     return this.storage.transaction(async (storage) => {
       const storageKey = `idem:${key}`;
       const raw = await storage.get(storageKey), record = readRecord(raw);
@@ -449,7 +460,7 @@ export class TenantLedger {
         if (record.progress.phase === "done" || record.progress.phase === "snapshotDone") return { state: "resume", progress: record.progress };
         if (record.leaseUntilMs > nowMs) return (record.progress.phase === "creating" || record.progress.phase === "capturing") ? { state: "in_progress", progress: record.progress } : { state: "in_progress" };
         if (record.progress.phase === "snapshotted" || record.progress.phase === "creating" || record.progress.phase === "capturing") {
-          await putRecord(storage, storageKey, { ...record, leaseUntilMs: nowMs + IDEMPOTENCY_LEASE_MS });
+          await putRecord(storage, storageKey, withHolder({ ...record, leaseUntilMs: nowMs + IDEMPOTENCY_LEASE_MS }, holder));
           return { state: "resume", progress: record.progress };
         }
       }
@@ -458,6 +469,7 @@ export class TenantLedger {
         ...(clientFingerprint === undefined ? {} : { clientFingerprint }),
         ...(generated === undefined ? {} : { generated }),
         progress: { phase: "claimed" },
+        ...(holder === undefined ? {} : { holder }),
         leaseUntilMs: nowMs + IDEMPOTENCY_LEASE_MS,
         expiresMs: nowMs + IDEMPOTENCY_TTL_MS,
     });
@@ -467,7 +479,7 @@ export class TenantLedger {
   }
 
   /** Records progress under a claimed key. A finished record (`done`, `snapshotDone`) also ends the claim. */
-  async advance(key: string, progress: IdempotencyProgress, nowMs: number): Promise<void> {
+  async advance(key: string, progress: IdempotencyProgress, nowMs: number, holder?: string): Promise<void> {
     await this.storage.transaction(async (storage) => {
       const storageKey = `idem:${key}`;
       const record = readRecord(await storage.get(storageKey));
@@ -478,6 +490,7 @@ export class TenantLedger {
         throw new Error("a completed idempotency record cannot change");
       }
       if (record.leaseUntilMs <= nowMs) throw new Error("idempotency claim expired");
+      if (record.holder !== holder) throw new Error("idempotency claim expired");
       if (record.progress.phase === "creating") {
         const prior = record.progress;
         if (progress.phase === "creating" && (progress.vmId !== prior.vmId || progress.reservationId !== prior.reservationId || progress.context !== prior.context || progress.createdBy !== prior.createdBy || progress.snapshotId !== prior.snapshotId || !sameValue(progress.dispatch, prior.dispatch) || progress.cancelRequested !== prior.cancelRequested || (prior.intent !== undefined && !sameValue(progress.intent, prior.intent)))) throw new Error("allocation intent changed");
@@ -500,21 +513,23 @@ export class TenantLedger {
       if (record.generated !== undefined && (progress.phase === "creating" || progress.phase === "capturing" || progress.phase === "snapshotted")) {
         await storage.put(`${generatedPrefix(record.generated.scope)}${record.generated.cursor}`, { key, generated: record.generated });
       }
-      await putRecord(storage, storageKey, {
+      const terminal = progress.phase === "done" || progress.phase === "snapshotDone";
+      await putRecord(storage, storageKey, withHolder({
         ...record,
         progress,
-        expiresMs: progress.phase === "done" || progress.phase === "snapshotDone" ? Math.max(record.expiresMs, nowMs + IDEMPOTENCY_TTL_MS) : record.expiresMs,
-        leaseUntilMs: progress.phase === "done" || progress.phase === "snapshotDone" ? nowMs : nowMs + IDEMPOTENCY_LEASE_MS,
-      });
+        expiresMs: terminal ? Math.max(record.expiresMs, nowMs + IDEMPOTENCY_TTL_MS) : record.expiresMs,
+        leaseUntilMs: terminal ? nowMs : nowMs + IDEMPOTENCY_LEASE_MS,
+      }, terminal ? undefined : record.holder));
     });
   }
 
-  /** Heartbeat of the request holding `key`: extends a live, unfinished claim. A lapsed claim is not revived. */
-  async renew(key: string, nowMs: number): Promise<void> {
+  /** Heartbeat of the request holding `key`: extends a live, unfinished claim. A lapsed or superseded claim is not revived. */
+  async renew(key: string, nowMs: number, holder?: string): Promise<void> {
     await this.storage.transaction(async (storage) => {
       const storageKey = `idem:${key}`;
       const record = readRecord(await storage.get(storageKey));
       if (record === undefined || record.leaseUntilMs <= nowMs) return;
+      if (record.holder !== holder) return;
       if (record.progress.phase === "done" || record.progress.phase === "snapshotDone" || record.progress.phase === "cancelled") return;
       await putRecord(storage, storageKey, { ...record, leaseUntilMs: nowMs + IDEMPOTENCY_LEASE_MS });
     });
@@ -523,14 +538,18 @@ export class TenantLedger {
   /**
    * Ends a claim whose request failed. A key with no progress is forgotten so
    * the client can retry it; a fork that kept a snapshot stays resumable.
+   * Only the request holding the claim may abandon it; a late abandon from a
+   * lapsed holder leaves a successor claim and lease intact.
    */
-  async abandon(key: string, nowMs: number): Promise<void> {
+  async abandon(key: string, nowMs: number, holder?: string): Promise<void> {
     await this.storage.transaction(async (storage) => {
       const storageKey = `idem:${key}`;
       const record = readRecord(await storage.get(storageKey));
       if (record === undefined) return;
+      if (record.holder !== holder) return;
+      if (record.progress.phase === "done" || record.progress.phase === "snapshotDone" || record.progress.phase === "cancelled") return;
       if (record.progress.phase === "claimed") await storage.delete(storageKey);
-      else await putRecord(storage, storageKey, { ...record, leaseUntilMs: nowMs });
+      else await putRecord(storage, storageKey, withHolder({ ...record, leaseUntilMs: Math.min(record.leaseUntilMs, nowMs) }, undefined));
     });
   }
 

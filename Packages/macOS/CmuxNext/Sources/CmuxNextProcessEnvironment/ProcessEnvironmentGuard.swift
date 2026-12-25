@@ -1,5 +1,5 @@
 import os
-import CmuxNextCompat
+import Atomics
 
 /// The one gate for this process's environment writes (setenv, unsetenv).
 ///
@@ -19,9 +19,9 @@ public final class ProcessEnvironmentGuard: Sendable {
 
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "environment")
 
-    private let frozen = Atomic<Bool>(false)
-    private let reported = Atomic<Bool>(false)
-    private let checkedWrites = Atomic<Int>(0)
+    private let frozen = ManagedAtomic<Bool>(false)
+    private let reported = ManagedAtomic<Bool>(false)
+    private let checkedWrites = ManagedAtomic<Int>(0)
     private let performsWrites: Bool
     private let onViolation: @Sendable (String) -> Void
 
@@ -58,7 +58,7 @@ public final class ProcessEnvironmentGuard: Sendable {
             onViolation(message)
             return
         }
-        checkedWrites.add(1, ordering: .acquiringAndReleasing)
+        checkedWrites.wrappingIncrement(by: 1, ordering: .acquiringAndReleasing)
         if performsWrites { body() }
     }
 }

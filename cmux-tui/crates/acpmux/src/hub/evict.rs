@@ -574,6 +574,7 @@ impl Hub {
 
     /// One pass of the idle reaper: every chat due leaves memory (at most [`EVICT_AT_ONCE`]).
     pub(super) fn evict_idle_chats(&self) -> usize {
+        crate::usage_stats::prune_transcript_index(crate::store::now_ms());
         let Some(after) = self.evicted.after() else { return 0 };
         let after = u64::try_from(after.as_nanos()).unwrap_or(u64::MAX);
         let now = self.clock_now();
@@ -646,10 +647,14 @@ impl Hub {
         }
         self.evicted.lock().insert(id.clone(), row);
         sessions.remove(&id);
+        // Clear per-session static caches while `sessions` is still locked so a concurrent
+        // rehydration of `id` cannot insert fresh state that this eviction would then delete.
+        forget_evicted_session_caches(&id);
         drop(sessions);
         drop(order);
         self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        self.store.forget_evicted(&id);
         self.chat_activity_cache.invalidate();
         self.evicted.evictions.fetch_add(1, Ordering::Relaxed);
         tracing::debug!(session = %id, "evicted: an idle chat is a row");
@@ -774,6 +779,30 @@ pub(super) fn with_usage_field(text: &str, stats: Option<&str>) -> Option<String
     }
     out.push('}');
     Some(out)
+}
+
+/// Releases all per-session static in-memory caches when a chat closes.
+pub(super) fn forget_session_caches(session_id: &str) {
+    super::bridge::forget_delivered_ids(session_id);
+    super::cache_alarm::forget(session_id);
+    super::sidecars::forget(session_id);
+    super::sidecars_turn::forget(session_id);
+    super::stalled_turn::forget(session_id);
+    super::plan_first::forget(session_id);
+    super::turn_frames::shape::forget(session_id);
+}
+
+/// Releases per-session static caches on idle eviction while preserving any queued
+/// `sidecars_turn` reminders owed to the chat's next prompt.
+fn forget_evicted_session_caches(session_id: &str) {
+    super::bridge::forget_delivered_ids(session_id);
+    super::cache_alarm::forget(session_id);
+    super::sidecars::forget(session_id);
+    super::sidecars_turn::forget_if_no_pending(session_id);
+    super::stalled_turn::forget(session_id);
+    super::plan_first::forget(session_id);
+    super::turn_frames::shape::forget(session_id);
+    super::spend_burn::forget(session_id);
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

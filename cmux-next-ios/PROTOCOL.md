@@ -35,7 +35,7 @@ approval keys are unchanged, so a Mac keeps its approvals: it stores keys, not s
   `454ecd03-1db2-4050-845e-4ce5b0cd9895` (primary) and the production project
   `9790718f-14cd-4f7e-824d-eaf527a82b82`, so dev and production app builds share
   it. The token's `iss` picks the project; signature, `iss`
-  (`https://api.stack-auth.com/api/v1/projects/<id>`) and `aud` (`<id>`) are then
+  (`https://api.stack-auth.com/api/v1/projects/<id>`, or the same path on `https://api.hexclave.com`, Stack's other name) and `aud` (`<id>`) are then
   checked against that project only. Other projects, anonymous users,
   restricted users (Stack's `is_restricted`, e.g. sign-up not finished; their
   tokens are signed by keys outside the default JWKS) and mismatched
@@ -1487,24 +1487,43 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   among the frames and bound its inflate (hostd `link_deflate.rs`, phone
   `DeflatedMessage.swift`). An older Mac ignores the argument and sends text.
 
-  **acpmux compression (`zstd-stream-v1`, added 2026-11-24, backward compatible).**
-  A phone that also sends `"compressions":"zstd-stream-v1,deflate"` (a JSON array
-  of names reads the same) gets every message from a Mac that lists
-  `zstd-stream-v1` (Capabilities), any size, through one zstd stream kept for
-  the channel's life: level 3, a 1 MiB window (window log 20), no checksum, no
-  dictionary, flushed after each message. Each message is one envelope:
-  `0x01`, the text length (u32 big-endian), the zstd length (u32 big-endian),
-  then the flushed zstd bytes. JSON never starts with `0x01`. The envelopes
-  decode only in order, each after every earlier one on the channel; the
-  phone's decoder refuses a window over 1 MiB, a text over 64 MiB and any
-  envelope that does not decode to exactly its text length, and a refusal
-  loses the context, so the phone closes the channel and opens a new one
-  (hostd `link_zstd.rs`, codec cmux-mobile-link `zstd_stream.rs`, phone
-  cmux-mobile-link-ffi `ZstdStreamDecoder`). A Mac before it reads only
-  `compression` and sends deflate envelopes or text; a phone that sends no
-  `compressions` gets those as before. Chat events are mostly under deflate's
-  16 KiB floor and crossed as text; through the stream they cost about 15 % of
-  their raw bytes (real acpmux session events, 2026-11-24).
+  **acpmux compression (`zstd-stream-v2`, added 2026-12-18, backward compatible).**
+  A phone that also sends `"compressions":"zstd-stream-v2,deflate"` (a JSON array
+  of names reads the same) gets every message from a Mac that knows it (its host
+  lists `zstd-stream-v2` in `version`), any size, through one zstd stream kept for
+  the channel's life: level 3, a 16 MiB window (window log 24), long-distance
+  matching, no checksum, no content size, flushed after each message. Each message
+  is one envelope: `0x01`, the text length (u32 big-endian), the zstd length (u32
+  big-endian), then the flushed zstd bytes. JSON never starts with `0x01`. The
+  envelopes decode only in order, each after every earlier one on the channel.
+  - **The answer is the first byte.** A Mac that chose the stream sends every
+    message on the channel as an envelope (its own replies and a binary passthrough
+    too), so the phone asks without waiting for `version`: a first byte `0x01` is
+    the stream, anything else is a Mac that ignored `compressions` and is read as
+    before (deflate envelopes or text). A Mac before it reads only `compression`;
+    a phone that sends no `compressions` (or the unshipped 1 MiB `zstd-stream-v1`)
+    gets deflate envelopes or text as before.
+  - **Where it is read.** Below Swift, in the phone's link (cmux-mobile-link
+    `stream_zstd.rs`, read by cmux-mobile-link-ffi `ChannelHandle.recv` and each
+    connection of `open_acpmux_split`): Swift gets each message whole. The reader
+    refuses a window over 16 MiB, a text over 64 MiB, a zstd length past zstd's
+    bound for its text, and any envelope that does not decode to exactly its text
+    length; a refusal loses the context, so the channel closes (`protocol`) and the
+    phone opens it again. The shared connection and the chat lane's ask, each
+    its own channel with its own stream; the body lane's (a prompt's image) keeps
+    deflate. So a link holds at most two 16 MiB windows on the phone, and the Mac
+    about 18 MiB per streamed channel (the window, its hash tables and the
+    long-distance table).
+  - **Measured** (a real 80 MB chat history, one JSON event per line; 2026-12-18,
+    Apple M-series, libzstd 1.5.7 through Python's `compression.zstd`,
+    `scripts/measure/acpmux-zstd-stream.py`): read as 1 MiB pages, 17.7 MB as
+    deflate envelopes, 8.3 MB through the stream (0.3 s to encode, 0.05 s to
+    decode); 4 MiB pages 17.6 MB against 8.3 MB; the same history as live events,
+    one message each, 40.4 MB against 9.6 MB. A 2 MiB window (zstd's default at
+    level 3) kept 12.3 MB. For the choice of codec: the whole history as one
+    unflushed stream is 7.2 MB with zstd (long window) in 0.13 s and 7.5 MB with
+    brotli (quality 4, 16 MiB window) in 0.8 s; zstd encodes six times faster on
+    the Mac and decodes in the phone's Rust link like the other streams.
 
   Keeping context across messages is WebSocket permessage-deflate's context
   takeover: a message that repeats something sent earlier on the channel comes
@@ -1586,6 +1605,15 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
     one an earlier header gave for this file (its modification time in ms) and the
     offset is inside it. Otherwise the read starts at 0 and the header's `offset`
     says so, so a reader never joins bytes of two different files.
+  - `offset` with `if_tag` (added 2026-12-20, backward compatible): as HTTP's
+    `Range` with `If-Range`. The bytes start at `offset` when `if_tag` is the file's
+    `tag` now, or `*` (whatever the file is now: a web page's `Range: bytes=N-` for a
+    file the phone has not read, with no `length` 0 read first), and the offset is
+    inside the file; another tag reads from 0. Given, `if_tag` rules instead of
+    `modified`. The header always says the file's `tag` and the `offset` sent, so a
+    reader that joins reads checks them. A Mac before this ignores `if_tag` and
+    answers from 0 (with `{"size"}` alone before ranges): a phone that wanted a part
+    reads the header's `offset`, and closes the channel or skips to its offset.
   - `tag` is what a kept copy is checked against: it changes whenever the bytes may
     have (size, modification and status-change times to the nanosecond, inode,
     volume). The phone keeps a finished read with its tag (`PreviewCopyCache`, per
@@ -1716,7 +1744,18 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   (2026-10-20; before, `replaced`). The phone opens an evicted tab again when
   it is shown (at its current address), and on a new link it opens only the
   tab on screen, never every tab it holds (transport-verify-20261019.md
-  defect 7). `url` must be an allowed address (below; otherwise the channel
+  defect 7). `"preview": true` (a phone only, `browser-preview-v1`, 2026-12-16) asks
+  for a preview host, the hidden page of one card picture, which never costs another
+  host: when the host limit is reached the open closes `no_room` instead of stopping a
+  host, a tab that needs room stops a preview host before any other (its channel closes
+  `evicted`), and hostd stops the host (its processes go and its work folder is removed)
+  when its channel closes, or 20 s after it opened (`preview_timeout`). A preview host
+  is never kept for the next capture: each starts its own, one at a time on the Mac: a
+  second preview host is refused `no_room`, and one starts only once every host the app
+  was asked to stop has exited (`browser_gone`; a host takes seconds to quit), waited
+  for up to 10 s, then `no_room`. Its video always rides the
+  channel, never the media lane, and a preview never takes over a tab's own host nor a
+  tab a preview's (`bad_request`). `url` must be an allowed address (below; otherwise the channel
   closes `bad_request`, or on a Mac before T45 also `forbidden` or
   `not_found`, with the sentence the phone shows as its reason), and a Mac
   with no browser host refuses with `unavailable`.
@@ -1826,6 +1865,17 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   it takes the lane back, starting at a keyframe (2026-10-20). An older hostd
   forwards it without moving the lane. A hostd without
   the lane, or an older one, ignores the field and streams on the channel.
+  **Card previews** (phone, 2026-12-15): a browser tab the phone has no picture of gets its
+  grid card's picture from one hidden page, only on a Mac that says `browser-preview-v1`
+  (a Mac that does not is never asked: its cards keep the pictures the phone already has).
+  The phone opens `browser {"tab": "cardpreview-<id>", "video": "channel", "preview": true}`
+  (a new name per capture; its video on the channel, so it never takes the media lane),
+  sends `rb.open` at the phone's page size with `max_fps` 10, `rb.visibility {visible: true}`
+  and `rb.navigate` to the tab's address, keeps one decoded frame once `rb.page` says the
+  load ended, and closes the channel. One capture at a time, closed at once when any page
+  opens (`BrowserCardQueue`). Each capture is one real load of the page from the Mac, also
+  when it is cancelled after `rb.navigate` went out. A close `no_room` or `evicted` ends the
+  phone's captures for that visit of the grid.
   `"video_tag": N` (u32, random per channel): hostd appends it to each of
   this tab's lane access units as an H.264 SEI NAL unit after the slices
   (user data unregistered, UUID `cmux-mobile-vid1` in ASCII (16 bytes), then N as 8
@@ -2036,7 +2086,9 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
 - `folders` (2026-12-04, `folders-v1`; SECURITY.md `folders`): the folders this
   Mac's cmux app can read, for a paired phone. Since T45 (2026-12-06) no
   per-phone grant gates it: the phone's first-use alert on each Mac only
-  informs the person, and `list` needs no `grant` first.
+  informs the person, and `list` needs no `grant` first. Since T99
+  (2026-12-15) a phone shows no alert by default: its Allow All Macs is on
+  until the person turns it off, and it sends `allowed_up_front`.
   `{"op", ...}`, one data frame, then `eof`:
   - `{"op":"status"}` → `{"v":1, "granted", "home", "full_disk"}`: whether this
     Mac recorded this phone's grant (since T45 it gates nothing), the Mac's
@@ -2154,10 +2206,11 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `phone-page-v1` | hostd `version` | (2026-11-24) The host routes agents' `browser.page.*` calls to a tab the phone shows itself (`phone-page`, the phone opens it; RFD 0089). |
 | `mailbox-send-v1` | hostd `version` | (2026-11-24) The Mac's mailbox takes `send` (a chat message) and `compose` (a queue action) items, held up to 24 hours and applied once, in each phone's order: a phone routes a send to the mailbox only to a Mac that listed it on its last link. |
 | `bundle-v1` | hostd `version` | (2026-11-24) The host serves `bundle`: an attachment upload (`put`) or file open (`get`) as sealed content-defined chunks, so a file the far end already holds costs one round trip and its manifest. |
-| `zstd-stream-v1` | hostd `version` | (2026-11-24) An `acpmux` channel opened with `args.compressions` listing `zstd-stream-v1` carries every message through one zstd stream kept for the channel's life (`0x01` envelopes, PROTOCOL.md "acpmux compression"). |
+| `zstd-stream-v2` | hostd `version` | (2026-12-18) An `acpmux` channel opened with `args.compressions` listing `zstd-stream-v2` carries every message through one zstd stream kept for the channel's life, 16 MiB window (`0x01` envelopes, PROTOCOL.md "acpmux compression"). `zstd-stream-v1` (1 MiB window, 2026-11-24) was never listed by a shipped host. |
 | `api-describe-v1` | hostd `version` | (2026-11-27) The host serves `api`: every method a phone may call on this Mac with its JSON Schemas (`list`, `describe`, `llms`), so a phone checks what this Mac answers instead of its version (cmux-mobile-api). |
 | `browser-stream-v1` | hostd `version` | The host streams browser tabs (`browser`); listed only when the Mac has a browser host. |
 | `browser-video-track-v1` | hostd `version` | With `browser-stream-v1`: `browser {"video":"track"}` carries the page's video on the media lane (WebRTC, and WireGuard since 2026-10-14). |
+| `browser-preview-v1` | hostd `version` | With `browser-stream-v1`: `browser {"preview": true}` is a preview host: refused `no_room` when every host is in use, another preview host runs or a stopped host has not exited yet; stopped first when a tab needs room, and stopped when its channel closes or after 20 s. The phone takes card pictures only from a Mac that says it. |
 | `surface-stream-v1` | hostd `version` | (2026-10-22) The host streams the Mac's phone tabs' simulators (`surface`); listed only when the Mac app streams simulators. |
 | `cloud-desktop-v1` | hostd `version` | (2026-11-02) `surface` also streams an owned Cloud machine's desktop, view only, on the key `c~<machine_id>~<team_id>`. |
 | `mac-display-v1` | hostd `version` | (2026-11-23) `surface` also streams this Mac's own display as rd/1 on the link, view only, on the key `d~<display>` (CGDirectDisplayID, 0 the main display); served while Share This Mac is on. |
@@ -2710,7 +2763,7 @@ Mechanisms, phone first, then the Mac:
   and nothing covers it: none of its own sheets (Files and Links, the photo
   picker, the file importer, the camera), not its own chat face (Show Chat
   keeps the terminal built behind it), no sheet of its workspace that takes
-  the screen (Command Palette, New Agent Chat With…, Screen Sharing, Move Tab
+  the screen (Command Palette, Screen Sharing, Move Tab
   to Workspace…, Add Tab to Group…, the saved groups), and no system UI over
   the app while it stays in the foreground (the app switcher, Control Center,
   Notification Center, a system alert, Face ID: `willResignActive` until

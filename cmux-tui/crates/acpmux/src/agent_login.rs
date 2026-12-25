@@ -76,20 +76,19 @@
 //!
 //! Nothing here logs, traces, records or answers a code, key or token.
 
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
-
+pub(crate) mod account;
 #[path = "agent_login/antigravity.rs"]
 mod antigravity;
 pub mod antigravity_home;
@@ -1331,15 +1330,14 @@ pub async fn start_in_flow(
         Agent::OpenCode => vec![],
     };
     let mut cmd = cli.command(&args, &folder.0);
-    if agent == Agent::Antigravity && home.is_some() {
-        // agy keeps a Google sign-in in the person's keychain whatever `--gemini-dir` says: an
-        // added account signs in from a private home, so its token lands in its own store
-        // (antigravity_home.rs) and the default login's is never replaced.
-        let private = antigravity_home::private_home(&store).map_err(|e| {
-            LoginError::new(reason::FAILED, format!("make the account's private home: {e}"))
-        })?;
-        cmd.env("HOME", private)
-            .env(antigravity_home::FILE_TOKENS.0, antigravity_home::FILE_TOKENS.1);
+    if agent == Agent::Antigravity {
+        antigravity::suppress_browser_open(&folder.0, &mut cmd)?;
+        if home.is_some() {
+            let env = antigravity_home::account_env(&store).map_err(|e| {
+                LoginError::new(reason::FAILED, format!("make the account's private home: {e}"))
+            })?;
+            cmd.envs(env);
+        }
     }
     if agent == Agent::Claude {
         let shim = folder.browser_shim().map_err(|e| {

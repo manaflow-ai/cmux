@@ -73,7 +73,11 @@ fn an_antigravity_invoke_subagent_call_is_a_subagent_that_outlives_its_call() {
     assert_eq!(first["task"], "Workspace Explorer");
     assert_eq!(first["prompt"], PROMPT);
     assert_eq!(first["toolCallId"], CALL);
-    assert!(first.get("background").is_none(), "its turn ends it: {running:?}");
+    assert_eq!(
+        first["background"],
+        json!(true),
+        "invoke_subagent always runs in the background: {running:?}"
+    );
     assert_eq!(tree.running_now(true), vec![(CALL, Some("Workspace Explorer"))]);
 
     let mut completed = call("completed");
@@ -335,4 +339,195 @@ fn invoke_subagent_with_conversation_id_survives_parent_turn_end() {
     // Parent turn ends (`end_foreground`): background Antigravity child stays live!
     tree.end_foreground();
     assert_eq!(tree.running_now(false), vec![(CALL, Some("Workspace Explorer"))]);
+}
+
+/// Newer `agy acp` builds stream child tool calls (`tool_call`, `tool_call_update`,
+/// `background_task_update`) under the parent chat's `sessionId` with `toolCallId` prefixed by the
+/// child conversation UUID (`"<child_uuid>:<call_id>"`). Bound children route to their spawning
+/// `invoke_subagent` call id; unbound/grandchild UUID prefixes still tag `_meta.acpmux.subagent`
+/// so they never leak into the parent transcript or split a streaming parent reply.
+#[test]
+fn antigravity_child_prefixed_tool_calls_route_to_subagent_and_never_parent() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    annotate(&mut tree, call("in_progress"));
+    let mut completed = call("completed");
+    completed["rawOutput"] = json!({"conversationId": CHILD_CID});
+    annotate(&mut tree, completed);
+
+    for update in [
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": format!("{CHILD_CID}:call_3581754690321301512"),
+            "name": "read_file",
+            "kind": "read",
+            "status": "pending",
+            "title": "Read latency.jsonl"
+        }),
+        json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": format!("{CHILD_CID}:call_3581754690321301512"),
+            "name": "read_file",
+            "kind": "read",
+            "status": "completed",
+            "title": "Read latency.jsonl"
+        }),
+        json!({
+            "sessionUpdate": "background_task_update",
+            "toolCallId": format!("{CHILD_CID}:call_3136690065999102530"),
+            "state": "completed",
+            "exitCode": 0
+        }),
+    ] {
+        let params = annotate_params(&mut tree, update);
+        assert_eq!(
+            params.pointer("/_meta/acpmux/subagent"),
+            Some(&json!(CALL)),
+            "bound child update must route to its spawning invoke_subagent id: {params}"
+        );
+    }
+
+    // An unbound/grandchild UUID-prefixed tool call still gets attributed as a subagent.
+    let grandchild = annotate_params(
+        &mut tree,
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": format!("{CHILD_CID_TWO}:call_999"),
+            "name": "run_command",
+            "status": "pending"
+        }),
+    );
+    assert_eq!(
+        grandchild.pointer("/_meta/acpmux/subagent"),
+        Some(&json!(CHILD_CID_TWO)),
+        "unbound UUID-prefixed child tool call must still be scoped as a subagent: {grandchild}"
+    );
+
+    // Parent's own tool calls (no prefix, or prefixed with parent's own UUID) stay parent-owned.
+    for parent_tcid in ["call_parent_own_1".to_owned(), format!("{CHAT}:call_parent_own_2")] {
+        let parent = annotate_params(
+            &mut tree,
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": parent_tcid,
+                "name": "read_file",
+                "status": "pending"
+            }),
+        );
+        assert!(
+            parent.pointer("/_meta/acpmux/subagent").is_none(),
+            "parent tool call must not be tagged as a subagent: {parent}"
+        );
+    }
+}
+
+/// When `agy acp` omits `rawOutput`/`content` on `invoke_subagent` completion, binding the
+/// discovered child `conversationId` promotes it to background work, routes `<child_uuid>:call_*`
+/// updates to the spawning call id, and allows `manage_subagents` (`kill`) to cancel it.
+#[test]
+fn binding_omitted_conversation_id_routes_child_calls_and_enables_kill() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    annotate(&mut tree, call("in_progress"));
+    // `completed` without `rawOutput`/`content` (real `agy acp` wire shape).
+    let started = annotate(&mut tree, call("completed"));
+    assert_eq!(started[0]["state"], "running");
+    assert!(started[0].get("agentId").is_none());
+    assert_eq!(tree.antigravity_unlinked_running().len(), 1);
+
+    assert!(tree.bind_antigravity_conversation(CALL, CHILD_CID));
+    assert!(!tree.bind_antigravity_conversation(CALL, CHILD_CID), "idempotent rebind");
+    assert!(tree.antigravity_unlinked_running().is_empty());
+    assert_eq!(tree.antigravity_running(), vec![(CALL.to_owned(), CHILD_CID.to_owned())]);
+    assert_eq!(tree.running_antigravity_children().len(), 1);
+
+    let child = annotate_params(
+        &mut tree,
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": format!("{CHILD_CID}:call_12345"),
+            "name": "run_command",
+            "status": "pending"
+        }),
+    );
+    assert_eq!(child.pointer("/_meta/acpmux/subagent"), Some(&json!(CALL)));
+
+    let killed = annotate(
+        &mut tree,
+        json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_kill_1",
+            "name": "manage_subagents",
+            "status": "completed",
+            "args": {"Action": "kill", "ConversationIds": [CHILD_CID]}
+        }),
+    );
+    assert_eq!(killed.len(), 1, "{killed:?}");
+    assert_eq!(killed[0]["id"], CALL);
+    assert_eq!(killed[0]["state"], "cancelled");
+    assert!(tree.running_now(true).is_empty());
+}
+
+/// On replay (`live == false`), `self.running` is not populated; a follow-up nameless
+/// `tool_call_update` carrying `conversationId` must still record `agentId` and `background`.
+#[test]
+fn replayed_nameless_invoke_update_preserves_conversation_id() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    let mut start = json!({"sessionId": CHAT, "update": call("in_progress")});
+    tree.annotate_live(&mut start, false);
+    let mut launch = json!({
+        "sessionId": CHAT,
+        "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": CALL,
+            "status": "completed",
+            "rawOutput": {"conversationId": "child-conv-replayed-1"}
+        }
+    });
+    tree.annotate_live(&mut launch, false);
+    let events = launch
+        .pointer("/_meta/acpmux/subagents")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["agentId"], "child-conv-replayed-1");
+    assert_eq!(events[0]["background"], true);
+    assert_eq!(
+        tree.antigravity_conversation_for(None, Some(CALL)).as_deref(),
+        Some("child-conv-replayed-1")
+    );
+}
+
+/// Even when `agy acp` omits `rawOutput`/`content` on `invoke_subagent` completion (so no child
+/// `conversationId` is bound yet), the subagent is still `background: true` and survives parent
+/// turn end (`end_foreground`) and daemon restart adoption (`adopt`) with its pending prompt/role.
+#[test]
+fn unlinked_invoke_subagent_is_background_and_survives_turn_end_and_adopt() {
+    let mut log_tree = SubagentTree::default();
+    log_tree.set_own(Some(CHAT));
+    let started = annotate(&mut log_tree, call("in_progress"));
+    assert_eq!(started[0]["background"], json!(true));
+    let completed = annotate(&mut log_tree, call("completed"));
+    assert_eq!(completed[0]["state"], "running");
+    assert_eq!(completed[0]["background"], json!(true));
+    assert_eq!(log_tree.background_running(), 1);
+
+    // Parent turn ends / next turn starts: unlinked Antigravity child MUST stay running.
+    log_tree.end_foreground();
+    assert_eq!(log_tree.running_now(false), vec![(CALL, Some("Workspace Explorer"))]);
+    assert_eq!(log_tree.antigravity_unlinked_running().len(), 1);
+
+    // Adoption into a fresh daemon tree preserves both `antigravity.agents` and `pending_spawns`.
+    let mut live = SubagentTree::default();
+    live.set_own(Some(CHAT));
+    live.adopt(log_tree);
+    assert_eq!(live.background_running(), 1);
+    assert_eq!(live.running_now(false), vec![(CALL, Some("Workspace Explorer"))]);
+    let unlinked = live.antigravity_unlinked_running();
+    assert_eq!(unlinked.len(), 1);
+    assert_eq!(unlinked[0].0, CALL);
+    assert_eq!(unlinked[0].1.as_deref(), Some(PROMPT));
+    assert_eq!(unlinked[0].2.as_deref(), Some("Workspace Explorer"));
 }

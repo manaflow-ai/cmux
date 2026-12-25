@@ -225,11 +225,14 @@ extension CloudDaemon {
     public static func workerMachines(baseURL: URL, accessToken: @escaping @Sendable () async throws -> String,
                                       teamID: @escaping TeamID, appVersion: String = "cmux-next", machineIO: CloudMachineIO? = nil,
                                       installToken: (@Sendable () async throws -> String)? = nil,
-                                      buildSpace: CMUXBuildSpaceState = .nightly) -> CloudDaemon {
+                                      buildSpace: CMUXBuildSpaceState = .nightly,
+                                      cloudBackend: CloudBackendSelection? = nil,
+                                      cloudBackendDiagnostics: CloudBackendDiagnosticState = CloudBackendDiagnosticState()) -> CloudDaemon {
         var daemon = CloudDaemon(baseURL: baseURL, tokens: { (try await accessToken(), "") }, teamID: teamID, appVersion: appVersion,
-                                 sendsStackSession: false, buildSpace: buildSpace)
+                                 sendsStackSession: false, buildSpace: buildSpace, cloudBackend: cloudBackend)
         daemon.machineIO = machineIO
         daemon.installToken = installToken
+        daemon.cloudBackendDiagnostics = cloudBackendDiagnostics
         return daemon
     }
 
@@ -238,7 +241,7 @@ extension CloudDaemon {
 
     /// The daemon's `machine.io` exec (`POST /v1/cloud/machines/{id}/exec`): runs `command` in the machine's shell.
     /// The route caps `timeoutMs` at 5 minutes.
-    public func exec(_ id: String, command: String, timeoutMs: Int = 30_000) async throws -> CloudExecResult {
+    @concurrent public func exec(_ id: String, command: String, timeoutMs: Int = 30_000) async throws -> CloudExecResult {
         try await machine("exec", id, ["command": command, "timeout_ms": timeoutMs], timeout: .milliseconds(timeoutMs) + .seconds(5))
     }
 
@@ -248,7 +251,7 @@ extension CloudDaemon {
     /// `cloud_model_github_setup_retry`); any other refusal is thrown as it came. These refusals come before the command
     /// runs, so each try runs it once. Set Up GitHub during boot (Leo, 2026-12-01: "expect that new VMs on creation
     /// already have that sort of thing there").
-    public func execWhileComingUp(_ id: String, command: String, timeoutMs: Int) async throws -> CloudExecResult {
+    @concurrent public func execWhileComingUp(_ id: String, command: String, timeoutMs: Int) async throws -> CloudExecResult {
         struct Ask: Encodable { var code: String, attempt: Int, elapsedMs: Int }
         struct Wait: Decodable { var retryAfterMs: Int? }
         let clock = ContinuousClock(), began = clock.now
@@ -282,7 +285,7 @@ extension CloudDaemon {
     }
 
     /// Lists a guest directory.
-    public func listFiles(_ id: String, path: String) async throws -> [CloudFileEntry] {
+    @concurrent public func listFiles(_ id: String, path: String) async throws -> [CloudFileEntry] {
         struct List: CloudServerModel {
             static var cloudModelKind: String { "file_entries" }
             var entries: [CloudFileEntry]
@@ -292,12 +295,12 @@ extension CloudDaemon {
     }
 
     /// Reads a guest file; its bytes come back base64 in the JSON answer.
-    public func readFile(_ id: String, path: String) async throws -> CloudFileContents {
+    @concurrent public func readFile(_ id: String, path: String) async throws -> CloudFileContents {
         try await machine("read", id, ["path": path], timeout: .seconds(120))
     }
 
     /// Writes a guest file atomically.
-    public func writeFile(_ id: String, path: String, data: Data, mode: Int? = nil) async throws {
+    @concurrent public func writeFile(_ id: String, path: String, data: Data, mode: Int? = nil) async throws {
         var request: [String: any Sendable] = ["path": path, "data_base64": data.base64EncodedString()]
         if let mode { request["mode"] = mode }
         _ = try await machine("write", id, request, timeout: .seconds(120), as: Ignored.self)
@@ -311,7 +314,7 @@ extension CloudDaemon {
         _ = try await machine("remove", id, ["path": path], timeout: .seconds(120), as: Ignored.self)
     }
 
-    public func statFile(_ id: String, path: String) async throws -> CloudFileStat {
+    @concurrent public func statFile(_ id: String, path: String) async throws -> CloudFileStat {
         try await machine("stat", id, ["path": path], timeout: .seconds(20))
     }
 

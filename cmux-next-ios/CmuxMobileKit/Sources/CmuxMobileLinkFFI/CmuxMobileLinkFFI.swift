@@ -4551,6 +4551,290 @@ public func FfiConverterTypeWorkspacesListStore_lower(_ value: WorkspacesListSto
 
 
 
+
+
+/**
+ * The Mac host's encoder of the acpmux zstd stream (cmux-mobile-link `StreamEncoder`, which
+ * cmux-mobile-host's `acpmux_framing.rs` runs per channel), so the phone's Swift tests read
+ * the bytes a Mac sends, not a copy of the format.
+ */
+public protocol ZstdStreamEncoderProtocol: AnyObject, Sendable {
+    
+    /**
+     * `text` as the stream's next envelope, as the Mac sends it.
+     */
+    func envelope(text: Data) throws  -> Data
+    
+}
+/**
+ * The Mac host's encoder of the acpmux zstd stream (cmux-mobile-link `StreamEncoder`, which
+ * cmux-mobile-host's `acpmux_framing.rs` runs per channel), so the phone's Swift tests read
+ * the bytes a Mac sends, not a copy of the format.
+ */
+open class ZstdStreamEncoder: ZstdStreamEncoderProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_zstdstreamencoder(self.handle, $0) }
+    }
+public convenience init() {
+    let handle =
+        try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_constructor_zstdstreamencoder_new($0
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_zstdstreamencoder(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * `text` as the stream's next envelope, as the Mac sends it.
+     */
+open func envelope(text: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeCmuxMobileError_lift) {
+    uniffi_cmux_mobile_link_ffi_fn_method_zstdstreamencoder_envelope(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(text),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeZstdStreamEncoder: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = ZstdStreamEncoder
+
+    public static func lift(_ handle: UInt64) throws -> ZstdStreamEncoder {
+        return ZstdStreamEncoder(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: ZstdStreamEncoder) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ZstdStreamEncoder {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: ZstdStreamEncoder, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeZstdStreamEncoder_lift(_ handle: UInt64) throws -> ZstdStreamEncoder {
+    return try FfiConverterTypeZstdStreamEncoder.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeZstdStreamEncoder_lower(_ value: ZstdStreamEncoder) -> UInt64 {
+    return FfiConverterTypeZstdStreamEncoder.lower(value)
+}
+
+
+
+
+
+
+/**
+ * The phone's reader of an `acpmux` channel opened with `compressions` listing
+ * `zstd-stream-v2`, as the channel's `recv` uses it: the link's data frames in, the Mac's
+ * messages out, each whole (from a Mac that chose the stream) or each frame as it came (from
+ * one that did not). Swift's transport tests feed it frames [`ZstdStreamEncoder`] made.
+ */
+public protocol ZstdStreamReaderProtocol: AnyObject, Sendable {
+    
+    /**
+     * The messages `frame` completes, in order. An error loses the stream: every later call
+     * fails too, and the channel must reopen.
+     */
+    func feed(frame: Data) throws  -> [Data]
+    
+}
+/**
+ * The phone's reader of an `acpmux` channel opened with `compressions` listing
+ * `zstd-stream-v2`, as the channel's `recv` uses it: the link's data frames in, the Mac's
+ * messages out, each whole (from a Mac that chose the stream) or each frame as it came (from
+ * one that did not). Swift's transport tests feed it frames [`ZstdStreamEncoder`] made.
+ */
+open class ZstdStreamReader: ZstdStreamReaderProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_zstdstreamreader(self.handle, $0) }
+    }
+public convenience init() {
+    let handle =
+        try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_constructor_zstdstreamreader_new($0
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_zstdstreamreader(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * The messages `frame` completes, in order. An error loses the stream: every later call
+     * fails too, and the channel must reopen.
+     */
+open func feed(frame: Data)throws  -> [Data]  {
+    return try  FfiConverterSequenceData.lift(try rustCallWithError(FfiConverterTypeCmuxMobileError_lift) {
+    uniffi_cmux_mobile_link_ffi_fn_method_zstdstreamreader_feed(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(frame),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeZstdStreamReader: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = ZstdStreamReader
+
+    public static func lift(_ handle: UInt64) throws -> ZstdStreamReader {
+        return ZstdStreamReader(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: ZstdStreamReader) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ZstdStreamReader {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: ZstdStreamReader, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeZstdStreamReader_lift(_ handle: UInt64) throws -> ZstdStreamReader {
+    return try FfiConverterTypeZstdStreamReader.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeZstdStreamReader_lower(_ value: ZstdStreamReader) -> UInt64 {
+    return FfiConverterTypeZstdStreamReader.lower(value)
+}
+
+
+
+
 /**
  * One lane of a bandwidth window (`cmux_mobile_link::bandwidth::LaneWindow`).
  */
@@ -7221,7 +7505,10 @@ public struct RepairLine: Equatable, Hashable {
     public var on: Bool
     /**
      * What turned it on: `resent` (segments sent again), `lost` or `gap` (datagrams missing on
-     * the way in); `clean` when it turned off.
+     * the way in); `clean` when it turned off. After it, in the same words the Mac's host
+     * logs: the resends taken back, and the delay window, bytes on the wire and segments
+     * waiting of the connection that waits most (`sending taken_back=0 window=4800 ...`).
+     * They ride in this field so the record keeps its shape.
      */
     public var why: String
     public var resent: UInt64
@@ -7243,7 +7530,10 @@ public struct RepairLine: Equatable, Hashable {
          */turned: Bool, on: Bool, 
         /**
          * What turned it on: `resent` (segments sent again), `lost` or `gap` (datagrams missing on
-         * the way in); `clean` when it turned off.
+         * the way in); `clean` when it turned off. After it, in the same words the Mac's host
+         * logs: the resends taken back, and the delay window, bytes on the wire and segments
+         * waiting of the connection that waits most (`sending taken_back=0 window=4800 ...`).
+         * They ride in this field so the record keeps its shape.
          */why: String, resent: UInt64, lost: UInt64, gaps: UInt64, 
         /**
          * The tunnel's counters now.
@@ -7796,6 +8086,148 @@ public func FfiConverterTypeTerminalChatPairing_lift(_ buf: RustBuffer) throws -
 #endif
 public func FfiConverterTypeTerminalChatPairing_lower(_ value: TerminalChatPairing) -> RustBuffer {
     return FfiConverterTypeTerminalChatPairing.lower(value)
+}
+
+
+/**
+ * The page flags and last claim sent to the terminal session.
+ */
+public struct TerminalSizeClaimState: Equatable, Hashable {
+    public var pageShown: Bool
+    public var appActive: Bool
+    public var covered: Bool
+    public var obscured: Bool
+    public var neighbour: Bool
+    public var everShown: Bool
+    public var claims: Bool
+    public var releaseAtNs: Int64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(pageShown: Bool, appActive: Bool, covered: Bool, obscured: Bool, neighbour: Bool, everShown: Bool, claims: Bool, releaseAtNs: Int64?) {
+        self.pageShown = pageShown
+        self.appActive = appActive
+        self.covered = covered
+        self.obscured = obscured
+        self.neighbour = neighbour
+        self.everShown = everShown
+        self.claims = claims
+        self.releaseAtNs = releaseAtNs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TerminalSizeClaimState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalSizeClaimState: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalSizeClaimState {
+        return
+            try TerminalSizeClaimState(
+                pageShown: FfiConverterBool.read(from: &buf), 
+                appActive: FfiConverterBool.read(from: &buf), 
+                covered: FfiConverterBool.read(from: &buf), 
+                obscured: FfiConverterBool.read(from: &buf), 
+                neighbour: FfiConverterBool.read(from: &buf), 
+                everShown: FfiConverterBool.read(from: &buf), 
+                claims: FfiConverterBool.read(from: &buf), 
+                releaseAtNs: FfiConverterOptionInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TerminalSizeClaimState, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.pageShown, into: &buf)
+        FfiConverterBool.write(value.appActive, into: &buf)
+        FfiConverterBool.write(value.covered, into: &buf)
+        FfiConverterBool.write(value.obscured, into: &buf)
+        FfiConverterBool.write(value.neighbour, into: &buf)
+        FfiConverterBool.write(value.everShown, into: &buf)
+        FfiConverterBool.write(value.claims, into: &buf)
+        FfiConverterOptionInt64.write(value.releaseAtNs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalSizeClaimState_lift(_ buf: RustBuffer) throws -> TerminalSizeClaimState {
+    return try FfiConverterTypeTerminalSizeClaimState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalSizeClaimState_lower(_ value: TerminalSizeClaimState) -> RustBuffer {
+    return FfiConverterTypeTerminalSizeClaimState.lower(value)
+}
+
+
+/**
+ * The state transition at an injected instant.
+ */
+public struct TerminalSizeClaimUpdate: Equatable, Hashable {
+    public var state: TerminalSizeClaimState
+    public var claims: Bool?
+    public var recheckAtNs: Int64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(state: TerminalSizeClaimState, claims: Bool?, recheckAtNs: Int64?) {
+        self.state = state
+        self.claims = claims
+        self.recheckAtNs = recheckAtNs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TerminalSizeClaimUpdate: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalSizeClaimUpdate: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalSizeClaimUpdate {
+        return
+            try TerminalSizeClaimUpdate(
+                state: FfiConverterTypeTerminalSizeClaimState.read(from: &buf), 
+                claims: FfiConverterOptionBool.read(from: &buf), 
+                recheckAtNs: FfiConverterOptionInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TerminalSizeClaimUpdate, into buf: inout [UInt8]) {
+        FfiConverterTypeTerminalSizeClaimState.write(value.state, into: &buf)
+        FfiConverterOptionBool.write(value.claims, into: &buf)
+        FfiConverterOptionInt64.write(value.recheckAtNs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalSizeClaimUpdate_lift(_ buf: RustBuffer) throws -> TerminalSizeClaimUpdate {
+    return try FfiConverterTypeTerminalSizeClaimUpdate.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalSizeClaimUpdate_lower(_ value: TerminalSizeClaimUpdate) -> RustBuffer {
+    return FfiConverterTypeTerminalSizeClaimUpdate.lower(value)
 }
 
 
@@ -10493,6 +10925,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceData: FfiConverterRustBuffer {
+    typealias SwiftType = [Data]
+
+    public static func write(_ value: [Data], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterData.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Data] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Data]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterData.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeBandwidthLane: FfiConverterRustBuffer {
     typealias SwiftType = [BandwidthLane]
 
@@ -11135,6 +11592,28 @@ public func tailscaleConnected() -> Bool  {
 })
 }
 /**
+ * Domain and ordered fields separated by single NUL bytes.
+ */
+public func approvalBytes(domain: String, parts: [String]) -> Data  {
+    return try!  FfiConverterData.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_approval_bytes(
+        FfiConverterString.lower(domain),
+        FfiConverterSequenceString.lower(parts),$0
+    )
+})
+}
+/**
+ * Digest of the answer as sent. A JSON null (no answer) signs an empty field.
+ * Invalid input returns None, distinct from an absent answer.
+ */
+public func approvalDigest(json: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_approval_digest(
+        FfiConverterString.lower(json),$0
+    )
+})
+}
+/**
  * How long held events wait, for the phone's timer.
  */
 public func chiefHoldLimitMs() -> UInt64  {
@@ -11334,6 +11813,28 @@ public func terminalChatSwap(facts: TerminalChatFacts, shown: TabFace, to: TabFa
 })
 }
 /**
+ * The default debounce delay in milliseconds.
+ */
+public func terminalSizeClaimDefaultDelayMs() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_size_claim_default_delay_ms($0
+    )
+})
+}
+/**
+ * Advance the pure claim reducer. Instants are signed nanoseconds relative to a Swift-owned
+ * origin, so this function never owns or sleeps on a clock.
+ */
+public func terminalSizeClaimUpdate(state: TerminalSizeClaimState, delayNs: Int64, nowNs: Int64) -> TerminalSizeClaimUpdate  {
+    return try!  FfiConverterTypeTerminalSizeClaimUpdate_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_size_claim_update(
+        FfiConverterTypeTerminalSizeClaimState_lower(state),
+        FfiConverterInt64.lower(delayNs),
+        FfiConverterInt64.lower(nowNs),$0
+    )
+})
+}
+/**
  * Answers one `vnc_*` op: `request` and the answer are JSON.
  */
 public func vncJson(operation: String, request: String)throws  -> String  {
@@ -11399,6 +11900,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_tailscale_connected() != 55466) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_approval_bytes() != 39077) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_approval_digest() != 50919) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_chief_hold_limit_ms() != 4455) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11445,6 +11952,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_chat_swap() != 57193) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_size_claim_default_delay_ms() != 14686) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_size_claim_update() != 64028) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_vnc_json() != 29563) {
@@ -11568,6 +12081,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkobserver_on_event() != 31759) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_zstdstreamencoder_envelope() != 43363) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_zstdstreamreader_feed() != 22877) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_browserobserver_on_frame() != 17549) {
@@ -11778,6 +12297,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_dialcancel_new() != 17136) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_zstdstreamencoder_new() != 49807) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_zstdstreamreader_new() != 41853) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_chieforder_new() != 60946) {

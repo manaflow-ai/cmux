@@ -646,3 +646,111 @@ fn the_turn_header_starts_at_the_turns_start_record_not_its_prompt() {
         !ops.iter().any(|op| matches!(&op.change, Change::Row(row) if row.kind == RowKind::Group))
     );
 }
+
+#[test]
+fn a_refused_private_steer_has_a_durable_notice_but_ordinary_refusals_do_not() {
+    let mut state = State::default();
+    let ops = run(
+        &mut state,
+        &[
+            mux(1, "prompt_refused", r#"{"promptId":"r","error":"busy"}"#),
+            mux(
+                2,
+                "prompt_refused",
+                r#"{"promptId":"q","errorCode":"correction_incomplete","error":"raw"}"#,
+            ),
+        ],
+    );
+    let notices: Vec<_> = ops
+        .iter()
+        .filter_map(|op| match &op.change {
+            Change::Row(row) if !row.open && row.kind == RowKind::Notice => {
+                row.fields.get("notice")
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notices, [r#""correction_incomplete""#]);
+}
+
+#[test]
+fn a_failed_result_can_have_a_non_string_error_code() {
+    for code in ["-32000", "-32603", r#"{"serverOverloaded":{}}"#, "null"] {
+        let mut state = State::default();
+        let msg =
+            format!(r#"{{"promptId":"p","turnId":"p","status":"failed","errorCode":{code}}}"#);
+        let ops = run(&mut state, &[prompt(1, "p"), mux(2, "turn_result", &msg)]);
+        assert!(
+            ops.iter().any(|op| matches!(&op.change, Change::Row(row)
+            if row.fields.get("notice").is_some_and(|v| v == r#""turn_result""#))),
+            "{code}: {ops:?}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_private_steer_retires_the_echo_and_permits_receiving_the_same_id_again() {
+    let mut state = State::default();
+    let echo = r#"{"promptId":"q","turnId":"p","steer":true,"text":"earlier"}"#;
+    let ops = run(
+        &mut state,
+        &[
+            prompt(1, "p"),
+            mux(2, "user_message", echo),
+            mux(3, "prompt_refused", r#"{"promptId":"q","errorCode":"correction_incomplete"}"#),
+            mux(4, "turn_result", r#"{"promptId":"p","turnId":"p","status":"cancelled"}"#),
+        ],
+    );
+    let retired = user_row(&ops, "q");
+    assert!(!retired.contains_key("steerPromptId"));
+    assert!(!retired.contains_key("steer"));
+    let retry = run(&mut state, &[prompt(5, "r"), mux(6, "user_message", echo)]);
+    assert!(
+        retry.iter().any(|op| matches!(&op.change, Change::Row(row)
+        if row.kind==RowKind::User && row.open && row.fields.contains_key("steerPromptId")
+            && !ops.iter().any(|prior| matches!(&prior.change, Change::Row(p) if p.id == row.id)))),
+        "{retry:?}"
+    );
+}
+
+#[test]
+fn a_refused_private_steer_shows_resend_in_a_closed_group() {
+    let mut state = State::default();
+    let ops = run(
+        &mut state,
+        &[
+            prompt(1, "p"),
+            mux(2, "turn_started", r#"{"turnId":"p","promptId":"p"}"#),
+            mux(
+                3,
+                "user_message",
+                r#"{"promptId":"q","turnId":"p","steer":true,"text":"correct this"}"#,
+            ),
+            mux(4, "prompt_refused", r#"{"promptId":"q","errorCode":"correction_incomplete"}"#),
+            mux(5, "turn_result", r#"{"turnId":"p","promptId":"p","status":"cancelled"}"#),
+        ],
+    );
+    let notice = ops
+        .iter()
+        .find_map(|op| match &op.change {
+            Change::Row(row)
+                if row.fields.get("notice").is_some_and(|v| v == r#""correction_incomplete""#) =>
+            {
+                Some(row)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let final_group = ops
+        .iter()
+        .rev()
+        .find_map(|op| match &op.change {
+            Change::Row(row) if Some(row.id) == notice.group && !row.open => Some(row),
+            _ => None,
+        })
+        .unwrap();
+    let runs: Vec<[u64; 2]> =
+        serde_json::from_str(final_group.fields.get("out").map(String::as_str).unwrap_or("[]"))
+            .unwrap();
+    assert!(runs.iter().any(|[lo, hi]| (*lo..=*hi).contains(&notice.id)), "{final_group:?}");
+}

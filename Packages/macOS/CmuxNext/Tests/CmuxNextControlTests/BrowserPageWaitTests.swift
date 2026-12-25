@@ -1,15 +1,18 @@
+import AppKit
 @testable import CmuxNextControl
 import CmuxNextSettings
+import CmuxNextTestSupport
 import Foundation
 import CmuxNextCompat
 import Testing
+import WebKit
 
 /// `browser.page.wait` blocks in the page until a selector, URL, text,
 /// load state or expression holds (the old `cmux browser wait`), and starts
 /// again in the new page after a navigation. `browser.page.screenshot`
 /// captures the viewport, the whole page, or one element. Before, neither
 /// existed for app browser tabs.
-@Suite(.timeLimit(.minutes(1))) struct BrowserPageWaitTests {
+@Suite(.timeLimit(.minutes(1)), .closesItsWindows) struct BrowserPageWaitTests {
     final class ScriptedEngine: BrowserPageEngine {
         let calls = Mutex<[BrowserPageOperation]>([])
         let respond: @Sendable (BrowserPageOperation, Int) throws -> JSONValue
@@ -214,5 +217,86 @@ import Testing
                                                       params: ["tab": "tab_0123abcd", "selector": "#a", "full_page": true]))
         #expect(both.failure?.code == "invalid_params")
         #expect(!engine.operations.contains { if case .screenshot = $0 { true } else { false } })
+    }
+}
+
+/// Real WebKit checks that `browser.page.wait` pierces open shadow roots and
+/// same-origin iframes (matching `snapshot` and `find`), including async DOM
+/// updates observed without polling timers.
+@MainActor @Suite(.closesItsWindows, .serialized, .timeLimit(.minutes(2))) struct BrowserPageWaitTestsWebKit {
+    static let html = """
+    <!doctype html><html><body>
+      <div id="host"></div>
+      <iframe id="frame" srcdoc="<div id='fbox'><button id='fbtn' data-cmux-ref='e2'>Frame Ready</button></div>"></iframe>
+      <script>
+        const s = document.getElementById('host').attachShadow({ mode: 'open' });
+        s.innerHTML = '<style>.hidden-css { content: "SecretCSS"; }</style><div id="sbox"><button id="sbtn" data-cmux-ref="e1">Shadow Ready</button></div>';
+        window.triggerAsync = () => {
+          setTimeout(() => {
+            const b = document.createElement('button');
+            b.id = 'late-shadow';
+            b.textContent = 'Shadow Saved';
+            s.getElementById('sbox').appendChild(b);
+            const fdoc = document.getElementById('frame').contentDocument;
+            const fb = fdoc.createElement('span');
+            fb.id = 'late-frame';
+            fb.textContent = 'Frame Saved';
+            fdoc.getElementById('fbox').appendChild(fb);
+          }, 80);
+        };
+      </script>
+    </body></html>
+    """
+
+    @MainActor final class Page: NSObject, WKNavigationDelegate {
+        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        private var loaded: CheckedContinuation<Void, Never>?
+
+        func load() async {
+            _ = NSApplication.shared
+            window.contentView = webView
+            webView.navigationDelegate = self
+            await withCheckedContinuation { done in
+                loaded = done
+                webView.loadHTMLString(BrowserPageWaitTestsWebKit.html, baseURL: URL(string: "https://wait.cmux.test/"))
+            }
+        }
+
+        nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            MainActor.assumeIsolated {
+                loaded?.resume()
+                loaded = nil
+            }
+        }
+
+        func waitFor(_ condition: BrowserPageScripts.WaitCondition, timeoutMs: Int) async throws -> Bool {
+            let body = BrowserPageScripts.waitScript(condition, timeoutMs: timeoutMs)
+            let raw = try await webView.callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page) as? [String: Any]
+            return (raw?["met"] as? Bool) == true
+        }
+    }
+
+    @Test func waitFindsSelectorsRefsAndTextInsideShadowRootsAndSameOriginFrames() async throws {
+        let page = Page()
+        await page.load()
+        defer { page.window.closeAfterTest() }
+        #expect(try await page.waitFor(.selector("#sbtn"), timeoutMs: 500))
+        #expect(try await page.waitFor(.selector("@e1"), timeoutMs: 500))
+        #expect(try await page.waitFor(.selector("e2"), timeoutMs: 500))
+        #expect(try await page.waitFor(.textContains("Shadow Ready"), timeoutMs: 500))
+        #expect(try await page.waitFor(.textContains("Frame Ready"), timeoutMs: 500))
+        #expect(try await !page.waitFor(.textContains("SecretCSS"), timeoutMs: 150))
+    }
+
+    @Test func waitObservesAsyncMutationsInsideShadowRootsAndSameOriginFrames() async throws {
+        let page = Page()
+        await page.load()
+        defer { page.window.closeAfterTest() }
+        _ = try await page.webView.evaluateJavaScript("window.triggerAsync()")
+        #expect(try await page.waitFor(.selector("#late-shadow"), timeoutMs: 2_000))
+        #expect(try await page.waitFor(.textContains("Shadow Saved"), timeoutMs: 2_000))
+        #expect(try await page.waitFor(.textContains("Frame Saved"), timeoutMs: 2_000))
     }
 }

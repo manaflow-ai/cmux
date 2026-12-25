@@ -1,6 +1,6 @@
 import { browserSignInNeeded, noteBrowserChatRefusal, subscribeBrowserSignIn } from "../browserDevice";
 import { chatOpenRefusal } from "../chatUnavailable";
-import { registerViewBridge } from "./viewBridges";
+import { registerViewBridge, takePendingReveal } from "./viewBridges";
 import { startDevMotionAudit } from "../devMotionAudit";
 import { openFork, openInOwnTab } from "../conversation/openFork";
 import React from "react";
@@ -118,7 +118,11 @@ import { shouldScrollToBottomAfterSend } from "../sendScrollSetting";
 import { configureDictation, deliverDictation } from "../dictation";
 import { setReadAloudState } from "../conversation/readAloud";
 import { sendPromptAgain, type SendPromptAgainState } from "../conversation/sendPromptAgain";
-import { interruptedResumeRunner, type InterruptedResumeState } from "../conversation/resumeInterrupted";
+import {
+  interruptedResumeRunner,
+  shouldNoticeResumeFailure,
+  type InterruptedResumeState,
+} from "../conversation/resumeInterrupted";
 import { sendUntilTaken } from "../conversation/turnRetry";
 import { CONTINUE_PROMPT } from "../conversation/turnActions";
 import type { ChatFind } from "../conversation/chatFind";
@@ -207,7 +211,7 @@ import type { clientWaiter } from "../lostPrompt";
 import { HELD_EFFORT_ID, HELD_FAST_ID, HELD_FAST_ON } from "../heldOptions";
 import { setSuggestedTasks, subscribeSuggestedTasks } from "../offer/offersShown";
 import { offerPicks } from "../offer/offerChoice";
-import { offerWorktree } from "../offer/offerWorktree";
+import { offerWorktree, releaseOfferWorktree } from "../offer/offerWorktree";
 import { openStartedOffer } from "../offer/openStartedOffer";
 import { setLinkPlaces, updateLinkPlaces } from "../chips/cmuxLinkPlaces";
 import { setExperimentSwitches } from "../../../experiments/switches";
@@ -629,6 +633,7 @@ export function paneSnapshotEffect({
     },
   };
   let onboardingPinned = false;
+  let hostSessionId: string | undefined;
   window.cmuxAcpmuxBridge = {
     toggleInspector,
     perfCapture: (options) =>
@@ -874,10 +879,10 @@ export function paneSnapshotEffect({
     applyLinkPlacesChanged(places) {
       updateLinkPlaces(places);
     },
-    revealTurn(turnId, subagentTone) {
+    revealTurn(turnId, subagentTone, sessionId) {
       const agent = revealedSubagent(turnId);
       if (agent !== undefined && typeof subagentTone === "number") pinAgentTone(agent, subagentTone);
-      revealRef.current(turnId);
+      revealRef.current(turnId, sessionId || hostSessionId || directClient.current?.boundSession || undefined);
     },
     togglePlace() {
       return togglePlace(counted.current.transcriptRows, transcriptAnchor.current?.());
@@ -925,6 +930,10 @@ export function paneSnapshotEffect({
   // window.cmuxAcpmuxBridge stays the document's.
   const unregisterViewBridge =
     paneView !== null && window.cmuxAcpmuxBridge ? registerViewBridge(paneView, window.cmuxAcpmuxBridge) : undefined;
+  const queuedReveal = takePendingReveal(paneView);
+  if (queuedReveal && typeof queuedReveal.turn === "string" && queuedReveal.turn.length > 0) {
+    window.cmuxAcpmuxBridge?.revealTurn?.(queuedReveal.turn, queuedReveal.tone, queuedReveal.session);
+  }
   const unsubscribeSuggestedTasks = subscribeSuggestedTasks(() => directClient.current?.suggestedTasksChanged());
   // On the shared page host, pushes arrive as events once the bridge exists.
   const pageHost = pageHostClient();
@@ -1326,6 +1335,7 @@ export function paneSnapshotEffect({
       const received = receiveHandedCloudStart(answered, reconnect, handoffStore(), Date.now());
       const host = received.host;
       requestedSession = host.sessionId;
+      hostSessionId = host.sessionId;
       if (received.folder) setHandedFolder(received.folder);
       // A started Cloud chat's agent pick: this chat's Cloud send starts on it (cloudAgentPick.ts); this Mac's own remembered pick is unchanged (cmux#51731).
       if (received.agent) holdCloudAgentPick({ ...received.agent, handed: true });
@@ -2169,7 +2179,11 @@ export function paneSnapshotEffect({
             return await runInterruptedResume({ sessionId, rowId });
           } catch (error) {
             if ((error as { taken?: unknown } | null)?.taken === true) return true;
-            if (directClient.current === client && client.selectedSession === sessionId)
+            if (
+              directClient.current === client &&
+              client.selectedSession === sessionId &&
+              shouldNoticeResumeFailure(error)
+            )
               client.notice(failedSendText(error, false));
             return false;
           }
@@ -2988,7 +3002,9 @@ export function paneSnapshotEffect({
           if (!chat || !offer) throw new Error(translate("offer.failed"));
           const fresh = typeof worktree === "boolean" ? worktree : offer.worktree;
           const cwd = fresh ? await offerWorktree(callNative, offer) : offer.cwd;
-          return client.startOffer(chat, offer, cwd, offerPicks(params), openStartedOffer);
+          const started = await client.startOffer(chat, offer, cwd, offerPicks(params), openStartedOffer);
+          if (fresh) releaseOfferWorktree(offer.offerId);
+          return started;
         },
         // Do it here (cx-lo9yf): acpmux records the answer, then the task's prompt goes to this chat
         // as the person's own (queued behind a running turn).
@@ -2997,12 +3013,14 @@ export function paneSnapshotEffect({
           const offer = client.offer(String(offerId));
           if (!chat || !offer) throw new Error(translate("offer.failed"));
           await client.offerHere(chat, offer.offerId);
+          releaseOfferWorktree(offer.offerId);
           void send(offer.prompt).catch(() => undefined);
         },
         "chat.offer.dismiss": async ({ offerId }) => {
           const chat = client.selectedSession;
           if (!chat) throw new Error(translate("error.notOpen"));
           await client.dismissOffer(chat, String(offerId));
+          releaseOfferWorktree(String(offerId));
         },
         // Reply on another agent's message card: goes to the sending chat, in its thread
         // (conversation/IncomingMessageCard.tsx).
@@ -3406,7 +3424,9 @@ export function paneSnapshotEffect({
       // A tab opened by a chat's name or harness session id is rebound to the chat it named.
       else if (client.rebound) void persistSession(client.rebound);
       // A `#turn-<turnId>` link that opened this tab: scroll once the turn's row renders.
-      if (typeof host.revealTurn === "string") revealRef.current(host.revealTurn);
+      if (typeof host.revealTurn === "string") {
+        revealRef.current(host.revealTurn, client.rebound ?? (host.sessionId || undefined));
+      }
       await startSeeded(host);
     } catch (error) {
       if (!cancelled && !onboardingPinned) {

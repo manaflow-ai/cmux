@@ -34,7 +34,7 @@ public nonisolated struct BundledAgentMemoryIndex: AgentMemoryIndex {
         return BundledAgentMemoryIndex(executable: tool)
     }
 
-    public func search(query: String, limit: Int) async throws(AppHostCapabilityError) -> [AgentMemoryHit] {
+    @concurrent public func search(query: String, limit: Int) async throws(AppHostCapabilityError) -> [AgentMemoryHit] {
         guard FileManager.default.isExecutableFile(atPath: executable.path) else { throw .unsupported("memory.search") }
         let result: ProcessResult
         do {

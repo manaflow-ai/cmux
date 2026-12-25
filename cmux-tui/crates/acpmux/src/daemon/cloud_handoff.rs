@@ -1145,7 +1145,7 @@ pub(super) async fn handoff_loop(hub: Arc<Hub>) {
             reporter.step_at(&queued.session, queued.step, queued.at).await;
         }
     });
-    let mut events = hub.subscribe();
+    let mut events = hub.subscribe_control();
     let mut cloud = false;
     let mut active_turns = HashMap::<String, String>::new();
     loop {
@@ -1177,19 +1177,19 @@ pub(super) async fn handoff_loop(hub: Arc<Hub>) {
                 active_turns.clear();
             }
             active_turns.insert(
-                ev.session_id.clone(),
+                ev.session_id.as_str().to_owned(),
                 ev.record.msg.get("turnId").and_then(Value::as_str).unwrap_or("").to_owned(),
             );
         }
         let attention = attention_for_event(
-            active_turns.get(&ev.session_id).map(String::as_str),
+            active_turns.get(ev.session_id.as_str()).map(String::as_str),
             &ev.record.kind,
             &ev.record.msg,
             &ev.session_id,
             ev.record.seq,
         );
         if ev.record.kind == "turn_result" || matches!(step, Step::Closed | Step::Reopened) {
-            active_turns.remove(&ev.session_id);
+            active_turns.remove(ev.session_id.as_str());
         }
         if !step.lifecycle() && tx.capacity() <= QUEUE_CAP - QUEUE_SOFT_CAP {
             tracing::warn!(session = %ev.session_id, "hand-off reports: queue long, a step dropped");
@@ -1202,7 +1202,7 @@ pub(super) async fn handoff_loop(hub: Arc<Hub>) {
             .filter(|from| *from > 0 && *from < ev.record.seq)
             .map(|from| (from, ev.record.seq));
         let queued = Queued {
-            session: ev.session_id.clone(),
+            session: ev.session_id.as_str().to_owned(),
             step,
             attention,
             reply,

@@ -45,6 +45,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 
 CRATES_DIR = "cmux-tui/crates"
 OWNERS = {"cmux-process", "cmux-scope"}
@@ -107,21 +108,47 @@ def product_text(text: str) -> str:
     return _TEST_MODULES.product_text(text)
 
 
+_SPAWN_CONTEXT_B = (b"tokio::", b"task::", b"thread::", b"process::")
+
+
 def matching_lines(text: str) -> list[tuple[int, str]]:
-    text = product_text(text)
+    if "spawn" not in text:
+        return []
+    if "tokio::" not in text and "task::" not in text and "thread::" not in text and "process::" not in text:
+        return []
+    if "#[cfg(" in text:
+        text = product_text(text)
     patterns = [TASK_SPAWN]
-    if SPAWN_IMPORT.search(text):
+    if ("tokio::" in text or "std::thread::" in text) and SPAWN_IMPORT.search(text):
         patterns.append(BARE_SPAWN)
-    if RAW_COMMAND.search(text):
+    if "process::" in text and "Command" in text and RAW_COMMAND.search(text):
         patterns.append(PROCESS_SPAWN)
     found = []
     for number, line in enumerate(text.split("\n"), 1):
-        if COMMENT.match(line) or "spawn" not in line:
+        if "spawn" not in line or COMMENT.match(line):
             continue
         code = line.split("//", 1)[0]
         if any(p.search(code) for p in patterns):
             found.append((number, line.rstrip()))
     return found
+
+
+def _scan_spawn_chunk(paths: list[str]) -> tuple[set[str], set[str], list[tuple[str, list[tuple[int, str]]]]]:
+    rtm = load_test_modules()
+    local_tm = rtm.TestModules()
+    cands: list[tuple[str, list[tuple[int, str]]]] = []
+    for path in paths:
+        try:
+            with open(path, "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        local_tm.add_file(path, raw)
+        if TRIGGER in raw and any(ctx in raw for ctx in _SPAWN_CONTEXT_B):
+            found = matching_lines(raw.decode("utf-8", errors="replace"))
+            if found:
+                cands.append((path, found))
+    return local_tm.files, local_tm.folders, cands
 
 
 def scan(root: str) -> dict[str, list[tuple[int, str]]]:
@@ -130,34 +157,82 @@ def scan(root: str) -> dict[str, list[tuple[int, str]]]:
     if not os.path.isdir(base):
         return hits
     # One read per file: the files that name a spawn wait until every `#[cfg(test)] mod name;` is known.
-    test_modules = load_test_modules().TestModules()
-    candidates: list[tuple[str, bytes]] = []
+    rtm = load_test_modules()
+    test_modules = rtm.TestModules()
+    work: list[str] = []
     for crate in sorted(os.listdir(base)):
         if crate in OWNERS:
             continue
         top = os.path.join(base, crate)
-        for dirpath, dirnames, filenames in os.walk(top):
-            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
-            for name in sorted(filenames):
-                if not name.endswith(".rs"):
-                    continue
-                path = os.path.join(dirpath, name)
-                raw = b""
-                if not test_modules.contains(path):
-                    try:
-                        with open(path, "rb") as f:
-                            raw = f.read()
-                    except OSError:
-                        continue
-                test_modules.add_file(path, raw)
-                if TRIGGER in raw:
-                    candidates.append((path, raw))
-    for path, raw in candidates:
+        if not os.path.isdir(top):
+            continue
+        stack = [top]
+        while stack:
+            cur = stack.pop()
+            subdirs: list[tuple[str, str]] = []
+            rs_files: list[tuple[str, str]] = []
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in SKIP_DIRS and not name.startswith("."):
+                                    subdirs.append((name, entry.path))
+                                continue
+                        except OSError:
+                            continue
+                        if name.endswith(".rs"):
+                            rs_files.append((name, entry.path))
+            except OSError:
+                continue
+            if rs_files:
+                rs_files.sort(key=lambda item: item[0])
+                for name, path in rs_files:
+                    if rtm.is_test_name(name):
+                        test_modules.add_file(path, b"")
+                    else:
+                        work.append(path)
+            if subdirs:
+                subdirs.sort(key=lambda item: item[0], reverse=True)
+                for _, dpath in subdirs:
+                    stack.append(dpath)
+    candidates: list[tuple[str, list[tuple[int, str]]]] = []
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(work) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_spawn_chunk", None) is _scan_spawn_chunk
+    ):
+        try:
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+
+            chunk_size = max(128, (len(work) + workers * 2 - 1) // (workers * 2))
+            chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                for files, folders, cands in pool.map(_scan_spawn_chunk, chunks):
+                    test_modules.files.update(files)
+                    for folder in folders:
+                        test_modules._add_folder(folder)
+                    candidates.extend(cands)
+            work = []
+        except (OSError, ValueError):
+            pass
+    if work:
+        files, folders, cands = _scan_spawn_chunk(work)
+        test_modules.files.update(files)
+        for folder in folders:
+            test_modules._add_folder(folder)
+        candidates.extend(cands)
+    root_prefix = root.rstrip(os.sep) + os.sep
+    plen = len(root_prefix)
+    for path, found in candidates:
         if test_modules.contains(path):
             continue
-        found = matching_lines(raw.decode("utf-8", errors="replace"))
-        if found:
-            hits[os.path.relpath(path, root).replace(os.sep, "/")] = found
+        rel = path[plen:].replace(os.sep, "/") if path.startswith(root_prefix) else os.path.relpath(path, root).replace(os.sep, "/")
+        hits[rel] = found
     return hits
 
 

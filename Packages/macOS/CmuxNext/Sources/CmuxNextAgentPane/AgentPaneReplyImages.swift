@@ -256,9 +256,11 @@ nonisolated final class AgentPaneSVGSanitizer: NSObject, XMLParserDelegate {
     /// CSS escape spells `url(` or `@import` as it likes: `u\72l(`); comments are dropped before
     /// the check, so none splits a word. Then an `@import`, an `image-set(` or `src(` (each takes
     /// a bare string), or a `url(` that is not a fragment (`url(#id)`), quoted or not.
+    private static let cssCommentRegex = try? NSRegularExpression(pattern: #"/\*[\s\S]*?(\*/|$)"#)
+
     private static func reachesOut(_ text: String) -> Bool {
         if text.contains("\\") { return true }
-        let bare = text.replacingOccurrences(of: #"/\*[\s\S]*?(\*/|$)"#, with: "", options: .regularExpression)
+        let bare = cssCommentRegex?.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "") ?? text
         let compact = bare.lowercased().filter { !$0.isWhitespace && $0 != "\"" && $0 != "'" }
         if ["@import", "image-set(", "src("].contains(where: { compact.contains($0) }) { return true }
         return compact.components(separatedBy: "url(").dropFirst().contains { !$0.hasPrefix("#") }

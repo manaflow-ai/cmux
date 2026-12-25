@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/stop-app-instances.sh
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/stop-app-instances.sh"
+source "$SCRIPT_DIR/lib/stop-app-instances.sh"
 
 APP_NAME="cmux STAGING"
 BUNDLE_ID="com.cmuxterm.app.staging"
@@ -212,6 +213,15 @@ fi
 # A staging app never claims http/https at Default rank (Resources/Info.plist;
 # tests/test_web_url_handler_rank.py). Every bundle id here is a staging one.
 XCODEBUILD_ARGS+=(CMUX_WEB_URL_HANDLER_RANK=Alternate)
+if [[ -f "$SCRIPT_DIR/cmux-next/lib/swift-size-opt.sh" ]]; then
+  # Match reload.sh --release, Nightly, RC, and Release (-Osize with hot targets at -O)
+  # so Staging Release builds share Xcode compilation cache keys across channels.
+  # shellcheck source=scripts/cmux-next/lib/swift-size-opt.sh
+  source "$SCRIPT_DIR/cmux-next/lib/swift-size-opt.sh"
+  while IFS= read -r _size_opt_arg; do
+    XCODEBUILD_ARGS+=("$_size_opt_arg")
+  done < <(swift_size_opt_xcodebuild_args)
+fi
 XCODEBUILD_ARGS+=(build)
 
 # The Release configuration bundles the pinned cmux-tui by default and fails
@@ -220,9 +230,21 @@ XCODEBUILD_ARGS+=(build)
 # reload.sh --release does), fetched before the build (public URL, sha256-checked).
 export CMUX_NEXT_TUI_MODE="${CMUX_NEXT_TUI_MODE:-tree}"
 if [[ -z "${CMUX_NEXT_TUI_BIN:-}" && "$CMUX_NEXT_TUI_MODE" != deferred ]]; then
-  "$(dirname "${BASH_SOURCE[0]}")/cmux-next/pin-cmux-tui.sh" fetch
+  "$SCRIPT_DIR/cmux-next/pin-cmux-tui.sh" fetch
 fi
-xcodebuild "${XCODEBUILD_ARGS[@]}"
+# Scrub volatile non-build session/terminal/SSH variables (matching reload.sh) so
+# SwiftPM does not bust its compiled manifest cache across sessions or tabs.
+if command -v python3 >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/lib/xcodebuild_env.py" ]]; then
+  python3 -c '
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import xcodebuild_env
+clean_env = xcodebuild_env.scrub_xcodebuild_env(os.environ)
+os.execvpe(sys.argv[2], sys.argv[2:], clean_env)
+' "$SCRIPT_DIR/lib" xcodebuild "${XCODEBUILD_ARGS[@]}"
+else
+  xcodebuild "${XCODEBUILD_ARGS[@]}"
+fi
 
 FALLBACK_APP_NAME="$BASE_APP_NAME"
 SEARCH_APP_NAME="$APP_NAME"
@@ -235,28 +257,38 @@ if [[ -n "$DERIVED_DATA" ]]; then
     APP_PATH="${DERIVED_DATA}/Build/Products/Release/${FALLBACK_APP_NAME}.app"
   fi
 else
-  APP_BINARY="$(
-    find "$HOME/Library/Developer/Xcode/DerivedData" -path "*/Build/Products/Release/${SEARCH_APP_NAME}.app/Contents/MacOS/${SEARCH_APP_NAME}" -print0 \
-    | xargs -0 /usr/bin/stat -f "%m %N" 2>/dev/null \
-    | sort -nr \
-    | head -n 1 \
-    | cut -d' ' -f2-
-  )"
-  if [[ -n "${APP_BINARY}" ]]; then
-    APP_PATH="$(dirname "$(dirname "$(dirname "$APP_BINARY")")")"
-  fi
-  if [[ -z "${APP_PATH:-}" && "$SEARCH_APP_NAME" != "$FALLBACK_APP_NAME" ]]; then
-    APP_BINARY="$(
-      find "$HOME/Library/Developer/Xcode/DerivedData" -path "*/Build/Products/Release/${FALLBACK_APP_NAME}.app/Contents/MacOS/${FALLBACK_APP_NAME}" -print0 \
-      | xargs -0 /usr/bin/stat -f "%m %N" 2>/dev/null \
-      | sort -nr \
-      | head -n 1 \
-      | cut -d' ' -f2-
-    )"
-    if [[ -n "${APP_BINARY}" ]]; then
-      APP_PATH="$(dirname "$(dirname "$(dirname "$APP_BINARY")")")"
-    fi
-  fi
+  # Scan only top-level DerivedData project directories instead of recursing into every build object.
+  APP_PATH="$(python3 -I - "$HOME/Library/Developer/Xcode/DerivedData" "$SEARCH_APP_NAME" "$FALLBACK_APP_NAME" <<'PY'
+import os, sys
+
+dd_root, primary, fallback = sys.argv[1], sys.argv[2], sys.argv[3]
+candidates = [primary] if primary == fallback else [primary, fallback]
+if os.path.isdir(dd_root):
+    for name in candidates:
+        best_mtime = -1.0
+        best_app = ""
+        rel_app = os.path.join("Build", "Products", "Release", f"{name}.app")
+        rel_bin = os.path.join(rel_app, "Contents", "MacOS", name)
+        try:
+            with os.scandir(dd_root) as it:
+                for entry in it:
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                    bin_path = os.path.join(entry.path, rel_bin)
+                    try:
+                        st = os.stat(bin_path)
+                    except OSError:
+                        continue
+                    if st.st_mtime > best_mtime:
+                        best_mtime = st.st_mtime
+                        best_app = os.path.join(entry.path, rel_app)
+        except OSError:
+            pass
+        if best_app:
+            print(best_app)
+            break
+PY
+)"
 fi
 if [[ -z "${APP_PATH:-}" || ! -d "${APP_PATH}" ]]; then
   echo "${APP_NAME}.app not found in DerivedData" >&2
@@ -268,18 +300,9 @@ fi
 # production cmux app.
 STAGING_APP_PATH="$(dirname "$APP_PATH")/${APP_NAME}.app"
 rm -rf "$STAGING_APP_PATH"
-cp -R "$APP_PATH" "$STAGING_APP_PATH"
+cp -cR "$APP_PATH" "$STAGING_APP_PATH" 2>/dev/null || cp -R "$APP_PATH" "$STAGING_APP_PATH"
 INFO_PLIST="$STAGING_APP_PATH/Contents/Info.plist"
 if [[ -f "$INFO_PLIST" ]]; then
-  /usr/libexec/PlistBuddy -c "Set :CFBundleName $APP_NAME" "$INFO_PLIST" 2>/dev/null \
-    || /usr/libexec/PlistBuddy -c "Add :CFBundleName string $APP_NAME" "$INFO_PLIST"
-  /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $APP_NAME" "$INFO_PLIST" 2>/dev/null \
-    || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string $APP_NAME" "$INFO_PLIST"
-  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$INFO_PLIST" 2>/dev/null \
-    || /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $BUNDLE_ID" "$INFO_PLIST"
-  /usr/libexec/PlistBuddy -c "Set :CrProductDirName ${BUNDLE_ID}/Chromium" "$INFO_PLIST" 2>/dev/null \
-    || /usr/libexec/PlistBuddy -c "Add :CrProductDirName string ${BUNDLE_ID}/Chromium" "$INFO_PLIST"
-
   # Record the staging build's own control socket in LSEnvironment and the
   # markers. The app picks its socket from its bundle id (LaunchIdentity), so
   # these name that socket for tools; they do not choose it.
@@ -292,13 +315,30 @@ if [[ -f "$INFO_PLIST" ]]; then
   fi
   CMUX_SOCKET_PATH_VALUE="$(staging_control_socket "$BUNDLE_ID")"
   write_last_socket_path "$CMUX_SOCKET_PATH_VALUE"
-  /usr/libexec/PlistBuddy -c "Add :LSEnvironment dict" "$INFO_PLIST" 2>/dev/null || true
-  /usr/libexec/PlistBuddy -c "Set :LSEnvironment:CMUX_BUNDLE_ID \"${BUNDLE_ID}\"" "$INFO_PLIST" 2>/dev/null \
-    || /usr/libexec/PlistBuddy -c "Add :LSEnvironment:CMUX_BUNDLE_ID string \"${BUNDLE_ID}\"" "$INFO_PLIST"
-  /usr/libexec/PlistBuddy -c "Set :LSEnvironment:CMUXD_UNIX_PATH \"${CMUXD_SOCKET}\"" "$INFO_PLIST" 2>/dev/null \
-    || /usr/libexec/PlistBuddy -c "Add :LSEnvironment:CMUXD_UNIX_PATH string \"${CMUXD_SOCKET}\"" "$INFO_PLIST"
-  /usr/libexec/PlistBuddy -c "Set :LSEnvironment:CMUX_SOCKET_PATH \"${CMUX_SOCKET_PATH_VALUE}\"" "$INFO_PLIST" 2>/dev/null \
-    || /usr/libexec/PlistBuddy -c "Add :LSEnvironment:CMUX_SOCKET_PATH string \"${CMUX_SOCKET_PATH_VALUE}\"" "$INFO_PLIST"
+  python3 -I - "$INFO_PLIST" "$APP_NAME" "$BUNDLE_ID" "$CMUXD_SOCKET" "$CMUX_SOCKET_PATH_VALUE" <<'PY'
+import os, plistlib, sys
+
+plist_path, app_name, bundle_id, cmuxd_sock, control_sock = sys.argv[1:6]
+with open(plist_path, "rb") as f:
+    raw = f.read()
+fmt = plistlib.FMT_BINARY if raw.startswith(b"bplist") else plistlib.FMT_XML
+data = plistlib.loads(raw)
+data["CFBundleName"] = app_name
+data["CFBundleDisplayName"] = app_name
+data["CFBundleIdentifier"] = bundle_id
+data["CrProductDirName"] = f"{bundle_id}/Chromium"
+env = data.get("LSEnvironment")
+if not isinstance(env, dict):
+    env = {}
+env["CMUX_BUNDLE_ID"] = bundle_id
+env["CMUXD_UNIX_PATH"] = cmuxd_sock
+env["CMUX_SOCKET_PATH"] = control_sock
+data["LSEnvironment"] = env
+tmp = f"{plist_path}.tmp.{os.getpid()}"
+with open(tmp, "wb") as f:
+    plistlib.dump(data, f, fmt=fmt)
+os.replace(tmp, plist_path)
+PY
   if [[ -S "$CMUXD_SOCKET" ]]; then
     for PID in $(lsof -t "$CMUXD_SOCKET" 2>/dev/null); do
       kill "$PID" 2>/dev/null || true
@@ -321,7 +361,7 @@ fi
 if [[ -x "$CMUXD_SRC" ]]; then
   BIN_DIR="$APP_PATH/Contents/Resources/bin"
   mkdir -p "$BIN_DIR"
-  cp "$CMUXD_SRC" "$BIN_DIR/cmuxd"
+  cp -c "$CMUXD_SRC" "$BIN_DIR/cmuxd" 2>/dev/null || cp "$CMUXD_SRC" "$BIN_DIR/cmuxd"
   chmod +x "$BIN_DIR/cmuxd"
 fi
 # Avoid inheriting cmux/ghostty environment variables from the terminal that

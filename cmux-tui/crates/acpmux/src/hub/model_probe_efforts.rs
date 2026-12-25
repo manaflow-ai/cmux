@@ -12,8 +12,11 @@
 //! `minimal` besides.
 
 use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::Duration;
+use tokio::time::Instant;
+
+use super::early_options::EarlyOptions;
 
 /// The agent programs whose effort option follows the selected model and whose model switch is
 /// only that session's: OpenCode (and every provider harness it runs: GitHub Copilot, OpenRouter,
@@ -121,10 +124,16 @@ pub(super) fn signed_out_refusal(
     signed_in_on_file: Option<bool>,
 ) -> Option<String> {
     let lower = message.to_ascii_lowercase();
-    (family == "gemini"
+    // With `NO_BROWSER=true`, Gemini CLI rejects stale/invalid cached OAuth creds with
+    // "Manual authorization is required..." or "Failed to authenticate with user code."
+    // even while `oauth_creds.json` is still on disk (`signed_in_on_file == Some(true)`).
+    let gemini_manual_auth = family == "gemini"
+        && (lower.contains("manual authorization is required")
+            || lower.contains("failed to authenticate with user code"));
+    let gemini_missing_key = family == "gemini"
         && signed_in_on_file != Some(true)
-        && lower.contains("gemini api key is missing"))
-    .then(|| {
+        && lower.contains("gemini api key is missing");
+    (gemini_manual_auth || gemini_missing_key).then(|| {
         "Authentication required: Gemini CLI is not signed in. Run `gemini` and sign in with \
          Google."
             .to_owned()
@@ -236,21 +245,67 @@ fn listed_models(config_options: &[Value]) -> Vec<String> {
         .collect()
 }
 
-/// Each listed model's levels, asked of `child`'s session `session_new` answered: select the model,
-/// read the effort option its answer (or nothing) names. A model the harness refuses or that has
-/// no levels gets no entry; the walk stops at its budget with what it learned.
-pub(super) async fn walk(
+/// OpenCode can discover providers after answering session/new. Take a
+/// complete expansion from this probe, never a union of different lists.
+/// Keep the opening selection, its effort and all other options unchanged.
+fn discovered_models(initial: &mut Value, options: &[Value]) -> Vec<String> {
+    let Some(latest) = options.iter().find(|o| o["id"] == "model") else {
+        return Vec::new();
+    };
+    let Some(original) = initial
+        .get_mut("configOptions")
+        .and_then(Value::as_array_mut)
+        .and_then(|opts| opts.iter_mut().find(|o| o["id"] == "model"))
+    else {
+        return Vec::new();
+    };
+    if original.get("options") == latest.get("options") {
+        return Vec::new();
+    }
+    let ids = |o: &Value| crate::model_catalog::choices(o).into_iter().map(|(id, _)| id);
+    let known: HashSet<_> = ids(original).collect();
+    let next: Vec<_> = ids(latest).collect();
+    let all: HashSet<_> = next.iter().collect();
+    if known.is_empty()
+        || all.len() <= known.len()
+        || all.len() != next.len()
+        || !known.iter().all(|id| all.contains(id))
+    {
+        return Vec::new();
+    }
+    let Some(choices) = latest.get("options").filter(|v| v.is_array()) else {
+        return Vec::new();
+    };
+    let Some(old) = original.as_object_mut() else { return Vec::new() };
+    old.insert("options".into(), choices.clone());
+    next.into_iter().filter(|id| !known.contains(id)).collect()
+}
+
+/// Check each model at most once, including any discovered during the
+/// walk. An unavailable effort never discards the models already listed.
+async fn walk(
     child: &crate::agent::ChildAgent,
-    session_new: &Value,
+    session_new: &mut Value,
+    updates: Option<&EarlyOptions>,
+    deadline: Instant,
 ) -> HashMap<String, Vec<String>> {
     let mut out = HashMap::new();
-    let Some(session) = session_new.get("sessionId").and_then(Value::as_str) else { return out };
+    let Some(session) = session_new.get("sessionId").and_then(Value::as_str).map(str::to_owned)
+    else {
+        return out;
+    };
     let Some(options) = session_new.get("configOptions").and_then(Value::as_array) else {
         return out;
     };
-    let started = Instant::now();
-    for model in listed_models(options) {
-        if started.elapsed() >= WALK_BUDGET {
+    let mut pending: VecDeque<_> = listed_models(options).into();
+    let until = deadline.min(Instant::now() + WALK_BUDGET);
+    loop {
+        if let Some(options) = updates.and_then(|u| u.take_for(&session)) {
+            pending.extend(discovered_models(session_new, &options));
+        }
+        let Some(model) = pending.pop_front() else { break };
+        let now = Instant::now();
+        if now >= until {
             tracing::debug!(learned = out.len(), "model effort walk stopped at its budget");
             break;
         }
@@ -258,10 +313,18 @@ pub(super) async fn walk(
             crate::rpc::method::SESSION_SET_CONFIG_OPTION,
             json!({"sessionId": session, "configId": "model", "value": model}),
         );
-        let Ok(Ok(answer)) = tokio::time::timeout(STEP_TIMEOUT, asked).await else { continue };
+        let Ok(Ok(answer)) = tokio::time::timeout_at(until.min(now + STEP_TIMEOUT), asked).await
+        else {
+            continue;
+        };
         let Some(answered) = answer.get("configOptions").and_then(Value::as_array) else {
             continue;
         };
+        if updates.is_some()
+            && answered.iter().any(|o| o["id"] == "model" && o["currentValue"] == model)
+        {
+            pending.extend(discovered_models(session_new, answered));
+        }
         if let Some((selected, levels)) =
             crate::model_catalog::option_efforts(answered, answer.get("models"))
             && selected == model
@@ -280,13 +343,15 @@ pub(super) async fn collect(
     family: &str,
     walks: bool,
     child: &crate::agent::ChildAgent,
-    session_new: &Value,
+    session_new: &mut Value,
+    updates: Option<&EarlyOptions>,
+    deadline: Instant,
 ) -> (HashMap<String, Vec<String>>, HashMap<String, bool>) {
     if family == "cursor" {
         return cursor_catalog(child).await;
     }
     if walks {
-        return (walk(child, session_new).await, Default::default());
+        return (walk(child, session_new, updates, deadline).await, Default::default());
     }
     Default::default()
 }

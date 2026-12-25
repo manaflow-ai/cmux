@@ -1,5 +1,5 @@
 import AppKit
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
 import CmuxNextCompat
 public import CmuxNextTabs
 import CryptoKit
@@ -35,6 +35,8 @@ public final class OriginFaviconKeeper {
     @ObservationIgnored private var memory = LRUCache<Key, TabImage>(capacity: 512)
     /// Origins whose disk file was already asked for (a miss included): one read each per launch.
     @ObservationIgnored private var asked: Set<Key> = []
+    /// The disk reads still out, so a reader that cannot observe (an omnibar row) awaits the one another reader started.
+    @ObservationIgnored private var reading: [Key: Task<Void, Never>] = [:]
     /// What was last written to disk per key, so an unchanged icon is not rewritten.
     @ObservationIgnored private var written = LRUCache<Key, TabImage>(capacity: 512)
     @ObservationIgnored private let directory: URL?
@@ -98,10 +100,18 @@ public final class OriginFaviconKeeper {
         writer.save(to: file) { try persisted.png(of: cgImage, for: file) }
     }
 
+    /// The disk read of `origin`'s kept icon for `profile` while it is out, nil when none is: a reader whose first
+    /// read started it (or found another reader's in flight) awaits it and reads ``kept(origin:profile:)`` again.
+    public func pendingRead(origin: String, profile: BrowserProfileID) -> Task<Void, Never>? {
+        reading[Key(profile: profile, origin: origin)]
+    }
+
     private func loadFromDisk(_ key: Key) {
         guard let file = file(for: key), asked.insert(key).inserted else { return }
-        Task { [weak self] in
+        // task-owner: this keeper; ends when the one file read lands.
+        reading[key] = Task { [weak self] in
             let loaded = await Task.detached(priority: .utility) { Self.read(file) }.value
+            self?.reading[key] = nil
             guard let self, let loaded, self.memory.peek(key) == nil else { return }
             let image = TabImage(loaded)
             self.memory.set(image, for: key)
@@ -154,11 +164,7 @@ extension OriginFaviconKeeper {
     }
 
     /// Whether `tab`'s address and icon belong to one committed document (the icon may be kept for its origin).
-    public static func keeps(_ tab: (any BrowserTab)?) -> Bool {
-        guard let tab else { return true }
-        switch tab.state.phase {
-        case .committed, .finished: return true
-        case .idle, .provisional, .failed: return false
-        }
+    public static func keeps(_ tab: TabFaviconLiveTab?) -> Bool {
+        tab?.keepsOrigin() ?? true
     }
 }

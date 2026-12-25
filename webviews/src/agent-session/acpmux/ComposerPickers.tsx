@@ -324,7 +324,7 @@ export function ComposerPickers({
   );
   const lastFastValue = useRef<{ scope: string; value: string } | undefined>(undefined);
   // Context usage rides on the model chip's tooltip unless hidden (composerSettings.ts).
-  // The model button is the row's one model control (Leo 2026-10-20): it names model and effort ("Opus 5.5  Medium") and opens the compact menu (Effort, More models, Account, and Fast mode when freely toggleable). Paid or non-toggleable Fast stays in the model menu.
+  // The model button is the row's one model control (Leo 2026-10-20; Austin 2026-12-21, after cmux#82027 split effort out to match the iPhone: one picker on the Mac, never two): it names model and effort ("Opus 5.5  Medium") and opens the compact menu (Effort, More models, Account, and Fast mode when freely toggleable). Paid or non-toggleable Fast stays in the model menu.
   const { showContextUsage, harnessSwitch, reasoningSlider, reasoningSliderStyle } = useComposerSettings();
   const studio = useComposerLook() === "studio";
   const chatAccounts = useChatAccounts();
@@ -732,11 +732,13 @@ export function ComposerPickers({
     if (!forks || !sessionId) return;
     return () => clearHeldFork(sessionId);
   }, [forks, sessionId]);
+  const harnessKind = snapshot.catalog.find((entry) => entry.id === harness)?.kind;
+  const droppedHere = (id: string | undefined) => sessionDroppedModel(id, summary?.configOptions, harnessKind);
   // A harness that can't run here is never held. A same-harness pick is held only when the live
   // session's model option dropped that model (e.g. `agy acp` dropping a model mid-session), so
   // the next message forks onto a fresh process that runs it.
   const hold = (picked: { harness: string; model?: string; effort?: string; fast?: boolean; name?: string }) => {
-    const canHoldSameHarness = picked.harness === harness && sessionDroppedModel(picked.model, summary?.configOptions);
+    const canHoldSameHarness = picked.harness === harness && droppedHere(picked.model);
     if (!forks || !sessionId || (!canHoldSameHarness && !forkTargets.some((target) => target.id === picked.harness)))
       return;
     rememberChoice({ harness: picked.harness, ...(picked.model ? { model: picked.model } : {}) });
@@ -772,7 +774,7 @@ export function ComposerPickers({
     // If the live session dropped this model from its advertised model configOption (e.g. `agy acp`
     // dropping `gemini-4-neon` mid-session), an in-place `set_config_option` would fail with
     // `Unknown model ID`; hold a same-harness fork so the next message starts a fresh process on it.
-    if (forks && harness && sessionDroppedModel(pickedModel, summary?.configOptions)) {
+    if (forks && harness && droppedHere(pickedModel)) {
       hold({ harness, model: pickedModel, ...(targetEffort ? { effort: targetEffort } : {}) });
       return;
     }
@@ -854,7 +856,7 @@ export function ComposerPickers({
       switchHarness(picked.harness, picked.model, Object.keys(held).length > 0 ? held : undefined);
       return;
     }
-    if (picked.harness === harness && forks && sessionDroppedModel(picked.model, summary?.configOptions)) {
+    if (picked.harness === harness && forks && droppedHere(picked.model)) {
       const targetEffort = resolvedEffortFor(picked.model, picked.effort);
       hold({ ...picked, ...(targetEffort ? { effort: targetEffort } : {}) });
       return;
@@ -1255,13 +1257,19 @@ export function ComposerPickers({
       : undefined;
   // A harness no chat has shown here yet names the level acpmux starts it on (`_acpmux/harnesses`
   // start). An opened chat that ran before names its listed row's level, never a start level.
+  const start = snapshot.catalog.find((entry) => entry.id === chipHarness)?.start;
+  const tabStart = start?.newTab;
+  const effortStart =
+    onNewTab && tabStart?.model && tabStart.model === shown && (tabStart.effort || tabStart.effortUnfit)
+      ? tabStart
+      : start;
   const startEffort =
     summary?.pendingEffort ??
     (!effortAwaited
       ? undefined
       : opensListed
         ? (openingEntry?.effort ?? (keptModel && listedModel === keptModel ? keptChips?.effort : undefined))
-        : snapshot.catalog.find((entry) => entry.id === chipHarness)?.start?.effort);
+        : effortStart?.effort);
   const startEffortKey = startEffort ? LEVEL_KEYS[startEffort] : undefined;
   const pendingEffort = lastChips?.effort ?? (startEffortKey ? t(startEffortKey) : undefined);
   // The button names a level, never the word Reasoning (Leo 2026-10-20): the listed level, else the
@@ -1285,7 +1293,7 @@ export function ComposerPickers({
     if (isCloudV2Chat({ harness })) rememberCloudV2Model(keptId);
   }, [summary?.sessionId, summary?.confirmedModel, harness, keptId, keptEffort, switching]);
   // Before the session reports its effort option, the menu's Effort is a live pick, never a picture
-  // (P0 #8): levels are this harness's last session's (harnessProfiles.ts), else the chip model's
+  // (P0 #8): use the last session's levels only for the same model, else the chip model's
   // catalog levels under acpmux's generic `effort` id, which it resolves to the harness's own option
   // (model_options.rs). A pick goes through `onEffort`; the pane holds it for the session it starts
   // (harnessSwitch.ts pickConfig).
@@ -1294,8 +1302,12 @@ export function ComposerPickers({
     if (!effortAwaited) setHeldPick(undefined);
   }, [effortAwaited]);
   const reported = effort !== undefined && efforts.length > 1;
+  const previousProfile = !reported && effortAwaited ? harnessProfiles.get(chipHarness) : undefined;
+  const heldModelId = shown ?? listedModel ?? predictedId;
   const heldOption =
-    !reported && effortAwaited ? harnessProfiles.get(chipHarness)?.configOptions?.find(isEffortOption) : undefined;
+    previousProfile && (!heldModelId || previousProfile.model === heldModelId)
+      ? previousProfile.configOptions?.find(isEffortOption)
+      : undefined;
   // One of the plan's included models carries its own levels (the offer's): no agent's catalog lists it, and the
   // agent's stand-in row would lend that agent's levels instead.
   const heldModel =
@@ -1306,7 +1318,7 @@ export function ComposerPickers({
         catalogModel ??
         catalogRow(
           pickerCatalog?.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === chipHarness)?.models,
-          shown ?? listedModel ?? predictedId,
+          heldModelId,
         ))
       : undefined;
   // Before a session, Claude Code's chats offer Ultracode on a model that runs Extra High (its harness's
@@ -1807,9 +1819,7 @@ export function ComposerPickers({
   // change the model when reasoning effort is unsupported; show the incompatibility and keep the
   // human's choice."). Cloud's chip names Cloud's level, never this Mac's.
   const startUnfit =
-    awaiting && !opensListed && !effortLabel && !cloudStartChip && !studioEffort
-      ? snapshot.catalog.find((entry) => entry.id === chipHarness)?.start?.effortUnfit
-      : undefined;
+    awaiting && !opensListed && !effortLabel && !cloudStartChip && !studioEffort ? effortStart?.effortUnfit : undefined;
   const unfitShown =
     startUnfit &&
     named.id === startUnfit.model &&

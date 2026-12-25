@@ -33,11 +33,13 @@ public struct TerminalLink: Equatable, Sendable {
 /// Cmd-click: on the row itself, or across rows when a program broke the URL onto
 /// several rows (Claude Code and Codex wrap long text with their own line breaks): a
 /// row whose last word reaches the right edge goes on with the next row's first word
-/// (a port of the Mac's `TerminalWrappedLink`).
+/// (a port of the Mac's `TerminalWrappedLink`), and so does a path a word wrapper broke
+/// after a `/` or `-` short of the edge because its next piece did not fit (Codex).
 ///
 /// A link is an `http(s)://` or `file://` URL, a bare loopback address with a port
 /// (`localhost:3000/api`, read as `http://`), or an absolute path (`/Users/me/a.swift:12`,
-/// a `file://` URL without its line and column): what Ghostty's Cmd-click opens on the Mac.
+/// a `file://` URL without its line and column) or one under the home folder (`~/a.html`):
+/// what Ghostty's Cmd-click opens on the Mac.
 ///
 /// ```swift
 /// let finder = TerminalLinkFinder(rows: ["see https://cmux.com/docs now"], firstRow: 40, columns: 80)
@@ -49,6 +51,9 @@ public struct TerminalLinkFinder: Sendable {
     static let edgeSlack = 3
     /// What a URL's continuation has that a prose word on the next row does not.
     static let continuationMarks: Set<Character> = ["/", "?", "=", "&", "%", "#"]
+    /// Where a program's word wrapper may break a word too long for the row (Codex breaks
+    /// a path after a `/` or a `-`), with no space and short of the edge.
+    static let wrapBreaks: Set<Character> = ["/", "-"]
     /// Rows looked at above and below the tapped one.
     public static let reach = 6
 
@@ -202,21 +207,26 @@ public struct TerminalLinkFinder: Sendable {
     }
 
     /// An absolute path at `start`: a `/` that starts a word (or follows `(`, `=`, a quote),
-    /// with at least two parts (`/tmp/a`; not `and/or`, not `/s`). A trailing `:line` or
-    /// `:line:column` stays in the range but not in the URL.
+    /// with at least two parts (`/tmp/a`; not `and/or`, not `/s`), or a path under the home
+    /// folder, `~/` and at least one part (`~/Development/report.html`, as agents print paths;
+    /// ``TerminalSelectionLink/homeURL(_:)``). A trailing `:line` or `:line:column` stays in
+    /// the range but not in the URL.
     private static func path(in characters: [Character], at start: Int) -> (range: Range<Int>, url: URL)? {
-        guard characters[start] == "/", start + 1 < characters.count, characters[start + 1] != "/",
+        let home = characters[start] == "~"
+        let slash = home ? start + 1 : start
+        guard slash < characters.count, characters[slash] == "/", slash + 1 < characters.count, characters[slash + 1] != "/",
               start == 0 || "([='\"".contains(characters[start - 1]) else { return nil }
         let end = linkEnd(in: characters, from: start)
-        var path = String(characters[start..<end])
+        guard end > slash else { return nil }
+        var path = String(characters[slash..<end])
         // `file.swift:12:5`: the editor's place, not part of the file's name.
         while let colon = path.lastIndex(of: ":"), path.index(after: colon) < path.endIndex,
               path[path.index(after: colon)...].allSatisfy(\.isNumber) {
             path = String(path[..<colon])
         }
         let parts = path.split(separator: "/")
-        guard parts.count >= 2, parts.allSatisfy({ $0.contains { $0.isLetter || $0.isNumber } }) else { return nil }
-        return (start..<end, URL(fileURLWithPath: path))
+        guard parts.count >= (home ? 1 : 2), parts.allSatisfy({ $0.contains { $0.isLetter || $0.isNumber } }) else { return nil }
+        return (start..<end, home ? TerminalSelectionLink.homeURL("~" + path) : URL(fileURLWithPath: path))
     }
 
     /// What may come right before a bare host and still be part of a longer name.
@@ -307,7 +317,36 @@ struct TerminalCellRow: Sendable {
            endColumn(ofCharacter: characters.count - after.count) >= columns - 1 - TerminalLinkFinder.edgeSlack {
             return true
         }
-        return end >= columns - 1 - TerminalLinkFinder.edgeSlack && next.contains { TerminalLinkFinder.continuationMarks.contains($0) }
+        if end >= columns - 1 - TerminalLinkFinder.edgeSlack && next.contains(where: { TerminalLinkFinder.continuationMarks.contains($0) }) {
+            return true
+        }
+        return wrappedAtBreak(word, end: end, onto: next)
+    }
+
+    /// Whether a wrapper that breaks long words after `/` and `-` (Codex's) broke `word`
+    /// there and went on with `next`: the word ends in one of them, the next row's first
+    /// piece (up to its own break) would not have fit after it on this row (with the edge
+    /// slack: the grid may be a little wider than the width the program wrapped for), and
+    /// that row reads as more of a path: another `/`, a file's extension, a number (a pull
+    /// request's), or the `)` that closes a `(` opened before the path. Such a row ends
+    /// short of the edge by up to that piece's width, so the edge tests above miss it.
+    /// A wrapper that breaks at spaces after a path ending in `/` before a file's name
+    /// (`Saved to /tmp/out/` then `README.md has…`) reads the same, and is joined too.
+    func wrappedAtBreak(_ word: Word, end: Int, onto next: String) -> Bool {
+        let text = characters[word.characters]
+        guard let last = text.last, TerminalLinkFinder.wrapBreaks.contains(last), text.contains("/") else { return false }
+        let piece = next.firstIndex(where: { TerminalLinkFinder.wrapBreaks.contains($0) }).map { next.distance(from: next.startIndex, to: $0) + 1 } ?? next.count
+        guard end + piece > columns - 1 - TerminalLinkFinder.edgeSlack else { return false }
+        let chars = Array(next)
+        if chars.contains("/") || chars.indices.dropLast().contains(where: { chars[$0] == "." && (chars[$0 + 1].isLetter || chars[$0 + 1].isNumber) }) {
+            return true
+        }
+        let tail = next.reversed().drop(while: { ".,;:!?'\"".contains($0) })
+        // The `(` may open its own word on the row (`(in /Users/…/`): count the row up to the word.
+        let before = characters[..<word.characters.upperBound]
+        let closes = tail.first == ")" && before.filter({ $0 == "(" }).count > before.filter({ $0 == ")" }).count
+        let body = tail.drop(while: { $0 == ")" })
+        return !body.isEmpty && (closes || body.allSatisfy(\.isNumber))
     }
 
     func text(_ word: Word) -> String { String(characters[word.characters]) }

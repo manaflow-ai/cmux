@@ -2,6 +2,7 @@
 // the active row (`activeIndex`), so `aria-activedescendant` never names a missing element, and the
 // list scrolls to the active row (only if it is out of view) when it changes. Each row gets
 // `aria-posinset`/`aria-setsize` from the caller's renderRow (it receives the index and the count).
+import { observeElementsResize } from "./sharedResizeObserver";
 import {
   isValidElement,
   useCallback,
@@ -115,14 +116,14 @@ export function VirtualList({
   }, [parent, scrollParent]);
   useLayoutEffect(measureMargin);
   useLayoutEffect(() => {
-    if (!scrollParent || typeof ResizeObserver === "undefined") return;
+    if (!scrollParent) return;
     const viewport = parent();
-    const observer = new ResizeObserver(measureMargin);
+    const targets: Element[] = [];
     for (let node: HTMLElement | null = scroller.current; node; node = node.parentElement) {
-      observer.observe(node);
+      targets.push(node);
       if (node === viewport) break;
     }
-    return () => observer.disconnect();
+    return observeElementsResize(targets, measureMargin);
   }, [measureMargin, parent, scrollParent]);
   const virtualizer = useVirtualizer({
     count,

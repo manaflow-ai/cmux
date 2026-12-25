@@ -35,8 +35,24 @@ struct WebMarkdownSpeechTests {
 
     @Test func theStandInDropsMathDollarsAndKeepsPrices() {
         #expect(WebMarkdownSpeech.standIn("Costs $5 and $10; the ratio is $\\frac{a}{b}$ and \\$3 is off.")
-            == "Costs $5 and $10; the ratio is \\frac{a}{b} and $3 is off.")
-        #expect(WebMarkdownSpeech.standIn("$$\nx^2\n$$") == "x^2")
+            == "Costs $5 and $10; the ratio is a/b and $3 is off.")
+        #expect(WebMarkdownSpeech.standIn("$$\nx^2\n$$") == "x²")
+    }
+
+    /// The Feed's math row stood in with its TeX source ("d_n = \\min\\left(d_{\\max},\\; …") until its web view drew it, then
+    /// jumped to the drawing (2026-12-17, video): the stand-in reads as the drawing does now.
+    @Test func theStandInReadsMathAsItIsDrawn() {
+        let tex = #"d_n = \min\left(d_{\max},\; d_0 \cdot 2^{n}\right) \cdot (1 + \epsilon), \quad \epsilon \sim \mathcal{U}(-0.2, 0.2)"#
+        #expect(WebMarkdownSpeech.glyphs(tex: tex) == "dₙ = min(dₘₐₓ, d₀ · 2ⁿ) · (1 + ε), ε ∼ U(−0.2, 0.2)")
+        #expect(WebMarkdownSpeech.glyphs(tex: #"d_0 = 250\,\text{ms}"#) == "d₀ = 250 ms")
+        #expect(WebMarkdownSpeech.glyphs(tex: #"\frac{a+b}{2}"#) == "(a+b)/2")
+        #expect(WebMarkdownSpeech.glyphs(tex: #"x_{ij}"#) == "xᵢⱼ")
+        // No raised N: the exponent keeps its caret, so it never reads as a product.
+        #expect(WebMarkdownSpeech.glyphs(tex: #"\sum_{n=0}^{N-1}"#) == "∑ₙ₌₀^(N−1)")
+        let body = "The backoff:\n\n$$\n\(tex)\n$$\n\nWith $d_0 = 250\\,\\text{ms}$ it waits."
+        let shown = WebMarkdownSpeech.standIn(body)
+        #expect(shown == "The backoff:\n\ndₙ = min(dₘₐₓ, d₀ · 2ⁿ) · (1 + ε), ε ∼ U(−0.2, 0.2)\n\nWith d₀ = 250 ms it waits.")
+        #expect(!shown.contains("\\"))
     }
 }
 #endif

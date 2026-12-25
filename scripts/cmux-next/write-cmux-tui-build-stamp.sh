@@ -16,15 +16,18 @@
 set -euo pipefail
 bin_dir="${1:?usage: write-cmux-tui-build-stamp.sh <bin dir>}"
 out="$bin_dir/cmux-tui.version.json"
-rm -f "$out"
 work="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tui-build-stamp.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 if [[ -x "$bin_dir/cmux-tui" ]] &&
     "$bin_dir/cmux-tui" --version --json </dev/null >"$work/version.json" 2>/dev/null &&
     python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if isinstance(d, dict) and ("build_identity" in d or "build_commit" in d) else 1)' "$work/version.json" 2>/dev/null; then
-  cp "$work/version.json" "$out"
-  chmod 644 "$out"
+  if [[ ! -f "$out" || -L "$out" ]] || ! cmp -s "$work/version.json" "$out"; then
+    rm -f "$out"
+    cp "$work/version.json" "$out"
+    chmod 644 "$out"
+  fi
   echo "cmux-tui.version.json: $(tr -d '\n' <"$out" | head -c 200)"
 else
+  rm -f "$out"
   echo "warning: cmux-tui.version.json: \`cmux-tui --version --json\` gave no build; the app runs the binary for it"
 fi

@@ -82,6 +82,8 @@ pub(super) struct Rhythm {
     carried_ms: u64,
     /// Its last gaps, in ms, oldest first.
     gaps: VecDeque<u64>,
+    /// Duration (ms) of its latest successful wake/resume, or 0 before any (`idle_governor.rs`).
+    last_resume_ms: u64,
 }
 
 impl Rhythm {
@@ -94,7 +96,16 @@ impl Rhythm {
             ended_at: if ended_ago_ms.is_some() { now.max(1) } else { 0 },
             carried_ms: ended_ago_ms.unwrap_or(0),
             gaps: gaps.iter().skip(keep).copied().collect(),
+            last_resume_ms: 0,
         }
+    }
+
+    pub(super) fn record_resume_ms(&mut self, ms: u64) {
+        self.last_resume_ms = ms;
+    }
+
+    pub(super) fn last_resume_ms(&self) -> u64 {
+        self.last_resume_ms
     }
 
     pub(super) fn ended(&mut self, now: u64) {
@@ -221,7 +232,10 @@ impl Hub {
     /// The idle period of `session` under the daemon's policy: a moving host's stays
     /// `host_level.rs`'s, `static` is `idle` for every chat.
     pub(super) fn idle_period_for(&self, session: &Session, idle: Duration) -> Duration {
-        if self.idle_policy() == IdlePolicyKind::Static || self.host_moves(session) {
+        if self.idle_policy() == IdlePolicyKind::Static
+            || self.host_moves(session)
+            || self.rss_recycle_armed(session)
+        {
             return self.idle_period(session, idle);
         }
         let median = session.idle_rhythm.lock().unwrap_or_else(|e| e.into_inner()).median();

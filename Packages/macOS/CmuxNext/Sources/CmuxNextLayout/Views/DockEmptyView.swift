@@ -44,8 +44,8 @@ public final class DockEmptyView: NSView {
             guard chiefTitle != oldValue else { return }
             chiefButton.title = chiefTitle ?? ""
             chiefButton.isHidden = chiefTitle == nil
-            needsLayout = true
-            applyColors()
+            applyColors() // the title's font first: the choices' width is measured from it
+            fitChoices()
         }
     }
     /// The Toggle Right Dock shortcut as the menu shows it (⌥⌘B by default); nil hides the line.
@@ -81,7 +81,10 @@ public final class DockEmptyView: NSView {
     private let subtitleLabel = NSTextField(wrappingLabelWithString: LayoutStrings.dockEmptyExplainer)
     private let hintLabel = NSTextField(labelWithString: "")
     private lazy var chiefButton = Self.button("", icon: .home, action: #selector(openChief), target: self)
-    private lazy var actionWidth = starts.widthAnchor.constraint(equalToConstant: 220)
+    /// One width for every choice (Austin 2026-12-16: "make sure that the button widths are the same"), wide enough
+    /// for the longest title; `layout()` narrows it to the dock.
+    private lazy var buttonWidth = chatButton.widthAnchor.constraint(equalToConstant: Self.minButtonWidth)
+    private static let minButtonWidth: CGFloat = 128
     private lazy var starts = NSStackView(views: [chatButton, terminalButton])
     private lazy var chatButton = Self.button(LayoutStrings.dockEmptyNewChat, icon: .agentChat, action: #selector(newChat), target: self)
     private lazy var terminalButton = Self.button(LayoutStrings.dockEmptyNewTerminal, icon: .tabTerminal, action: #selector(newTerminal), target: self)
@@ -112,18 +115,17 @@ public final class DockEmptyView: NSView {
         hintLabel.isHidden = true
 
         starts.orientation = .horizontal
-        starts.spacing = Metrics.space5
+        starts.spacing = Metrics.space4
         starts.alignment = .centerY
-        starts.distribution = .fillEqually
+        // New Chat and New Terminal side by side, Chief centered under them; all three one width.
         let stack = NSStackView(views: [iconView, titleLabel, subtitleLabel, starts, chiefButton, hintLabel])
-        // Keep the width constraint attached on edges without a Chief button.
-        stack.detachesHiddenViews = false
         chiefButton.isHidden = true
         stack.orientation = .vertical
         stack.spacing = Metrics.space4
         stack.alignment = .centerX
         stack.setCustomSpacing(Metrics.space5, after: iconView)
         stack.setCustomSpacing(Metrics.space6, after: subtitleLabel)
+        stack.setCustomSpacing(Metrics.space4, after: starts)
         stack.setCustomSpacing(Metrics.space6, after: chiefButton)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
@@ -132,9 +134,9 @@ public final class DockEmptyView: NSView {
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: Metrics.space6),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Metrics.space6),
-            chiefButton.widthAnchor.constraint(equalTo: starts.widthAnchor),
-            chatButton.widthAnchor.constraint(equalTo: terminalButton.widthAnchor),
-            chatButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 128),
+            buttonWidth,
+            terminalButton.widthAnchor.constraint(equalTo: chatButton.widthAnchor),
+            chiefButton.widthAnchor.constraint(equalTo: chatButton.widthAnchor),
         ])
         applyColors()
     }
@@ -150,21 +152,34 @@ public final class DockEmptyView: NSView {
         return button
     }
 
-    /// The subtitle wraps to the dock's width (at most 280 pt), so a narrow dock keeps it whole.
+    /// Decided on resize, before layout: a stack view applies a new orientation in the constraints pass, so one changed
+    /// inside `layout()` left the buttons where the old row put them until the next pass.
+    override public func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        fitChoices()
+    }
+
     override public func layout() {
+        if dropHighlight != nil { showDropTarget(true) }
+        super.layout()
+    }
+
+    /// The subtitle wraps to the dock's width (at most 280 pt), so a narrow dock keeps it whole. The choices share one
+    /// width: the longest title's, at least 128 pt; a dock too narrow for two of them side by side stacks all three.
+    private func fitChoices() {
         let width = min(280, max(0, bounds.width - 2 * Metrics.space6))
         if subtitleLabel.preferredMaxLayoutWidth != width { subtitleLabel.preferredMaxLayoutWidth = width }
-        let stacked = chiefTitle != nil || width < 2 * 128 + Metrics.space5
+        let buttons = [chatButton, terminalButton] + (chiefTitle == nil ? [] : [chiefButton])
+        let longest = buttons.map { ceil($0.intrinsicContentSize.width) }.max() ?? 0
+        let wanted = max(Self.minButtonWidth, longest)
+        let stacked = width < 2 * wanted + Metrics.space4
         let side: NSUserInterfaceLayoutOrientation = stacked ? .vertical : .horizontal
         if starts.orientation != side {
             starts.orientation = side
-            starts.alignment = stacked ? .width : .centerY
-            starts.spacing = stacked ? Metrics.space4 : Metrics.space5
+            starts.alignment = stacked ? .centerX : .centerY
         }
-        actionWidth.constant = max(128, min(220, width))
-        actionWidth.isActive = stacked
-        if dropHighlight != nil { showDropTarget(true) }
-        super.layout()
+        let fitted = stacked ? max(Self.minButtonWidth, min(wanted, width)) : wanted
+        if buttonWidth.constant != fitted { buttonWidth.constant = fitted }
     }
 
     override public func viewDidChangeEffectiveAppearance() {
@@ -217,6 +232,7 @@ final class DockEmptyButton: NSButton {
     var fill: NSColor = .clear { didSet { redraw() } }
     var hover: NSColor = .clear { didSet { redraw() } }
     private var hovered = false { didSet { redraw() } }
+    private var tracking: NSTrackingArea?
 
     override var intrinsicContentSize: NSSize {
         let size = super.intrinsicContentSize
@@ -225,8 +241,7 @@ final class DockEmptyButton: NSButton {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeInKeyWindow])
     }
 
     override func mouseEntered(with event: NSEvent) { hovered = true }

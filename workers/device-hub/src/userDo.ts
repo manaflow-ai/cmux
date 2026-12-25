@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { base64Decode, isValidDeviceKey, keyFingerprint, lowSHex, sha256Hex } from "./crypto";
+import { DEVICE_HUB_API } from "./api";
 import { DEVICE_ID, REPLAY_WINDOW_MS, checkDeviceSignature, readDeviceHeaders } from "./deviceAuth";
 import { relayEntitlement } from "./billing";
 import {
@@ -40,9 +41,10 @@ export const ANCHOR_RELAY_TTL_MS = 24 * 3600 * 1000;
 /**
  * The platforms a device registers as. A Linux desktop hosts like a Mac (`cmux-rd linux-host`);
  * a Windows PC registers and stays online with its device key (`cmux-rd windows-host`).
+ * Android and iOS devices register as viewers.
  */
-export type DevicePlatform = "macos" | "ios" | "linux" | "windows";
-export const DEVICE_PLATFORMS: readonly DevicePlatform[] = ["macos", "ios", "linux", "windows"];
+export const DEVICE_PLATFORMS = ["macos", "ios", "android", "linux", "windows"] as const;
+export type DevicePlatform = (typeof DEVICE_PLATFORMS)[number];
 /** The platforms that host a screen: only these are anchored for device-key renewal. */
 export const HOST_PLATFORMS: readonly DevicePlatform[] = ["macos", "linux", "windows"];
 export function isDevicePlatform(value: unknown): value is DevicePlatform {
@@ -421,6 +423,13 @@ function str(v: unknown, field: string, max = 200): string {
 }
 
 /**
+ * A list of ids in a query, bound as one JSON array parameter (`JSON.stringify(ids)`). SQLite in a
+ * Durable Object takes at most 100 bound parameters, and one `?` per id threw past that, a 500
+ * on every share between Macs with many live ids (one per build that ran there).
+ */
+const IN_IDS = "(SELECT value FROM json_each(?))";
+
+/**
  * One per user (idFromName(userId)). The single writer of the user's devices,
  * permissions, relays, sessions and audit log. Every device keeps a hibernating
  * WebSocket here, tagged with its device id.
@@ -496,11 +505,13 @@ export class UserDO extends DurableObject<Env> {
   private permission(hostId: string, viewerId: string): PermissionScope {
     const hosts = this.sameMachine(hostId);
     const viewers = this.sameMachine(viewerId);
+    // Each Mac's ids go in as one JSON array (`inIds`), never one `?` per id: a Mac that ran many
+    // builds has hundreds of live ids, past the query's 100 bound parameters.
     const row = this.sql
       .exec(
-        `SELECT scope FROM permissions WHERE host_id IN (${hosts.map(() => "?").join(",")}) AND viewer_id IN (${viewers.map(() => "?").join(",")}) ORDER BY updated_at DESC LIMIT 1`,
-        ...hosts,
-        ...viewers,
+        `SELECT scope FROM permissions WHERE host_id IN ${IN_IDS} AND viewer_id IN ${IN_IDS} ORDER BY updated_at DESC LIMIT 1`,
+        JSON.stringify(hosts),
+        JSON.stringify(viewers),
       )
       .toArray()[0];
     return (row?.scope as PermissionScope | undefined) ?? OWN_DEVICE_DEFAULT;
@@ -550,6 +561,18 @@ export class UserDO extends DurableObject<Env> {
 
   private online(deviceId: string): boolean {
     return this.liveSockets(deviceId).length > 0;
+  }
+
+  /** Returns the live device ids with one Durable Object socket enumeration. */
+  private onlineDeviceIds(): Set<string> {
+    const now = Date.now();
+    const ids = new Set<string>();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (!this.isLive(ws, now)) continue;
+      const [deviceId] = this.ctx.getTags(ws);
+      if (deviceId) ids.add(deviceId);
+    }
+    return ids;
   }
 
   /** Closes a device's sockets and marks them closed so they stop counting as online at once. */
@@ -675,7 +698,7 @@ export class UserDO extends DurableObject<Env> {
     if (body.shareByJoin !== undefined && typeof body.shareByJoin !== "boolean") throw badRequest("shareByJoin must be a boolean");
     const name = str(body.name, "name", 100);
     if (!isDevicePlatform(body.platform)) {
-      throw badRequest("platform must be macos, ios, linux or windows");
+      throw badRequest(`platform must be one of ${DEVICE_PLATFORMS.join(", ")}`);
     }
     const kind = deviceKind(body.kind);
     if (!(await isValidDeviceKey(body.signingKey))) throw badRequest("signingKey must be a base64 X9.63 P-256 key");
@@ -696,6 +719,11 @@ export class UserDO extends DurableObject<Env> {
     const existing = this.device(h.id);
     if (existing?.removed_at != null) throw new ApiError(403, "device_removed", "this device was removed; register a new device id");
     if (existing && existing.signing_key !== signingKey) throw new ApiError(409, "device_key_mismatch", "device id is registered with another signing key");
+    // A registration keeps the sharing switch, sessions and anchor of this device id.
+    // A viewer must never inherit host state, or upgrade its identity into a host.
+    if (existing && HOST_PLATFORMS.includes(existing.platform) !== HOST_PLATFORMS.includes(body.platform)) {
+      throw badRequest("a change between host and viewer platforms requires a new device id");
+    }
     this.burnSignature(h.id, h.ts, h.sig, now);
     if (existing) {
       // The first machine a device named stays: a later registration cannot move it to another Mac.
@@ -765,6 +793,7 @@ export class UserDO extends DurableObject<Env> {
       throw new ApiError(403, "machine_scope", "a joined machine's session can only set up and serve this machine; open cmux for this change");
     }
     if (a === "auth" && b === "device" && d === "anchor" && n === 3 && m === "POST") return this.anchor(me, c);
+    if (a === "api" && n === 1 && m === "GET") return json(DEVICE_HUB_API);
 
     if (a === "me" && n === 1 && m === "GET") {
       const answer = await this.entitlement(c).catch(() => "error" as const);
@@ -776,7 +805,8 @@ export class UserDO extends DurableObject<Env> {
     if (a === "devices") {
       if (n === 1 && m === "GET") {
         const rows = this.sql.exec("SELECT * FROM devices WHERE removed_at IS NULL ORDER BY created_at").toArray() as unknown as DeviceRow[];
-        return json({ devices: rows.map((r) => publicDevice(r, this.online(r.id))) });
+        const online = this.onlineDeviceIds();
+        return json({ devices: rows.map((r) => publicDevice(r, online.has(r.id))) });
       }
       if (n === 2 && m === "PATCH") return this.renameDevice(b!, this.parse(raw));
       if (n === 2 && m === "DELETE") return this.removeDevice(b!);
@@ -1083,6 +1113,7 @@ export class UserDO extends DurableObject<Env> {
       throw new ApiError(403, "not_host", "only the device itself can change its Mac Screen sharing");
     }
     if (typeof body.shared !== "boolean") throw badRequest("shared must be a boolean");
+    if (body.shared && !HOST_PLATFORMS.includes(me.platform)) throw new ApiError(403, "not_host", "only a host can share its screen");
     const agent = agentDetail(body.agent);
     // Set on purpose: from now on a join default never changes it (joinDefault).
     if (me.mac_screen_chosen !== 1) this.sql.exec("UPDATE devices SET mac_screen_chosen = 1 WHERE id = ?", id);
@@ -1231,9 +1262,9 @@ export class UserDO extends DurableObject<Env> {
       if (scope === "none" || rank(scope) < rank(before)) {
         const open = this.sql
           .exec(
-            `SELECT * FROM sessions WHERE state != 'ended' AND host_id IN (${hosts.map(() => "?").join(",")}) AND viewer_id IN (${viewers.map(() => "?").join(",")})`,
-            ...hosts,
-            ...viewers,
+            `SELECT * FROM sessions WHERE state != 'ended' AND host_id IN ${IN_IDS} AND viewer_id IN ${IN_IDS}`,
+            JSON.stringify(hosts),
+            JSON.stringify(viewers),
           )
           .toArray() as unknown as SessionRow[];
         for (const s of open) {

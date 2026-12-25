@@ -1,5 +1,5 @@
 public import CmuxNextDesign
-public import Foundation
+import Foundation
 
 /// `cloud.limit.ask {title, lines, upgrade?, credits?, later}`: a Cloud plan limit the person hit (the plan's included
 /// model usage, its machine minutes), asked in the app's own dialog with the two ways to pay past it: a larger plan

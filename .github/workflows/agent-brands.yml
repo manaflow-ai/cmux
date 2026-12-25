@@ -7,6 +7,8 @@ name: Agent brand icons
 
 on:
   pull_request:
+    # feat-cmux-next PRs run drift via ci/steps.toml (agent-brands-drift) and swift-test via ci/steps.d/agent-brands-swift.toml.
+    branches-ignore: [feat-cmux-next]
     # Exactly what the jobs below read, generate or test.
     paths:
       - design/agent-icons/**
@@ -69,5 +71,5 @@ jobs:
           persist-credentials: false
       - name: Select pinned Xcode
         run: ./scripts/select-ci-xcode.sh
-      - name: Build the resolver and renderer
-        run: swift build --package-path Packages/Shared/CmuxAgentBrands
+      - name: Build and test the resolver, renderer and trio tiles
+        run: swift test --package-path Packages/Shared/CmuxAgentBrands

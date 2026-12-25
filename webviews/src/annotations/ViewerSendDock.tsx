@@ -3,6 +3,7 @@
 // (double-click puts it back), the count, and Send with a caret: Send (⌘Return) sends every annotation
 // as one message to the pane the routing picks, the caret's menu picks another visible pane or Chief.
 // Shown while the page has an annotation.
+import { sameJson } from "../sameJson";
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ViewerIcon as Icon } from "../agent-session/acpmux/icons/ViewerIcon";
 import { Button } from "../ui/Button";
@@ -116,7 +117,7 @@ export function ViewerSendDock({
     void loadTargets().then(
       (next) => {
         if (menuOpen.current) return;
-        setList((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+        setList((current) => (sameJson(current, next) ? current : next));
       },
       () => undefined,
     );

@@ -388,14 +388,12 @@ public final class BackdropLiveView: NSView {
     }
 
     private func updateTracking() {
-        if let tracking { removeTrackingArea(tracking) }
-        tracking = nil
-        guard wallpaper != nil, window != nil else { return }
         // Every window that shows a wallpaper, key or not: a background window's wallpaper follows the pointer too.
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
-        tracking = area
+        keepVisibleRectTrackingArea(
+            &tracking,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways],
+            enabled: wallpaper != nil && window != nil
+        )
     }
 
     override public func mouseMoved(with event: NSEvent) { pointerMoved(event) }

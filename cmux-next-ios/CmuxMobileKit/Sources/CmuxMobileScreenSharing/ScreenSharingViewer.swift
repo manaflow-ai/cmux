@@ -123,6 +123,9 @@ public final class ScreenSharingViewer: Identifiable {
     /// Asks the Mac for a session (Connect, Try Again).
     public func request(_ scope: SessionScope) {
         droppedSessionID = nil
+        // A person's request starts the reattach backoff over.
+        reattachAttempts = 0
+        streamCameUpAt = nil
         reattachTask?.cancel()
         reattachTask = nil
         cancelPending(endingSession: true)
@@ -296,8 +299,9 @@ public final class ScreenSharingViewer: Identifiable {
                 case .failed, .ended:
                     self.streamDropped(sessionID)
                 case .connected:
-                    // A stream that came up: its next drop starts the backoff over (first try at once).
-                    self.reattachAttempts = 0
+                    // Coming up is no proof the stream holds: only how long it held, read at its
+                    // drop, starts the backoff over (`streamDropped`).
+                    self.streamCameUp()
                     self.watch(session, sessionID: sessionID)
                 case .connecting:
                     self.watch(session, sessionID: sessionID)
@@ -306,8 +310,20 @@ public final class ScreenSharingViewer: Identifiable {
         }
     }
 
+    /// The stream connected: when, so its drop can tell whether it held (tests call it directly).
+    func streamCameUp() {
+        streamCameUpAt = now()
+    }
+
     func streamDropped(_ id: String) {
         guard case let .streaming(current, scope) = phase, current == id else { return }
+        // A stream that held at least `streamHeldAfter` proved the link works: its drop starts the
+        // backoff over (first try at once). One that connects and drops at once keeps counting, so
+        // a connect-then-drop loop backs off instead of asking the hub again at once forever.
+        if let cameUpAt = streamCameUpAt, now() - cameUpAt >= Self.streamHeldAfter {
+            reattachAttempts = 0
+        }
+        streamCameUpAt = nil
         screen?.prepareForReconnect()
         phase = .reconnecting(sessionID: id, scope: scope)
         droppedSessionID = id
@@ -328,10 +344,17 @@ public final class ScreenSharingViewer: Identifiable {
         scheduleReattach(id)
     }
 
-    /// Reattach tries since the stream last came up: kept across tickets, so a stream that fails
-    /// again before it connects (or a ticket whose signaling can't start) backs off instead of
-    /// asking the hub again at once, over and over.
+    /// Reattach tries since a stream last held (``streamHeldAfter``) or a person's event (request,
+    /// foreground): kept across tickets, so a stream that fails again before it connects, connects
+    /// and drops at once, or gets a ticket whose signaling can't start backs off instead of asking
+    /// the hub again at once, over and over.
     @ObservationIgnored private var reattachAttempts = 0
+    /// When the current stream connected (nil before it did, and once its drop was read).
+    @ObservationIgnored private var streamCameUpAt: ContinuousClock.Instant?
+    /// How long a stream holds before its drop starts the reattach backoff over.
+    nonisolated static let streamHeldAfter: Duration = .seconds(10)
+    /// The clock the drop reads how long the stream held by; tests replace it.
+    @ObservationIgnored var now: @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now }
     /// A reattach call is waiting on the hub's answer.
     @ObservationIgnored private var reattachInFlight = false
 

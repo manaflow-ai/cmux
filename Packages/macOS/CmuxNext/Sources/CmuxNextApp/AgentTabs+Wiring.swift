@@ -1,6 +1,6 @@
 import CmuxNextAccounts
 import CmuxNextActions
-import CmuxNextAgentPane
+import CmuxNextAgentPane; import CmuxNextApps; import CmuxNextPages
 import CmuxNextAppCore
 import CmuxNextCloud
 import CmuxNextCompat
@@ -111,20 +111,13 @@ extension AgentTabStore {
         return firstChats.removeValue(forKey: workspace.handle)
     }
 
+    private static func makePaneShared(_ services: AppServices) -> AgentPaneShared { let panels: @MainActor () -> (any PagePanelsProvider)? = { [weak apps = services.apps.client] in apps.map(AppsPanelsPageProvider.init(client:)) }; let customize = PageRoute(prefix: CustomizeChatPage.namespace, provider: CustomizeChatPage.shared); return AgentPaneShared(openPanel: services.openPanel, eventSources: services.personInput.sources, makePanelProvider: panels, customizeRoute: customize, actAsMe: services.personInput.actAsMe, flickerLog: AgentPageFlickerLog.forAppRun(), focusLoss: { [weak focusLog = services.focusLog] window, detail in focusLog?.pageInputBlurred(window: window, detail: detail) }, hostMarks: services.personInput.hostMarks, computerUseState: { [weak services] in services.map { let setup = $0.onboarding.computerUseSetup; return AgentPaneComputerUseState(phase: (setup.rechecking ? .starting : setup.phase).rawValue, granted: setup.permissions.accessibility && setup.permissions.screenRecording) } }, projectPalette: { [weak services] in services?.palette }, viewerAnnotations: ViewerAnnotationRelay(chat: { [weak services] owner in services.flatMap { ChatQuoteDelivery.chat(for: owner, services: $0) } }, fallback: { [weak services] annotation in services.map { ChatQuoteDelivery(services: $0).deliver(annotation: annotation) } ?? false })) }
     /// The agent tabs' view store of `services`, wired to every machine's tree and daemon.
     static func wired(to services: AppServices) -> AgentTabStore {
-        let tabs = AgentTabStore(build: services.environment.build, registry: services.registry, environment: services.agentPaneEnvironment ?? ProcessInfo.processInfo.environment, showcase: services.environment.showcase,
-                                 linkScheme: services.linkScheme, settings: services.settings, paneShared: AgentPaneShared(openPanel: services.openPanel, eventSources: services.personInput.sources, apps: services.apps.client, actAsMe: services.personInput.actAsMe, flickerLog: AgentPageFlickerLog.forAppRun(), focusLoss: { [weak focusLog = services.focusLog] window, detail in focusLog?.pageInputBlurred(window: window, detail: detail) }, hostMarks: services.personInput.hostMarks, computerUseState: { [weak services] in services.map { let setup = $0.onboarding.computerUseSetup; return AgentPaneComputerUseState(phase: (setup.rechecking ? .starting : setup.phase).rawValue, granted: setup.permissions.accessibility && setup.permissions.screenRecording) } }, projectPalette: { [weak services] in services?.palette }, viewerAnnotations: ViewerAnnotationRelay(chat: { [weak services] owner in services.flatMap { ChatQuoteDelivery.chat(for: owner, services: $0) } }, fallback: { [weak services] annotation in services.map { ChatQuoteDelivery(services: $0).deliver(annotation: annotation) } ?? false })),
-                                 attentionTabs: services.attentionTabs,
-                                 daemons: services.acpmuxDaemons, updates: services.daemonUpdates, peerApprover: services.peerApprover, secondCopy: services.environment.secondCopy)
-        tabs.cloudRepositoryLocal = { [weak services] in
-            guard let services else { throw DaemonError.notConnected }
-            return try await services.daemon.cloudRepositoryLocal()
-        }
-        tabs.imessage = { [weak services] action, view in
-            guard let services else { return AgentPaneReply.failure(code: "unavailable", message: "unavailable") }
-            return await services.imessage.respond(action, view: view)
-        }
+        let shared: AgentPaneShared = makePaneShared(services)
+        let tabs = AgentTabStore(build: services.environment.build, registry: services.registry, environment: services.agentPaneEnvironment ?? ProcessInfo.processInfo.environment, showcase: services.environment.showcase, linkScheme: services.linkScheme, settings: services.settings, paneShared: shared, attentionTabs: services.attentionTabs, daemons: services.acpmuxDaemons, updates: services.daemonUpdates, peerApprover: services.peerApprover, secondCopy: services.environment.secondCopy)
+        tabs.cloudRepositoryLocal = { [weak services] in guard let services else { throw DaemonError.notConnected }; return try await services.daemon.cloudRepositoryLocal() }
+        tabs.imessage = { [weak services] action, view in guard let services else { return AgentPaneReply.failure(code: "unavailable", message: "unavailable") }; return await services.imessage.respond(action, view: view) }
         tabs.launchImages = services.launchImages; services.launchImages.localMachine = { [weak services] in services?.daemon.machineID }; services.launchImages.pictures = AgentLaunchPictures { [weak services, weak tabs] in if let services, let tabs { await AgentQuitFiles.saveImages(tabs) { AgentQuitFiles.isIncognito($0, in: services) } } }
         tabs.agentAvatars = AgentAvatars(uploads: services.avatarUploads, openPanel: services.openPanel)
         tabs.chiefFace = { [weak services, weak tabs] chief in
@@ -184,7 +177,9 @@ extension AgentTabStore {
             guard let services, let (tab, _) = services.locateTab(key.key, onMachine: key.machine) else { return false }
             return TerminalChatHandler.runsInTerminal(tab, services: services)
         }
-        // This Mac's stable install id (the Cloud device id): only this host attaches to its acpmux.
+        wireRouting(tabs, services: services); wireLookups(tabs, services: services); wireUnscoped(tabs, services: services); return tabs
+    }
+    private static func wireRouting(_ tabs: AgentTabStore, services: AppServices) {
         tabs.blankChatHandler = { [weak services, weak tabs] key in
             guard let services, let (tab, pane) = services.locateTab(key.key, onMachine: key.machine), let controller = services.paneController(for: pane) else { return nil }
             // A chat tab has no daemon folder: its own exact folder (a shell block's Open in Terminal, cx-zld).
@@ -261,6 +256,8 @@ extension AgentTabStore {
                 return target.newBrowserTab(placementOwner: placed != nil, then: placed)
             }
         }
+    }
+    private static func wireLookups(_ tabs: AgentTabStore, services: AppServices) {
         tabs.lookupScoped = { [weak services] key in
             guard let services, let (tab, _) = services.locateTab(key.key, onMachine: key.machine), let record = tab.agentSession else { return nil }
             return (record: record, store: services.machines.daemon(forTab: tab).store)
@@ -315,20 +312,15 @@ extension AgentTabStore {
             return MainPaneLayout.openAgentTab(from: controller, side: side, focus: focus, services: services, open: open,
                                          created: created, finished: finished)
         }
-        // A tab's git reads (Changes, file search) go to the machine whose acpmux runs its session
-        // (AgentPaneHostKind): a Cloud or SSH machine's session reads its folder there (cx-d0tq).
+        // A tab's git reads go to the machine running its session (Cloud, SSH, or canonical acpmux peer; cx-d0tq).
         tabs.gitLinkScoped = { [weak services, weak tabs] key in
             guard let services else { return nil }
-            guard let tabs, let (tab, _) = services.locateTab(key.key, onMachine: key.machine), let record = tab.agentSession,
-                  tabs.hostKind(record, listedHere: services.machines.daemon(forTab: tab).isLocal) == .remote else { return services.agentGit.local }
-            // A tab naming another machine than the one listing it reads nothing (never this Mac's folder).
-            guard let daemon = try? services.machines.agentDaemon(forTab: tab) else { return nil }
-            return services.agentGit.link(for: daemon)
+            guard let tabs, let (tab, _) = services.locateTab(key.key, onMachine: key.machine) else { return services.agentGit.local }
+            return services.machines.gitLink(for: tab, tabs: tabs, agentGit: services.agentGit)
         }
         tabs.startPermissionMode = { [weak services] in services?.settings?.chatSettings.permissionMode }
-        tabs.remoteMachineName = { [weak services] daemon in
-            services?.machines.machineName(daemon.machineID).flatMap(AgentMachineDisplayName.clean)
-        }
+        tabs.remoteMachineName = { [weak services] daemon in services?.machines.machineName(daemon.machineID).flatMap(AgentMachineDisplayName.clean) }
+        tabs.peerMachineID = { [weak services] peer in services?.machines.canonicalPeerMachineID(peer: peer) }
         // A new chat on another machine with no folder in its seed starts in a folder of its
         // workspace there (a terminal's), never a folder of this Mac.
         tabs.remoteFolderScoped = { [weak services] key in
@@ -409,6 +401,8 @@ extension AgentTabStore {
             }
             return host
         }
+    }
+    private static func wireUnscoped(_ tabs: AgentTabStore, services: AppServices) {
         tabs.listTabsScoped = { [weak services] in
             guard let services else { return [] }
             return services.machines.allWorkspaces.flatMap { workspace, _ in
@@ -538,7 +532,6 @@ extension AgentTabStore {
             return drawnByAnother || services.windows.controllers.contains { $0.showsSelected(key, besides: leaving) }
         }, { [weak services] in services?.cache.presenter(of: $0)?.surfaceWasDisplaced($0) })
         services.madeAgentTabs = tabs
-        return tabs
     }
 
     /// The agent avatars on `model`'s page, for every agent view (tabs, spares and standalone chats):

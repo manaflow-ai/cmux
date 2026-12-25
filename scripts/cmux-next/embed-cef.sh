@@ -36,8 +36,12 @@ LAYOUT="versioned-3-locale-fallback-allowlist-credits-license-stripped-libs-no-i
 app="${TARGET_BUILD_DIR:?}/${WRAPPER_NAME:?}"
 frameworks="$app/Contents/Frameworks"
 phase_stamp="${TARGET_TEMP_DIR:-$TARGET_BUILD_DIR}/embed-cef.stamp"
+embed_cef_work_tmp=""
 on_exit() {
   status=$?
+  if [[ -n "$embed_cef_work_tmp" ]]; then
+    rm -rf "$embed_cef_work_tmp"
+  fi
   if (( status == 0 )); then
     mkdir -p "$(dirname "$phase_stamp")"
     printf 'completed\n' > "$phase_stamp"
@@ -56,7 +60,7 @@ rm -f "$phase_stamp"
 # valid prior payload must not survive a skip, or a dependency-analysis stamp
 # would make the app claim CEF is unavailable while still shipping stale code.
 remove_embed() {
-  rm -rf "$frameworks/$FW_NAME" "$frameworks/libcmux_cef_shim.dylib" "$app/Contents/Resources/ChromiumLocales"
+  rm -rf "${frameworks:?}/$FW_NAME" "${frameworks:?}/libcmux_cef_shim.dylib" "${app:?}/Contents/Resources/ChromiumLocales"
   for helper in "$frameworks"/*" Helper"*.app "$frameworks"/*" Chromium Host.app"; do
     if [[ -e "$helper" ]]; then rm -rf "$helper"; fi
   done
@@ -79,14 +83,26 @@ want_arm=0; want_x86=0
 ensure_args=(--optional)
 [[ "${CMUX_NEXT_REQUIRE_CEF:-0}" == "1" ]] && ensure_args=()
 arm_dir=""; x86_dir=""
-if (( want_arm )); then
+if (( want_arm && want_x86 )); then
+  embed_cef_work_tmp="$(mktemp -d "${TMPDIR:-/tmp}/embed-cef-parallel.XXXXXX")"
   # `${a[@]+...}`: bash 3.2 (Xcode's /bin/bash) treats an empty array as
   # unset under `set -u`, so CMUX_NEXT_REQUIRE_CEF=1 failed here.
-  arm_dir="$("$SCRIPT_DIR/ensure-cef.sh" ${ensure_args[@]+"${ensure_args[@]}"})"
-fi
-if (( want_x86 )); then
   # Optional even with CMUX_NEXT_REQUIRE_CEF while the x86_64 engine is new:
   # a universal build then keeps the arm64 engine.
+  "$SCRIPT_DIR/ensure-cef.sh" ${ensure_args[@]+"${ensure_args[@]}"} > "$embed_cef_work_tmp/arm_dir" &
+  arm_ensure_pid=$!
+  "$SCRIPT_DIR/ensure-cef.sh" --optional --arch x86_64 > "$embed_cef_work_tmp/x86_dir" &
+  x86_ensure_pid=$!
+  arm_ensure_rc=0; x86_ensure_rc=0
+  wait "$arm_ensure_pid" || arm_ensure_rc=$?
+  wait "$x86_ensure_pid" || x86_ensure_rc=$?
+  if (( arm_ensure_rc != 0 )); then exit "$arm_ensure_rc"; fi
+  if (( x86_ensure_rc != 0 )); then exit "$x86_ensure_rc"; fi
+  arm_dir="$(cat "$embed_cef_work_tmp/arm_dir")"
+  x86_dir="$(cat "$embed_cef_work_tmp/x86_dir")"
+elif (( want_arm )); then
+  arm_dir="$("$SCRIPT_DIR/ensure-cef.sh" ${ensure_args[@]+"${ensure_args[@]}"})"
+elif (( want_x86 )); then
   x86_dir="$("$SCRIPT_DIR/ensure-cef.sh" --optional --arch x86_64)"
 fi
 # Two engine versions never merge: their resource paks differ and merge-cef-universal.sh refuses
@@ -130,9 +146,27 @@ shim_for() { # <arch> <dist>
   CMUX_CEF_ARCH="$1" "$SCRIPT_DIR/build-cef-shim.sh" "$2" "$cache_root/shim" | tail -n 1
 }
 if (( ${#shim_archs[@]} == 2 )); then
-  arm_shim="$(shim_for arm64 "$arm_dir")"
-  x86_shim="$(shim_for x86_64 "$x86_dir")"
-  universal_key="$(printf '%s %s' "$(cat "$arm_shim/.build-key")" "$(cat "$x86_shim/.build-key")" | shasum -a 256 | awk '{print $1}')"
+  if [[ -z "$embed_cef_work_tmp" ]]; then
+    embed_cef_work_tmp="$(mktemp -d "${TMPDIR:-/tmp}/embed-cef-parallel.XXXXXX")"
+  fi
+  shim_for arm64 "$arm_dir" > "$embed_cef_work_tmp/arm_shim" &
+  arm_shim_pid=$!
+  shim_for x86_64 "$x86_dir" > "$embed_cef_work_tmp/x86_shim" &
+  x86_shim_pid=$!
+  arm_shim_rc=0; x86_shim_rc=0
+  wait "$arm_shim_pid" || arm_shim_rc=$?
+  wait "$x86_shim_pid" || x86_shim_rc=$?
+  if (( arm_shim_rc != 0 )); then exit "$arm_shim_rc"; fi
+  if (( x86_shim_rc != 0 )); then exit "$x86_shim_rc"; fi
+  arm_shim="$(cat "$embed_cef_work_tmp/arm_shim")"
+  x86_shim="$(cat "$embed_cef_work_tmp/x86_shim")"
+  universal_key="$(/usr/bin/python3 -I - "$arm_shim/.build-key" "$x86_shim/.build-key" <<'PY'
+import hashlib, sys
+a = open(sys.argv[1], "r", encoding="utf-8", errors="surrogateescape").read().rstrip("\n")
+b = open(sys.argv[2], "r", encoding="utf-8", errors="surrogateescape").read().rstrip("\n")
+print(hashlib.sha256(f"{a} {b}".encode("utf-8", "surrogateescape")).hexdigest())
+PY
+)"
   shim_out="$cache_root/shim/universal-${universal_key:0:16}"
   # A use refreshes the entry, so build-cef-shim.sh's week-old pruning of
   # this directory keeps it.
@@ -168,18 +202,29 @@ source_stamp="$stamp_dir/source"
 # their regional macOS variants, including es_419, pt_PT and en_GB.
 # Unsupported app languages bs and km fall back to en.
 chromium_locales_dir="$app/Contents/Resources/ChromiumLocales"
-if cef_locale_paks_outside_framework "$SCRIPT_DIR/cef-manifest.json"; then
-  locales_outside=1
-  CEF_LOCALE_ALLOWLIST="$(cef_chromium_locales)"
-else
-  locales_outside=0
-  CEF_LOCALE_ALLOWLIST="$(cef_locale_allowlist)"
-fi
 # sign-cef.sh's own hash is in the key, so a change to its signing rules (the
 # plain helper's allow-jit, say) re-signs a warm build and busts the ad-hoc
-# embedded framework cache.
-sign_rules="$(shasum -a 256 "$SCRIPT_DIR/sign-cef.sh" | cut -c1-16)"
-chromium_version="$(/usr/bin/python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["chromium"])' "$SCRIPT_DIR/cef-manifest.json")"
+# embedded framework cache. Read cef-manifest.json once and hash sign-cef.sh in
+# a single python3 -I call instead of 2 python3 + Perl shasum + cut spawns.
+IFS=$'\t' read -r locales_outside chromium_version sign_rules < <(
+  /usr/bin/python3 -I - "$SCRIPT_DIR/cef-manifest.json" "$SCRIPT_DIR/sign-cef.sh" <<'PY'
+import hashlib, json, sys
+with open(sys.argv[1], "r", encoding="utf-8") as mf:
+    manifest = json.load(mf)
+outside = 1 if manifest.get("locale_paks_outside_framework") is True else 0
+chromium = str(manifest["chromium"])
+h = hashlib.sha256()
+with open(sys.argv[2], "rb") as sf:
+    for chunk in iter(lambda: sf.read(65536), b""):
+        h.update(chunk)
+print(f"{outside}\t{chromium}\t{h.hexdigest()[:16]}")
+PY
+)
+if (( locales_outside )); then
+  CEF_LOCALE_ALLOWLIST="$(cef_chromium_locales)"
+else
+  CEF_LOCALE_ALLOWLIST="$(cef_locale_allowlist)"
+fi
 source_value="$cef_dir $LAYOUT locales-outside-$locales_outside"
 if [[ "$identity" == "-" && "${CMUX_CEF_EMBED_CACHE:-1}" != "0" ]]; then
   source_value="$source_value adhoc-cache-$sign_rules"
@@ -192,27 +237,37 @@ keep_cef_locale() {
 }
 prune_cef_locales() {
   local resources="$1" locale_dir locale
+  local drop_dirs=()
   for locale_dir in "$resources"/*.lproj; do
     [[ -d "$locale_dir" ]] || continue
-    locale="$(basename "$locale_dir" .lproj)"
+    locale="${locale_dir##*/}"
+    locale="${locale%.lproj}"
     if ! keep_cef_locale "$locale"; then
-      rm -rf "$locale_dir"
+      drop_dirs+=("$locale_dir")
     fi
   done
+  if (( ${#drop_dirs[@]} > 0 )); then
+    rm -rf "${drop_dirs[@]}"
+  fi
 }
 clone_tree_fast() {
-  local src="$1" dst="$2"
+  local src="$1" dst="$2" dst_dir
   rm -rf "$dst"
-  mkdir -p "$(dirname "$dst")"
-  if [[ "$(uname)" == Darwin && -f "$SCRIPT_DIR/../ci/apfs_clone.py" ]] &&
-    /usr/bin/python3 -I "$SCRIPT_DIR/../ci/apfs_clone.py" "$src" "$dst" 2>/dev/null; then
-    return 0
+  dst_dir="${dst%/*}"
+  if [[ "$dst_dir" != "$dst" ]]; then
+    mkdir -p "$dst_dir"
   fi
-  rm -rf "$dst"
-  if [[ "$(uname)" == Darwin ]] && /bin/cp -cR "$src" "$dst" 2>/dev/null; then
-    return 0
+  if [[ "${OSTYPE:-}" == darwin* ]]; then
+    if [[ -d "$src" && ! -L "$src" && -f "$SCRIPT_DIR/../ci/apfs_clone.py" ]] &&
+      /usr/bin/python3 -I "$SCRIPT_DIR/../ci/apfs_clone.py" "$src" "$dst" 2>/dev/null; then
+      return 0
+    fi
+    rm -rf "$dst"
+    if /bin/cp -cR "$src" "$dst" 2>/dev/null; then
+      return 0
+    fi
+    rm -rf "$dst"
   fi
-  rm -rf "$dst"
   if command -v ditto >/dev/null 2>&1; then
     ditto "$src" "$dst"
   else
@@ -225,7 +280,7 @@ prepare_cef_framework() {
   rm -rf "$fw"
   mkdir -p "$fw/Versions/A"
   for item in "$FW_BINARY" Libraries Resources; do
-    ditto "$cef_dir/$FW_NAME/$item" "$fw/Versions/A/$item"
+    clone_tree_fast "$cef_dir/$FW_NAME/$item" "$fw/Versions/A/$item"
   done
   prune_cef_locales "$fw/Versions/A/Resources"
   # Chrome's first-run intro sounds (IDR_INTRO_SOUND_*, 4.8 MB of FLAC that does
@@ -271,10 +326,14 @@ prepare_cef_framework() {
   if (( locales_outside )); then
     mkdir -p "$locales_dest"
     local locale_dir
+    local move_dirs=()
     for locale_dir in "$fw/Versions/A/Resources"/*.lproj; do
-      [[ -d "$locale_dir" && "$(basename "$locale_dir")" != en.lproj ]] || continue
-      mv "$locale_dir" "$locales_dest/"
+      [[ -d "$locale_dir" && "${locale_dir##*/}" != en.lproj ]] || continue
+      move_dirs+=("$locale_dir")
     done
+    if (( ${#move_dirs[@]} > 0 )); then
+      mv "${move_dirs[@]}" "$locales_dest/"
+    fi
   fi
   # CEF's dylibs ship with local symbols and debug stabs. Drop them before
   # signing; exported symbols stay.
@@ -303,7 +362,9 @@ prepare_cef_framework() {
 }
 
 framework_cloned_signed=0
-if [[ ! -f "$source_stamp" || ! -L "$frameworks/$FW_NAME/Versions/Current" || "$(cat "$source_stamp")" != "$source_value" ]]; then
+cef_dir_base="${cef_dir%/}"
+cef_dir_base="${cef_dir_base##*/}"
+if [[ ! -f "$source_stamp" || ! -L "$frameworks/$FW_NAME/Versions/Current" || "$(<"$source_stamp")" != "$source_value" ]]; then
   if [[ "$identity" == "-" && "${CMUX_CEF_EMBED_CACHE:-1}" != "0" ]]; then
     # Dev (ad-hoc) builds across all tags/worktrees share one content-addressed,
     # already-prepared and ad-hoc-signed framework in $cache_root/embedded/.
@@ -311,23 +372,40 @@ if [[ ! -f "$source_stamp" || ! -L "$frameworks/$FW_NAME/Versions/Current" || "$
     # blocks) instead of copying, pak-trimming, stripping and signing 290 MiB
     # again. Release/team-signed builds (identity != "-") skip this cache so
     # timestamps and CMUX_CEF_REUSE_FRAMEWORK behave identically.
-    input_sig="$(/usr/bin/python3 -c '
-import os, sys
+    embed_key="$(/usr/bin/python3 -I - \
+      "$source_value" "$chromium_version" "${CMUX_STRIP_TOOL:-strip}" \
+      "$cef_dir/$FW_NAME/$FW_BINARY" "$cef_dir/$FW_NAME/Resources/resources.pak" "$cef_dir/$FW_NAME/Libraries/libcef_sandbox.dylib" \
+      "$SCRIPT_DIR/embed-cef.sh" "$SCRIPT_DIR/cef-pak-drop.py" "$SCRIPT_DIR/cef-locale-allowlist.sh" <<'PY'
+import hashlib, os, sys
+
+source_value, chromium_version, strip_tool = sys.argv[1:4]
+stat_paths = sys.argv[4:7]
+hash_paths = sys.argv[7:10]
+
 parts = []
-for p in sys.argv[1:]:
+for p in stat_paths:
     try:
         st = os.stat(p)
         parts.append(f"{p}:{st.st_size}:{st.st_mtime_ns}")
     except OSError:
         parts.append(f"{p}:missing")
-print("|".join(parts))
-' "$cef_dir/$FW_NAME/$FW_BINARY" "$cef_dir/$FW_NAME/Resources/resources.pak" "$cef_dir/$FW_NAME/Libraries/libcef_sandbox.dylib")"
-    embed_key="$(printf '%s\n%s\n%s\n%s\n%s' \
-      "$source_value" "$chromium_version" "$input_sig" \
-      "$(shasum -a 256 "$SCRIPT_DIR/embed-cef.sh" "$SCRIPT_DIR/cef-pak-drop.py" "$SCRIPT_DIR/cef-locale-allowlist.sh" | awk '{print $1}' | tr '\n' ' ')" \
-      "${CMUX_STRIP_TOOL:-strip}" | shasum -a 256 | cut -c1-16)"
+input_sig = "|".join(parts)
+
+hashes = []
+for p in hash_paths:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    hashes.append(h.hexdigest())
+script_hashes = " ".join(hashes) + " "
+
+payload = f"{source_value}\n{chromium_version}\n{input_sig}\n{script_hashes}\n{strip_tool}".encode("utf-8", "surrogateescape")
+print(hashlib.sha256(payload).hexdigest()[:16])
+PY
+)"
     embed_cache_dir="$cache_root/embedded"
-    embed_cache_entry="$embed_cache_dir/$(basename "$cef_dir")-${embed_key}"
+    embed_cache_entry="$embed_cache_dir/${cef_dir_base}-${embed_key}"
     if [[ ! -f "$embed_cache_entry/.ready" ]]; then
       mkdir -p "$embed_cache_dir"
       cache_stage="$(mktemp -d "$embed_cache_dir/.stage.XXXXXX")"
@@ -356,16 +434,20 @@ print("|".join(parts))
 fi
 # Signing also rewrites the shim and helper binaries, so compare against the
 # shim build key, not the bytes.
-shim_key="$(cat "$shim_out/.build-key")"
+shim_key="$(<"$shim_out/.build-key")"
 binary_stamp="$stamp_dir/binaries"
-[[ -f "$binary_stamp" && "$(cat "$binary_stamp")" == "$shim_key $product" ]] && binaries_current=1 || binaries_current=0
+[[ -f "$binary_stamp" && "$(<"$binary_stamp")" == "$shim_key $product" ]] && binaries_current=1 || binaries_current=0
 copy_if_changed() {
   if (( binaries_current )) && [[ -f "$2" ]]; then
     return 0
   fi
   # Remove first: overwriting a signed Mach-O in place gets it SIGKILLed.
   rm -f "$2"
-  cp "$1" "$2"
+  if [[ "${OSTYPE:-}" == darwin* ]]; then
+    /bin/cp -c "$1" "$2" 2>/dev/null || cp "$1" "$2"
+  else
+    cp "$1" "$2"
+  fi
 }
 copy_if_changed "$shim_out/libcmux_cef_shim.dylib" "$frameworks/libcmux_cef_shim.dylib"
 
@@ -411,7 +493,7 @@ done
 # Helpers left over from another product name (a renamed tag).
 for existing in "$frameworks"/*" Helper"*.app; do
   [[ -e "$existing" ]] || continue
-  base="$(basename "$existing")"
+  base="${existing##*/}"
   keep=0
   for w in "${wanted[@]}"; do [[ "$w" == "$base" ]] && keep=1; done
   (( keep )) || rm -rf "$existing"
@@ -460,8 +542,8 @@ printf '%s' "$shim_key $product" > "$binary_stamp"
 
 # 4. Sign inside out, unless nothing changed since the last signature.
 stamp="$stamp_dir/signed"
-stamp_value="$(basename "$cef_dir") $LAYOUT $shim_key $product $identity $sign_rules"
-if [[ -f "$stamp" && "$(cat "$stamp")" == "$stamp_value" ]] &&
+stamp_value="$cef_dir_base $LAYOUT $shim_key $product $identity $sign_rules"
+if [[ -f "$stamp" && "$(<"$stamp")" == "$stamp_value" ]] &&
   codesign --verify "$frameworks/$FW_NAME" >/dev/null 2>&1 &&
   codesign --verify "$frameworks/$product Helper.app" >/dev/null 2>&1; then
   exit 0
@@ -473,4 +555,4 @@ else
   "$SCRIPT_DIR/sign-cef.sh" "$app" "$identity"
 fi
 printf '%s' "$stamp_value" > "$stamp"
-echo "==> embedded CEF $(basename "$cef_dir") into $app"
+echo "==> embedded CEF $cef_dir_base into $app"

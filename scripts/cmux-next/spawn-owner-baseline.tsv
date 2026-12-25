@@ -58,7 +58,6 @@ cmux-tui/crates/acpmux/src/harness_health/probe.rs	2
 cmux-tui/crates/acpmux/src/harness_install.rs	1
 cmux-tui/crates/acpmux/src/hosted_mcp.rs	1
 cmux-tui/crates/acpmux/src/hub/adopted_fences.rs	1
-cmux-tui/crates/acpmux/src/hub/agent_pairs.rs	4
 cmux-tui/crates/acpmux/src/hub/auto_background.rs	1
 cmux-tui/crates/acpmux/src/hub/auto_resume.rs	1
 cmux-tui/crates/acpmux/src/hub/auto_resume/compact_first.rs	1
@@ -102,7 +101,6 @@ cmux-tui/crates/acpmux/src/hub/pool/spare.rs	2
 cmux-tui/crates/acpmux/src/hub/presence.rs	1
 cmux-tui/crates/acpmux/src/hub/process_preview.rs	1
 cmux-tui/crates/acpmux/src/hub/profile_respawn.rs	1
-cmux-tui/crates/acpmux/src/hub/question_replies.rs	1
 cmux-tui/crates/acpmux/src/hub/queue.rs	2
 cmux-tui/crates/acpmux/src/hub/races.rs	1
 cmux-tui/crates/acpmux/src/hub/route_switch.rs	1
@@ -113,7 +111,7 @@ cmux-tui/crates/acpmux/src/hub/stalled_turn.rs	1
 cmux-tui/crates/acpmux/src/hub/startup.rs	3
 cmux-tui/crates/acpmux/src/hub/subagent_retry.rs	2
 cmux-tui/crates/acpmux/src/hub/subagent_retry_manual.rs	1
-cmux-tui/crates/acpmux/src/hub/subsessions.rs	2
+cmux-tui/crates/acpmux/src/hub/subsessions.rs	1
 cmux-tui/crates/acpmux/src/hub/tasks.rs	1
 cmux-tui/crates/acpmux/src/hub/titles.rs	2
 cmux-tui/crates/acpmux/src/hub/touched.rs	1
@@ -279,7 +277,6 @@ cmux-tui/crates/cmux-tui/src/link/sync_cli/local.rs	1
 cmux-tui/crates/cmux-tui/src/link/sync_cli/pull.rs	2
 cmux-tui/crates/cmux-tui/src/local_owner.rs	1
 cmux-tui/crates/cmux-tui/src/machine_provider_transport.rs	1
-cmux-tui/crates/cmux-tui/src/main.rs	1
 cmux-tui/crates/cmux-tui/src/plugin_manager.rs	1
 cmux-tui/crates/cmux-tui/src/plugin_manager/build.rs	1
 cmux-tui/crates/cmux-tui/src/remote_cli/acpmux_peer.rs	1
@@ -289,6 +286,7 @@ cmux-tui/crates/cmux-tui/src/remote_host/serve.rs	4
 cmux-tui/crates/cmux-tui/src/remote_host/service.rs	4
 cmux-tui/crates/cmux-tui/src/remote_runtime.rs	1
 cmux-tui/crates/cmux-tui/src/remote_runtime/link_sidecars.rs	1
+cmux-tui/crates/cmux-tui/src/run_modes.rs	1
 cmux-tui/crates/cmux-tui/src/session/remote.rs	1
 cmux-tui/crates/cmux-tui/src/staged_update.rs	1
 cmux-tui/crates/cmux-vault-egress/src/proxy.rs	2

@@ -1,0 +1,28 @@
+# ci-guards.yml advisory job naming guard unit suite:
+# runs tests/test_advisory_job_names.py directly in the step-table linux job.
+[step.advisory-job-names-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suite checking advisory workflow job names in .github/workflows/; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 180
+title = "Advisory workflow job names unit tests"
+about = "run tests/test_advisory_job_names.py from ci-guards.yml"
+needs = []
+inputs = [
+  "ci/steps.d/advisory-job-names-unit.toml",
+  ".github/workflows/*.yml",
+  ".github/workflows/*.yaml",
+  "scripts/ci/_vendor/**",
+  "tests/test_advisory_job_names.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = """
+set -euo pipefail
+PYTHONPATH="scripts/ci/_vendor${PYTHONPATH:+:$PYTHONPATH}" python3 tests/test_advisory_job_names.py
+"""

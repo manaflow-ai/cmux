@@ -137,7 +137,10 @@ fn a_prompts_outbound_copies_leave_out_its_long_bodies() {
         "sessionId": "s", "_meta": {"acpmux": {"promptId": "p1"}},
         "prompt": [{"type": "text", "text": long, "_meta": {"cmux": {"pasted": true}}},
                    {"type": "text", "text": "short"}]}});
+    let mut injection = request.clone();
+    leave_out_prompt_bodies("_session/steering", &mut injection);
     leave_out_prompt_bodies("session/prompt", &mut request);
+    assert_eq!(injection, request);
     assert_eq!(
         request,
         json!({"jsonrpc": "2.0", "id": 4, "method": "session/prompt", "params": {

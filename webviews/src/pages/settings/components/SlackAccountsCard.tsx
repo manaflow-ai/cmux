@@ -1,7 +1,7 @@
 // Slack is an invariant product name; all connection copy uses the Settings catalog.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearch } from "@tanstack/react-router";
-import { useSettingsRouter, useSettingsSelector, useStore } from "../context";
+import { shallowEqual, useSettingsRouter, useSettingsSelector, useStore } from "../context";
 import { stringifySettingsSearch, type SettingsSearch } from "../router";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
@@ -36,14 +36,18 @@ function SlackMark() {
 }
 
 export function SlackAccountsCard() {
-  const accounts = useSettingsSelector((state) => state.accounts);
   // Remount for account/team changes so late replies cannot cross identities.
-  const scope = JSON.stringify([
-    accounts?.cmux.detail,
-    accounts?.cmux.statusKind,
-    accounts?.teams?.options.find((option) => option.active)?.id,
-  ]);
-  const cmuxSignedOut = accounts ? accounts.cmux.statusKind !== "success" : false;
+  const { scope, cmuxSignedOut } = useSettingsSelector(
+    (state) => ({
+      scope: JSON.stringify([
+        state.accounts?.cmux.detail,
+        state.accounts?.cmux.statusKind,
+        state.accounts?.teams?.options.find((option) => option.active)?.id,
+      ]),
+      cmuxSignedOut: state.accounts ? state.accounts.cmux.statusKind !== "success" : false,
+    }),
+    shallowEqual,
+  );
   return <SlackAccountConnection key={scope} cmuxSignedOut={cmuxSignedOut} />;
 }
 

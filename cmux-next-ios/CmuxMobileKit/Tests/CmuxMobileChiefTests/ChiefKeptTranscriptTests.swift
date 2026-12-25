@@ -19,21 +19,22 @@ import Testing
         try await waitUntil("Mac A's Chief to load") { session.store.hasLoadedNewest && !session.store.messages.isEmpty }
         let seen = session.store.messages.compactMap(\.seq)
 
-        // The app leaves the foreground: the link drops, an offline store replaces the live one.
+        // The app leaves the foreground: the link drops, and the store stays with its rows.
+        let store = ObjectIdentifier(session.store)
         session.use(ChiefOfflineBackend())
         #expect(session.store.messages.compactMap(\.seq) == seen)
-        #expect(session.store.isShowingKeptTranscript)
+        #expect(ObjectIdentifier(session.store) == store)
 
-        // Back in the foreground: the Mac's Chief again, its rows before its first page.
+        // Back in the foreground: the Mac's Chief again, the same rows until its first page.
         session.use(ChiefMockBackend(sleep: { _ in }))
         #expect(session.store.messages.compactMap(\.seq) == seen)
-        #expect(session.store.isShowingKeptTranscript)
-        try await waitUntil("the newest page to replace them") { session.store.hasLoadedNewest }
+        #expect(ObjectIdentifier(session.store) == store)
+        try await waitUntil("the new backend to connect") { session.store.connection == .connected }
         #expect(!session.store.isShowingKeptTranscript)
 
-        // Offline with Mac A's rows kept on screen, the phone moves to Mac B: they go.
+        // Offline with Mac A's rows on screen, the phone moves to Mac B: they go.
         session.use(ChiefOfflineBackend())
-        #expect(session.store.isShowingKeptTranscript)
+        #expect(!session.store.messages.isEmpty)
         session.macID = "mac-B"
         #expect(session.store.messages.isEmpty)
         #expect(!session.store.isShowingKeptTranscript)
@@ -86,6 +87,10 @@ import Testing
                    messages: session.store.messages.filter { ($0.seq ?? 0) < chiefs })
         var alerted: [String] = []
         session.onAlert = { alerted.append($0.id) }
+        // Another Mac first, so Mac A's Chief comes back on a store of its own that shows the kept rows.
+        session.use(ChiefOfflineBackend())
+        session.macID = "mac-other"
+        session.macID = "mac-A"
         session.use(ChiefMockBackend(sleep: { _ in }))
         #expect(session.store.isShowingKeptTranscript)
         try await waitUntil("the page") { session.store.hasLoadedNewest }

@@ -29,8 +29,11 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import multiprocessing
+import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 REGISTRY = "release-notes/next/kill-switches.json"
@@ -154,43 +157,110 @@ def check_registry(switches: object, today: datetime.date, errors: list[str]) ->
     return switches
 
 
+def _scan_kill_switch_chunk(
+    chunk: list[tuple[str, str, bool]],
+) -> list[tuple[str, list[str], list[tuple[str, str]]]]:
+    out: list[tuple[str, list[str], list[tuple[str, str]]]] = []
+    for full, rel, is_swift in chunk:
+        try:
+            with open(full, "rb") as handle:
+                raw = handle.read()
+        except OSError:
+            continue
+        if b"killSwitch" not in raw:
+            continue
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        file_errors: list[str] = []
+        file_calls: list[tuple[str, str]] = []
+        # Comments, strings and the definition are not call sites.
+        code = "\n".join(" " * len(line) if DEFINITION.search(line) else line
+                         for line in masked(text, is_swift).split("\n"))
+        calls = {call.start() for call in CALL.finditer(code)}
+        for use in NAME.finditer(code):
+            if use.start() not in calls:
+                number = code.count("\n", 0, use.start()) + 1
+                file_errors.append(f"{rel}:{number}: killSwitch is only called, as killSwitch(\"pr-<N>\"); "
+                                   f"a reference hides its key from this check")
+        for call in CALL.finditer(code):
+            number = code.count("\n", 0, call.start()) + 1
+            argument = text[call.start(1):call.end(1)]
+            literal = LITERAL.match(argument.strip())
+            if not literal:
+                file_errors.append(f"{rel}:{number}: not a literal: killSwitch takes \"pr-<N>\"")
+                continue
+            file_calls.append((literal.group(1), f"{rel}:{number}"))
+        if file_errors or file_calls:
+            out.append((rel, file_errors, file_calls))
+    return out
+
+
 def call_sites(root: Path, errors: list[str]) -> dict[str, dict[str, list[str]]]:
     """surface -> key -> files that evaluate it."""
     found: dict[str, dict[str, list[str]]] = {}
+    root_str = str(root)
+    root_prefix = root_str.rstrip(os.sep) + os.sep
+    prefix_len = len(root_prefix)
+    workers = min(os.cpu_count() or 1, 8)
     for surface, (folder, suffixes) in SURFACES.items():
         base = root / folder
         if not base.is_dir():
             continue
-        for path in sorted(base.rglob("*")):
-            rel = path.relative_to(root).as_posix()
-            if not path.is_file() or path.suffix not in suffixes or NOT_CALL_SITES.search(rel):
-                continue
+        work: list[tuple[str, str, bool]] = []
+        folder_clean = str(folder).rstrip("/")
+        init_prefix = f"{folder_clean}/" if folder_clean and folder_clean != "." else ""
+        stack = [(os.fspath(base), init_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
             try:
-                text = path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
-            if "killSwitch" not in text:
-                continue
-            # Comments, strings and the definition are not call sites.
-            code = "\n".join(" " * len(line) if DEFINITION.search(line) else line
-                              for line in masked(text, path.suffix == ".swift").split("\n"))
-            calls = {call.start() for call in CALL.finditer(code)}
-            for use in NAME.finditer(code):
-                if use.start() not in calls:
-                    number = code.count("\n", 0, use.start()) + 1
-                    errors.append(f"{rel}:{number}: killSwitch is only called, as killSwitch(\"pr-<N>\"); "
-                                  f"a reference hides its key from this check")
-            for call in CALL.finditer(code):
-                number = code.count("\n", 0, call.start()) + 1
-                argument = text[call.start(1):call.end(1)]
-                literal = LITERAL.match(argument.strip())
-                if not literal:
-                    errors.append(f"{rel}:{number}: not a literal: killSwitch takes \"pr-<N>\"")
-                    continue
-                files = found.setdefault(surface, {}).setdefault(literal.group(1), [])
-                if rel not in files:
-                    files.append(rel)
-                found[surface].setdefault("@" + literal.group(1), []).append(f"{rel}:{number}")
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append((entry.path, f"{rel_prefix}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith(suffixes):
+                            continue
+                        rel = f"{rel_prefix}{name}"
+                        if NOT_CALL_SITES.search(rel):
+                            continue
+                        work.append((entry.path, rel, name.endswith(".swift")))
+            except OSError:
+                pass
+        work.sort(key=lambda item: item[1].split("/"))
+        if (
+            len(work) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_kill_switch_chunk", None) is _scan_kill_switch_chunk
+        ):
+            chunk_size = max(64, (len(work) + workers * 4 - 1) // (workers * 4))
+            chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_kill_switch_chunk, chunks)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_kill_switch_chunk(work)]
+        else:
+            parts = [_scan_kill_switch_chunk(work)]
+        for part in parts:
+            for rel, file_errors, file_calls in part:
+                errors.extend(file_errors)
+                for key, site in file_calls:
+                    files = found.setdefault(surface, {}).setdefault(key, [])
+                    if rel not in files:
+                        files.append(rel)
+                    found[surface].setdefault("@" + key, []).append(site)
     return found
 
 

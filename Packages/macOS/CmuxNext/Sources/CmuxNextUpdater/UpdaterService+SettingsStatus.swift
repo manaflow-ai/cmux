@@ -100,12 +100,12 @@ extension UpdaterService {
     }
 
     /// "Today at 9:41 PM", "Yesterday at 8:02 AM", "Nov 20, 2026 at 6:15 PM", in the person's locale.
+    private nonisolated static let makeScheduleDateFormatter: @Sendable () -> DateFormatter = {
+        let f = DateFormatter(); f.locale = .autoupdatingCurrent; f.timeZone = .autoupdatingCurrent; f.dateStyle = .medium; f.timeStyle = .short; f.doesRelativeDateFormatting = true; return f
+    }
     nonisolated static func scheduleDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        formatter.doesRelativeDateFormatting = true
-        return formatter.string(from: date)
+        let dict = Thread.current.threadDictionary, key = "cmux.UpdaterService.scheduleDate"
+        return ((dict[key] as? DateFormatter) ?? { let f = makeScheduleDateFormatter(); dict[key] = f; return f }()).string(from: date)
     }
 
     /// `card` with a measured download's bytes rounded down to whole percent, so neither the bar
@@ -187,7 +187,8 @@ public nonisolated enum SettingsUpdateAction: String, Sendable, CaseIterable {
 }
 
 /// Settings > Updates' App Update card's buttons (`cmux.settings.app_update.run {action}`), and its
-/// Go Back to Previous Build row (`.previous`, `.rollback {build}`), routed here by prefix. The card reads ``UpdaterService/settingsPageJSON`` from the host lists.
+/// Go Back to Previous Build row (`.previous`, `.rollback {build}`) and Switch to cmux Classic row (`.classic`,
+/// `.switch_classic`), routed here by prefix. The card reads ``UpdaterService/settingsPageJSON`` from the host lists.
 @MainActor
 public final class AppUpdatePageProvider: PageProvider {
     public static let prefix = "cmux.settings.app_update."
@@ -210,6 +211,19 @@ public final class AppUpdatePageProvider: PageProvider {
             guard let build = params["build"]?.stringValue else { throw PageError.invalidParams("build") }
             if let failure = await updater.goBackToPreviousBuild(build) { throw PageError(code: "cmux.page.refused", message: failure) }
             return .object([:])
+        case Self.prefix + "classic":
+            // Switch to cmux Classic: the row's texts and whether the switch would run.
+            return updater.classicPageJSON()
+        case Self.prefix + "switch_classic":
+            // It replaces the app with Classic and quits: the person's own click only, then their answer in the dialog.
+            guard context.userGesture else {
+                throw PageError(code: PageNativeOp.userOnlyCode, message: "Switch to cmux Classic needs the person's click")
+            }
+            switch await updater.switchToClassic() {
+            case .quitting: return .object([:])
+            case .cancelled: return .object(["cancelled": .bool(true)])
+            case .refused(let why): throw PageError(code: "cmux.page.refused", message: why)
+            }
         case Self.prefix + "run":
             break
         default:

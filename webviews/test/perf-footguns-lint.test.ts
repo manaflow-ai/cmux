@@ -160,6 +160,16 @@ test("building an Intl formatter points at the shared cache (src/ui/intl.ts)", (
     ["export const zone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;", 1],
     ["export const has = typeof Intl.Segmenter === 'function';", 0],
     ["import { intl } from './intl'; export const compact = (n: number) => intl.NumberFormat('en').format(n);", 0],
+    // toLocale*String with an options object constructs an ephemeral formatter per call; bare/locale-only is allowed.
+    ["export const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 1 });", 1],
+    [
+      "export const hhmm = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });",
+      1,
+    ],
+    ["export const day = (d: Date) => d.toLocaleDateString('en-US', { dateStyle: 'medium' });", 1],
+    ["export const bare = (n: number) => n.toLocaleString();", 0],
+    ["export const locOnly = (n: number) => n.toLocaleString('en-US');", 0],
+    ["export const undefOpts = (n: number) => n.toLocaleString('en-US', undefined);", 0],
   ] as const;
   const files = sources.map(([code], index) => {
     const file = join(directory, `intl-${index}.ts`);
@@ -176,4 +186,24 @@ test("building an Intl formatter points at the shared cache (src/ui/intl.ts)", (
   }
   const shared = lint([resolve(import.meta.dir, "../src/ui/intl.ts")]);
   expect(shared.filter((d) => d.code.includes("no-intl-construct"))).toHaveLength(0);
+}, 30_000);
+
+test("raw-source pre-filters still catch unicode-escaped identifiers and skip clean files", () => {
+  const escapedIntl = join(directory, "escaped-intl.ts");
+  writeFileSync(escapedIntl, "export const fmt = () => new \\u0049ntl.NumberFormat('en');\n");
+  const escapedLayout = join(directory, "escaped-layout.ts");
+  writeFileSync(
+    escapedLayout,
+    "export function thrash(rows: HTMLElement[]) { for (const row of rows) { const h = row.\\u006fffsetHeight; row.style.top = `${h}px`; } }\n",
+  );
+  const cleanFile = join(directory, "clean-fast-skip.ts");
+  writeFileSync(cleanFile, "export const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);\n");
+  const diagnostics = lint([escapedIntl, escapedLayout, cleanFile]);
+  expect(
+    diagnostics.filter((d) => d.filename.endsWith("/escaped-intl.ts") && d.code.includes("no-intl-construct")),
+  ).toHaveLength(1);
+  expect(
+    diagnostics.filter((d) => d.filename.endsWith("/escaped-layout.ts") && d.code.includes("layout-thrash-in-loop")),
+  ).toHaveLength(1);
+  expect(diagnostics.filter((d) => d.filename.endsWith("/clean-fast-skip.ts"))).toHaveLength(0);
 }, 30_000);

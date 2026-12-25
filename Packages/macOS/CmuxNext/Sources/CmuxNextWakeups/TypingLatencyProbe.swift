@@ -1,6 +1,5 @@
 import Foundation
 import CmuxNextCompat
-import CmuxNextSignposts
 
 /// Opt-in keystroke-to-frame timeline for one terminal key at a time
 /// (`CMUX_NEXT_TYPING_PROBE=<csv path>`). Off by default: every hop then
@@ -51,7 +50,7 @@ public final class TypingLatencyProbe: Sendable {
     public static let shared = TypingLatencyProbe(path: ProcessInfo.processInfo.environment["CMUX_NEXT_TYPING_PROBE"],
                                                   flows: !(ProcessInfo.processInfo.environment["CMUX_NEXT_TRACE_FLOWS"] ?? "").isEmpty)
 
-    public static var isEnabled: Bool { shared.output != nil || shared.flows != nil }
+    public static var isEnabled: Bool { shared.output != nil || shared.flows }
 
     /// What an echo hop runs for (``mark(_:source:next:)``): a daemon terminal by its surface id on the
     /// network side (the attachment that sent the key and the session's IO both know it), an object on
@@ -130,16 +129,17 @@ public final class TypingLatencyProbe: Sendable {
         /// The flow whose echo frame was handed to its layer (``Mark/contents``) and whose Core
         /// Animation commit (the next run-loop end) is still to be marked `app.frame.commit`.
         var echoCommit: UInt64?
+        var flowHopSink: (@Sendable (_ hop: String, _ flow: UInt64, _ ageMicroseconds: Int64) -> Void)?
     }
 
     private let output: FileHandle?
     /// The `key.flow` signposter while `CMUX_NEXT_TRACE_FLOWS` is set, else nil.
-    private let flows: Signposter?
+    private let flows: Bool
     private let state = Mutex(State())
     private let writes = DispatchQueue(label: "com.cmuxterm.next.typing-probe", qos: .utility)
 
     init(path: String?, flows: Bool = false) {
-        self.flows = flows ? Signposter(category: .key) : nil
+        self.flows = flows
         if let path, !path.isEmpty, FileManager.default.createFile(atPath: path, contents: nil),
            let handle = FileHandle(forWritingAtPath: path) {
             output = handle
@@ -161,10 +161,15 @@ public final class TypingLatencyProbe: Sendable {
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     }
 
+    /// Installs the `key.flow` signpost sink from the App so `CmuxNextWakeups` does not depend on `CmuxNextSignposts`.
+    public func setFlowHopSink(_ sink: (@Sendable (_ hop: String, _ flow: UInt64, _ ageMicroseconds: Int64) -> Void)?) {
+        state.withLock { $0.flowHopSink = sink }
+    }
+
     /// The flow id of the open key press for a `send` of the attachment `source`: nil while flows are
     /// off, no press is open, or another attachment already sent the press.
     public func openFlow(for source: Source) -> UInt64? {
-        guard flows != nil else { return nil }
+        guard flows else { return nil }
         return state.withLock { state -> UInt64? in
             guard let open = state.open else { return nil }
             let claimed = open.expected[Mark.outputDecoded.rawValue]
@@ -175,23 +180,23 @@ public final class TypingLatencyProbe: Sendable {
     /// Records a `key.flow` hop of the open press that no CSV column has (`app.key.terminal`: the key
     /// router handed the key to a terminal). Nothing while flows are off or no press is open.
     public func hop(_ name: String) {
-        guard let flows, let flow = state.withLock({ $0.open?.flow }) else { return }
-        flows.flowHop(name, flow: flow)
+        guard flows, let flow = state.withLock({ $0.open?.flow }) else { return }
+        state.withLock({ $0.flowHopSink })?(name, flow, -1)
     }
 
     /// Marks `app.frame.commit` for the flow whose echo frame went to its layer: the run-loop end that
     /// follows ``Mark/contents`` is the Core Animation commit that carries it to the screen.
     private func echoCommitted() {
-        guard let flows, let flow = state.withLock({ state -> UInt64? in
+        guard flows, let flow = state.withLock({ state -> UInt64? in
             defer { state.echoCommit = nil }
             return state.echoCommit
         }) else { return }
-        flows.flowHop("app.frame.commit", flow: flow)
+        state.withLock({ $0.flowHopSink })?("app.frame.commit", flow, -1)
     }
 
     /// Opens a sample for a key-down whose `NSEvent.timestamp` is `eventTimestamp`.
     public func keyDown(eventTimestamp: Double) {
-        guard output != nil || flows != nil else { return }
+        guard output != nil || flows else { return }
         let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         let event = eventTimestamp > 0 ? UInt64(eventTimestamp * 1_000_000_000) : now
         let flowBase = UInt64(UInt32(truncatingIfNeeded: getpid())) << 32
@@ -204,7 +209,7 @@ public final class TypingLatencyProbe: Sendable {
             return (previous, sample.flow)
         }
         if let unfinished { emit(unfinished, complete: false) }
-        flows?.flowHop(Mark.dispatchStart.hopName, flow: flow, ageMicroseconds: Int64(bitPattern: now &- event) / 1_000)
+        if flows { state.withLock({ $0.flowHopSink })?(Mark.dispatchStart.hopName, flow, Int64(bitPattern: now &- event) / 1_000) }
     }
 
     /// Records `mark` for the open sample the first time it runs. A mark
@@ -219,7 +224,7 @@ public final class TypingLatencyProbe: Sendable {
     ///   - next: The object the following hop must come from: the session's output lane at
     ///     ``Mark/outputReceived``, the lane's layer at ``Mark/outputParsed``.
     public func mark(_ mark: Mark, source: Source? = nil, next: Source? = nil) {
-        guard output != nil || flows != nil else { return }
+        guard output != nil || flows else { return }
         let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         let onMain = mark == .ioWrite && Thread.isMainThread
         let (finished, recorded) = state.withLock { state -> (Sample?, Sample?) in
@@ -245,8 +250,8 @@ public final class TypingLatencyProbe: Sendable {
             state.open = sample
             return (nil, sample)
         }
-        if let recorded, let flows {
-            flows.flowHop(mark.hopName, flow: recorded.flow, ageMicroseconds: Int64(bitPattern: now &- recorded.event) / 1_000)
+        if let recorded, flows {
+            state.withLock({ $0.flowHopSink })?(mark.hopName, recorded.flow, Int64(bitPattern: now &- recorded.event) / 1_000)
         }
         if let finished { emit(finished, complete: true) }
     }
@@ -254,7 +259,7 @@ public final class TypingLatencyProbe: Sendable {
     /// The open sample is written at its commit mark (now, when that already ran): the key
     /// went to a text view, so no terminal echo follows (`debug.key` with `probe: "commit"`).
     public func closeAtCommit() {
-        guard output != nil || flows != nil else { return }
+        guard output != nil || flows else { return }
         let finished = state.withLock { state -> Sample? in
             guard var sample = state.open else { return nil }
             if sample.marks[Mark.commit.rawValue] != nil {
@@ -272,7 +277,7 @@ public final class TypingLatencyProbe: Sendable {
     /// route that opens its own sample (`debug.key` sending through the app's `sendEvent`), which would
     /// otherwise write this one as an incomplete row.
     public func withdraw() {
-        guard output != nil || flows != nil else { return }
+        guard output != nil || flows else { return }
         state.withLock { $0.open = nil }
     }
 

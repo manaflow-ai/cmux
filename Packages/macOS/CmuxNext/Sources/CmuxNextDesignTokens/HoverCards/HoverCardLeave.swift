@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What the pointer leaving a shown card's target does.
 public nonisolated enum HoverCardLeave: Hashable, Sendable {

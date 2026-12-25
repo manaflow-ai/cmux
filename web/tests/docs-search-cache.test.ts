@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   appendFileSync,
   copyFileSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -16,12 +17,38 @@ import { fileURLToPath } from "node:url";
 import { runChild } from "./helpers/run-child";
 
 const webRoot = fileURLToPath(new URL("..", import.meta.url));
-let fixture: string | undefined;
+const fixtures: string[] = [];
 
 afterEach(() => {
-  if (fixture) rmSync(fixture, { recursive: true, force: true });
-  fixture = undefined;
+  for (const fixture of fixtures.splice(0)) rmSync(fixture, { recursive: true, force: true });
 });
+
+/** Creates an isolated docs-search fixture, optionally pre-populated with a warm cache directory. */
+function createFixture(cacheSource?: string) {
+  const fixture = mkdtempSync(path.join(tmpdir(), "cmux-docs-cache-"));
+  fixtures.push(fixture);
+  const web = path.join(fixture, "web");
+  mkdirSync(path.join(web, "tools"), { recursive: true });
+  // `data` holds the cmux-next docs pages and the generated CLI and settings references the
+  // generator imports (cf81808803b); without it the fixture's build cannot resolve them.
+  for (const directory of ["app", "data", "i18n", "messages", "node_modules"]) {
+    symlinkSync(path.join(webRoot, directory), path.join(web, directory), "dir");
+  }
+  const script = path.join(web, "tools", "build-docs-search.mjs");
+  copyFileSync(path.join(webRoot, "tools", "build-docs-search.mjs"), script);
+  copyFileSync(path.join(webRoot, "bun.lock"), path.join(web, "bun.lock"));
+  copyFileSync(path.join(webRoot, "..", "CHANGELOG.md"), path.join(fixture, "CHANGELOG.md"));
+  if (cacheSource) {
+    cpSync(cacheSource, path.join(web, ".next", "cache", "cmux-docs-search"), { recursive: true });
+  }
+  return {
+    fixture,
+    web,
+    script,
+    output: path.join(web, "public", "pagefind"),
+    cache: path.join(web, ".next", "cache", "cmux-docs-search"),
+  };
+}
 
 /** Builds the docs search index in the fixture and returns its stdout; throws on failure. */
 async function build(web: string) {
@@ -49,36 +76,34 @@ function outputHashes(directory: string): Record<string, string> {
 }
 
 test("restores identical search assets and rebuilds after dependency or generator changes", async () => {
-  fixture = mkdtempSync(path.join(tmpdir(), "cmux-docs-cache-"));
-  const web = path.join(fixture, "web");
-  mkdirSync(path.join(web, "tools"), { recursive: true });
-  // `data` holds the cmux-next docs pages and the generated CLI and settings references the
-  // generator imports (cf81808803b); without it the fixture's build cannot resolve them.
-  for (const directory of ["app", "data", "i18n", "messages", "node_modules"]) {
-    symlinkSync(path.join(webRoot, directory), path.join(web, directory), "dir");
-  }
-  const script = path.join(web, "tools", "build-docs-search.mjs");
-  copyFileSync(path.join(webRoot, "tools", "build-docs-search.mjs"), script);
-  copyFileSync(path.join(webRoot, "bun.lock"), path.join(web, "bun.lock"));
-  copyFileSync(path.join(webRoot, "..", "CHANGELOG.md"), path.join(fixture, "CHANGELOG.md"));
-
+  const base = createFixture();
   const restored = "Docs search index restored";
-  const output = path.join(web, "public", "pagefind");
-  expect(await build(web)).not.toContain(restored);
-  const original = outputHashes(output);
+  expect(await build(base.web)).not.toContain(restored);
+  const original = outputHashes(base.output);
   expect(Object.keys(original)).toContain("pagefind.js");
-  rmSync(output, { recursive: true });
-  expect(await build(web)).toContain(restored);
-  expect(outputHashes(output)).toEqual(original);
+  rmSync(base.output, { recursive: true });
+  expect(await build(base.web)).toContain(restored);
+  expect(outputHashes(base.output)).toEqual(original);
 
-  appendFileSync(path.join(web, "bun.lock"), "\n");
-  expect(await build(web)).not.toContain(restored);
-  expect(await build(web)).toContain(restored);
-
-  appendFileSync(script, "\n// Updated generator revision.\n");
-  expect(await build(web)).not.toContain(restored);
-
-  appendFileSync(path.join(fixture, "CHANGELOG.md"), "\nA new searchable release note.\n");
-  expect(await build(web)).not.toContain(restored);
-  expect(outputHashes(output)).not.toEqual(original);
+  // Seed three independent fixtures with the warm cache so each invalidation check exercises
+  // a real cache miss against the original fingerprint while building concurrently.
+  await Promise.all([
+    (async () => {
+      const lockFixture = createFixture(base.cache);
+      appendFileSync(path.join(lockFixture.web, "bun.lock"), "\n");
+      expect(await build(lockFixture.web)).not.toContain(restored);
+      expect(await build(lockFixture.web)).toContain(restored);
+    })(),
+    (async () => {
+      const scriptFixture = createFixture(base.cache);
+      appendFileSync(scriptFixture.script, "\n// Updated generator revision.\n");
+      expect(await build(scriptFixture.web)).not.toContain(restored);
+    })(),
+    (async () => {
+      const changelogFixture = createFixture(base.cache);
+      appendFileSync(path.join(changelogFixture.fixture, "CHANGELOG.md"), "\nA new searchable release note.\n");
+      expect(await build(changelogFixture.web)).not.toContain(restored);
+      expect(outputHashes(changelogFixture.output)).not.toEqual(original);
+    })(),
+  ]);
 }, 120_000);

@@ -145,13 +145,13 @@ pub use results::TerminalCloseResult;
 pub use results::TerminalMoveResult;
 pub use results::TerminalPlacementResult;
 use results::TerminalReservationRequest;
-pub use results::TerminalResolution;
 use results::TreeCloseTarget;
 use results::WorkspaceMutationAuthority;
 pub use results::WorkspaceMutationResult;
 pub use results::WorkspacePlacement;
 use results::terminal_env_field;
 pub(crate) use results::validate_terminal_env;
+pub use results::{TabTerminal, TerminalResolution};
 mod guards;
 use guards::CLIENT_FOCUS_MEMORY_LIMIT;
 use guards::ClientFocusRecord;
@@ -243,6 +243,7 @@ mod pty_reclaim;
 mod shell_state_save;
 mod tree_revision;
 mod viewport_scroll;
+pub(crate) mod workspace_label;
 mod workspace_name;
 use kitty_reservation::kitty_image_limits_exceed;
 mod agent_presence;
@@ -797,6 +798,8 @@ pub struct Mux {
     /// Shared presentation metadata (workspace groups and workspace
     /// presentation fields), replaced after each registry commit.
     presentation: Mutex<Arc<crate::workspace_registry::PresentationSnapshot>>,
+    /// Sidebar row names by workspace key (mux/workspace_label.rs); a leaf lock.
+    workspace_labels: Mutex<Arc<HashMap<String, workspace_label::PublishedWorkspaceLabel>>>,
     /// Git HEAD lookups keyed by directory, with their background refresh.
     git_heads: Arc<presentation::GitHeadCache>,
     /// One revision of everything `list-workspaces` shows (mux/tree_revision.rs).
@@ -1268,18 +1271,17 @@ impl Mux {
 
 impl Drop for Mux {
     fn drop(&mut self) {
-        if let Some(maintenance) =
+        self.browser_providers.wake_waiters();
+        if let Some(m) =
             self.journal_maintenance.get_mut().unwrap_or_else(PoisonError::into_inner).take()
         {
-            maintenance.stop();
+            m.stop();
         }
         self.stop_output_cleanup();
         self.journal_plugin.shutdown();
         self.finalize_terminal_journal("mux drop", false);
         self.journal_kernel.shutdown();
-        if let Ok(runtime) = self.browser_runtime.get_mut()
-            && let Some(runtime) = runtime.take()
-        {
+        if let Some(runtime) = self.browser_runtime.get_mut().ok().and_then(Option::take) {
             runtime.shutdown();
         }
     }

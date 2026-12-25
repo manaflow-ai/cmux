@@ -25,6 +25,13 @@ use std::path::{Path, PathBuf};
 /// switch, which `agy login --status` honours (a keychain item alone reads as signed out).
 pub const FILE_TOKENS: (&str, &str) = ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1");
 
+/// What every `agy` of the account stored at `store` runs with: its [`private_home`] as `HOME`
+/// and [`FILE_TOKENS`].
+pub fn account_env(store: &Path) -> io::Result<[(&'static str, String); 2]> {
+    let home = private_home(store)?.display().to_string();
+    Ok([("HOME", home), (FILE_TOKENS.0, FILE_TOKENS.1.to_owned())])
+}
+
 /// The folder of the private homes, beside the account stores (`~/.cmux/accounts`).
 const HOMES: &str = ".agy-homes";
 /// Not linked from the person's home: the account's own store goes there.
@@ -36,6 +43,7 @@ const KEYCHAINS: &str = "Keychains";
 /// The private home's own keychain, the one `security` opens as the login keychain.
 const KEYCHAIN: &str = "login.keychain-db";
 /// How long one `security` call that makes the private keychain has.
+// timeout: local `/usr/bin/security` call on a new passwordless keychain finishes in ms; 10s bounds a wedged securityd or unexpected prompt.
 const SECURITY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Where the private home of the account stored at `store` is: `<accounts>/.agy-homes/<id>`.
@@ -151,6 +159,6 @@ fn make_keychain(home: &Path, path: &Path) -> io::Result<()> {
     run(&["set-keychain-settings".as_ref(), path])
 }
 
-#[cfg(all(test, unix, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "antigravity_home_tests.rs"]
 mod tests;

@@ -181,6 +181,7 @@ final class HomeChiefSettingsTabs: NSStackView {
         static let padding: CGFloat = 10
         private let segmented: Bool
         private let text: String
+        private var shadowPathSize: CGSize?
         var isChosen = false { didSet { applyTheme() } }
 
         private var labelFont: NSFont {
@@ -234,6 +235,24 @@ final class HomeChiefSettingsTabs: NSStackView {
                 style.alignment = .center
                 attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: style])
             }
+            updateShadowPath()
+        }
+
+        override func layout() {
+            super.layout()
+            updateShadowPath()
+        }
+
+        private func updateShadowPath() {
+            guard segmented, isChosen, bounds.width > 0, bounds.height > 0 else {
+                layer?.shadowPath = nil
+                shadowPathSize = nil
+                return
+            }
+            if shadowPathSize == bounds.size, layer?.shadowPath != nil { return }
+            shadowPathSize = bounds.size
+            let r = min(Metrics.buttonCornerRadius, min(bounds.width, bounds.height) / 2)
+            layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: r, cornerHeight: r, transform: nil)
         }
     }
 }

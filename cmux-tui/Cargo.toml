@@ -67,6 +67,7 @@ members = [
     "crates/cmux-conductor-import",
     "crates/cmux-migrate",
     "crates/cmux-classic-import",
+    "crates/cmux-install-import",
     "crates/cmux-tui-core",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
@@ -177,6 +178,8 @@ members = [
     "crates/cmux-motion",
     "crates/cmux-interactivity",
     "crates/cmux-wallpaper",
+    "crates/cmux-wallpaper-manifest",
+    "crates/cmux-wallpaper-signature",
     "crates/cmux-config",
     "crates/cmux-home-rules",
     "crates/cmux-customize",
@@ -291,6 +294,7 @@ default-members = [
     "crates/cmux-conductor-import",
     "crates/cmux-migrate",
     "crates/cmux-classic-import",
+    "crates/cmux-install-import",
     "crates/cmux-tui-core",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
@@ -378,6 +382,8 @@ default-members = [
     "crates/cmux-motion",
     "crates/cmux-interactivity",
     "crates/cmux-wallpaper",
+    "crates/cmux-wallpaper-manifest",
+    "crates/cmux-wallpaper-signature",
     "crates/cmux-config",
     "crates/cmux-home-rules",
     "crates/cmux-customize",
@@ -492,7 +498,7 @@ await_holding_refcell_ref = "deny"
 [workspace.dependencies]
 cmux-egress = { path = "crates/cmux-egress" }
 cmux-proxy = { path = "crates/cmux-proxy" }
-chrono = "0.4"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 chrono-tz = "0.10"
 cmux-session-cloud = { path = "crates/cmux-session-cloud" }
 cmux-automations = { path = "crates/cmux-automations" }
@@ -529,6 +535,7 @@ cmux-migrate = { path = "crates/cmux-migrate" }
 cmux-browser-import = { path = "crates/cmux-browser-import" }
 cmux-browser-sync = { path = "crates/cmux-browser-sync" }
 cmux-classic-import = { path = "crates/cmux-classic-import" }
+cmux-install-import = { path = "crates/cmux-install-import" }
 cmux-presence = { path = "crates/cmux-presence" }
 cmux-feed-core = { path = "crates/cmux-feed-core" }
 cmux-layout-reducer = { path = "crates/cmux-layout-reducer" }
@@ -551,7 +558,7 @@ cmux-cloud-api = { path = "crates/cmux-cloud-api" }
 cmux-cloud-environment = { path = "crates/cmux-cloud-environment" }
 cmux-unix-socket = { path = "crates/cmux-unix-socket" }
 cmux-panic-log = { path = "crates/cmux-panic-log" }
-cmux-agent-pane-policy = { path = "crates/cmux-agent-pane-policy" }
+cmux-agent-pane-policy = { path = "crates/cmux-agent-pane-policy", features = ["packed"] }
 cmux-daemon-conn-core = { path = "crates/cmux-daemon-conn-core" }
 acpmux-hot = { path = "crates/acpmux-hot" }
 cmux-chat-index = { path = "crates/cmux-chat-index" }
@@ -649,7 +656,7 @@ cmux-vnc = { path = "crates/cmux-vnc" }
 cmux-computer-use = { path = "crates/cmux-computer-use", default-features = false }
 anyhow = "1"
 async-trait = "0.1"
-axum = { version = "0.8", features = ["ws", "macros"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 indexmap = "2"
@@ -726,7 +733,7 @@ diffy = "0.4"
 fs4 = "1.1.0"
 terminput = "=0.5.11"
 terminput-crossterm = { version = "=0.4.7", default-features = false, features = ["crossterm_0_29"] }
-futures-util = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 hmac = "0.12"
 http = "1"
 http-body-util = "0.1"
@@ -760,7 +767,7 @@ icu_normalizer = { version = "2.2", default-features = false, features = ["compi
 # graph at this version (RustCrypto, beside sha2).
 sha1 = "0.10"
 sha2 = "0.10"
-tar = "0.4"
+tar = { version = "0.4", default-features = false }
 # XML parser for the SVG icon sanitizer (cmux-tui-core). Already in the graph
 # through plist at this version; no DTD support, MIT licensed.
 quick-xml = { version = "0.41", default-features = false }
@@ -784,7 +791,7 @@ hex = "0.4"
 url = "2"
 uuid = { version = "1", features = ["serde", "v4"] }
 x25519-dalek = { version = "2", features = ["static_secrets"] }
-zeroize = { version = "1", features = ["derive"] }
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 
 [patch.crates-io]
 # Crossterm 0.29 discards Kitty's shifted key, base-layout key, and associated
@@ -835,6 +842,19 @@ codegen-units = 16
 # after the fleet's move to Xcode 27.2, #60808). Only build-time code: what ships
 # is unchanged.
 [profile.release.build-override]
+strip = false
+
+# External dependencies carry no DWARF line tables even when a channel exports
+# CARGO_PROFILE_RELEASE_DEBUG=line-tables-only for Sentry dSYM symbolication
+# (matching [profile.dev.package."*"] below). Workspace crates still emit line
+# tables for crash symbolication while all ~450+ third-party dependency crates
+# share identical kache/sccache keys across local dev, fill-kache, nightly, RC,
+# and Release builds (and cut dsymutil link time).
+[profile.release.package."*"]
+debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
 strip = false
 
 [profile.release.package.cmux-tui]
@@ -939,9 +959,19 @@ strip = false
 [profile.test.build-override]
 strip = false
 
+# External dependencies are never built incrementally by Cargo, yet Cargo's default
+# dev codegen-units flips between 256 (CARGO_INCREMENTAL=1/unset on dev boxes) and
+# 16 (CARGO_INCREMENTAL=0 under kache/sccache in CI and fill-kache). Pinning 16 on
+# external dependencies aligns kache/sccache keys across local dev, fill-kache, and
+# CI while workspace crates keep 256 for fast incremental edits.
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
+strip = false
+codegen-units = 16
 
 # acpmux's own code does not make its tests faster when optimized (rbx,
 # 2026-10-17: cargo nextest -p acpmux 16.2 s at opt-level 1, 16.5 s at 0), but
@@ -1062,9 +1092,6 @@ opt-level = 0
 [profile.dev.package."find-msvc-tools"]
 opt-level = 0
 
-[profile.dev.package."fs_extra"]
-opt-level = 0
-
 [profile.dev.package."futures-macro"]
 opt-level = 0
 
@@ -1080,7 +1107,7 @@ opt-level = 0
 [profile.dev.package."iroh-metrics-derive"]
 opt-level = 0
 
-[profile.dev.package."itertools@0.13.0"]
+[profile.dev.package."itertools@0.13"]
 opt-level = 0
 
 [profile.dev.package."jobserver"]
@@ -1140,7 +1167,7 @@ opt-level = 0
 [profile.dev.package."rustversion"]
 opt-level = 0
 
-[profile.dev.package."schemars@0.8.22"]
+[profile.dev.package."schemars@0.8"]
 opt-level = 0
 
 [profile.dev.package."schemars_derive"]
@@ -1167,7 +1194,7 @@ opt-level = 0
 [profile.dev.package."strum_macros"]
 opt-level = 0
 
-[profile.dev.package."syn@3.0.6"]
+[profile.dev.package."syn@3.0"]
 opt-level = 0
 
 [profile.dev.package."synstructure"]
@@ -1182,10 +1209,10 @@ opt-level = 0
 [profile.dev.package."tokio-macros"]
 opt-level = 0
 
-[profile.dev.package."toml_datetime@1.1.1+spec-1.1.0"]
+[profile.dev.package."toml_datetime@1.1"]
 opt-level = 0
 
-[profile.dev.package."toml_edit@0.25.13+spec-1.1.0"]
+[profile.dev.package."toml_edit@0.25"]
 opt-level = 0
 
 [profile.dev.package."toml_parser"]
@@ -1224,9 +1251,6 @@ opt-level = 0
 [profile.dev.package."wasm-bindgen-macro-support"]
 opt-level = 0
 
-[profile.dev.package."winnow@1.0.4"]
-opt-level = 0
-
 [profile.dev.package."yoke-derive"]
 opt-level = 0
 
@@ -1261,12 +1285,34 @@ strip = false
 [profile.fast-test.package."*"]
 opt-level = 0
 debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
+strip = false
 
 # Keep syn@2 and libsqlite3-sys lightly optimized so source-scan and 1.6M-row
 # SQLite compaction tests stay well within nextest timeouts. Version-qualify
-# syn@2 so it does not collide with the inherited [profile.dev.package."syn@3.0.6"].
+# syn@2 so it does not collide with the inherited [profile.dev.package."syn@3.0"].
 [profile.fast-test.package."syn@2"]
 opt-level = 1
 
 [profile.fast-test.package.libsqlite3-sys]
 opt-level = 1
+
+# Keep hot crypto, compression, regex, and JSON dependencies optimized at -O2
+# so simulation, protocol, and daemon tests stay fast while the remaining
+# third-party crates compile at opt-level 0.
+[profile.fast-test.package.blake3]
+opt-level = 2
+
+[profile.fast-test.package.zstd-sys]
+opt-level = 2
+
+[profile.fast-test.package.regex-automata]
+opt-level = 2
+
+[profile.fast-test.package.serde_json]
+opt-level = 2
+
+[profile.fast-test.package.sha2]
+opt-level = 2

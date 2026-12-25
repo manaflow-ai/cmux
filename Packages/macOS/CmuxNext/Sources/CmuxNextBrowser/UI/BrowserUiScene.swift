@@ -1,5 +1,5 @@
 #if DEBUG
-public import AppKit
+import AppKit
 
 /// DEBUG ONLY: the UI shell's Browser scene (Prototypes/UiLayerHost `cmux-ui-browser --shoot DIR --scene
 /// browser-chrome`, goal auto-ui-preview-under-60s): the real pane chrome (``BrowserChromeView``: toolbar, address

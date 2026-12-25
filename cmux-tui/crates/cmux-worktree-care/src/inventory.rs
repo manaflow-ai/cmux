@@ -50,7 +50,7 @@ pub const MAX_ARCHIVED_DATA: u64 = 512 << 20;
 /// The most changed files whose times are read for the last activity.
 const MAX_STATS: usize = 4000;
 /// How long the walk of one worktree's ignored data may take.
-const DATA_WALK: Duration = Duration::from_secs(15);
+pub(crate) const DATA_WALK: Duration = Duration::from_secs(15);
 
 /// A repository and its linked worktrees.
 #[derive(Debug, Serialize)]
@@ -164,7 +164,11 @@ pub fn repositories(roots: &[PathBuf], extra: &[PathBuf], guarded: &Guarded) -> 
     for root in roots {
         candidates.push(root.clone());
         if let Ok(entries) = std::fs::read_dir(root) {
-            let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+            let mut children: Vec<PathBuf> = entries
+                .flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir() || t.is_symlink()))
+                .map(|e| e.path())
+                .collect();
             children.sort();
             candidates.extend(children);
         }
@@ -1103,12 +1107,21 @@ fn facts(
         overrides,
         &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"],
     )?;
+    let output_deadline = Instant::now() + DATA_WALK;
     for record in records(&ignored) {
         let path = String::from_utf8_lossy(record).into_owned();
-        if is_build_output_at(root, &path) {
-            facts.build_output.push(path);
-        } else {
+        if !is_build_output_at(root, &path) {
             facts.ignored_data.push(path);
+            continue;
+        }
+        let candidate = root.join(path.trim_end_matches('/'));
+        match crate::repository_boundary::check(root, &candidate, output_deadline) {
+            Ok(()) => facts.build_output.push(path),
+            Err(why) => {
+                // An unarchivable worktree can still be trimmed. Keep this
+                // path out of the trim list as well as blocking reclamation.
+                facts.unarchivable.get_or_insert(why);
+            }
         }
     }
 
@@ -1183,23 +1196,7 @@ fn remote_facts(
     Ok(())
 }
 
-/// Whether an ignored path (relative to `root`) is build output: it, or a
-/// folder it is in, has a build output name and one of its marker files
-/// beside it.
-pub fn is_build_output_at(root: &Path, path: &str) -> bool {
-    let parts: Vec<&str> = path.trim_end_matches('/').split('/').collect();
-    parts.iter().enumerate().any(|(index, part)| {
-        let Some((_, markers)) = BUILD_OUTPUT.iter().find(|(name, _)| name == part) else {
-            return false;
-        };
-        let parent = parts
-            .get(..index)
-            .unwrap_or_default()
-            .iter()
-            .fold(root.to_path_buf(), |dir, part| dir.join(part));
-        markers.is_empty() || markers.iter().any(|marker| parent.join(marker).exists())
-    })
-}
+pub use crate::repository_boundary::is_build_output_at;
 
 /// Tracked files `git status` does not show: an `assume-unchanged` entry,
 /// or a `skip-worktree` one whose file is on disk (outside a sparse
@@ -1245,9 +1242,14 @@ fn submodule_only_here(dir: &Path) -> Option<String> {
         Ok(ignored) => ignored,
         Err(error) => return unreadable(error),
     };
+    let deadline = Instant::now() + DATA_WALK;
     records(&ignored)
         .map(|r| String::from_utf8_lossy(r).into_owned())
-        .find(|path| !is_build_output_at(dir, path))
+        .find(|path| {
+            let candidate = dir.join(path.trim_end_matches('/'));
+            !is_build_output_at(dir, path)
+                || crate::repository_boundary::check(dir, &candidate, deadline).is_err()
+        })
         .map(|path| format!("has ignored data {path}"))
 }
 
@@ -1479,36 +1481,7 @@ fn populated_submodules(root: &Path, overrides: &[Override]) -> Result<Vec<Strin
         .collect())
 }
 
-/// The bytes of `entries` (relative files or folders under `root`), and
-/// the first nested repository among them.
-fn data_bytes<'a>(
-    root: &Path,
-    entries: impl Iterator<Item = &'a String>,
-    deadline: Instant,
-) -> (u64, Option<String>) {
-    let mut total = 0u64;
-    let mut nested = None;
-    let mut stack: Vec<PathBuf> =
-        entries.map(|entry| root.join(entry.trim_end_matches('/'))).collect();
-    while let Some(path) = stack.pop() {
-        if Instant::now() >= deadline {
-            // Unknown is too much: refuse rather than archive blind.
-            return (u64::MAX, nested);
-        }
-        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
-        if meta.is_dir() {
-            if path.join(".git").exists() && nested.is_none() {
-                nested = path.strip_prefix(root).ok().map(|p| p.display().to_string());
-            }
-            if let Ok(children) = std::fs::read_dir(&path) {
-                stack.extend(children.flatten().map(|child| child.path()));
-            }
-        } else {
-            total = total.saturating_add(meta.len());
-        }
-    }
-    (total, nested)
-}
+use crate::inventory_fs::data_bytes;
 
 /// The newest of HEAD's last reflog entry, the index, the top folder,
 /// anything in the private git folder and the changed files (`git gc`
@@ -1534,38 +1507,7 @@ fn last_activity<'a>(
     newest
 }
 
-/// The most entries of a private git folder whose times are read.
-const MAX_GIT_DIR_ENTRIES: usize = 2000;
-
-/// The newest file anywhere in a worktree's private git folder (`HEAD`,
-/// `index`, `ORIG_HEAD`, its own refs, the owner record). Files only:
-/// folder times move with lock files any git run makes and removes, gc's
-/// included. `logs/` is left out for the same reason (gc rewrites reflogs);
-/// `logs/HEAD`'s last entry counts by its own time.
-fn newest_file_under(git_dir: &Path) -> u64 {
-    let mut newest = 0;
-    let mut stack = vec![git_dir.to_path_buf()];
-    let mut read = 0;
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten() {
-            read += 1;
-            if read > MAX_GIT_DIR_ENTRIES {
-                return newest;
-            }
-            let path = entry.path();
-            let Ok(kind) = entry.file_type() else { continue };
-            if kind.is_dir() {
-                if path != git_dir.join("logs") {
-                    stack.push(path);
-                }
-            } else if kind.is_file() {
-                newest = newest.max(mtime_ms(&path));
-            }
-        }
-    }
-    newest
-}
+use crate::inventory_fs::newest_file_under;
 
 /// The newest change to `branch`'s refs in the common folder: the local
 /// branch and its remote-tracking refs of the same name, each by its loose
@@ -1594,16 +1536,7 @@ fn branch_activity(common_dir: &Path, branch: Option<&str>) -> u64 {
         .unwrap_or(0)
 }
 
-/// The time, in milliseconds, of the last entry of a reflog.
-pub(crate) fn reflog_time(path: &Path) -> Option<u64> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let line = text.lines().rev().find(|line| !line.trim().is_empty())?;
-    let (identity, _) = line.split_once('\t').unwrap_or((line, ""));
-    let mut parts = identity.rsplitn(3, ' ');
-    let _zone = parts.next()?;
-    let seconds: u64 = parts.next()?.parse().ok()?;
-    Some(seconds.saturating_mul(1000))
-}
+pub(crate) use crate::inventory_fs::reflog_time;
 
 pub(crate) fn mtime_ms(path: &Path) -> u64 {
     std::fs::symlink_metadata(path)

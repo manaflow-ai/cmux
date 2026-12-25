@@ -45,6 +45,12 @@ impl Snapshot {
         opened
     }
 
+    /// Whether it holds no workspace and no Dock: classic's restore takes such
+    /// a save as unusable and reads its `-previous` copy.
+    pub fn is_empty(&self) -> bool {
+        self.windows.iter().all(|window| window.workspaces.is_empty() && window.dock.is_none())
+    }
+
     /// This snapshot with each terminal's scrollback as the text its new
     /// shell prints ([`crate::replay::replay`]); none when nothing printable
     /// is left.
@@ -111,6 +117,9 @@ pub struct Group {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Workspace {
     pub name: String,
+    /// Whether `name` is the person's own, not one classic or the import chose.
+    #[serde(default)]
+    pub named: bool,
     pub working_directory: String,
     pub layout: Layout,
     /// The SSH host its terminals ran on; none for a local workspace.

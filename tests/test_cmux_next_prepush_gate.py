@@ -6,11 +6,15 @@ scripts/cmux-next checks and a small CmuxNext package, then pushes to a bare
 `origin` through the real `git push`, so the installed trusted hook copy is what
 runs. The base already carries a `try!` (base debt): only what a push adds counts.
 """
+from __future__ import annotations
+
+import atexit
 import codecs
 import contextlib
 import importlib.util
 import io
 import json
+import multiprocessing
 import sys
 import os
 from pathlib import Path
@@ -186,8 +190,43 @@ struct RecordChiefVoiceNoteIntent: AppIntent {
 }
 """
 
-# copy_sources -> the TemporaryDirectory holding its base fixture (PrePushGateTests.setUp).
-_BASE_FIXTURES = {}
+# copy_sources -> (base_dir_path, raw_root_str, resolved_root_str, creator_pid)
+# Plain mkdtemp + PID-checked atexit cleanup (never TemporaryDirectory, whose weakref.finalize
+# would delete the shared base directory when a forked worker exits).
+_BASE_FIXTURES: dict[object, tuple[Path, str, str, int]] = {}
+
+
+def _cleanup_base_fixtures() -> None:
+    pid = os.getpid()
+    for base_dir, _, _, creator_pid in list(_BASE_FIXTURES.values()):
+        if creator_pid == pid:
+            shutil.rmtree(base_dir, ignore_errors=True)
+
+
+atexit.register(_cleanup_base_fixtures)
+
+
+def _relocate_git_metadata(repo: Path, old_raw: str, old_real: str, new_root: Path) -> None:
+    """Update the two files inside .git/ where install-git-hooks.sh / git fetch record the fixture root."""
+    new_raw = str(new_root)
+    new_real = str(new_root.resolve())
+    for rel in (".git/config", ".git/FETCH_HEAD"):
+        target = repo / rel
+        if not target.is_file():
+            continue
+        text = target.read_text(encoding="utf-8", errors="surrogateescape")
+        updated = text
+        if old_real != new_real:
+            updated = updated.replace(old_real, new_real)
+        if old_raw != old_real and old_raw != new_raw:
+            updated = updated.replace(old_raw, new_raw)
+        if updated != text:
+            target.write_text(updated, encoding="utf-8", errors="surrogateescape")
+    lock_file = repo / ".git" / "cmux-git-hooks" / "install.lock"
+    try:
+        lock_file.unlink()
+    except FileNotFoundError:
+        pass
 _refresh_checks_spec = importlib.util.spec_from_file_location("refresh_checks_for_gate_tests",
                                                               SOURCE / "scripts/git-hooks/refresh_checks.py")
 refresh_checks = importlib.util.module_from_spec(_refresh_checks_spec)
@@ -242,14 +281,14 @@ class PrePushGateTests(unittest.TestCase):
                     if not key.startswith("GIT_") and key not in AGENT_VARS}
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(self.global_config),
                         HOME=str(self.root), CMUX_LINT_TOOLS_DIR=str(TOOLS),
-                        # An idle host for the hook: on a loaded one it leaves the CI layers to CI (--defer-ci-layers).
-                        CMUX_PREPUSH_LOAD_FOR_TEST="0")
+                        # An idle host for the hook: on a busy one it leaves the CI layers to CI (--defer-ci-layers).
+                        CMUX_PREPUSH_CPU_BUSY_FOR_TEST="0")
         git_fixture_env.without_auto_maintenance(self.env)
 
-        # The base (repository and origin, before the hook installs) is the same for every test of a class's
-        # copy_sources: made once a process, then copied, since making it is most of a test's git work.
+        # The base (repository, origin, and installed git hooks) is the same for every test of a class's
+        # copy_sources: built and installed once per process, then cloned and path-relocated per test.
         base = _BASE_FIXTURES.get(type(self).copy_sources)
-        if base is None:
+        if base is None or not base[0].is_dir():
             git_fixture_env.init_repo(self.origin, "--bare", "--initial-branch=feat-cmux-next", env=self.env)
             self.repo.mkdir()
             self.git("init", "--quiet", "--initial-branch=feat-cmux-next")
@@ -261,17 +300,17 @@ class PrePushGateTests(unittest.TestCase):
             self.commit("base")
             self.git("push", "--quiet", "--no-verify", "origin", "feat-cmux-next")
             self.git("fetch", "--quiet", "origin")
-            base = tempfile.TemporaryDirectory(prefix="cmux-prepush-gate-base-")
+            installed = subprocess.run(["bash", INSTALLER], cwd=self.repo, env=self.env, text=True, capture_output=True)
+            self.assertEqual(installed.returncode, 0, installed.stderr)
+            base_dir = Path(tempfile.mkdtemp(prefix="cmux-prepush-gate-base-"))
             for name in (self.repo.name, self.origin.name):
-                shutil.copytree(self.root / name, Path(base.name) / name, symlinks=True, copy_function=clone_copy)
-            _BASE_FIXTURES[type(self).copy_sources] = base
+                shutil.copytree(self.root / name, base_dir / name, symlinks=True, copy_function=clone_copy)
+            _BASE_FIXTURES[type(self).copy_sources] = (base_dir, str(self.root), str(self.root.resolve()), os.getpid())
         else:
+            base_dir, old_raw, old_real, _ = base
             for name in (self.repo.name, self.origin.name):
-                shutil.copytree(Path(base.name) / name, self.root / name, symlinks=True, copy_function=clone_copy)
-            self.git("remote", "set-url", "origin", str(self.origin))
-            self.git("fetch", "--quiet", "origin")
-        installed = subprocess.run(["bash", INSTALLER], cwd=self.repo, env=self.env, text=True, capture_output=True)
-        self.assertEqual(installed.returncode, 0, installed.stderr)
+                shutil.copytree(base_dir / name, self.root / name, symlinks=True, copy_function=clone_copy)
+            _relocate_git_metadata(self.repo, old_raw, old_real, self.root)
 
     def copy_sources(self):
         tracked = subprocess.run(["git", "-C", str(SOURCE), "ls-files", "scripts/cmux-next"],
@@ -4519,9 +4558,366 @@ class GodFileWarningTests(unittest.TestCase):
         self.assertEqual(self.warn(base, head)[0], [])
 
 
+
+class PrepushHotpathSpeedupTests(unittest.TestCase):
+    """Per-range diff caching, unchanged-input short-circuits, and sparse surface-materials checks."""
+
+    def setUp(self):
+        self.gate = load_gate_tools()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = git_fixture_env.init_repo(Path(self.tmp.name) / "repo")
+
+    commit = MergeUpstreamRunTests.commit
+
+    def _copy_script(self, rel: str) -> None:
+        dest = self.repo / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(SOURCE / rel, dest)
+
+    def test_diff_cache_runs_one_git_diff_across_gate(self):
+        base = self.commit("README.md", "hello\n")
+        head = self.commit("README.md", "hello world\n")
+        diff_calls: list[tuple] = []
+        orig_git = self.gate.git
+
+        def spy_git(repo, *args, **kw):
+            if args and args[0] == "diff":
+                diff_calls.append(args)
+            return orig_git(repo, *args, **kw)
+
+        with unittest.mock.patch.object(self.gate, "git", side_effect=spy_git):
+            found = self.gate.gate(self.repo, base, head, None, False,
+                                   swiftformat_layer=True, highlights_layer=True)
+        self.assertEqual(found, [])
+        name_status_calls = [a for a in diff_calls if "--name-status" in a]
+        name_only_calls = [a for a in diff_calls if "--name-only" in a]
+        self.assertEqual(len(name_status_calls), 1, f"expected 1 cached diff --name-status call, got {diff_calls}")
+        self.assertEqual(name_only_calls, [], f"unexpected uncached diff --name-only calls: {name_only_calls}")
+
+    def test_diff_names_respects_filters_and_prefixes(self):
+        self.commit("a/keep.swift", "let a = 1\n")
+        base = self.commit("a/drop.swift", "let b = 2\n")
+        (self.repo / "a/drop.swift").unlink()
+        (self.repo / "a/keep.swift").write_text("let a = 3\n", encoding="utf-8")
+        (self.repo / "b").mkdir(exist_ok=True)
+        (self.repo / "b/new.txt").write_text("hi\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.repo), "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-C", str(self.repo), "commit", "-q", "-m", "mix"], check=True, capture_output=True)
+        head = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"],
+                              check=True, capture_output=True, text=True).stdout.strip()
+        with self.gate._diff_cache():
+            self.assertEqual(sorted(self.gate.diff_names(self.repo, base, head)),
+                             ["a/drop.swift", "a/keep.swift", "b/new.txt"])
+            self.assertEqual(self.gate.diff_names(self.repo, base, head, diff_filter="D"), ["a/drop.swift"])
+            self.assertEqual(self.gate.diff_names(self.repo, base, head, diff_filter="A"), ["b/new.txt"])
+            self.assertEqual(sorted(self.gate.diff_names(self.repo, base, head, diff_filter="d")),
+                             ["a/keep.swift", "b/new.txt"])
+            self.assertEqual(sorted(self.gate.diff_names(self.repo, base, head, diff_filter="ACMRT", prefixes=("a/",))),
+                             ["a/keep.swift"])
+
+    def test_reserved_keys_and_ratchet_rows_short_circuit_when_unchanged(self):
+        self._copy_script("scripts/cmux-next/check-ghostty-reserved-keys.py")
+        (self.repo / "schemas/keybindings").mkdir(parents=True, exist_ok=True)
+        (self.repo / "schemas/keybindings/ghostty-reserved-keys.json").write_text('{"reserved": []}\n', encoding="utf-8")
+        (self.repo / "plans/cmux-next").mkdir(parents=True, exist_ok=True)
+        (self.repo / "plans/cmux-next/action-surfaces.json").write_text('{"actions": []}\n', encoding="utf-8")
+        base = self.commit("README.md", "v1\n")
+        head = self.commit("README.md", "v2\n")
+        with unittest.mock.patch.object(self.gate, "reserved_keys", side_effect=AssertionError("must not run reserved_keys when unchanged")):
+            self.assertEqual(self.gate.gate(self.repo, base, head, None, False, checks={self.gate.RESERVED_CHECK}), [])
+        with unittest.mock.patch.object(self.gate.git_batch, "cat_file",
+                                        side_effect=AssertionError("must not batch-read unchanged baselines")):
+            self.assertEqual(self.gate.ratchet_row_files(self.repo, base, head), [])
+
+    def test_surface_materials_uses_sparse_trees_on_swift_edits_and_still_catches_regressions(self):
+        self._copy_script("scripts/cmux-next/check-surface-materials.py")
+        manifest = {
+            "kinds": {"panel": {"materials": ["real-glass"]}, "sidebar-card": {"materials": ["card-veil"]}},
+            "native": {
+                "Mod/Untouched.swift": "panel",
+                "Mod/Tracked.swift": "panel",
+            },
+            "web_floating_pending": {},
+        }
+        (self.repo / "schemas/surface-materials").mkdir(parents=True, exist_ok=True)
+        (self.repo / "schemas/surface-materials/surface-materials.json").write_text(
+            json.dumps(manifest) + "\n", encoding="utf-8")
+        untouched = f"{PKG}/Sources/Mod/Untouched.swift"
+        tracked = f"{PKG}/Sources/Mod/Tracked.swift"
+        plain = f"{PKG}/Sources/Mod/Plain.swift"
+        for rel, body in (
+            (untouched, "let v = GlassPanelView()\n"),
+            (tracked, "let v = GlassPanelView()\n"),
+            (plain, "let x = 1\n"),
+        ):
+            fp = self.repo / rel
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_text(body, encoding="utf-8")
+        base = self.commit(f"{PKG}/Package.swift", "// swift-tools-version: 6.2\n")
+
+        # 1) Plain edit adding no glass: skips full materials tree AND produces no false positives from Untouched.swift.
+        clean_head = self.commit(plain, "let x = 2\n")
+        build_calls: list[Path] = []
+        orig_build = self.gate.build_trees
+
+        def spy_build(*args, **kw):
+            build_calls.append(Path(args[4]))
+            return orig_build(*args, **kw)
+
+        with unittest.mock.patch.object(self.gate, "build_trees", side_effect=spy_build):
+            found = self.gate.gate(self.repo, base, clean_head, {"scanners"}, False,
+                                   checks={self.gate.SURFACE_MATERIALS_CHECK})
+        self.assertEqual(found, [])
+        self.assertFalse(any(p.name == "materials" for p in build_calls),
+                         f"must not build full materials tree on plain Swift edit: {build_calls}")
+
+        # 2) Edit adding unlisted glass: still caught on the sparse tree without full materials build.
+        unlisted_head = self.commit(plain, "let v = GlassPanelView()\n")
+        build_calls.clear()
+        with unittest.mock.patch.object(self.gate, "build_trees", side_effect=spy_build):
+            found = self.gate.gate(self.repo, clean_head, unlisted_head, {"scanners"}, False,
+                                   checks={self.gate.SURFACE_MATERIALS_CHECK})
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("[native-unlisted]", "\n".join(found[0][1]))
+        self.assertFalse(any(p.name == "materials" for p in build_calls))
+
+        # 3) Removing glass from a manifest-listed file: still caught as [native-stale] on the sparse tree.
+        stale_head = self.commit(tracked, "let v = 0\n")
+        build_calls.clear()
+        with unittest.mock.patch.object(self.gate, "build_trees", side_effect=spy_build):
+            found = self.gate.gate(self.repo, unlisted_head, stale_head, {"scanners"}, False,
+                                   checks={self.gate.SURFACE_MATERIALS_CHECK})
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("[native-stale]", "\n".join(found[0][1]))
+        self.assertFalse(any(p.name == "materials" for p in build_calls))
+
+        # 4) Manifest edit: DOES build the full materials tree so stale/new entries are judged against all files.
+        manifest["native"]["Mod/Untouched.swift"] = "sidebar-card"
+        manifest_head = self.commit("schemas/surface-materials/surface-materials.json", json.dumps(manifest) + "\n")
+        build_calls.clear()
+        with unittest.mock.patch.object(self.gate, "build_trees", side_effect=spy_build):
+            found = self.gate.gate(self.repo, stale_head, manifest_head, {"scanners"}, False,
+                                   checks={self.gate.SURFACE_MATERIALS_CHECK})
+        self.assertTrue(any(p.name == "materials" for p in build_calls),
+                        f"manifest edit must build full materials tree: {build_calls}")
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("[native-material]", "\n".join(found[0][1]))
+
+
+class FedInputNeverPipedTests(unittest.TestCase):
+    """2026-12-19: a Mac whose kernel pipe memory was used up gave every new pipe 512 bytes that could not grow, and
+    select() still called a full one writable. subprocess.run(input=..., capture_output=True) then sat in a write to
+    the child's stdin while the child sat writing its full stdout: generated_files_guard.py's `git cat-file --batch`
+    hung for its 120 s limit on every push from that Mac, 2+ hours of refusals, while the same command took 4 s at a
+    moment the pipes were whole. The gate feeds a child only through a file (run_fed), so no check writes to a pipe."""
+
+    def setUp(self):
+        self.gate = load_gate_tools()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = git_fixture_env.init_repo(Path(tmp.name) / "repo")
+        # A `git` first on PATH that refuses to be fed through a pipe: the only stdin no kernel can wedge is a file.
+        real = shutil.which("git")
+        stub = Path(tmp.name) / "bin" / "git"
+        stub.parent.mkdir()
+        stub.write_text(f"#!{sys.executable}\nimport os, stat, sys\n"
+                        "if 'cat-file' in sys.argv[1:] and stat.S_ISFIFO(os.fstat(0).st_mode):\n"
+                        "    sys.exit('fed through a pipe')\n"
+                        f"os.execv({real!r}, [{real!r}, *sys.argv[1:]])\n")
+        stub.chmod(0o755)
+        patcher = unittest.mock.patch.dict(os.environ, {"PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    commit = MergeUpstreamRunTests.commit
+
+    def test_blob_lines_feeds_cat_file_from_a_file(self):
+        self.commit("a.txt", "one\ntwo\n")
+        head = self.commit("b.txt", "one\n" * 3000)
+        self.assertEqual(self.gate._blob_lines(self.repo, head, ["a.txt", "b.txt", "gone.txt"]),
+                         {"a.txt": 2, "b.txt": 3000, "gone.txt": None})
+
+    def test_run_fed_hands_text_and_bytes_through_a_file(self):
+        data = "x" * 200_000  # far past any pipe's buffer
+        script = "import os, stat, sys; assert not stat.S_ISFIFO(os.fstat(0).st_mode); sys.stdout.write(sys.stdin.read())"
+        for fed in (data, data.encode()):
+            done = self.gate.run_fed([sys.executable, "-c", script], fed, capture_output=True, timeout=60)
+            self.assertEqual((done.returncode, len(done.stdout)), (0, len(data)), done.stderr)
+
+    def test_the_gate_feeds_no_child_through_a_pipe_it_also_reads(self):
+        import ast
+        tree = ast.parse((SOURCE / GATE).read_text(encoding="utf-8"))
+        fed = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("run", "Popen"):
+                names = {k.arg for k in node.keywords}
+                if "input" in names and names & {"capture_output", "stdout"}:
+                    fed.append(node.lineno)
+        self.assertEqual(fed, [], f"{GATE} lines {fed}: feed the child through run_fed, never input= with a read pipe")
+
+def _available_cpus() -> int:
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            n = len(os.sched_getaffinity(0))
+            if n > 0:
+                return n
+        except OSError:
+            pass
+    return os.cpu_count() or 1
+
+
+def _run_one_prepush_test(item: tuple[str, str]):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=0)
+    result = runner.run(suite)
+    failures = [(result.getDescription(test), err) for test, err in result.failures]
+    errors = [(result.getDescription(test), err) for test, err in result.errors]
+    return (
+        result.testsRun,
+        failures,
+        errors,
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _prewarm_default_base_fixture(method_name: str) -> None:
+    if PrePushGateTests.copy_sources in _BASE_FIXTURES:
+        return
+    probe = PrePushGateTests(method_name)
+    try:
+        probe.setUp()
+    finally:
+        probe.doCleanups()
+
+
+def _run_parallel_prepush(unittest_shard, shard: tuple[int, int] | None) -> int:
+    t0 = time.perf_counter()
+    mod = sys.modules[__name__]
+    loader = unittest.defaultTestLoader
+    all_tests: dict[str, tuple[str, str]] = {}
+    for name in dir(mod):
+        obj = getattr(mod, name)
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method in loader.getTestCaseNames(obj):
+                tid = f"{__name__}.{obj.__name__}.{method}"
+                all_tests[tid] = (obj.__name__, method)
+
+    relpath = unittest_shard.suite_relpath(__name__)
+    timings_ms = unittest_shard.load_suite_timings(relpath)
+    if shard is not None:
+        index, count = shard
+        buckets, loads, algo = unittest_shard.partition_test_ids(sorted(all_tests.keys()), count, timings_ms)
+        selected_ids = buckets[index - 1]
+        extra = f" ({algo}, est={loads[index - 1] / 1000.0:.2f}s)" if algo in ("kk", "lpt") else f" ({algo})"
+        print(f"shard {index}/{count}{extra}: {len(selected_ids)} of {len(all_tests)} tests", file=sys.stderr)
+        if not selected_ids:
+            return 0
+    else:
+        selected_ids = sorted(all_tests.keys())
+
+    # Longest tests first (LPT) using recorded timings so tail stragglers start immediately.
+    selected_ids.sort(
+        key=lambda tid: (-timings_ms.get(unittest_shard.normalize_test_key(tid), 1000), tid)
+    )
+    work = [all_tests[tid] for tid in selected_ids]
+
+    cpus = _available_cpus()
+    if shard is not None:
+        _, count = shard
+        # Keep total cores bounded when CI runs all N shards concurrently on one VM.
+        workers = min(len(work), max(2, min(cpus // max(count, 1), 4)))
+    else:
+        workers = min(len(work), min(cpus, 8))
+
+    _first_pg = next((m for c, m in work if c == "PrePushGateTests"), None)
+    if _first_pg is not None:
+        _prewarm_default_base_fixture(_first_pg)
+
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_prepush_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    finally:
+        pool.close()
+        pool.join()
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
     # `--shard I/N`: the checks job runs this file as four pool commands (tests/unittest_shard.py).
     _shard_spec = importlib.util.spec_from_file_location("unittest_shard", Path(__file__).resolve().parent / "unittest_shard.py")
     unittest_shard = importlib.util.module_from_spec(_shard_spec)
     _shard_spec.loader.exec_module(unittest_shard)
+    _rest_argv, _shard = unittest_shard.parse_shard(sys.argv)
+    if (
+        len(_rest_argv) == 1
+        and os.environ.get("TEST_PREPUSH_GATE_SERIAL") != "1"
+        and _available_cpus() > 1
+        and len(threading.enumerate()) == 1
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_prepush(unittest_shard, _shard))
     unittest_shard.main()

@@ -7,6 +7,7 @@
 // A daemon that ignores `limit` answers the whole list with no cursor, or (past its largest reply) its first rows and a cursor.
 
 import { translate } from "./i18n";
+import { sameJson, sameJsonObjectsWithoutKey } from "../../sameJson";
 
 /** Sessions per reply, first page and later ones. */
 export const SESSION_PAGE = 200;
@@ -93,10 +94,78 @@ export function wantAllSessions(): void {
   for (const want of wantsAll) want();
 }
 
+function peerOf(peer: unknown): string {
+  return typeof peer === "string" ? peer : "";
+}
+
+function sameSessionKey(a: Summary, b: Summary): boolean {
+  return a.sessionId === b.sessionId && peerOf(a.peer) === peerOf(b.peer);
+}
+
+function isNaNUpdatedAt(session: Summary): boolean {
+  return typeof session.updatedAt === "number" && Number.isNaN(session.updatedAt);
+}
+
+function mergeNewestFirst<S extends Summary>(kept: S[], incoming: S[], keptSorted: boolean): S[] {
+  if (incoming.length === 0) return keptSorted ? kept : kept.sort(newestFirst);
+  let incomingNaN = false;
+  if (keptSorted) {
+    for (let i = 0; i < incoming.length; i += 1) {
+      if (isNaNUpdatedAt(incoming[i]!)) {
+        incomingNaN = true;
+        break;
+      }
+    }
+  }
+  if (!keptSorted || incomingNaN || kept.length === 0 || incoming.length * 4 >= kept.length) {
+    for (let i = 0; i < incoming.length; i += 1) kept.push(incoming[i]!);
+    return kept.sort(newestFirst);
+  }
+  if (incoming.length > 1) incoming.sort(newestFirst);
+  const out: S[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < kept.length && j < incoming.length) {
+    const left = kept[i]!;
+    const right = incoming[j]!;
+    if (newestFirst(left, right) <= 0) {
+      out.push(left);
+      i += 1;
+    } else {
+      out.push(right);
+      j += 1;
+    }
+  }
+  while (i < kept.length) out.push(kept[i++]!);
+  while (j < incoming.length) out.push(incoming[j++]!);
+  return out;
+}
+
 /** `list` with `row` replacing its copy (same id and peer), newest first as acpmux sorts. */
 export function withSession<S extends Summary>(list: readonly S[], row: S): S[] {
-  const key = goneKey(row.sessionId, row.peer);
-  return [...list.filter((held) => goneKey(held.sessionId, held.peer) !== key), row].sort(newestFirst);
+  const kept: S[] = [];
+  let sorted = !isNaNUpdatedAt(row);
+  let prev: S | undefined;
+  for (let i = 0; i < list.length; i += 1) {
+    const held = list[i]!;
+    if (sameSessionKey(held, row)) continue;
+    if (sorted && (isNaNUpdatedAt(held) || (prev !== undefined && newestFirst(prev, held) > 0))) sorted = false;
+    prev = held;
+    kept.push(held);
+  }
+  if (!sorted) {
+    kept.push(row);
+    return kept.sort(newestFirst);
+  }
+  let lo = 0;
+  let hi = kept.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (newestFirst(kept[mid]!, row) <= 0) lo = mid + 1;
+    else hi = mid;
+  }
+  kept.splice(lo, 0, row);
+  return kept;
 }
 
 /** Listens for `wantAllSessions`; the answer stops listening. */
@@ -109,17 +178,33 @@ export function onWantAllSessions(want: () => void): () => void {
 const goneKey = (sessionId: string, peer: unknown) => `${sessionId}\u0000${typeof peer === "string" ? peer : ""}`;
 
 /** One shared copy of `modes` and `configOptions` per distinct shape. Most chats share their harness's, but each wire row
- *  is its own copy: 3,000 chats held about 0.7 MB of duplicates (bench/sim-ladder.bench.ts, chats heap). Bounded: past
- *  many shapes only the first are kept. Rows are never mutated, so sharing is safe. */
-const SHARED_SHAPES = 64;
+ *  is its own copy: 3,000 chats held about 0.7 MB of duplicates (bench/sim-ladder.bench.ts, chats heap). Bounded with O(1)
+ *  LRU eviction so recent shapes stay deduplicated without unbounded growth. Rows are never mutated, so sharing is safe. */
+export const MAX_SHARED_SHAPES = 64;
 const sharedShapes = new Map<string, unknown>();
+
+export function sharedShapesCacheSizeForTest(): number {
+  return sharedShapes.size;
+}
+
+export function resetSharedShapesCacheForTest(): void {
+  sharedShapes.clear();
+}
 
 function shared(value: unknown): unknown {
   if (value === null || typeof value !== "object") return value;
   const key = JSON.stringify(value);
   const held = sharedShapes.get(key);
-  if (held !== undefined) return held;
-  if (sharedShapes.size < SHARED_SHAPES) sharedShapes.set(key, value);
+  if (held !== undefined) {
+    sharedShapes.delete(key);
+    sharedShapes.set(key, held);
+    return held;
+  }
+  if (sharedShapes.size >= MAX_SHARED_SHAPES) {
+    const oldest = sharedShapes.keys().next().value;
+    if (oldest !== undefined) sharedShapes.delete(oldest);
+  }
+  sharedShapes.set(key, value);
   return value;
 }
 
@@ -169,11 +254,14 @@ export function inNewestOrder<S extends Summary>(list: S[]): S[] {
 
 /** acpmux's order (hub/session_pages.rs `sort_session_summaries`): newest first, then `sessionId`, then `peer`, own row (no `peer`) first. */
 function newestFirst(a: Summary, b: Summary): number {
-  const updated = (session: Summary) => (typeof session.updatedAt === "number" ? session.updatedAt : 0);
-  const order = (x: string | undefined, y: string | undefined) =>
-    x === y ? 0 : x === undefined ? -1 : y === undefined ? 1 : x < y ? -1 : 1;
-  const peer = (session: Summary) => (typeof session.peer === "string" ? session.peer : undefined);
-  return updated(b) - updated(a) || order(a.sessionId, b.sessionId) || order(peer(a), peer(b));
+  const ua = typeof a.updatedAt === "number" ? a.updatedAt : 0;
+  const ub = typeof b.updatedAt === "number" ? b.updatedAt : 0;
+  const diff = ub - ua;
+  if (diff) return diff;
+  if (a.sessionId !== b.sessionId) return a.sessionId < b.sessionId ? -1 : 1;
+  const pa = typeof a.peer === "string" ? a.peer : undefined;
+  const pb = typeof b.peer === "string" ? b.peer : undefined;
+  return pa === pb ? 0 : pa === undefined ? -1 : pb === undefined ? 1 : pa < pb ? -1 : 1;
 }
 
 /**
@@ -391,19 +479,37 @@ export class SessionPager<S extends Summary> {
   /** `list` with a follow's rows replacing or added to held ones and its `gone` rows removed, newest first. */
   private applyFollow(list: S[], reply: any): S[] {
     const rows = pageOf<S>(reply).sessions;
-    const gone = new Set(
-      (Array.isArray(reply?.gone) ? reply.gone : [])
-        .filter((row: any) => typeof row?.sessionId === "string")
-        .map((row: any) => goneKey(row.sessionId, row.peer)),
-    );
+    const rawGone = Array.isArray(reply?.gone) ? reply.gone : [];
+    const gone = new Set<string>();
+    const touchedIds = new Set<string>();
+    for (let i = 0; i < rawGone.length; i += 1) {
+      const row = rawGone[i];
+      if (typeof row?.sessionId !== "string") continue;
+      touchedIds.add(row.sessionId);
+      gone.add(goneKey(row.sessionId, row.peer));
+    }
     if (rows.length === 0 && gone.size === 0) return list;
     // A row is its id plus its peer: a local chat and a peer's chat of the same id are two rows.
-    const changed = new Set(rows.map((row) => goneKey(row.sessionId, row.peer)));
-    const kept = list.filter((row) => {
-      const key = goneKey(row.sessionId, row.peer);
-      return !changed.has(key) && !gone.has(key);
-    });
-    return [...kept, ...rows].sort(newestFirst);
+    const changed = new Set<string>();
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      touchedIds.add(row.sessionId);
+      changed.add(goneKey(row.sessionId, row.peer));
+    }
+    const kept: S[] = [];
+    let sorted = true;
+    let prev: S | undefined;
+    for (let i = 0; i < list.length; i += 1) {
+      const row = list[i]!;
+      if (touchedIds.has(row.sessionId)) {
+        const key = goneKey(row.sessionId, row.peer);
+        if (changed.has(key) || gone.has(key)) continue;
+      }
+      if (sorted && (isNaNUpdatedAt(row) || (prev !== undefined && newestFirst(prev, row) > 0))) sorted = false;
+      prev = row;
+      kept.push(row);
+    }
+    return mergeNewestFirst(kept, rows, sorted);
   }
 
   /** A list reply current to its `listSeq`. A change kept while the list was out with a lower position is already in it, so it is dropped. `asked`: the position a follow read after (a whole list holds every row). */
@@ -574,8 +680,18 @@ export class SessionPager<S extends Summary> {
 
   /** `list` with every change since the list started laid over it, newest first. */
   settle(list: S[]): S[] {
-    const kept = list.filter((session) => !this.purged.has(session.sessionId) && !this.changed.has(session.sessionId));
-    return [...kept, ...this.changed.values()].sort(newestFirst);
+    const kept: S[] = [];
+    let sorted = true;
+    let prev: S | undefined;
+    for (let i = 0; i < list.length; i += 1) {
+      const session = list[i]!;
+      if (this.purged.has(session.sessionId) || this.changed.has(session.sessionId)) continue;
+      if (sorted && (isNaNUpdatedAt(session) || (prev !== undefined && newestFirst(prev, session) > 0))) sorted = false;
+      prev = session;
+      kept.push(session);
+    }
+    const incoming = this.changed.size > 0 ? [...this.changed.values()] : [];
+    return mergeNewestFirst(kept, incoming, sorted);
   }
 
   /**
@@ -687,12 +803,18 @@ export class SessionPager<S extends Summary> {
 }
 
 /** Whether two `usageStats` read the same but for when acpmux read them. */
-const sameBut = (a: unknown, b: unknown) =>
-  typeof a === "object" &&
-  a !== null &&
-  typeof b === "object" &&
-  b !== null &&
-  JSON.stringify({ ...a, updatedAt: 0 }) === JSON.stringify({ ...b, updatedAt: 0 });
+function sameBut(a: unknown, b: unknown): boolean {
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  // Own enumerable toJSON would be copied onto `{ ...obj, updatedAt: 0 }` and invoked once.
+  const leftOwnToJson = Object.prototype.hasOwnProperty.call(left, "toJSON") && typeof left.toJSON === "function";
+  const rightOwnToJson = Object.prototype.hasOwnProperty.call(right, "toJSON") && typeof right.toJSON === "function";
+  if (leftOwnToJson || rightOwnToJson) {
+    return sameJson({ ...left, updatedAt: 0 }, { ...right, updatedAt: 0 });
+  }
+  return sameJsonObjectsWithoutKey(left, right, "updatedAt");
+}
 
 /**
  * `list` with each session's `usageStats` from `usage` (SessionPager.usage); the same array if
@@ -700,19 +822,23 @@ const sameBut = (a: unknown, b: unknown) =>
  * mid-read) or equal but for `updatedAt`; a session `usage` does not name keeps its own.
  */
 export function withUsage<S extends Summary>(list: S[], usage: ReadonlyMap<string, unknown>): S[] {
+  if (list.length === 0 || usage.size === 0) return list;
   const at = (stats: unknown) =>
     typeof (stats as { updatedAt?: unknown } | undefined)?.updatedAt === "number"
       ? (stats as { updatedAt: number }).updatedAt
       : -1;
-  let changed = false;
-  const next = list.map((session) => {
+  let next: S[] | undefined;
+  for (let i = 0; i < list.length; i += 1) {
+    const session = list[i]!;
     const stats = usage.get(session.sessionId);
-    if (stats === undefined || at(stats) <= at(session.usageStats) || sameBut(stats, session.usageStats))
-      return session;
-    changed = true;
-    return { ...session, usageStats: stats };
-  });
-  return changed ? next : list;
+    if (stats === undefined || at(stats) <= at(session.usageStats) || sameBut(stats, session.usageStats)) {
+      if (next) next.push(session);
+      continue;
+    }
+    if (!next) next = list.slice(0, i);
+    next.push({ ...session, usageStats: stats });
+  }
+  return next ?? list;
 }
 
 /** Host or acpmux lacks the method: acpmux's unknown method, the host's allowlist, or a remote chat's wire without the relay (as `cloudAgentLogin.ts` `methodMissing`). */

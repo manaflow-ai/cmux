@@ -366,11 +366,23 @@ impl Hub {
         f: &mut dyn FnMut(EventRecord) -> bool,
     ) -> anyhow::Result<()> {
         let mut going = true;
+        let mut cancelled = false;
         self.store.scan_kinds_after(&session.id, after, kinds, &mut |e| {
+            if self.shutting_down() {
+                cancelled = true;
+                going = false;
+                return false;
+            }
             going = f(e);
             going
         })?;
+        if cancelled {
+            anyhow::bail!("log scan cancelled during shutdown");
+        }
         for e in self.kept_unstored(session, kinds) {
+            if self.shutting_down() {
+                anyhow::bail!("log scan cancelled during shutdown");
+            }
             if !going {
                 break;
             }
@@ -392,7 +404,18 @@ impl Hub {
         f: &mut dyn FnMut(EventRecord) -> bool,
     ) -> anyhow::Result<()> {
         if self.at_918d() {
-            return self.store.scan_kinds(&session.id, kinds, f);
+            let mut cancelled = false;
+            self.store.scan_kinds(&session.id, kinds, &mut |e| {
+                if self.shutting_down() {
+                    cancelled = true;
+                    return false;
+                }
+                f(e)
+            })?;
+            if cancelled {
+                anyhow::bail!("log scan cancelled during shutdown");
+            }
+            return Ok(());
         }
         self.scan_kinds_and_kept(session, kinds, f)
     }
@@ -407,7 +430,18 @@ impl Hub {
         f: &mut dyn FnMut(EventRecord) -> bool,
     ) -> anyhow::Result<()> {
         if self.at_918d() {
-            return self.store.scan_kinds_after(&session.id, after, kinds, f);
+            let mut cancelled = false;
+            self.store.scan_kinds_after(&session.id, after, kinds, &mut |e| {
+                if self.shutting_down() {
+                    cancelled = true;
+                    return false;
+                }
+                f(e)
+            })?;
+            if cancelled {
+                anyhow::bail!("log scan cancelled during shutdown");
+            }
+            return Ok(());
         }
         self.scan_kinds_after_and_kept(session, after, kinds, f)
     }
@@ -422,14 +456,26 @@ impl Hub {
         f: &mut dyn FnMut(EventRecord) -> bool,
     ) -> anyhow::Result<()> {
         let mut going = true;
+        let mut cancelled = false;
         self.store.scan_kinds_keyed(&session.id, kinds, keep, &mut |e| {
+            if self.shutting_down() {
+                cancelled = true;
+                going = false;
+                return false;
+            }
             going = f(e);
             going
         })?;
+        if cancelled {
+            anyhow::bail!("log scan cancelled during shutdown");
+        }
         if self.at_918d() {
             return Ok(());
         }
         for e in self.kept_unstored(session, kinds) {
+            if self.shutting_down() {
+                anyhow::bail!("log scan cancelled during shutdown");
+            }
             if !going {
                 break;
             }
@@ -488,12 +534,9 @@ impl Hub {
     /// after it. Answers whether none is left. The caller holds `append_lock`.
     fn store_unparked(&self, session: &Session) -> bool {
         loop {
-            let next = {
-                let mut kept = session.unparked.lock().unwrap_or_else(|e| e.into_inner());
-                if kept.is_empty() {
-                    return true;
-                }
-                kept.remove(0)
+            let Some(next) = session.unparked.lock().unwrap_or_else(|e| e.into_inner()).pop_front()
+            else {
+                return true;
             };
             let kept = match &next.kept {
                 log_deferral::Kept::Sent => log_deferral::Kept::Sent,
@@ -511,7 +554,7 @@ impl Hub {
             );
             if !stored {
                 tracing::warn!(session = %session.id, kind = %next.kind, "a record kept while a restore owned this chat was not stored; it goes in at the next append");
-                session.unparked.lock().unwrap_or_else(|e| e.into_inner()).insert(0, next);
+                session.unparked.lock().unwrap_or_else(|e| e.into_inner()).push_front(next);
                 return false;
             }
             let mut deferral = session.log_deferral.lock().unwrap_or_else(|e| e.into_inner());
@@ -590,7 +633,7 @@ impl Hub {
         if let Some(queue) = parked.as_deref_mut().and_then(Option::as_mut) {
             queue.push(next);
         } else {
-            session.unparked.lock().unwrap_or_else(|e| e.into_inner()).push(next);
+            session.unparked.lock().unwrap_or_else(|e| e.into_inner()).push_back(next);
         }
         drop(parked);
         if !self.keep_durably(session) && answered(kind) {
@@ -601,7 +644,7 @@ impl Hub {
                     queue.pop();
                 }
             } else {
-                session.unparked.lock().unwrap_or_else(|e| e.into_inner()).pop();
+                session.unparked.lock().unwrap_or_else(|e| e.into_inner()).pop_back();
             }
             UNKEPT.with(|u| u.set(true));
         }

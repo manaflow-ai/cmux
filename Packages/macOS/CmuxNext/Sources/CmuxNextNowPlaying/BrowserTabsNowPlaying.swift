@@ -1,5 +1,5 @@
-import AppKit
-public import CmuxNextBrowser
+public import AppKit
+public import CmuxNextBrowserCore
 import CmuxNextCompat
 public import CmuxNextSidebar
 public import Observation
@@ -12,11 +12,16 @@ import CmuxNextWakeups
 /// The App hands it the tabs (`follow`); reading them while observing tracks them.
 @Observable
 public final class BrowserTabsNowPlaying: NowPlayingSource {
+    @ObservationIgnored private let labels: SidebarNowPlaying.Labels
     @ObservationIgnored private var sessions: () -> [NowPlayingSession] = { [] }
-    @ObservationIgnored private var browserTab: (BrowserTabID) -> (any BrowserTab)? = { _ in nil }
+    @ObservationIgnored private var tabURL: @MainActor (BrowserTabID) -> URL?? = { _ in nil }
+    @ObservationIgnored private var sendMedia: @MainActor (BrowserTabID, BrowserMediaCommand) async -> Void = { _, _ in }
+    @ObservationIgnored private var fetchArtwork: @MainActor (BrowserTabID, URL) async -> NSImage? = { _, _ in nil }
     /// `media.pictureInPicture.enabled`: off, the card offers no Picture in Picture and its button does nothing.
     /// The App sets it; reading it while observing tracks the setting.
     @ObservationIgnored public var allowsPictureInPicture: () -> Bool = { true }
+    /// Jumps to the window, workspace, pane, and browser tab playing the shown media.
+    @ObservationIgnored public var onRevealTab: ((BrowserTabID) -> Void)?
     /// Bumped when `follow` changes the tabs, so readers look again.
     private var generation = 0
     /// The tab the card showed last; it keeps the card while it plays.
@@ -32,12 +37,19 @@ public final class BrowserTabsNowPlaying: NowPlayingSource {
     @ObservationIgnored private var artworkFailures: (url: URL, count: Int)?
     @ObservationIgnored private let artworkWait = DemandTimer(owner: "now-playing.artwork-retry")
 
-    public init() {}
+    public init(labels: SidebarNowPlaying.Labels) {
+        self.labels = labels
+    }
 
-    /// Follows these tabs: the media sessions in either engine, and a tab by its id.
-    public func follow(sessions: @escaping () -> [NowPlayingSession], tab: @escaping (BrowserTabID) -> (any BrowserTab)?) {
+    /// Follows these tabs: the media sessions in either engine, plus media command and artwork fetch hooks.
+    public func follow(sessions: @escaping () -> [NowPlayingSession],
+                       tabURL: @escaping @MainActor (BrowserTabID) -> URL??,
+                       sendMedia: @escaping @MainActor (BrowserTabID, BrowserMediaCommand) async -> Void,
+                       fetchArtwork: @escaping @MainActor (BrowserTabID, URL) async -> NSImage?) {
         self.sessions = sessions
-        browserTab = tab
+        self.tabURL = tabURL
+        self.sendMedia = sendMedia
+        self.fetchArtwork = fetchArtwork
         generation &+= 1
     }
 
@@ -50,12 +62,11 @@ public final class BrowserTabsNowPlaying: NowPlayingSource {
             title: media.title, artist: media.artist, artwork: artworkData(media.artworkURL, tab: shown.tab), isPlaying: media.isPlaying,
             position: media.position, duration: media.duration, rate: media.rate, positionDate: media.positionDate,
             canPrevious: media.actions.contains(.previoustrack), canNext: media.actions.contains(.nexttrack),
-            site: Self.site(browserTab(shown.tab)?.state.url), canPictureInPicture: media.isVideo && allowsPictureInPicture(),
+            site: Self.site(tabURL(shown.tab) ?? nil),
+            canPictureInPicture: media.canPictureInPicture && allowsPictureInPicture(),
             isPictureInPicture: media.isPictureInPicture,
-            labels: SidebarNowPlaying.Labels(play: BrowserMediaStrings.play, pause: BrowserMediaStrings.pause,
-                                             previous: BrowserMediaStrings.previous, next: BrowserMediaStrings.next,
-                                             pictureInPicture: BrowserMediaStrings.pictureInPicture,
-                                             exitPictureInPicture: BrowserMediaStrings.exitPictureInPicture))
+            canReveal: onRevealTab != nil,
+            labels: labels)
     }
 
     /// The page's site as macOS Now Playing names it: its host without `www.`.
@@ -68,19 +79,27 @@ public final class BrowserTabsNowPlaying: NowPlayingSource {
     public var shownTab: BrowserTabID? { nowPlaying == nil ? nil : shown?.tab }
 
     public func perform(_ command: SidebarNowPlayingCommand) {
-        guard let shown, let tab = browserTab(shown.tab) else { return }
-        if command == .pictureInPicture, !allowsPictureInPicture() { return }
-        let media: BrowserMediaCommand = switch command {
-        case .playPause: .playPause
-        case .previous: .previousTrack
-        case .next: .nextTrack
-        case .seek(let seconds): .seek(seconds)
-        case .pictureInPicture: .pictureInPicture
+        guard let shown else { return }
+        if command == .reveal {
+            onRevealTab?(shown.tab)
+            return
         }
+        guard tabURL(shown.tab) != nil else { return }
+        if command == .pictureInPicture, !(shown.media.canPictureInPicture && allowsPictureInPicture()) { return }
+        let media: BrowserMediaCommand
+        switch command {
+        case .playPause: media = .playPause
+        case .previous: media = .previousTrack
+        case .next: media = .nextTrack
+        case .seek(let seconds): media = .seek(seconds)
+        case .pictureInPicture: media = .pictureInPicture
+        case .reveal: return
+        }
+        let tabID = shown.tab
         Task { [weak self] in
             // A press still in flight when the setting turns off does nothing.
             if media == .pictureInPicture, self?.allowsPictureInPicture() == false { return }
-            await tab.media(media)
+            await self?.sendMedia(tabID, media)
         }
     }
 
@@ -95,10 +114,10 @@ public final class BrowserTabsNowPlaying: NowPlayingSource {
     }
 
     private func loadArtwork(_ url: URL, tab id: BrowserTabID) {
-        guard artwork?.url != url, let tab = browserTab(id) else { return }
+        guard artwork?.url != url, tabURL(id) != nil else { return }
         artwork = (url, nil)
         Task { [weak self] in
-            let image = await tab.fetchFavicon(url)
+            let image = await self?.fetchArtwork(id, url)
             guard let self, self.artwork?.url == url else { return }
             // Drawn here (an NSImage stays on the main actor), encoded off it (hang-watch 3cbda935f7).
             let data = await image.flatMap(Self.artworkImage)?.pngDataOffMain()

@@ -191,7 +191,7 @@ fn inference_retargets_keep_every_mode_on_the_checked_wire_frame() {
             ("session/set_model", json!({"sessionId":"s1","modelId":"particle-ai/particle-1"})),
             (
                 "acp.session.fork",
-                json!({"sessionId":"s1","live":true,"harness":"cloud-v2","model":"claude/particle-ai/particle-1"}),
+                json!({"sessionId":"s1","live":true,"harness":"cloud-v2","routeId":null,"model":"claude/particle-ai/particle-1"}),
             ),
         ] {
             params["_meta"] = json!({"acpmux":{"inferenceMode":mode}});

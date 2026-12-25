@@ -189,9 +189,16 @@ function stripImages(blocks: Block[], allowed: ReadonlySet<string>): string[] {
 
 /// One block's text (a text resource's after its URI), nothing for an image in the strip, or the
 /// block itself as JSON.
-function peelBlock(block: Block, into: Peeled) {
-  if (block.type === "content") return peelBlock(block.content as Block, into);
-  if (block.type === "image" && into.images?.includes(imageSource(block))) return;
+function peelBlock(block: Block, into: Peeled, imageSet?: ReadonlySet<string>) {
+  if (block.type === "content") return peelBlock(block.content as Block, into, imageSet);
+  if (
+    block.type === "image" &&
+    (imageSet
+      ? imageSet.has(imageSource(block))
+      : Boolean(into.images?.length && into.images.includes(imageSource(block))))
+  ) {
+    return;
+  }
   const resource = block.resource as Record<string, unknown> | undefined;
   if (block.type === "text") into.texts.push(block.text as string);
   else if (
@@ -207,13 +214,17 @@ function peelBlock(block: Block, into: Peeled) {
 /// content as text too), or -1. A text holding a number a double rounds is never a repeat: parsed,
 /// it could match a structured copy that lost the digit, and the text is the exact one.
 function repeated(texts: string[], structured: unknown): number {
-  if (!printable(structured)) return -1;
-  const printed = JSON.stringify(structured);
-  return texts.findIndex((text) => {
-    if (losesNumbers(text)) return false;
+  if (texts.length === 0 || !printable(structured)) return -1;
+  let printed: string | undefined;
+  for (let i = 0; i < texts.length; i += 1) {
+    const text = texts[i]!;
+    if (losesNumbers(text)) continue;
     const parsed = parseJSONValue(text);
-    return parsed !== undefined && JSON.stringify(parsed) === printed;
-  });
+    if (parsed === undefined) continue;
+    printed ??= JSON.stringify(structured);
+    if (JSON.stringify(parsed) === printed) return i;
+  }
+  return -1;
 }
 
 const says = (peeled: Peeled) => peeled.texts.some((text) => text.trim());
@@ -226,12 +237,14 @@ export function peelEnvelope(value: unknown, depth = 0, images?: ReadonlySet<str
   // A list of content blocks, or one block. Blocks with no text to read (audio alone) stay JSON.
   if (isBlocks(value) || isBlock(value)) {
     const blocks = Array.isArray(value) ? value : [value];
+    const stripped = images ? stripImages(blocks, images) : undefined;
+    const imageSet = stripped && stripped.length > 4 ? new Set(stripped) : undefined;
     const peeled: Peeled = {
       texts: [],
       rest: [],
-      images: images ? stripImages(blocks, images) : undefined,
+      images: stripped,
     };
-    for (const block of blocks) peelBlock(block, peeled);
+    for (let i = 0; i < blocks.length; i += 1) peelBlock(blocks[i]!, peeled, imageSet);
     return says(peeled) || Boolean(peeled.images?.length) ? peeled : undefined;
   }
   if (!isRecord(value)) return undefined;
@@ -243,12 +256,14 @@ export function peelEnvelope(value: unknown, depth = 0, images?: ReadonlySet<str
     onlyKeys(value, ["content", "structuredContent", "isError", "_meta"])
   ) {
     const blocks = value.content as Block[];
+    const stripped = images ? stripImages(blocks, images) : undefined;
+    const imageSet = stripped && stripped.length > 4 ? new Set(stripped) : undefined;
     const peeled: Peeled = {
       texts: [],
       rest: [],
-      images: images ? stripImages(blocks, images) : undefined,
+      images: stripped,
     };
-    for (const block of blocks) peelBlock(block, peeled);
+    for (let i = 0; i < blocks.length; i += 1) peelBlock(blocks[i]!, peeled, imageSet);
     const structured = value.structuredContent;
     if (structured !== undefined && structured !== null) {
       const index = repeated(peeled.texts, structured);
@@ -286,20 +301,36 @@ export function peelEnvelope(value: unknown, depth = 0, images?: ReadonlySet<str
 
 /// Whether `printed` is how a harness passes an envelope on: one line (`JSON.stringify`). JSON
 /// printed on lines is a tool's own text (a file it read), which is never taken apart.
-export const oneLine = (printed: string) => !printed.trim().includes("\n");
+export const oneLine = (printed: string): boolean => {
+  const firstNl = printed.indexOf("\n");
+  if (firstNl < 0) return true;
+  const len = printed.length;
+  const first = printed.charCodeAt(0);
+  const last = printed.charCodeAt(len - 1);
+  if (first > 32 && first < 127 && last > 32 && last < 127) return false;
+  return !printed.trim().includes("\n");
+};
 
 function deeperThan(value: unknown, limit: number): boolean {
   if (limit < 0) return true;
-  if (Array.isArray(value)) return value.some((entry) => deeperThan(entry, limit - 1));
-  if (isRecord(value)) return Object.values(value).some((entry) => deeperThan(entry, limit - 1));
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      if (deeperThan(value[i], limit - 1)) return true;
+    }
+    return false;
+  }
+  if (isRecord(value)) {
+    for (const key in value) {
+      if (Object.hasOwn(value, key) && deeperThan(value[key], limit - 1)) return true;
+    }
+    return false;
+  }
   return false;
 }
 
 /// Whether `value` is shallow enough to indent (mcpCalls.ts asks before it prints a residual).
 export const printable = (value: unknown) => !deeperThan(value, MAX_PRETTY_DEPTH);
 
-/// A JSON string, or a number token (group 1).
-const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
 const NUMBER = /^-?(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
 
 /// A number's decimal value as `<significant digits>e<point>`, the same for every spelling of one
@@ -320,9 +351,112 @@ function decimal(spelled: string): string | undefined {
 /// Whether `printed` JSON holds a number a double cannot hold exactly (a 64-bit ID
 /// `9007199254740993`, a decimal `10.000000000000001`): parsed and printed again, it would change.
 export function losesNumbers(printed: string): boolean {
-  for (const match of printed.matchAll(JSON_TOKEN)) {
-    const spelled = match[1];
-    if (spelled && decimal(spelled) !== decimal(String(Number(spelled)))) return true;
+  const len = printed.length;
+  let nextBackslash = printed.indexOf("\\");
+  let i = 0;
+  while (i < len) {
+    const ch = printed.charCodeAt(i);
+    if (ch === 34) {
+      // Skip JSON string literal matching /"(?:[^"\\]|\\.)*"/.
+      const q = printed.indexOf('"', i + 1);
+      if (q < 0) {
+        i += 1;
+        continue;
+      }
+      if (nextBackslash >= 0 && nextBackslash < i + 1) {
+        nextBackslash = printed.indexOf("\\", i + 1);
+      }
+      if (nextBackslash < 0 || nextBackslash > q) {
+        i = q + 1;
+        continue;
+      }
+      let j = nextBackslash;
+      let closed = false;
+      while (j < len) {
+        const c = printed.charCodeAt(j);
+        if (c === 92) {
+          const next = j + 1 < len ? printed.charCodeAt(j + 1) : -1;
+          if (next < 0 || next === 10 || next === 13 || next === 0x2028 || next === 0x2029) break;
+          j += 2;
+        } else if (c === 34) {
+          i = j + 1;
+          closed = true;
+          break;
+        } else {
+          j += 1;
+        }
+      }
+      if (!closed) i += 1;
+      continue;
+    }
+    const isNeg = ch === 45;
+    if (
+      (isNeg && i + 1 < len && printed.charCodeAt(i + 1) >= 48 && printed.charCodeAt(i + 1) <= 57) ||
+      (ch >= 48 && ch <= 57)
+    ) {
+      const start = i;
+      let j = isNeg ? i + 1 : i;
+      let firstNonZero = -1;
+      while (j < len) {
+        const c = printed.charCodeAt(j);
+        if (c < 48 || c > 57) break;
+        if (firstNonZero < 0 && c !== 48) firstNonZero = j;
+        j += 1;
+      }
+      const intEnd = j;
+      let hasFrac = false;
+      if (j + 1 < len && printed.charCodeAt(j) === 46) {
+        const nextDigit = printed.charCodeAt(j + 1);
+        if (nextDigit >= 48 && nextDigit <= 57) {
+          hasFrac = true;
+          j += 2;
+          while (j < len) {
+            const c = printed.charCodeAt(j);
+            if (c < 48 || c > 57) break;
+            j += 1;
+          }
+        }
+      }
+      let hasExp = false;
+      if (j < len) {
+        const e = printed.charCodeAt(j);
+        if (e === 101 || e === 69) {
+          let k = j + 1;
+          if (k < len) {
+            const s = printed.charCodeAt(k);
+            if (s === 43 || s === 45) k += 1;
+          }
+          if (k < len) {
+            const d = printed.charCodeAt(k);
+            if (d >= 48 && d <= 57) {
+              hasExp = true;
+              j = k + 1;
+              while (j < len) {
+                const c = printed.charCodeAt(j);
+                if (c < 48 || c > 57) break;
+                j += 1;
+              }
+            }
+          }
+        }
+      }
+      if (!hasFrac && !hasExp) {
+        if (firstNonZero < 0) {
+          if (isNeg) return true;
+          i = j;
+          continue;
+        }
+        if (intEnd - firstNonZero <= 15) {
+          i = j;
+          continue;
+        }
+      }
+      const spelled = printed.slice(start, j);
+      if (decimal(spelled) !== decimal(String(Number(spelled)))) return true;
+      i = j;
+      continue;
+    }
+    i += 1;
   }
   return false;
 }
@@ -353,20 +487,43 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 /// `text` without the contents of its closed fenced code blocks, so a snippet a Markdown document
 /// quotes (a fenced `const` or `import`) is not read as the result being source. An unclosed fence
 /// keeps its lines: a file that merely starts with backticks is still checked as code.
+const LEADING_WS_RE = /^\s/;
+const ONLY_WS_RE = /^\s*$/;
+
+function closesToolFence(line: string, target: number, minLen: number): boolean {
+  const len = line.length;
+  if (len < minLen) return false;
+  let i = 0;
+  while (i < 3 && i < len && line.charCodeAt(i) === 32) i += 1;
+  const start = i;
+  while (i < len && line.charCodeAt(i) === target) i += 1;
+  if (i - start < minLen) return false;
+  while (i < len) {
+    const c = line.charCodeAt(i);
+    if (c >= 160) return ONLY_WS_RE.test(line.slice(i));
+    if (c !== 32 && c !== 9 && c !== 10 && c !== 13 && c !== 11 && c !== 12) return false;
+    i += 1;
+  }
+  return true;
+}
+
 function outsideFences(text: string): string {
+  if (text.indexOf("```") < 0 && text.indexOf("~~~") < 0) return text;
   const lines = text.split("\n");
   const kept: string[] = [];
   for (let index = 0; index < lines.length; index += 1) {
-    const open = FENCE.exec(lines[index]!)?.[1];
+    const line = lines[index]!;
+    const open = line.indexOf("```") >= 0 || line.indexOf("~~~") >= 0 ? FENCE.exec(line)?.[1] : undefined;
     if (!open) {
-      kept.push(lines[index]!);
+      kept.push(line);
       continue;
     }
-    const close = new RegExp(`^ {0,3}${open[0] === "`" ? "`" : "~"}{${open.length},}\\s*$`);
+    const target = open.charCodeAt(0);
+    const minLen = open.length;
     let end = index + 1;
-    while (end < lines.length && !close.test(lines[end]!)) end += 1;
+    while (end < lines.length && !closesToolFence(lines[end]!, target, minLen)) end += 1;
     if (end === lines.length) {
-      kept.push(lines[index]!);
+      kept.push(line);
       continue;
     }
     index = end;
@@ -377,23 +534,49 @@ function outsideFences(text: string): string {
 /// A stack frame or cause under a log line, indented or not.
 const LOG_FRAME = /^\s*(?:at\s|Caused by:|\.\.\.)/;
 
+function isLogLine(line: string): boolean {
+  for (let i = 0; i < LOG_LINE.length; i += 1) {
+    if (LOG_LINE[i]!.test(line)) return true;
+  }
+  return false;
+}
+
 /// Log output: the first line is a log line, every other line is one, a frame, or indented detail,
 /// and at least half are log lines or frames, so Markdown with indented code is not read as a log.
-function isLog(lines: string[]): boolean {
-  const isLine = (line: string) => LOG_LINE.some((pattern) => pattern.test(line));
-  if (!isLine(lines[0]!)) return false;
-  let logged = 0;
-  for (const line of lines) {
-    if (isLine(line) || LOG_FRAME.test(line)) logged += 1;
-    else if (!/^\s/.test(line)) return false;
+function isLog(text: string): boolean {
+  const len = text.length;
+  let pos = 0;
+  let firstLine: string | undefined;
+  while (pos <= len) {
+    const nl = text.indexOf("\n", pos);
+    const end = nl < 0 ? len : nl;
+    const line = text.slice(pos, end);
+    pos = nl < 0 ? len + 1 : nl + 1;
+    if (line.trim()) {
+      firstLine = line;
+      break;
+    }
   }
-  return logged * 2 >= lines.length;
+  if (firstLine === undefined) return false;
+  if (!isLogLine(firstLine)) return false;
+  let total = 1;
+  let logged = 1;
+  while (pos <= len) {
+    const nl = text.indexOf("\n", pos);
+    const end = nl < 0 ? len : nl;
+    const line = text.slice(pos, end);
+    pos = nl < 0 ? len + 1 : nl + 1;
+    if (!line.trim()) continue;
+    total += 1;
+    if (isLogLine(line) || LOG_FRAME.test(line)) logged += 1;
+    else if (!LEADING_WS_RE.test(line)) return false;
+  }
+  return logged * 2 >= total;
 }
 
 function isMarkdownText(text: string, web = false): boolean {
-  if (text.length > MAX_MARKDOWN_CHARS) return false;
-  const lines = text.split("\n").filter((line) => line.trim());
-  if (!lines.length || isLog(lines)) return false;
+  if (text.length > MAX_MARKDOWN_CHARS || !text.trim()) return false;
+  if (isLog(text)) return false;
   const prose = outsideFences(text);
   if (CODE_DECLARATION.test(prose) || CODE_ASSIGNMENT.test(prose) || DUNDER.test(prose)) return false;
   return web || MARKDOWN.test(text);
@@ -436,8 +619,13 @@ const identity = (text: string) => text;
 type Read = ToolResult & { images: string[] };
 
 function orderedImages(images: string[], allowed: ReadonlySet<string>): string[] {
-  if (!allowed.size) return images;
-  return [...allowed].filter((source) => images.includes(source));
+  if (!allowed.size || !images.length) return images.length ? images : [];
+  const present = images.length > 4 && allowed.size > 4 ? new Set(images) : undefined;
+  const out: string[] = [];
+  for (const source of allowed) {
+    if (present ? present.has(source) : images.includes(source)) out.push(source);
+  }
+  return out;
 }
 
 function read(output: string, clean: (text: string) => string, strip: boolean): Read {
@@ -478,7 +666,17 @@ function fromJSON(
       if (inner === undefined) return part;
       const nested = fromJSON(inner, part, depth + 1, clean, allowed);
       if (!nested.images.length) return part;
-      images = [...nested.images.filter((image) => !images.includes(image)), ...images];
+      if (images.length === 0) {
+        images = nested.images;
+      } else {
+        const existing = images.length > 4 ? new Set(images) : undefined;
+        const prepended: string[] = [];
+        for (let j = 0; j < nested.images.length; j += 1) {
+          const image = nested.images[j]!;
+          if (!(existing ? existing.has(image) : images.includes(image))) prepended.push(image);
+        }
+        if (prepended.length > 0) images = [...prepended, ...images];
+      }
       return nested.text;
     });
     const text = clean(textParts.join("\n\n")).replace(/\n$/, "");

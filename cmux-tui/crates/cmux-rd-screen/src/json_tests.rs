@@ -42,6 +42,7 @@ fn the_demand_round_trips_its_state() {
     assert_eq!(fit["captureCap"], Value::Null);
 }
 
+#[cfg(feature = "ticket")]
 #[test]
 fn a_bad_ticket_answers_swifts_error() {
     let answer =

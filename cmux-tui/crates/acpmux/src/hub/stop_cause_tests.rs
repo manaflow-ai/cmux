@@ -77,3 +77,17 @@ fn a_later_turns_note_replaces_an_earlier_turns() {
         ("t1".to_owned(), StopCause::Requested)
     );
 }
+
+#[test]
+fn a_text_interrupt_cannot_replace_a_stop_in_either_order() {
+    use StopCause::{Person, Requested, TextYield};
+    assert_eq!(TextYield.as_str(), "requested");
+    for stop in [Person, Requested] {
+        for (a, b) in [(TextYield, stop), (stop, TextYield)] {
+            let first = noted(None, "a", a);
+            assert_eq!(noted(Some(first), "a", b), ("a".into(), stop));
+        }
+    }
+    let previous = noted(None, "a", Person);
+    assert_eq!(noted(Some(previous), "b", TextYield), ("b".into(), TextYield));
+}

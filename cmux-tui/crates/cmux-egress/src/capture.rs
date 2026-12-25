@@ -63,9 +63,13 @@ impl Captured {
                 found.push(format!("header {name}"));
             }
         }
+        const FORM_MIME: &[u8] = b"application/x-www-form-urlencoded";
         let form_body = self.headers.iter().any(|(name, value)| {
             name.eq_ignore_ascii_case("content-type")
-                && value.to_ascii_lowercase().starts_with("application/x-www-form-urlencoded")
+                && value
+                    .as_bytes()
+                    .get(..FORM_MIME.len())
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(FORM_MIME))
         });
         if holds(&self.body, &forms, form_body) {
             found.push("body".to_owned());
@@ -218,6 +222,7 @@ pub(crate) fn redirect(host: &str) -> Option<SocketAddr> {
 
 /// Where a gated WebSocket connect to `host` goes instead, and the TLS
 /// config that trusts the capture CA, when capture is on.
+#[cfg(feature = "ws")]
 pub(crate) fn ws_redirect(host: &str) -> Option<(SocketAddr, Arc<rustls::ClientConfig>)> {
     let addr = redirect(host)?;
     let installed = INSTALLED.get()?;

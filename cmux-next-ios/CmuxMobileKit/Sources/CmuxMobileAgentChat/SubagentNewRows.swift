@@ -92,7 +92,7 @@ struct SubagentNewRowsPill: View {
                     .contentShape(.capsule)
                 }
                 .buttonStyle(.cmuxPressGlass)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .cmuxMobileGlassEffect(.regular.interactive(), in: .capsule)
                 .accessibilityLabel("\(count) new items")
                 .accessibilityHint("Jumps to the end")
                 .accessibilityIdentifier("chat.subagent.newRows")

@@ -38,21 +38,35 @@ struct AppSceneDateText: Equatable {
         self.timeZone = timeZone
     }
 
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter(); f.locale = .autoupdatingCurrent; f.timeZone = .autoupdatingCurrent
+        f.setLocalizedDateFormatFromTemplate("jmm"); return f
+    }()
+    private static let dateFormatter: DateFormatter = {
+        let f = DateFormatter(); f.locale = .autoupdatingCurrent; f.timeZone = .autoupdatingCurrent
+        f.dateStyle = .long; f.timeStyle = .none; return f
+    }()
+    private static let relativeFormatter: DateComponentsFormatter = {
+        let f = DateComponentsFormatter(); f.unitsStyle = .short; f.maximumUnitCount = 2
+        f.allowedUnits = [.day, .hour, .minute, .second]; return f
+    }()
+    private static let offsetFormatter: DateComponentsFormatter = {
+        let f = DateComponentsFormatter(); f.unitsStyle = .full; f.maximumUnitCount = 1
+        f.allowedUnits = [.day, .hour, .minute, .second]; return f
+    }()
+
     /// The text at `now`, in `locale`.
     func text(at now: Date, locale: Locale = .autoupdatingCurrent) -> String {
         switch style {
         case .time:
-            let formatter = DateFormatter()
-            formatter.locale = locale
-            formatter.timeZone = timeZone ?? .autoupdatingCurrent
-            formatter.setLocalizedDateFormatFromTemplate("jmm")
+            let formatter = Self.timeFormatter, zone = timeZone ?? .autoupdatingCurrent
+            if formatter.locale != locale { formatter.locale = locale; formatter.setLocalizedDateFormatFromTemplate("jmm") }
+            if formatter.timeZone != zone { formatter.timeZone = zone }
             return formatter.string(from: date)
         case .date:
-            let formatter = DateFormatter()
-            formatter.locale = locale
-            formatter.timeZone = timeZone ?? .autoupdatingCurrent
-            formatter.dateStyle = .long
-            formatter.timeStyle = .none
+            let formatter = Self.dateFormatter, zone = timeZone ?? .autoupdatingCurrent
+            if formatter.locale != locale { formatter.locale = locale }
+            if formatter.timeZone != zone { formatter.timeZone = zone }
             return formatter.string(from: date)
         case .timer:
             let total = Int(abs(date.timeIntervalSince(now)).rounded(.down))
@@ -60,25 +74,13 @@ struct AppSceneDateText: Equatable {
             let tail = String(format: "%02d", seconds)
             return hours > 0 ? "\(hours):\(String(format: "%02d", minutes)):\(tail)" : "\(minutes):\(tail)"
         case .relative:
-            let formatter = DateComponentsFormatter()
-            var calendar = Calendar.current
-            calendar.locale = locale
-            formatter.calendar = calendar
-            formatter.unitsStyle = .short
-            formatter.maximumUnitCount = 2
-            formatter.allowedUnits = [.day, .hour, .minute, .second]
+            let formatter = Self.relativeFormatter
+            if formatter.calendar?.locale != locale { var c = Calendar.current; c.locale = locale; formatter.calendar = c }
             return formatter.string(from: abs(date.timeIntervalSince(now)).rounded(.down)) ?? ""
         case .offset:
-            let seconds = date.timeIntervalSince(now).rounded(.towardZero)
-            let formatter = DateComponentsFormatter()
-            var calendar = Calendar.current
-            calendar.locale = locale
-            formatter.calendar = calendar
-            formatter.unitsStyle = .full
-            formatter.maximumUnitCount = 1
-            formatter.allowedUnits = [.day, .hour, .minute, .second]
-            let magnitude = formatter.string(from: abs(seconds)) ?? ""
-            return (seconds < 0 ? "-" : "+") + magnitude
+            let seconds = date.timeIntervalSince(now).rounded(.towardZero), formatter = Self.offsetFormatter
+            if formatter.calendar?.locale != locale { var c = Calendar.current; c.locale = locale; formatter.calendar = c }
+            return (seconds < 0 ? "-" : "+") + (formatter.string(from: abs(seconds)) ?? "")
         }
     }
 }

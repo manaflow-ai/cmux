@@ -80,13 +80,14 @@ pub(super) mod reset_hint;
 mod restart_resume;
 pub(in crate::hub) use restart_resume::{Cut, silent};
 mod restore;
+mod stop;
 
 use super::{Control, Hub, PromptOptions, Session, SessionStatus, TurnInfo};
 use crate::rpc::RpcError;
 use crate::store::EventRecord;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Notify;
 
@@ -310,7 +311,7 @@ const MAX_ERROR_CHARS: usize = 300;
 
 /// The prompt a continuation (or an attempt's compaction, `compact_first::SUFFIX`) answers
 /// for, and the attempt it is (0 for a prompt of its own).
-fn split_attempt(prompt_id: &str) -> (&str, usize) {
+pub(super) fn split_attempt(prompt_id: &str) -> (&str, usize) {
     for suffix in [SUFFIX, compact_first::SUFFIX] {
         if let Some((root, n)) = prompt_id.rsplit_once(suffix)
             && let Ok(n) = n.parse::<usize>()
@@ -474,7 +475,7 @@ fn stopping_bound() -> std::time::Duration {
 
 /// The retry state of one session instance; returning imports have their own mark.
 pub(crate) struct Pending {
-    mark: Mutex<Option<Mark>>,
+    mark: crate::fast_mutex::FastMutex<Option<Mark>>,
     /// Moves on, under `mark`, at each fire and at each Stop of a fired continuation. A fired
     /// task carries the value its fire set (`PromptOptions::fired`), and its turn starts only
     /// while that is still the current one (`start_turn`): a Stop, or a later fire, fences it
@@ -483,17 +484,17 @@ pub(crate) struct Pending {
     /// Loaded once from the journal; checked under `mark` before a prompt gets a turn. Its
     /// first load scans the chat's records, so callers load it before they take `mark`
     /// ([`Hub::warm_prompt_stops`]), never under it.
-    stopped_prompts: Mutex<Option<HashSet<String>>>,
+    stopped_prompts: crate::fast_mutex::FastMutex<Option<HashSet<String>>>,
     /// The compaction an attempt runs before its continuation ([`compact_first`]). Taken
     /// after `mark` when both are, never before it.
-    compacting: Mutex<Option<compact_first::Compaction>>,
+    compacting: crate::fast_mutex::FastMutex<Option<compact_first::Compaction>>,
     #[cfg(test)]
-    stop_locked: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    stop_locked: crate::fast_mutex::FastMutex<Option<std::sync::mpsc::Sender<()>>>,
     #[cfg(test)]
-    take_entered: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    take_entered: crate::fast_mutex::FastMutex<Option<std::sync::mpsc::Sender<()>>>,
     /// Tests: told, as the stop set's first load scans, whether `mark` was free then.
     #[cfg(test)]
-    stop_scan_saw_mark_free: Mutex<Option<std::sync::mpsc::Sender<bool>>>,
+    stop_scan_saw_mark_free: crate::fast_mutex::FastMutex<Option<std::sync::mpsc::Sender<bool>>>,
     /// Counts the times a continuation stopped being pending (`continuation_pending`): the
     /// inbox's timer, put off while one was, looks again then (`inbox.rs`).
     released: tokio::sync::watch::Sender<u64>,
@@ -502,17 +503,17 @@ pub(crate) struct Pending {
 impl Default for Pending {
     fn default() -> Self {
         Self {
-            mark: Mutex::default(),
+            mark: crate::fast_mutex::FastMutex::default(),
             generation: std::sync::atomic::AtomicU64::new(0),
-            stopped_prompts: Mutex::default(),
-            compacting: Mutex::default(),
+            stopped_prompts: crate::fast_mutex::FastMutex::default(),
+            compacting: crate::fast_mutex::FastMutex::default(),
             released: tokio::sync::watch::channel(0).0,
             #[cfg(test)]
-            stop_locked: Mutex::default(),
+            stop_locked: crate::fast_mutex::FastMutex::default(),
             #[cfg(test)]
-            take_entered: Mutex::default(),
+            take_entered: crate::fast_mutex::FastMutex::default(),
             #[cfg(test)]
-            stop_scan_saw_mark_free: Mutex::default(),
+            stop_scan_saw_mark_free: crate::fast_mutex::FastMutex::default(),
         }
     }
 }
@@ -580,7 +581,7 @@ impl Pending {
 
 /// The mark, locked; letting go of a pending continuation is announced as the lock is.
 struct PendingGuard<'a> {
-    mark: std::sync::MutexGuard<'a, Option<Mark>>,
+    mark: parking_lot::MutexGuard<'a, Option<Mark>>,
     was: bool,
     released: &'a tokio::sync::watch::Sender<u64>,
 }
@@ -856,16 +857,14 @@ impl Hub {
         // order here too: taking append_lock in finish_turn before this retry lock
         // deadlocks against Stop. Attestation still shares the turn-clear boundary.
         let _order = session.append_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let turn = {
-            let mut running = session.turn.lock().unwrap_or_else(|e| e.into_inner());
-            let turn = running.take();
-            if turn.as_ref().is_some_and(|t| t.turn_id == turn_id) {
-                *running = next;
-            }
-            turn
-        };
-        let stopped = matches!(pending.as_ref(), Some(Mark::Stopped(t)) if t == turn_id);
+        let turn = session.take_answered_turn(&self.scope, turn_id, next);
         let took = turn.as_ref().is_some_and(|t| t.turn_id == turn_id);
+        // After taking this prompt no more tap markers can target it.
+        // Do not transfer a text yield to a carried successor.
+        if took && session.turn().is_none() && super::stop_cause::settles(session, turn_id) {
+            pending.replace(Mark::Stopped(turn_id.to_owned()));
+        }
+        let stopped = matches!(pending.as_ref(), Some(Mark::Stopped(t)) if t == turn_id);
         let carried_to = session
             .turn
             .lock()
@@ -1239,7 +1238,7 @@ impl Hub {
         let cut = session.turn().is_some()
             || matches!(
                 session.auto_resume.lock().as_ref(),
-                Some(Mark::Ending(_) | Mark::Stopping { .. })
+                Some(Mark::Ending(_) | Mark::Stopped(_) | Mark::Stopping { .. })
             );
         if !cut {
             self.stop_auto_resume_by(session, Some(by));
@@ -1343,7 +1342,7 @@ impl Hub {
     fn prompt_stop_set<'a>(
         &self,
         session: &'a Session,
-    ) -> Result<std::sync::MutexGuard<'a, Option<HashSet<String>>>, RpcError> {
+    ) -> Result<parking_lot::MutexGuard<'a, Option<HashSet<String>>>, RpcError> {
         let mut stopped = session
             .auto_resume
             .stopped_prompts
@@ -1442,6 +1441,13 @@ impl Hub {
             &session.id,
             &["queued", "user_message", "turn_started", "turn_result", "auto_resume_scheduled"],
             &mut |event| {
+                // A steer names its parent's turn but cannot stop it.
+                // prompt_stop_requested already fences this exact ID.
+                if event.kind == "user_message"
+                    && event.msg.get("steer") == Some(&Value::Bool(true))
+                {
+                    return true;
+                }
                 if event.dir == "mux"
                     && matches!(
                         event.kind.as_str(),
@@ -1520,129 +1526,6 @@ impl Hub {
             }
         }
         Ok(active.map(|turn| turn.prompt_id))
-    }
-
-    /// [`Hub::stop_auto_resume`], reading the journal only until `by`: the scan checks it on
-    /// every line, so one large log cannot hold a shutdown past its deadline.
-    fn stop_auto_resume_by(&self, session: &Session, by: Option<std::time::Instant>) {
-        let expired = || by.is_some_and(|by| std::time::Instant::now() >= by);
-        let mut pending = session.auto_resume.lock();
-        #[cfg(test)]
-        if let Some(locked) =
-            session.auto_resume.stop_locked.lock().unwrap_or_else(|e| e.into_inner()).take()
-        {
-            let _ = locked.send(());
-        }
-        // A lazy startup may not have installed the saved retry's mark yet. Journal the
-        // cancellation boundary under the same lock as recovery: only schedules before
-        // this record are stopped, never a later turn after an earlier idle Stop.
-        // The first close records this boundary while the chat is still open. A closed
-        // chat cannot restore a retry, and stopping it again must not refresh its age.
-        let waiting_mark = matches!(
-            pending.as_ref(),
-            Some(Mark::Waiting { retry: Some(_), .. } | Mark::Firing(..))
-        );
-        let mut journal_retry = None;
-        let mut journal_prompt = None;
-        let boundaries = [
-            b"auto_resume_scheduled".as_slice(),
-            b"auto_resume_stopped",
-            b"auto_resume_skipped",
-            b"auto_resume_settled",
-            b"auto_resume_exhausted",
-            b"turn_stop_requested",
-            b"turn_started",
-            b"turn_result",
-        ];
-        let _ = self.store.scan_back(
-            &session.id,
-            0,
-            u64::MAX,
-            // Past `by`, the next line goes to `visit`, which ends the scan.
-            &|_, kind| !boundaries.contains(&kind) && !expired(),
-            &mut |e: EventRecord| {
-                if expired() {
-                    return false;
-                }
-                // A crash can leave the failed result durable before its schedule. Stop
-                // must suppress that unscheduled recovery too, even before startup loads it.
-                let retryable_result = e.kind == "turn_result"
-                    && e.msg.get("status").and_then(Value::as_str) == Some("failed")
-                    && e.msg.get("errorText").and_then(Value::as_str).is_some_and(|error| {
-                        super::turn_errors::resume_cause(error, error).is_some()
-                    });
-                if e.kind == "auto_resume_scheduled" || retryable_result {
-                    journal_retry = e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned);
-                    journal_prompt =
-                        e.msg.get("promptId").and_then(Value::as_str).map(str::to_owned);
-                }
-                false
-            },
-        );
-        let active = session.turn();
-        let active_turn = active.as_ref().map(|turn| turn.turn_id.clone());
-        let stopping_turn = active_turn.clone().or_else(|| match pending.as_ref() {
-            Some(Mark::Ending(t) | Mark::Stopped(t)) => Some(t.clone()),
-            Some(Mark::Waiting { turn, retry: None, .. }) => Some(turn.clone()),
-            _ => None,
-        });
-        if session.status() != SessionStatus::Closed
-            && !session.replaced.load(std::sync::atomic::Ordering::SeqCst)
-        {
-            if let Some(turn_id) = stopping_turn {
-                // Ordinary Stop has no retry state or retry watcher update. Its durable
-                // turn-scoped boundary still forbids recovery if the turn later fails,
-                // or if restart interrupts it before a result was written.
-                self.append(
-                    session,
-                    "mux",
-                    "turn_stop_requested",
-                    json!({"turnId": turn_id, "promptId": active.as_ref().map(|turn| &turn.prompt_id)}),
-                );
-            } else if waiting_mark || journal_retry.is_some() {
-                let turn_id = match pending.as_ref() {
-                    Some(Mark::Waiting { turn, .. } | Mark::Firing(turn, _)) => Some(turn.clone()),
-                    _ => journal_retry,
-                };
-                let prompt_id = match pending.as_ref() {
-                    Some(Mark::Waiting { retry: Some(retry), .. }) => Some(retry.prompt_id.clone()),
-                    _ => journal_prompt,
-                };
-                self.append(
-                    session,
-                    "mux",
-                    "auto_resume_stopped",
-                    json!({"turnId": turn_id, "promptId": prompt_id}),
-                );
-            }
-        }
-        let settles = settled_by_stop(pending.as_ref());
-        let (ending, fired) = match pending.as_ref() {
-            Some(Mark::Ending(t)) => (Some(t.clone()), None),
-            Some(Mark::Firing(t, fired_gen) | Mark::Stopping { turn: t, fired_gen, .. }) => {
-                (Some(t.clone()), Some(*fired_gen))
-            }
-            _ => (None, None),
-        };
-        if fired.is_some() {
-            // The fired task's turn never starts now, even once its mark is gone.
-            session.auto_resume.fence_fired();
-        }
-        match (session.turn().map(|t| t.turn_id), ending) {
-            (Some(t), _) => pending.replace(Mark::Stopped(t)),
-            // A nested match, not an `if let` guard: those need Rust 1.95, past the 1.91 MSRV.
-            (None, Some(t)) => match fired {
-                Some(fired_gen) => pending.replace(Mark::stopping(t, fired_gen)),
-                None => pending.replace(Mark::Stopped(t)),
-            },
-            (None, None) => pending.take(),
-        };
-        drop(pending);
-        // A row may have shown this turn's retry being decided: watchers and peers hear it
-        // settle, though an idle Stop records nothing else (Codex review, round 3).
-        if let Some(turn) = settles {
-            self.settled_unretried(session, &turn, "stopped");
-        }
     }
 
     /// Tests: the chat's turn `turn` ends with its continuation not settled yet (`Mark::Ending`),

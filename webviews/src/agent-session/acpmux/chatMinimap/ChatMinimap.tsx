@@ -6,6 +6,7 @@
 // it do anything when a reply is streaming"): the rows above the reply draw once, the reply's place is
 // a placeholder with a shimmer (chatMinimap.css), and it draws once when the reply ends. The box then
 // moves only for the person's own scrolling, never for the transcript following the reply. Every listener, observer and timer goes on unmount.
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import React, { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { layoutGeometry, transcriptColumn, type AcpmuxRow, type TranscriptLayout } from "../model";
 import { useT } from "../i18n";
@@ -345,15 +346,11 @@ const Minimap = memo(function Minimap({
       boxFrame ||= requestAnimationFrame(follow);
     };
     valueFrame.current = () => void (boxFrame ||= requestAnimationFrame(follow));
-    const theme = new MutationObserver(recolor);
-    theme.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "style", "data-theme"],
-    });
+    const stopTheme = observeRootAttributes(document, ["class", "style", "data-theme"], recolor);
     window.addEventListener("resize", resize);
     node?.addEventListener("scroll", scrolled, { passive: true });
     return () => {
-      theme.disconnect();
+      stopTheme();
       window.removeEventListener("resize", resize);
       node?.removeEventListener("scroll", scrolled);
       if (state.frame) cancelAnimationFrame(state.frame);

@@ -19,6 +19,7 @@
 // A row with a `peek` keeps its card shown while shut: the card holds the peek (an inbox thread's
 // newest message, whole, InboxNoticeCard.tsx), and opening swaps it for the body in place, the line
 // never carrying a first line of its own.
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { ChevronRight } from "./icons";
 
@@ -156,28 +157,29 @@ export function AgentMessageRow({
   useLayoutEffect(() => {
     const preview = previewRef.current;
     const line = preview?.closest<HTMLElement>(".cv-agentmsg__line");
-    if (!preview || !line || typeof ResizeObserver === "undefined") return;
+    if (!preview || !line) return;
     let goneAt: { line: number; room: number } | null = null;
-    const fit = () => {
+    const fit = (): (() => void) | undefined => {
       if (goneAt) {
-        if (line.clientWidth - goneAt.line + goneAt.room < MIN_PREVIEW_PX) return;
+        if (line.clientWidth - goneAt.line + goneAt.room < MIN_PREVIEW_PX) return undefined;
         goneAt = null;
         preview.removeAttribute("data-squeezed");
       }
       // Its laid-out width, fractions kept: clientWidth rounds 23.6px up to 24 and kept a sliver.
       const room = preview.getBoundingClientRect().width;
       if (room < MIN_PREVIEW_PX && preview.textContent?.trim()) {
-        goneAt = { line: line.clientWidth, room };
-        preview.setAttribute("data-squeezed", "");
+        const lineWidth = line.clientWidth;
+        return () => {
+          goneAt = { line: lineWidth, room };
+          preview.setAttribute("data-squeezed", "");
+        };
       }
+      return undefined;
     };
     preview.removeAttribute("data-squeezed");
-    fit();
+    fit()?.();
     // row-motion-ok: watches widths on one line to hide a squeezed first line; the row's height never changes.
-    const observer = new ResizeObserver(fit);
-    observer.observe(line);
-    observer.observe(preview);
-    return () => observer.disconnect();
+    return observeElementsResize([line, preview], fit);
   });
   const closeToToggle = (event?: unknown) => {
     // The click itself, so a drag across the line toggles nothing (useAnchoredCollapse `deliberateClick`).

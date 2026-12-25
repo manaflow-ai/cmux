@@ -97,7 +97,7 @@ final class AppServices {
     private(set) lazy var agentGit = AgentPaneGitLinks(machines: machines)
     let machines: MachineRegistry
     /// The browser import's reader: `browser_import.read` on the local daemon.
-    var browserDataReader: BrowserDataReader { .daemon { @MainActor [machines] in await machines.local.connectionOnceStarted() } }
+    var browserDataReader: BrowserDataReader { .daemon(protected: AppOnboardingServices.profileUpload) { @MainActor [machines] in await machines.local.connectionOnceStarted() } }
     /// The names sidebar rows keep while their front tab's is briefly unknown (`WorkspaceAutoNameWiring`).
     let autoNameHold = WorkspaceAutoNameHold()
     /// The machine of the action being run, while its handler runs (`ActionRouting`); `activeDaemon` prefers it.
@@ -220,7 +220,7 @@ final class AppServices {
                                                                  activeWindow: { [weak self] in self?.windows.active?.window })
     private(set) lazy var updateSheet: UpdateSheetController = UpdateSheetController(source: UpdateSheetModel(service: updater, openLink: { LinkRouter.shared.open($0) }))  // first read in init (no IUO)
     /// cmux.json controller; set by `AppDelegate` once it starts. Agent tabs made before it (by launch's action bindings) follow it from here.
-    var settings: SettingsController? { didSet { if let settings, settings !== oldValue { onboarding.followImportSetting(settings); madeAgentTabs?.follow(settings); browserHost?.follow(settings); AppLanguageApplier(defaults: .standard, language: machines.local.languagePacks.appLanguage).follow(settings); cloud.hostReplica.follow(settings, local: machines.local, account: { [cloud] in cloud.auth.isSignedIn && cloud.mayCallCloud && !cloud.policyDisabled ? cloud.auth.user?.id : nil }) } } }
+    var settings: SettingsController? { didSet { if let settings, settings !== oldValue { onboarding.followImportSetting(settings); madeAgentTabs?.follow(settings); browserHost?.follow(settings); AppLanguageApplier(defaults: .standard, language: machines.local.languagePacks.appLanguage).follow(settings); cloud.hostReplica.follow(replicaConnection: { [weak local = machines.local] in guard let local, local.supports(DaemonCapability.cloudHostReplica.rawValue), let conn = local.connection else { return nil }; let c = CloudHostReplicaClient(conn); return (CloudHostReplicaClientHandle(id: ObjectIdentifier(conn), status: { let s = try await c.status(); return CloudHostReplicaStatus(state: s.state, purgePending: s.purgePending) }, set: { _ = try await c.set(CloudHostReplicaSetRequest(apiBaseURL: $0.apiBaseURL, installToken: $0.installToken, expiresAt: $0.expiresAt, clientVersion: $0.clientVersion, hostName: $0.hostName)) }, clear: { _ = try await c.clear(purge: $0) }), local.identity?.pid) }, waitForSettings: { await settings.waitForLoad(atLeast: 1) }, isEnabled: { settings.snapshot.sessions.publishesCloudReplica }, account: { [cloud] in cloud.auth.isSignedIn && cloud.mayCallCloud && !cloud.policyDisabled ? cloud.auth.user?.id : nil }) } } }
     /// Writes the palette shortcut recorder's edits (the recorder holds it weakly).
     var paletteShortcutEditor: PaletteShortcutEditor?
     /// Where Chromium comes from: embedded, or downloaded on first use (bundle-size-DESIGN.md section 6).
@@ -277,7 +277,7 @@ final class AppServices {
     private(set) lazy var frameTiming: TransitionFrameLog? = FocusLogWriter.folder(tag: environment.tag).map {
         TransitionFrameLog(directory: $0, build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "", workCounts: { CEFEngine.dragWorkCounts })
     }
-    private(set) lazy var emptyWorkspaces: EmptyWorkspaceRepair = EmptyWorkspaceRepair(daemon: daemon, targetSize: { [weak self] in self.flatMap { servicesSinglePaneTerminalSize($0) } }).keepingEmpty { [weak self] key in self?.windows.controllers.contains { $0.holdsDock(key.rawValue) } == true } // first read in init (no IUO); a dock stays on its empty Dock page
+    private(set) lazy var emptyWorkspaces: EmptyWorkspaceRepair = EmptyWorkspaceRepair(daemon: daemon, targetSize: { [weak self] in self.flatMap { servicesSinglePaneTerminalSize($0) } }).keepingEmpty { [weak self] key in self?.windows.holdsDock(key.rawValue) == true } // first read in init (no IUO); a dock stays on its empty Dock page
     /// The closed-tab signal and the undo toasts of user closes; set when the tab handlers bind. The daemon owns the closed history (`DaemonClosedHistory`).
     var closedTabs: ClosedTabsFeed?
     /// The app-wide "where was I" trail (plans/cmux-next/history.md 4.2).
@@ -310,7 +310,7 @@ final class AppServices {
     private(set) lazy var screenshotsPage = ScreenshotsPageService(services: self)
     private(set) lazy var remoteViewPages = RemoteViewPageService()
     /// Mac Screen: paired Macs' screens and Share This Mac.
-    private(set) lazy var macScreenPages = AppServices.makeMacScreenPages(self)
+    private(set) lazy var macScreenPages = MacScreenPageService.makePages(self)
     /// Mac Screen page tabs (`InternalPageID.macScreen`).
     private(set) lazy var macScreenTabs = MacScreenPageService(services: self)
     /// The device hub (built in; `deviceHub.url` overrides it in DEV builds): the user's devices for Mac Screen and Settings > Devices.
@@ -321,9 +321,9 @@ final class AppServices {
     private(set) lazy var computerUsePreviews: ComputerUsePreviewRouter = makeComputerUsePreviews()
 
     private func makeComputerUsePreviews() -> ComputerUsePreviewRouter {
-        let router = ComputerUsePreviewRouter(chat: { [weak self] chat in
-            guard let tabs = self?.agentTabs else { return nil }
-            return tabs.views.entries.first { tabs.session(of: $0.key.key, machine: $0.key.machine) == chat }?.value
+        let router = ComputerUsePreviewRouter(showChat: { [weak self] chat, card, onAction in
+            guard let tabs = self?.agentTabs, let view = tabs.views.entries.first(where: { tabs.session(of: $0.key.key, machine: $0.key.machine) == chat })?.value else { return false }
+            AppComputerUseFocus.showPreview(card, on: view, onAction: onAction); return true
         }, terminal: { [weak self] id in
             guard let self, let tab = daemon.store.tab(terminalResource: ResourceID(rawValue: id)) ?? daemon.store.tab(terminal: TerminalID(rawValue: id)),
                   let host = cache.existingTerminal(tab.id)?.session.view else { return nil }
@@ -435,7 +435,7 @@ final class AppServices {
     /// Attention rings, banners, sounds and dismissal (plans/cmux-next/notifications.md).
     let notifications = NotificationCenterService()
     /// Agents' `cmux keys request`s waiting for the person in Settings > Keys, each behind one banner (CmuxNextKeys).
-    private(set) lazy var keyRequests = KeyRequests().postBanners(on: notifications.desktop)
+    private(set) lazy var keyRequests = KeyRequests().postBanners(post: { [weak desktop = notifications.desktop] id, title, body in desktop?.post(id: id, title: title, body: body, surface: nil, workspace: nil, defaultSound: true) }, withdraw: { [weak desktop = notifications.desktop] ids in desktop?.withdraw(ids) })
     /// Email verification AutoFill (`browser.verificationAutofill.enabled` and `.accounts`, off and empty by
     /// default): a code from an opted-in mailbox (Gmail signed in to cmux's browser, Mail.app), offered at the
     /// code field of a page of the sender's own site (plans/cmux-next/email-verification-autofill/DESIGN.md).
@@ -463,7 +463,7 @@ final class AppServices {
     private(set) lazy var keyRouter: KeyRouter = KeyRouter(registry: registry, inputDispatch: inputDispatch, heldKeyReplay: heldKeyReplay)  // first read in init (no IUO)
     /// Where a creation hold's keys run again (``HeldKeyReplay``): `AppDelegate` passes `NSApp.sendEvent`.
     private let heldKeyReplay: HeldKeyReplay
-    private(set) lazy var chromiumWarmup: ChromiumWarmup = ChromiumWarmup(engine: cache.cef, memoryPressure: memoryPressure)  // first read in init (no IUO)
+    private(set) lazy var chromiumWarmup: ChromiumWarmup = ChromiumWarmup(engine: .cef(cache.cef), memoryPressure: memoryPressure)  // first read in init (no IUO)
     /// The Settings window (Settings…, Cmd-,).
     private(set) lazy var settingsWindow = SettingsWindowService(services: self)
     /// The wallpaper choices, built off main and kept current by folder events (BackdropCatalogStore).
@@ -579,7 +579,7 @@ final class AppServices {
     /// Where imported bookmarks go (the bookmarks feature sets it); nil keeps them in the import store only.
     var importedBookmarkSink: (any ImportedBookmarkSink)?
     /// Browser tab favicons per profile, for tab strips.
-    let favicons = TabFaviconStore(loader: BrowserFaviconLoader.shared, originDirectory: BuildStatePaths.current.originFaviconsCache)
+    let favicons = TabFaviconStore(loader: TabFaviconClosureLoader(cached: { BrowserFaviconLoader.shared.cachedFavicon(at: $0, profile: $1) }, fetch: { await BrowserFaviconLoader.shared.favicon(at: $0, profile: $1) }), originDirectory: BuildStatePaths.current.originFaviconsCache)
     /// The one owner of hover cards in the app: at most one card, ever
     /// (plans/cmux-next/hovercards.md).
     let hoverCards = HoverCardCoordinator()
@@ -812,7 +812,7 @@ final class AppServices {
         serverUpdates.start(registry: registry)
         cache.onBrowserReady = { [weak self] key in
             self?.keyRouter.creationInputCoordinator.pageArrived(key); for controller in self?.windows.controllers ?? [] {
-                for pane in controller.content?.panes.values.map({ $0 }) ?? [] where pane.currentTabKey == key { pane.showSelected() }
+                for pane in controller.content?.panes.values.map({ $0 }) ?? [] where pane.currentTabKey == key { pane.showSelected() }; controller.agentCursor.placementsDidChange(target: key) // a rebuilt page: its cursor leaves the tab chip
             }
         }
         observePaletteForFocus()

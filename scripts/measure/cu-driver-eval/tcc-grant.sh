@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Denies microphone and camera for the Nightly and Safari/WebKit (no prompt may appear), and grants Accessibility, event posting and screen capture to each executable named, in a throwaway
+# Denies microphone and camera for the Nightly and Safari/WebKit (no prompt may appear), and grants Accessibility, event posting, screen capture and Apple events to Safari to each executable named, in a throwaway
 # macOS VM with SIP off (scripts/measure/cu-driver-bench.sh suite=input-ab). Only there: it writes
 # the TCC database directly, which SIP forbids on a real Mac, and a fleet worker is never touched.
 #   tcc-grant.sh PATH...
@@ -52,7 +52,7 @@ for path in "$@"; do
         csreq, policy_id, indirect_object_identifier_type, indirect_object_identifier, flags, last_modified,
         boot_uuid, last_reminded) VALUES ('$service', '$quoted', $client_type, 2, 4, 1, $csreq, NULL, 0, 'UNUSED', 0,
         CAST(strftime('%s','now') AS INTEGER), 'UNUSED', CAST(strftime('%s','now') AS INTEGER));"
-      sudo -n sqlite3 "$system_db" "$row" || { echo "tcc-grant.sh: $service for $client: system write failed" >&2; status=1; }
+      sudo -n sqlite3 -cmd ".timeout 15000" "$system_db" "$row" || { echo "tcc-grant.sh: $service for $client: system write failed" >&2; status=1; }
     done
   done
   echo "tcc-grant.sh: granted ${clients[*]} (csreq ${csreq:0:4})"
@@ -63,8 +63,24 @@ done
 # A Deny row (auth_value 0) answers it silently. PPPC profiles are not honored in this VM (no
 # user-approved MDM), and this VM has SIP off, so the rows are written into the databases directly:
 # the user's, where macOS keeps these two services, and the system's, for requests made by daemons.
+# Every write waits up to 15 s for the database's lock: tccd holds it while it answers, and a write that
+# met it at once failed with "database is locked (5)" and lost a whole run (CI step 2f21857b, 2026-12-16).
 user_db="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
 mkdir -p "$(dirname "$user_db")"
+# Each executable named may send Apple events to Safari: the harness opens a web fixture in a running
+# Safari as a new window with `osascript ... make new document` (platform_env.app_command), and left
+# undetermined that asks the person, unanswered in this VM, so every osascript timed out after 30 s and
+# every multi-agent scenario failed. Automation lives in the user's database.
+for path in "$@"; do
+  path=$(cd "$(dirname "$path")" && pwd -P)/$(basename "$path")
+  quoted=${path//\'/\'\'}
+  row="INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version,
+    csreq, policy_id, indirect_object_identifier_type, indirect_object_identifier, flags, last_modified,
+    boot_uuid, last_reminded) VALUES ('kTCCServiceAppleEvents', '$quoted', 1, 2, 4, 1, NULL, NULL, 0, 'com.apple.Safari', 0,
+    CAST(strftime('%s','now') AS INTEGER), 'UNUSED', CAST(strftime('%s','now') AS INTEGER));"
+  sqlite3 -cmd ".timeout 15000" "$user_db" "$row" 2>/dev/null || sudo -n sqlite3 -cmd ".timeout 15000" "$user_db" "$row" ||
+    { echo "tcc-grant.sh: kTCCServiceAppleEvents to Safari for $path failed" >&2; status=1; }
+done
 for db in "$user_db" "$system_db"; do
   for client in com.cmuxterm.app.nightly com.cmuxterm.app.nightly.screen-sharing com.apple.Safari \
     com.apple.WebKit.GPU com.apple.WebKit.WebContent com.apple.WebKit.Networking; do
@@ -73,7 +89,7 @@ for db in "$user_db" "$system_db"; do
         csreq, policy_id, indirect_object_identifier_type, indirect_object_identifier, flags, last_modified,
         boot_uuid, last_reminded) VALUES ('$service', '$client', 0, 0, 4, 1, NULL, NULL, 0, 'UNUSED', 0,
         CAST(strftime('%s','now') AS INTEGER), 'UNUSED', CAST(strftime('%s','now') AS INTEGER));"
-      if [[ "$db" == "$system_db" ]]; then sudo -n sqlite3 "$db" "$row"; else sqlite3 "$db" "$row" 2>/dev/null || sudo -n sqlite3 "$db" "$row"; fi ||
+      if [[ "$db" == "$system_db" ]]; then sudo -n sqlite3 -cmd ".timeout 15000" "$db" "$row"; else sqlite3 -cmd ".timeout 15000" "$db" "$row" 2>/dev/null || sudo -n sqlite3 -cmd ".timeout 15000" "$db" "$row"; fi ||
         { echo "tcc-grant.sh: deny $service for $client in $db failed" >&2; status=1; }
     done
   done

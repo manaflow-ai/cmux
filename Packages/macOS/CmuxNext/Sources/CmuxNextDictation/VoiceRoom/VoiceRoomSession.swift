@@ -1,5 +1,5 @@
 import CmuxNextWakeups
-public import Foundation
+import Foundation
 public import Observation
 
 /// One open Voice Room on this Mac: listens to the mic all the time and sends each finished

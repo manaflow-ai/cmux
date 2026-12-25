@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One extension status item (`cmux.status/1`) as the daemon lists it (`apps.status.list`, cmux-tui-core
 /// `apps/status_items.rs`): which app draws it and where. The daemon decides; the Mac draws only these.

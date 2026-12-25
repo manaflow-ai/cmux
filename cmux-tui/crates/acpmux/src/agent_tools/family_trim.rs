@@ -62,6 +62,7 @@ impl AgentTools {
     }
 }
 
-#[cfg(all(test, unix))]
+// Shard-gated for next-acpmux-test-shards (acpmux_tests_rest must follow test).
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "family_trim_tests.rs"]
 mod tests;

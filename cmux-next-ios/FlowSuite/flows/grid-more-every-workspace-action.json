@@ -1,0 +1,34 @@
+{
+  "id": "grid-more-every-workspace-action",
+  "title": "The tab grid's More has every action on the workspace as a whole, in four sections: New (the grid's (+) options), Select Tabs, the workspace's rows under its name (Rename…, Appearance, Pin, Mark as Read / Unread, Duplicate, Move to Group…, Copy Link), then Close All Tabs and Close Workspace; New opens a tab as (+) does, Select Tabs enters the grid's selection, Close All Tabs asks first, Appearance colors the workspace and opens the icon picker",
+  "source": [
+    "aziz:2026-12-17-grid-more-every-workspace-action"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/WorkspaceGridMenuTests",
+    "CmuxMobileWorkspacesTests/OverviewMenuIsolationTests",
+    "CmuxMobileWorkspacesTests/WorkspaceHostBarTests"
+  ],
+  "ui": [
+    "GridWorkspaceMenuUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabOverview.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsKitMenuRows.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/OverviewMenu.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsKitTab.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceGridMenu.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+WorkspaceMenu.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceQuestions.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceIconPicker.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "cmux-next-ios/UITests/GridWorkspaceMenuUITests.swift"
+  ],
+  "swift": [
+    {
+      "package": "Packages/iOS/CmuxTabsKit",
+      "filter": "OverviewMenuTests"
+    }
+  ]
+}

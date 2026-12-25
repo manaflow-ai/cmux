@@ -1,5 +1,5 @@
 import CmuxNextActions
-import CmuxNextAgentPane
+import CmuxNextAgentPane; import CmuxNextAgentPanePlacement
 import CmuxNextTabs
 import CmuxNextBrowser
 import CmuxNextCompat
@@ -206,9 +206,9 @@ extension AgentTabStore {
 
     /// The store answered the creation: view state under provisional `key` moves to `real`, and `key` keeps resolving to it until the provisional tab is gone.
     func rekey(_ key: String, to real: String, machine: String? = nil) {
-        guard key != real else { return }
         let scoped = tabKey(key, machine: machine)
         let realKey = AgentTabKey(machine: scoped.machine, key: real)
+        guard key != real, scoped != realKey else { return }
         aliases[scoped] = real
         OutboundTab.rekeyed(key, to: real); SubagentTabTitles.shared.rekey(key, to: real) // keep outbound + subagent identity on the daemon tab
         if remoteCreations[scoped] != nil || remoteSeeds[scoped] != nil { remoteAliases[scoped] = real }
@@ -382,7 +382,7 @@ extension AgentTabStore {
             if newTabPages[scoped] != nil, recycle?(view) == true {
                 standaloneViews.add(view)
             } else {
-                retirer.retire(view, keeping: newTabPages[scoped] == nil && !view.model.remoteChat && !view.model.neverPooled ? view.model.sessionId : nil)
+                retirer.retire(view, keeping: newTabPages[scoped] == nil && !view.model.remoteChat && !view.model.neverPooled && view.model.shownSubagent == nil ? view.model.sessionId : nil)
             }
         }
         notices[scoped] = nil
@@ -396,7 +396,7 @@ extension AgentTabStore {
         aliases.removeAliases(of: key, machine: scoped.machine)
         remoteAliases.removeAliases(of: key, machine: scoped.machine)
         linkedSessions.remove(tabKey(key, machine: machine))
-        pendingTurns[scoped] = nil; SubagentTabTitles.shared.clear(key)
+        pendingTurns[scoped] = nil; SubagentTabTitles.shared.clear(key); AgentSubagentPanes.drop(source: key)
         wakeStates[scoped] = nil
         tabStores[scoped] = nil; openedInPane[scoped] = nil
         unsentDrafts.set("", for: key, machine: scoped.machine); newTabOmnibars.release(scoped)

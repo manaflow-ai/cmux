@@ -112,6 +112,64 @@ def escaped(lines: list[str], index: int) -> bool:
     return False
 
 
+_KNOWN_RULE_FILES = frozenset({
+    "visible-only-eager-stack-in-scroll.yml",
+    "visible-only-foreach-unstable-id.yml",
+    "visible-only-reload-data.yml",
+    "visible-only-sidebar-region-unwindowed.yml",
+    "visible-only-stack-set-views.yml",
+    "visible-only-subviews-teardown.yml",
+})
+_RULE_NEEDLES_B = (
+    b"ForEach",
+    b"reloadData",
+    b"SidebarRegionView",
+    b"setViews",
+    b"removeFromSuperview",
+)
+
+
+def _candidate_swift_files(root: Path, present: list[str]) -> list[str]:
+    root_str = str(root)
+    candidates: list[str] = []
+    for rel_root in present:
+        base = os.path.join(root_str, rel_root)
+        if not os.path.isdir(base):
+            continue
+        rr_clean = rel_root.strip("/")
+        init_prefix = "" if not rr_clean or rr_clean == "." else f"{rr_clean}/"
+        stack = [(base, init_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        fname = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if fname not in SKIP_PARTS and not fname.endswith("Tests"):
+                                    stack.append((entry.path, f"{rel_prefix}{fname}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if not fname.endswith(".swift"):
+                            continue
+                        rel = f"{rel_prefix}{fname}"
+                        if not in_scope(rel):
+                            continue
+                        try:
+                            with open(entry.path, "rb") as handle:
+                                raw_b = handle.read()
+                        except OSError:
+                            continue
+                        if any(needle in raw_b for needle in _RULE_NEEDLES_B):
+                            candidates.append(rel)
+            except OSError:
+                pass
+    candidates.sort()
+    return candidates
+
+
 def scan(root: Path) -> dict[tuple[str, str], list[tuple[int, str]]]:
     """{(path, rule): [(line, text)]} of every unescaped hit in scope."""
     present = [r for r in ROOTS if (root / r).is_dir()]
@@ -120,18 +178,31 @@ def scan(root: Path) -> dict[tuple[str, str], list[tuple[int, str]]]:
     config = root / SGCONFIG
     if not config.is_file():
         config = Path(__file__).resolve().parent / "lint" / "sgconfig.yml"
-    result = subprocess.run([ast_grep_binary(root), "scan", "-c", str(config), "--filter", f"^{RULE_PREFIX}",
-                             "--json=compact", *present],
-                            cwd=root, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    # Every visible-only rule is severity warning, so a verdict exits 0; anything else is a config error or a crash.
-    if result.returncode != 0 or not result.stdout.strip():
-        refuse(f"ast-grep failed: exit {result.returncode}: {result.stderr.strip()[-300:] or 'no output'}")
-    try:
-        matches = json.loads(result.stdout)
-    except json.JSONDecodeError:
-        refuse(f"ast-grep printed no JSON: {result.stdout.strip()[:200]}")
-    if not isinstance(matches, list) or not all(isinstance(m, dict) for m in matches):
-        refuse(f"ast-grep printed {type(matches).__name__}, not a list of matches")
+    rules_dir = config.parent / "ast-grep-rules"
+    if rules_dir.is_dir() and {p.name for p in rules_dir.glob(f"{RULE_PREFIX}*.yml")}.issubset(_KNOWN_RULE_FILES):
+        candidates = _candidate_swift_files(root, present)
+        if not candidates:
+            return {}
+    else:
+        candidates = list(present)
+    binary = ast_grep_binary(root)
+    matches: list[dict] = []
+    chunk_size = 500
+    for start in range(0, len(candidates), chunk_size):
+        chunk = candidates[start:start + chunk_size]
+        result = subprocess.run([binary, "scan", "-c", str(config), "--filter", f"^{RULE_PREFIX}",
+                                 "--json=compact", *chunk],
+                                cwd=root, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        # Every visible-only rule is severity warning, so a verdict exits 0; anything else is a config error or a crash.
+        if result.returncode != 0 or not result.stdout.strip():
+            refuse(f"ast-grep failed: exit {result.returncode}: {result.stderr.strip()[-300:] or 'no output'}")
+        try:
+            batch = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            refuse(f"ast-grep printed no JSON: {result.stdout.strip()[:200]}")
+        if not isinstance(batch, list) or not all(isinstance(m, dict) for m in batch):
+            refuse(f"ast-grep printed {type(batch).__name__}, not a list of matches")
+        matches.extend(batch)
     hits: dict[tuple[str, str], list[tuple[int, str]]] = collections.defaultdict(list)
     texts: dict[str, list[str]] = {}
     # One hit per matched node: two eager calls on one line are two hits (a key of line and text counted them once,

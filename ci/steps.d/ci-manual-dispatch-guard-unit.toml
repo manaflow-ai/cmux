@@ -1,0 +1,19 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 29).
+[step.ci-manual-dispatch-guard-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "CI manual-dispatch guard unit tests"
+about = "unit tests for scripts/ci/manual_dispatch_guard.py and github_refusal.py"
+needs = []
+inputs = [
+  "ci/steps.d/ci-manual-dispatch-guard-unit.toml",
+  "tests/test_ci_manual_dispatch_guard.py",
+  "scripts/ci/manual_dispatch_guard.py",
+  "scripts/ci/github_refusal.py",
+  ".github/workflows/ci.yml",
+]
+ignore = ["**/*.md"]
+run = "python3 tests/test_ci_manual_dispatch_guard.py"

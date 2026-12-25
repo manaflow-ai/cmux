@@ -8,6 +8,8 @@
 
 use super::*;
 use crate::Actor;
+
+pub(super) mod helper_control;
 use crate::diagnostics::{KeptSeatClass, KeptSeatClassNow};
 use crate::panic_free::RecoverPoison;
 use crate::request_origin::{
@@ -49,6 +51,9 @@ pub(super) fn handle_resource_line(
             }
             mux.request_actor(actor, credential.as_ref().map(|c| c.as_str()))
         })
+        // A helper app's request is checked against its grant as it is now
+        // (server/origin_gate/helper_control.rs), before validation and dispatch.
+        .and_then(|actor| helper_control::check_operation(mux, &actor, operation).map(|()| actor))
         .and_then(|actor| check_pairing_accept(mux, client, &envelope, &actor).map(|()| actor))
         .and_then(|actor| crate::resource_router::validate_resource_envelope(envelope, actor));
     crate::debug_spans::mark("origin.admitted");
@@ -202,7 +207,7 @@ pub(super) fn peer_session_id(_pid: u32) -> Option<u32> {
     None
 }
 
-/// `credential.mint` and `credential.rotate` require the verified frontend.
+/// `credential.mint`, `credential.rotate` and `closed.lookup` require the verified frontend.
 /// Unknown, terminal-bound and other local peers fail closed. Acpmux treats a
 /// mint refusal as non-fatal until the frontend can delegate mint authority.
 fn check_credential_owner(
@@ -212,10 +217,16 @@ fn check_credential_owner(
     actor: &Actor,
     presents_credential: bool,
 ) -> Result<(), ResourceError> {
-    if !matches!(operation, ResourceOperation::CredentialMint | ResourceOperation::CredentialRotate)
-    {
-        return Ok(());
-    }
+    let message = match operation {
+        ResourceOperation::CredentialMint | ResourceOperation::CredentialRotate => {
+            "minting and rotating launch credentials is for the owner's own connection only"
+        }
+        // The app asks for a helper, and only about tabs it gave that helper.
+        ResourceOperation::ClosedLookup => {
+            "looking up tabs by id is for the cmux app's own connection only"
+        }
+        _ => return Ok(()),
+    };
     let owner = matches!(actor, Actor::Frontend { .. });
     let local = mux.control_clients().is_unix(client) && !mux.is_remote_client(client);
     let principal = mux.conversation_principal(client) == crate::conversation_store::LOCAL_USER;
@@ -223,7 +234,7 @@ fn check_credential_owner(
         return Ok(());
     }
     Err(forbidden(
-        "minting and rotating launch credentials is for the owner's own connection only",
+        message,
         json!({"derived": "agent", "required": "user", "reason": "credential_owner_only"}),
     ))
 }
@@ -327,7 +338,12 @@ fn peer_or_local(mux: &Mux, client: u64, transport: ClientTransport, local: Acto
         Ok(None) => {}
     }
     match transport {
-        ClientTransport::Unix => local,
+        // A connection a helper app's `cmux` bound is that helper's, whatever
+        // else the connection proves (helper_control.rs).
+        ClientTransport::Unix => match mux.helper_connection(client) {
+            Some(id) => Actor::Helper { id },
+            None => local,
+        },
         ClientTransport::WebSocket => Actor::Peer { id: "websocket".to_string() },
         ClientTransport::Remote => Actor::Peer { id: "remote".to_string() },
     }

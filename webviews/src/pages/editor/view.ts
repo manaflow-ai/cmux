@@ -27,16 +27,18 @@ import { MATCH_LIMIT, type FindRange, type FindTarget } from "./editorFind";
 import { DARK_THEME, LIGHT_THEME, SyntaxEngine, editorThemes } from "./syntax";
 import { analyzeText, LineEndings, lineEndingLabel } from "./textCodec";
 import {
-  MONACO_THEME_VARIABLES,
   isLargeFile,
   modelOptions,
   monacoOptions,
+  resolveEditorChromeColors,
   settingsForLanguage,
   type EditorSettings,
 } from "./settings";
-import { cssColorToHex } from "./colors";
+import { DEFAULT_OPAQUE_DARK_HEX, DEFAULT_OPAQUE_LIGHT_HEX, cssColorToHex } from "./colors";
+import { installStickyScrollClip } from "./stickyScrollClip";
 import type { VimHandle } from "./vimMode";
 import { markScrolling, onScrollerStyleChange, scrollerStyle } from "../../scrollers";
+import { sameJson } from "../../sameJson";
 
 declare global {
   // Monaco reads its worker factory from here.
@@ -126,11 +128,12 @@ const LINE_COMMENT: Record<string, string> = {
   viml: '"',
 };
 
-const canonicalId = new Map<string, string>();
-for (const info of bundledLanguagesInfo) {
-  canonicalId.set(info.id, info.id);
-  for (const alias of info.aliases ?? []) canonicalId.set(alias, info.id);
-}
+const canonicalId: ReadonlyMap<string, string> = new Map(
+  bundledLanguagesInfo.flatMap((info) => [
+    [info.id, info.id] as const,
+    ...(info.aliases ?? []).map((alias) => [alias, info.id] as const),
+  ]),
+);
 
 async function languageConfiguration(id: string): Promise<monaco.languages.LanguageConfiguration> {
   const canonical = canonicalId.get(id) ?? id;
@@ -341,6 +344,9 @@ export class MonacoView implements CodeView {
       theme: this.themeName(),
     } as monaco.editor.IStandaloneEditorConstructionOptions);
     this.disposables.push(
+      // Hide scrolled lines and gutter numbers behind the sticky header via clip-path instead of
+      // painting an opaque slab, so wallpaper/glass backdrops stay seamless through sticky scroll.
+      { dispose: installStickyScrollClip(this.editor.getContainerDomNode()) },
       monaco.editor.registerLinkOpener({
         open: (uri) => {
           this.callbacks.openLink(uri.toString(true));
@@ -411,15 +417,14 @@ export class MonacoView implements CodeView {
     void this.applyTheme();
   }
 
-  /** The `editor.keybindings` rules applied now (and their key), so a look change re-applies them once. */
+  /** The `editor.keybindings` rules applied now, so a look change re-applies them once. */
   private keybindingDisposable: monaco.IDisposable | null = null;
-  private keybindingsKey = "";
+  private appliedKeybindings: ViewLook["settings"]["keybindings"] | undefined = undefined;
 
   private applyKeybindings(): void {
     const entries = this.look.settings.keybindings;
-    const key = JSON.stringify(entries);
-    if (key === this.keybindingsKey) return;
-    this.keybindingsKey = key;
+    if (this.appliedKeybindings !== undefined && sameJson(entries, this.appliedKeybindings)) return;
+    this.appliedKeybindings = entries;
     this.keybindingDisposable?.dispose();
     const rules = keybindingRules(entries, monaco as never);
     this.keybindingDisposable = rules.length > 0 ? monaco.editor.addKeybindingRules(rules) : null;
@@ -528,13 +533,15 @@ export class MonacoView implements CodeView {
    * `--cmux-editor-*` properties (so theme.css changes the editor too). Token rules come from Shiki.
    */
   private defineChromeThemes(): void {
-    const chrome: Record<string, string> = {};
     const style = getComputedStyle(this.container);
-    for (const [variable, keys] of MONACO_THEME_VARIABLES) {
-      const color = cssColorToHex(style.getPropertyValue(variable), this.container);
-      if (color) for (const key of keys) chrome[key] = color;
-    }
-    this.chrome = chrome;
+    const dark = this.themeName() === DARK_THEME;
+    const fallbackSurface =
+      cssColorToHex("var(--cmux-surface-solid, var(--cmux-app-content, Canvas))", this.container) ??
+      (dark ? DEFAULT_OPAQUE_DARK_HEX : DEFAULT_OPAQUE_LIGHT_HEX);
+    this.chrome = resolveEditorChromeColors(
+      (variable) => cssColorToHex(style.getPropertyValue(variable), this.container),
+      fallbackSurface,
+    );
   }
   private chrome: Record<string, string> = {};
 
@@ -644,7 +651,7 @@ export class MonacoView implements CodeView {
   /** The look changed: options, theme, languages. */
   setLook(look: ViewLook): void {
     const themesKey = editorThemesKey(look);
-    const languagesChanged = JSON.stringify(look.languages ?? null) !== JSON.stringify(this.look.languages ?? null);
+    const languagesChanged = !sameJson(look.languages ?? null, this.look.languages ?? null);
     this.look = look;
     if (languagesChanged) this.syntax.installLanguages(look.languages);
     this.editor.updateOptions(this.editorOptions());

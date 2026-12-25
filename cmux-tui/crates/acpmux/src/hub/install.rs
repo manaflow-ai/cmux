@@ -2,6 +2,7 @@
 //! Moved out of `hub/mod.rs` unchanged (only visibility kept equal: `pub(super)` there is `pub(crate)` here).
 
 use super::*;
+use crate::fast_mutex::FastMutex;
 
 impl Hub {
     pub(crate) fn install_stored_session(
@@ -107,10 +108,25 @@ impl Hub {
     }
 
     pub(super) fn catch_up_locked(&self, session: &Session, checked: bool) {
+        let _ = self.catch_up_locked_until(session, checked, || false);
+    }
+
+    /// [`Self::catch_up_locked`] with a cooperative stop for a background log load. Shutdown
+    /// persistence takes the same chat lock, so an interrupted scan must leave it promptly and
+    /// must not continue rebuilding metadata after the store fence.
+    pub(super) fn catch_up_locked_until(
+        &self,
+        session: &Session,
+        checked: bool,
+        mut should_stop: impl FnMut() -> bool,
+    ) -> bool {
         // Once: every caller holds `append_lock`. Marked only once the tail is counted, since
         // `scan_events` reads the mark without that lock (review of #36022, finding 1).
         if session.caught_up.load(Ordering::SeqCst) {
-            return;
+            return true;
+        }
+        if should_stop() {
+            return false;
         }
         #[cfg(test)]
         log_load::catch_up_note(&log_load::NOTE_IN_CATCH_UP, "counts the tail");
@@ -125,6 +141,9 @@ impl Hub {
             u64::MAX,
             &|dir, kind| dir != b"mux" || kind != b"turn_result",
             &mut |record| {
+                if should_stop() {
+                    return false;
+                }
                 let success =
                     record.msg["status"] == "completed" && record.msg["stopReason"] != "cancelled";
                 results.push(record);
@@ -133,8 +152,14 @@ impl Hub {
                 !success && results.len() < crate::session_liveness::RESTORE_RESULTS
             },
         );
+        if should_stop() {
+            return false;
+        }
         let rebuilt = restored.is_ok() && !results.is_empty();
         if rebuilt {
+            if should_stop() {
+                return false;
+            }
             let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             // A result past the saved metadata is one a kill lost the save of: its summary is the
             // chat's last turn before any request reads it (every chat request waits for this
@@ -147,10 +172,30 @@ impl Hub {
             }
         }
         let last_seq = session.meta.lock().unwrap().last_seq;
+        if should_stop() {
+            return false;
+        }
         self.catch_up_harness_sandbox(session, last_seq);
-        if let Ok((extra, last)) = self.store.tail_after(&session.id, last_seq)
-            && extra > 0
-        {
+        if should_stop() {
+            return false;
+        }
+        let mut extra = 0;
+        let mut last = last_seq;
+        let scanned = self.store.scan(&session.id, last_seq, &mut |record| {
+            if should_stop() {
+                return false;
+            }
+            extra += 1;
+            last = last.max(record.seq);
+            true
+        });
+        if should_stop() {
+            return false;
+        }
+        if scanned.is_ok() && extra > 0 {
+            if should_stop() {
+                return false;
+            }
             // Where its own recovery at the log's end begins, read from the log: the saved one
             // is of before that tail (review of #37284 at 8b5f3063, F2). Unread, it names none,
             // and the owner compares by `lastSeq` alone.
@@ -166,6 +211,9 @@ impl Hub {
             meta.available_commands = None;
             session.seq.fetch_max(last, Ordering::SeqCst);
         }
+        if should_stop() {
+            return false;
+        }
         // What an earlier run kept while a restore held the chat, and had not stored, is kept
         // again (review of #37284 at b7496c3f, F1). Until that list reads, the chat is not
         // caught up: the next append or read tries again, and its log is not read, so no queue
@@ -173,16 +221,20 @@ impl Hub {
         // Then the tool output bodies a killed run held back and wrote beside the log are stored,
         // before any record of this run and before its log is read (`store/deferred.rs`).
         if !self.take_back_kept(session) || !self.take_back_held(session) {
-            if rebuilt {
+            if rebuilt && !should_stop() {
                 self.save_meta(session);
             }
-            return;
+            return !should_stop();
+        }
+        if should_stop() {
+            return false;
         }
         session.caught_up.store(true, Ordering::SeqCst);
         // Kept, so the next start scans only past what this one read.
         if rebuilt {
             self.save_meta(session);
         }
+        true
     }
 
     /// Runs `work` for each session on up to 8 threads (sessions are independent).
@@ -211,17 +263,23 @@ impl Hub {
         let idle_rhythm = self.restored_rhythm(&meta);
         // A chat of an agent that steers saved without `steering` (an older build) still steers once
         // adopted.
-        meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref())
-            || super::steer_end::steers_unadvertised(meta.agent_info.as_ref());
+        meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_deref())
+            || super::steer_end::steers_unadvertised(meta.agent_info.as_deref());
+        // Older builds saved the external adapter's flag as permission to send a second prompt.
+        if super::steer_end::steer_wire(meta.agent_info.as_deref())
+            == super::steer_end::SteerWire::Queue
+        {
+            meta.steering = false;
+        }
         // A chat saved before synthetic full access existed (e.g. an older or hibernated
         // Antigravity session) still gets its synthetic Full access row on restore.
         let family = crate::web_modes::family_of(&meta);
         if let Some(modes) = meta.modes.as_mut() {
-            start_mode::augment_standin_modes(&family, modes);
+            permission_modes::augment_shared_standin_modes(&family, modes);
         }
         let steering = meta.steering;
         // Unstarted, an adopted chat goes by its saved `agentInfo`.
-        let backgrounds_work = crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
+        let backgrounds_work = crate::claude_stdio::steers_by_info(meta.agent_info.as_deref());
         // A chat that moved away stays frozen after a restart: prompts, queue, drafts and
         // policy changes refuse as while it moved (`queue::moving_error`).
         let moving = meta.moved_to.as_ref().map(|_| transfer_out::MOVED_AWAY.to_owned());
@@ -230,8 +288,10 @@ impl Hub {
         let parent_print = views::parent_print_of(&meta);
         // A fork not started at a restart starts as the first daemon would.
         let (fork_from, rehydrate, rehydrate_note) = fork_start::restored(&meta);
+        let id_shared = SharedSessionId::from(meta.id.as_str());
         let session = Arc::new(Session {
             id: meta.id.clone(),
+            id_shared,
             seq: AtomicU64::new(meta.last_seq),
             book_hint: Arc::new(AtomicU64::new(meta.last_seq)),
             found_at_start: meta.last_seq,
@@ -244,19 +304,19 @@ impl Hub {
             harness_use: Arc::new(RwLock::new(())),
             idle_refusal_logged: AtomicU64::new(0),
             append_lock: Default::default(),
-            time_breakdown: StdMutex::new(Default::default()),
-            turn_clock: StdMutex::new(Default::default()),
+            time_breakdown: FastMutex::new(Default::default()),
+            turn_clock: FastMutex::new(Default::default()),
             meta_writer: Default::default(),
-            message_ids: StdMutex::new(None),
-            prompt_index: StdMutex::new(None),
-            log_deferral: StdMutex::new(Default::default()),
+            message_ids: FastMutex::new(None),
+            prompt_index: FastMutex::new(None),
+            log_deferral: FastMutex::new(Default::default()),
             reply_slot: Default::default(),
-            history_fold: StdMutex::new(None),
+            history_fold: FastMutex::new(None),
             pending_synthetic_full_access: AtomicU64::new(0),
             loading: AtomicBool::new(false),
-            replaying: StdMutex::new(Vec::new()),
+            replaying: FastMutex::new(Vec::new()),
             caught_up: AtomicBool::new(true),
-            log_load: StdMutex::new(true),
+            log_load: FastMutex::new(true),
             log_loaded: AtomicBool::new(true),
             log_skipped: AtomicBool::new(false),
             auto_resume_restored: AtomicBool::new(false),
@@ -267,65 +327,65 @@ impl Hub {
             turn_lock: Mutex::new(()),
             releasing: AtomicBool::new(false),
             turn_claimed: AtomicBool::new(false),
-            admit: StdMutex::new(()),
+            admit: FastMutex::new(()),
             prompt_admission: Arc::new(tokio::sync::Mutex::new(())),
             restoring: AtomicBool::new(false),
             restore_done: tokio::sync::Notify::new(),
             recovery_pending: AtomicBool::new(false),
-            parked: StdMutex::new(None),
-            unparked: StdMutex::new(Vec::new()),
-            unflushed: StdMutex::new(Vec::new()),
+            parked: FastMutex::new(None),
+            unparked: FastMutex::new(std::collections::VecDeque::new()),
+            unflushed: FastMutex::new(Vec::new()),
             kept_read: AtomicBool::new(false),
             held_read: AtomicBool::new(false),
             restore_token: AtomicU64::new(0),
-            restore_lease: StdMutex::new(None),
+            restore_lease: FastMutex::new(None),
             input_handoff: std::sync::Arc::new(Mutex::new(())),
             #[cfg(test)]
             sent_seam: Default::default(),
-            turn: StdMutex::new(None),
-            away: StdMutex::new(Default::default()),
+            turn: FastMutex::new(None),
+            away: FastMutex::new(Default::default()),
             queued: AtomicU64::new(0),
-            queue: StdMutex::new(Vec::new()),
+            queue: FastMutex::new(Vec::new()),
             team_information: Default::default(),
             queue_moved: Notify::new(),
-            moving: StdMutex::new(moving),
+            moving: FastMutex::new(moving),
             ownership_epoch: AtomicU64::new(0),
             ownership_epoch_valid: AtomicBool::new(true),
-            transfer_authority: StdMutex::new(Some((0, false))),
-            restored: StdMutex::new(Vec::new()),
-            inbox_digests: StdMutex::new(HashMap::new()),
+            transfer_authority: FastMutex::new(Some((0, false))),
+            restored: FastMutex::new(Vec::new()),
+            inbox_digests: FastMutex::new(HashMap::new()),
             digest_bytes: AtomicU64::new(0),
             stream: Default::default(),
             permissions: Default::default(),
             permission_epoch: AtomicU64::new(0),
             input_since: AtomicU64::new(0),
-            wait_reason: StdMutex::new(None),
-            work_below_since: StdMutex::new(0),
-            loop_timers: StdMutex::new(None),
-            asks_below: StdMutex::new((0, 0)),
-            held_messages: StdMutex::new(std::collections::VecDeque::new()),
+            wait_reason: FastMutex::new(None),
+            work_below_since: FastMutex::new(0),
+            loop_timers: FastMutex::new(None),
+            asks_below: FastMutex::new((0, 0)),
+            held_messages: FastMutex::new(std::collections::VecDeque::new()),
             unread_after_work: AtomicBool::new(false),
             asks_in_flight: std::sync::atomic::AtomicUsize::new(0),
             asks_landed: Notify::new(),
             rehydrate: AtomicBool::new(rehydrate),
             resume_cut_ask: AtomicBool::new(false),
             resumed_cut: AtomicBool::new(false),
-            rehydrate_note: StdMutex::new(rehydrate_note),
-            claude_store: StdMutex::new(None),
+            rehydrate_note: FastMutex::new(rehydrate_note),
+            claude_store: FastMutex::new(None),
             forum_retell: AtomicBool::new(false),
-            forum_retold: std::sync::Mutex::default(),
-            forum_telling: std::sync::Mutex::default(),
+            forum_retold: FastMutex::default(),
+            forum_telling: FastMutex::default(),
             launched_with_tools: std::sync::atomic::AtomicU8::new(0),
-            codex_answer: StdMutex::default(),
-            codex_answer_asked: StdMutex::default(),
-            launch_env: StdMutex::new(None),
-            credential: StdMutex::new(None),
+            codex_answer: FastMutex::default(),
+            codex_answer_asked: FastMutex::default(),
+            launch_env: FastMutex::new(None),
+            credential: FastMutex::new(None),
             credential_set: Notify::new(),
             route_switch: AtomicBool::new(false),
             profile_respawn: AtomicBool::new(false),
             respawn_when_quiet: AtomicBool::new(false),
             respawn_required: AtomicBool::new(false),
-            ending: StdMutex::new(None),
+            ending: FastMutex::new(None),
             detaching: AtomicBool::new(false),
             inbound: std::sync::OnceLock::new(),
             closed: tokio::sync::watch::channel(false).0,
@@ -335,8 +395,8 @@ impl Hub {
             wait_start: AtomicBool::new(wait_start),
             steer_now: Default::default(),
             steer_end: tokio::sync::watch::channel(None).0,
-            fork_from: StdMutex::new(fork_from),
-            agent_fork: StdMutex::new(None),
+            fork_from: FastMutex::new(fork_from),
+            agent_fork: FastMutex::new(None),
             applied: Default::default(),
             pending_start_effort: Default::default(),
             purged: Arc::new(AtomicBool::new(false)),
@@ -345,23 +405,25 @@ impl Hub {
             closing: AtomicBool::new(false),
             stops: AtomicU64::new(0),
             cancels: AtomicU64::new(0),
-            claim_runs: StdMutex::new(Default::default()),
-            prefetch: StdMutex::new(None),
+            cancel_scopes: Default::default(),
+            claim_runs: FastMutex::new(Default::default()),
+            prefetch: FastMutex::new(None),
             start_retry_wake: Notify::new(),
             start_retry_waits: AtomicBool::new(false),
             start_retry_cancels: AtomicU64::new(start_retry::NO_RETRY),
-            cancel_forced_turn: StdMutex::new(None),
-            stalled_cut: StdMutex::new(None),
-            unwritten_prompt: StdMutex::new(None),
-            gathering: StdMutex::new(None),
-            cold_batch: StdMutex::new(None),
+            cancel_forced_turn: FastMutex::new(None),
+            stalled_cut: FastMutex::new(None),
+            unwritten_prompt: FastMutex::new(None),
+            gathering: FastMutex::new(None),
+            cold_batch: FastMutex::new(None),
             cold_batch_turn: AtomicBool::new(false),
-            person_hold: StdMutex::new(None),
-            cancel_forced_result_turn: StdMutex::new(None),
-            stopping: StdMutex::new(None),
-            cancel_delivered: StdMutex::new(None),
-            stop_restart: StdMutex::new(None),
-            stop_cause: StdMutex::new(None),
+            person_hold: FastMutex::new(None),
+            cancel_forced_result_turn: FastMutex::new(None),
+            stopping: FastMutex::new(None),
+            cancel_delivered: FastMutex::new(None),
+            stop_restart: FastMutex::new(None),
+            stop_cause: FastMutex::new(None),
+            last_text_yield: FastMutex::new(None),
             stopped_agent: AtomicU64::new(0),
             stop_respawn: AtomicU64::new(0),
             taps: AtomicU64::new(0),
@@ -380,48 +442,51 @@ impl Hub {
             hidden: std::sync::atomic::AtomicUsize::new(0),
             idle: std::sync::atomic::AtomicUsize::new(0),
             turn_ended_seq: AtomicU64::new(0),
-            stderr_tail: StdMutex::new(std::collections::VecDeque::new()),
-            exit_line: StdMutex::new(Default::default()),
-            stderr_stream: StdMutex::new(session::SessionStderr::default()),
-            prompts: StdMutex::new(std::collections::VecDeque::new()),
-            kept_messages: StdMutex::new(std::collections::VecDeque::new()),
-            accepted_prompts: StdMutex::new(std::collections::VecDeque::new()),
-            open_turns: StdMutex::new(Default::default()),
-            pending_acceptances: StdMutex::new(std::collections::HashMap::new()),
+            stderr_tail: FastMutex::new(std::collections::VecDeque::new()),
+            exit_line: FastMutex::new(Default::default()),
+            stderr_stream: FastMutex::new(session::SessionStderr::default()),
+            prompts: FastMutex::new(std::collections::VecDeque::new()),
+            kept_messages: FastMutex::new(std::collections::VecDeque::new()),
+            accepted_prompts: FastMutex::new(std::collections::VecDeque::new()),
+            open_turns: FastMutex::new(Default::default()),
+            pending_acceptances: FastMutex::new(std::collections::HashMap::new()),
             accepted_seq: tokio::sync::watch::channel(0).0,
             append_errors: 0.into(),
             last_progress: 0.into(),
+            last_progress_at: 0.into(),
             heard: 0.into(),
             prompt_heard: 0.into(),
-            goal_watch: StdMutex::new(Default::default()),
+            goal_watch: FastMutex::new(Default::default()),
             heard_at: 0.into(),
             alive_logged_at: 0.into(),
             stalled_recheck: AtomicU64::new(0),
-            open_tools: StdMutex::new(Default::default()),
-            unclosed_tools: StdMutex::new(Default::default()),
-            loaded_replay: StdMutex::new(None),
+            open_tools: FastMutex::new(Default::default()),
+            restoring_tools: FastMutex::new(None),
+            unclosed_tools: FastMutex::new(Default::default()),
+            interrupt_after: FastMutex::new(None),
+            loaded_replay: FastMutex::new(None),
             terminal_ran: AtomicBool::new(false),
             loop_detector: Default::default(),
-            harness_sandbox_calls: StdMutex::new(Default::default()),
-            stalled_counted: StdMutex::new(None),
+            harness_sandbox_calls: FastMutex::new(Default::default()),
+            stalled_counted: FastMutex::new(None),
             stalled_gen: AtomicU64::new(0),
-            sign_in_refused_turn: StdMutex::new(None),
-            cut_cause: StdMutex::new(None),
-            queued_prompt: StdMutex::new(Default::default()),
+            sign_in_refused_turn: FastMutex::new(None),
+            cut_cause: FastMutex::new(None),
+            queued_prompt: FastMutex::new(Default::default()),
             last_model_at: AtomicU64::new(0),
-            silent_turn: StdMutex::new(None),
-            turn_cap_timer: StdMutex::new(None),
-            last_wchan: StdMutex::new(None),
+            silent_turn: FastMutex::new(None),
+            turn_cap_timer: FastMutex::new(None),
+            last_wchan: FastMutex::new(None),
             inbox_state: Default::default(),
             inbox_loaded: AtomicBool::new(false),
-            inbox_load: StdMutex::new(()),
+            inbox_load: FastMutex::new(()),
             hub_ref: std::sync::OnceLock::new(),
             last_active: AtomicU64::new(self.clock_now()),
             evict_tried_at: AtomicU64::new(0),
             start_for: std::sync::atomic::AtomicU8::new(0),
             hibernated_at: AtomicU64::new(hibernated_at),
-            idle_rhythm: StdMutex::new(idle_rhythm),
-            wake_cause: StdMutex::new(None),
+            idle_rhythm: FastMutex::new(idle_rhythm),
+            wake_cause: FastMutex::new(None),
             policy_refusal: Default::default(),
             launch_backoff: Default::default(),
             agent_requests: std::sync::atomic::AtomicUsize::new(0),
@@ -431,16 +496,16 @@ impl Hub {
             fork_replay: Default::default(),
             harness_turn: AtomicBool::new(false),
             awaiting_reply: AtomicBool::new(false),
-            logged_init: StdMutex::new(Default::default()),
-            update_repeats: StdMutex::new(Default::default()),
+            logged_init: FastMutex::new(Default::default()),
+            update_repeats: FastMutex::new(Default::default()),
             background_turns: Default::default(),
             processes: Default::default(),
-            pr_creates: StdMutex::new(Default::default()),
-            pr_closes: StdMutex::new(Default::default()),
-            touch_queue: StdMutex::new(Default::default()),
-            overlaps_told: StdMutex::new(Default::default()),
-            start_calls: StdMutex::new(Default::default()),
-            composers: StdMutex::new(Default::default()),
+            pr_creates: FastMutex::new(Default::default()),
+            pr_closes: FastMutex::new(Default::default()),
+            touch_queue: FastMutex::new(Default::default()),
+            overlaps_told: FastMutex::new(Default::default()),
+            start_calls: FastMutex::new(Default::default()),
+            composers: FastMutex::new(Default::default()),
         });
         if let Some(hub) = self.hub_ref.get() {
             let _ = session.hub_ref.set(hub.clone());
@@ -457,19 +522,35 @@ impl Hub {
     /// intentionally retained so an explicit history/restore lookup can still load a closed chat.
     pub(crate) fn update_live_session_index(&self, session: &Session) {
         let status = session.status();
+        let wake_owner_return = status != SessionStatus::Closed
+            && session.read_meta(|m| m.placed_by.is_some() && m.moved_to.is_none());
         let mut live = self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner());
         let mut agents = self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner());
-        if status == SessionStatus::Closed {
+        let became_live = if status == SessionStatus::Closed {
             live.remove(&session.id);
+            false
         } else {
-            live.insert(session.id.clone());
-        }
+            live.insert(session.id.clone())
+        };
         if matches!(status, SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting)
         {
             agents.insert(session.id.clone());
         } else {
             agents.remove(&session.id);
         }
+        drop(agents);
+        drop(live);
+        if wake_owner_return {
+            self.owner_return_wake.notify_one();
+        }
+        if became_live {
+            self.live_session_wake.notify_waiters();
+        }
+    }
+
+    /// Whether any non-closed session is resident in memory (matching [`Self::live_session_handles`]).
+    pub(super) fn has_live_sessions(&self) -> bool {
+        !self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
     }
 
     pub(crate) fn remove_live_session_index(&self, id: &str) {

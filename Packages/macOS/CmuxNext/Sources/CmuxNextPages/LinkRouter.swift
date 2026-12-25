@@ -172,10 +172,16 @@ public final class LinkRouter {
     /// browser profile (#29224). With no `terminal` the focused pane is meant.
     public func openTerminalLink(_ url: URL, terminal: String?, source: String?, explicit: Bool,
                                  background: Bool) -> LinkRouting.Target? {
-        if terminal != nil, source == nil, routing().browserEnabled, explicit || target(for: url) == .cmuxBrowser { return nil }
+        if terminal != nil, source == nil, opensInCmux(url, explicit: explicit) { return nil }
         guard explicit else { return open(url, otherTarget: false, explicit: false, background: background, source: source, program: true) ?? .cmuxBrowser }
         open(url, in: .cmuxBrowser, background: background, source: source, program: true)
         return routing().browserEnabled ? .cmuxBrowser : .system
+    }
+
+    /// Whether a terminal program's link opens in a cmux browser tab (``openTerminalLink``): the cmux browser is
+    /// on, and a rule or `target` names cmux (`explicit`) or the link rules send `url` there.
+    public func opensInCmux(_ url: URL, explicit: Bool) -> Bool {
+        routing().browserEnabled && (explicit || target(for: url) == .cmuxBrowser)
     }
 
     /// Opens `file` (or a web link) with the app at `app`.

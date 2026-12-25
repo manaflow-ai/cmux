@@ -621,6 +621,10 @@ enum AzizFlings {
             unsafeBitCast(liftIMP, to: Offset.self)(path, NSSelectorFromString("liftUpAtOffset:"), begins + fling.duration)
         }
 
+        func lift(_ path: AnyObject, at offset: Double) {
+            unsafeBitCast(liftIMP, to: Offset.self)(path, NSSelectorFromString("liftUpAtOffset:"), offset)
+        }
+
         func add(_ path: AnyObject, to record: AnyObject) {
             unsafeBitCast(addIMP, to: Add.self)(record, NSSelectorFromString("addPointerEventPath:"), path)
         }

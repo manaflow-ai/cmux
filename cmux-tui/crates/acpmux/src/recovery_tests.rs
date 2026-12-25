@@ -446,3 +446,39 @@ fn each_agents_signed_out_refusal_is_its_own_sign_in() {
     assert!(probe_needs_person("Connect OpenRouter in Models"));
     assert!(!probe_wants_sign_in("Connect OpenRouter in Models"));
 }
+
+#[test]
+fn gemini_no_browser_and_code_assist_refusals_stop_probe_retries() {
+    let manual = "Manual authorization is required but the current session is non-interactive. Please run the Gemini CLI in an interactive terminal to log in, provide a GEMINI_API_KEY, or ensure Application Default Credentials are configured.";
+    assert_eq!(auth_kind(manual), Some(kind::AUTH_SIGNED_OUT));
+    assert!(probe_needs_person(manual));
+
+    let user_code = "Failed to authenticate with user code.";
+    assert_eq!(auth_kind(user_code), Some(kind::AUTH_SIGNED_OUT));
+    assert!(probe_needs_person(user_code));
+
+    let unsupported = "This client is no longer supported for Gemini Code Assist for individuals. To continue using Gemini, please migrate to the Antigravity suite of products: https://antigravity.google";
+    assert!(probe_needs_person(unsupported));
+    assert!(!probe_wants_sign_in(unsupported));
+}
+
+#[test]
+fn uniichat_signed_out_needs_person_and_missing_executable_does_not_offer_sign_in() {
+    let unii = "UniiChat: this computer is not signed in to uniichat.com. Run `unii login`.";
+    assert!(probe_needs_person(unii));
+    assert!(probe_wants_sign_in(unii));
+    assert!(!probe_missing_executable(unii));
+
+    for missing in [
+        "Internal error: Could not start pi: executable not found",
+        "pi is not installed or not on the daemon's PATH",
+        "pi was not found (waited 2s in case an update was replacing it)",
+        "spawn failed: No such file or directory (os error 2)",
+    ] {
+        assert!(probe_missing_executable(missing), "expected missing executable: {missing}");
+        assert!(!probe_needs_person(missing), "must not classify as sign-in: {missing}");
+        assert!(!probe_wants_sign_in(missing), "must not show Sign In button: {missing}");
+    }
+
+    assert!(!probe_missing_executable("HTTP 503: upstream unavailable, executable not found"));
+}

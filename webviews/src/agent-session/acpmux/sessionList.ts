@@ -7,6 +7,7 @@ import { parseSessionIcon, type HarnessIconSpec } from "../shared/harnessIcons";
 import { senderSessionName } from "./senderIdentity";
 import { replacedSince } from "./sessionIndex";
 import { type SessionUsageStats, usageStatsOf } from "./usageStats";
+import { sameJson } from "../../sameJson";
 
 /** A session as the sidebar sees it, cut from acpmux's session summary. */
 export type AcpmuxSessionEntry = {
@@ -615,16 +616,26 @@ export class SessionsBy {
     this.last = sessions;
     if (previous && previous.length === sessions.length) {
       // Both immutable lists hold the entries: compare only changed ones, with no per-session key.
-      const positions = replacedSince(previous, sessions) ?? sessions.keys();
-      for (const at of positions) {
-        const entry = sessions[at]!;
-        const before = previous[at]!;
-        if (before === entry) continue;
-        if (
-          before.sessionId !== entry.sessionId ||
-          JSON.stringify(this.fields(before)) !== JSON.stringify(this.fields(entry))
-        )
-          return (this.kept = sessions);
+      const replaced = replacedSince(previous, sessions);
+      if (replaced) {
+        for (let i = 0; i < replaced.length; i += 1) {
+          const at = replaced[i]!;
+          const entry = sessions[at]!;
+          const before = previous[at]!;
+          if (before === entry) continue;
+          if (before.sessionId !== entry.sessionId || !sameJson(this.fields(before), this.fields(entry))) {
+            return (this.kept = sessions);
+          }
+        }
+      } else {
+        for (let at = 0; at < sessions.length; at += 1) {
+          const entry = sessions[at]!;
+          const before = previous[at]!;
+          if (before === entry) continue;
+          if (before.sessionId !== entry.sessionId || !sameJson(this.fields(before), this.fields(entry))) {
+            return (this.kept = sessions);
+          }
+        }
       }
       return this.kept!;
     }

@@ -25,6 +25,11 @@ import re
 import unittest
 from pathlib import Path
 
+def _safe_load_yaml(stream):
+    import yaml  # noqa: PLC0415
+
+    return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -90,13 +95,12 @@ ACTION_REF = re.compile(
 
 def action_needs(action: str, root: Path = ROOT, seen: tuple[str, ...] = ()) -> list[str]:
     """Repository files a local composite action (and the local actions it uses) needs outside its directory."""
-    import yaml
 
     path = root / action / "action.yml"
     if action in seen or not path.exists():
         return []
     found = []
-    for step in ((yaml.safe_load(path.read_text()) or {}).get("runs") or {}).get("steps") or []:
+    for step in ((_safe_load_yaml(path.read_text()) or {}).get("runs") or {}).get("steps") or []:
         uses = str(step.get("uses", ""))
         if uses.startswith("./"):
             inner = uses[2:].rstrip("/")
@@ -146,11 +150,10 @@ def gaps(workflow: dict, root: Path = ROOT) -> list[str]:
 
 class SparseCheckoutsCarryWhatTheyRun(unittest.TestCase):
     def test_every_workflow(self):
-        import yaml
 
         bad = []
         for wf in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
-            bad += [f"{wf.relative_to(ROOT)} {g}" for g in gaps(yaml.safe_load(wf.read_text()))]
+            bad += [f"{wf.relative_to(ROOT)} {g}" for g in gaps(_safe_load_yaml(wf.read_text()))]
         self.assertEqual(bad, [], "add each started script to that job's sparse-checkout patterns")
 
     def test_the_gesture_shape_is_caught(self):

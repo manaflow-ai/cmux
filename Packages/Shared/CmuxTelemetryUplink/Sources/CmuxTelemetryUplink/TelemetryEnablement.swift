@@ -1,17 +1,20 @@
-import Foundation
+public import Foundation
 
 /// Whether this phone collects and sends telemetry now (OBSERVABILITY.md, "Who sends"). A pure
 /// value: the uplink builds one from the build, the account and the person's choice whenever
 /// one of them changes, and everything it decides is in ``isEnabled``.
 ///
-/// | Build | Sends when |
+/// The person's Share diagnostics choice (``userChoice``), once made, decides on every build and for every
+/// account. Until then the build's default applies:
+///
+/// | Build | Sends when no choice is stored |
 /// |---|---|
 /// | Debug (dev builds, simulators) | the developer switch or `CMUX_TELEMETRY_UPLINK=1` is on, whoever is signed in |
 /// | TestFlight (cmux INTERNAL) | always |
 /// | App Store, Production | signed in as the cmux team, else `TelemetryPreference.appStoreShares()` |
 ///
-/// The App Store default (on until the person turns Share diagnostics off) lives in ``TelemetryPreference``,
-/// not here.
+/// A Debug build's developer switch still sends after the person said no: it is the developer's own override.
+/// The App Store default lives in ``TelemetryPreference``, not here.
 public struct TelemetryEnablement: Sendable, Equatable {
     public var config: TelemetryBuildConfig
     /// Whether the signed-in account is the cmux team's (`ConnectivityTelemetry.shared.audience == .team`).
@@ -20,16 +23,22 @@ public struct TelemetryEnablement: Sendable, Equatable {
     public var appStoreShares: Bool
     /// The developer switch (Debug builds only): `devswitch.telemetry.uplink` is `on` or the environment sets it.
     public var developerSwitch: Bool
+    /// `TelemetryPreference.userChoice()`: the person's Share diagnostics choice, nil until they make one.
+    public var userChoice: Bool?
 
-    public init(config: TelemetryBuildConfig, isTeam: Bool, appStoreShares: Bool, developerSwitch: Bool) {
+    public init(config: TelemetryBuildConfig, isTeam: Bool, appStoreShares: Bool, developerSwitch: Bool,
+                userChoice: Bool? = nil) {
         self.config = config
         self.isTeam = isTeam
         self.appStoreShares = appStoreShares
         self.developerSwitch = developerSwitch
+        self.userChoice = userChoice
     }
 
     public var isEnabled: Bool {
-        switch config {
+        if config == .debug, developerSwitch { return true }
+        if let userChoice { return userChoice }
+        return switch config {
         // A dev build is quiet unless asked: tests, simulators and CI sign in as team accounts too.
         case .debug: developerSwitch
         case .testFlight: true

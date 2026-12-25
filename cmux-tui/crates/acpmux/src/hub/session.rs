@@ -1,56 +1,22 @@
 //! Owns the session record type and its small state accessors.
 
 use super::*;
+use crate::fast_mutex::FastMutex;
 
 #[path = "meta_cell.rs"]
 mod meta_cell;
 pub(super) use meta_cell::MetaCell;
 #[path = "short_text.rs"]
 mod short_text;
+use super::steer_end::SteerNow;
 pub(crate) use short_text::short_text;
-
-/// The steers of a session's running turn that Send now can hurry (`Session::steer_now`).
-#[derive(Default)]
-pub(super) struct SteerNow {
-    /// Sent to the agent and not answered yet: it reads them when its current step ends. Each
-    /// with the person who sent it (`author.rs`), `None` for the owner.
-    pub(super) waiting: std::collections::HashMap<String, Option<String>>,
-    /// Queued prompts sent now: their steer stops the agent's current step.
-    pub(super) step: std::collections::HashSet<String>,
-    /// The steers of `waiting` that are the person's own words: a Send now on one of them is
-    /// their stop, and nothing may say no one asked for it (`queue_edit.rs` `step_now`,
-    /// `claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`).
-    pub(super) persons: std::collections::HashSet<String>,
-    /// What each steer of `waiting` is, by prompt id: the turn it starts when its agent reads
-    /// it after the turn it was steered into ended (`carried_turn.rs`).
-    pub(super) sent: std::collections::HashMap<String, super::carried_turn::SteerSent>,
-    /// The turns the agent's latest carries started, newest last, by the carry's number: a
-    /// steer it reads in one names it (`carried_turn.rs`).
-    pub(super) carries: std::collections::VecDeque<(u64, String)>,
-    /// Each carried turn after the turn it took the place of (from, to), newest last: a Stop
-    /// that saw the turn before still stops the one its agent runs now (`cancel.rs`).
-    pub(super) successors: std::collections::VecDeque<(String, String)>,
-    /// Active Antigravity (`agy acp`) prompt-to-steer handoffs for one turn (`steer_end.rs`).
-    pub(super) handoff: HandoffSteer,
-}
-
-/// Active Antigravity (`agy acp`) prompt-to-steer handoffs for one turn (`steer_end.rs`).
-/// When a mid-turn `session/prompt` arrives, `agy acp` resolves the previous prompt immediately
-/// with `end_turn` and keeps the running turn open under the newest prompt until the turn ends.
-#[derive(Default)]
-pub(super) struct HandoffSteer {
-    pub(super) turn_id: String,
-    pub(super) next_gen: u64,
-    pub(super) live: std::collections::BTreeSet<u64>,
-    pub(super) fallback: Option<Value>,
-}
 
 pub struct Session {
     pub id: String,
+    pub(crate) id_shared: SharedSessionId,
     pub(super) meta: MetaCell,
     pub(super) child: Mutex<Option<Arc<ChildAgent>>>,
-    /// Held while a child is spawned and initialized, so concurrent
-    /// requests for a stopped session start one agent, not several.
+    /// Held while a child spawns/initializes so concurrent requests start one agent.
     pub(super) spawn_lock: Arc<Mutex<()>>,
     pub(super) fork_lock: Mutex<()>,
     /// Serializes close/purge with transfer retirement before an ID can be reused.
@@ -65,26 +31,26 @@ pub struct Session {
     /// so the log and fan-out always see sequences in order.
     pub(super) append_lock: crate::worker_lock::Mutex<()>,
     /// Incremental per-chat wall-time and token attribution, seeded lazily from the journal.
-    pub(super) time_breakdown: StdMutex<super::time_breakdown::State>,
+    pub(super) time_breakdown: FastMutex<super::time_breakdown::State>,
     /// The running turn's timing, for its `turn_result`'s receipt (`history_timing.rs`).
-    pub(super) turn_clock: StdMutex<super::history_timing::TurnClock>,
+    pub(super) turn_clock: FastMutex<super::history_timing::TurnClock>,
     /// The one writer of its metadata (`meta_save.rs`): versioned changes, committed to
     /// `session.json` in version order (fuzz row g finding g2).
     pub(super) meta_writer: super::meta_save::MetaWriter,
     /// Message projection ids, loaded once from the journal on first use; only
     /// message acceptance/recovery touches this, never streamed tokens.
     /// Dedupe key is message id plus the target session for sender copies.
-    pub(super) message_ids: StdMutex<Option<std::collections::HashSet<String>>>,
+    pub(super) message_ids: FastMutex<Option<std::collections::HashSet<String>>>,
     /// Prompt and inbox records joined by their prompt, digest, and turn ids. Loaded once from
     /// the journal so resend dedupe never rescans cold segments.
-    pub(super) prompt_index: StdMutex<Option<super::prompt_dedupe_index::PromptDedupeIndex>>,
+    pub(super) prompt_index: FastMutex<Option<super::prompt_dedupe_index::PromptDedupeIndex>>,
     /// Tool output snapshots held back from the log while a newer one may replace them
     /// (`store/deferred.rs`); taken only under `append_lock`.
-    pub(super) log_deferral: StdMutex<crate::store::Deferral>,
+    pub(super) log_deferral: FastMutex<crate::store::Deferral>,
     /// Its last agent replies, folded on append once a read seeded them (`reply_slot.rs`).
-    pub(super) reply_slot: StdMutex<super::reply_slot::ReplySlot>,
+    pub(super) reply_slot: FastMutex<super::reply_slot::ReplySlot>,
     /// Its `_acpmux/history` fold through the last record a read folded (`history_fold.rs`).
-    pub(super) history_fold: StdMutex<Option<super::history_fold::HistoryFold>>,
+    pub(super) history_fold: FastMutex<Option<super::history_fold::HistoryFold>>,
     pub(super) pending_synthetic_full_access: AtomicU64,
     pub(super) loading: AtomicBool,
     /// The generations of the agents whose `session/load` (or Claude fork prime) replays
@@ -94,7 +60,7 @@ pub struct Session {
     /// agent's generation here, so what that agent still had queued stays out even after the
     /// next agent's load begins. None is ever dropped unended: only such an abandoned start
     /// (one past the agent start budget) leaves one behind, a few bytes for the session's life.
-    pub(super) replaying: StdMutex<Vec<u64>>,
+    pub(super) replaying: FastMutex<Vec<u64>>,
     /// The log's records past the saved `lastSeq` are counted (`Hub::catch_up`): set only
     /// once the count is done, under `append_lock`. False from a deferred daemon start until the
     /// first append, the first replay or the log load. `Hub::scan_events` reads it without the
@@ -103,7 +69,7 @@ pub struct Session {
     /// Whether its log is read after a deferred daemon start (`log_load.rs`): once, by the
     /// background pass or the first request for it, under this lock. `log_loaded` mirrors it
     /// for reads that take no lock.
-    pub(super) log_load: StdMutex<bool>,
+    pub(super) log_load: FastMutex<bool>,
     pub(super) log_loaded: AtomicBool,
     /// The startup pass left its log unread, the chat being cold-archived (`load_logs`): the
     /// pass's end does not make it read (`Hub::session_log_loaded`).
@@ -122,7 +88,7 @@ pub struct Session {
     pub(super) rate_hold: rate_hold::RateHold,
     /// A continuation folded into the queue's next turn at a reset leaves its words here
     /// (`rate_hold.rs` `rate_hold_due`); that turn takes them.
-    pub(super) rate_note: StdMutex<Option<String>>,
+    pub(super) rate_note: FastMutex<Option<String>>,
     pub(super) turn_lock: Mutex<()>,
     /// Set while `_acpmux/release_to_watch` waits to hand the chat to a terminal: a new prompt
     /// is refused (`watch.releasing`, `release_to_watch.rs`) rather than lost.
@@ -135,7 +101,7 @@ pub struct Session {
     /// Makes a new prompt's check whether it must wait and its place in the `queued` count one
     /// step (`queue.rs` `queue_slot`): two prompts that come together never both find the chat
     /// free. A leaf lock, held for no await.
-    pub(super) admit: StdMutex<()>,
+    pub(super) admit: FastMutex<()>,
     /// Orders prompt setup before it reaches `queue_slot`: an upload read or another slow setup
     /// step must not let a later prompt claim the chat first. Held only until queue admission.
     pub(crate) prompt_admission: std::sync::Arc<tokio::sync::Mutex<()>>,
@@ -147,22 +113,22 @@ pub struct Session {
     /// A restore that stopped short holds this chat until the owner's next try (`journal_restore.rs`):
     /// the number of the hold, so its lapse ends only the hold it was set for. `restoring` stays
     /// set while it is held. Taken under `admit`; a leaf lock.
-    pub(super) restore_lease: StdMutex<Option<u64>>,
+    pub(super) restore_lease: FastMutex<Option<u64>>,
     /// Its log was read for a journal restore with its recovery still to run (`log_load.rs`
     /// `load_session_log_for_restore`): the restore runs it after its records, or when it is
     /// refused or its hold lapses.
     pub(super) recovery_pending: AtomicBool,
     /// Records appended while a journal restore owns this chat, kept until it ends
     /// (`restore_writer.rs`); Some from its admission. Taken under `append_lock`.
-    pub(super) parked: StdMutex<Option<Vec<super::restore_writer::Parked>>>,
+    pub(super) parked: FastMutex<Option<Vec<super::restore_writer::Parked>>>,
     /// Records kept while a restore owned this chat that the store refused when it ended: they
     /// go in first, in order, at the next append (`restore_writer.rs`). Taken under
     /// `append_lock`.
-    pub(super) unparked: StdMutex<Vec<super::restore_writer::Parked>>,
+    pub(super) unparked: FastMutex<std::collections::VecDeque<super::restore_writer::Parked>>,
     /// Records kept here that a drain stored in the journal before a flush of it succeeded:
     /// every write of the kept list on disk holds them until one does, or a crash could lose a
     /// record from both (review of #37284 at 23e76b07, F1). Taken under `append_lock`.
-    pub(super) unflushed: StdMutex<Vec<super::restore_writer::Parked>>,
+    pub(super) unflushed: FastMutex<Vec<super::restore_writer::Parked>>,
     /// The kept list an earlier run left on disk is read back (`Hub::take_back_kept`), or there
     /// was none: until it is, the chat is not caught up and its log not read (review of #37284 at
     /// 23e76b07, F2). Taken under `append_lock`.
@@ -181,26 +147,26 @@ pub struct Session {
     /// (`steer_end::agent_prompt_hook`): `arrived` fires there, the writer blocks until `release`.
     #[cfg(test)]
     pub(super) sent_seam:
-        StdMutex<Option<(tokio::sync::oneshot::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
-    pub(super) turn: StdMutex<Option<TurnInfo>>,
+        FastMutex<Option<(tokio::sync::oneshot::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+    pub(super) turn: FastMutex<Option<TurnInfo>>,
     /// When the person left it and the recap made meanwhile (`away_recap.rs`).
-    pub(super) away: StdMutex<super::away_recap::Away>,
+    pub(super) away: FastMutex<super::away_recap::Away>,
     /// The turn `finish_turn` took and has not ended yet: a shutdown settles it if its end does
     /// not land within the grace (`shutdown.rs` `settle_ends`).
-    pub(super) ending: StdMutex<Option<TurnInfo>>,
+    pub(super) ending: FastMutex<Option<TurnInfo>>,
     /// A detach is ending the agent it took under the child lock (`detach_child`): a shutdown
     /// that meets that lock waits for the detach rather than count the agent as kept.
     pub(super) detaching: AtomicBool,
     pub(super) queued: AtomicU64,
-    pub(super) queue: StdMutex<Vec<QueuedPrompt>>,
+    pub(super) queue: FastMutex<Vec<QueuedPrompt>>,
     /// Durable team notices, indexed once per session; receiving one never queues a turn.
-    pub(super) team_information: OnFirstUse<StdMutex<Option<super::team_information::State>>>,
+    pub(super) team_information: OnFirstUse<FastMutex<Option<super::team_information::State>>>,
     /// Fired when the queue's head may have changed (a prompt left the queue,
     /// a turn ended): queued prompts wait on it for their turn (`queue.rs`).
     pub(super) queue_moved: Notify,
     /// Being moved to another daemon (`transfer_out.rs`): the transfer id. It takes no prompt
     /// and starts nothing queued until the move commits (it closes) or aborts.
-    pub(super) moving: StdMutex<Option<String>>,
+    pub(super) moving: FastMutex<Option<String>>,
     /// Fencing epoch for the daemon that owns this session. A move increments it; transfer
     /// requests carry the value so a delayed writer from the previous owner cannot mutate state.
     pub(super) ownership_epoch: AtomicU64,
@@ -209,20 +175,20 @@ pub struct Session {
     pub(super) ownership_epoch_valid: AtomicBool,
     /// Latest durable transfer event (sequence, blocked), rebuilt once from the log.
     /// None until a restored log has been read successfully.
-    pub(super) transfer_authority: StdMutex<Option<(u64, bool)>>,
+    pub(super) transfer_authority: FastMutex<Option<(u64, bool)>>,
     /// Prompts `restore_queues` rebuilt, `(promptId, turnId)`, until their run asks for its turn.
-    pub(super) restored: StdMutex<Vec<(String, String)>>,
+    pub(super) restored: FastMutex<Vec<(String, String)>>,
     /// Inbox digests waiting for their turn, by prompt id: the messages each took, which its turn
     /// takes over (`digest.rs` `take_joined`, `inbox_digest.rs`).
-    pub(super) inbox_digests: StdMutex<HashMap<String, Arc<super::digest::DigestTurn>>>,
+    pub(super) inbox_digests: FastMutex<HashMap<String, Arc<super::digest::DigestTurn>>>,
     /// What the messages waiting inbox digests took out of the queue hold, charged against
     /// `queueMaxBytes` until each digest's turn takes them over or they go back in
     /// (`queue_admission.rs`). Changed and read only under the `queue` lock, in the same critical
     /// section that moves the messages, so a new prompt always sees them in one place or the
     /// other (`DigestTurn::charge`, `DigestTurn::release`).
     pub(super) digest_bytes: AtomicU64,
-    pub(super) stream: OnFirstUse<StdMutex<StreamState>>,
-    pub(super) permissions: OnFirstUse<StdMutex<permission_groups::PermissionState>>,
+    pub(super) stream: OnFirstUse<FastMutex<StreamState>>,
+    pub(super) permissions: OnFirstUse<FastMutex<permission_groups::PermissionState>>,
     /// Bumped (under the `permissions` lock) whenever pending
     /// permissions are cancelled; a request that started before the bump
     /// is answered `cancelled` instead of being registered.
@@ -233,19 +199,19 @@ pub struct Session {
     pub(super) input_since: AtomicU64,
     /// What its Waiting waits for, written with the status (`Hub::write_status`); None while it
     /// is not Waiting.
-    pub(super) wait_reason: StdMutex<Option<crate::store::WaitReason>>,
+    pub(super) wait_reason: FastMutex<Option<crate::store::WaitReason>>,
     /// Since when work the session started still runs past its own turn (a
     /// background subagent, a working sub-session), in ms; 0 while none does
     /// (`work_below.rs`).
-    pub(super) work_below_since: StdMutex<u64>,
+    pub(super) work_below_since: FastMutex<u64>,
     /// The timers of the /loops its live agent armed, as that agent last said
     /// (`agent_timer.rs`): `(due time, recurring)` each. Kept beside the goal, not in it: a
     /// `goal_set` replaces the goal and left the timers unseen, and the saved goal outlives a
     /// reboot that ended the agent holding them. Memory only, cleared with the agent.
-    pub(super) loop_timers: StdMutex<Option<Vec<(Option<u64>, bool)>>>,
+    pub(super) loop_timers: FastMutex<Option<Vec<(Option<u64>, bool)>>>,
     /// How many open sub-sessions below it wait on the person, and since when in ms; (0, 0)
     /// while none does (`asks_below.rs`).
-    pub(super) asks_below: StdMutex<(u32, u64)>,
+    pub(super) asks_below: FastMutex<(u32, u64)>,
     /// A turn ended unseen while that work still ran: the chat turns unread when the work ends
     /// (manaflow-ai/cmux#25563, `work_below.rs`).
     pub(super) unread_after_work: AtomicBool,
@@ -266,21 +232,21 @@ pub struct Session {
     /// What the rehydrated transcript's note tells the agent, when not the restore's own: a fork
     /// onto another harness says it was forked from the chat (`fork.rs` `Retarget`). Taken with
     /// `rehydrate`.
-    pub(super) rehydrate_note: StdMutex<Option<String>>,
+    pub(super) rehydrate_note: FastMutex<Option<String>>,
     /// The Claude store (CLAUDE_CONFIG_DIR) its running Claude keeps the
     /// conversation in, from its start: each turn's end keeps the transcript
     /// from there (`claude_keep.rs`). None while no Claude runs it.
-    pub(super) claude_store: StdMutex<Option<std::path::PathBuf>>,
+    pub(super) claude_store: FastMutex<Option<std::path::PathBuf>>,
     /// The agent's context was emptied (`/clear`, `/compact`): its next
     /// prompt is told every forum rule again (`hub/forum.rs`).
     pub(super) forum_retell: AtomicBool,
     /// The posts already told again since the context was emptied, while a
     /// retell takes more than one prompt (agents' posts past one block's
     /// share, `hub/forum.rs`).
-    pub(super) forum_retold: std::sync::Mutex<std::collections::HashSet<String>>,
+    pub(super) forum_retold: FastMutex<std::collections::HashSet<String>>,
     /// The forum posts the running turn's prompt tells, until it ends: an
     /// urgent retirement of their key reaches this session too.
-    pub(super) forum_telling: std::sync::Mutex<Vec<String>>,
+    pub(super) forum_telling: FastMutex<Vec<String>>,
     /// Whether its running agent was launched with cmux's tools (0: not
     /// launched yet, 1: with, 2: without), so forum rules follow the launch,
     /// not a profile reloaded since (`hub/tools.rs`).
@@ -288,18 +254,18 @@ pub struct Session {
     /// Codex's answer for the person's own `cmux` entry for the start in progress
     /// (`agent_tools::CodexAnswer`): set by `record_spawn_inputs` at each start, read by its
     /// `session/new` or `session/load` (`spawn.rs` `acp_params`); never kept across starts.
-    pub(super) codex_answer: std::sync::Mutex<crate::agent_tools::CodexAnswer>,
+    pub(super) codex_answer: FastMutex<crate::agent_tools::CodexAnswer>,
     /// The answer the pool spec of this session's creation asked (`pool_claim`, a claim that
     /// found a spare or not), for the launch it was asked for: its first start reuses it for that
     /// same launch (`record_spawn_inputs`), and takes it, so no later start sees it.
-    pub(super) codex_answer_asked: std::sync::Mutex<Option<crate::agent_tools::AskedFor>>,
+    pub(super) codex_answer_asked: FastMutex<Option<crate::agent_tools::AskedFor>>,
     /// The profile env its running agent was started with (`Hub::ensure_child`): its family
     /// defaults, preset, session env and route included. The read-only shell probe judges a
     /// command in it (`permissions.rs`); None until this daemon starts an agent for it.
-    pub(super) launch_env: StdMutex<Option<std::collections::BTreeMap<String, String>>>,
+    pub(super) launch_env: FastMutex<Option<std::collections::BTreeMap<String, String>>>,
     /// The owner's Cloud credential its agent launches with (`agent_credentials.rs`): in memory
     /// only, never in its meta, log, transcript or events; None runs the machine's own route.
-    pub(super) credential: StdMutex<Option<crate::agent_credentials::AgentCredential>>,
+    pub(super) credential: FastMutex<Option<crate::agent_credentials::AgentCredential>>,
     /// Woken each time the owner's Mac sets `credential` (`hub/credentials.rs`): a start that
     /// waits for it (`owner_credential_ready`) goes on at once.
     pub(super) credential_set: Notify,
@@ -343,20 +309,20 @@ pub struct Session {
     pub(super) wait_start: AtomicBool,
     /// Steers into the running turn by prompt id (`steer_end.rs`): Send now stops the agent's
     /// step for one that waits (`queue_edit.rs`).
-    pub(super) steer_now: OnFirstUse<StdMutex<SteerNow>>,
+    pub(super) steer_now: OnFirstUse<FastMutex<SteerNow>>,
     /// The answer of a steer that ended its turn, with the turn's id: the
     /// turn's other prompts take it (`steer_end.rs`, codex-acp).
     pub(super) steer_end: tokio::sync::watch::Sender<Option<(String, Value)>>,
     /// Set on a freshly forked Claude session: the parent's agent session id
     /// to pass as `--resume <id> --fork-session` on first spawn.
-    pub(super) fork_from: StdMutex<Option<String>>,
+    pub(super) fork_from: FastMutex<Option<String>>,
     /// Set on a fresh OpenCode fork: the parent's agent session its own agent forks at its
     /// first start, in place of a load (`fork_own_process.rs`).
-    pub(super) agent_fork: StdMutex<Option<super::fork_own_process::AgentFork>>,
+    pub(super) agent_fork: FastMutex<Option<super::fork_own_process::AgentFork>>,
     /// The model and the effort acpmux last set on this session (its own
     /// start values or a client's set), so a repeated set is no new pick
     /// (`start_defaults.rs`).
-    pub(super) applied: OnFirstUse<StdMutex<Applied>>,
+    pub(super) applied: OnFirstUse<FastMutex<Applied>>,
     /// The resolved first-start effort, set before publishing a newly created session. Memory
     /// only: restored and adopted chats must never borrow a current start default.
     pub(super) pending_start_effort: std::sync::OnceLock<String>,
@@ -388,9 +354,9 @@ pub struct Session {
     /// How many times the chat was stopped (`kill`). A start reads it when its request came
     /// (`Hub::child_for_since`); a stop since then ends that start and keeps the chat closed.
     pub(super) stops: AtomicU64,
-    /// How many times its turn was stopped (`cancel.rs`): a prompt whose model-sized copies were
-    /// made meanwhile is not written (`turns.rs`).
+    /// The Stop count fences prompt writes. Scopes protect unrelated turns' delayed steers.
     pub(super) cancels: AtomicU64,
+    pub(super) cancel_scopes: super::cancel::CancelScopes,
     /// Woken by a Stop of its turn and a stop of the chat: a prompt whose agent start waits to be
     /// tried again (`start_retry.rs`) ends that wait at once.
     pub(super) start_retry_wake: Notify,
@@ -401,41 +367,43 @@ pub struct Session {
     pub(super) start_retry_cancels: AtomicU64,
     /// The turn id whose forced cancellation was already published. A second
     /// Stop for the same turn must not publish another forced answer.
-    pub(super) cancel_forced_turn: StdMutex<Option<String>>,
+    pub(super) cancel_forced_turn: FastMutex<Option<String>>,
     /// The turn a stall ends and how long its model was silent, recorded before its agent gets
     /// the cancel (`stalled_turn.rs`): the agent's own `cancelled` answer to that cancel can end
     /// the turn before the stall's forced answer does, and is then still the stall's end
     /// (`turns/finish.rs`).
-    pub(super) stalled_cut: StdMutex<Option<(String, u64)>>,
+    pub(super) stalled_cut: FastMutex<Option<(String, u64)>>,
     /// The turn whose own prompt is not handed to its agent yet, and whether a Stop fenced it
     /// meanwhile (`cancel.rs`). A fenced prompt is never written (`steer_end.rs`), so its Stop
     /// sends the agent no `session/cancel`: with no prompt of the turn to stop, a harness could
     /// keep that cancel and end the next turn with it.
-    pub(super) unwritten_prompt: StdMutex<Option<(String, bool)>>,
+    pub(super) unwritten_prompt: FastMutex<Option<(String, bool)>>,
     /// The agent message that holds its turn's start in an idle chat for the gather window, by
     /// its turn id, and when that window ends (`digest.rs` `AGENT_GATHER_MS`).
-    pub(super) gathering: StdMutex<Option<(String, tokio::time::Instant)>>,
+    pub(super) gathering: FastMutex<Option<(String, tokio::time::Instant)>>,
     /// The cold batch open in this idle chat (`cold_wake.rs`): when what it holds goes in.
-    pub(super) cold_batch: StdMutex<Option<super::cold_wake::Batch>>,
+    pub(super) cold_batch: FastMutex<Option<super::cold_wake::Batch>>,
     /// Whether the turn starting now takes a cold batch: its notice leads the agent messages
     /// queued behind it (`digest.rs` `take_joined`).
     pub(super) cold_batch_turn: AtomicBool,
     /// The person's prompt that holds its turn's start in a held chat, and when that hold ends
     /// (`person_hold.rs`).
-    pub(super) person_hold: StdMutex<Option<super::person_hold::Hold>>,
+    pub(super) person_hold: FastMutex<Option<super::person_hold::Hold>>,
     /// The forced `turn_result` already written for a turn, if any. This is
     /// separate from `cancel_forced_turn`: several prompt waiters can observe
     /// the same forced answer, but only one may append the result.
-    pub(super) cancel_forced_result_turn: StdMutex<Option<String>>,
+    pub(super) cancel_forced_result_turn: FastMutex<Option<String>>,
     /// The turn a Stop is stopping (`cancel.rs`): reads `stopping` until it ends.
-    pub(super) stopping: StdMutex<Option<String>>,
+    pub(super) stopping: FastMutex<Option<String>>,
     /// What the first Stop delivered for the stopping turn (`cancel.rs`).
-    pub(super) cancel_delivered: StdMutex<Option<super::cancel::CancelDelivered>>,
+    pub(super) cancel_delivered: FastMutex<Option<super::cancel::CancelDelivered>>,
     /// Turn whose agent acpmux restarted after Stop (`cancel.rs`): answers as forced cancel.
-    pub(super) stop_restart: StdMutex<Option<String>>,
+    pub(super) stop_restart: FastMutex<Option<String>>,
     /// Who asked to stop the running turn, by its turn id (`stop_cause.rs`): its cancelled
     /// `turn_result` names it as `stopCause`, so the chat says "You stopped" only for the person.
-    pub(super) stop_cause: StdMutex<Option<(String, super::stop_cause::StopCause)>>,
+    pub(super) stop_cause: FastMutex<Option<(String, super::stop_cause::StopCause)>>,
+    /// An accepted correction may still be copying files when finish takes the cause.
+    pub(super) last_text_yield: FastMutex<Option<String>>,
     /// The generation of the agent a Stop ended that way: what it still had in flight is
     /// not the next turn's (`permissions.rs` inbound loop). 0: none.
     pub(super) stopped_agent: AtomicU64,
@@ -494,38 +462,38 @@ pub struct Session {
     pub(super) turn_ended_seq: AtomicU64,
     /// Last stderr lines of the current turn, quoted when the agent
     /// process dies without an answer ("Not logged in", a launcher error).
-    pub(super) stderr_tail: StdMutex<std::collections::VecDeque<String>>,
+    pub(super) stderr_tail: FastMutex<std::collections::VecDeque<String>>,
     /// The current agent process's last stderr line that could say why it quit, for its
     /// `exited` record (`exit_reason::ExitLine`).
-    pub(super) exit_line: StdMutex<super::exit_reason::ExitLine>,
+    pub(super) exit_line: FastMutex<super::exit_reason::ExitLine>,
     /// The agent processes' stderr as streams (`SessionStderr`): each carries a string control that
     /// runs across lines, so a payload never reaches `stderr_tail`. Kept across turns, as the
     /// process is. Not persisted: after a daemon restart, a line that continues a control opened
     /// before it reads as text.
-    pub(super) stderr_stream: StdMutex<SessionStderr>,
+    pub(super) stderr_stream: FastMutex<SessionStderr>,
     /// All pending client prompt ids and a bounded cache of completed outcomes,
     /// newest last: retries wait for the original prompt while it is pending.
-    pub(super) prompts: StdMutex<std::collections::VecDeque<(String, PromptOutcome)>>,
+    pub(super) prompts: FastMutex<std::collections::VecDeque<(String, PromptOutcome)>>,
     /// The message each recent prompt id's acceptance named (`message_events.rs` `name_message`):
     /// prompt id, message id, sender session, newest last, at most [`KEPT_MESSAGES`]. A later send
     /// of the same prompt id is answered as a duplicate, and that answer names the same kept
     /// message, so every send of one prompt id hears the one acceptance (`turns.rs`).
-    pub(super) kept_messages: StdMutex<std::collections::VecDeque<(String, String, String)>>,
+    pub(super) kept_messages: FastMutex<std::collections::VecDeque<(String, String, String)>>,
     /// The acceptance each recent client prompt id's first run gave (its queue place, its turn,
     /// its inbox receipt), newest last, at most `turns::KEPT_ACCEPTS`: a resend of the id answers
     /// with it (`turns.rs`). Before, a resend whose first run had no turn yet (an inbox message
     /// has none) heard a turnless duplicate the outbox could not count as taken, and waited for
     /// the first run's end: every redelivery of an inbox message timed out, forever (2026-11-25).
     pub(super) accepted_prompts:
-        StdMutex<std::collections::VecDeque<(String, usize, serde_json::Value)>>,
+        FastMutex<std::collections::VecDeque<(String, usize, serde_json::Value)>>,
     /// The turn the chat's log has open, as records are stored (`turn_terminal.rs`): a record
     /// that opens another ends this one first.
-    pub(super) open_turns: StdMutex<super::turn_terminal::OpenTurns>,
+    pub(super) open_turns: FastMutex<super::turn_terminal::OpenTurns>,
     /// Pending first-run acceptances that fell out of the bounded receipt ring. They live only
     /// while the matching prompt outcome is pending, so a burst cannot evict a live inbox receipt
     /// and cannot grow this map after the prompt settles (`turns.rs`).
     pub(super) pending_acceptances:
-        StdMutex<std::collections::HashMap<String, (usize, serde_json::Value)>>,
+        FastMutex<std::collections::HashMap<String, (usize, serde_json::Value)>>,
     /// Bumped as a first run is accepted, for a resend waiting on it.
     pub(super) accepted_seq: tokio::sync::watch::Sender<u64>,
     /// Bumped when a record failed to reach the store; an agent host entry
@@ -534,6 +502,9 @@ pub struct Session {
     /// The seq of the last record that shows the agent doing work: a tool call that is not
     /// messaging, or a file write (`agent_pairs.rs` `progress_record`). 0: none since load.
     pub(super) last_progress: AtomicU64,
+    /// Unix milliseconds of the last record that shows the agent doing work. 0 means that this
+    /// session has not emitted a progress record since it was loaded.
+    pub(super) last_progress_at: AtomicU64,
     /// How many signs of its model at work the agent sent (what it says or does, its
     /// requests, its harness's model lines; not its own bookkeeping, `tap.rs`
     /// `from_the_model`); a turn that hears none is silent (`silent_turn.rs`).
@@ -543,7 +514,7 @@ pub struct Session {
     /// takes a steer then as a new prompt that cancels the running one (`inbox_admit.rs`).
     pub(super) prompt_heard: AtomicU64,
     /// A stop-condition chat's open goal left idle (`goal_watch.rs`).
-    pub(super) goal_watch: StdMutex<super::goal_watch::GoalWatch>,
+    pub(super) goal_watch: FastMutex<super::goal_watch::GoalWatch>,
     /// The hub clock's time (`Hub::clock_now`, ns) of the running turn's last sign of its model,
     /// or of its prompt going out if none since; an adopted turn's comes from its log, so it may
     /// be before this daemon started (negative). A turn that hears nothing for `stalledTurnEndMs`
@@ -557,63 +528,71 @@ pub struct Session {
     pub(super) stalled_recheck: AtomicU64,
     /// The running turn's tool calls that have not ended (`stalled_turn.rs`): a turn quiet
     /// inside one gets longer before it counts as stalled.
-    pub(super) open_tools: StdMutex<std::collections::HashSet<String>>,
+    pub(super) open_tools: FastMutex<std::collections::HashSet<String>>,
+    /// Live tool transitions between the adoption snapshot and activating
+    /// the ordinary stalled-turn and activity trackers.
+    pub(super) restoring_tools: FastMutex<Option<super::hosts::ToolGap>>,
     /// The session's own tool calls whose live updates logged no end, bounded (`hub/tap.rs`): a
     /// load's replay of one's end is the only replayed record kept of a tool call
     /// (`unread_records.rs`), as a cut turn's continuation counts it ended (`restart_resume.rs`).
     /// Unlike [`Self::open_tools`], a new agent for the turn keeps them.
-    pub(super) unclosed_tools: StdMutex<std::collections::HashSet<String>>,
+    /// The value is the sequence just before the latest live update. A text
+    /// interrupt waits for this turn's commands, not a prior cut turn's.
+    pub(super) unclosed_tools: FastMutex<std::collections::HashMap<String, u64>>,
+    /// A completed replay with a gap in the previous journal. Only a
+    /// new prompt on this child generation may yield after this revision.
+    pub(super) interrupt_after: FastMutex<Option<(u64, u64)>>,
     /// What the running load replayed of the conversation's past, while a load collects it
     /// (`load_history.rs` `collect`): the log keeps none of it (`unread_records.rs`). None when
     /// no load collects.
-    pub(super) loaded_replay: StdMutex<Option<super::load_history::Replayed>>,
+    pub(super) loaded_replay: FastMutex<Option<super::load_history::Replayed>>,
     /// A terminal had this chat's conversation since the chat's last load (`watch.rs`
     /// `watch_take_over` of a chat that could not follow it): the next load's replay holds turns
     /// the chat does not show yet (`load_history.rs`).
     pub(super) terminal_ran: AtomicBool,
     /// Bounded completed tool attempts used to identify a repeated failing call
     /// (`loop_detector.rs`).
-    pub(super) loop_detector: OnFirstUse<StdMutex<super::loop_detector::LoopDetector>>,
+    pub(super) loop_detector: OnFirstUse<FastMutex<super::loop_detector::LoopDetector>>,
     /// The running turn's finished command calls, bounded, that its last reply's claims are
     /// checked against when it ends (`claim_check.rs`).
-    pub(super) claim_runs: StdMutex<super::claim_check::ClaimRuns>,
+    pub(super) claim_runs: FastMutex<super::claim_check::ClaimRuns>,
     /// The running turn's prefetched files and the reads of them since (`prefetch.rs`).
-    pub(super) prefetch: StdMutex<Option<super::prefetch::PrefetchTurn>>,
+    pub(super) prefetch: FastMutex<Option<super::prefetch::PrefetchTurn>>,
     /// Its command calls while its harness's sandbox refuses them, newest last and bounded
     /// (`harness_sandbox.rs`): one that completes ends the failure. Empty otherwise.
-    pub(super) harness_sandbox_calls: StdMutex<std::collections::VecDeque<String>>,
+    pub(super) harness_sandbox_calls: FastMutex<std::collections::VecDeque<String>>,
     /// The turn whose stalled count runs: its prompt was written (`stalled_turn.rs`). None
     /// before that, so a turn whose prompt has not reached its agent is never stalled.
-    pub(super) stalled_counted: StdMutex<Option<String>>,
+    pub(super) stalled_counted: FastMutex<Option<String>>,
     /// Bumps on every sign of the model and every new or held count (`stalled_turn.rs`): a
     /// stalled end decided at one value is not carried out at another.
     pub(super) stalled_gen: AtomicU64,
     /// The turn a forced retry end is scheduled for (`turn_retry.rs`: a refused sign-in, a route
     /// that never answered): its later retries schedule no second end.
-    pub(super) sign_in_refused_turn: StdMutex<Option<String>>,
+    pub(super) sign_in_refused_turn: FastMutex<Option<String>>,
     /// Why acpmux, not the person, ended the last turn, until the next prompt says it
     /// (`cut_cause.rs`).
-    pub(super) cut_cause: StdMutex<Option<String>>,
+    pub(super) cut_cause: FastMutex<Option<String>>,
     /// The running turn's prompt line until Claude Code starts it (`queued_turn.rs`).
-    pub(super) queued_prompt: StdMutex<super::queued_turn::QueuedPrompt>,
+    pub(super) queued_prompt: FastMutex<super::queued_turn::QueuedPrompt>,
     /// Unix ms of the agent's last sign of its model at work (as `heard`); 0: none since load.
     /// A running turn quiet since then, with no tool call in flight, stalls (`views.rs`).
     pub(super) last_model_at: AtomicU64,
     /// The turn that logged `turn_silent` and has not heard its model since (`silent_turn.rs`).
-    pub(super) silent_turn: StdMutex<Option<String>>,
+    pub(super) silent_turn: FastMutex<Option<String>>,
     /// The turn cap's timer for the running turn (`turn_cap.rs`); the next turn aborts it.
-    pub(super) turn_cap_timer: StdMutex<Option<tokio::task::AbortHandle>>,
+    pub(super) turn_cap_timer: FastMutex<Option<tokio::task::AbortHandle>>,
     /// The tool call its last turn ended with still in flight (RFD 0179 idea 18), kept for its
     /// death record (`exit_record.rs`); None after a turn that ended with none in flight.
-    pub(super) last_wchan: StdMutex<Option<crate::protocol::session::Wchan>>,
+    pub(super) last_wchan: FastMutex<Option<crate::protocol::session::Wchan>>,
     /// Other agents' messages to this chat, in threads (`inbox.rs`). Read through
     /// [`Session::inbox`], which restores it from the log on first use: a chat's log load no
     /// longer reads its whole inbox history ahead of its first prompt (`restore_point.rs`).
-    pub(super) inbox_state: OnFirstUse<StdMutex<super::inbox::Inbox>>,
+    pub(super) inbox_state: OnFirstUse<FastMutex<super::inbox::Inbox>>,
     /// Whether [`Self::inbox_state`] holds what the log says (`Hub::restore_inbox`).
     pub(super) inbox_loaded: AtomicBool,
     /// Held while the inbox is restored, so it is read once.
-    pub(super) inbox_load: StdMutex<()>,
+    pub(super) inbox_load: FastMutex<()>,
     /// The hub that restores the inbox ([`Session::inbox`]): set once the hub has its self-weak
     /// (a runtime-backed hub). A session without one restores its inbox with its log, as before.
     pub(super) hub_ref: std::sync::OnceLock<std::sync::Weak<Hub>>,
@@ -629,10 +608,10 @@ pub struct Session {
     pub(super) hibernated_at: AtomicU64,
     /// Its recent gaps between turns, which `adaptive-v1` picks its idle period from
     /// (`residency.rs`).
-    pub(super) idle_rhythm: StdMutex<super::residency::Rhythm>,
+    pub(super) idle_rhythm: FastMutex<super::residency::Rhythm>,
     /// What asked for the agent the next wake starts (`idle.rs` `wake_cause`): `typing`, `prompt`,
     /// else a request that needs the agent.
-    pub(super) wake_cause: StdMutex<Option<&'static str>>,
+    pub(super) wake_cause: FastMutex<Option<&'static str>>,
     /// Whom the agent's next start is for (`host_level.rs` `for_a_person`): 0 not known (the
     /// chat's creator decides), 1 a person (their prompt, typing or open), 2 no person (another
     /// agent's message or acpmux's own prompt). A start for no person asks Claude Code for no
@@ -652,13 +631,13 @@ pub struct Session {
     /// The remote floor's per-session marks (`remote_floor.rs`).
     pub(super) floor: remote_floor::FloorState,
     /// The subagents the agent reported, for attributing their updates.
-    pub(super) subagents: OnFirstUse<StdMutex<crate::subagents::SubagentTree>>,
+    pub(super) subagents: OnFirstUse<FastMutex<crate::subagents::SubagentTree>>,
     /// Its agent's `session/fork` requests, whose new sessions' updates are never its own
     /// (`fork_replay.rs`).
     pub(super) fork_replay: super::fork_replay::ForkReplay,
     /// The other sessions' messages its Claude Code holds now, oldest first
     /// (`native_messaging.rs`): in memory only.
-    pub(super) held_messages: StdMutex<std::collections::VecDeque<Value>>,
+    pub(super) held_messages: FastMutex<std::collections::VecDeque<Value>>,
     /// Claude Code runs a turn, from its `system/init` to its `result`: one acpmux prompted, or
     /// one it started itself for a task notification, which acpmux never prompted and
     /// `turn` does not show (`subagent_retry.rs` waits for its end).
@@ -667,28 +646,27 @@ pub struct Session {
     /// chat they attend, its harness never yields the CPU (`hub/cpu_pressure.rs`).
     pub(super) awaiting_reply: AtomicBool,
     /// The sections of the last `system/init` its log kept whole (`logged_init.rs`).
-    pub(super) logged_init: StdMutex<crate::claude_stdio::LoggedInit>,
+    pub(super) logged_init: FastMutex<crate::claude_stdio::LoggedInit>,
     /// The state update sections its log last kept (`update_repeats.rs`).
-    pub(super) update_repeats: StdMutex<super::update_repeats::UpdateRepeats>,
+    pub(super) update_repeats: FastMutex<super::update_repeats::UpdateRepeats>,
     /// The turns Claude Code runs that the person did not start (`background_turn.rs`).
-    pub(super) background_turns: OnFirstUse<StdMutex<super::background_turn::BackgroundTurns>>,
+    pub(super) background_turns: OnFirstUse<FastMutex<super::background_turn::BackgroundTurns>>,
     /// The commands its harness runs in the background (`processes.rs`).
-    pub(super) processes: OnFirstUse<StdMutex<processes::ProcessTable>>,
+    pub(super) processes: OnFirstUse<FastMutex<processes::ProcessTable>>,
     /// Tool calls that run `gh pr create`, and the URL each printed so far, until they end
     /// (`pull_requests.rs`).
-    pub(super) pr_creates: StdMutex<super::pull_requests::Creates>,
+    pub(super) pr_creates: FastMutex<super::pull_requests::Creates>,
     /// Tool calls that run `gh pr merge` or `gh pr close`, and what each settles, until they end
     /// (`pull_requests.rs`).
-    pub(super) pr_closes:
-        StdMutex<std::collections::HashMap<String, super::pull_requests::Closing>>,
+    pub(super) pr_closes: FastMutex<HashMap<String, super::pull_requests::Closing>>,
     /// Files its tool calls just edited, for the who-else notice (`touched.rs`).
-    pub(super) touch_queue: StdMutex<Vec<(String, String)>>,
+    pub(super) touch_queue: FastMutex<Vec<(String, String)>>,
     /// The sessions it was told share its files, once each (`touched.rs`).
-    pub(super) overlaps_told: StdMutex<std::collections::HashSet<String>>,
+    pub(super) overlaps_told: FastMutex<std::collections::HashSet<String>>,
     /// Its agent's `start_session` tool calls that run, with their input (`lineage.rs`).
-    pub(super) start_calls: StdMutex<std::collections::HashMap<String, Value>>,
+    pub(super) start_calls: FastMutex<std::collections::HashMap<String, Value>>,
     /// The places typing into it, and who sent its prompts (`composers.rs`).
-    pub(super) composers: StdMutex<super::composers::Composers>,
+    pub(super) composers: FastMutex<super::composers::Composers>,
 }
 
 /// A chat's inbound channel ([`Session::inbound`]).
@@ -800,7 +778,7 @@ impl Session {
     /// the inbox yet. The log load warms it in the background (`log_load.rs`); a reader that comes
     /// first reads it here, once. Before its log is read a chat's inbox holds what came since, as
     /// before: a reader of many chats (`turn_coming`) never reads their logs.
-    pub(super) fn inbox(&self) -> std::sync::MutexGuard<'_, super::inbox::Inbox> {
+    pub(super) fn inbox(&self) -> parking_lot::MutexGuard<'_, super::inbox::Inbox> {
         if !self.inbox_loaded.load(Ordering::Acquire)
             && self.log_loaded.load(Ordering::SeqCst)
             && !restoring_here(self)
@@ -831,10 +809,9 @@ impl Session {
         self.ownership_epoch_valid.store(false, Ordering::SeqCst);
     }
 
-    /// Transfer ownership to a new daemon incarnation. Epoch zero is the legacy value; every
-    /// move gets a strictly larger value, including a move retried after an abort.
+    /// Transfer ownership to a new daemon incarnation, serialized under `append_lock`.
     pub(super) fn bump_ownership_epoch(&self) -> u64 {
-        self.ownership_epoch.fetch_add(1, Ordering::SeqCst) + 1
+        super::migration_fence::bump_session_epoch_locked(self).unwrap_or(u64::MAX)
     }
 
     /// Restore an epoch observed in the durable transfer log without ever moving it backwards.
@@ -969,7 +946,7 @@ impl Session {
     pub(crate) fn has_pending_permissions(&self) -> bool {
         !self.permissions.lock().unwrap_or_else(|e| e.into_inner()).pending.is_empty()
     }
-    pub(super) fn status(&self) -> SessionStatus {
+    pub(crate) fn status(&self) -> SessionStatus {
         self.meta.lock().unwrap().status
     }
 }
@@ -1026,106 +1003,9 @@ fn preview_head(s: &str, max: usize) -> &str {
     head
 }
 
-/// The person's text of a prompt: its text blocks, without the hidden context acpmux added
-/// (`prompt_context.rs`).
-pub(crate) fn prompt_text(blocks: &[Value]) -> String {
-    prompt_text_parts(blocks).0
-}
-
-/// The text `prompt_text` records of `blocks`, and the `{start, end}` range of each text
-/// block the composer marked pasted (`_meta.cmux.pasted`) in it, in UTF-16 code units so a
-/// client's `text.slice(start, end)` reads the paste. Both come from this one walk, so the
-/// ranges always match the text.
-pub(crate) fn prompt_text_parts(blocks: &[Value]) -> (String, Vec<Value>) {
-    let (mut text, mut units, mut pasted) = (String::new(), 0usize, Vec::new());
-    let parts = blocks
-        .iter()
-        .filter(|b| !crate::prompt_context::is_context(b))
-        .filter_map(|b| b.get("text").and_then(Value::as_str).map(|t| (b, t)));
-    for (i, (block, part)) in parts.enumerate() {
-        if i > 0 {
-            text.push('\n');
-            units += 1;
-        }
-        let start = units;
-        text.push_str(part);
-        units += part.encode_utf16().count();
-        if block.pointer("/_meta/cmux/pasted").and_then(Value::as_bool) == Some(true) {
-            let mut range = serde_json::Map::new();
-            range.insert("start".into(), json!(start));
-            range.insert("end".into(), json!(units));
-            // A paste that reads as another agent's output names it (`agent_text.rs`), so a
-            // client draws it as that agent's, never as the person's words.
-            let found = crate::agent_text::detect(part);
-            if found.agent() {
-                range.insert("agent".into(), agent_mark(&found));
-            }
-            pasted.push(Value::Object(range));
-        }
-    }
-    (text, pasted)
-}
-
-/// `{from?, signals}`: what [`crate::agent_text::detect`] found, as a record names it.
-fn agent_mark(found: &crate::agent_text::Detected) -> Value {
-    let mut mark = serde_json::Map::new();
-    mark.insert("signals".into(), json!(found.signals));
-    if let Some(from) = &found.from {
-        mark.insert("from".into(), json!(from));
-    }
-    Value::Object(mark)
-}
-
-/// `agentText` of a prompt record: what reads as another agent's output in the typed (unmarked)
-/// text of `blocks`, the first block that does; `None` when none does. The text itself is the
-/// person's to say: a client notes it beside their bubble, never as their words alone.
-fn typed_agent_text(blocks: &[Value]) -> Option<Value> {
-    blocks
-        .iter()
-        .filter(|b| !crate::prompt_context::is_context(b))
-        .filter(|b| b.pointer("/_meta/cmux/pasted").and_then(Value::as_bool) != Some(true))
-        .filter_map(|b| b.get("text").and_then(Value::as_str))
-        .map(crate::agent_text::detect)
-        .find(crate::agent_text::Detected::agent)
-        .map(|found| agent_mark(&found))
-}
-
-/// Adds `pasted` (the ranges of `blocks`' pasted text, `prompt_text_parts`) to the prompt
-/// record `msg`, whose `text` is `prompt_text(blocks)`, and `agentText` when its typed text
-/// reads as another agent's output (`typed_agent_text`); none when nothing was pasted, or
-/// when `msg` records some other text the ranges would not fit.
-pub(crate) fn mark_pasted(msg: &mut Value, blocks: &[Value]) {
-    let (text, pasted) = prompt_text_parts(blocks);
-    if msg.get("text").and_then(Value::as_str) != Some(text.as_str()) {
-        return;
-    }
-    if !pasted.is_empty() {
-        msg["pasted"] = Value::Array(pasted);
-    }
-    // Only the person's own prompt: another agent's carries its sender (an agent kind of
-    // `_meta.provenance`, `fromAgent`). A client draws `agentText` only on the person's bubble.
-    // A person's own prompt with provenance (`person_message`, multiplayer) is still theirs.
-    // A prompt the daemon made from no person (an unverified client's, a suggested task's
-    // result, a fan-in or inbox digest) already names where it came from: no note either.
-    let provenance = msg.pointer("/_meta/provenance");
-    let synthetic =
-        provenance.and_then(|p| p.get("kind")).and_then(Value::as_str).is_some_and(|kind| {
-            [
-                crate::prompt_provenance::UNVERIFIED_KIND,
-                "offer_result",
-                super::digest::DIGEST_KIND,
-                super::digest::inbox_digest::KIND,
-            ]
-            .contains(&kind)
-        });
-    let agents = synthetic || super::digest::agent_sender(provenance, None).is_some();
-    if !agents
-        && msg.get("fromAgent").is_none()
-        && let Some(agent) = typed_agent_text(blocks)
-    {
-        msg["agentText"] = agent;
-    }
-}
+#[path = "session_prompt.rs"]
+mod prompt;
+pub(crate) use prompt::{mark_pasted, prompt_text};
 
 /// What acpmux last set on a session (`Session::applied`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -26,11 +26,13 @@ CMUX_PRIVATE_NAMES_CHECKER=PATH uses that checker file; =off skips pass 2.
 
 from __future__ import annotations
 
+import multiprocessing
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 RULE = "machine name in a gallery fixture (use a neutral name such as studio-mac or build-box)"
@@ -59,8 +61,15 @@ def is_fixture(rel: str) -> bool:
     return False
 
 
+_HOST_NEEDLE_RE = re.compile(r"-mac-mini", re.IGNORECASE)
+_HOST_NEEDLE_B = re.compile(rb"-mac-m", re.IGNORECASE)
+_FIXTURE_ROOT = ""
+
+
 def scan_file(rel: str, text: str) -> list[str]:
     """The hits in one file."""
+    if not _HOST_NEEDLE_RE.search(text):
+        return []
     return [f"{rel}:{i}: {RULE}: {line.strip()[:160]}"
             for i, line in enumerate(text.splitlines(), 1) if HOST.search(line)]
 
@@ -68,26 +77,88 @@ def scan_file(rel: str, text: str) -> list[str]:
 def fixture_files(root: str) -> list[str]:
     """Every fixture file under `root`, as sorted paths from it."""
     found = []
+    root_norm = os.path.normpath(root)
+    skip_dirs = ("node_modules", ".build", "dist")
     for top in ("Packages", "webviews/src"):
-        for directory, dirs, names in os.walk(os.path.join(root, top)):
-            dirs[:] = [d for d in dirs if d not in ("node_modules", ".build", "dist")]
-            for name in names:
-                rel = os.path.relpath(os.path.join(directory, name), root).replace(os.sep, "/")
-                if is_fixture(rel):
-                    found.append(rel)
+        base = os.path.join(root_norm, top)
+        if not os.path.isdir(base):
+            continue
+        is_packages = top == "Packages"
+        stack = [(base, f"{top}/")]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in skip_dirs:
+                                    stack.append((entry.path, f"{rel_prefix}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if is_packages and not name.endswith(".swift"):
+                            continue
+                        rel = f"{rel_prefix}{name}"
+                        if is_fixture(rel):
+                            found.append(rel)
+            except OSError:
+                pass
     return sorted(found)
+
+
+def _scan_fixture_host_chunk(files: list[str]) -> list[str]:
+    root = _FIXTURE_ROOT
+    hits: list[str] = []
+    for rel in files:
+        try:
+            with open(os.path.join(root, rel), "rb") as stream:
+                raw = stream.read()
+        except OSError:
+            continue
+        if not _HOST_NEEDLE_B.search(raw):
+            continue
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        hits.extend(scan_file(rel, text))
+    return hits
 
 
 def scan(root: str) -> tuple[list[str], int]:
     """(hits, files scanned) for the tree at `root`."""
+    global _FIXTURE_ROOT
     files = fixture_files(root)
-    hits = []
-    for rel in files:
-        try:
-            with open(os.path.join(root, rel), encoding="utf-8") as stream:
-                hits += scan_file(rel, stream.read())
-        except (OSError, UnicodeDecodeError):
-            continue
+    workers = min(os.cpu_count() or 1, 8)
+    _FIXTURE_ROOT = root
+    try:
+        if (
+            len(files) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_fixture_host_chunk", None) is _scan_fixture_host_chunk
+        ):
+            chunk_size = max(64, (len(files) + workers * 4 - 1) // (workers * 4))
+            chunks = [files[i:i + chunk_size] for i in range(0, len(files), chunk_size)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_fixture_host_chunk, chunks)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_fixture_host_chunk(files)]
+        else:
+            parts = [_scan_fixture_host_chunk(files)]
+    finally:
+        _FIXTURE_ROOT = ""
+    hits: list[str] = []
+    for part in parts:
+        hits.extend(part)
     return hits, len(files)
 
 

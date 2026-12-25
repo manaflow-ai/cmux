@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Screen Sharing's machine picker, as Rust decides (`cloud_identity_screen_picker`, cmux-cloud-config
 /// `screen_picker`): the new tab ⌄ menu's Screen Sharing ▸ lists every machine this Mac has a viewer

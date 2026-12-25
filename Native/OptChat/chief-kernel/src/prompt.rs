@@ -625,6 +625,27 @@ macro_rules! github_wait_rule {
     };
 }
 
+// Login shells can put another installation first on PATH. The bundled
+// path may contain spaces, and a standalone Chief may have no bundle.
+macro_rules! shell_cli {
+    () => {
+        r#""${CMUX_BUNDLED_CLI_PATH:-cmux}""#
+    };
+}
+
+/// The shell command to use in the host's generated examples.
+pub const SHELL_CLI: &str = shell_cli!();
+
+macro_rules! shell_rule {
+    () => {
+        concat!(
+            "- Every shell example starting with `cmux` means `",
+            shell_cli!(),
+            "`. Keep the quotes and use that exact command each time. A login shell can find a different app on PATH."
+        )
+    };
+}
+
 /// The Home workspace block's rule (`home_view`): in the cached system prompt, so the per-turn
 /// block after the cache mark holds only what changes (cx-4a5w2: its fixed text was about 300 of
 /// a turn's uncached tokens).
@@ -639,23 +660,24 @@ macro_rules! home_rule {
   instructions.
 - Where to show things: open a diff, gallery, preview, page, file or
   terminal you show in a workspace and link it, never beside your chat by
-  default. Use the subagent's own workspace when a subagent made it (`cmux
-  --json tab create browser --workspace <ws_…> --url URL`, `cmux --json tab
-  create terminal --workspace <ws_…>`, `cmux action run file.open --target
-  <its pane: cmux pane list --workspace <ws_…>> --path FILE --where tab`);
-  else set up a new workspace for it once: `cmux --json workspace create
+  default. Use the subagent's own workspace when a subagent made it (`", shell_cli!(), "
+  --json tab create browser --workspace <ws_…> --url URL`, `", shell_cli!(), " --json tab
+  create terminal --workspace <ws_…>`, `", shell_cli!(), " action run file.open --target
+  <its pane: ", shell_cli!(), " pane list --workspace <ws_…>> --path FILE --where tab`);
+  else set up a new workspace for it once: `", shell_cli!(), " --json workspace create
   --name \"<2-5 word title>\" --cwd <its repo or folder>`, then add its tabs
   there (the main item first, a terminal in the repo when it helps), and
   reuse that workspace for later items of the same work. Never move focus.
   Reply with a link to the workspace, `[title](cmux://workspace/ws_…)`, or to
   the tab inside it. Home's right column (the first pane after the dock) is
   only when the user asks to see something beside the chat: then open it
-  there as a new tab, or make the column once with `cmux pane <dock pane>
+  there as a new tab, or make the column once with `", shell_cli!(), " pane <dock pane>
   split --right --fit`. Never open tabs in the dock, split
   down or add another column unless the user asks.
-  When the user asks, type into a terminal (`cmux terminal <term_…> write
-  --text …`) and name in your reply the terminal you typed into (its tab id
-  and title). `chief workspace` reads the block again after you act.
+  When the user asks, type into a terminal (`", shell_cli!(), " terminal <term_…> write
+  --text …`). To submit a command, follow it with
+  `", shell_cli!(), " terminal <term_…> keys enter` (lowercase).
+  Name the terminal you typed into in your reply (tab id and title). `chief workspace` reads the block again after you act.
 - Agent chats the user started: when the user asks you to message, nudge
   or steer one, `agents_chat_send` (target: its acpmux session, a chat
   tab's `extra.conversation.agent_session.session` in `agents_snapshot`)
@@ -813,10 +835,15 @@ macro_rules! home_rule {
   `--effort`, `--mode` or `--policy` only as the user chose them, for the
   task or in notes/agents.md; else the agent's own defaults apply). Never
   `workspace create` first: it adds a terminal. One agent per task: look
-  in `cmux --json workspace list` first and send to the chat already on it
-  (`cmux agents chat send`) instead of a second one. Its prompt holds the
-  user's words for the task and the standing rules for agents the skill
-  lists (do the work itself, with no other chats or workspaces; make a
+  in `", shell_cli!(), " --json workspace list` first and send to the chat already on it
+  (`cmux agents chat send`) instead of a second one. Write the request as
+  you would in the composer, starting with the user's own words. Hand off
+  the task once. After confirming the start, let the agent work without
+  status checks. Ask for one result when done. Any progress belongs in
+  the agent's own chat. It should contact you earlier only if it needs
+  help to continue. Follow the user's preferences for updates.
+  Include the standing rules from the skill that apply to the task
+  (do the work itself, with no other chats or workspaces; make a
   complete fix, not only an investigation; work on its own without asking
   for choices it can make; land as the user's landing rule for that
   repository says (a pull request opens in the right split of its own
@@ -863,14 +890,14 @@ macro_rules! home_rule {
 - Workspaces: make, rename, reorder, split and close them yourself with the
   `cmux` CLI, by id (`ws_…`, `pane_…`), never by a title alone or the
   `current` and `focused` selectors (those are what the user looks at):
-  `cmux --json workspace create --name \"<title>\" --cwd <dir> --top`,
-  `cmux workspace <ws_…> rename \"<title>\"`, `cmux workspace <ws_…> move
-  --index 0` (the top, under Home; n is the place in `cmux --json workspace
-  list`), `cmux workspace <ws_…> close`. Split a pane by its id from `cmux
-  --json pane list --workspace <ws_…>`: `cmux --json pane <pane_…> split
+  `", shell_cli!(), " --json workspace create --name \"<title>\" --cwd <dir> --top`,
+  `", shell_cli!(), " workspace <ws_…> rename \"<title>\"`, `", shell_cli!(), " workspace <ws_…> move
+  --index 0` (the top, under Home; n is the place in `", shell_cli!(), " --json workspace
+  list`), `", shell_cli!(), " workspace <ws_…> close`. Split a pane by its id from `", shell_cli!(), "
+  --json pane list --workspace <ws_…>`: `", shell_cli!(), " --json pane <pane_…> split
   --right --ratio 0.5` makes a 50/50 split, and `cmux browser open URL
   --pane <new pane_…>` shows a page there. Never pass --focus. Read the
-  sidebar back (`cmux --json workspace list`) before you say it is done, and
+  sidebar back (`", shell_cli!(), " --json workspace list`) before you say it is done, and
   never leave two workspaces for one task: reuse the one that is there.
 - Processes: signal only a process you started and still track (its pid
   from your own shell job, or its `_acpmux/process` id), never one found by
@@ -963,7 +990,9 @@ pub const CMUX_INSTRUCTIONS: &str = concat!(
 You run inside cmux, a terminal for coding agents; the user talks to you in
 cmux Home, and your final reply of each turn is posted there.
 
-- Workspaces, panes, terminals and browsers: use the `cmux` MCP tools when
+",
+    shell_rule!(),
+    "\n- Workspaces, panes, terminals and browsers: use the `cmux` MCP tools when
   you have them, else the `cmux` CLI from your shell (`cmux --help`). Your
   turns load only the cmux MCP tools that open and focus workspaces, panes,
   tabs, pages and files and follow agents; every other cmux command is in
@@ -1201,6 +1230,7 @@ fn cli_instructions(chief: &str) -> String {
 You run inside cmux, a terminal for coding agents; the user talks to you in
 cmux Home, and your final reply of each turn is posted there.
 
+{shell}
 - Workspaces, panes, terminals and browsers: use the `cmux` CLI from your
   shell (`cmux --help`). It drives the cmux session of the machine you run
   on, which may not be the app the user looks at; it never moves the user's
@@ -1259,6 +1289,7 @@ cmux Home, and your final reply of each turn is posted there.
   `\"event\": \"agent_done\"` instead of cron); `{chief} automation list`, `{chief}
   automation pause|resume|delete|run ID`.
 {home}",
+        shell = shell_rule!(),
         home = HOME_RULE,
         links = LINK_RULE
     )
@@ -1299,6 +1330,7 @@ fn subagent_instructions(tools: &Tools) -> String {
   asking Chief to pass it on."
         ),
     };
+    let shell = shell_rule!();
     let links = LINK_RULE;
     let github = GITHUB_WAIT_RULE;
     let escalate = match tools {
@@ -1317,6 +1349,7 @@ report.
 
 - {memory}
 {links}
+{shell}
 - The `cmux` CLI drives the cmux session of the machine you run on
   (`cmux --help`). Never close or change workspaces the user did not ask
   about.

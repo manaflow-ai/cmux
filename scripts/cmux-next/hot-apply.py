@@ -1441,15 +1441,66 @@ def keep(state: Path, path: Path) -> tuple[Path, str]:
 DAEMON_NAMES = ("cmux", "cmux-tui")
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _linux_app_pids(app: Path, names: tuple[str, ...] | None = None, proc: str = "/proc") -> list[str]:
+    prefixes = {str(app / BIN) + "/", str((app / BIN).resolve()) + "/"}
+    bin_dir = os.path.realpath(app / BIN)
+    marker = f"/{BIN}/"
+    marker_tail = len(BIN) + 1
+    found: list[str] = []
+    seen: set[str] = set()
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                pid = entry.name
+                if not pid.isdigit() or pid in seen:
+                    continue
+                matched = False
+                argv0 = ""
+                try:
+                    with open(f"{proc}/{pid}/cmdline", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    raw = b""
+                if raw:
+                    argv0 = raw.split(b"\x00", 1)[0].decode("utf-8", "replace")
+                    if argv0.startswith("/") and marker in argv0:
+                        cut = -1
+                        while (cut := argv0.find(marker, cut + 1)) >= 0:
+                            if os.path.realpath(argv0[:cut + marker_tail]) == bin_dir:
+                                prog = argv0[cut + marker_tail + 1:]
+                                if names is None or prog in names:
+                                    matched = True
+                                break
+                if not matched:
+                    try:
+                        exe = os.readlink(f"{proc}/{pid}/exe").removesuffix(" (deleted)")
+                    except OSError:
+                        exe = ""
+                    if exe and any(exe.startswith(prefix) for prefix in prefixes):
+                        if names is None or (argv0 and os.path.basename(argv0) in names):
+                            matched = True
+                if matched:
+                    seen.add(pid)
+                    found.append(pid)
+    except OSError:
+        return []
+    return found
+
+
 def app_pids(app: Path, names: tuple[str, ...] | None = None) -> list[str]:
     """The processes running an executable from APP's bin folder: by the executable's path (`comm`,
     as side-instance.sh finds a copy's), or by argv[0] for a process whose comm is cut short. With
     NAMES, only those that run as one of them (the program name after the bin folder)."""
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_app_pids(app, names)
     prefixes = {str(app / BIN) + "/", str((app / BIN).resolve()) + "/"}
     bin_dir = os.path.realpath(app / BIN)
     found = []
     for field in ("comm", "command"):
-        ps = subprocess.run(["ps", "-axww", "-o", f"pid=,{field}="], capture_output=True, text=True).stdout
+        ps = subprocess.run(["ps", "-axww", "-o", f"pid=,{field}="], capture_output=True, text=True, timeout=10).stdout
         for line in ps.splitlines():
             pid, _, rest = line.strip().partition(" ")
             rest = rest.strip()
@@ -1465,28 +1516,10 @@ def app_pids(app: Path, names: tuple[str, ...] | None = None) -> list[str]:
             # Program names have no spaces, so the name ends at the first one (the app path may have some).
             if names is None or rest[cut + len(BIN) + 2:].split(" ", 1)[0] in names:
                 found.append(pid)
-    # Linux: a daemon re-run through /proc/self/exe shows only its basename in comm and argv, but
-    # /proc/PID/exe still names the file (" (deleted)" once a swap renamed a build over it).
-    proc = Path("/proc")
-    if proc.is_dir():
-        for entry in proc.iterdir():
-            if not entry.name.isdigit() or entry.name in found:
-                continue
-            try:
-                exe = os.readlink(entry / "exe").removesuffix(" (deleted)")
-            except OSError:
-                continue
-            if not any(exe.startswith(prefix) for prefix in prefixes):
-                continue
-            if names is not None:
-                # exe resolves the acpmux link to cmux: the name it runs as is argv[0]'s.
-                try:
-                    argv0 = (entry / "cmdline").read_bytes().split(b"\0", 1)[0].decode(errors="replace")
-                except OSError:
-                    continue
-                if os.path.basename(argv0) not in names:
-                    continue
-            found.append(entry.name)
+    if sys.platform == "linux" and os.path.isdir("/proc"):
+        for pid in _linux_app_pids(app, names):
+            if pid not in found:
+                found.append(pid)
     return found
 
 
@@ -2064,7 +2097,7 @@ def web_unchanged(live, key: str) -> bool:
 def apply_web(key: str, sha: str, live) -> dict:
     bundles = web_bundles(key, state_dir())
     with PHASES("swap"):
-        installed = subprocess.run([str(ROOT / "scripts/cmux-next/web-overlay.sh"), "install", str(bundles),
+        installed = subprocess.run(["bash", str(ROOT / "scripts/cmux-next/web-overlay.sh"), "install", str(bundles),
                                     "--commit", sha], stdout=sys.stderr, stderr=sys.stderr)
     if installed.returncode != 0:
         raise RuntimeError(f"web-overlay.sh install exited {installed.returncode}")

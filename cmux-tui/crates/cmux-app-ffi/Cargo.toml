@@ -2,6 +2,7 @@
 name = "cmux-app-ffi"
 version = "0.1.0"
 edition = "2024"
+autotests = false
 rust-version = "1.91"
 license = "GPL-3.0-or-later"
 publish = false
@@ -36,7 +37,7 @@ cmux-config = { path = "../cmux-config" }
 # The Mac Home, chat list and Chief rules (src/home.rs: cmux-home-rules' ops).
 cmux-home-rules = { path = "../cmux-home-rules" }
 # The agent pane relay policy (src/ffi.rs: one check per page frame).
-cmux-agent-pane-policy = { path = "../cmux-agent-pane-policy" }
+cmux-agent-pane-policy = { path = "../cmux-agent-pane-policy", features = ["packed"] }
 # Predictive local echo for a terminal on another machine (cmux-terminal-prediction src/ffi.rs).
 cmux-terminal-prediction = { path = "../cmux-terminal-prediction" }
 # The typed address-bar policy: what the omnibox and New Tab field load or search
@@ -92,7 +93,7 @@ cmux-process = { path = "../cmux-process" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # A staged update's Info.plist and its frameworks' pages (src/updater/staged_prewarm.rs).
-plist = "1"
+plist = { version = "1", default-features = false }
 # The Sparkle appcast's XML (src/updater/appcast.rs); the version plist already locks.
 quick-xml = "0.41"
 # A web update's tree and archive digests (src/updater/web_updates.rs).
@@ -102,7 +103,7 @@ sha2 = "0.10"
 cmux-rollout = { path = "../cmux-rollout" }
 libc = "0.2"
 # The DEV build mark's build time in the app's time zone (src/dev_build_mark.rs).
-chrono = "0.4"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 chrono-tz = "0.10"
 # Text caps count grapheme clusters, as Swift does (src/system_calendar.rs).
 unicode-segmentation = "1"
@@ -131,6 +132,11 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
+strip = false
+codegen-units = 16
 
 [profile.release]
 # Size first, like the cmux-tui workspace: the FFI doubled 23 -> 44 MB in two
@@ -177,4 +183,18 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.build-override]
+strip = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# Unify external dependency flags across local dev, fill-kache, PR, nightly, RC, and Release:
+# external crates carry no DWARF line tables (keeping workspace symbolication intact) and pin
+# dev codegen-units = 16 so CARGO_INCREMENTAL=0 vs 1 never splits kache/sccache keys.
+[profile.release.package."*"]
+debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
 strip = false

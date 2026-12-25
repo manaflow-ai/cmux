@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The certificate warning page's controls (`LoadErrorView`: Go Back and
 /// Proceed) as registry actions, so the keyboard, the palette and

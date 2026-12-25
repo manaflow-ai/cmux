@@ -20,12 +20,23 @@ final class TabZoomDriver {
     /// the page's content is held for the flight, so what the page lands
     /// with (its toolbar insets) is set before it moves, not after it lands.
     @ObservationIgnored var onHeadingToPage: (() -> Void)?
+    /// A zoom that headed to the page was turned back to the grid (a tap on the tabs button, a
+    /// pinch released that way) before it landed.
+    @ObservationIgnored var onTurnedBackToOverview: (() -> Void)?
+    /// Reduce Motion: the zoom is about to be a cut. Called before the state changes, while the
+    /// screen still shows what it leaves.
+    @ObservationIgnored var onReducedMotionCut: (() -> Void)?
     @ObservationIgnored private var link: CADisplayLink?
     @ObservationIgnored private var lastTimestamp: CFTimeInterval?
     @ObservationIgnored private lazy var proxy = DisplayLinkProxy { [weak self] link in self?.tick(link) }
 
     func go(toOverview: Bool) { mutate { $0.go(toOverview: toOverview) } }
-    func openNewTab(spring: ZoomSpring = .newTab) { mutate { $0.openNewTab(spring: spring) } }
+    func openNewTab(spring: ZoomSpring = .newTab) {
+        #if DEBUG
+        startKind = "newTab"
+        #endif
+        mutate { $0.openNewTab(spring: spring) }
+    }
     func beginInteraction() { mutate { $0.beginInteraction() } }
     func updateInteraction(progress: Double, velocity: Double) { mutate { $0.updateInteraction(progress: progress, velocity: velocity) } }
     func updateInteraction(progress: Double, offset: CGVector, velocity: Double, offsetVelocity: CGVector) {
@@ -39,6 +50,15 @@ final class TabZoomDriver {
         return toOverview
     }
     func jump(toOverview: Bool) { mutate { $0.jump(toOverview: toOverview) } }
+
+    /// A card was tapped while the grid was still arriving: the zoom to the grid ends as soon as
+    /// the page is on its card (`TabZoomState.arrivedAtOverview`), now when it already is, so
+    /// `onSettle` opens the card then and not after the curve's settling tail.
+    func endOnArrival() {
+        endsOnArrival = true
+        mutate { _ = $0.settleIfArrivedAtOverview() }
+    }
+    @ObservationIgnored private var endsOnArrival = false
 
     /// The first display frame after a curve starts from rest holds still:
     /// that frame renders the change that started it (the grid, the zoom
@@ -55,11 +75,27 @@ final class TabZoomDriver {
     @ObservationIgnored private var startHold = ZoomStartHold()
 
     #if DEBUG
-    /// Frame times of each tap-started zoom (`CMUX_TABS_FRAME_LOG=1`): one
-    /// JSON line per settled zoom in `Documents/tabs-zoom-frames.jsonl` and
-    /// on stdout (`TABZOOM_FRAMES`), read by TabZoomFrameTimeUITests.
+    /// Frame times of each zoom that runs on its own to a settle (`CMUX_TABS_FRAME_LOG=1`): one
+    /// JSON line per settled zoom in `Documents/tabs-zoom-frames.jsonl` and on stdout
+    /// (`TABZOOM_FRAMES`), read by TabZoomFrameTimeUITests and TabZoomStressUITests. A zoom
+    /// started from rest is timed from the touch that started it (`TransitionProbe`), a released
+    /// pinch or swipe from its lift.
     @ObservationIgnored private var frameLog = ZoomFrameLog()
-    private static let logsFrames = ProcessInfo.processInfo.environment["CMUX_TABS_FRAME_LOG"] == "1"
+    nonisolated static let logsFrames = ProcessInfo.processInfo.environment["CMUX_TABS_FRAME_LOG"] == "1"
+    @ObservationIgnored private var nominalFrame = 1.0 / 60
+    /// What the next zoom from rest is, when not a tap or a release (`newTab`).
+    @ObservationIgnored private var startKind: String?
+
+    init() {
+        if Self.logsFrames { TransitionProbe.install() }
+    }
+
+    private func finishFrameLog(phase: String) {
+        let turns = TransitionProbe.longTurns(from: frameLog.windowStart, frame: nominalFrame)
+        if let summary = frameLog.end(maxFPS: Int((1 / max(0.001, nominalFrame)).rounded()), longTurns: turns, endPhase: phase) {
+            TransitionProbe.write(summary)
+        }
+    }
     #endif
 
     private func mutate(_ change: (inout TabZoomState) -> Void) {
@@ -68,22 +104,31 @@ final class TabZoomDriver {
         let targetBefore = state.target
         change(&state)
         if state.target == 0, targetBefore == 1, state.phase == .animating { onHeadingToPage?() }
+        if state.target == 1, targetBefore == 0, state.phase == .animating, before != .page { onTurnedBackToOverview?() }
         if state.phase == .animating, state.curve != nil, curveBefore == nil, before == .page || before == .overview {
             buildFrame = true
             startHold = ZoomStartHold()
         }
         if UIAccessibility.isReduceMotionEnabled, state.phase == .animating {
+            // Before the cut: the screen as it is now is what dissolves (`ScreenDissolve`).
+            onReducedMotionCut?()
             state.jump(toOverview: state.target == 1)
         }
         #if DEBUG
         if Self.logsFrames {
-            if state.phase == .animating, before == .page || before == .overview {
-                frameLog.begin(at: CACurrentMediaTime(), toOverview: state.target == 1)
+            if state.phase == .animating, before == .page || before == .overview || before == .interactive {
+                let kind = startKind ?? (before == .interactive ? "release" : "tap")
+                frameLog.begin(at: CACurrentMediaTime(), toOverview: state.target == 1, kind: kind, input: TransitionProbe.claimInput())
+            } else if state.phase == .animating, before == .animating, state.target != targetBefore, frameLog.isRunning {
+                // A reversal mid-flight: timed from its own input to the next frame.
+                frameLog.retargeted(input: TransitionProbe.claimInput() ?? CACurrentMediaTime())
             } else if state.phase != .animating, frameLog.isRunning {
-                // A pinch grabbed it or it jumped: not a tap-to-settled zoom.
-                _ = frameLog.end(maxFPS: 0)
+                // Settled from a call (a card tapped while the grid arrives ends it on arrival),
+                // or a pinch grabbed it or it jumped (`aborted`: not a zoom that ran to its settle).
+                finishFrameLog(phase: state.phase == .overview ? "overview" : state.phase == .page ? "page" : "aborted")
             }
         }
+        startKind = nil
         #endif
         stepChrome(0)
         if UIAccessibility.isReduceMotionEnabled, state.phase != .animating {
@@ -94,6 +139,7 @@ final class TabZoomDriver {
         } else {
             stopLink()
         }
+        if state.phase != .animating || state.target != 1 { endsOnArrival = false }
         if state.phase != .animating, before != state.phase, state.phase == .page || state.phase == .overview { onSettle?(state.phase) }
     }
 
@@ -126,7 +172,10 @@ final class TabZoomDriver {
         let interval = lastTimestamp.map { now - $0 } ?? (link.targetTimestamp - link.timestamp)
         lastTimestamp = now
         #if DEBUG
-        if frameLog.isRunning { frameLog.frame(at: now) }
+        if frameLog.isRunning {
+            nominalFrame = link.targetTimestamp - link.timestamp
+            frameLog.frame(at: now, nominal: nominalFrame)
+        }
         #endif
         let wasAnimating = state.phase == .animating
         var dt = interval
@@ -140,13 +189,13 @@ final class TabZoomDriver {
         #if DEBUG
         if wasAnimating, frameLog.isRunning { frameLog.moved() }
         #endif
-        let settled = wasAnimating && state.step(dt)
+        var settled = wasAnimating && state.step(dt)
+        if endsOnArrival, wasAnimating, !settled, state.settleIfArrivedAtOverview() { settled = true }
+        if state.phase != .animating || state.target != 1 { endsOnArrival = false }
         stepChrome(dt)
         if wasAnimating, settled || state.phase != .animating {
             #if DEBUG
-            if let summary = frameLog.end(maxFPS: Int((1 / max(0.001, link.targetTimestamp - link.timestamp)).rounded())) {
-                Self.write(summary)
-            }
+            if frameLog.isRunning { finishFrameLog(phase: state.phase == .overview ? "overview" : "page") }
             #endif
             onSettle?(state.phase)
         }
@@ -154,24 +203,6 @@ final class TabZoomDriver {
     }
 }
 
-#if DEBUG
-extension TabZoomDriver {
-    fileprivate static func write(_ summary: ZoomFrameLog.Summary) {
-        guard let data = try? JSONEncoder().encode(summary), let line = String(data: data, encoding: .utf8) else { return }
-        print("TABZOOM_FRAMES \(line)")
-        guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        let url = dir.appendingPathComponent("tabs-zoom-frames.jsonl")
-        let row = Data((line + "\n").utf8)
-        if let handle = try? FileHandle(forWritingTo: url) {
-            _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: row)
-            try? handle.close()
-        } else {
-            try? row.write(to: url)
-        }
-    }
-}
-#endif
 
 /// CADisplayLink retains its target; this breaks the cycle.
 @MainActor

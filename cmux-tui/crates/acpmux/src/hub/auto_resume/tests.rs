@@ -167,7 +167,7 @@ async fn a_continuation_overtaken_during_admission_never_joins_the_queue() {
             },
         ));
         let config_lock = if during_probe {
-            assert!(futures::poll!(&mut continuation).is_pending());
+            assert!(futures_util::poll!(&mut continuation).is_pending());
             assert_eq!(session.queued(), 0);
             // Admission must recheck the cut before it enters queue_slot, whose first step
             // needs a config read. Keep that read blocked until the continuation refuses.
@@ -176,7 +176,7 @@ async fn a_continuation_overtaken_during_admission_never_joins_the_queue() {
             // timeout: a test's hang bound; it fails the case instead of hanging the suite.
             tokio::time::timeout(std::time::Duration::from_secs(10), async {
                 loop {
-                    assert!(futures::poll!(&mut continuation).is_pending());
+                    assert!(futures_util::poll!(&mut continuation).is_pending());
                     if session.queued() == 1 {
                         break;
                     }
@@ -555,7 +555,7 @@ fn every_unread_steer_is_quoted_past_sixty_four() {
         hub.append(&session, "mux", "user_message", steer);
     }
     hub.append(&session, "mux", "steer_read", json!({"promptId": "s-0"}));
-    let unread = hub.unread_steers(&session.id, "cut");
+    let unread = hub.unread_steers(&session, "cut");
     assert_eq!(unread.len(), 99);
     assert_eq!((unread[0].as_str(), unread[98].as_str()), ("steer 1", "steer 99"));
 }
@@ -963,3 +963,23 @@ async fn a_continuation_after_a_compaction_whose_phone_ended_folds_nothing() {
     assert_eq!(lifted[0].msg["why"], "reset", "{lifted:?}");
     hub.shutdown_all().await;
 }
+
+#[test]
+fn shutdown_does_not_turn_a_settled_yield_into_an_explicit_stop() {
+    let (hub, session) = retry_chat();
+    session.edit_meta_for_test(|m| m.status = SessionStatus::Idle);
+    session.auto_resume.lock().replace(Mark::Stopped("cut".to_owned()));
+    hub.stop_retry_at_shutdown(
+        &session,
+        std::time::Instant::now() + std::time::Duration::from_secs(1),
+    );
+    let rows = hub.events(&session.id, 0, 100).unwrap();
+    assert!(!rows.iter().any(|r| r.kind == "turn_stop_requested"));
+    hub.stop_auto_resume(&session);
+    assert!(
+        hub.events(&session.id, 0, 100).unwrap().iter().any(|r| r.kind == "turn_stop_requested")
+    );
+}
+
+#[path = "retry_stop_tests.rs"]
+mod retry_stop_tests;

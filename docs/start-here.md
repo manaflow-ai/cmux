@@ -52,8 +52,8 @@ language [`.github/language-boundaries.toml`](../.github/language-boundaries.tom
 gives it.
 
 If you work with Claude, Codex or another agent, point it at
-[CLAUDE.md](../CLAUDE.md) (also `AGENTS.md`); its "Without the team's tooling"
-block says which rules there need team infrastructure and what to run instead.
+[CLAUDE.md](../CLAUDE.md) (also `AGENTS.md`). If the agent has only GitHub access,
+use the [CI-only contributor path](contributor-verification.md#ci-only-contributors).
 
 ## 1. Pick something small
 

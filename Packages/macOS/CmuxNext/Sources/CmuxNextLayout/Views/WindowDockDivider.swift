@@ -56,15 +56,21 @@ public struct WindowDockDivider {
 }
 
 extension WindowFrameGeometry.Placement {
-    /// Place all workspace views and keep the right dock's divider aligned with their shared edge.
-    @MainActor public func arrange(_ views: [String: NSView], stageID: String?, stageFrames: [(id: String, frame: CGRect)]?, host: NSView,
-                        gap: CGFloat, availableWidth: CGFloat, resize: @escaping (String, Int) -> Void) {
+    /// Each placed workspace's view frame in a host `hostHeight` tall (y up, whole points): the docks, then the stage's
+    /// workspace (`stageID`) or the workspaces sharing the stage (`stageFrames`). `arrange` sets these, and the window
+    /// sizes a workspace it is about to show with its entry (`WindowController.arrangedFrame(of:)`), so its first
+    /// frame already leaves the docks their room.
+    public func viewFrames(stageID: String?, stageFrames: [(id: String, frame: CGRect)]?, hostHeight: CGFloat) -> [(id: String, frame: CGRect)] {
         var frames = docks.map { (id: $0.workspace, frame: $0.frame) }
         if let stageFrames { frames += stageFrames }
         else if let stageID { frames.append((stageID, stage)) }
-        for (id, frame) in frames {
-            views[id]?.frame = CGRect(x: frame.minX, y: host.bounds.height - frame.maxY, width: frame.width, height: frame.height).integral
-        }
+        return frames.map { ($0.id, CGRect(x: $0.frame.minX, y: hostHeight - $0.frame.maxY, width: $0.frame.width, height: $0.frame.height).integral) }
+    }
+
+    /// Place all workspace views and keep the right dock's divider aligned with their shared edge.
+    @MainActor public func arrange(_ views: [String: NSView], stageID: String?, stageFrames: [(id: String, frame: CGRect)]?, host: NSView,
+                        gap: CGFloat, availableWidth: CGFloat, resize: @escaping (String, Int) -> Void) {
+        for (id, frame) in viewFrames(stageID: stageID, stageFrames: stageFrames, hostHeight: host.bounds.height) { views[id]?.frame = frame }
         guard let right = docks.first(where: { $0.edge == .right && !$0.floating }), let dock = views[right.workspace]
         else { return WindowDockDivider.remove(from: host) }
         WindowDockDivider.place(in: host, dock: dock.frame, gap: gap, availableWidth: availableWidth) { resize(right.workspace, $0) }

@@ -26,11 +26,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 TYPE_SCALE = "schemas/type-scale/type-scale.json"
@@ -93,7 +95,7 @@ class Tree:
             stdin.write(request)
             stdin.seek(0)
             out = subprocess.run(["git", "-C", str(self.repo), "cat-file", "--batch"], stdin=stdin,
-                                 capture_output=True).stdout
+                                 capture_output=True, timeout=60).stdout
         cursor = 0
         for path in wanted:
             end = out.index(b"\n", cursor)
@@ -114,12 +116,31 @@ class Tree:
         self.covered(prefix)
         if self.rev is None:
             found = []
-            for root, dirs, names in os.walk(self.repo / prefix):
-                dirs[:] = [d for d in dirs if d not in ("node_modules", "dist")]
-                found += [os.path.relpath(os.path.join(root, n), self.repo).replace(os.sep, "/") for n in names]
+            base = os.path.join(str(self.repo), prefix)
+            if not os.path.isdir(base):
+                return found
+            pre_clean = prefix.rstrip("/")
+            init_prefix = f"{pre_clean}/" if pre_clean and pre_clean != "." else ""
+            stack = [(base, init_prefix)]
+            while stack:
+                cur, rel_prefix = stack.pop()
+                try:
+                    with os.scandir(cur) as it:
+                        for entry in it:
+                            name = entry.name
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    if name not in ("node_modules", "dist"):
+                                        stack.append((entry.path, f"{rel_prefix}{name}/"))
+                                    continue
+                            except OSError:
+                                continue
+                            found.append(f"{rel_prefix}{name}")
+                except OSError:
+                    pass
             return sorted(found)
         out = subprocess.run(["git", "-C", str(self.repo), "ls-tree", "-r", "-z", self.rev, "--", prefix],
-                             capture_output=True).stdout
+                             capture_output=True, timeout=60).stdout
         found = []
         for entry in out.split(b"\0"):
             meta, _, name = entry.partition(b"\t")
@@ -133,16 +154,59 @@ class Tree:
         return sorted(found)
 
 
+_NON_NL_RE = re.compile(r"[^\n]")
+_UI_FONT_REPO = ""
+
+
 def blank(match: re.Match) -> str:
     """The match with every character but newlines blanked, so line numbers stay."""
-    return re.sub(r"[^\n]", " ", match.group(0))
+    return _NON_NL_RE.sub(" ", match.group(0))
+
+
+def _scan_inter_bytes(path: str, data: bytes) -> list[str]:
+    if not data or b"Inter" not in data:
+        return []
+    text = data.decode("utf-8", errors="replace")
+    if "/*" in text:
+        text = BLOCK_COMMENT.sub(blank, text)
+    if "<!--" in text:
+        text = HTML_COMMENT.sub(blank, text)
+    if not path.endswith(".css") and "//" in text:
+        text = LINE_COMMENT.sub(blank, text)
+    found: list[str] = []
+    for number, line in enumerate(text.split("\n"), 1):
+        if INTER_FAMILY.search(line):
+            found.append(f"{path}:{number}: names Inter in a font stack; the UI font is var(--font-ui), "
+                         "the system font")
+    return found
+
+
+def _scan_ui_font_chunk(paths: list[str]) -> list[str]:
+    repo_str = _UI_FONT_REPO
+    out: list[str] = []
+    for path in paths:
+        full = os.path.join(repo_str, path)
+        try:
+            with open(full, "rb") as handle:
+                data = handle.read()
+        except OSError:
+            continue
+        if b"Inter" not in data:
+            continue
+        out.extend(_scan_inter_bytes(path, data))
+    return out
 
 
 def check_tree(tree: Tree) -> list[str]:
+    global _UI_FONT_REPO
     findings: list[str] = []
     stack_files = [p for root in STACK_ROOTS for p in tree.files(root)
                    if p.endswith(STACK_SUFFIXES) and not INTER_ALLOWED.search(p)]
-    tree.load([PIN, TYPE_SCALE, CSS] + stack_files)
+    if tree.rev is not None:
+        tree.load([PIN, TYPE_SCALE, CSS] + stack_files)
+    else:
+        for path in stack_files:
+            tree.covered(path)
     pin_text, scale_text = tree.text(PIN), tree.text(TYPE_SCALE)
     if pin_text is None:
         return [f"{PIN}: missing (the pinned UI font)"]
@@ -171,16 +235,37 @@ def check_tree(tree: Tree) -> list[str]:
         if FONT_FILE.search(path):
             findings.append(f"{path}: the app bundles Inter again; the UI font is the system font")
 
-    for path in stack_files:
-        text = tree.text(path) or ""
-        text = BLOCK_COMMENT.sub(blank, text)
-        text = HTML_COMMENT.sub(blank, text)
-        if not path.endswith(".css"):
-            text = LINE_COMMENT.sub(blank, text)
-        for number, line in enumerate(text.split("\n"), 1):
-            if INTER_FAMILY.search(line):
-                findings.append(f"{path}:{number}: names Inter in a font stack; the UI font is var(--font-ui), "
-                                "the system font")
+    if tree.rev is None:
+        workers = min(os.cpu_count() or 1, 8)
+        _UI_FONT_REPO = str(tree.repo)
+        try:
+            if (
+                len(stack_files) >= 256
+                and workers >= 2
+                and threading.active_count() == 1
+                and getattr(sys.modules.get(__name__), "_scan_ui_font_chunk", None) is _scan_ui_font_chunk
+            ):
+                chunk_size = max(64, (len(stack_files) + workers * 4 - 1) // (workers * 4))
+                chunks = [stack_files[i:i + chunk_size] for i in range(0, len(stack_files), chunk_size)]
+                try:
+                    ctx = multiprocessing.get_context("fork")
+                    with ctx.Pool(processes=workers) as pool:
+                        parts = pool.map(_scan_ui_font_chunk, chunks)
+                        pool.close()
+                        pool.join()
+                except (OSError, ValueError):
+                    parts = [_scan_ui_font_chunk(stack_files)]
+            else:
+                parts = [_scan_ui_font_chunk(stack_files)]
+            for part in parts:
+                findings.extend(part)
+        finally:
+            _UI_FONT_REPO = ""
+    else:
+        for path in stack_files:
+            data = tree.read(path)
+            if data:
+                findings.extend(_scan_inter_bytes(path, data))
     return findings
 
 
@@ -188,7 +273,7 @@ def check_pin(repo: Path, base: str, head: str) -> list[str]:
     if Tree(repo, base).read(PIN) == Tree(repo, head).read(PIN):
         return []
     log = subprocess.run(["git", "-C", str(repo), "log", "--format=%B%x00", f"{base}..{head}", "--", PIN],
-                         capture_output=True)
+                         capture_output=True, timeout=60)
     if log.returncode != 0:
         return [f"{PIN}: changed, and the commits of {base}..{head} could not be read "
                 f"({log.stderr.decode(errors='replace').strip()}); fetch the range"]

@@ -18,6 +18,7 @@ import PackageDescription
 // (Tests/CmuxScreenKitTests), which links the library.
 let swiftSettings: [SwiftSetting] = [
     .swiftLanguageMode(.v6),
+    .enableUpcomingFeature("InternalImportsByDefault"),
 ]
 
 let package = Package(

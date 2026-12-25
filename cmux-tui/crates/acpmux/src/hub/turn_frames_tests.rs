@@ -174,6 +174,7 @@ fn customizing_the_app_is_told_from_paths_and_commands() {
 
 fn live_turn(id: &str) -> Turn {
     Turn {
+        source: Source::default(),
         id: id.to_owned(),
         workspace: "w".to_owned(),
         frames: Vec::new(),

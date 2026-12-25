@@ -1,5 +1,4 @@
-public import AVFoundation
-import CmuxNextBrowser
+import AVFoundation
 public import CmuxNextSidebar
 import CmuxNextWakeups
 public import Foundation
@@ -38,12 +37,6 @@ public final class MusicPlayer: NowPlayingSource {
     @ObservationIgnored private var itemObservers: [MainActorObservation] = []
     /// Previous restarts the song once it has played this long, as music apps do.
     static let restartAfter: TimeInterval = 3
-
-    /// A player with the browser media controls' titles.
-    public convenience init() {
-        self.init(labels: SidebarNowPlaying.Labels(play: BrowserMediaStrings.play, pause: BrowserMediaStrings.pause,
-                                                   previous: BrowserMediaStrings.previous, next: BrowserMediaStrings.next))
-    }
 
     public init(labels: SidebarNowPlaying.Labels) {
         self.labels = labels
@@ -121,8 +114,8 @@ public final class MusicPlayer: NowPlayingSource {
         case .previous:
             if index > 0, currentPosition() < Self.restartAfter { load(index - 1) } else { seek(to: 0) }
         case .seek(let seconds): seek(to: seconds)
-        // The player plays sound only.
-        case .pictureInPicture: break
+        // The player plays sound only and has no tab to reveal.
+        case .pictureInPicture, .reveal: break
         }
     }
 

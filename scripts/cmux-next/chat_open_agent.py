@@ -17,11 +17,17 @@
                   for S seconds or until session/cancel (tab_switch_frames.py L1, L3, L5)
   "edit: DIR"     a turn that edits DIR/src/file0.py .. file2.py (completed `edit` tool calls with a
                   diff each), so the chat's header shows Changes (App.tsx lastEditTurn)
+  "render: K [DIR]"  a turn with a completed `cmux mcp` render call (mcp__cmux__render, renderCall.ts): a busy
+                  page of about 5-20 KB (a requestAnimationFrame canvas animation and a setInterval clock), drawn
+                  as a render card (RenderCard.tsx); with DIR, every fifth K is file-backed (render({path}), the
+                  page written to DIR), and every seventh K's reply carries ```html and ```svg fences (inline
+                  artifact previews, InlinePreview.tsx). render-cards-bench.py seeds its chat with these
 
 Every other prompt is fake_agent.py's. Nothing but live: waits on a timer: each turn answers as fast
 as acpmux reads it, so seeding thousands of turns costs only acpmux's own time.
 """
 import importlib.util
+import json
 import os
 import sys
 import time
@@ -183,6 +189,53 @@ def live(rid, sid, seconds, chunks_per_s, lines_per_s):
     fake.send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": stop}})
 
 
+def render_page(k):
+    """A render page of about 5-20 KB that keeps the page busy while it runs: a canvas animated on every animation
+    frame and a clock ticking on an interval, the shape of an agent's live chart or dashboard."""
+    rows = "".join(f"<tr><td>series {k}.{i}</td><td>{(k * 37 + i * 11) % 997}</td><td>{(i * 7919) % 100}%</td>"
+                   f"<td class=muted>sample row {i} of the page's data table, kept as a realistic payload</td></tr>"
+                   for i in range(36 + (k * 13) % 90))
+    return (f"<!doctype html><title>Live chart {k}</title><style>canvas{{width:100%;height:140px}}"
+            f"td{{padding:2px 6px;font:12px var(--cmux-mono)}}</style>"
+            f"<p class=muted>Throughput of run {k}, updated live. <span id=clock>0</span> ticks.</p>"
+            f"<canvas id=c width=600 height=140></canvas><table>{rows}</table><script>"
+            f"const c=document.getElementById('c'),x=c.getContext('2d');let t=0,n=0;"
+            f"function draw(){{t+=1;x.clearRect(0,0,600,140);x.beginPath();"
+            f"for(let i=0;i<600;i+=4){{const y=70+50*Math.sin((i+t*{1 + k % 5})/40);i?x.lineTo(i,y):x.moveTo(i,y)}}"
+            f"x.strokeStyle='currentColor';x.stroke();requestAnimationFrame(draw)}}requestAnimationFrame(draw);"
+            f"setInterval(()=>{{n+=1;document.getElementById('clock').textContent=n}},{100 + (k % 4) * 50});"
+            f"</script>")
+
+
+FENCES = ("\n\n```html\n<!doctype html><title>Summary table</title><table><tr><th>step</th><th>ms</th></tr>"
+          "<tr><td>open</td><td>212</td></tr><tr><td>scroll</td><td>16</td></tr></table>\n```\n\n"
+          "```svg\n<svg xmlns='http://www.w3.org/2000/svg' width='240' height='80'><rect x='4' y='4' width='232' "
+          "height='72' rx='8' fill='none' stroke='currentColor'/><text x='20' y='46'>artifact preview</text></svg>\n```\n")
+
+
+def render(sid, k, folder=None):
+    """A turn with one completed render call (`render: K [DIR]`)."""
+    k = int(k)
+    text(sid, f"Charting run {k} so the trend is visible.", "agent_thought_chunk")
+    tool(sid, f"rd{k}-a", f"cargo bench -p chart --bench run{k}", f"run{k}: 1.92 ms/iter (+/- 0.04)\n" * 6)
+    html = render_page(k)
+    title = f"Live chart {k}"
+    if folder and k % 5 == 4:
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, f"render-{k}.html")
+        with open(path, "w") as handle:
+            handle.write(html)
+        args, receipt = {"path": path, "title": title}, {"rendered": True, "path": path, "title": title}
+    else:
+        args, receipt = {"html": html, "title": title}, {"rendered": True, "title": title}
+    call = f"rd{k}-render"
+    fake.update(sid, {"sessionUpdate": "tool_call", "toolCallId": call, "title": "mcp__cmux__render", "kind": "other",
+                      "status": "in_progress", "rawInput": args})
+    fake.update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "completed",
+                      "content": [{"type": "content", "content": {"type": "text", "text": json.dumps(receipt)}}]})
+    text(sid, f"## Run {k}\n\n" + PARAGRAPH * 2 + (FENCES if k % 7 == 6 else ""))
+
+
 def handle_prompt(rid, params):
     sid = params["sessionId"]
     # The prompt as fake_agent.py matches its own commands: without the sender line acpmux puts ahead of a program's
@@ -209,6 +262,9 @@ def handle_prompt(rid, params):
         subagents(sid, int(said[10:].strip() or "3"))
     elif said.startswith("edit:"):
         edit(sid, said[5:].strip())
+    elif said.startswith("render:"):
+        words = said[7:].split(None, 1)
+        render(sid, words[0] if words else 0, words[1].strip() if len(words) > 1 else None)
     else:
         original(rid, params)
         return

@@ -42,6 +42,7 @@
 #                                               phase did not run (writes no stamp)
 set -euo pipefail
 
+script_path="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 repo_root="${SRCROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 EXECUTABLE=cmux-screen-sharing
 SUFFIX=" Helper"
@@ -76,24 +77,162 @@ COMPUTER_USE_ICON="${CMUX_NEXT_COMPUTER_USE_ICON-$repo_root/Packages/macOS/CmuxN
 # each name (the build's ASSETCATALOG_COMPILER_APPICON_NAME first: in the Xcode phase the processed Info.plist may
 # not be written yet), then the app's CFBundleIconFile, names Resources/<name>.icns; the first that is there is
 # copied. Prints $HELPER_ICON when it copied one, nothing when there is none (the helper keeps the generic icon).
-copy_icon() {
-  local app="$1" helper="$2" name src=""
-  shift 2
-  rm -f "$helper/Contents/Resources/$HELPER_ICON.icns"
-  if [[ -n "$COMPUTER_USE_ICON" && -f "$COMPUTER_USE_ICON" ]]; then src="$COMPUTER_USE_ICON"; fi
-  for name in "$@" "$(plist_get "$app/Contents/Info.plist" CFBundleIconFile)"; do
-    [[ -z "$src" ]] || break
+# Single-process cache evaluation: replaces 11x sha256_file (shasum+awk),
+# 2x outer sha256_stdin, and find/sort/tr forks (~30+ execve per warm build)
+# with one python3 -I call.
+screen_helper_cache_eval() {
+  python3 -I - "$@" <<'PY'
+import hashlib
+import os
+import sys
+
+CHUNK = 65536
+
+
+def sha256_file(path: str) -> str:
+    if not path or not os.path.isfile(path):
+        return "missing"
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            buf = f.read(CHUNK)
+            if not buf:
+                break
+            h.update(buf)
+    return h.hexdigest()
+
+
+def output_sig(bundle: str, executable: str, helper_icon: str) -> str:
+    h = hashlib.sha256()
+    h.update(
+        (
+            f"bin={sha256_file(os.path.join(bundle, 'Contents', 'MacOS', executable))}\n"
+            f"plist={sha256_file(os.path.join(bundle, 'Contents', 'Info.plist'))}\n"
+            f"pkginfo={sha256_file(os.path.join(bundle, 'Contents', 'PkgInfo'))}\n"
+            f"icon={sha256_file(os.path.join(bundle, 'Contents', 'Resources', helper_icon + '.icns'))}\n"
+            f"sig={sha256_file(os.path.join(bundle, 'Contents', '_CodeSignature', 'CodeResources'))}\n"
+        ).encode("utf-8", "surrogateescape")
+    )
+    res_dir = os.path.join(bundle, "Contents", "Resources")
+    if os.path.isdir(res_dir):
+        h.update(b"lproj:\n")
+        found = []
+        if os.path.exists(os.path.join(res_dir, "InfoPlist.strings")):
+            found.append("./InfoPlist.strings")
+        with os.scandir(res_dir) as it:
+            for entry in it:
+                if entry.is_dir(follow_symlinks=False):
+                    cand = os.path.join(entry.path, "InfoPlist.strings")
+                    if os.path.exists(cand):
+                        found.append(f"./{entry.name}/InfoPlist.strings")
+        for item in sorted(found):
+            h.update(f"{item}\n".encode("utf-8", "surrogateescape"))
+    else:
+        h.update(b"lproj=absent\n")
+    return h.hexdigest()
+
+
+mode = sys.argv[1]
+if mode == "check":
+    (
+        key_file,
+        dest,
+        script_path,
+        codesign_retry,
+        src_bin,
+        helper_id,
+        bundle_name,
+        version,
+        minimum,
+        icon_src,
+        usage_catalog,
+        identity,
+        timestamp,
+        ent_path,
+        codesign_tool,
+        executable,
+        helper_icon,
+    ) = sys.argv[2:19]
+    icon_sha = sha256_file(icon_src) if icon_src else "none"
+    ent_sha = sha256_file(ent_path) if identity != "-" else "none"
+    ih = hashlib.sha256()
+    ih.update(
+        (
+            f"v=1\n"
+            f"dest={dest}\n"
+            f"script={sha256_file(script_path)}\n"
+            f"codesign_retry={sha256_file(codesign_retry)}\n"
+            f"src={sha256_file(src_bin)}\n"
+            f"helper_id={helper_id}\n"
+            f"bundle_name={bundle_name}\n"
+            f"version={version}\n"
+            f"minimum={minimum}\n"
+            f"icon_src={icon_src}\n"
+            f"icon_sha={icon_sha}\n"
+            f"usage_catalog={sha256_file(usage_catalog)}\n"
+            f"identity={identity}\n"
+            f"timestamp={timestamp}\n"
+            f"entitlements={ent_sha}\n"
+            f"codesign_tool={codesign_tool}\n"
+        ).encode("utf-8", "surrogateescape")
+    )
+    in_key = ih.hexdigest()
+    ready = (
+        os.path.isfile(key_file)
+        and os.access(os.path.join(dest, "Contents", "MacOS", executable), os.X_OK)
+        and os.path.isfile(os.path.join(dest, "Contents", "Info.plist"))
+        and os.path.isfile(os.path.join(dest, "Contents", "PkgInfo"))
+    )
+    if ready:
+        try:
+            cached = open(key_file, "r", encoding="utf-8", errors="replace").read().strip()
+        except OSError:
+            cached = ""
+        if cached.startswith(in_key + " ") and cached == f"{in_key} {output_sig(dest, executable, helper_icon)}":
+            print("MATCH")
+            raise SystemExit(0)
+    print(f"MISS {in_key}")
+elif mode == "write":
+    key_file, in_key, dest, executable, helper_icon = sys.argv[2:7]
+    parent = os.path.dirname(key_file)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp_path = f"{key_file}.tmp.{os.getpid()}"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        f.write(f"{in_key} {output_sig(dest, executable, helper_icon)}\n")
+    os.replace(tmp_path, key_file)
+else:
+    raise SystemExit(f"unknown mode: {mode}")
+PY
+}
+
+resolve_icon_src() {
+  local app="$1" name
+  shift
+  if [[ -n "$COMPUTER_USE_ICON" && -f "$COMPUTER_USE_ICON" ]]; then
+    printf '%s\n' "$COMPUTER_USE_ICON"
+    return 0
+  fi
+  for name in ${@+"$@"} "$(plist_get "$app/Contents/Info.plist" CFBundleIconFile)"; do
     name="${name%.icns}"
     [[ -n "$name" && "$name" != */* && -f "$app/Contents/Resources/$name.icns" ]] || continue
-    src="$app/Contents/Resources/$name.icns"
-    break
+    printf '%s\n' "$app/Contents/Resources/$name.icns"
+    return 0
   done
+  return 0
+}
+
+copy_icon() {
+  local app="$1" helper="$2" src=""
+  shift 2
+  rm -f "$helper/Contents/Resources/$HELPER_ICON.icns"
+  src="$(resolve_icon_src "$app" ${@+"$@"})"
   if [[ -z "$src" ]]; then
     echo "warning: Screen Sharing helper: $app has no icon .icns in Contents/Resources; the helper shows the generic app icon" >&2
     return 0
   fi
   mkdir -p "$helper/Contents/Resources"
-  cp "$src" "$helper/Contents/Resources/$HELPER_ICON.icns"
+  cp -c "$src" "$helper/Contents/Resources/$HELPER_ICON.icns" 2>/dev/null || cp "$src" "$helper/Contents/Resources/$HELPER_ICON.icns"
   echo "$HELPER_ICON"
 }
 
@@ -233,6 +372,10 @@ else
   [[ "$app" == *.app ]] || { echo "error: cannot find the app bundle from UNLOCALIZED_RESOURCES_FOLDER_PATH=$resources" >&2; exit 1; }
   stamp="${TARGET_TEMP_DIR:-$TARGET_BUILD_DIR}/bundle-screen-sharing-helper.stamp"
 fi
+key_file=""
+if [[ -n "$stamp" ]]; then
+  key_file="${TARGET_TEMP_DIR:-$TARGET_BUILD_DIR}/bundle-screen-sharing-helper.input-key"
+fi
 on_exit() {
   status=$?
   if (( status == 0 )); then
@@ -250,6 +393,7 @@ src="${CMUX_NEXT_SCREEN_HELPER_BIN:-}"
 if [[ "${CONFIGURATION:-Debug}" == Release* && -z "$src" && "${CMUX_NEXT_REQUIRE_SCREEN_HELPER:-}" != 1 ]]; then
   echo "Screen Sharing helper: not bundled in this ${CONFIGURATION} build (CMUX_NEXT_SCREEN_HELPER_BIN is unset)"
   remove_other_helpers "$app"
+  [[ -z "$key_file" ]] || rm -f "$key_file"
   exit 0
 fi
 if [[ -z "$src" ]]; then
@@ -257,6 +401,7 @@ if [[ -z "$src" ]]; then
 fi
 if [[ -z "$src" || ! -f "$src" ]]; then
   remove_other_helpers "$app"
+  [[ -z "$key_file" ]] || rm -f "$key_file"
   if [[ "${CMUX_NEXT_REQUIRE_SCREEN_HELPER:-}" == 1 ]]; then
     echo "error: no Screen Sharing helper binary for this build; run scripts/cmux-next/build-screen-sharing-helper.sh on CI or the fleet" >&2
     exit 1
@@ -293,21 +438,38 @@ minimum="${MACOSX_DEPLOYMENT_TARGET:-$(plist_get "$info" LSMinimumSystemVersion)
 check_identity "$id" "$name"
 dest="$app/Contents/Library/$name$SUFFIX.app"
 remove_other_helpers "$app" "$dest"
+helper_id="$(helper_id_for "$id")"
+identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
+[[ -n "$identity" ]] || identity="-"
+
+input_key=""
+if [[ -n "$key_file" ]]; then
+  resolved_icon="$(resolve_icon_src "$app" "${ASSETCATALOG_COMPILER_APPICON_NAME:-}")"
+  cache_status="$(screen_helper_cache_eval check "$key_file" "$dest" "$script_path" \
+    "$repo_root/scripts/codesign-retry.sh" "$src" "$helper_id" "$name$SUFFIX" \
+    "$version" "$minimum" "$resolved_icon" "$USAGE_CATALOG" "$identity" \
+    "${CMUX_TIMESTAMP:-}" "$repo_root/scripts/cmux-next/screen-sharing-helper.entitlements" \
+    "${CMUX_CODESIGN_TOOL:-}" "$EXECUTABLE" "$HELPER_ICON")"
+  if [[ "$cache_status" == "MATCH" ]]; then
+    echo "Screen Sharing helper $(basename "$dest") ($helper_id, signed by $identity): unchanged"
+    exit 0
+  fi
+  input_key="${cache_status#MISS }"
+  rm -f "$key_file"
+fi
+
 mkdir -p "$app/Contents/Library"
 tmp="$(mktemp -d "$app/Contents/Library/.screen-sharing.XXXXXX")"
 trap 'status=$?; rm -rf "$tmp"; (exit "$status"); on_exit' EXIT
 staged="$tmp/$name$SUFFIX.app"
 mkdir -p "$staged/Contents/MacOS"
-cp "$src" "$staged/Contents/MacOS/$EXECUTABLE"
+cp -c "$src" "$staged/Contents/MacOS/$EXECUTABLE" 2>/dev/null || cp "$src" "$staged/Contents/MacOS/$EXECUTABLE"
 chmod 755 "$staged/Contents/MacOS/$EXECUTABLE"
-helper_id="$(helper_id_for "$id")"
 icon="$(copy_icon "$app" "$staged" "${ASSETCATALOG_COMPILER_APPICON_NAME:-}")"
 write_plist "$staged/Contents/Info.plist" "$helper_id" "$name$SUFFIX" "$version" "$minimum" "$icon"
 write_usage_strings "$staged"
 printf 'APPL????' > "$staged/Contents/PkgInfo"
 
-identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
-[[ -n "$identity" ]] || identity="-"
 flags=(--force --sign "$identity")
 if [[ "$identity" != "-" ]]; then
   # The hardened runtime, with the resource access pages' location needs (an ad hoc signature has no runtime to refuse it).
@@ -317,4 +479,7 @@ fi
 "$repo_root/scripts/codesign-retry.sh" "${flags[@]}" "$staged"
 rm -rf "$dest"
 mv "$staged" "$dest"
+if [[ -n "$key_file" ]]; then
+  screen_helper_cache_eval write "$key_file" "$input_key" "$dest" "$EXECUTABLE" "$HELPER_ICON"
+fi
 echo "bundled the Screen Sharing helper $(basename "$dest") ($helper_id, signed by $identity) from $src"

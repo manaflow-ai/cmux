@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="team_invite">邀請</string>
+    <string name="team_invite_to">邀請加入%1$s</string>
+    <string name="team_invite_action">邀請加入團隊</string>
+    <string name="team_invite_message">對方會收到邀請加入團隊的電子郵件。</string>
+    <string name="team_invite_email">電子郵件</string>
+    <string name="team_invite_invalid_email">請輸入有效的電子郵件地址。</string>
+    <string name="team_invite_sent">已送出邀請</string>
+    <string name="team_invite_failed">無法送出邀請。</string>
+    <string name="team_invite_unavailable">邀請連結需要 cmux 服務。</string>
+    <string name="team_appearance_action">更改顏色和圖示</string>
+    <string name="team_copy_name">複製團隊名稱</string>
+</resources>
