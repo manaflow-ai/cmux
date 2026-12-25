@@ -634,32 +634,43 @@ fn route_default_set_is_allowlisted() {
         serde_json::json!({"scope": "family:claude", "routeId": "claude-work"})
     );
     assert_eq!(facts.dropped, ["_meta", "extra"]);
-
-    /// `_acpmux/pick/next` is allowlisted with `current`, `change`, and `offers` so the model picker
-    /// can ask acpmux for the next pick without session scope, and unknown keys are stripped.
-    #[test]
-    fn pick_next_is_allowlisted() {
-        let scope = PaneSessions::new();
-        let options = PermissionOptions::new();
-        let state = FrameState {
-            is_first: false,
-            remote_wire: false,
-            gesture: Gesture::None,
-            local_app_token: None,
-            mode_fields: None,
-            scope: &scope,
-            options: &options,
-        };
-        let ok = r#"{"jsonrpc":"2.0","id":1,"method":"_acpmux/pick/next","params":{"current":{},"change":{"kind":"account"},"offers":[]}}"#;
-        assert!(matches!(full_check(ok, &state), Checked::Frame { .. }), "{ok}");
-        let extra = r#"{"jsonrpc":"2.0","id":2,"method":"_acpmux/pick/next","params":{"current":{},"change":{"kind":"account"},"offers":[],"extra":true}}"#;
-        match full_check(extra, &state) {
-            Checked::Frame { frame, facts } => {
-                assert_eq!(facts.dropped, vec!["extra"]);
-                let params = frame.get("params").and_then(Value::as_object).expect("params object");
-                assert!(!params.contains_key("extra"));
-            }
-            other => panic!("expected full_check to strip unknown param `extra`, got {other:?}"),
+    let bad = r#"{"jsonrpc":"2.0","id":3,"method":"_acpmux/route/default.set","params":{"scope":"family:claude","routeId":"claude-work","extra":true}}"#;
+    match full_check(bad, &state) {
+        Checked::Frame { frame, facts } => {
+            assert_eq!(facts.dropped, vec!["extra"]);
+            let params = frame.get("params").and_then(Value::as_object).expect("params object");
+            assert!(!params.contains_key("extra"), "unknown param must be stripped: {frame:?}");
+            assert_eq!(params.get("scope").and_then(Value::as_str), Some("family:claude"));
+            assert_eq!(params.get("routeId").and_then(Value::as_str), Some("claude-work"));
         }
+        other => panic!("expected full_check to strip unknown param `extra`, got {other:?}"),
+    }
+}
+
+/// `_acpmux/pick/next` is allowlisted with `current`, `change`, and `offers` so the model picker
+/// can ask acpmux for the next pick without session scope, and unknown keys are stripped.
+#[test]
+fn pick_next_is_allowlisted() {
+    let scope = PaneSessions::new();
+    let options = PermissionOptions::new();
+    let state = FrameState {
+        is_first: false,
+        remote_wire: false,
+        gesture: Gesture::None,
+        local_app_token: None,
+        mode_fields: None,
+        scope: &scope,
+        options: &options,
+    };
+    let ok = r#"{"jsonrpc":"2.0","id":1,"method":"_acpmux/pick/next","params":{"current":{},"change":{"kind":"account"},"offers":[]}}"#;
+    assert!(matches!(full_check(ok, &state), Checked::Frame { .. }), "{ok}");
+    let extra = r#"{"jsonrpc":"2.0","id":2,"method":"_acpmux/pick/next","params":{"current":{},"change":{"kind":"account"},"offers":[],"extra":true}}"#;
+    match full_check(extra, &state) {
+        Checked::Frame { frame, facts } => {
+            assert_eq!(facts.dropped, vec!["extra"]);
+            let params = frame.get("params").and_then(Value::as_object).expect("params object");
+            assert!(!params.contains_key("extra"));
+        }
+        other => panic!("expected full_check to strip unknown param `extra`, got {other:?}"),
     }
 }

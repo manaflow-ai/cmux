@@ -210,8 +210,16 @@ fn a_bridge_token_refresh_must_match_its_issuer() {
     }
     assert!(!matches_issuer(&json!({"access_token":"fixture"}), &issuer));
     assert!(parsed(&["auth", "token", "--expect-api-origin="]).is_err());
-    assert!(
-        parsed(&["auth", "token", "--team=other", "--expect-api-origin=https://other.invalid"])
-            .is_err()
-    );
+    let pin = "--expect-api-origin=https://owner.invalid";
+    for args in [
+        vec!["--team=other", pin],
+        vec!["--machine-routes", pin],
+        vec![pin, "--inference", "--team="],
+        vec!["--inference", pin, "--machine-routes"],
+        vec!["--inference", pin, pin],
+        vec!["--expect-api-origin=", "--inference"],
+    ] {
+        let words = [&["auth", "token"][..], args.as_slice()].concat();
+        assert!(parsed(&words).is_err(), "{words:?}");
+    }
 }

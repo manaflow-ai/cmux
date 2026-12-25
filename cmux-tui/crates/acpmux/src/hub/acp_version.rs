@@ -95,7 +95,8 @@ pub(super) async fn initialize(
         child.request(crate::rpc::method::INITIALIZE, p).await
     })
     .await?;
-    super::spawn::require_cloud_mode_feature(meta, &negotiated.result)?;
+    let supports_mode = super::spawn::require_cloud_mode_feature(meta, &negotiated.result)?;
+    child.inference_mode.store(supports_mode, std::sync::atomic::Ordering::Relaxed);
     tracing::debug!(
         version = ?negotiated.version,
         fell_back = negotiated.fell_back,

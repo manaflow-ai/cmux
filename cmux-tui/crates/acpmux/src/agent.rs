@@ -626,8 +626,7 @@ pub struct ChildAgent {
     /// behind every one the reader already sent (a pooled agent's goes through its hold).
     inbound: mpsc::Sender<Inbound>,
     pub pid: Option<u32>,
-    /// This agent among every one the daemon ran, never reused: what its notifications carry
-    /// (`Inbound::Notification`), so the hub knows one from an agent it already replaced.
+    /// Never reused, so the hub can recognize notifications from a replaced agent.
     pub generation: u64,
     /// Present when the child speaks Claude's stream-json instead of ACP
     /// and runs directly under acpmux (a host owns its own translator).
@@ -639,11 +638,11 @@ pub struct ChildAgent {
     /// the repository sync is done (`codex_repo_gate.rs`), read from the argv it started with.
     pub(crate) codex_repo_gated: bool,
     hosted: Option<Hosted>,
-    /// Its cmux MCP server lists every tool (`agent_tools::lists_all_tools`,
-    /// decided at its session/new or load), for a fork through it.
+    /// Whether this child's own ACP initialize advertised inferenceMode (never assumed on adoption).
+    pub(crate) inference_mode: std::sync::atomic::AtomicBool,
+    /// Whether its cmux MCP server lists every tool, for forks through it.
     pub all_tools: std::sync::atomic::AtomicBool,
-    /// The `mcpServers` acpmux gave it at its session/new or load (`spawn.rs` `acp_params`), for
-    /// the idle census (`hub/idle_census.rs`). None for an agent adopted from another daemon.
+    /// Servers given at new/load, for the idle census. None on adoption.
     pub given_servers: std::sync::Mutex<Option<Value>>,
     /// The MCP servers its harness's configs named as it started (`LaunchServers::read`, before
     /// it started), for the idle census. None for a harness another daemon started.
@@ -1017,6 +1016,7 @@ impl ChildAgent {
             codex_repo_gated: repo_gated && codex.is_some(),
             codex,
             hosted: None,
+            inference_mode: Default::default(),
             all_tools: std::sync::atomic::AtomicBool::new(false),
             given_servers: std::sync::Mutex::new(None),
             launch: std::sync::Mutex::new(launch),

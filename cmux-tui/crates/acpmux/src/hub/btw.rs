@@ -688,7 +688,7 @@ impl Hub {
         };
         let spawned = match resolved {
             Ok((profile, defaults)) => {
-                self.spawn_profile_for(meta, &profile, &defaults.env).await.ok()
+                self.read_profile_for(meta, &profile, &defaults.env).await.ok()
             }
             Err(_) => None,
         };

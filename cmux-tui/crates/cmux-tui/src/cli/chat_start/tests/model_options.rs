@@ -34,7 +34,7 @@ fn inference_mode_survives_chat_shortcuts_and_rejects_an_unsupported_placement()
     assert_eq!(new_args(&chat)?, words(&args));
     here_preflight(&chat)?;
     assert!(TAKES_VALUE.contains(&"--inference-mode"));
-    assert!(USAGE.contains("--inference-mode free|free_zdr|zdr"));
+    assert!(USAGE.get().contains("--inference-mode free|free_zdr|zdr"));
     assert!(!auto_place::applies(&chat));
     assert!(hybrid_start::takes(&chat, &Machine::New, false).is_none());
     assert!(cloud_words(&chat, &Machine::New).is_err());

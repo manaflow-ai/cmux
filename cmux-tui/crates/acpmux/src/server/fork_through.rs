@@ -246,12 +246,14 @@ async fn to_session_fork(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
     if inference.is_some() && params.get("harness").and_then(Value::as_str).is_none() {
         return Err(RpcError::invalid_params("inferenceMode requires a target harness"));
     }
-    let switch = LIVE_ONLY.iter().any(|key| params.get(*key).is_some_and(|v| !v.is_null()));
+    let has_route = params.as_object().is_some_and(|o| o.contains_key("routeId"));
+    let switch =
+        has_route || LIVE_ONLY.iter().any(|key| params.get(*key).is_some_and(|v| !v.is_null()));
     if switch
         && (!live || params.get("throughSeq").is_some() || params.get("beforePromptId").is_some())
     {
         return Err(RpcError::invalid_params(
-            "harness, model, mode and subagentId fork the chat as it is now: send them with live, without throughSeq or beforePromptId",
+            "harness, model, mode, subagentId and routeId fork the chat as it is now: send them with live, without throughSeq or beforePromptId",
         ));
     }
     // A chat on another computer (a peer's, a Cloud machine's) forks there as it is now: the
@@ -335,6 +337,9 @@ async fn to_session_fork(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
             if let Some(value) = params.get(key).filter(|v| v.is_string()) {
                 mux.insert(key.into(), value.clone());
             }
+        }
+        if let Some(value) = params.as_object().and_then(|o| o.get("routeId")) {
+            mux.insert("routeId".into(), value.clone());
         }
         if let Some(request) = &request {
             mux.insert("requestId".into(), json!(request));

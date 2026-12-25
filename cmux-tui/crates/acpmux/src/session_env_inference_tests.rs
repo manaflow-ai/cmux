@@ -23,6 +23,8 @@ fn local_route_survives_a_restart_and_reaches_every_claude_launch() {
         let saved = serde_json::to_string(&env).unwrap();
         let restored: Env = serde_json::from_str(&saved).unwrap();
         let mut profile = profile();
+        let original = profile.env["ANTHROPIC_BASE_URL"].clone();
+        profile.env.insert("ANTHROPIC_BASE_URL".into(), format!("{original}/"));
         for key in ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", HEADERS]
         {
             profile.env.insert(key.into(), "unrelated-account".into());
@@ -31,6 +33,7 @@ fn local_route_survives_a_restart_and_reaches_every_claude_launch() {
         let settings: Value = serde_json::from_str(&profile.argv[2]).unwrap();
         assert_eq!(settings["apiKeyHelper"], "'/App/bin/cmux' auth token --inference");
         assert_eq!(settings["env"][HEADERS], format!("x-cmux-inference-mode: {mode}"));
+        assert_eq!(profile.env["ANTHROPIC_BASE_URL"], format!("{original}/pinned"));
         assert_eq!(settings["env"]["ANTHROPIC_BASE_URL"], profile.env["ANTHROPIC_BASE_URL"]);
         for key in ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] {
             assert_eq!(settings["env"][key], "");
@@ -65,7 +68,39 @@ fn local_route_survives_a_restart_and_reaches_every_claude_launch() {
             let header = std::ffi::OsStr::new("ANTHROPIC_CUSTOM_HEADERS");
             let expected = format!("x-cmux-inference-mode: {mode}");
             assert_eq!(vars[header].and_then(|v| v.to_str()), Some(expected.as_str()));
+            let base = std::ffi::OsStr::new("ANTHROPIC_BASE_URL");
+            assert_eq!(
+                vars[base].and_then(|v| v.to_str()),
+                Some(profile.env["ANTHROPIC_BASE_URL"].as_str())
+            );
             assert!(!vars.contains_key(std::ffi::OsStr::new(KEY)));
+        }
+    }
+}
+
+#[test]
+fn every_local_fork_repins_the_original_platform_only_at_launch() {
+    for backend in [Backend::Development, Backend::Staging, Backend::Production] {
+        let mut found = BTreeMap::new();
+        add_cmux_models(
+            &mut found,
+            Some("/bin/claude".into()),
+            "/App/bin/cmux",
+            Some(backend.platform().into()),
+        );
+        let original = &found[CMUX_MODELS_PROFILE];
+        let url = crate::byo_endpoint::cmux_models_base(backend.platform());
+        for mode in ["free", "free_zdr", "zdr"] {
+            let env = for_harness(mode, CLOUD_V2_PROFILE);
+            let mut child = Env::new();
+            fork(&env, CMUX_MODELS_PROFILE, &mut child).unwrap();
+            let mut launch = original.clone();
+            apply(&child, CMUX_MODELS_PROFILE, &mut launch).unwrap();
+            let settings: Value = serde_json::from_str(&launch.argv[2]).unwrap();
+            assert_eq!(settings["env"]["ANTHROPIC_BASE_URL"], format!("{url}/pinned"));
+            assert_eq!(launch.env["ANTHROPIC_BASE_URL"], format!("{url}/pinned"));
+            assert_eq!(launch.env[HEADERS], format!("x-cmux-inference-mode: {mode}"));
+            assert_eq!(original.env["ANTHROPIC_BASE_URL"], url);
         }
     }
 }
@@ -83,6 +118,9 @@ fn a_reroute_or_untrusted_profile_cannot_take_a_cmux_mode() {
     }
     record(&mut env, Some("cmux-models"), Some(&json!({"inferenceMode": "free"}))).unwrap();
     apply(&env, "cmux-models", &mut p).unwrap();
+    // Only a canonical discovery URL may be upgraded. A profile cannot preselect our path.
+    assert!(local_router("cmux-models", &p).is_none());
+    assert!(apply(&env, "cmux-models", &mut p).is_err());
     assert!(apply(&env, "claude", &mut p).is_err());
     p.env.insert("ANTHROPIC_BASE_URL".into(), "https://example.org/v1/inference".into());
     assert!(apply(&env, "cmux", &mut p).is_err());

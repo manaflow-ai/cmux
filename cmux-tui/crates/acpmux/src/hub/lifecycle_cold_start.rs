@@ -439,6 +439,7 @@ impl Hub {
                 super::remote_start_bound::REMOTE_START_BOUND,
             );
         }
+        // Start the inbound loop for this session once.
         self.spawn_inbound_loop(session).await;
 
         let params = self.start_params(session);
@@ -593,7 +594,7 @@ impl Hub {
         // A fresh OpenCode fork: its own agent forks the chat's agent session now
         // (`fork_own_process.rs`). One that fails starts a new session fed the fork's transcript.
         let own_fork = if existing.is_none() && session.agent_fork_parent().is_some() {
-            let mut params = self.acp_params(id, &meta, profile, None, &child, ca, &init);
+            let mut params = self.acp_params(id, &meta, profile, None, &child, ca, &init).await;
             attach_cloud_v2_chat_id(&mut params, &session.id, &family);
             self.fork_in_own_process(session, &child, params).await
         } else {
@@ -650,7 +651,8 @@ impl Hub {
                 if shows_replay && used_load {
                     super::load_history::collect(session);
                 }
-                let mut params = self.acp_params(id, &meta, profile, Some(&sid), &child, ca, &init);
+                let mut params =
+                    self.acp_params(id, &meta, profile, Some(&sid), &child, ca, &init).await;
                 attach_cloud_v2_chat_id(&mut params, &session.id, &family);
                 session.loading.store(true, Ordering::SeqCst);
                 let res = if use_resume {
@@ -721,7 +723,7 @@ impl Hub {
         let loaded = forked_here || loaded;
         if !loaded {
             let had_history = session.read_meta(|m| m.agent_session_id.clone()).is_some();
-            let mut params = self.acp_params(id, &meta, profile, None, &child, ca, &init);
+            let mut params = self.acp_params(id, &meta, profile, None, &child, ca, &init).await;
             attach_cloud_v2_chat_id(&mut params, &session.id, &family);
             // The new session keeps cmux's rules, for a harness that takes them with it.
             let rules = crate::context_inventory::sends_session_rules(&params);
@@ -881,6 +883,7 @@ impl Hub {
                     if let Some(tier) = super::meta_effort::current(saved) {
                         params["_meta"] = json!({"reasoningEffort": tier});
                     }
+                    super::spawn::session_settings::send_cloud_mode(saved, &mut params);
                     params
                 })
                 .await
@@ -921,7 +924,10 @@ impl Hub {
                 tracing::info!(session = %session.id, "replay {id}: full access is off; kept the harness's own mode");
                 continue;
             }
-            let params = json!({"sessionId": sid, "configId": id, "value": value});
+            let mut params = json!({"sessionId": sid, "configId": id, "value": value});
+            if id == "model" {
+                super::spawn::session_settings::send_cloud_mode(saved, &mut params);
+            }
             let asked = super::full_access_bound::asked_option(&params);
             match child.request(method::SESSION_SET_CONFIG_OPTION, params).await {
                 Ok(res) => {

@@ -7,15 +7,14 @@ use crate::no_panic::{JsonExt, LockExt};
 
 mod agent_credentials;
 use agent_credentials::agent_credentials_update;
-mod attach_options;
-use attach_options::{attach_shows, hold_attach_filter};
 mod brief_start;
 mod briefs;
 pub(super) mod cancel_refused;
 mod composer;
+mod conditional;
 mod context;
 mod create_marks;
-mod events;
+pub(in crate::server) mod events;
 mod handoff_start;
 mod inference_route;
 mod info;
@@ -59,8 +58,6 @@ mod settled_attach_tests;
 #[path = "requests/sub_session_start_tests.rs"]
 mod sub_session_start_tests;
 mod successor;
-mod targets;
-use targets::{resolved_session, route_ask_below, route_bare_key};
 mod time_breakdown_gate;
 pub(super) use time_breakdown_gate::without as without_time_breakdown;
 mod turn_opener;
@@ -69,6 +66,11 @@ pub use workflow_dispatch::FEATURE as DURABLE_DISPATCH_FEATURE;
 mod disallowed_tools;
 #[path = "watches.rs"]
 mod watches;
+
+mod targets;
+use targets::{resolved_session, route_ask_below, route_bare_key};
+mod attach_options;
+use attach_options::{attach_shows, hold_attach_filter};
 
 /// A create's admission ask (`hub/admission.rs`): `forceAdmit`, the Chief's tag
 /// (`chief_asked`), whether the person asks (proven, or this app's pane).
@@ -212,6 +214,9 @@ pub(super) fn attach(hub: &Hub, conn: &Conn, id: &str) {
 /// takes the first copy's Stop.
 pub(super) fn cancel_on_connection(hub: &Hub, conn: &Conn, params: Option<&Value>) {
     let Some(params) = params else { return };
+    if crate::hub::cancel::conditional(params) {
+        return;
+    }
     if let Ok(key) = session_key(params)
         && let Ok(s) = hub.resolve(key)
     {
@@ -237,6 +242,11 @@ pub(super) async fn handle_notification(
     }
     match m {
         method::SESSION_CANCEL => {
+            // Guarded cancels require a local request and reply. Never
+            // forward them as plain Stop notifications to an older peer.
+            if crate::hub::cancel::conditional(&params) {
+                return;
+            }
             // Notifications have no response channel, but they still cross
             // the same origin/ownership boundary as request-form cancels,
             // the VM boundary's owner rule included (`hub/vm_boundary.rs`).
@@ -955,6 +965,10 @@ async fn handle_request_unstamped(
             "trigger connection accepts trigger/chat operations only",
         ));
     }
+    // Only the first line of a fresh stream can take it over (server/stream.rs).
+    if matches!(m, method::MUX_REMOTE_PIPE | crate::remote_circuit::METHOD) {
+        return Err(RpcError::method_not_found(&format!("{m} (fresh local stream only)")));
+    }
     if m == method::MUX_V2 {
         return Err(RpcError::method_not_found(method::MUX_V2));
     }
@@ -1049,9 +1063,8 @@ async fn prepare_request<'m>(
     (&'m str, Value, Option<Arc<crate::hub::Session>>, crate::hub::person::PersonVerdict),
     RpcError,
 > {
-    // A bare name or prefix on this machine's socket names the one live session here or on a
-    // peer; every check below reads the route it found (`hub/key_route.rs`).
-    if conn.origin == Origin::Local {
+    // A conditional operation requires the exact key before any routing.
+    if !conditional::check(hub, conn, m, &params)? && conn.origin == Origin::Local {
         route_bare_key(hub, m, &mut params)?;
     }
     // The app's pane answers as `LocalApp`; a Web or peer connection never reaches a child so.
@@ -1363,6 +1376,16 @@ async fn dispatch_request_with_identity(
         }
         return hub.search_history(&params, conn.origin != Origin::Peer).await;
     }
+    // Local guards have passed the ownership checks. Never wake,
+    // relocate or forward them to a daemon that may ignore the guard.
+    if conditional::check(hub, conn, m, &params)? {
+        if m == method::SESSION_PROMPT {
+            return heap(|| dispatch_method(hub, conn, m, params, resolved, received)).await;
+        }
+        let session = hub.resolve(session_key(&params)?)?;
+        heap(|| hub.conditional_cancel(&session, &params)).await?;
+        return Ok(json!({"accepted":true}));
+    }
     // Rows by key (`info.rs`) are answered here, a peer's from its mirror: never forwarded, and
     // refused when they name one session beside them.
     let rows_by_key =
@@ -1658,7 +1681,7 @@ async fn dispatch_method(
             Err(crate::hub::person::person_required("changing the workspace folders"))
         }
         method::MUX_NEW_CHAT_PICKS_SET if conn.is_person() => {
-            hub.person.set_new_chat_picks(&params)
+            hub.person.set_new_chat_picks(&params).inspect(|_| hub.refresh_new_chat_trio())
         }
         method::MUX_NEW_CHAT_PICKS_SET => {
             Err(crate::hub::person::person_required("changing the new chat picks"))
@@ -2131,9 +2154,7 @@ async fn dispatch_method(
                 steer_only: flag("steerOnly") == Some(true),
                 interrupt: steer && flag("interrupt") == Some(true),
                 steer_now: steer && flag("steerNow") == Some(true),
-                interrupt_turn: None,
-                fallback_steer_seq: None,
-                from_queue_turn: None,
+                interrupt_turn: s.guarded_steer(&params)?,
                 provenance,
                 // The peer's word only on a peer daemon's own link (`person_admitted`): a paired
                 // machine's client link is served as Peer too; its flag proves nothing.
@@ -2168,6 +2189,8 @@ async fn dispatch_method(
                 full_access_device: super::remote_guard::sending_device(conn, &params),
                 no_queue: false,
                 admitted: false,
+                fallback_steer_seq: None,
+                from_queue_turn: None,
                 send_now: false,
                 thread,
                 wake_or_fail: flag("wakeOrFail") == Some(true),
@@ -2531,7 +2554,7 @@ async fn dispatch_method(
             }
             Ok(json!({"policy":policy.to_string()}))
         }
-        "_acpmux/peers" => Ok(json!({"peers": hub.peers()})),
+        "_acpmux/peers" => Ok(super::place::peers(hub)),
         "_acpmux/host_health" => Ok(super::peer_status::host_health(hub, conn.origin).await),
         crate::peer::wg_learn::ADMIT => {
             super::peer_status::wireguard_admit(hub, conn.origin, &params).await
@@ -2989,9 +3012,7 @@ async fn dispatch_method(
         | method::MUX_ROUTE_TEST
         | method::MUX_ROUTE_DEFAULT_SET
         | method::MUX_CHAT_ROUTE_SET => {
-            if m == method::MUX_ROUTE_TEST && params["listModels"] == true && !conn.is_person() {
-                return Err(conn.person_only("checking a model connection"));
-            }
+            super::routes::check_access(m, conn, &params)?;
             let reply = heap(|| super::routes::handle(hub, conn.origin, m, &params)).await;
             if reply.is_ok() && super::connections::changes_connections(m) {
                 super::connections::announce_later(hub);
@@ -3011,11 +3032,7 @@ async fn dispatch_method(
         }
         method::MUX_CONNECTIONS_GROK_HOOK => Err(RpcError::method_not_found(m)),
         name if super::connections::METHODS.contains(&name) => {
-            // A connection's token goes to the person's app, never to an agent acpmux runs: only a
-            // connection that proved the person reads one (`connections::reads_token`).
-            if super::connections::reads_token(name) && !conn.is_person() {
-                return Err(conn.person_only("reading a connection's token"));
-            }
+            super::connections::check_access(name, conn)?;
             heap(|| super::connections::handle(hub, conn.origin, name, &params)).await
         }
         method::ACP_TRUST_GET | method::ACP_TRUST_SET => {

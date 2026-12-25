@@ -37,6 +37,9 @@ pub(super) enum Invocation {
     MachineRoutesToken,
     /// Ask the app to check this Mac for the active account before a cmux models request.
     InferenceToken,
+    /// Do not print a refreshed token when the bridge's backend has changed.
+    ForIssuer(String),
+    InferenceForIssuer(String),
 }
 
 /// One `auth.token` answer for a process of this cmux (the link's Cloud tunnel,
@@ -78,7 +81,7 @@ pub(super) fn app_token_in_for(
 /// The app's whole `auth.token` answer for `team` (the app's current team when `None`): what
 /// `cmux --json auth token` prints, expiry included. `Err` as [`app_token_in`].
 pub(super) fn app_token_answer(global: &GlobalArgs, team: Option<&str>) -> Result<Value, String> {
-    let mut stream = super::app::connect_command(&global).map_err(|error| {
+    let mut stream = super::app::connect_command(global).map_err(|error| {
         error.get("code").and_then(Value::as_str).unwrap_or("app.unreachable").to_owned()
     })?;
     let answer = super::app::request(
@@ -270,8 +273,16 @@ pub(super) fn parse(rest: &[String]) -> Result<Invocation, UsageError> {
     };
     let mut team = None;
     let mut purpose = None;
+    let mut issuer = None;
     let mut args = tail.iter();
     while let Some(arg) = args.next() {
+        if let Some(origin) = arg.strip_prefix("--expect-api-origin=") {
+            if origin.is_empty() || issuer.is_some() {
+                return Err(UsageError::new(app.unexpected_argument.replace("{value}", arg)));
+            }
+            issuer = Some(origin.to_owned());
+            continue;
+        }
         let selected = match arg.as_str() {
             "--machine-routes" => Some(Invocation::MachineRoutesToken),
             "--inference" => Some(Invocation::InferenceToken),
@@ -296,24 +307,45 @@ pub(super) fn parse(rest: &[String]) -> Result<Invocation, UsageError> {
         };
         team = Some(value.trim().to_owned());
     }
-    match (purpose, team) {
-        (Some(_), Some(_)) => {
-            Err(UsageError::new(app.unexpected_argument.replace("{value}", "--team")))
+    if team.is_some() && (purpose.is_some() || issuer.is_some()) {
+        return Err(UsageError::new(app.unexpected_argument.replace("{value}", "--team")));
+    }
+    match (purpose, issuer) {
+        (Some(Invocation::InferenceToken), Some(origin)) => {
+            Ok(Invocation::InferenceForIssuer(origin))
         }
+        (Some(_), Some(_)) => {
+            Err(UsageError::new(app.unexpected_argument.replace("{value}", "--machine-routes")))
+        }
+        (None, Some(origin)) => Ok(Invocation::ForIssuer(origin)),
         (Some(purpose), None) => Ok(purpose),
-        (None, team) => Ok(Invocation::Token { team: team.filter(|t| !t.is_empty()) }),
+        (None, None) => Ok(Invocation::Token { team: team.filter(|t| !t.is_empty()) }),
     }
 }
 
 impl Invocation {
     /// The app chooses the team for a purpose. Machine routes use its Cloud machines team,
     /// while inference must follow the active account's device verification and consent.
-    fn params(self) -> Option<Value> {
+    fn params(&self) -> Option<Value> {
         match self {
             Self::Help => None,
             Self::Token { team } => Some(Value::Object(request(team.as_deref()))),
             Self::MachineRoutesToken => Some(json!({ "purpose": "machine-routes" })),
-            Self::InferenceToken => Some(json!({ "purpose": "inference" })),
+            Self::ForIssuer(_) => Some(Value::Object(request(None))),
+            Self::InferenceToken | Self::InferenceForIssuer(_) => {
+                Some(json!({ "purpose": "inference" }))
+            }
+        }
+    }
+
+    fn accepts_issuer(&self, value: &Value) -> bool {
+        match self {
+            Self::ForIssuer(origin) | Self::InferenceForIssuer(origin) => {
+                matches_issuer(value, origin)
+            }
+            Self::Help | Self::Token { .. } | Self::MachineRoutesToken | Self::InferenceToken => {
+                true
+            }
         }
     }
 }
@@ -343,6 +375,14 @@ pub(super) fn token_line(value: &Value) -> Option<String> {
     (!token.is_empty() && !token.contains(char::is_whitespace)).then(|| format!("{token}\n"))
 }
 
+fn matches_issuer(value: &Value, expected: &str) -> bool {
+    !expected.is_empty()
+        && value
+            .get("api_origin")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.trim_end_matches('/') == expected)
+}
+
 pub(super) fn run(global: &GlobalArgs, invocation: Invocation) -> i32 {
     let messages = &crate::localization::catalog().auth_token;
     let Some(params) = invocation.params() else {
@@ -356,6 +396,9 @@ pub(super) fn run(global: &GlobalArgs, invocation: Invocation) -> i32 {
         Err(error) => return super::wire::print_local_error(&error, global.output, 3),
     };
     match super::app::request(&mut stream, "auth.token", params, AUTH_TOKEN_TIMEOUT) {
+        Ok(Ok(value)) if !invocation.accepts_issuer(&value) => {
+            super::app::failure("app.issuer_changed", messages.no_token, global.output, 1)
+        }
         Ok(Ok(value)) => match global.output {
             OutputMode::Quiet => 0,
             OutputMode::Json | OutputMode::JsonLines => {

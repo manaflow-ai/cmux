@@ -30,6 +30,7 @@ pub(super) fn session_meta(chat: &NewChat, workspace_key: &str) -> Map<String, V
         ("harness", &chat.harness),
         ("model", &chat.model),
         ("effort", &chat.effort),
+        ("serviceTier", &chat.service_tier),
         ("mode", &chat.mode),
         ("policy", &chat.policy),
         ("name", &chat.name),

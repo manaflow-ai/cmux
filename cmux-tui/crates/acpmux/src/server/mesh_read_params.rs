@@ -1,46 +1,8 @@
 //! Project mesh requests onto the same allowlist at both ends of the connection.
 
-use super::{RpcError, Value, hub_wait, json, method, pages};
+use super::{RpcError, Value, crossing, json, method};
 use crate::session_env::inference;
 use serde_json::Map;
-
-/// The params of an events read that go across. The session is the target's; nothing else is
-/// taken from the asker.
-const EVENT_PARAMS: &[&str] = &[
-    "afterSeq",
-    "beforeSeq",
-    "limit",
-    "kinds",
-    "maxBytes",
-    "recordMaxBytes",
-    "match",
-    "promptIndex",
-    "includeReplies",
-    "subagent",
-    "waitLogs",
-];
-
-/// The params of `m` that go across: a page's, a history's count of turns, else none.
-fn crossing(m: &str) -> &'static [&'static str] {
-    match m {
-        _ if pages(m) => EVENT_PARAMS,
-        method::MUX_INFO => {
-            &[crate::server::peer_forward::ROW_WILL_DO, "waitLogs", "omitTimeBreakdown"]
-        }
-        method::MUX_HISTORY => &["limit"],
-        method::MUX_SESSION_SEARCH => &["query", "role", "sinceMs", "limit", "withTurnTime"],
-        method::MUX_RENAME => &["newName", "to", "newHandle"],
-        method::MUX_RETRY => &["subagentId"],
-        method::MUX_SESSION_HOLD => &["held"],
-        method::MUX_TAG => &["set", "remove", "ttlSeconds"],
-        method::MUX_LAST => &["count"],
-        method::MUX_PERMISSION_GROUPS => &["groupId"],
-        method::MUX_WAIT => hub_wait::CROSSING,
-        method::SESSION_SET_MODEL => &["modelId"],
-        method::SESSION_SET_CONFIG_OPTION => &["configId", "value"],
-        _ => &[],
-    }
-}
 
 /// Only the selected route may cross with a model change. The receiving daemon supplies
 /// the session, harness and authority, even for a hand-crafted request that skipped the sender.

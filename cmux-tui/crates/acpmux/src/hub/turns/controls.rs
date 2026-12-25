@@ -48,6 +48,20 @@ impl Hub {
         // Nor does a switch out of the mode a narrower policy needs (`policy_mode.rs`).
         self.refuse_wider_mode_as(session, m, &params, granted).await?;
         let child = self.child_for(session).await?;
+        // A Cloud chat can first pick a cmux model after it starts. Check the very child
+        // receiving this request, including when the session was pooled or reattached.
+        if m == method::SESSION_SET_MODEL
+            || (m == method::SESSION_SET_CONFIG_OPTION && params["configId"] == "model")
+        {
+            session.read_meta(|meta| {
+                crate::hub::spawn::session_settings::send_cloud_mode(meta, &mut params);
+            });
+            if params.pointer("/_meta/acpmux/inferenceMode").is_some()
+                && !child.inference_mode.load(Ordering::Relaxed)
+            {
+                return Err(crate::hub::spawn::unsupported_cloud_mode());
+            }
+        }
         // Again once the agent is there (its start can take seconds): MDM may have forced full
         // access off since. A push after this ends the agent at the next prompt (`child_for`).
         if super::start_mode::requests_full_access(m, &params) && !off.allows_full_access() {
@@ -438,6 +452,10 @@ impl Hub {
                     .unwrap_or(false)
         };
         if at_spawn {
+            // This path only restarts a process. It cannot acknowledge Cloud routing metadata.
+            if inference_mode.is_some() {
+                return Err(crate::hub::spawn::unsupported_cloud_mode());
+            }
             session.meta.lock().unwrap().model_request = Some(model_id.to_owned());
             self.save_meta_answered(session)?;
             if automatic {

@@ -242,3 +242,28 @@ async fn a_cloud_or_local_cmux_retarget_carries_its_route_to_the_owner() {
         assert_eq!(params["_meta"]["acpmux"]["harness"], target);
     }
 }
+
+#[tokio::test]
+async fn a_local_live_fork_keeps_both_the_account_change_and_the_inference_mode() {
+    let hub = local_hub();
+    let chat = hub
+        .new_session(crate::hub::NewRequest {
+            cwd: Some(std::env::temp_dir()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    for route in [json!("selected-account"), Value::Null] {
+        let params = json!({
+            "sessionId": chat.id, "live": true, "harness": "cmux", "routeId": route,
+            "_meta": {"acpmux": {"inferenceMode": "free_zdr"}}
+        });
+        let fork = to_session_fork(&hub, &params).await.unwrap();
+        assert_eq!(fork.pointer("/_meta/acpmux/routeId"), Some(&route));
+        assert_eq!(fork["_meta"]["acpmux"]["inferenceMode"], "free_zdr");
+        let cut = json!({"sessionId": chat.id, "throughSeq": 1, "routeId": route});
+        let error = to_session_fork(&hub, &cut).await.unwrap_err();
+        assert!(error.message.contains("send them with live"));
+    }
+    hub.shutdown_all().await;
+}

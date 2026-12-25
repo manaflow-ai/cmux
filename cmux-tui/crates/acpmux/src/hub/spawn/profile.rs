@@ -59,6 +59,7 @@ impl Hub {
             codex.and_then(|launch| tools::person_entry_env(&servers, launch, &profile.env, id));
         let mut params = json!({"cwd": meta.cwd, "mcpServers": servers});
         crate::agent_tools::send_person_entry_env(&mut params, entry_env);
+        session_settings::send_cloud_mode(meta, &mut params);
         if let Some(dirs) = crate::hub::additional_dirs::acp_value(meta) {
             params.set(crate::hub::additional_dirs::FIELD, dirs);
         }

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 pub(in crate::hub) fn require_cloud_mode_feature(
     meta: &SessionMeta,
     init: &Value,
-) -> Result<(), crate::rpc::RpcError> {
+) -> Result<bool, crate::rpc::RpcError> {
     require_cloud_mode_feature_for(
         &meta.harness,
         meta.session_env.get(inference::KEY).map(String::as_str),
@@ -24,27 +24,28 @@ fn require_cloud_mode_feature_for(
     harness: &str,
     mode: Option<&str>,
     init: &Value,
-) -> Result<(), crate::rpc::RpcError> {
-    if harness != crate::config::CLOUD_V2_PROFILE || mode.is_none() {
-        return Ok(());
-    }
+) -> Result<bool, crate::rpc::RpcError> {
     let supported = init
         .pointer("/_meta/acpmux/features")
         .and_then(Value::as_array)
         .is_some_and(|features| features.iter().any(|f| f.as_str() == Some(inference::FIELD)));
-    if supported {
-        return Ok(());
+    if !supported && harness == crate::config::CLOUD_V2_PROFILE && mode.is_some() {
+        return Err(unsupported_cloud_mode());
     }
-    Err(crate::rpc::RpcError::invalid_params(
+    Ok(supported)
+}
+
+pub(in crate::hub) fn unsupported_cloud_mode() -> crate::rpc::RpcError {
+    crate::rpc::RpcError::invalid_params(
         "The selected inference route is unavailable in this Cloud ACP bridge.",
     )
     .with_data(json!({
         "reason": "peerFeature.unsupported",
         "features": [inference::FIELD],
-    })))
+    }))
 }
 
-pub(super) fn send_cloud_mode(meta: &SessionMeta, params: &mut Value) {
+pub(in crate::hub) fn send_cloud_mode(meta: &SessionMeta, params: &mut Value) {
     if meta.harness == crate::config::CLOUD_V2_PROFILE
         && let Some(mode) = meta.session_env.get(inference::KEY)
     {
@@ -68,6 +69,25 @@ pub(super) fn apply_env(
         }
         profile.env.insert(k.clone(), v.clone());
     }
+}
+
+/// Managed settings override even the final inline Claude settings. Apply the
+/// same launch and pre-exec checks to interactive and owner-bound cmux models.
+pub(super) fn apply_route(
+    meta: &SessionMeta,
+    profile: &mut HarnessProfile,
+    root: &std::path::Path,
+) -> Result<(), crate::rpc::RpcError> {
+    inference::apply(&meta.session_env, &meta.harness, profile)?;
+    if meta.session_env.contains_key(inference::KEY) && inference::local_harness(&meta.harness) {
+        if crate::claude_cloud_auth::managed_model_override(root, &profile.env, &meta.cwd) {
+            return Err(crate::rpc::RpcError::invalid_params(
+                "cmux models cannot use app credentials with managed Claude provider settings",
+            ));
+        }
+        profile.env.insert(crate::config::chief_builtins::cloud::OWNER_MODEL.into(), "1".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -511,6 +511,8 @@ async fn a_restored_local_cmux_chat_pins_its_route_at_the_spawn_boundary() {
         assert!(!result.env.contains_key(key));
     }
     assert_eq!(result.env["ANTHROPIC_CUSTOM_HEADERS"], "x-cmux-inference-mode: free_zdr");
+    let pinned = format!("{}/pinned", profile.env["ANTHROPIC_BASE_URL"]);
+    assert_eq!(result.env["ANTHROPIC_BASE_URL"], pinned);
     let settings =
         crate::claude_cloud_auth::flag_settings(&result.argv, home.path()).unwrap().unwrap();
     assert_eq!(settings["env"]["ANTHROPIC_CUSTOM_HEADERS"], "x-cmux-inference-mode: free_zdr");
@@ -524,4 +526,139 @@ async fn a_restored_local_cmux_chat_pins_its_route_at_the_spawn_boundary() {
     let result = hub.client_set_model_with_inference(&session, model, false, Some("free")).await;
     assert!(result.is_err());
     assert_eq!(session.meta().session_env[KEY], "free_zdr");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_explicit_inference_mode_keeps_the_chief_owner_and_issuer() {
+    use crate::config::chief_builtins::{APP_ROUTE, cloud::OWNER_MODEL};
+    use crate::session_env::inference;
+    use cmux_cloud_client::backend::Backend;
+    use std::collections::BTreeMap;
+
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    std::fs::create_dir(root.join("tui")).unwrap();
+    std::fs::write(root.join("tui/build-space"), "").unwrap();
+    let owner = root.join("owner cli");
+    let control = root.join("owner control.sock");
+    crate::test_exec::write_executable(
+        &owner,
+        format!(
+            r#"#!/bin/sh
+test "$1" = --app-socket && test "$2" = "{}" || exit 1
+printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
+"#,
+            control.display(),
+            Backend::Production.owner_api()
+        ),
+    );
+    let mut found = BTreeMap::new();
+    crate::config::add_cmux_models(
+        &mut found,
+        Some("claude".into()),
+        "/launcher/cmux",
+        Some(Backend::Development.platform().into()),
+    );
+    let profile = found.remove("cmux").unwrap();
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": META_SCHEMA, "id": "test", "name": "test", "harness": "cmux",
+        "cwd": root, "status": "idle", "createdAt": 1, "updatedAt": 1
+    }))
+    .unwrap();
+    let mut launch = profile.clone();
+    for (key, value) in [
+        (APP_ROUTE, "1".to_owned()),
+        ("CMUX_BIN", owner.display().to_string()),
+        ("CMUX_CHIEF_HOME", root.display().to_string()),
+        ("CMUX_CHIEF_OWNER_SOCKET", root.join("owner.sock").display().to_string()),
+        ("CMUX_SOCKET_PATH", control.display().to_string()),
+    ] {
+        launch.env.insert(key.into(), value);
+    }
+    requirements::prepare_chief_route(&meta, &mut launch, &profile, false, root).await.unwrap();
+    assert!(launch.env.contains_key(OWNER_MODEL));
+    let base = crate::byo_endpoint::cmux_models_base(Backend::Production.platform());
+    let mut ordinary = launch.clone();
+    inference::apply(&BTreeMap::new(), &meta.harness, &mut ordinary).unwrap();
+    assert_eq!(ordinary.env["ANTHROPIC_BASE_URL"], base);
+    let env = BTreeMap::from([(inference::KEY.into(), "free_zdr".into())]);
+    inference::apply(&env, &meta.harness, &mut launch).unwrap();
+    let settings = crate::claude_cloud_auth::flag_settings(&launch.argv, root).unwrap().unwrap();
+    let helper = settings["apiKeyHelper"].as_str().unwrap();
+    assert!(helper.contains(&control.display().to_string()));
+    assert!(helper.contains("--expect-api-origin="));
+    assert!(helper.contains(Backend::Production.owner_api()));
+    assert!(helper.ends_with(" --inference"));
+    assert_eq!(settings["env"]["ANTHROPIC_CUSTOM_HEADERS"], "x-cmux-inference-mode: free_zdr");
+    assert_eq!(settings["env"]["ANTHROPIC_BASE_URL"], format!("{base}/pinned"));
+    assert_eq!(launch.env["ANTHROPIC_BASE_URL"], format!("{base}/pinned"));
+
+    // An ordinary profile cannot use a forged internal marker to bypass the mode prompt.
+    let hub = hub(root);
+    hub.set_vm_marker_root(root.to_owned());
+    let mut forged = profile;
+    forged.env.insert(OWNER_MODEL.into(), "1".into());
+    let err = hub.spawn_profile_for(&meta, &forged, &BTreeMap::new()).await.unwrap_err();
+    assert!(err.message.contains("--inference-mode"));
+    let read = hub.read_profile_for(&meta, &forged, &BTreeMap::new()).await.unwrap();
+    assert!(!read.env.contains_key(OWNER_MODEL));
+}
+
+#[tokio::test]
+async fn local_inference_refuses_managed_or_chat_secret_provider_overrides() {
+    use crate::session_env::inference::KEY;
+    use cmux_cloud_client::backend::Backend;
+
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let hub = hub(root);
+    hub.set_vm_marker_root(root.to_owned());
+    let mut found = std::collections::BTreeMap::new();
+    crate::config::add_cmux_models(
+        &mut found,
+        Some("claude".into()),
+        "/app/cmux",
+        Some(Backend::Production.platform().to_owned()),
+    );
+    let profile = found.remove("cmux").unwrap();
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": META_SCHEMA, "id": "local-inference-override", "name": "local", "harness": "cmux",
+        "cwd": root, "status": "idle", "createdAt": 1, "updatedAt": 1,
+        "sessionEnv": {(KEY): "zdr"}
+    }))
+    .unwrap();
+    let dir = root.join("etc/claude-code/managed-settings.d");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("override.json");
+    let defaults = Default::default();
+    for key in ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"] {
+        std::fs::write(&path, json!({"env": {(key): "fixture-only"}}).to_string()).unwrap();
+        let err = hub.spawn_profile_for(&meta, &profile, &defaults).await.unwrap_err();
+        assert!(err.message.contains("managed"), "{key}");
+        std::fs::remove_file(&path).unwrap();
+    }
+    let launch = hub.spawn_profile_for(&meta, &profile, &defaults).await.unwrap();
+    let build =
+        || crate::agent::harness_command("cmux", &launch, root, None, Some((&meta.id, &meta.name)));
+    for key in ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"] {
+        let value = zeroize::Zeroizing::new(String::from("fixture-only"));
+        crate::chat_secrets::set(&meta.id, vec![(key.to_owned(), value)], None).unwrap();
+        let result = build();
+        crate::chat_secrets::clear(&meta.id);
+        assert!(result.is_err_and(|e| e.to_string().contains("chat secrets")), "{key}");
+    }
+    // The effective Claude home can change after the initial launch check.
+    let late = root.join("late-home");
+    std::fs::create_dir(&late).unwrap();
+    std::fs::write(
+        late.join("remote-settings.json"),
+        json!({"env": {"ANTHROPIC_CUSTOM_HEADERS": "fixture-only"}}).to_string(),
+    )
+    .unwrap();
+    let value = zeroize::Zeroizing::new(late.display().to_string());
+    crate::chat_secrets::set(&meta.id, vec![("CLAUDE_CONFIG_DIR".into(), value)], None).unwrap();
+    let result = build();
+    crate::chat_secrets::clear(&meta.id);
+    assert!(result.is_err_and(|e| e.to_string().contains("managed")));
 }

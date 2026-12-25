@@ -732,8 +732,7 @@ fn build_harness_command(
     // launch's env, not the thread's: a chat with secrets keys a shared server of its own, so
     // its MCP servers get them too and no other chat's process holds them (`codex_pool.rs`).
     cmd.env_remove(crate::config::chief_builtins::cloud::OWNER_MODEL);
-    let chief = (chief_route || compactor).then_some(profile);
-    crate::chat_secrets::apply_checked(&mut cmd, session_id, chief)?;
+    crate::chat_secrets::apply_checked(&mut cmd, session_id, Some(profile))?;
     crate::harness_limits::lift_claude(&mut cmd, profile, session.is_some(), !remote_environment);
     crate::antigravity_memory::apply_go_runtime_env(
         &mut cmd,
@@ -893,8 +892,7 @@ fn build_harness_command(
     // References, login environment, chat secrets and exclusions all
     // affect which remote-settings.json Claude reads. Recheck the
     // effective locations before returning a command with the app helper.
-    if chief.is_some_and(|p| p.env.contains_key(crate::config::chief_builtins::cloud::OWNER_MODEL))
-    {
+    if profile.env.contains_key(crate::config::chief_builtins::cloud::OWNER_MODEL) {
         let locations = command_env_with(&cmd, !remote_environment)
             .into_iter()
             .filter(|(key, _)| matches!(key.as_str(), "HOME" | "USER" | "CLAUDE_CONFIG_DIR"))
@@ -905,7 +903,7 @@ fn build_harness_command(
             cwd,
         ) {
             return Err(anyhow!(
-                "Chief cannot use the app's model credentials with managed Claude provider settings"
+                "cmux models cannot use app credentials with managed Claude provider settings"
             ));
         }
     }

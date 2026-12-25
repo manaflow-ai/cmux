@@ -132,7 +132,15 @@ pub(crate) fn apply(
     let unavailable =
         || RpcError::invalid_params("the selected cmux inference route is unavailable");
     let router = local_router(harness, profile);
+    // prepare_chief_route clears this marker before binding a built-in Chief or
+    // compactor to its owning app. Ordinary profiles cannot opt into that path.
+    let owner_bound =
+        cfg!(unix) && profile.env.contains_key(crate::config::chief_builtins::cloud::OWNER_MODEL);
     let Some(mode) = env.get(KEY) else {
+        // A Chief using its existing owner route has no interactive picker.
+        if owner_bound {
+            return Ok(());
+        }
         // A missing choice must never inherit a server default with different billing or privacy.
         if router.is_some() {
             return Err(RpcError::invalid_params(
@@ -151,6 +159,9 @@ pub(crate) fn apply(
         return Err(unavailable());
     }
     let base = router.ok_or_else(unavailable)?;
+    // Only the pinned endpoint requires a mode. Older routers ignore the header on
+    // /v1/messages and could silently retain a private chat. They must return 404 here.
+    let base = format!("{}/pinned", base.trim().trim_end_matches('/'));
     let headers = format!("x-cmux-inference-mode: {mode}");
     // Claude reads settings files over its environment. Pin the same route in its final
     // inline flag so a saved gateway, personal key or project header cannot override it.
@@ -159,11 +170,14 @@ pub(crate) fn apply(
     let flag: serde_json::Map<String, Value> =
         flag.and_then(|raw| serde_json::from_str(&raw).ok()).ok_or_else(unavailable)?;
     let helper = flag.get("apiKeyHelper").and_then(Value::as_str).ok_or_else(unavailable)?;
-    let helper = inference_helper(helper).ok_or_else(unavailable)?;
-    let pair = [
-        ("ANTHROPIC_BASE_URL".into(), base.to_owned()),
-        ("ANTHROPIC_API_KEY".into(), String::new()),
-    ];
+    let helper = if owner_bound {
+        // Preserve the app socket and issuer when switching the mint's purpose.
+        format!("{helper} --inference")
+    } else {
+        inference_helper(helper).ok_or_else(unavailable)?
+    };
+    let pair =
+        [("ANTHROPIC_BASE_URL".into(), base.clone()), ("ANTHROPIC_API_KEY".into(), String::new())];
     let mut settings = team_settings_map(Some(&flag), &pair, &headers);
     settings.insert("apiKeyHelper".into(), Value::String(helper));
     let at = rest.iter().position(|a| a == "--").unwrap_or(rest.len());
@@ -174,6 +188,7 @@ pub(crate) fn apply(
     for name in TEAM_CLEARS.into_iter().chain(["ANTHROPIC_API_KEY"]) {
         profile.env.remove(name);
     }
+    profile.env.insert("ANTHROPIC_BASE_URL".into(), base);
     profile.env.insert(HEADERS.into(), headers);
     Ok(())
 }

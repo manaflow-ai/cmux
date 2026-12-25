@@ -727,8 +727,6 @@ fn recipient(host: &str, key: &str) -> Target {
     }
 }
 
-/// The request body a read carries: the method and only the params the receiver takes.
-
 pub(crate) async fn read(
     mesh: &dyn crate::mesh::MeshHub,
     host: &str,

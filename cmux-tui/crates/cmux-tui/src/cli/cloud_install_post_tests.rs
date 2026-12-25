@@ -45,13 +45,13 @@ fn api(status: u16, reply: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
     (origin, seen)
 }
 
-fn run(input: Value) -> Value {
+fn test_runtime() -> tokio::runtime::Runtime {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(post(input.to_string().as_bytes()))
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+}
+
+fn run(input: Value) -> Value {
+    test_runtime().block_on(post(input.to_string().as_bytes()))
 }
 
 #[test]
@@ -227,13 +227,7 @@ fn the_platform_eligibility_read_is_a_bodyless_get() {
     let mut parsed = request(input.to_string().as_bytes()).unwrap();
     let (origin, seen) = api(200, "{}");
     parsed.url = format!("{origin}/{RETENTION}");
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let response = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(attempt(&parsed))
-        .unwrap();
+    let response = test_runtime().block_on(attempt(&parsed)).unwrap();
     assert_eq!(response.0, 200);
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 1);

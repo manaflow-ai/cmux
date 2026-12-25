@@ -4,30 +4,17 @@
 use super::*;
 use crate::claude_cloud_auth::cloud_without_route as no_route;
 
-mod launch;
 mod legacy_harness_state;
-mod requirements;
-mod session_settings;
 
 use crate::config::check_preset_args;
-pub(super) use session_settings::require_cloud_mode_feature;
 
-pub(super) fn launch_requires_claude_machine_login(meta: &SessionMeta) -> bool {
-    !launch_requires_claude_team(meta)
-        && (super::credentials::uses_claude_machine_login(meta)
-            || meta.session_env.get("CMUX_CLAUDE_AUTH").is_some_and(|auth| auth == "own"))
-}
-
-pub(super) fn launch_requires_claude_team(meta: &SessionMeta) -> bool {
-    meta.session_env.contains_key(crate::claude_cloud_auth::REQUIRED_TEAM)
-}
-
-/// `gate`: which check refused, so a failed start names it; every site once shared the bare
-/// `route.unavailable` (production probe, 2026-11-29 00:52Z, could not say which).
-pub(super) fn claude_route_unavailable(gate: &'static str) -> RpcError {
-    RpcError::invalid_params("The selected Claude model route is unavailable.")
-        .with_data(json!({"reason": "route.unavailable", "gate": gate}))
-}
+mod profile;
+mod requirements;
+pub(super) mod session_settings;
+pub(super) use requirements::{
+    claude_route_unavailable, launch_requires_claude_machine_login, launch_requires_claude_team,
+};
+pub(super) use session_settings::{require_cloud_mode_feature, unsupported_cloud_mode};
 
 impl Hub {
     /// `spawn_profile_for`, and the approval digest of the preset contents
@@ -36,6 +23,7 @@ impl Hub {
         &self,
         meta: &SessionMeta,
         forking: bool,
+        preparing_launch: bool,
         profile: &HarnessProfile,
         defaults_env: &std::collections::BTreeMap<String, String>,
         credential: Option<&crate::agent_credentials::AgentCredential>,
@@ -48,8 +36,16 @@ impl Hub {
             p.env.entry(k.clone()).or_insert_with(|| v.clone());
         }
         let mut prompt_file = None;
+        #[cfg(unix)]
+        let discovered;
+        #[cfg(unix)]
+        let mut trusted = std::borrow::Cow::Borrowed(profile);
         {
             let cfg = self.config.read().await;
+            #[cfg(unix)]
+            {
+                discovered = cfg.discovered.contains(&meta.harness);
+            }
             // The built-in Claude Code's or Codex's program, home, args and env from cmux
             // Settings (`agents.providers.*`, provider_settings.rs), read at each start; a
             // person's own profile keeps its own. Before the preset and the remote checks, so
@@ -59,6 +55,25 @@ impl Hub {
                 cfg.discovered.contains(&meta.harness),
             ) {
                 crate::provider_settings::Launch::current(provider).apply(&mut p, provider);
+                // The provider path is trusted, preset arguments are not.
+                #[cfg(unix)]
+                if meta.harness == crate::config::CMUX_MODELS_PROFILE
+                    && let Some(program) = p.argv.first()
+                    && let Some(exe) = trusted.to_mut().argv.first_mut()
+                {
+                    exe.clone_from(program);
+                }
+            }
+            // A local saved Chief can outlive its preset. Never launch
+            // it without the approved homes, tool scope and arguments.
+            if let Some(name) = &meta.preset
+                && !meta.remote_origin
+                && !cfg.presets.contains_key(name)
+                && crate::config::chief_builtins::parse(name).is_some()
+            {
+                return Err(RpcError::invalid_params(format!(
+                    "the acpmux preset {name} is not installed"
+                )));
             }
             if let Some(name) = &meta.preset
                 && let Some(preset) = cfg.presets.get(name)
@@ -114,6 +129,12 @@ impl Hub {
         for a in p.argv.iter_mut() {
             *a = expand_env_value(a, &meta.cwd, &home, &model);
         }
+        #[cfg(unix)]
+        if let std::borrow::Cow::Owned(expected) = &mut trusted
+            && let Some(program) = expected.argv.first_mut()
+        {
+            *program = expand_env_value(program, &meta.cwd, &home, &model);
+        }
         // An adopted chat that no profile's store holds runs on its own store.
         meta.apply_chat_store(&mut p.env);
         // The Cloud chat proof's model stub on this machine (key_check.rs CI_MODEL_STUB_FILE): the
@@ -124,13 +145,24 @@ impl Hub {
         }
         let requested_claude_team = launch_requires_claude_team(meta) && ci_model_stub.is_none();
         session_settings::apply_env(meta, requested_claude_team, &mut p);
+        #[cfg(unix)]
+        if preparing_launch {
+            requirements::restore_chief(meta, &mut p, profile, discovered, |path| {
+                expand_env_value(path, &meta.cwd, &home, &model)
+            })?;
+        } else {
+            p.env.remove(crate::config::chief_builtins::APP_ROUTE);
+            p.env.remove(crate::config::chief_builtins::COMPACTOR);
+            p.env.remove(crate::config::chief_builtins::cloud::OWNER_MODEL);
+        }
+        #[cfg(not(unix))]
+        p.env.remove(crate::config::chief_builtins::APP_ROUTE);
         // A chat a person started asks sr2 for its person reserve (`sr2_priority.rs`), decided
         // here from who created it, after the session env: never a profile's or request's.
         crate::sr2_priority::mark(&mut p.env, super::host_level::sr2_person(meta));
-        // A remote-origin chat with no answer of its own (a phone or Web client started it; one
-        // another Mac's daemon started carries that Mac's, `cmux_tools_answer.rs`) gets none of
-        // cmux's servers (`agent_tools::left_out`), and its person's own `cmux` entry gets `off`.
-        crate::agent_tools::remote_origin_answer(&mut p.env, meta.remote_origin);
+        // Remote Claude keeps `--strict-mcp-config`; ACP keeps tools at Linux `vmBoundary`.
+        let stripped = self.remote_agent_tools_stripped_for(meta, p.kind).await;
+        crate::agent_tools::remote_origin_answer(&mut p.env, stripped);
         // The person's per-agent switch (cmux#49395): a Claude Code or Codex chat switched off in
         // Settings > Agents gets the answer `off`.
         let agent = if crate::agent_tools::is_codex(meta, Some(&p)) {
@@ -856,7 +888,20 @@ impl Hub {
         if super::policy_mode::asks_opencode(meta, profile, default_policy) {
             p.env.insert(crate::opencode_ask::MARKER.to_owned(), "1".to_owned());
         }
-        crate::session_env::inference::apply(&meta.session_env, &meta.harness, &mut p)?;
+        #[cfg(unix)]
+        if preparing_launch {
+            requirements::prepare_chief_route(
+                meta,
+                &mut p,
+                &trusted,
+                discovered,
+                &self.vm_marker_root(),
+            )
+            .await?;
+        }
+        if preparing_launch {
+            session_settings::apply_route(meta, &mut p, &self.vm_marker_root())?;
+        }
         Ok((p, digest, account_home))
     }
 

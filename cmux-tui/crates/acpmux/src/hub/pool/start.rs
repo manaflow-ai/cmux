@@ -375,7 +375,8 @@ impl Hub {
                                 &child,
                                 &spec.answer,
                                 &init,
-                            ),
+                            )
+                            .await,
                         )
                         .await?,
                 )

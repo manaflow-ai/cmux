@@ -94,6 +94,7 @@ impl ChildAgent {
                 exit_seen: std::sync::atomic::AtomicBool::new(false),
                 exit: tokio::sync::Notify::new(),
             }),
+            inference_mode: Default::default(),
             all_tools: std::sync::atomic::AtomicBool::new(false),
             given_servers: std::sync::Mutex::new(None),
             launch: std::sync::Mutex::new(None),

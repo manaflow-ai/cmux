@@ -275,16 +275,16 @@ fn values(session: &str) -> Vec<(String, Zeroizing<String>)> {
 pub(crate) fn apply_checked(
     cmd: &mut tokio::process::Command,
     session: Option<&str>,
-    chief: Option<&crate::config::HarnessProfile>,
+    profile: Option<&crate::config::HarnessProfile>,
 ) -> anyhow::Result<()> {
     let Some(session) = session else { return Ok(()) };
     let secrets = values(session);
-    if let Some(profile) = chief
+    if let Some(profile) = profile
         && profile.env.contains_key(crate::config::chief_builtins::cloud::OWNER_MODEL)
         && secrets.iter().any(|(k, _)| crate::config::chief_builtins::cloud::reserved_model_key(k))
     {
         anyhow::bail!(
-            "Chief cmux models cannot combine app authentication with provider overrides in chat secrets"
+            "cmux models cannot combine app authentication with provider overrides in chat secrets"
         );
     }
     for (name, value) in secrets {
