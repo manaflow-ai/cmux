@@ -788,6 +788,27 @@ fn cmux_next_daemon_idle_ignores_reads_of_the_terminals_repository() {
     });
 }
 
+/// Drill: a slow start (3 to 8 s) moves the index backfill's one run (30 s after the daemon starts) into window 2 and
+/// the trim it arms into window 3; the trim of the setup is in window 1.
+#[test]
+fn cmux_next_drill_idle_after_a_slow_start() {
+    let daemon = Daemon::start("drill-slow");
+    std::thread::sleep(Duration::from_secs(5));
+    assert_idle(&daemon, || {});
+}
+
+/// Drill: the same slow start without the 30 s timer.
+#[test]
+fn cmux_next_drill_idle_after_a_slow_start_backfill_at_once() {
+    let daemon = Daemon::start_with_env(
+        "drill-slow-now",
+        Path::new("cmux-next.json"),
+        &[("CMUX_TUI_TEST_INDEX_BACKFILL_DELAY_MS", std::ffi::OsStr::new("0"))],
+    );
+    std::thread::sleep(Duration::from_secs(5));
+    assert_idle(&daemon, || {});
+}
+
 /// Starts a terminal, keeps the app's streams open, settles, then runs
 /// `during` across the quiet windows and fails when the daemon or a terminal
 /// host woke up (see [`woke`]).
@@ -880,6 +901,20 @@ fn assert_idle_in(daemon: &Daemon, cwd: Option<&Path>, during: impl FnOnce() + S
         if woke(&windows) {
             failures.push(line);
         }
+    }
+    for (n, pair) in threads.windows(2).enumerate() {
+        let ran: Vec<String> = pair[1]
+            .iter()
+            .filter(|(id, (_, after))| pair[0].get(id).map_or(true, |(_, before)| after > before))
+            .map(|(_, (name, _))| name.clone())
+            .collect();
+        let _ = writeln!(
+            std::io::stderr(),
+            "drill: {:?} window {}: {}",
+            daemon.dir,
+            n + 1,
+            ran.join(", ")
+        );
     }
     let periodic = periodic_threads(&threads);
     if !periodic.is_empty() {
