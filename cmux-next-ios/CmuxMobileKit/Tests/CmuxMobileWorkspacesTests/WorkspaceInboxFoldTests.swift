@@ -29,8 +29,10 @@ import Testing
             #expect(memo.rowsEvaluated - read <= members.count)
             #expect(section(inbox)?.group?.isCollapsed == collapsed, "the header does not show the fold")
             for ws in members { #expect(inbox.workspace(ws.id)?.group?.isCollapsed == collapsed) }
-            // The header and the rows it hides change: the list's model builds whole, not a row patch.
-            #expect(memo.lastPatch == nil && memo.lastPatchedRows == nil)
+            // The header and the rows it hides change: an update the list's model folds (the Metal list's) or builds
+            // whole (the UIKit list's), never a patch of rows in place.
+            #expect(memo.lastPatch?.folded == true && memo.lastPatch?.moved == false && memo.lastPatchedRows == nil)
+            #expect(memo.lastPatch?.rows == Set(members.map(\.id)))
             #expect(inbox == WorkspaceInbox(scope: .all, macs: Patch.macs, workspaces: store.workspaces))
         }
     }

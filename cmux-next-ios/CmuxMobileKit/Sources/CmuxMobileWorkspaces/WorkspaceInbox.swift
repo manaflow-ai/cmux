@@ -949,9 +949,13 @@ extension WorkspaceInbox {
             /// at the memo's `revision`): the memo updates those rows of its last inbox instead
             /// of building a new one. Not part of the input's equality.
             public var changedRows: (since: Int, ids: Set<String>)?
+            /// The rows the store spliced in and out since the memo's revision (`AppStore.rowSplice(since:)`): the
+            /// inbox is built whole, and its update is told (`lastPatch`). Not part of the input's equality.
+            public var splice: RowSplice?
 
             public init(scope: MacScope, macs: [MacDevice], workspaces: [Workspace], workspacesRevision: Int? = nil,
-                        query: String = "", context: Context = Context(), changedRows: (since: Int, ids: Set<String>)? = nil) {
+                        query: String = "", context: Context = Context(), changedRows: (since: Int, ids: Set<String>)? = nil,
+                        splice: RowSplice? = nil) {
                 self.scope = scope
                 self.macs = macs
                 self.workspaces = workspaces
@@ -959,6 +963,7 @@ extension WorkspaceInbox {
                 self.query = query
                 self.context = context
                 self.changedRows = changedRows
+                self.splice = splice
             }
 
             public static func == (a: Self, b: Self) -> Bool {
@@ -1001,6 +1006,13 @@ extension WorkspaceInbox {
             var rows: Set<String>
             var moved: Bool
             var runEnds: Set<String>
+            /// A group folded or opened (`PatchResult.folded`): its runs' headers and the rows they show changed.
+            var folded = false
+            /// A whole build after the store spliced rows in and out (`WorkspaceInbox.splicePatch`): the rows that
+            /// came and went. `rows` are those to model again.
+            var inserted: Set<String> = []
+            var removed: Set<String> = []
+            var spliced = false
         }
         private(set) var lastPatch: Patch?
         /// Changes when rows come or go (the store's set of workspace ids), not
@@ -1064,6 +1076,13 @@ extension WorkspaceInbox {
             }
             // The inbox this one replaces, held past the memo's own hold on it (`letGo`).
             var replaced = last?.inbox
+            // Rows the store spliced in and out, and nothing else of the input changed: the Metal list's model splices them.
+            if let splice = input.splice, let lastInput = last?.input, let old = replaced,
+               splice.revision == input.workspacesRevision, lastInput.workspacesRevision.map({ $0 &+ 1 }) == splice.revision,
+               lastInput.scope == input.scope, lastInput.query == input.query, lastInput.macs == input.macs,
+               lastInput.context == input.context {
+                lastPatch = WorkspaceInbox.splicePatch(from: old, to: inbox, splice: splice)
+            }
             last = (kept(input), inbox)
             Self.letGo(&replaced)
             return inbox
@@ -1110,9 +1129,10 @@ extension WorkspaceInbox {
                                            macs: input.macs, query: input.query, context: input.context) else { return nil }
             rowsEvaluated += changes.ids.count
             rowsSearched += result.searched
-            // A fold changes its run's header and hides or shows its rows: the list's model builds whole.
-            lastPatch = result.membership || result.folded || inbox.showsMacNames != before.showsMacNames ? nil
-                : Patch(rows: changes.ids, moved: result.moved, runEnds: result.runEnds)
+            // A fold changes its run's header and hides or shows its rows: the Metal list's model folds that run
+            // (`WorkspacesListFoldPatch`), the UIKit list's builds whole.
+            lastPatch = result.membership || inbox.showsMacNames != before.showsMacNames ? nil
+                : Patch(rows: changes.ids, moved: result.moved, runEnds: result.runEnds, folded: result.folded)
             // A row that moved or changed lists changes the sections: the list's model is built again.
             let sameShape = inbox.needsYou.map(\.id) == before.needsYou
                 && inbox.pinned.map(\.id) == before.pinned
