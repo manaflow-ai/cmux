@@ -168,7 +168,7 @@ jobs:
           echo "drill: path $GITHUB_WORKSPACE, CARGO_HOME=${CARGO_HOME:-unset}, $(nproc) cores, $free GiB free"
           [[ "$GITHUB_WORKSPACE" == /home/runner/work/* ]] || { echo "drill: wrong slot, stopped"; exit 1; }
           ((free >= 120)) || { echo "drill: too little room, stopped"; exit 1; }
-          python3 -I "$RUNNER_TEMP/drill-disk.py" 30 15 || { echo "drill: busy disk, stopped"; exit 1; }
+          python3 -I "$RUNNER_TEMP/drill-disk.py" 30 40 || { echo "drill: busy disk, stopped"; exit 1; }
           (for _ in $(seq 1 60); do python3 -I "$RUNNER_TEMP/drill-disk.py" 120; date -u +'drill: disk read at %T'; done > "$RUNNER_TEMP/drill-disk.log" 2>&1 &)
       - name: Drill, cmux-infra#10445 and #10505 over the laid copy
         if: matrix.variant != 'today'
