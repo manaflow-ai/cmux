@@ -22,6 +22,7 @@ use std::sync::atomic::AtomicU64;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use sha2::{Digest as _, Sha256};
 
+mod leftover;
 mod put;
 #[cfg(test)]
 mod put_tests;
@@ -360,6 +361,13 @@ impl Replica {
         }
         names.sort();
         for (name, is_dir) in names {
+            let name = match name.starts_with(TMP_MARK) && !is_dir {
+                true => match self.take_leftover(&dir, &name) {
+                    Some(copy) => copy,
+                    None => continue,
+                },
+                false => name,
+            };
             let rel = if dir_rel.is_empty() {
                 name
             } else {
