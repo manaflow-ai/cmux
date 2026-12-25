@@ -56,65 +56,108 @@ pub fn bgrx_rect_to_i420(
     h: usize,
     threads: usize,
 ) {
+    if w == 0 || h == 0 || dst.width == 0 {
+        return;
+    }
     let (dw, cw) = (dst.width, dst.width / 2);
-    let y_rows = dst.y[y * dw..(y + h) * dw].chunks_exact_mut(2 * dw);
-    let u_rows = dst.u[(y / 2) * cw..((y + h) / 2) * cw].chunks_exact_mut(cw);
-    let v_rows = dst.v[(y / 2) * cw..((y + h) / 2) * cw].chunks_exact_mut(cw);
+    let (Some(y_slice), Some(u_slice), Some(v_slice)) = (
+        dst.y.get_mut(y * dw..(y + h) * dw),
+        dst.u.get_mut((y / 2) * cw..((y + h) / 2) * cw),
+        dst.v.get_mut((y / 2) * cw..((y + h) / 2) * cw),
+    ) else {
+        return;
+    };
+    let y_rows = y_slice.chunks_exact_mut(2 * dw);
+    let u_rows = u_slice.chunks_exact_mut(cw);
+    let v_rows = v_slice.chunks_exact_mut(cw);
+
+    // Small rects or single-threaded calls convert inline with zero `Vec<Band>` allocation.
+    if threads <= 1 || w * h < 256 * 1024 {
+        for ((s, yy), (u, v)) in src.chunks_exact(2 * w * 4).zip(y_rows).zip(u_rows.zip(v_rows)) {
+            let (y0, y1) = yy.split_at_mut(dw);
+            if let (Some(y0), Some(y1), Some(u), Some(v)) = (
+                y0.get_mut(x..x + w),
+                y1.get_mut(x..x + w),
+                u.get_mut(x / 2..(x + w) / 2),
+                v.get_mut(x / 2..(x + w) / 2),
+            ) {
+                convert_rows(s, w, y0, y1, u, v);
+            }
+        }
+        return;
+    }
+
     let mut bands: Vec<Band> = src
         .chunks_exact(2 * w * 4)
         .zip(y_rows)
         .zip(u_rows.zip(v_rows))
-        .map(|((s, yy), (u, v))| {
+        .filter_map(|((s, yy), (u, v))| {
             let (y0, y1) = yy.split_at_mut(dw);
-            Band {
+            Some(Band {
                 src: s,
-                y0: &mut y0[x..x + w],
-                y1: &mut y1[x..x + w],
-                u: &mut u[x / 2..(x + w) / 2],
-                v: &mut v[x / 2..(x + w) / 2],
-            }
+                y0: y0.get_mut(x..x + w)?,
+                y1: y1.get_mut(x..x + w)?,
+                u: u.get_mut(x / 2..(x + w) / 2)?,
+                v: v.get_mut(x / 2..(x + w) / 2)?,
+            })
         })
         .collect();
-    // Small rects (the marker) are cheaper on one thread than the spawn cost.
-    if threads <= 1 || w * h < 256 * 1024 {
-        bands.iter_mut().for_each(|b| convert_band(b, w));
+    if bands.is_empty() {
         return;
     }
     let per = bands.len().div_ceil(threads);
     std::thread::scope(|s| {
         for chunk in bands.chunks_mut(per) {
-            s.spawn(move || chunk.iter_mut().for_each(|b| convert_band(b, w)));
+            s.spawn(move || {
+                for b in chunk {
+                    convert_rows(b.src, w, b.y0, b.y1, b.u, b.v);
+                }
+            });
         }
     });
 }
 
 #[inline(always)]
-fn luma(r: i32, g: i32, b: i32) -> u8 {
-    (((47 * r + 157 * g + 16 * b + 128) >> 8) + 16) as u8
+fn luma_u16(r: u16, g: u16, b: u16) -> u8 {
+    // Max value: (47 + 157 + 16) * 255 + 128 = 56,228 <= u16::MAX (exact match to i32).
+    (((47u16 * r + 157u16 * g + 16u16 * b + 128u16) >> 8) + 16u16) as u8
 }
 
-fn convert_band(b: &mut Band, w: usize) {
-    let (s0, s1) = b.src.split_at(w * 4);
+#[inline(always)]
+fn chroma_u_i16(r: i16, g: i16, b: i16) -> u8 {
+    // Range [-28,432 ..= 28,688] fits in i16 without overflow (exact match to i32).
+    (((-26i16 * r - 86i16 * g + 112i16 * b + 128i16) >> 8) + 128i16) as u8
+}
+
+#[inline(always)]
+fn chroma_v_i16(r: i16, g: i16, b: i16) -> u8 {
+    // Range [-28,432 ..= 28,688] fits in i16 without overflow (exact match to i32).
+    (((112i16 * r - 102i16 * g - 10i16 * b + 128i16) >> 8) + 128i16) as u8
+}
+
+fn convert_rows(src: &[u8], w: usize, y0: &mut [u8], y1: &mut [u8], u: &mut [u8], v: &mut [u8]) {
+    let (s0, s1) = src.split_at(w * 4);
     let pairs = s0.chunks_exact(8).zip(s1.chunks_exact(8));
     let outs =
-        b.y0.chunks_exact_mut(2)
-            .zip(b.y1.chunks_exact_mut(2))
-            .zip(b.u.iter_mut().zip(b.v.iter_mut()));
-    for ((p0, p1), ((ya, yb), (u, v))) in pairs.zip(outs) {
-        let px = |p: &[u8], o: usize| (i32::from(p[o + 2]), i32::from(p[o + 1]), i32::from(p[o]));
-        let (r00, g00, b00) = px(p0, 0);
-        let (r01, g01, b01) = px(p0, 4);
-        let (r10, g10, b10) = px(p1, 0);
-        let (r11, g11, b11) = px(p1, 4);
-        ya[0] = luma(r00, g00, b00);
-        ya[1] = luma(r01, g01, b01);
-        yb[0] = luma(r10, g10, b10);
-        yb[1] = luma(r11, g11, b11);
-        let r = (r00 + r01 + r10 + r11 + 2) >> 2;
-        let g = (g00 + g01 + g10 + g11 + 2) >> 2;
-        let bl = (b00 + b01 + b10 + b11 + 2) >> 2;
-        *u = (((-26 * r - 86 * g + 112 * bl + 128) >> 8) + 128) as u8;
-        *v = (((112 * r - 102 * g - 10 * bl + 128) >> 8) + 128) as u8;
+        y0.chunks_exact_mut(2).zip(y1.chunks_exact_mut(2)).zip(u.iter_mut().zip(v.iter_mut()));
+    for ((p0, p1), ((ya, yb), (uc, vc))) in pairs.zip(outs) {
+        let &[b00, g00, r00, _, b01, g01, r01, _] = p0 else { continue };
+        let &[b10, g10, r10, _, b11, g11, r11, _] = p1 else { continue };
+        let [ya0, ya1] = ya else { continue };
+        let [yb0, yb1] = yb else { continue };
+        let (r00, g00, b00) = (u16::from(r00), u16::from(g00), u16::from(b00));
+        let (r01, g01, b01) = (u16::from(r01), u16::from(g01), u16::from(b01));
+        let (r10, g10, b10) = (u16::from(r10), u16::from(g10), u16::from(b10));
+        let (r11, g11, b11) = (u16::from(r11), u16::from(g11), u16::from(b11));
+        *ya0 = luma_u16(r00, g00, b00);
+        *ya1 = luma_u16(r01, g01, b01);
+        *yb0 = luma_u16(r10, g10, b10);
+        *yb1 = luma_u16(r11, g11, b11);
+        let r = ((r00 + r01 + r10 + r11 + 2) >> 2) as i16;
+        let g = ((g00 + g01 + g10 + g11 + 2) >> 2) as i16;
+        let bl = ((b00 + b01 + b10 + b11 + 2) >> 2) as i16;
+        *uc = chroma_u_i16(r, g, bl);
+        *vc = chroma_v_i16(r, g, bl);
     }
 }
 
