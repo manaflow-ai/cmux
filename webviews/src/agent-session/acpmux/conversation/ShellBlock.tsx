@@ -14,7 +14,14 @@ import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type 
 import { useT } from "../i18n";
 import { outputWraps, useBlockWrap } from "./blockWrap";
 import { Lines, WrapButton } from "./BlockParts";
-import { lineCount, PREVIEW_LINES, SIDEWAYS_SCROLLER, usePreview, useSidewaysEdge } from "./blockPartsModel";
+import {
+  createHiddenLineCounter,
+  lineCount,
+  PREVIEW_LINES,
+  SIDEWAYS_SCROLLER,
+  usePreview,
+  useSidewaysEdge,
+} from "./blockPartsModel";
 import { useLineWindow } from "./lineWindow";
 import { commandFolder } from "./commandFolder";
 import { CopyButton } from "./CopyButton";
@@ -71,21 +78,20 @@ export function ShellBlock({
   const shaped = useMemo(() => outputWraps(raw.text), [raw.text]);
   const [wrap] = useBlockWrap("output", shaped);
   const body = useRef<HTMLPreElement>(null);
+  const countHidden = useMemo(() => createHiddenLineCounter(), []);
+  // Keep the absolute line offset for chunk identity as the live tail slides. The shown
+  // suffix and the full output have the same final newline, if any.
+  const shownStartLine = countHidden(raw.cut && raw.text && raw.shown ? raw.text.slice(0, -raw.shown.length) : "");
+  const shownLines = lineCount(raw.shown);
+  const lines = whole ? 0 : shownStartLine + shownLines;
   // Wrapped, a few printed lines can still take more than eight rows (one 10,000-character line):
   // they scroll in an eight-row box too, as a call's output does (outputViewport.ts).
-  const lines = whole ? 0 : lineCount(raw.text);
   const tall = useWrappedRows(body, wrap && lines > 0 && lines <= PREVIEW_LINES);
   const preview = usePreview(lines, reveal, tall);
   const marked = raw.cut || Boolean(cut && raw.shown);
-  // `outputTail` returns a suffix, so keep the source line number alongside it. Without this,
-  // every memoized chunk appears to start at line zero whenever the live 400-line lineWindow slides.
-  const shownStartLine =
-    raw.text && raw.shown && raw.shown !== raw.text
-      ? raw.text.slice(0, raw.text.length - raw.shown.length).split("\n").length - 1
-      : 0;
-  // Finished and cut to its box, it mounts only the lines in the box's view (lineWindow.ts).
-  const shownLines = useMemo(() => (raw.shown ? raw.shown.split("\n").length : 0), [raw.shown]);
-  const lineWindow = useLineWindow(body, shownLines, preview.cut && !live, t("shell.label"), lineCount(raw.shown));
+  // The line window includes the final empty split element, the accessible count does not.
+  const slots = shownLines + (raw.shown?.endsWith("\n") ? 1 : 0);
+  const lineWindow = useLineWindow(body, slots, preview.cut && !live, t("shell.label"), shownLines);
   useSidewaysEdge(body);
   // Following first, so the fade reads where the box ends up, not where it was.
   useFollowEnd(body, raw.shown, live && preview.cut);

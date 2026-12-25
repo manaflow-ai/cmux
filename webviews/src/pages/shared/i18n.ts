@@ -57,7 +57,7 @@ export function formatString(text: string, args: readonly string[]): string {
 
 export function createStrings(table: StringTable, tags: readonly string[] = appLanguages()): Strings {
   const language = resolveLanguage(tags, Object.keys(table));
-  followDocumentLanguage(Object.keys(table));
+  followDocumentLanguage(table);
   setDocumentLanguage(language);
   const local = table[language] ?? {};
   const english = table.en ?? {};
@@ -78,7 +78,7 @@ export function createStrings(table: StringTable, tags: readonly string[] = appL
 }
 
 // A document owns one languagechange listener, shared by every string table on the page.
-const documentLanguages = new WeakMap<Document, { available: readonly string[] }>();
+const documentLanguages = new WeakMap<Document, StringTable>();
 
 /** Updates the page metadata for the locale actually selected by its string catalog. */
 export function setDocumentLanguage(language: string): void {
@@ -88,12 +88,11 @@ export function setDocumentLanguage(language: string): void {
   root.dir = isRtlLanguage(language) ? "rtl" : "ltr";
 }
 
-function followDocumentLanguage(available: readonly string[]): void {
+function followDocumentLanguage(table: StringTable): void {
   const doc = globalThis.document;
   if (!doc?.documentElement || documentLanguages.has(doc)) return;
-  const state = { available };
-  documentLanguages.set(doc, state);
+  documentLanguages.set(doc, table);
   doc.defaultView?.addEventListener("languagechange", () => {
-    setDocumentLanguage(resolveLanguage(appLanguages(), state.available));
+    setDocumentLanguage(resolveLanguage(appLanguages(), Object.keys(table)));
   });
 }
