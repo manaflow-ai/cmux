@@ -411,12 +411,8 @@ class WorkflowTests(unittest.TestCase):
 
     def test_runs_on_owned_label_never_blacksmith_or_hosted(self):
         runs_on = workflow_jobs.single_runs_on(self.job)
-        # A literal (cmux#53974): the queue-management label, as on main. feat-cmux-next's copy follows with cmux#89180;
-        # until that is in, its old label passes too. GitHub's own machine only in another owner's copy of the repo.
-        self.assertIn(runs_on, (
-            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-gate-queue' }}",
-            "cmux-need-gate-control",
-        ))
+        # A literal (cmux#53974): the queue-management label. GitHub's own machine only in another owner's copy of the repo.
+        self.assertEqual(runs_on, "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-gate-queue' }}")
         self.assertNotIn("vars.", runs_on)
         for bad in ("blacksmith", "RUNNER_POOLS", "LINUX_RUNNER", "cmux-fleet-linux"):
             self.assertNotIn(bad, runs_on)

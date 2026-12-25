@@ -71,7 +71,6 @@ def metrics_from(fixture: dict[str, Any], window: Any, partial: tuple[str, ...] 
 CURRENT_WINDOW, PREVIOUS_WINDOW = report.windows(NOW, 6)
 
 
-ONE_LINUX_LABEL = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}"
 SECRET_LABEL = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}"
 
 class JobRowTests(unittest.TestCase):
@@ -644,17 +643,12 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn('- cron: "37 2,8,14,20 * * *"', self.text)
         self.assertIn("workflow_dispatch:", self.text)
 
-    def test_the_runner_is_the_secret_label_or_the_one_linux_label_it_replaces(self):
-        # The job holds App keys, so main's copy names cmux-need-secret, which no variable moves. feat-cmux-next's copy
-        # follows with cmux#89180; until that is in, its old line passes too. Then only SECRET_LABEL stays here.
-        # cmux's tests/runs_on_labels.py: imported here, since the infra tree (IN_INFRA_TREE) carries no copy of it.
-        import runs_on_labels  # noqa: PLC0415  (the one Linux label, with or without the overflow switch read)
-        lines = [line for line in self.text.splitlines() if line.strip().startswith("runs-on:")]
+    def test_the_runner_is_the_secret_label(self):
+        # The job holds App keys, so it names cmux-need-secret, which no variable moves.
+        lines = [line.strip() for line in self.text.splitlines() if line.strip().startswith("runs-on:")]
         self.assertTrue(lines)
         for line in lines:
-            if line.strip() == f"runs-on: {SECRET_LABEL}":
-                continue
-            self.assertTrue(runs_on_labels.is_one_linux_label(line, ONE_LINUX_LABEL), line)
+            self.assertEqual(line, f"runs-on: {SECRET_LABEL}")
 
     def test_it_can_read_runs_and_write_issue_comments_but_not_cancel(self):
         self.assertIn("\npermissions: {}\n", self.text)
