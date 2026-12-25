@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51786069222",
+  "recorded_at": "2026-12-25T12:50:58Z",
+  "reason": "cmux-tui 4d66285d38ae changes the image's cmux-tui (pinned 9a388cd24ae6)",
+  "dry_run": false,
+  "cmux_tui": "4d66285d38aed87f8fc8f666f05ad4269a7ac132",
+  "fixes": [
+    {
+      "sha": "4d66285d38aed87f8fc8f666f05ad4269a7ac132",
+      "mergedAt": "2026-12-25T12:13:01Z",
+      "subject": "acpmux: a chat you move keeps its model, effort and mode (#88821)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T12:50:58Z",
+    "snapshot_id": "sh-35fd775ab21c4887a406bc42de8b9a5b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51786069222): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2e13207c993025cfbe63a6b725122818fbcc521a",
+    "image": "cloud-native-auto-4d66285d-51786069222-1",
+    "revision": "ci-51786069222-1",
+    "at": "2026-12-25T12:50:58Z"
+  },
+  "rolled_back": false
+}
