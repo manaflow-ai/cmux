@@ -2,9 +2,11 @@
 //! row may land beside or into. One test per source kind; each assertion names its cell.
 //!
 //! The rule: a pinned row is a workspace or group at the top level of a top section (the Pinned band). Every other
-//! row is unpinned, a member of a pinned group too. A drag never pins or unpins: pinned rows reorder among the
-//! pinned rows of their section, and unpinned rows land wherever unpinned rows rest, the list and the inside of
-//! any group, pinned or not.
+//! row is unpinned, an unmarked member of a pinned group too. A drag never pins a row and never takes a pinned row
+//! out of its tier: pinned rows reorder among the pinned rows of their section, and unpinned rows land wherever
+//! unpinned rows rest, the list and the inside of any group, pinned or not. Inside the Pinned band a pinned
+//! workspace also joins the band's groups, pinned there by the member's mark, and a member carrying the mark comes
+//! back out to the band's top level.
 
 use std::collections::BTreeMap;
 
@@ -33,6 +35,8 @@ const FOLDED: &str = "grp_folded";
 const PINNED_GROUP: &str = "grp_pinned";
 const PINNED_MEMBERS: [&str; 2] = ["m1", "m2"];
 const LAST_PINNED_GROUP: &str = "grp_pinned_last";
+/// A pinned group with no member (`fixture_with_pins_in_the_band`).
+const EMPTY_PINNED_GROUP: &str = "grp_pinned_empty";
 
 fn minter() -> impl FnMut() -> ItemId {
     let mut n = 0;
@@ -120,6 +124,11 @@ fn fixture() -> Doc {
 }
 
 fn rows(doc: &Doc) -> Vec<Row> {
+    rows_folding(doc, &[FOLDED])
+}
+
+/// The rows with the groups `folded` drawn folded.
+fn rows_folding(doc: &Doc, folded: &[&str]) -> Vec<Row> {
     let live = all_workspaces()
         .into_iter()
         .map(|id| (A, id))
@@ -130,7 +139,8 @@ fn rows(doc: &Doc) -> Vec<Row> {
             title: None,
         })
         .collect();
-    view(doc, &ViewRequest { live, collapsed: Some(vec![FOLDED.into()]), ..ViewRequest::default() })
+    let collapsed = Some(folded.iter().map(|group| group.to_string()).collect());
+    view(doc, &ViewRequest { live, collapsed, ..ViewRequest::default() })
 }
 
 /// The acceptance of every row for a drag of `items`.
@@ -147,6 +157,14 @@ fn cell(table: &BTreeMap<String, Acceptance>, row: &str, sides: bool, into: bool
     if !sides && !into {
         assert_eq!(got.refusal.as_deref(), Some("pinned"), "{cell}: {row} says why");
     }
+}
+
+/// Asserts the gaps before and after the row `row`, which takes no drop into it and refuses nothing.
+#[track_caller]
+fn gaps(table: &BTreeMap<String, Acceptance>, row: &str, wanted: (bool, bool), cell: &str) {
+    let got = table.get(row).unwrap_or_else(|| panic!("{cell}: no row {row}"));
+    assert_eq!((got.before, got.after), wanted, "{cell}: beside {row}: {got:?}");
+    assert!(!got.into && got.refusal.is_none(), "{cell}: {row}: {got:?}");
 }
 
 /// The cells an unpinned workspace shares, wherever it starts: the list, any group, never the pinned rows.
@@ -204,32 +222,230 @@ fn a_member_of_a_pinned_group_is_an_unpinned_row() {
 }
 
 #[test]
-fn a_pinned_workspace_reorders_among_the_pinned_rows_only() {
+fn a_pinned_workspace_reorders_among_the_pinned_rows_and_joins_the_pinned_groups() {
     let doc = fixture();
     let table = table(&doc, &[ws("p1")]);
     cell(&table, &ws("p2"), true, false, "pinned workspace -> beside a pinned workspace");
-    // Beside a pinned group is the band's top level; into it would drop the pin.
+    // Beside a pinned group is the band's top level; onto its header it joins the group, pinned there.
+    cell(&table, PINNED_GROUP, true, true, "pinned workspace -> beside a pinned group and into it");
     cell(
         &table,
-        PINNED_GROUP,
+        LAST_PINNED_GROUP,
         true,
-        false,
-        "pinned workspace -> beside a pinned group, not into it",
+        true,
+        "pinned workspace -> after the final pinned item, and into it",
     );
-    cell(&table, LAST_PINNED_GROUP, true, false, "pinned workspace -> after the final pinned item");
-    for member in ["m1", "m2", "n1"] {
-        cell(
-            &table,
-            &ws(member),
-            false,
-            false,
-            "pinned workspace -> beside a member of a pinned group",
-        );
-    }
+    // Between a group's members too. Under a last member that is not pinned the gap is the band's, after the
+    // group: the end of the pinned rows stays in reach when a group ends them.
+    cell(&table, &ws("m1"), true, false, "pinned workspace -> beside a member of a pinned group");
+    gaps(&table, &ws("m2"), (true, false), "pinned workspace -> the last member of a pinned group");
+    gaps(
+        &table,
+        &ws("n1"),
+        (true, false),
+        "pinned workspace -> the last pinned group's one member",
+    );
     for row in [ws("w1"), ws("w3"), ws("g1"), GROUP.into(), EMPTY.into(), FOLDED.into()] {
         cell(&table, &row, false, false, "pinned workspace -> the list");
     }
     assert!(!table[&machine_section_id(A)].into, "a machine section unpins nothing");
+}
+
+/// The fixture with m1 pinned inside the first pinned group, w2 moved in under m2 (the group: m1 pinned, m2,
+/// w2), g1 pinned inside the list's open group, and a pinned group with no member at the band's end.
+fn fixture_with_pins_in_the_band() -> Doc {
+    let mut doc = fixture();
+    let under_m2 = Target {
+        section: PINNED_SECTION_ID.into(),
+        parent: Some(PINNED_GROUP.into()),
+        after: Some(ws("m2")),
+        ..Target::default()
+    };
+    apply(
+        &mut doc,
+        &[
+            Op::Pin { items: vec![ws("m1"), ws("g1")] },
+            Op::Move { items: vec![ws("w2")], to: under_m2 },
+            group(EMPTY_PINNED_GROUP, vec![]),
+            Op::Pin { items: vec![EMPTY_PINNED_GROUP.into()] },
+        ],
+    );
+    check(&doc).expect("the fixture passes the invariants");
+    for member in ["m1", "g1"] {
+        assert!(
+            doc.item(&ws(member)).is_some_and(Item::pinned_in_group),
+            "{member} is pinned in its group"
+        );
+    }
+    let (band, groups) = pinned_state(&doc);
+    assert_eq!(band, PINNED.map(ws).to_vec());
+    assert_eq!(groups[PINNED_GROUP], vec![ws("m1"), ws("m2"), ws("w2")]);
+    assert!(groups[EMPTY_PINNED_GROUP].is_empty(), "the empty group is pinned");
+    doc
+}
+
+/// The three states of a pinned group a pinned workspace is dragged into: open with members, folded, empty.
+#[test]
+fn a_pinned_workspace_is_taken_by_a_pinned_group_open_folded_or_empty() {
+    let doc = fixture_with_pins_in_the_band();
+    let open = table(&doc, &[ws("p1")]);
+    cell(&open, PINNED_GROUP, true, true, "pinned workspace -> an open pinned group's header");
+    cell(&open, &ws("m1"), true, false, "pinned workspace -> beside a pinned member");
+    cell(
+        &open,
+        &ws("m2"),
+        true,
+        false,
+        "pinned workspace -> between two members under the pinned one",
+    );
+    gaps(
+        &open,
+        &ws("w2"),
+        (true, false),
+        "pinned workspace -> the group's last member, not pinned",
+    );
+    cell(&open, EMPTY_PINNED_GROUP, true, true, "pinned workspace -> an empty pinned group");
+
+    let folded =
+        accept::drag_begin(&doc, &rows_folding(&doc, &[FOLDED, PINNED_GROUP]), &[ws("p1")]);
+    cell(&folded, PINNED_GROUP, true, true, "pinned workspace -> a folded pinned group");
+    assert!(!folded.contains_key(&ws("m1")), "a folded group draws no member row");
+
+    // Two pinned workspaces in one drag go the same way.
+    let both = table(&doc, &[ws("p1"), ws("p2")]);
+    cell(&both, PINNED_GROUP, true, true, "two pinned workspaces -> a pinned group");
+    cell(
+        &both,
+        &ws("m2"),
+        true,
+        false,
+        "two pinned workspaces -> between a pinned group's members",
+    );
+}
+
+/// A group whose every member is pinned ends with a pinned member: the gap after it is the group's.
+#[test]
+fn a_pinned_workspace_lands_after_a_pinned_groups_last_pinned_member() {
+    let mut doc = fixture();
+    apply(&mut doc, &[Op::Pin { items: vec![ws("n1")] }]);
+    let table = table(&doc, &[ws("p1")]);
+    cell(&table, &ws("n1"), true, false, "pinned workspace -> beside a group's one pinned member");
+}
+
+#[test]
+fn a_pinned_member_of_a_pinned_group_comes_out_to_the_bands_top_level() {
+    let doc = fixture_with_pins_in_the_band();
+    let table = table(&doc, &[ws("m1")]);
+    // The way out: beside every pinned row, its own group's header too.
+    for row in [ws("p1"), ws("p2")] {
+        cell(&table, &row, true, false, "pinned member -> beside a pinned workspace");
+    }
+    for group in [PINNED_GROUP, LAST_PINNED_GROUP, EMPTY_PINNED_GROUP] {
+        cell(&table, group, true, true, "pinned member -> beside a pinned group and into it");
+    }
+    // Inside the band's groups it rests with the pinned members; under a last member that is not pinned the
+    // gap is the band's.
+    cell(&table, &ws("m2"), true, false, "pinned member -> between its group's members");
+    gaps(&table, &ws("w2"), (true, false), "pinned member -> its group's last member");
+    gaps(&table, &ws("n1"), (true, false), "pinned member -> another pinned group's last member");
+    // The list takes it as before (there the reducer drops the mark): this change opens no place below the band
+    // and closes none.
+    cell(&table, &ws("w1"), true, false, "pinned member -> the list");
+    cell(&table, GROUP, true, true, "pinned member -> a group of the list");
+
+    // A pinned workspace and a pinned member of a band group in one drag: both are the band's pins, so they move
+    // inside the band and nowhere else.
+    let both = self::table(&doc, &[ws("p1"), ws("m1")]);
+    cell(
+        &both,
+        &ws("p2"),
+        true,
+        false,
+        "pinned workspace + pinned member -> beside a pinned workspace",
+    );
+    cell(
+        &both,
+        LAST_PINNED_GROUP,
+        true,
+        true,
+        "pinned workspace + pinned member -> a pinned group",
+    );
+    for row in [ws("w1"), ws("g2"), GROUP.to_string()] {
+        cell(&both, &row, false, false, "pinned workspace + pinned member -> the list");
+    }
+}
+
+/// What this change leaves refused: every way across the line between the pinned rows and the list.
+#[test]
+fn the_line_between_the_pinned_rows_and_the_list_still_refuses() {
+    let doc = fixture_with_pins_in_the_band();
+    // A pinned workspace: no row of the list, no group of the list, no machine section.
+    let pinned = table(&doc, &[ws("p1")]);
+    for row in [ws("w1"), ws("w3"), ws("g1"), ws("g2"), ws("f1")] {
+        if let Some(got) = pinned.get(&row) {
+            assert!(!got.before && !got.into && !got.after, "pinned workspace -> {row}: {got:?}");
+            assert_eq!(got.refusal.as_deref(), Some("pinned"), "{row} says why");
+        }
+    }
+    for group in [GROUP, EMPTY, FOLDED] {
+        cell(&pinned, group, false, false, "pinned workspace -> a group of the list");
+    }
+    assert!(!pinned[&machine_section_id(A)].into, "a machine section unpins nothing");
+
+    // A member pinned inside a group of the list is not the band's: the band's top level does not take it.
+    let listed = table(&doc, &[ws("g1")]);
+    for row in [ws("p1"), ws("p2")] {
+        cell(
+            &listed,
+            &row,
+            false,
+            false,
+            "pinned member of a list group -> beside a pinned workspace",
+        );
+    }
+    cell(
+        &listed,
+        PINNED_GROUP,
+        false,
+        true,
+        "pinned member of a list group -> a pinned group, never beside it",
+    );
+    if let Some(header) = listed.get(PINNED_SECTION_ID) {
+        assert!(!header.into, "the Pinned header takes no row of the list: {header:?}");
+    }
+
+    // A member of a pinned group with no mark is an unpinned row, as it was.
+    let plain = table(&doc, &[ws("m2")]);
+    cell(
+        &plain,
+        &ws("p1"),
+        false,
+        false,
+        "unmarked member of a pinned group -> beside a pinned workspace",
+    );
+    cell(
+        &plain,
+        PINNED_GROUP,
+        false,
+        true,
+        "unmarked member of a pinned group -> beside its group",
+    );
+
+    // A pinned workspace with a plain one, or with an unmarked member of a pinned group: nowhere.
+    for other in ["w1", "m2"] {
+        let dragged = [ws("p1"), ws(other)];
+        let mixed = table(&doc, &dragged);
+        for (row, got) in &mixed {
+            if !dragged.contains(row) {
+                assert!(!got.before && !got.into && !got.after, "p1 + {other} -> {row}: {got:?}");
+            }
+        }
+    }
+
+    // A pinned group does not join another pinned group.
+    let group = table(&doc, &[LAST_PINNED_GROUP.into()]);
+    cell(&group, PINNED_GROUP, true, false, "pinned group -> beside a pinned group, not into it");
+    assert!(!group[&ws("m1")].before, "a pinned group does not nest by a gap");
 }
 
 #[test]
@@ -390,6 +606,16 @@ fn the_top_section_is_a_tier_of_its_own_and_its_groups_members_are_unpinned() {
     );
     cell(&from_list, &ws("m2"), true, false, "plain workspace -> beside a member of a Top group");
 
+    // The Pinned band's groups take the band's own pinned workspaces: Top and Pinned still trade nothing.
+    let from_pinned = table(&doc, &[ws("p1")]);
+    cell(&from_pinned, LAST_PINNED_GROUP, true, true, "pinned workspace -> a pinned group");
+    cell(&from_pinned, PINNED_GROUP, false, false, "pinned workspace -> a Top group");
+    cell(&from_pinned, &ws("m1"), false, false, "pinned workspace -> a member of a Top group");
+    let from_top = table(&doc, &[ws("p2")]);
+    cell(&from_top, PINNED_GROUP, true, false, "Top workspace -> beside a Top group, not into it");
+    cell(&from_top, LAST_PINNED_GROUP, false, false, "Top workspace -> a pinned group");
+    cell(&from_top, &ws("n1"), false, false, "Top workspace -> a member of a pinned group");
+
     let from_group = table(&doc, &[PINNED_GROUP.into()]);
     cell(&from_group, &ws("p2"), true, false, "Top group -> beside a Top row");
     cell(&from_group, &ws("p1"), false, false, "Top group -> beside a pinned row");
@@ -399,7 +625,11 @@ fn the_top_section_is_a_tier_of_its_own_and_its_groups_members_are_unpinned() {
 
 /// The rows as a list of 20-point rows 4 points apart, with the drag table of `items`: what a drag asks.
 fn drag_geometry(doc: &Doc, items: &[ItemId]) -> geometry::Geometry {
-    let rows = rows(doc);
+    drag_geometry_of(doc, &rows(doc), items)
+}
+
+/// [`drag_geometry`] over `rows` (a view with other groups folded).
+fn drag_geometry_of(doc: &Doc, rows: &[Row], items: &[ItemId]) -> geometry::Geometry {
     let slots = rows
         .iter()
         .zip(0u32..)
@@ -417,7 +647,7 @@ fn drag_geometry(doc: &Doc, items: &[ItemId]) -> geometry::Geometry {
             collapsed: row.collapsed,
         })
         .collect();
-    let table = accept::drag_begin(doc, &rows, items)
+    let table = accept::drag_begin(doc, rows, items)
         .into_iter()
         .map(|(key, got)| {
             let Acceptance { before, into, after, refusal } = got;
@@ -512,6 +742,139 @@ fn at_the_end_of_the_pinned_rows_each_kind_of_row_lands_in_its_own_tier() {
     for y in [g2 + 19.8, g2 + 22.0] {
         assert_eq!(drop_at(&list, y), Some(after_the_group.clone()), "under g2 at +{}", y - g2);
     }
+}
+
+/// The reducer's target of a drop the geometry named.
+fn move_to(target: &geometry::Target) -> Target {
+    Target {
+        section: target.section.clone(),
+        parent: target.parent.clone(),
+        before: target.before.clone(),
+        after: target.after.clone(),
+        index: target.index.map(i64::from),
+    }
+}
+
+/// A pinned workspace held over each state of a pinned group, as a drag asks, and dropped: it is the group's
+/// member, pinned there by the member's mark, with the group's pinned members, and the band's top level lists it
+/// no more.
+#[test]
+fn a_pinned_workspace_dropped_into_a_pinned_group_is_pinned_inside_it() {
+    let doc = fixture_with_pins_in_the_band();
+    let inside = |group: &str, before: Option<&str>| geometry::Target {
+        section: PINNED_SECTION_ID.into(),
+        parent: Some(group.into()),
+        before: before.map(ws),
+        ..geometry::Target::default()
+    };
+    let open = drag_geometry(&doc, &[ws("p1")]);
+    let folded = drag_geometry_of(&doc, &rows_folding(&doc, &[FOLDED, PINNED_GROUP]), &[ws("p1")]);
+    let top = |row: &str| row_top(&open, row);
+    // Each state: the drop the geometry names at the pointer, the drop wanted, the group's members afterwards.
+    let last_of_the_pins = vec!["m1", "p1", "m2", "w2"];
+    let cases = [
+        (
+            "open, onto the header",
+            drop_at(&open, top(PINNED_GROUP) + 10.0),
+            inside(PINNED_GROUP, None),
+            last_of_the_pins.clone(),
+        ),
+        (
+            "open, the header's lower quarter",
+            drop_at(&open, top(PINNED_GROUP) + 18.0),
+            inside(PINNED_GROUP, Some("m1")),
+            vec!["p1", "m1", "m2", "w2"],
+        ),
+        (
+            "open, between the pinned member and the next",
+            drop_at(&open, top(&ws("m2")) + 5.0),
+            inside(PINNED_GROUP, Some("m2")),
+            last_of_the_pins.clone(),
+        ),
+        (
+            "open, between two members that are not pinned",
+            drop_at(&open, top(&ws("w2")) + 5.0),
+            inside(PINNED_GROUP, Some("w2")),
+            last_of_the_pins.clone(),
+        ),
+        (
+            "folded",
+            drop_at(&folded, row_top(&folded, PINNED_GROUP) + 10.0),
+            inside(PINNED_GROUP, None),
+            last_of_the_pins,
+        ),
+        (
+            "empty",
+            drop_at(&open, top(EMPTY_PINNED_GROUP) + 10.0),
+            inside(EMPTY_PINNED_GROUP, None),
+            vec!["p1"],
+        ),
+    ];
+    for (state, got, wanted, members) in cases {
+        assert_eq!(got.as_ref(), Some(&wanted), "{state}: the drop the geometry names");
+        let group = wanted.parent.as_deref().expect("a group");
+        let mut after = doc.clone();
+        apply(&mut after, &[Op::Move { items: vec![ws("p1")], to: move_to(&wanted) }]);
+        check(&after).expect("the document passes the invariants");
+        let item = after.item(&ws("p1")).expect("p1 is placed");
+        assert_eq!(
+            (item.section.as_str(), item.parent.as_deref()),
+            (PINNED_SECTION_ID, Some(group)),
+            "{state}: a member of the group"
+        );
+        assert!(item.pinned_in_group(), "{state}: it keeps its pin, as the member's mark");
+        let (band, groups) = pinned_state(&after);
+        assert_eq!(band, vec![ws("p2")], "{state}: the band's top level lists it no more");
+        let members: Vec<ItemId> = members.into_iter().map(ws).collect();
+        assert_eq!(
+            groups[group], members,
+            "{state}: with the pinned members, which the group lists first"
+        );
+    }
+    // Under the group's last member, which is not pinned: the band's own gap, after the group.
+    let after_the_group = geometry::Target {
+        section: PINNED_SECTION_ID.into(),
+        after: Some(PINNED_GROUP.into()),
+        ..geometry::Target::default()
+    };
+    for y in [15.0, 19.8, 22.0] {
+        assert_eq!(
+            drop_at(&open, top(&ws("w2")) + y),
+            Some(after_the_group.clone()),
+            "under the last member at +{y}"
+        );
+    }
+}
+
+/// The way back: a member carrying the pin mark in a pinned group, dropped at the band's top level, is a pinned
+/// workspace there by its place.
+#[test]
+fn a_pinned_member_dropped_at_the_bands_top_level_is_a_pinned_workspace() {
+    let doc = fixture_with_pins_in_the_band();
+    let held = drag_geometry(&doc, &[ws("m1")]);
+    let before_p2 = geometry::Target {
+        section: PINNED_SECTION_ID.into(),
+        before: Some(ws("p2")),
+        ..geometry::Target::default()
+    };
+    assert_eq!(drop_at(&held, row_top(&held, &ws("p2")) + 5.0), Some(before_p2.clone()));
+    // Under its own group's last member it leaves the group for the band's gap after it.
+    let after_its_group = geometry::Target {
+        section: PINNED_SECTION_ID.into(),
+        after: Some(PINNED_GROUP.into()),
+        ..geometry::Target::default()
+    };
+    assert_eq!(drop_at(&held, row_top(&held, &ws("w2")) + 15.0), Some(after_its_group));
+
+    let mut after = doc;
+    apply(&mut after, &[Op::Move { items: vec![ws("m1")], to: move_to(&before_p2) }]);
+    check(&after).expect("the document passes the invariants");
+    let item = after.item(&ws("m1")).expect("m1 is placed");
+    assert_eq!((item.section.as_str(), item.parent.as_deref()), (PINNED_SECTION_ID, None));
+    assert!(!item.pinned_in_group(), "its place pins it now, not the mark");
+    let (band, groups) = pinned_state(&after);
+    assert_eq!(band, vec![ws("p1"), ws("m1"), ws("p2")]);
+    assert_eq!(groups[PINNED_GROUP], vec![ws("m2"), ws("w2")]);
 }
 
 /// The band's top-level items and the pinned groups' members, as the app's projection lists them.
