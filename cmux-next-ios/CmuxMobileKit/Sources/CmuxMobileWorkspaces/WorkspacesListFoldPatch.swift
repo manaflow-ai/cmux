@@ -1,3 +1,4 @@
+import CmuxMobileDesign
 import CmuxMobileModel
 import Foundation
 
@@ -73,7 +74,11 @@ enum WorkspacesListFoldPatch {
         model.sections[recent].items = keys
         if model.pageWindow != nil {
             model.rowsHeld += rowsShown
+            #if DEBUG
+            model.pageBreaks = ListApplyProbe.shared.phase("ws.model.pages") { pageBreaks(model) }
+            #else
             model.pageBreaks = pageBreaks(model)
+            #endif
         }
         return change
     }

@@ -758,6 +758,9 @@ public struct WorkspacesList: View {
 
     /// The list model: the last one patched in place, or built whole (`listModel`).
     private func memoizedListModel(_ inbox: WorkspaceInbox, pages: Range<Int>) -> WorkspacesListModel {
+        #if DEBUG
+        let preStarted = DispatchTime.now().uptimeNanoseconds
+        #endif
         var rights: [String: WorkspaceCreator.MacRights] = [:]
         for mac in macs { rights[mac.id] = creator.rights(onMac: mac.id) }
         // The Macs whose empty groups the model lists (one per Mac group run, not per row).
@@ -776,6 +779,9 @@ public struct WorkspacesList: View {
                                    pages: pagingSwitch == "off" || WorkspacesListPages.benchShowsAll ? nil : pages)
         let patch = inboxMemo.lastPatch
         let version = inboxMemo.builds
+        #if DEBUG
+        ListApplyProbe.shared.record("ws.model.pre", ms: Double(DispatchTime.now().uptimeNanoseconds - preStarted) / 1_000_000)
+        #endif
         return listMemo.value(input, patch: { last, model in
             // The inbox changed rows in place, or moved rows within their lists (an active workspace
             // jumping to the top), and nothing else the model reads changed: those rows' items and
@@ -797,6 +803,10 @@ public struct WorkspacesList: View {
                 guard metalSwitch == "on" || WorkspacesMetalList.isOn, inbox.isMacOrder, !patch.moved,
                       pages.lowerBound == 0, pages.upperBound >= WorkspacesListPages.wholeListPages else { return false }
                 let canArchive = creator.archiveTest()
+                #if DEBUG
+                let foldStarted = DispatchTime.now().uptimeNanoseconds
+                defer { ListApplyProbe.shared.record("ws.model.foldpatch", ms: Double(DispatchTime.now().uptimeNanoseconds - foldStarted) / 1_000_000) }
+                #endif
                 guard let change = WorkspacesListFoldPatch.apply(to: &model, sections: inbox.recentSections, changed: patch.rows,
                                                                    workspace: { inbox.workspace($0) }, row: { ws in
                     rowModel(ws, inbox, input.names, rights: input.rights[ws.macID] ?? .none, pending: input.pending,
@@ -813,6 +823,10 @@ public struct WorkspacesList: View {
                 }
             }
             var items: Set<String> = []
+            #if DEBUG
+            let itemsStarted = DispatchTime.now().uptimeNanoseconds
+            defer { ListApplyProbe.shared.record("ws.model.items", ms: Double(DispatchTime.now().uptimeNanoseconds - itemsStarted) / 1_000_000) }
+            #endif
             let canArchive = creator.archiveTest()
             for id in patch.rows.union(patch.runEnds) {
                 let key = WorkspacesListModel.rowID(id)
