@@ -70,7 +70,7 @@ pub(super) const NEVER: [&str; 40] = [
 ];
 
 /// Allowed at `control` only. Sorted (binary search).
-pub(super) const CONTROL: [&str; 266] = [
+pub(super) const CONTROL: [&str; 267] = [
     "ack-tab-notifications",
     "add-screens-to-screen-group",
     "add-tabs-to-tab-group",
@@ -300,6 +300,7 @@ pub(super) const CONTROL: [&str; 266] = [
     "set-terminal-tail-pin",
     "set-viewport-pane-width",
     "set-window-title",
+    "set-workspace-label",
     "set-workspace-metadata",
     "shell-read",
     "shell-run",
