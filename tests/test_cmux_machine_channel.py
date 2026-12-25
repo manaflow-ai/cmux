@@ -32,12 +32,15 @@ import io
 import os
 import json
 import pathlib
+import re
 import shutil
 import subprocess
 import tempfile
 import time
 import unittest
 from unittest import mock
+
+import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
@@ -1161,6 +1164,31 @@ class LinuxReleaseTree(unittest.TestCase):
                     contextlib.redirect_stderr(io.StringIO()) as err:
                 self.alias(**kwargs)
             self.assertIn(message, err.getvalue())
+
+
+class HealDispatchPoints(unittest.TestCase):
+    def setUp(self):
+        self.jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-machine-channel.yml").read_text())["jobs"]
+
+    def test_a_heal_dispatch_points_the_channel_and_asks_for_the_image(self):
+        # HEAL_POINTS: cmux_tui_channel_heal.py --cloud-machine dispatches this workflow to move a lagging channel. Its runs
+        # built both targets and skipped every job below, so a heal ended green and moved nothing.
+        feat = "refs/heads/feat-cmux-next"
+        for name in ("point-x86_64", "point-linux", "request-image-roll"):
+            with self.subTest(job=name):
+                self.assertTrue(self.runs(name, "push", feat))
+                self.assertTrue(self.runs(name, "workflow_dispatch", feat))
+                self.assertFalse(self.runs(name, "workflow_dispatch", "refs/heads/lane/x"))
+                self.assertFalse(self.runs(name, "pull_request", "refs/pull/1/merge"))
+
+    def runs(self, name, event, ref):
+        """The job's `if` for EVENT on REF, its builds and earlier jobs passed."""
+        text = self.jobs[name]["if"].strip().removeprefix("${{").removesuffix("}}")
+        text = text.replace("!cancelled()", "True").replace("&&", " and ").replace("||", " or ")
+        text = re.sub(r"needs\.[\w-]+\.result", "'success'", text)
+        text = re.sub(r"needs\.[\w-]+\.outputs\.\w+", "''", text)
+        text = text.replace("github.event_name", repr(event)).replace("github.repository", "'manaflow-ai/cmux'")
+        return bool(eval(text.replace("github.ref", repr(ref)), {"__builtins__": {}}))
 
 
 class CloudMachineRollback(unittest.TestCase):
