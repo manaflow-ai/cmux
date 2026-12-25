@@ -339,21 +339,23 @@ export function useUiAnchor(
     };
     let raf = 0;
     let pendingScroll = false;
+    let pendingLayout = false;
     const schedule = (fromScroll: boolean) => {
       if (fromScroll) pendingScroll = true;
+      else pendingLayout = true;
       if (raf) return;
-      if (typeof requestAnimationFrame !== "function") {
-        const scroll = pendingScroll;
+      const flush = () => {
+        raf = 0;
+        const scrollOnly = pendingScroll && !pendingLayout;
         pendingScroll = false;
-        update(scroll);
+        pendingLayout = false;
+        update(scrollOnly);
+      };
+      if (typeof requestAnimationFrame !== "function") {
+        flush();
         return;
       }
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        const scroll = pendingScroll;
-        pendingScroll = false;
-        update(scroll);
-      });
+      raf = requestAnimationFrame(flush);
     };
     const relayout = () => schedule(false);
     update();
