@@ -85,7 +85,7 @@ public struct NewTabNowPlaying {
         }
     }
 
-    public static func openApp(_ bundleIdentifier: String) {
+    public nonisolated static func openApp(_ bundleIdentifier: String) {
         Task.detached(priority: .userInitiated) {
             guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else { return }
             NSWorkspace.shared.openApplicationInBackground(at: url)
