@@ -18,9 +18,9 @@
 # The `full-ci` label, or vars.CI_PR_PIPELINE_TIER=full, runs them on the pull request again. Every step that needs a
 # tool (a bun, node, rust, zig, go or zlib download and build) and every web-browser step is `push`; the rest are
 # scripts that finish in seconds.
-# `tier = "full"` marks a step only `--tier full` runs (a pull request with full-ci): the base legs and the post-merge
-# batch run `--tier push`, which leaves it out. The five cmux_next_ daemon steps: the job `cmux_next_ daemon tests`
-# (cmux-tui-artifacts.yml) runs the same tests on each feat-cmux-next push.
+# `tier = "full"` marks a step only `--tier full` runs (a pull request with full-ci, and the post-merge batch): the base
+# legs run `--tier push`, which leaves it out. The five cmux_next_ daemon steps: the job `cmux_next_ daemon tests`
+# (cmux-tui-artifacts.yml) runs the same tests on feat-cmux-next.
 #
 # `linux` steps run on the pull request's merge commit, in pr-pipeline.yml's one job, which pr-router.yml
 # starts only when a step's inputs changed. `advisory` steps run from the base branch's checkout, never
@@ -4008,7 +4008,7 @@ scripts/ci/new_red_only.sh "Daemon member routes" -- python3 -I tests/test_ci_da
 # and the targets the gate's. Nothing on a pull request that touches none of them.
 [step.cmux-next-acpmux]
 job = "linux"
-tier = "full"  # the daemon gate runs these tests on each base commit; here for full-ci only
+tier = "full"  # not in the base legs: the daemon gate runs these tests there
 alone = true
 timeout = 2700
 # reads_diff = false: it tests acpmux's cmux_next_ targets on the tree, never the diff (shadow key only).
@@ -4223,7 +4223,7 @@ scripts/ci/cmux-next-member-tests.sh crates/acpmux
 
 [step.cmux-next-tui-core]
 job = "linux"
-tier = "full"  # the daemon gate runs these tests on each base commit; here for full-ci only
+tier = "full"  # not in the base legs: the daemon gate runs these tests there
 alone = true
 timeout = 2700
 # reads_diff = false: it tests cmux-tui-core's cmux_next_ targets on the tree, never the diff (shadow key only).
@@ -4400,7 +4400,7 @@ scripts/ci/cmux-next-member-tests.sh crates/cmux-tui-core
 
 [step.cmux-next-tui]
 job = "linux"
-tier = "full"  # the daemon gate runs these tests on each base commit; here for full-ci only
+tier = "full"  # not in the base legs: the daemon gate runs these tests there
 alone = true
 timeout = 2700
 # reads_diff = false: it tests cmux-tui's cmux_next_ targets on the tree, never the diff (shadow key only).
@@ -4645,7 +4645,7 @@ scripts/ci/cmux-next-member-tests.sh crates/cmux-tui
 # only, from the gate's saved target (cmux-next-member-tests.sh), so only what the change touched compiles.
 [step.cmux-next-idle-wakeups]
 job = "linux"
-tier = "full"  # the daemon gate runs these tests on each base commit; here for full-ci only
+tier = "full"  # not in the base legs: the daemon gate runs these tests there
 alone = true
 timeout = 4200
 # reads_diff = false: it runs cmux-tui's idle_wakeups::cmux_next_ tests on the tree, never the diff (shadow key only).
@@ -4682,7 +4682,7 @@ scripts/ci/cmux-next-member-tests.sh crates/cmux-tui it idle_wakeups::cmux_next_
 # only the workspace members whose sources name cmux_next_, retried only on a recognized Cargo fetch failure.
 [step.cmux-next-daemon-tests]
 job = "linux"
-tier = "full"  # the daemon gate runs these tests on each base commit; here for full-ci only
+tier = "full"  # not in the base legs: the daemon gate runs these tests there
 # 22 to 27 minutes of test compile cold (a few warm from the push's saved target), then the tests: the job's own
 # 65-minute bound for this step.
 alone = true

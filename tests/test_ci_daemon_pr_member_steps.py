@@ -253,27 +253,27 @@ class IdleWakeupsStep(unittest.TestCase):
 
 
 class OncePerBaseCommit(unittest.TestCase):
-    """The daemon gate runs these tests on each feat-cmux-next push; the base legs and the post-merge batch ran them again
-    (728 of 2,208 leg minutes over eight runs, 2026-12-25) and mostly reached no test. They stay for full-ci."""
+    """The daemon gate runs these tests on feat-cmux-next; the base legs ran them again, and in 48 legs on 2026-12-25
+    one of 99 runs reached a test, the gate's own 366. They stay for full-ci and the post-merge batch."""
 
     REPEATS = {*STEPS, IDLE_STEP, "cmux-next-daemon-tests"}
 
-    def test_only_full_ci_runs_them(self) -> None:
+    def test_only_the_full_tier_runs_them(self) -> None:
         table = ci_steps.load()
         for tier, want in (("pr", set()), ("push", set()), ("full", self.REPEATS)):
             with self.subTest(tier=tier):
                 self.assertEqual(self.REPEATS & set(ci_steps.route(table, None, tier=tier)["linux"]), want)
 
-    def test_the_base_legs_and_the_batch_ask_for_the_push_tier(self) -> None:
+    def test_the_base_legs_ask_for_the_push_tier_and_the_batch_for_the_full_one(self) -> None:
         def text(name):
             return (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
         runs = re.findall(r"ci/run run --job \"\$TABLE_JOB\"(.*)", text("cmux-next-base-linux.yml"))
         self.assertEqual([r.startswith(" --tier push ") for r in runs], [True, True])
         batch = text("cmux-next-pr-pipeline-linux-batch.yml")
-        self.assertRegex(batch, r"(?m)^ +TIER: push\b")
+        self.assertRegex(batch, r"(?m)^ +TIER: full\b")
         self.assertIn('ci/run run --job linux --tier "$TIER"', batch)
 
-    def test_the_gate_runs_on_each_push(self) -> None:
+    def test_the_gate_runs_on_the_base(self) -> None:
         gate = (ROOT / ".github/workflows/cmux-tui-artifacts.yml").read_text(encoding="utf-8")
         self.assertIn("name: cmux_next_ daemon tests\n", gate)
         self.assertIn("run: ../scripts/ci/cmux-next-daemon-tests.sh\n", gate)
