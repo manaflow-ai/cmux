@@ -89,7 +89,8 @@ public struct CloudMachineDiscovery {
                 guard let machine = Self.machine(target.id, in: machines) else {
                     return .failure(ActionWorkFailure(refusal: .notFound, reason: CloudStrings.noMachine))
                 }
-                let status = Self.status(machine, rules)
+                var status = Self.status(machine, rules)
+                status.fields["awake"] = list.awake[machine.id]
                 if byPerson { show(CloudStrings.statusTitle, status.text, "") }
                 return .success(status.fields)
             }
@@ -149,12 +150,14 @@ public struct CloudMachineDiscovery {
             // task-owner: this read awaits each of them in turn, and ends them all when it ends.
             let reads = initial.teams.map { team in Task { try await pages(of: team, for: initial) } }
             defer { for read in reads { read.cancel() } }
-            var lists: [[CloudMachine]] = []
+            var lists: [[CloudMachine]] = [], awake: [String: ActionResultValue] = [:]
             for read in reads {
-                lists.append(try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() })
+                let list = try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() }
+                lists.append(list.machines)
+                awake.merge(list.awake) { $1 }
             }
             guard scope() == initial else { throw CancellationError() }
-            return Inventory(scope: initial, lists: lists)
+            return Inventory(scope: initial, lists: lists, awake: awake)
         } catch {
             let current = scope()
             guard current == initial else { return Inventory(scope: current, error: CloudStrings.failedTitle) }
@@ -175,8 +178,8 @@ public struct CloudMachineDiscovery {
         throw CloudAppOpFailure(code: code, message: refusal["message"]?.stringValue ?? code)
     }
 
-    private func pages(of team: Team, for initial: Scope) async throws -> [CloudMachine] {
-        var machines: [CloudMachine] = []
+    private func pages(of team: Team, for initial: Scope) async throws -> (machines: [CloudMachine], awake: [String: ActionResultValue]) {
+        var machines: [CloudMachine] = [], awake: [String: ActionResultValue] = [:]
         var args: [String: CmuxNextDaemon.JSONValue] = ["limit": .number(100)]
         var cursors = Set<String>()
         for _ in 0..<100 {
@@ -189,9 +192,10 @@ public struct CloudMachineDiscovery {
                     throw CloudAPIError.decoding("machine")
                 }
                 machines.append(machine)
+                awake[machine.id] = row["awake"].map { CloudHandlerRules.result(CloudHandlerRules.any($0)) }
             }
             switch page["next_cursor"] {
-            case .null?: return machines
+            case .null?: return (machines, awake)
             case .string(let next)? where !next.isEmpty && next.count <= 512 && cursors.insert(next).inserted:
                 args["cursor"] = .string(next)
             default: throw CloudAPIError.decoding("next_cursor")
@@ -205,6 +209,9 @@ public struct CloudMachineDiscovery {
         /// Each of the scope's teams' machines, in that order. nil means no authoritative list. Only a complete, empty
         /// response means zero machines.
         var lists: [[CloudMachine]]?
+        /// Why each running machine is not paused, by its id, as the platform said it; null when it does not know. A
+        /// platform that does not say has no entry.
+        var awake: [String: ActionResultValue] = [:]
         var error: String?
 
         var machines: [CloudMachine]? { lists.map { $0.flatMap { $0 } } }
@@ -218,9 +225,12 @@ public struct CloudMachineDiscovery {
                 guard case .array(let listed)? = part["machines"] else { return [:] }
                 if all.isEmpty { all = part }
                 rows += listed.map { row in
-                    guard let id = team.id, case .object(var row) = row else { return row }
-                    row["team_id"] = .string(id)
-                    row["team"] = .string(team.name ?? id)
+                    guard case .object(var row) = row else { return row }
+                    if case .string(let id)? = row["machine_id"] { row["awake"] = awake[id] }
+                    if let id = team.id {
+                        row["team_id"] = .string(id)
+                        row["team"] = .string(team.name ?? id)
+                    }
                     return .object(row)
                 }
             }

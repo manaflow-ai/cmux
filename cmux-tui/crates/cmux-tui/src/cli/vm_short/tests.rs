@@ -479,7 +479,7 @@ fn status_is_a_line_per_fact_and_leaves_out_what_is_not_known() {
     let answer = json!({"machine_id": "b2", "title": "api\u{1b}[2J", "state": "paused",
                         "status": "paused", "desktop": false, "disk": {"label": "13.2 / 20 GB"},
                         "error": {"code": "x", "message": "The provider did not answer."}});
-    let text = super::status::status_lines(&answer, &listed);
+    let text = super::status::status_lines(&answer, &listed, 0);
     assert!(!text.contains('\u{1b}'), "{text}");
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 6, "{text}");
@@ -490,7 +490,34 @@ fn status_is_a_line_per_fact_and_leaves_out_what_is_not_known() {
     assert_eq!(lines[5], "Last change failed  The provider did not answer.");
     let mine = json!({"machine_id": "a1", "title": "dev", "state": "running"});
     assert_eq!(
-        super::status::status_lines(&mine, &listed),
+        super::status::status_lines(&mine, &listed, 0),
         "Name   dev\nID     vm:a1\nState  running\n"
     );
+}
+
+#[test]
+fn status_says_why_a_vm_is_awake() {
+    let now = 1_766_700_000;
+    let why = |reasons: &[&str], until: Option<i64>| {
+        let answer = json!({"title": "dev", "awake": {"reasons": reasons, "decided_at": 1,
+                            "until": until.map(|seconds| (now + seconds) * 1000)}});
+        let text = super::status::status_lines(&answer, &json!({}), now);
+        text.lines().nth(1).map(|line| line.trim_start_matches("Awake").trim().to_owned())
+    };
+    let clock = |seconds: i64| crate::cli::stale_app::local_clock(now + seconds).unwrap();
+    assert_eq!(why(&["exec", "workload"], None).unwrap(), "a program is running");
+    assert_eq!(
+        why(&["post_chat"], Some(600)).unwrap(),
+        format!("until {} (a chat just ended)", clock(600))
+    );
+    let days = why(&["keep_warm"], Some(2 * 86_400)).unwrap();
+    assert!(days.contains(&clock(2 * 86_400)), "{days}");
+    assert_eq!(days.matches('-').count(), 2, "a day away names the day: {days}");
+    assert_eq!(why(&["recent"], Some(-5)).unwrap(), "it was used a moment ago");
+    let unknown = why(&["a_new_word\u{1b}[2J"], None).unwrap();
+    assert!(unknown.starts_with("a_new_word") && !unknown.contains('\u{1b}'), "{unknown}");
+    assert_eq!(why(&[], None), None);
+    let line = |answer: serde_json::Value| super::status::status_lines(&answer, &json!({}), now);
+    assert_eq!(line(json!({"title": "dev", "awake": null})), "Name   dev\nAwake  not known\n");
+    assert_eq!(line(json!({"title": "dev"})), "Name  dev\n");
 }

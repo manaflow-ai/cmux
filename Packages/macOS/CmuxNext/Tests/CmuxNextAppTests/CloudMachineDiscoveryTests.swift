@@ -191,6 +191,26 @@ struct CloudMachineDiscoveryTests {
         #expect(fixture.teamCalls.isEmpty)
     }
 
+    @Test func whyAMachineIsAwakeComesThroughAsThePlatformSaidIt() async throws {
+        let fixture = Fixture()
+        let why = Value.object(["reasons": .array([.string("sessions"), .string("a_new_word")]), "until": .null, "decided_at": .number(1000)])
+        fixture.respond = { _ in
+            let rows: [Value] = [
+                .object(["id": .string("vm-said"), "status": .string("running"), "awake": why]),
+                .object(["id": .string("vm-unknown"), "status": .string("running"), "awake": .null]),
+                .object(["id": .string("vm-silent"), "status": .string("running")]),
+            ]
+            return .object(["machines": .array(rows), "next_cursor": .null])
+        }
+        fixture.bind()
+        let said = ActionResultValue.object(["reasons": .array([.string("sessions"), .string("a_new_word")]), "until": .null, "decided_at": .int(1000)])
+        guard case .array(let rows)? = try await fixture.run()["machines"] else { Issue.record("missing rows"); return }
+        #expect(rows.map { row in if case .object(let fields) = row { fields["awake"] } else { nil } } == [said, .null, nil])
+        for (id, awake) in [("vm-said", said), ("vm-unknown", .null), ("vm-silent", nil)] as [(String, ActionResultValue?)] {
+            #expect(try await fixture.run("palette.cloud.status", target: .init(kind: .machine, id: id))["awake"] == awake)
+        }
+    }
+
     /// A second team costs no second wait. One read after the other can never be under twice the server's time, so the
     /// best of five runs tells the two apart on a busy machine too.
     @Test func bothListsTakeTheTimeOfOne() async throws {

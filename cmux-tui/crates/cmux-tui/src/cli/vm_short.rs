@@ -16,6 +16,7 @@
 //! stay the VM API's verbs (vm.rs). A name the app does not list that looks like a VM API id
 //! (`vm_…`) goes there too.
 
+mod awake;
 mod status;
 #[cfg(test)]
 mod tests;

@@ -118,18 +118,24 @@ fn compare_part(lhs: &str, rhs: &str) -> std::cmp::Ordering {
     lhs.cmp(rhs)
 }
 
-/// Unix seconds as the local date `YYYY-MM-DD`. Only macOS reads a process start time.
-#[cfg(any(target_os = "macos", test))]
+/// Unix seconds as the local date `YYYY-MM-DD`.
 pub(super) fn local_date(seconds: i64) -> Option<String> {
+    let parts = local_time(seconds)?;
+    Some(format!("{:04}-{:02}-{:02}", parts.tm_year + 1900, parts.tm_mon + 1, parts.tm_mday))
+}
+
+/// Unix seconds as the local time of day `HH:MM`.
+pub(super) fn local_clock(seconds: i64) -> Option<String> {
+    local_time(seconds).map(|parts| format!("{:02}:{:02}", parts.tm_hour, parts.tm_min))
+}
+
+fn local_time(seconds: i64) -> Option<libc::tm> {
     let time = libc::time_t::try_from(seconds).ok()?;
     // SAFETY: an all-zero `tm` is a valid out-buffer.
     let mut parts: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: both pointers are valid for the call.
     let done = unsafe { libc::localtime_r(&raw const time, &raw mut parts) };
-    if done.is_null() {
-        return None;
-    }
-    Some(format!("{:04}-{:02}-{:02}", parts.tm_year + 1900, parts.tm_mon + 1, parts.tm_mday))
+    if done.is_null() { None } else { Some(parts) }
 }
 
 static CHECKED: AtomicBool = AtomicBool::new(false);
