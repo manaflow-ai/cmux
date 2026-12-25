@@ -77,7 +77,16 @@ import {
   type AcpmuxSince,
   type AcpmuxTurnRetry,
 } from "./model";
-import { addSplit, callTokenSplit, NO_TOKENS, resultTokenSplit } from "./tokenSplit";
+import {
+  addSplit,
+  antigravityOutputTokens,
+  antigravityTokenSplit,
+  antigravityTurnUsage,
+  callTokenSplit,
+  maxSplit,
+  NO_TOKENS,
+  resultTokenSplit,
+} from "./tokenSplit";
 import { continuesTurn } from "./turnStart";
 import { hostIsReconnecting, jitteredDelay, lostRetryDelay } from "./hostRetry";
 import { KeptRowKeys } from "./rows/keptKeys";
@@ -3311,10 +3320,7 @@ export class AcpmuxDirectClient {
     for (const [settle, sessionId] of this.resendWaits) if (sessionId !== this.selectedSessionId) settle();
     // Stop watching its children.
     this.offerChildren.reset(this.socket?.readyState === WebSocket.OPEN);
-    this.stopAfterSeq = undefined;
-    this.stopSuperseded = false;
-    this.stopOpenerSeen = false;
-    this.stopTurnId = undefined;
+    this.clearStop();
     this.runningTurnId = undefined;
     this.stoppingEnded();
     this.events = [];
@@ -4099,10 +4105,7 @@ export class AcpmuxDirectClient {
     this.permissions.disconnected();
     this.rejectPending();
     // Delivery unobservable: no inherited Stop.
-    this.stopAfterSeq = undefined;
-    this.stopSuperseded = false;
-    this.stopOpenerSeen = false;
-    this.stopTurnId = undefined;
+    this.clearStop();
     this.stoppingEnded();
     this.emit("disconnected");
     if (!this.hasConnected || this.closed) return;
@@ -4375,7 +4378,8 @@ export class AcpmuxDirectClient {
     if (this.stoppingAfterSeq === undefined) return;
     if (typeof params.turnId === "string" && this.stoppedTurnId !== undefined && params.turnId !== this.stoppedTurnId)
       return;
-    this.stopAfterSeq = undefined;
+    this.clearStop();
+    this.interrupting = undefined;
     this.stoppingEnded();
     // acpmux's English goes to the log; the toast only uses reasons the pane words.
     const reason = knownRefusalText({ reason: params.reason, code: params.code });
@@ -10429,10 +10433,7 @@ export class AcpmuxDirectClient {
       (this.stopTurnId === undefined || turnId === this.stopTurnId);
     if (event.kind !== "turn_result" && !legacyEnd) return;
     if (this.stopTurnId !== undefined && turnId !== this.stopTurnId) return;
-    this.stopAfterSeq = undefined;
-    this.stopSuperseded = false;
-    this.stopOpenerSeen = false;
-    this.stopTurnId = undefined;
+    this.clearStop();
   }
 
   /// Post-Stop openings are new, unless Stop preceded the first (`stoppedTurnOpener`, replays too).
@@ -10453,10 +10454,22 @@ export class AcpmuxDirectClient {
     else if (this.stoppedTurnOpener === undefined || event.seq > this.stoppedTurnOpener) this.stoppingEnded();
   }
 
+  private clearStop(): void {
+    this.stopAfterSeq = undefined;
+    this.stopSuperseded = false;
+    this.stopOpenerSeen = false;
+    this.stopTurnId = undefined;
+  }
+
   private stoppingEnded(): void {
     this.stoppingAfterSeq = undefined;
     this.stoppedTurnOpener = undefined;
     this.stoppedTurnId = undefined;
+    if (this.stopStallTimer !== undefined) {
+      clearTimeout(this.stopStallTimer);
+      this.stopStallTimer = undefined;
+    }
+    this.stopStallOwed = undefined;
   }
 
   /// A decided question stays as a compact record (choice or unanswered), redrawn on reload.
@@ -10806,7 +10819,8 @@ export class AcpmuxDirectClient {
       // input became 500K, not 5K output). Reads stay apart in the split, for "in" and its hover.
       const timed = isCallUsage(update) ? modelCallTiming(update) : undefined;
       if (timed) this.timeModelCall(timed);
-      if (isCallUsage(update) || update?._meta?.antigravity?.turnUsage !== undefined) {
+      const agUsage = isCallUsage(update) ? undefined : antigravityTurnUsage(update);
+      if (isCallUsage(update) || agUsage !== undefined) {
         if (this.streamingAssistant !== undefined) {
           const row = this.rows.get(this.streamingAssistant);
           if (row?.streaming === true) {
@@ -10829,6 +10843,12 @@ export class AcpmuxDirectClient {
         if (output !== undefined) this.turnTokens += output;
         const split = callTokenSplit(update, output);
         this.turnTokenSplit = split && this.turnTokenSplit ? addSplit(this.turnTokenSplit, split) : undefined;
+      } else if (agUsage !== undefined && (this.turnTokens !== undefined || this.turnOpen)) {
+        const output = antigravityOutputTokens(agUsage);
+        if (output !== undefined) this.turnTokens = Math.max(this.turnTokens ?? 0, output);
+        const split = antigravityTokenSplit(update, agUsage, output);
+        if (split) this.turnTokenSplit = this.turnTokenSplit ? maxSplit(this.turnTokenSplit, split) : split;
+        else if (output !== undefined) this.turnTokenSplit = undefined;
       }
       if (Number.isFinite(used) && Number.isFinite(size) && size > 0) {
         const setup = usageSetup(update, used);
@@ -12487,6 +12507,9 @@ export class AcpmuxDirectClient {
     this.turnCompacts = false;
     this.turnTokens = undefined;
     this.turnTokenSplit = undefined;
+    this.clearStop();
+    this.interrupting = undefined;
+    this.stoppingEnded();
     this.pauseAssistantSegment();
     this.streamingActivity = undefined;
     this.rows.delete("typing");
@@ -15482,15 +15505,17 @@ export class AcpmuxDirectClient {
       (edit.op === "interrupt" || (edit.op === "steer" && this.summary?.steering === false));
     const stopSeq = optimisticStop ? this.lastSeq : undefined;
     if (optimisticStop) {
+      const turnId = this.runningTurnId ?? this.summary?.turn?.turnId;
       this.interrupting = promptId;
       this.stoppingAfterSeq = stopSeq;
+      this.stoppedTurnId = typeof turnId === "string" && turnId ? turnId : undefined;
       this.emit();
     }
     const rollbackStop = () => {
       if (!optimisticStop || this.selectedSessionId !== sessionId) return;
       let changed = false;
-      if (this.stoppingAfterSeq === stopSeq) {
-        this.stoppingAfterSeq = undefined;
+      if (this.stoppingAfterSeq === stopSeq && !this.stopAffectsRunningTurn()) {
+        this.stoppingEnded();
         changed = true;
       }
       if (this.interrupting === promptId) {
@@ -20097,9 +20122,7 @@ export class AcpmuxDirectClient {
     this.peerRowsRead = undefined;
     clearTimeout(this.missingRecheck);
     this.missingRecheck = undefined;
-    this.stopAfterSeq = undefined;
-    this.stopSuperseded = false;
-    this.stopOpenerSeen = false;
+    this.clearStop();
     this.stoppingEnded();
     this.stopPageListeners();
     if (this.reconnectTimer !== undefined) window.clearTimeout(this.reconnectTimer);

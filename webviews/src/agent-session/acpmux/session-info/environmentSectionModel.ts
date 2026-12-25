@@ -2,9 +2,21 @@ import { type StringKey } from "../i18n";
 import type { SavedEnvironmentDraft } from "../environments";
 import type { AcpmuxSnapshot } from "../model";
 import { chatMachine, type ChatPlace } from "../chatMachine";
+import { isCloudV2Chat } from "../cloudV2";
 import { chatProject } from "./chatFolders";
 
 export type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
+
+/// A chat brought back still has the bridge harness and can retain its old Cloud machine.
+/// Only the panel's machine row and card follow the observed place. Keep the daemon's
+/// identity for a peer or remote viewer, where local to the daemon need not mean this Mac.
+export function sessionInfoMachineSource(
+  summary: Summary | undefined,
+): Pick<Summary, "peer" | "machine" | "host" | "hostKind" | "harness" | "cloudV2"> | undefined {
+  if (summary?.cloudV2?.moved?.place === "local" && isCloudV2Chat(summary))
+    return { peer: summary.peer, machine: summary.machine };
+  return summary;
+}
 
 /// Remote Control's row icon. Shipped: `computeruse.click`, a pointer, as Claude Code desktop marks its
 /// Remote Control row; Leo, 2026-11-01: "i think we should rethink what symbol we have for remote

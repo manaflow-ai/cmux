@@ -994,20 +994,20 @@ impl Ssh for ProcessSsh {
                 });
             }
             drop(tx);
-            let mut ran = Ran::default();
+            let (mut ran, mut stderr) = (Ran::default(), std::collections::VecDeque::new());
             while let Some((is_err, text)) = rx.recv().await {
                 line(&text);
                 if is_err {
-                    ran.stderr.push(text);
-                    if ran.stderr.len() > TAIL_LINES {
-                        ran.stderr.remove(0);
+                    stderr.push_back(text);
+                    if stderr.len() > TAIL_LINES {
+                        stderr.pop_front();
                     }
                 } else if ran.stdout.len() < 64 * 1024 {
                     ran.stdout.push_str(&text);
                     ran.stdout.push('\n');
                 }
             }
-            // Both pipes are closed, so ssh has exited: the wait is a reap.
+            ran.stderr = stderr.into();
             ran.code = child.wait()?.code().unwrap_or(SSH_FAILED);
             Ok(ran)
         })

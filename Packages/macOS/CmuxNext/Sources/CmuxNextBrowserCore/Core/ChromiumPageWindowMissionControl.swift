@@ -1,4 +1,5 @@
 public import AppKit
+import ObjectiveC
 
 /// Keeps an embedded Chromium page window out of Mission Control
 /// (https://github.com/manaflow-ai/cmux/issues/48535).
@@ -19,10 +20,22 @@ public import AppKit
 /// cmux window's thumbnail still shows the page, which it draws. A page window
 /// that is not embedded (a page in a window of its own, undocked DevTools)
 /// keeps its own behavior.
+@objc private protocol ChromiumEmbeddedPageQuery {
+    @objc var isEmbeddedInParentView: Bool { get }
+}
+
 public struct ChromiumPageWindowMissionControl {
     public init() {}
     /// The Exposé behaviors AppKit allows one of at a time (setting two raises).
     private static let exposeGroup: NSWindow.CollectionBehavior = [.managed, .transient, .stationary]
+    public nonisolated static let embeddedSelector = #selector(getter: ChromiumEmbeddedPageQuery.isEmbeddedInParentView)
+    private typealias EmbeddedQuery = @convention(c) (AnyObject, Selector) -> Bool
+
+    /// Whether `window` is an embedded Chromium page window (its class answers `isEmbeddedInParentView`, and says yes).
+    public nonisolated static func isEmbeddedPage(_ window: NSWindow) -> Bool {
+        guard let method = class_getInstanceMethod(object_getClass(window), embeddedSelector) else { return false }
+        return unsafeBitCast(method_getImplementation(method), to: EmbeddedQuery.self)(window, embeddedSelector)
+    }
 
     /// Marks `child`, a window being added as a child of a cmux window, `.transient` when it is an
     /// embedded Chromium page window (its class answers the fork's
@@ -30,7 +43,7 @@ public struct ChromiumPageWindowMissionControl {
     /// - Returns: Whether `child` is an embedded page window (it is transient after the call).
     @MainActor @discardableResult
     public static func keepOut(_ child: NSWindow) -> Bool {
-        guard ChromiumPageWindowVisibility.isEmbeddedPage(child) else { return false }
+        guard isEmbeddedPage(child) else { return false }
         let behavior = child.collectionBehavior
         guard !behavior.contains(.transient) || !behavior.isDisjoint(with: [.managed, .stationary]) else { return true }
         child.collectionBehavior = behavior.subtracting(exposeGroup).union(.transient)

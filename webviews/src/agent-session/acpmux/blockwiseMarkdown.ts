@@ -133,7 +133,12 @@ function linewiseMarkdown(
     const attrs = hardbreak.attrs;
     const fast = separatorsByAttrs.get(attrs);
     if (fast !== undefined) return fast;
-    const key = JSON.stringify(attrs);
+    let empty = true;
+    for (const _ in attrs) {
+      empty = false;
+      break;
+    }
+    const key = empty ? "{}" : JSON.stringify(attrs);
     let written = separators.get(key);
     if (written === undefined) {
       written = writeParagraph([outside, hardbreak, outside]);

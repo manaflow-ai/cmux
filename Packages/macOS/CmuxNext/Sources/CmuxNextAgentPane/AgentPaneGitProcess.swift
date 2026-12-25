@@ -39,14 +39,19 @@ nonisolated enum AgentPaneGitProcess {
         return outcome.status == 0 ? nil : outcome.message
     }
 
-    /// What one run printed, output and errors together, and its exit status (nil: it did not run
-    /// or did not finish in time).
+    /// What one run printed and its exit status (nil: it did not run or did not finish in time).
     struct Outcome {
         var status: Int32?
+        /// Its answer: standard output alone, so a warning is never read as a path, a hash, a patch or JSON.
         var text: String
+        /// Its standard error: warnings of a run that succeeded, or why it failed.
+        var errors = ""
+
+        /// Everything it said, for a message: its output, then its errors.
+        var everything: String { errors.isEmpty ? text : text.isEmpty ? errors : text + "\n" + errors }
 
         var message: String {
-            let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let lines = everything.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             return lines.first { $0.hasPrefix("fatal:") || $0.hasPrefix("error:") } ?? lines.first
                 ?? status.map { "git exited \($0)" } ?? timedOutMessage
         }
@@ -58,18 +63,18 @@ nonisolated enum AgentPaneGitProcess {
     @concurrent static func output(_ arguments: [String], executable: String = "/usr/bin/git", directory: String? = nil,
                        input: Data? = nil, timeout: Duration, network: Bool = false) async -> Outcome {
         let environment = network ? networkEnvironment() : environment()
-        // Awaited without a thread (AsyncProcess): output and errors together, SIGTERM at the deadline
+        // Awaited without a thread (AsyncProcess): output and errors apart, both read as they come, SIGTERM at the deadline
         // (SIGKILL after the grace), and the run ends at git's exit even when a child git it started keeps
         // the output open. `.finish`: a page reload or close cancels its request, but a write (and each
         // step of a write sequence: restore --staged then --worktree, diff then apply) runs to its end,
         // and a timeout returns only once git has exited and removed index.lock.
         let request = ProcessRequest(URL(fileURLWithPath: executable), arguments, environment: environment,
                                      directory: directory.map { URL(fileURLWithPath: $0) }, input: input,
-                                     errorOutput: .merge, timeout: timeout, onCancel: .finish,
+                                     errorOutput: .separate, timeout: timeout, onCancel: .finish,
                                      terminationScope: .processGroup)
         do {
             let outcome = try await AsyncProcess().run(request)
-            return Outcome(status: outcome.status, text: outcome.text)
+            return Outcome(status: outcome.status, text: outcome.text, errors: String(decoding: outcome.errorOutput, as: UTF8.self))
         } catch ProcessFailure.launch(let message) {
             return Outcome(status: nil, text: message)
         } catch ProcessFailure.timedOut {
