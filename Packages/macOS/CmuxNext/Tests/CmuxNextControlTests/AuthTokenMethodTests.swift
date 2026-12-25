@@ -118,4 +118,14 @@ import Testing
         let method = ControlMethod.authToken(disabledFeatures: { [] }, isSignedIn: { true }, mint: { _ in throw AuthTokenRefusal(code: "no_team") })
         #expect(method.name == "auth.token")
     }
+
+    /// Whoever pays can still see the plan, change it and cancel it on a Mac where Cloud is off.
+    @Test func noLockTakesBillingAway() throws {
+        let every = Set(ActionFeature.allCases)
+        for method in ["billing.status", "billing.portal", "billing.checkout"] {
+            #expect(ControlError.policyRefusal(method, disabled: every) == nil, "\(method)")
+        }
+        let portal = try #require(ActionCatalog.all.first { $0.id == "billing.openPortal" })
+        #expect(ActionFeature.turnedOff(portal, in: every) == nil)
+    }
 }
