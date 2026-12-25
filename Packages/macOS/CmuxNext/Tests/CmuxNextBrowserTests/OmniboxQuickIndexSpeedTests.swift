@@ -1,4 +1,5 @@
 @testable import CmuxNextBrowser
+import CmuxNextBrowserCore
 import Foundation
 import Testing
 
@@ -108,6 +109,69 @@ nonisolated struct OmniboxQuickIndexSpeedTests {
         for item in cases {
             let actual = OmniboxEmphasis.matches(of: item.input, in: item.text, addressPrefixes: true)
             #expect(actual == item.expected, "input=\(item.input) text=\(item.text)")
+        }
+    }
+
+    @Test func fastURLDisplayMatchesURLComponentsAcrossEdgeCases() throws {
+        let cases: [(String, String)] = [
+            ("https://example.com/", "example.com"),
+            ("https://www.example.com/", "example.com"),
+            ("https://www.com/", "www.com"),
+            ("https://WWW.GitHub.COM/Manaflow-AI/cmux", "GitHub.COM/Manaflow-AI/cmux"),
+            ("http://www.example.com/a?b=1#c", "http://example.com/a?b=1#c"),
+            ("HTTP://EXAMPLE.COM/", "http://EXAMPLE.COM"),
+            ("https://example.com:8080/", "example.com:8080"),
+            ("https://example.com:080/", "example.com:80"),
+            ("https://example.com/?q=1", "example.com/?q=1"),
+            ("https://example.com/#frag", "example.com/#frag"),
+            ("https://user:pass@example.com/a", "example.com/a"),
+            ("https://example.com/a%20b", "example.com/a b"),
+            ("https://[::1]:8080/x", "[::1]:8080/x"),
+            ("chrome://extensions/", "chrome://extensions"),
+            ("https://www..com/", "www..com"),
+            ("http://localhost:3000/", "http://localhost:3000"),
+            ("https://example.com", "example.com"),
+        ]
+        for (raw, expected) in cases {
+            let url = try #require(URL(string: raw))
+            #expect(BrowserURLDisplay.displayText(for: url) == expected, "raw=\(raw)")
+            if let fast = BrowserURLDisplay.fastHTTPDisplayAndHost(url) {
+                var refHost = url.host(percentEncoded: false)?.lowercased() ?? ""
+                if refHost.hasPrefix("www.") { refHost.removeFirst(4) }
+                #expect(fast.lowerHost == refHost, "host raw=\(raw)")
+            }
+        }
+        let base = try #require(URL(string: "https://example.com/dir/"))
+        let relative = try #require(URL(string: "sub/page", relativeTo: base))
+        #expect(BrowserURLDisplay.fastHTTPDisplayAndHost(relative) == nil)
+    }
+
+    @Test func asciiFastPathsMatchUnicodeAndReferenceOracle() {
+        let samples = ["", "  GitHub.com/foo ", "https://www.GitHub.com/a", "HTTP://www.foo.bar",
+                       "日本語 テスト", "café e\u{0301}", "a\r\nb", "1 2 3 4 5 6 7 8 9 10"]
+        for sample in samples {
+            #expect(OmniboxText.firstWord(sample) == OmniboxText.words(sample).first, "sample=\(sample)")
+        }
+        #expect(OmniboxQuickScore.match(tokens: ["e"], spaced: [" e"], host: "e\u{0301}.example",
+                                        url: "e\u{0301}.example", titleSpaced: " e\u{0301}") == nil)
+        #expect(OmniboxCalculator.evaluate("github") == nil)
+        #expect(OmniboxCalculator.evaluate("12345") == nil)
+        #expect(OmniboxCalculator.evaluate("2 + 3 * 4") == 14)
+        #expect(OmniboxCalculator.evaluate("10 × 5") == 50)
+        #expect(OmniboxCalculator.evaluate("10 ÷ 2") == 5)
+        #expect(OmniboxInternalPages.typedName("cloud") == nil)
+        #expect(OmniboxInternalPages.typedName("api") == nil)
+        #expect(OmniboxInternalPages.typedName("  CHROME://settings") == "settings")
+        #expect(OmniboxInternalPages.typedName("about:blank") == "blank")
+
+        let rows = OmniboxFixtures.rows(600, seed: 2026)
+        var index = OmniboxQuickIndex()
+        index.reset(rows, now: OmniboxFixtures.now)
+        let queries = OmniboxFixtures.queries(150, from: rows, seed: 77)
+        for query in queries {
+            let actual = index.search(query, now: OmniboxFixtures.now, limit: 8)
+            let expected = OmniboxFixtures.reference(rows, query, limit: 8)
+            #expect(actual == expected, "oracle mismatch for query=\(query)")
         }
     }
 }

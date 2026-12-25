@@ -2,7 +2,7 @@
 // An opened command's Shell block draws the command in its code colors (shellHighlight.ts) over its
 // output. The command is tokenized once per command string: output streaming under it, chunk by
 // chunk, never re-renders or re-tokenizes it, nor a sibling step's command.
-import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -25,7 +25,7 @@ await mock.module("./shellHighlight", () => ({
 }));
 const { ShellBlock } = await import("./ShellBlock");
 const { Lines } = await import("./BlockParts");
-const { OUTPUT_LINE_WINDOW } = await import("./blockPartsModel");
+const { createHiddenLineCounter, OUTPUT_LINE_WINDOW } = await import("./blockPartsModel");
 
 const { shellTokens, MAX_HIGHLIGHTED_COMMAND } = highlight;
 
@@ -282,6 +282,50 @@ test("ShellBlock keeps chunk identity when the live output tail slides", async (
   expect(line("line 200\n", "line 200")).toBe(middle);
 });
 
+test("a hidden prefix counts only line breaks, even after a rewrite or truncation", () => {
+  const count = createHiddenLineCounter();
+  for (const prefix of ["a", "a\r", "a\r\n", "a\r\npart", "ab\nc\nxy", "ab\nc\nxy\n", "ab", "", "\n\n"]) {
+    expect(count(prefix)).toBe(prefix.split("\n").length - 1);
+  }
+});
+
+test("sliding the live tail does not redraw completed middle chunks", async () => {
+  const output = Array.from({ length: 500 }, (_, i) => `check ${i}`).join("\n");
+  await act(async () => root!.render(<ShellBlock command="bun test" output={output} live />));
+  // A reused DOM node alone does not prove the line elements were not rebuilt.
+  const map = spyOn(Array.prototype, "map");
+  let redraws = 0;
+  try {
+    await act(async () => root!.render(<ShellBlock command="bun test" output={output + "\ncheck 500"} live />));
+    redraws = map.mock.contexts.filter((lines) => Array.isArray(lines) && lines.includes("check 250")).length;
+  } finally {
+    map.mockRestore();
+  }
+  expect(container.querySelector(".cv-shell__output")?.textContent).toBe(
+    output.slice(output.indexOf("check 101")) + "\ncheck 500",
+  );
+  expect(redraws).toBe(0);
+});
+
+test("streaming a long shell output never splits the hidden lines", async () => {
+  let output = "passed\n".repeat(20_000);
+  const render = () => act(async () => root!.render(<ShellBlock command="bun test" output={output} live />));
+  await render();
+  const split = spyOn(String.prototype, "split");
+  let largeSplits = 0;
+  try {
+    for (let n = 0; n < 12; n++) {
+      output += `test ${n} passed\n`;
+      await render();
+    }
+    largeSplits = split.mock.contexts.filter((text) => String(text).length > 100_000).length;
+  } finally {
+    split.mockRestore();
+  }
+  expect(container.querySelector(".cv-shell__output")?.textContent).toBe(output.split("\n").slice(-401).join("\n"));
+  expect(largeSplits).toBe(0);
+});
+
 test("a live suffix keeps its final line free of an extra newline", async () => {
   const lines = (n: number) => Array.from({ length: n }, (_, at) => `line ${at + 1}`).join("\n");
   await act(async () => root!.render(<ShellBlock command="sleep 5" output={lines(500)} live />));
@@ -381,21 +425,24 @@ test("one reflow watch per running block, on the output it shows, let go when th
   // Elements, compared by identity (a DOM node does not print).
   const watches = (entry: { targets: Element[] }, ...elements: Element[]) =>
     entry.targets.length === elements.length && entry.targets.every((target, at) => target === elements[at]);
-  // The same output, first finished, then running: the one observer that start makes is the
-  // follow watch (the sideways and fade watches observe the box too, and already did).
+  // The same output, first finished, then running: sideways, moreBelow, and follow all share the
+  // window's single ResizeObserver hub (zero extra native observers on live start or streaming).
   await act(async () => root!.render(<ShellBlock command="bun test" output={lines(30)} />));
-  const before = observers.length;
-  await act(async () => root!.render(<ShellBlock command="bun test" output={lines(30)} live />));
-  const follow = observers.slice(before);
-  expect(follow.length).toBe(1);
   const body = container.querySelector(".cv-shell__body")!;
   const first = container.querySelector(".cv-shell__output")!;
-  expect(watches(follow[0]!, body, first)).toBe(true);
-  // Streaming keeps that one observer on the box and the output it shows.
+  expect(observers.length).toBe(1);
+  expect(watches(observers[0]!, body, first)).toBe(true);
+  await act(async () => root!.render(<ShellBlock command="bun test" output={lines(30)} live />));
+  expect(observers.length).toBe(1);
+  expect(watches(observers[0]!, body, first)).toBe(true);
+  // Streaming keeps that one shared observer on the box and the output it shows.
   for (let n = 31; n <= 50; n++)
     await act(async () => root!.render(<ShellBlock command="bun test" output={lines(n)} live />));
-  expect(watches(follow[0]!, body, first)).toBe(true);
-  // The command ends: the follow watch lets go of the box and the output.
+  expect(observers.length).toBe(1);
+  expect(watches(observers[0]!, body, first)).toBe(true);
+  // The command ends and unmounts: all watches let go of the box and the output.
   await act(async () => root!.render(<ShellBlock command="bun test" output={lines(50)} />));
-  expect(follow[0]!.targets.length).toBe(0);
+  expect(observers.length).toBe(1);
+  await act(async () => root!.render(null));
+  expect(observers[0]!.targets.length).toBe(0);
 });

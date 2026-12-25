@@ -19,6 +19,7 @@ import json
 import os
 import pathlib
 import random
+import re
 import shutil
 import signal
 import socket
@@ -241,6 +242,23 @@ def parse_duration(raw: str) -> float:
     return float(value)
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _subprocess_run_is_real() -> bool:
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
+def _pgrep_is_system() -> bool:
+    which = shutil.which("pgrep")
+    return which is not None and os.path.realpath(which) in ("/usr/bin/pgrep", "/bin/pgrep")
+
+
 def run_capture(
     argv: list[str],
     *,
@@ -258,6 +276,9 @@ def run_capture(
         env=env,
         check=False,
     )
+
+
+_ORIG_RUN_CAPTURE = run_capture
 
 
 def truncate(value: str, limit: int = 4000) -> str:
@@ -369,6 +390,53 @@ class Diagnostics:
             patterns.append(f"cmux DEV {self.tag}.app/Contents/MacOS/cmux DEV")
             patterns.append(f"cmux DEV {self.tag}")
         patterns.append("cmux DEV")
+        if (
+            sys.platform == "linux"
+            and run_capture is _ORIG_RUN_CAPTURE
+            and _subprocess_run_is_real()
+            and _pgrep_is_system()
+        ):
+            compiled: list[re.Pattern[str]] = []
+            try:
+                compiled = [re.compile(pat) for pat in patterns]
+            except re.error:
+                compiled = []
+            if compiled:
+                my_pid = os.getpid()
+                buckets: list[list[int]] = [[] for _ in compiled]
+                try:
+                    with os.scandir("/proc") as it:
+                        for entry in it:
+                            name = entry.name
+                            if not name.isdigit():
+                                continue
+                            pid = int(name)
+                            if pid == my_pid:
+                                continue
+                            fd = -1
+                            try:
+                                fd = os.open(f"/proc/{name}/cmdline", os.O_RDONLY)
+                                raw = os.read(fd, 65536)
+                            except OSError:
+                                continue
+                            finally:
+                                if fd >= 0:
+                                    try:
+                                        os.close(fd)
+                                    except OSError:
+                                        pass
+                            if not raw:
+                                continue
+                            cmd = raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                            for idx, rx in enumerate(compiled):
+                                if rx.search(cmd):
+                                    buckets[idx].append(pid)
+                    for bucket in buckets:
+                        if bucket:
+                            return sorted(bucket)
+                    return []
+                except OSError:
+                    pass
         seen: set[int] = set()
         for pattern in patterns:
             try:
