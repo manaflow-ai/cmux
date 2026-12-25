@@ -1,4 +1,5 @@
 import CmuxNextActions
+import CmuxNextCompat
 import CmuxNextSettings
 import Foundation
 import os
@@ -218,7 +219,8 @@ extension ControlRouter {
         // wait) answers while the run keeps settling, and the key stays
         // pending until settlement records the final reply for a retry.
         let settling = Task { [self] () -> ControlIdempotencyCache.Outcome in
-            let settled = await settle(run, scope: scope, action: action.id, method: call.method, deadline: settleDeadline, replyBy: { call.movedDeadline })
+            let settled = await settle(run, scope: scope, action: action.id, method: call.method, deadline: settleDeadline,
+                                       uncounted: call.engineStartMark.clock, replyBy: { call.movedDeadline })
             // Settled: every result task already finished with the work that awaited it.
             let value = await Self.resultValue(of: run.results)
             let result = settled.map { snapshot -> JSONValue in
@@ -275,13 +277,15 @@ extension ControlRouter {
     }
 
     /// Waits for the run's work, then for a snapshot that reflects it.
-    /// Returns that snapshot or the first failure.
+    /// Returns that snapshot or the first failure. `uncounted` is the request's clock of main-thread
+    /// time its limit does not count: the last step here waits for a turn on the main actor.
     func settle(_ run: ControlActionRun, scope: ControlCommandScope, action: String, method: String,
-                        deadline: ContinuousClock.Instant, replyBy: @Sendable () -> ContinuousClock.Instant) async -> Result<ControlSnapshot, ControlError> {
+                        deadline: ContinuousClock.Instant, uncounted: MainThreadEngineStart,
+                        replyBy: @Sendable () -> ContinuousClock.Instant) async -> Result<ControlSnapshot, ControlError> {
         defer { scope.close() }
         let failure: ActionWorkFailure?
         do {
-            failure = try await ControlDeadline.shared.run(method: method, deadline: deadline) {
+            failure = try await ControlDeadline.shared.run(method: method, deadline: deadline, countingFrom: uncounted.mark) {
                 let tracked = await scope.stage("work") { await Self.firstFailure(of: run.work) }
                 await scope.stage("daemon") { await Self.awaitIdle(scope) }
                 return tracked
