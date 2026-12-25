@@ -182,25 +182,22 @@ fn main() {
         out
     };
     let mut out = run(&mut command);
-    // `failed to spawn and capture stdio from ./.zig-cache/o/<hash>/translate-c: InvalidExe`
-    // (ENOEXEC) is a cache entry whose executable is not a whole binary (a concurrent build on
-    // the same pool checkout, or an entry restored half-written): it fails the same way on every
-    // rerun of that entry, and cost a PR a full land cycle (PR 81002, job 55a8367ab233f76235bf9ab9).
-    // Drop the named entry once and let zig rebuild it.
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-        let broken = build_support::invalid_exe_cache_entries(&stderr);
-        if !broken.is_empty() {
-            for rel in &broken {
-                let entry = ghostty_dir.join(rel);
-                println!(
-                    "cargo:warning=zig spawn of a cached tool failed with InvalidExe; dropping {} and retrying",
-                    entry.display()
-                );
-                let _ = std::fs::remove_dir_all(&entry);
-            }
-            out = run(&mut command);
+    // A cache a killed build left half-written fails every later build here. Zig trusts its record
+    // of an output without looking for the file, so dropping the one entry is not enough: the whole
+    // cache goes, once. Renamed first, so a build killed here leaves it whole or gone.
+    if !out.status.success()
+        && build_support::zig_cache_broken(&String::from_utf8_lossy(&out.stderr))
+    {
+        let cache = ghostty_dir.join(".zig-cache");
+        let aside = ghostty_dir.join(format!(".zig-cache-broken-{}", std::process::id()));
+        println!(
+            "cargo:warning=zig's cache {} names an output that is not there; building once more without it",
+            cache.display()
+        );
+        if std::fs::rename(&cache, &aside).is_ok() {
+            let _ = std::fs::remove_dir_all(&aside);
         }
+        out = run(&mut command);
     }
     let status = out.status;
     if !status.success() {

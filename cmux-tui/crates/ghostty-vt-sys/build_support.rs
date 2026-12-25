@@ -319,33 +319,28 @@ pub fn mirrored_packages(lock: &str, tag: &str) -> Vec<MirroredPackage> {
         .collect()
 }
 
-/// The `.zig-cache/o/<hash>` entries (relative, no trailing slash) whose executable zig could not
-/// spawn: `failed to spawn and capture stdio from ./.zig-cache/o/<hash>/translate-c: InvalidExe`.
-/// An entry holding a half-written binary fails every rerun the same way until it is dropped.
-pub fn invalid_exe_cache_entries(stderr: &str) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
-    for line in stderr.lines() {
-        let Some(rest) = line.trim().strip_prefix("error: failed to spawn and capture stdio from ")
-        else {
-            continue;
-        };
-        if !rest.trim_end().ends_with(": InvalidExe") {
-            continue;
-        }
-        let path = rest.trim_start_matches("./");
-        let mut parts = path.split('/');
-        if let (Some(".zig-cache"), Some("o"), Some(hash), Some(_exe)) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-            && !hash.is_empty()
-            && hash.bytes().all(|b| b.is_ascii_hexdigit())
-        {
-            let entry = format!(".zig-cache/o/{hash}");
-            if !found.contains(&entry) {
-                found.push(entry);
-            }
-        }
-    }
-    found
+/// Whether zig stopped on its own cache: `.zig-cache` records an output as built that is missing
+/// or not a whole executable. A build killed while zig writes leaves that behind (a cancelled CI
+/// job, 2026-12-25), and every later build in the checkout then fails the same way:
+/// `checking cache failed: file_open FileNotFound .zig-cache/o/<hash>/uucode_generate`, or
+/// `failed to spawn and capture stdio from ./.zig-cache/o/<hash>/translate-c: InvalidExe`.
+pub fn zig_cache_broken(stderr: &str) -> bool {
+    stderr.lines().any(|line| {
+        let line = line.trim();
+        let path = line
+            .strip_prefix("error: checking cache failed: file_open FileNotFound ")
+            .or_else(|| {
+                line.strip_prefix("error: failed to spawn and capture stdio from ")?
+                    .strip_suffix(": InvalidExe")
+            });
+        let mut parts = path.unwrap_or_default().trim_start_matches("./").split('/');
+        parts.next() == Some(".zig-cache")
+            && parts.next() == Some("o")
+            && parts
+                .next()
+                .is_some_and(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit()))
+            && parts.next().is_some()
+    })
 }
 
 /// Whether Zig may fetch only from our mirror: `CMUX_ZIG_MIRROR_ONLY` (1 or 0),
