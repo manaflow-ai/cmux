@@ -20,11 +20,10 @@ final class AgentPaneGitLinks {
         let live = Set(machines.remoteDaemons.map(ObjectIdentifier.init))
         for (id, link) in remote where !live.contains(id) { link.close(); remote[id] = nil }
         if let link = remote[ObjectIdentifier(daemon)] { return link }
-        let link = AgentPaneGitLink(daemon: daemon)
-        remote[ObjectIdentifier(daemon)] = link
-        return link
+        let link = AgentPaneGitLink(daemon: daemon); remote[ObjectIdentifier(daemon)] = link; return link
     }
 }
 extension AgentPaneGitLink: DiffGitLink {
     public func readFingerprint(path: String, scope: String) async throws(AgentPaneGitFailure) -> Data { try await read("git.fingerprint", params: ["path": .string(path), "scope": .string(scope)], requiring: Self.fingerprintCapability) }
+    public func readCommentsList(root: String) async throws(AgentPaneGitFailure) -> Data { try await read("diff.comments.list", params: ["root": .string(root)]) }
 }
