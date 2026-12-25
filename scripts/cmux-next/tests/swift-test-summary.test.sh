@@ -35,6 +35,9 @@ if [[ -n "${STUB_SWIFTPM_ONCE:-}" && ! -e "$STUB_SWIFTPM_ONCE" ]]; then
   exit 1
 fi
 cat "$STUB_OUTPUT"
+# As a real test process on a pipe: these lines reach the log at once only when its output is unbuffered, else they
+# are lost with it when the watcher ends it.
+[[ -z "${STUB_BUFFERED:-}" || "${NSUnbufferedIO:-}" != YES ]] || cat "$STUB_BUFFERED"
 # Daemons a live-daemon test starts, and ones it does not own (STUB_DAEMONS, the daemon test below).
 # Each records its pid under its label. Detached ones are started in a subshell that exits at
 # once, so they are no child of this process, as `server ensure`'s setsid owner is not.
@@ -800,6 +803,20 @@ STUB_SLEEP=60 CMUX_NEXT_TEST_STUCK_SECONDS=2 CMUX_NEXT_TEST_STUCK_POLL_SECONDS=1
 [[ "$status" != 0 ]] || fail "a silent hung helper exited 0" "$out"
 grep '^::error title=cmux-next swift test stuck' < <(printf '%s\n' "$out") | grep -q 'no test open' \
   || fail "the stuck error does not say no test was open" "$out"
+
+# The hung test's own "started" line is among the last ones a test process wrote: it is out before the hang, so the
+# stall rule names that test and not the ones before it.
+cat > "$TMP/unbuffered.out" <<'EOF'
+◇ Test theOneBefore() started.
+EOF
+cat > "$TMP/unbuffered.rest" <<'EOF'
+✔ Test theOneBefore() passed after 0.001 seconds.
+◇ Test hangsForReal() started.
+EOF
+STUB_BUFFERED="$TMP/unbuffered.rest" STUB_SLEEP=60 CMUX_NEXT_TEST_STUCK_SECONDS=2 CMUX_NEXT_TEST_STUCK_POLL_SECONDS=1 run unbuffered 0
+[[ "$status" != 0 ]] || fail "a hung run passed" "$out"
+stuck=$(printf '%s\n' "$out" | grep '^::error title=cmux-next swift test stuck' || true)
+[[ "$stuck" == *"hangsForReal()"* && "$stuck" != *"theOneBefore()"* ]] || fail "the stall rule does not name the test that hung" "$out"
 
 # Before any test run has started, silence is not a hang: output has lagged minutes behind a
 # healthy pass. The whole-run limit guards that stretch, not the stall rule.
