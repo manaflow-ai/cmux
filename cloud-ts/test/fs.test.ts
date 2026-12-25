@@ -87,7 +87,7 @@ test("contents are binary safe, with ranges, append and a download name", async 
  */
 const held = () => {
   Bun.gc(true);
-  return process.memoryUsage().arrayBuffers;
+  return process.memoryUsage().rss; // `arrayBuffers` does not count a body's buffer
 };
 
 test("a large file streams up and down intact, in bounded memory", async () => {
