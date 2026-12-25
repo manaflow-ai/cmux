@@ -178,6 +178,9 @@ const REFUSED: Record<ModelFamily, string> = {
   anthropic: "Anthropic refused the login this chat runs on (a Claude sign-in or an API key). Connect it again in Settings > Cloud, then send again.",
   openai: "OpenAI refused the login this chat runs on (an API key or a ChatGPT sign-in). Connect it again in Settings > Cloud, then send again.",
 };
+/** A chat on the plan's included models whose person the router does not know (the bridge shows this code as Sign in). */
+const SIGNED_OUT = "This chat runs on the models your cmux plan includes. Open cmux and sign in to continue.";
+const SIGNED_OUT_CODE = "auth.required";
 const familyOf = (agent: AgentKind): ModelFamily | null => (agent === "claude" ? "anthropic" : agent === "codex" ? "openai" : null);
 const hashOf = (token: string) => createHash("sha256").update(token).digest("hex");
 
@@ -250,6 +253,10 @@ export function modelRoute(): ModelRouteFeature {
     if (token) return token;
     const machineId = machineOf.get(personOf(userId));
     return machineId ? includedVouch(machineId) : undefined;
+  };
+  /** The router refused this account token (signed out, revoked): it is not kept, so the host's word serves next. */
+  const dropAccountToken = (userId: string | null | undefined, token: string) => {
+    if (accounts.get(personOf(userId))?.token === token) accounts.delete(personOf(userId));
   };
   /** Keep a person's cmux account token (only a JWT that has not expired; its signature is the router's to check). */
   const setAccountToken = (userId: string | null | undefined, token: unknown): AccountTokenResult => {
@@ -447,7 +454,7 @@ export function modelRoute(): ModelRouteFeature {
       // No token held (this plane restarted, or the person's cmux is closed): the host's word for the machine's
       // owner serves the call, asked for in the proxy (the secret is filled there).
       if (includedVouches()) return { cred: { family, kind: "included", secret: "" }, source: "included" };
-      if (!platform[family]) return { error: "This chat runs on the models your cmux plan includes. Open cmux and sign in to continue." };
+      if (!platform[family]) return { error: SIGNED_OUT };
     }
     const cred = platform[family];
     return cred ? { cred, source: "platform" } : { error: "No model credential is set up for this chat." };
@@ -536,13 +543,20 @@ export function modelRoute(): ModelRouteFeature {
     if (handed) setAccountToken(userId, handed);
     const token = await includedCredential(userId);
     if (!token) return { reason: "signed_out" };
-    try {
-      const res = await includedFetch(`${base}${path}`, {
+    const send = (bearer: string) =>
+      includedFetch(`${base}${path}`, {
         method: put === undefined ? "GET" : (method ?? "PUT"),
-        headers: { authorization: `Bearer ${token}`, accept: "application/json", ...(put === undefined ? {} : { "content-type": "application/json" }) },
+        headers: { authorization: `Bearer ${bearer}`, accept: "application/json", ...(put === undefined ? {} : { "content-type": "application/json" }) },
         ...(put === undefined ? {} : { body: JSON.stringify(put) }),
         signal: AbortSignal.timeout(10_000),
       });
+    try {
+      let res = await send(token);
+      if (res.status === 401) {
+        dropAccountToken(userId, token);
+        const other = await includedCredential(userId);
+        if (other && other !== token) res = await send(other);
+      }
       const body = (await res.json().catch(() => null)) as unknown;
       if (res.status >= 500 || body === null) return { reason: "upstream" };
       if (path === "/included" && res.status === 200 && userId) {
@@ -610,6 +624,20 @@ export function modelRoute(): ModelRouteFeature {
     refusedAt.set(said, now);
     const limit = await limitOf(thread.createdBy, refusal).catch(() => null);
     ctx.control.append(thread.id, { t: "error", message: refusal.message, code: refusal.code, details: { ...refusal.details, ...(limit ? { limit } : {}) } });
+    ctx.control.cancel(thread.id);
+  };
+
+  /**
+   * The router takes nobody's word for this chat's person (no account token or a refused one, and no vouch): said on
+   * the thread in the sign-in card's code, at most once a minute, and the turn is ended. Without it the chat showed
+   * the agent's own "Authentication required", which names no way on.
+   */
+  const failSignedOut = (thread: ThreadInfo) => {
+    const now = Date.now();
+    const said = `${thread.id} ${SIGNED_OUT_CODE}`;
+    if (now - (refusedAt.get(said) ?? 0) < 60_000) return;
+    refusedAt.set(said, now);
+    ctx.control.append(thread.id, { t: "error", message: SIGNED_OUT, code: SIGNED_OUT_CODE });
     ctx.control.cancel(thread.id);
   };
 
@@ -718,14 +746,20 @@ export function modelRoute(): ModelRouteFeature {
           return routeError(family, 401, "authentication_error", r.error);
         }
       }
-      if ("error" in r) return routeError(family, 401, "authentication_error", r.error);
+      if ("error" in r) {
+        if (r.error === SIGNED_OUT && api.metered && thread) failSignedOut(thread);
+        return routeError(family, 401, "authentication_error", r.error);
+      }
       let { cred } = r;
       const { source } = r;
       if (source === "included") {
         if (thread?.createdBy !== undefined) machineOf.set(personOf(thread.createdBy), machine.id);
         if (!cred.secret) {
           const vouched = await includedVouch(machine.id);
-          if (!vouched) return routeError(family, 401, "authentication_error", "This chat runs on the models your cmux plan includes. Open cmux and sign in to continue.");
+          if (!vouched) {
+            if (api.metered && thread) failSignedOut(thread);
+            return routeError(family, 401, "authentication_error", SIGNED_OUT);
+          }
           cred = { ...cred, secret: vouched };
         }
       }
@@ -747,15 +781,28 @@ export function modelRoute(): ModelRouteFeature {
         if (api.metered) record({ machine, thread, api, credential: source, status, outcome, usage, ttfbMs, durationMs: performance.now() - t0 });
       };
 
-      let up: Response;
-      try {
-        up = await (source === "included" ? includedFetch : fetch)(upstreamUrl(ctx.env, cred, api.path, rc.url.search), {
+      const send = () =>
+        (source === "included" ? includedFetch : fetch)(upstreamUrl(ctx.env, cred, api.path, rc.url.search), {
           method: req.method,
           headers: source === "included" ? includedHeaders(upstreamHeaders(req.headers, cred), thread) : upstreamHeaders(req.headers, cred),
           body,
           signal: abort.signal,
           redirect: "manual",
         });
+      let up: Response;
+      try {
+        up = await send();
+        // The router refused the account token held for the person: the host's word for the machine's owner serves
+        // the call, as it does where no token is held. No model ran on the refused call, so it is sent again whole.
+        if (up.status === 401 && source === "included" && r.cred.secret) {
+          dropAccountToken(thread?.createdBy, r.cred.secret);
+          const vouched = await includedVouch(machine.id);
+          if (vouched) {
+            void up.body?.cancel().catch(() => {});
+            cred = { ...cred, secret: vouched };
+            up = await send();
+          }
+        }
       } catch {
         // The error is not passed on or logged: it can carry request details.
         const cancelled = req.signal.aborted;
@@ -771,6 +818,7 @@ export function modelRoute(): ModelRouteFeature {
         // with the code a client shows its sign-in for, in place of the agent's own "authentication required".
         if (api.metered) failLogin(thread, family, "rejected", REFUSED[family]);
       }
+      if (up.status === 401 && source === "included" && api.metered && thread) failSignedOut(thread);
       // The router's own refusal of an included call (a quota, a spend cap, an agreement still needed, or no provider
       // able to take it now) is small JSON: read whole, said on the thread, and handed to the harness as it came.
       if (source === "included" && (up.status === 402 || up.status === 403 || up.status === 429 || up.status === 503)) {
