@@ -64,6 +64,7 @@ const NEVER = /(^settings\.(set|reset|reset_all|edit|undo|restore|reset_group)$|
 const CLOUD_API_CALLS = [
   "cloud.artifacts.read",
   "cloud.machine.chat_access",
+  "cloud.machine.personal_read",
   "cloud.machine.io",
   "cloud.machine.share_chat",
   "cloud.machine.chat_secrets",

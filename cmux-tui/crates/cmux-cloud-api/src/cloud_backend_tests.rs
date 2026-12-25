@@ -11,10 +11,11 @@ use zeroize::Zeroizing;
 use crate::machine_io::{self, Op, Route, RouteChoice};
 use crate::{
     Auth, CALLS, CLOUD_BACKEND_REQUEST_HEADER, CLOUD_BACKEND_RESOLVED_HEADER,
-    CLOUD_COHORT_REASON_HEADER, CloudBackendDiagnostics, Failure, Request, answer_line,
-    answer_line_with_diagnostics, effective_cloud_backend, effective_cloud_backend_with_gate,
-    is_cloud_vm_call, is_production_api_origin, parse_cloud_backend, perform_with_diagnostics,
-    refused_on_cloud_v3, refused_on_cloud_v3_with_gate,
+    CLOUD_COHORT_REASON_HEADER, CloudBackendDiagnostics, Failure, ON_CLOUD_V3, Request,
+    answer_line, answer_line_with_diagnostics, effective_cloud_backend,
+    effective_cloud_backend_with_gate, is_cloud_vm_call, is_production_api_origin,
+    parse_cloud_backend, perform_with_diagnostics, refused_on_cloud_v3,
+    refused_on_cloud_v3_with_gate,
 };
 
 #[derive(Debug, Clone)]
@@ -459,7 +460,8 @@ fn a_call_without_a_route_on_v3_says_so_and_sends_nothing() {
     let (origin, seen) = spawn_fake_server(|_| (200, vec![], "{}".into()));
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let mut refused = 0;
-    for call in CALLS.into_iter().filter(|call| is_cloud_vm_call(call)) {
+    let without = |call: &&str| is_cloud_vm_call(call) && !ON_CLOUD_V3.contains(call);
+    for call in CALLS.into_iter().filter(without) {
         for api in [origin.as_str(), "https://cloud-api.cmux.dev"] {
             let request = Request { call: call.into(), ..test_request(api, Some("v3")) };
             let (answer, _) =

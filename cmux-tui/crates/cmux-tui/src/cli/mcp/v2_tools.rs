@@ -214,6 +214,7 @@ pub(super) const EXCLUDED: &[(&str, &str)] = &[
     ("language_packs.ensure", LANGUAGE_PACKS_REASON),
     ("cloud.artifacts.read", CLOUD_API_REASON),
     ("cloud.machine.chat_access", CLOUD_API_REASON),
+    ("cloud.machine.personal_read", CLOUD_API_REASON),
     ("cloud.machine.io", CLOUD_API_REASON),
     ("cloud.machine.share_chat", CLOUD_API_REASON),
     ("cloud.machine.chat_secrets", CLOUD_API_REASON),

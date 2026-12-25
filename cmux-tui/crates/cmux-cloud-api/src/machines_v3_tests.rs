@@ -1,0 +1,121 @@
+use std::io::{Read as _, Write as _};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Map, Value, json};
+use zeroize::Zeroizing;
+
+use crate::{Auth, Failure, Request, perform_with_diagnostics};
+
+const MOUNT: &str = "/v1/cloud/v2/v1/cloud-v3/gui/api/vm";
+
+/// A stand-in API that answers every request the same way, and the requests' heads it got.
+fn api(status: u16, backend: Option<&str>, body: &Value) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let named =
+        backend.map_or(String::new(), |b| format!("X-Cmux-Resolved-Cloud-Backend: {b}\r\n"));
+    let body = body.to_string();
+    let answer = format!(
+        "HTTP/1.1 {status} X\r\n{named}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let heads = Arc::clone(&seen);
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let (mut head, mut byte) = (Vec::new(), [0_u8; 1]);
+            while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                head.push(byte[0]);
+            }
+            heads.lock().unwrap().push(String::from_utf8_lossy(&head).into_owned());
+            let _ = stream.write_all(answer.as_bytes());
+        }
+    });
+    (origin, seen)
+}
+
+fn ask(origin: &str, auth: Auth, chosen: Option<&str>, args: Value) -> Result<Value, Failure> {
+    let args: Map<String, Value> = args.as_object().unwrap().clone();
+    let request = Request {
+        call: "machine.personal_read".into(),
+        api: origin.into(),
+        auth,
+        credential: "person-token".into(),
+        refresh: None,
+        team: Some("team_1".into()),
+        app_version: None,
+        local_only: false,
+        cloud_backend: chosen.map(str::to_owned),
+        args,
+    };
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(perform_with_diagnostics(&request, Zeroizing::new(vec![]))).0
+}
+
+#[test]
+fn the_list_is_asked_as_the_person_and_answers_their_v3_machines() {
+    let vm = json!({"id": "m-1", "name": "one", "status": "running", "provider": "v3"});
+    let limits = json!({"planId": "pro", "maxActiveVms": 5});
+    let body = json!({"vms": [vm], "limits": limits, "backend": "v3"});
+    let (origin, seen) = api(200, Some("v3"), &body);
+    let list = ask(&origin, Auth::Owner, Some("v3"), json!({"action": "list"})).unwrap();
+    assert_eq!(list, json!({"backend": "v3", "machines": [vm], "limits": limits}));
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    let head = seen[0].to_ascii_lowercase();
+    assert!(head.starts_with(&format!("get {MOUNT} ")), "{head}");
+    assert!(head.contains("authorization: bearer person-token\r\n"), "{head}");
+    assert!(head.contains("x-cmux-team: team_1\r\n"), "{head}");
+}
+
+#[test]
+fn a_status_names_its_machine() {
+    let vm = json!({"id": "m-1", "status": "paused", "provider": "v3"});
+    let (origin, seen) = api(200, Some("v3"), &vm);
+    let args = json!({"action": "status", "id": "m-1"});
+    let one = ask(&origin, Auth::Owner, None, args).unwrap();
+    assert_eq!(one, json!({"backend": "v3", "machine": vm}));
+    assert!(seen.lock().unwrap()[0].starts_with(&format!("GET {MOUNT}/m-1 ")));
+}
+
+/// Another backend's list must never pass for v3's.
+#[test]
+fn an_answer_that_does_not_name_v3_is_not_given_on() {
+    let body = json!({"vms": [], "limits": {}, "backend": "v3"});
+    for named in [None, Some("v1")] {
+        let (origin, _) = api(200, named, &body);
+        let answer = ask(&origin, Auth::Owner, Some("v3"), json!({"action": "list"}));
+        assert!(matches!(answer, Err(Failure::Decoding(_))), "{named:?}: {answer:?}");
+    }
+}
+
+/// The API's own words and code reach the person.
+#[test]
+fn a_refusal_keeps_its_code_and_words() {
+    for (status, code) in [(404, "cloud_v3.cohort_v1_fallback"), (503, "cloud_v3.host_unreachable")]
+    {
+        let (origin, seen) = api(status, None, &json!({"error": "In words.", "code": code}));
+        let answer = ask(&origin, Auth::Owner, Some("v3"), json!({"action": "list"}));
+        let Err(Failure::Http { status: got, code: Some(said), message: Some(words), .. }) = answer
+        else {
+            panic!("{answer:?}")
+        };
+        assert_eq!((got, said.as_str(), words.as_str()), (status, code, "In words."));
+        assert_eq!(seen.lock().unwrap().len(), 1, "asked once, and nobody else");
+    }
+}
+
+#[test]
+fn a_wrong_id_action_or_credential_sends_nothing() {
+    let (origin, seen) = api(200, Some("v3"), &json!({}));
+    let long = "a".repeat(65);
+    for id in ["", "..", "a/b", "a..b", "-a", "a b", "a?b", long.as_str()] {
+        let args = json!({"action": "status", "id": id});
+        assert!(ask(&origin, Auth::Owner, None, args).is_err(), "{id:?}");
+    }
+    assert!(ask(&origin, Auth::Owner, None, json!({"action": "status"})).is_err());
+    assert!(ask(&origin, Auth::Owner, None, json!({"action": "delete", "id": "m-1"})).is_err());
+    assert!(ask(&origin, Auth::Stack, None, json!({"action": "list"})).is_err());
+    assert!(seen.lock().unwrap().is_empty());
+}

@@ -120,6 +120,7 @@
         "cloud.machine.chief_start",
         "cloud.machine.fork",
         "cloud.machine.io",
+        "cloud.machine.personal_read",
         "cloud.machine.setup_desktop",
         "cloud.machine.share_chat",
         "cloud.owner.account",

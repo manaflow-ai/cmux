@@ -597,6 +597,7 @@ Ops no app may call:
 - `cloud.machine.fork`
 - `cloud.machine.io`
 - `cloud.machine.link_token`
+- `cloud.machine.personal_read`
 - `cloud.machine.resize`
 - `cloud.machine.setup_desktop`
 - `cloud.machine.share_chat`

@@ -492,6 +492,7 @@ const fn access(operation: Op) -> Access {
         | Op::CloudPreviewsRevokeLink
         | Op::CloudArtifactsRead
         | Op::CloudMachineChatAccess
+        | Op::CloudMachinePersonalRead
         | Op::CloudMachineShareChat
         | Op::CloudMachineChatSecrets
         | Op::CloudMachineChiefStart
