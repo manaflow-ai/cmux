@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "build": "5182334636601",
+  "notes": "notes/5182334636601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89102,
+      "title": "perf(ci): speed up tt-web-lint-prepush and scripts/measure/tests stragglers (Wave 47)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89084,
+      "title": "perf(cmux-next): batched git cat-file, zero-fork /proc, and scandir in release-notes, cloud-chat-proof, and ui_proof_warm_web",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89089,
+      "title": "perf(cmux-follow-cam): 5.1x-7.6x SWAR thumbnail, 3.5x-64x FrameDiff, 2.7x-206x crop_plane",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88644,
+      "title": "Workspace switch during a window resize shows the new workspace at once",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88644/hv-f9c699a7d163-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    }
+  ]
+}
