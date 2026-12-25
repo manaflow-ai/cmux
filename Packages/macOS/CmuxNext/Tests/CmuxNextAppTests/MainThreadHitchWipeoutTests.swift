@@ -73,7 +73,8 @@ struct MainThreadHitchWipeoutTests {
         try Data("before".utf8).write(to: file)
         let drafts = RecoveryDraftStore(directory: dir.appending(path: "drafts", directoryHint: .isDirectory))
         let doc = FileQuitDocument(url: file, drafts: drafts, writable: { true }, pageFlushTimeout: .milliseconds(80))
-        _ = doc.edited(text: "after", baseHash: nil)
+        // The page read the file before it edited. With no hash the edit is a new file's, and saving over this one is a conflict.
+        _ = doc.edited(text: "after", baseHash: FileDocument().hash(Data("before".utf8)))
 
         let firstCalled = OSAllocatedUnfairLock(initialState: false)
         let secondCalled = OSAllocatedUnfairLock(initialState: false)
