@@ -175,3 +175,45 @@ const fn check(spec: &str) -> Option<&'static str> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    #[test]
+    fn parse_trims_entries_and_decodes_public_keys() {
+        let keys = parse(&format!(" first:{} , second:{} ", "00".repeat(32), "ff".repeat(32)))
+            .expect("valid release key spec");
+
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0].id, "first");
+        assert_eq!(keys[0].public_key, [0; 32]);
+        assert_eq!(keys[1].id, "second");
+        assert_eq!(keys[1].public_key, [0xff; 32]);
+    }
+
+    #[test]
+    fn parse_rejects_every_malformed_entry_without_panicking() {
+        let malformed = [
+            "",
+            ",",
+            "first",
+            ":0000000000000000000000000000000000000000000000000000000000000000",
+            "first:00",
+            "first:gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg",
+            "first:0000000000000000000000000000000000000000000000000000000000000000,",
+            "first:0000000000000000000000000000000000000000000000000000000000000000,first:0000000000000000000000000000000000000000000000000000000000000000",
+            "first!:0000000000000000000000000000000000000000000000000000000000000000",
+        ];
+
+        for spec in malformed {
+            assert!(parse(spec).is_err(), "accepted malformed spec {spec:?}");
+        }
+    }
+
+    #[test]
+    fn parse_accepts_empty_or_whitespace_only_specs_as_no_keys() {
+        assert!(parse("").expect("empty spec").is_empty());
+        assert!(parse(" \t\n ").expect("whitespace-only spec").is_empty());
+    }
+}
