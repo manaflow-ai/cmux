@@ -1786,12 +1786,17 @@ fn a_real_deadline_interrupt_under_a_waiter_keeps_the_writer() {
         mux.append_journal_ingress(&stall_probe_ingress("first"), "client_i", "interrupt_1");
     let first = first.map(|_| ()).map_err(|error| format!("{error:#}"));
     assert!(
-        first.as_ref().is_err_and(|error| error.contains("interrupted")),
-        "the waiter gets the deadline's interrupt as its timeout: {first:?}"
+        // The statement and the waiter end at the same deadline: on a busy machine the waiter can
+        // see its own bound before the interrupt's answer.
+        first
+            .as_ref()
+            .is_err_and(|error| error.contains("interrupted") || error.contains("timed out")),
+        "the waiter gets a timeout at the deadline: {first:?}"
     );
-    let stored = failed_receiver.try_recv();
+    // The writer answers this one only after the interrupted statement ended.
     let second =
         mux.append_journal_ingress(&stall_probe_ingress("second"), "client_i", "interrupt_2");
+    let stored = failed_receiver.try_recv();
     assert!(stored.is_err(), "the interrupt stored a writer failure: {stored:?}");
     assert!(second.is_ok(), "the append after the interrupt failed: {:?}", second.err());
     drop(mux);

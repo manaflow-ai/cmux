@@ -183,7 +183,7 @@ fn the_bulk_decorations_equal_the_decoration_of_each_value() {
 
     // `workspace.list` gives the workspaces in their position order; the snapshot, in creation
     // order. Each listed workspace is the snapshot's value of that id, as text.
-    let listed = resource(&mux, "workspace.list", json!({}));
+    let listed = without_sidebar_fields(resource(&mux, "workspace.list", json!({})));
     let by_id = |values: &Value| {
         values
             .as_array()
@@ -367,7 +367,7 @@ fn the_replies_are_byte_equal_to_the_per_workspace_path_when_each_workspace_has_
     assert_eq!(creators[0], json!({"kind": "script", "session": "sess0"}), "closed creator");
     assert_eq!(creators[1]["workspace"], ids[0].as_str(), "live creator");
 
-    let listed = resource(&mux, "workspace.list", json!({}));
+    let listed = without_sidebar_fields(resource(&mux, "workspace.list", json!({})));
     let expected_list = listed
         .as_array()
         .unwrap()

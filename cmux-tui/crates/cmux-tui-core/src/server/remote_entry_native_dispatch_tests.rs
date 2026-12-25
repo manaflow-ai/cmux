@@ -638,7 +638,9 @@ const NOT_OVER_NATIVE_OWNER: &[&str] = &[
 ];
 
 /// Contract: every command the app's daemon client declares (`static let command = "..."` under
-/// CmuxNextDaemon/Requests) is either taken by the owner carrier or listed above.
+/// CmuxNextDaemon/Requests, or a request the build generates from
+/// `bindings/codegen/swift_app/bindings.json`) is either taken by the owner carrier or listed
+/// above.
 #[test]
 fn every_app_command_is_decided_for_the_owner_link() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -650,6 +652,22 @@ fn every_app_command_is_decided_for_the_owner_link() {
     let mut stack = vec![root];
     let mut undecided = Vec::new();
     let mut seen = 0;
+    let decided = |command: &str| {
+        native_owner::commands().contains(&command)
+            || NOT_OVER_NATIVE_OWNER.contains(&command)
+            || command.starts_with("fs.")
+    };
+    let generated: Value =
+        serde_json::from_str(include_str!("../../../../bindings/codegen/swift_app/bindings.json"))
+            .unwrap();
+    for (family, requests) in generated["families"].as_object().unwrap() {
+        for command in requests["requests"].as_object().into_iter().flat_map(|all| all.keys()) {
+            seen += 1;
+            if !decided(command) {
+                undecided.push(format!("{command} (generated, {family})"));
+            }
+        }
+    }
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir).unwrap().flatten() {
             let path = entry.path();
@@ -665,10 +683,7 @@ fn every_app_command_is_decided_for_the_owner_link() {
                 let Some((_, rest)) = line.split_once("static let command = \"") else { continue };
                 let Some((command, _)) = rest.split_once('"') else { continue };
                 seen += 1;
-                let decided = native_owner::commands().contains(&command)
-                    || NOT_OVER_NATIVE_OWNER.contains(&command)
-                    || command.starts_with("fs.");
-                if !decided {
+                if !decided(command) {
                     undecided.push(format!("{command} ({})", path.display()));
                 }
             }
