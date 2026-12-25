@@ -193,7 +193,7 @@ public final class TicketSignaling: ScreenHostTransportSignaling, @unchecked Sen
         }
     }
 
-    @concurrent public func send(_ signal: ScreenSignal) async throws {
+    public func send(_ signal: ScreenSignal) async throws {
         let frame: Frame
         switch signal {
         case let .offer(sdp):
@@ -218,7 +218,7 @@ public final class TicketSignaling: ScreenHostTransportSignaling, @unchecked Sen
     }
 
     /// An offer or answer with this side's `fpSig`.
-    @concurrent private func signed(_ type: String, _ sdp: String) async throws -> Frame {
+    private func signed(_ type: String, _ sdp: String) async throws -> Frame {
         guard let fingerprint = Self.fingerprint(ofSDP: sdp) else { throw ScreenSignalingError.missingFingerprint }
         let message = Self.fingerprintMessage(sessionID: ticket.sessionID, role: ticket.role, fingerprint: fingerprint)
         return Frame(type: type, sdp: sdp, fpSig: try await signer.sign(message).base64EncodedString())

@@ -68,7 +68,7 @@ final class SignalSocket: @unchecked Sendable {
         }
     }
 
-    @concurrent func send(_ message: SignalMessage) async throws {
+    func send(_ message: SignalMessage) async throws {
         let data = try JSONEncoder().encode(message)
         try await task.send(.string(String(decoding: data, as: UTF8.self)))
     }
@@ -78,7 +78,7 @@ final class SignalSocket: @unchecked Sendable {
     }
 
     /// The room's ICE servers (STUN, plus TURN when the Worker has a key).
-    @concurrent static func iceServers(_ pairing: VNCPairing) async throws -> [ICEServerConfig] {
+    static func iceServers(_ pairing: VNCPairing) async throws -> [ICEServerConfig] {
         var request = URLRequest(url: pairing.url("ice"))
         request.setValue(pairing.secret, forHTTPHeaderField: "x-room-secret")
         let (data, response) = try await session.data(for: request)
