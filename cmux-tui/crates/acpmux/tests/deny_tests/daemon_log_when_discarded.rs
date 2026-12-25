@@ -4,9 +4,7 @@
 //! binary, on Unix: started with every stdio on `/dev/null`, it serves and its home has a log.
 #![cfg(unix)]
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-const HERMETIC: daemon_env::Process = daemon_env::Process::deny();
+use crate::daemon_env;
 
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -47,7 +45,7 @@ fn answers(socket: &Path) -> bool {
 
 #[test]
 fn a_daemon_started_with_its_output_discarded_still_writes_daemon_log() {
-    let _ = &HERMETIC;
+    let _ = &crate::HERMETIC;
     let dir = scratch("discarded-log");
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();

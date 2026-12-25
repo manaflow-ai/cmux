@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 
 /// Races async work against a deadline without waiting for the loser. Time
 /// the main thread spends in Chromium's start moves the deadline out
@@ -14,7 +14,7 @@ public struct ControlDeadline: Sendable {
         method: String,
         deadline: ContinuousClock.Instant,
         startsTerminal: Bool = false,
-        countingFrom mark: Duration? = nil,
+        countingFrom mark: MainThreadEngineStart.Mark? = nil,
         _ operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
         let limit = max(deadline - .now, .zero)

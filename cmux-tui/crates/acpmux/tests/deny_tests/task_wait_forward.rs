@@ -2,10 +2,7 @@
 //! its exit are the command's. Before, clap refused the word and a background task's
 //! `acpmux task-wait bg-A ... 2>&1 | tail -5` ended exit 0 with no wait at all (2026-12-15).
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-
-const HERMETIC: daemon_env::Process = daemon_env::Process::deny();
+use crate::daemon_env;
 
 #[cfg(unix)]
 #[test]

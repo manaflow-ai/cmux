@@ -9,7 +9,6 @@ acpmux:agent_displays
 acpmux:agent_host
 acpmux:agent_login
 acpmux:agent_tools
-acpmux:antigravity_steer_restart
 acpmux:app_stream_bytes
 acpmux:cache_compact
 acpmux:carrier_faults
@@ -26,11 +25,9 @@ acpmux:complete_rpc
 acpmux:cpu_class
 acpmux:daemon_handoff
 acpmux:daemon_lifecycle
-acpmux:daemon_log_when_discarded
 acpmux:daemon_memory
 acpmux:daemon_summary_tools
 acpmux:delta_cost
-acpmux:desktop_sessions
 acpmux:dispatch_last_resort
 acpmux:durable_agents
 acpmux:duress_daemon
@@ -46,7 +43,6 @@ acpmux:github_broker
 acpmux:handoff_gap_path5
 acpmux:harness_admin_origin
 acpmux:harness_admin_rpc
-acpmux:harness_contract_tests
 acpmux:harness_watch_follow_paths
 acpmux:hermetic_daemon_guard
 acpmux:host_scope
@@ -56,7 +52,6 @@ acpmux:hub_move_manifest_e2e
 acpmux:hub_rejoin_duress
 acpmux:hunk_summary_rpc
 acpmux:launch_credential
-acpmux:linux_sandbox_init
 acpmux:linux_sandbox_keeper
 acpmux:local_sessions_cost
 acpmux:login_env_background_job
@@ -69,8 +64,6 @@ acpmux:machine_join
 acpmux:mobile_link_conditions
 acpmux:model_races
 acpmux:model_races_peer
-acpmux:no_unread_step_stop
-acpmux:no_unread_tool_cut
 acpmux:pair_matrix_desktop
 acpmux:peer_admission_origin
 acpmux:peer_cold_connect_bench
@@ -81,12 +74,9 @@ acpmux:peer_request_deadlines
 acpmux:peer_status
 acpmux:permission_matrix
 acpmux:person_allow
-acpmux:phone_lane
-acpmux:pick_next
 acpmux:plan_build
 acpmux:probe_cwd
 acpmux:probe_home_repo
-acpmux:probe_lifetime
 acpmux:probe_no_credential_prompt
 acpmux:probe_refresh_unlisted
 acpmux:published_bench
@@ -133,7 +123,6 @@ acpmux:subsessions_questions
 acpmux:subsessions_safety
 acpmux:subsessions_worktree
 acpmux:surgery
-acpmux:task_wait_forward
 acpmux:tool_inventory
 acpmux:trust_canonical
 acpmux:warm_shell

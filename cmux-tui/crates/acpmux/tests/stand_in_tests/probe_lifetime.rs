@@ -10,10 +10,8 @@
 //! which comes only when both have exited. No poll: the read is the event.
 #![cfg(unix)]
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
+use crate::daemon_env;
 // This process runs stand-in agents (the slow fake `claude` under tests/).
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
 
 use serde_json::json;
 use std::io::{BufRead, BufReader, Read};

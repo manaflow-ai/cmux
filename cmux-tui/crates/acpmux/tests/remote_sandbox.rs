@@ -624,7 +624,11 @@ async fn only_a_vm_boundary_lease_starts_the_peers_sessions_at_the_vm_boundary()
             assert!(r.get("error").is_none(), "{tag}: {r}");
         }
         let new = |name: &str| {
-            json!({"cwd": d.join("work"), "mcpServers": [], "_meta": {"acpmux": {
+            // A folder of that VM: a peer may use only the VM's own web roots.
+            let cwd = std::env::temp_dir()
+                .join(format!("ars-{tag}-{name}-{}", std::process::id()))
+                .join("work");
+            json!({"cwd": cwd, "mcpServers": [], "_meta": {"acpmux": {
                 "peer": format!("vm-{name}"), "harness": "fakeacp", "name": name,
                 "vmBoundary": true}}})
         };
