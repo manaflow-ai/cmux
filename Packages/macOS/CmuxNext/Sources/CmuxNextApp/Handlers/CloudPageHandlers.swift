@@ -18,8 +18,7 @@ import CmuxNextSidebar
 /// Cloud… passes `/get`, the storefront) is the page's URL fragment.
 enum CloudPageHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
-        let page = CloudPageService(services: context.services)
-        context.services.pages.register(page)
+        context.services.pages.register(CloudPageService(services: context.services))
         context.services.pages.register(ClassicCloudPage(services: context.services))
         registry.bind("palette.openCloudPane", run: { invocation in
             try context.services.settingsWindow.show(section: nil, focus: invocation.allowsViewChange, route: "#/settings/cloud")
@@ -87,18 +86,8 @@ extension SidebarCloudButton {
                 guard let services, let window else { return }
                 _ = services.pages.openStoreTab(.cloudV1, in: model, of: services.daemon(for: model), services: services, controller: pane(model), window: window, focus: true)
             },
-            fillFirstTab: { [weak services] key, body in
-                guard let services else { return }
-                try await services.emptyWorkspaces.fillFirstTab(key, body)
-            },
+            fillFirstTab: { [weak services] in try await services?.emptyWorkspaces.fillFirstTab($0, $1) },
             showPage: { [weak services, weak window] in _ = services?.pages.show(.cloudV1, in: window, focus: true) }))
-        onPress = { dock.toggle() }
-        // task-owner: this window's button; it ends with the button.
-        Task { [weak self, inventory = services.machines.classicInventory] in
-            for await entitled in ObservationStream({ inventory.isClassicEntitled }) {
-                guard let self else { return }
-                isAvailable = entitled
-            }
-        }
+        offer(while: { [inventory = services.machines.classicInventory] in inventory.isClassicEntitled }, onPress: { dock.toggle() })
     }
 }

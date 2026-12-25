@@ -1,1 +1,2 @@
 - 2026-12-24 (cmux#86330): Sidebar-Look: "this should only show up for the cmux pro, plus, max users", and Team (Austin, same day). The footer's Cloud v1 button shows only for a paid Classic Plus, Pro, Max or Team account; Free, Founders and NEXT-only accounts see no cloud icon and no space for one. `SidebarFooterBand+Leading` now places it and the Live button by one rule. Coverage: `CloudClassicInventoryTests`.
+- 2026-12-24 (cmux#86330): the button watches its own availability (`SidebarCloudButton.offer(while:onPress:)`), moved out of the App; the look is unchanged.
