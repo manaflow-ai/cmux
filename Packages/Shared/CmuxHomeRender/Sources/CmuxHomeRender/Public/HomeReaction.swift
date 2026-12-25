@@ -70,18 +70,18 @@ public struct HomeReactionStyle {
 
     public nonisolated func accessibilityName(_ tapback: Reaction.Tapback) -> String {
         switch tapback {
-        case .love: String(localized: "tapback.love", defaultValue: "Heart", bundle: HomeRenderLocalization.bundle)
-        case .like: String(localized: "tapback.like", defaultValue: "Thumbs Up", bundle: HomeRenderLocalization.bundle)
-        case .dislike: String(localized: "tapback.dislike", defaultValue: "Thumbs Down", bundle: HomeRenderLocalization.bundle)
-        case .laugh: String(localized: "tapback.laugh", defaultValue: "Ha Ha", bundle: HomeRenderLocalization.bundle)
-        case .emphasize: String(localized: "tapback.emphasize", defaultValue: "Exclamation Marks", bundle: HomeRenderLocalization.bundle)
-        case .question: String(localized: "tapback.question", defaultValue: "Question Mark", bundle: HomeRenderLocalization.bundle)
+        case .love: String(localized: "tapback.love", defaultValue: "Heart", bundle: .module)
+        case .like: String(localized: "tapback.like", defaultValue: "Thumbs Up", bundle: .module)
+        case .dislike: String(localized: "tapback.dislike", defaultValue: "Thumbs Down", bundle: .module)
+        case .laugh: String(localized: "tapback.laugh", defaultValue: "Ha Ha", bundle: .module)
+        case .emphasize: String(localized: "tapback.emphasize", defaultValue: "Exclamation Marks", bundle: .module)
+        case .question: String(localized: "tapback.question", defaultValue: "Question Mark", bundle: .module)
         }
     }
 
     /// The picker's own accessibility label.
     public nonisolated var pickerLabel: String {
-        String(localized: "tapback.picker", defaultValue: "Reactions", bundle: HomeRenderLocalization.bundle)
+        String(localized: "tapback.picker", defaultValue: "Reactions", bundle: .module)
     }
 }
 

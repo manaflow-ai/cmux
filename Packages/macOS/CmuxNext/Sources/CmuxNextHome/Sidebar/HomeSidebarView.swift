@@ -508,7 +508,7 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
     /// Unread chip and the empty list's text take the new sizes, and the header lays out again.
     private func followHeaderMetrics() {
         let (metrics, registration) = CancellableTracking.track {
-            self.trackedHeaderMetricsAndLanguage()
+            HomeSidebarHeaderMetrics.current
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.followHeaderMetrics() }
         }

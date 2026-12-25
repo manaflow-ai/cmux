@@ -2,26 +2,16 @@
 """Unit tests for scripts/cmux-next/language-packs.py bundle selection and pack splitting."""
 from __future__ import annotations
 
-import importlib.util
 import json
 import plistlib
 import subprocess
 import sys
-import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/cmux-next/language-packs.py"
-
-
-def load_module():
-    spec = importlib.util.spec_from_file_location("language_packs", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
-    return module
 
 
 def make_bundle(resources: Path, name: str, langs: tuple[str, ...]) -> Path:
@@ -56,7 +46,6 @@ def make_app(root: Path) -> Path:
 
 class LanguagePacksTests(unittest.TestCase):
     def test_split_includes_cmux_next_messages_lab_and_home_render_bundles(self) -> None:
-        lp = load_module()
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             app = make_app(tmp)
@@ -72,10 +61,10 @@ class LanguagePacksTests(unittest.TestCase):
             split_bundles = (
                 "CmuxNext_CmuxNextSettings.bundle",
                 "CmuxMessagesLab_MessagesLabHome.bundle",
-                "CmuxMessagesLab_MessagesLabSidebar.bundle",
                 "CmuxHomeRender_CmuxHomeRender.bundle",
             )
             untouched_bundles = (
+                "CmuxMessagesLab_MessagesLabSidebar.bundle",
                 "CmuxSpinner_CmuxSpinner.bundle",
                 "swift-crypto_Crypto.bundle",
             )

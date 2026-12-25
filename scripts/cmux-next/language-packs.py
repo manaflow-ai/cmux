@@ -57,10 +57,19 @@ import tarfile
 import time
 
 BUNDLE_GLOB = "CmuxNext_*.bundle"
+# Resource bundles whose non-English .lproj catalogs split into language packs:
+# - CmuxNext_*.bundle: native macOS modules read through Bundle.localizedModule (inAppLanguage).
+# - CmuxMessagesLab_MessagesLabHome.bundle: Home transcript/previews read through
+#   MessagesLabHomeView.useStrings(packageStrings.inAppLanguage) and HomeMarkdownPreview(strings:).
+# - CmuxHomeRender_CmuxHomeRender.bundle: its Localizable.strings catalogs are iOS-only (macOS
+#   imports CmuxHomeRender only for colors/diagrams/motion), while en.lproj stays bundled and
+#   non-English catalogs activate through Bundle.activateLanguagePack(root:).
+# CmuxMessagesLab_MessagesLabSidebar.bundle and CmuxSpinner_*.bundle remain bundled until their
+# views support live bundle switching (including cached bitmaps and header labels).
 BUNDLE_GLOBS = (
     "CmuxNext_*.bundle",
-    "CmuxMessagesLab_*.bundle",
-    "CmuxHomeRender_*.bundle",
+    "CmuxMessagesLab_MessagesLabHome.bundle",
+    "CmuxHomeRender_CmuxHomeRender.bundle",
 )
 # Web page string tables split one file per language (webviews/scripts/pages/split-strings.mjs):
 # BUNDLE/Contents/Resources/<...>/locales/<lang>.js. The page's loader asks for its language's file
