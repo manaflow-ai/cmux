@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "build": "5174368853801",
+  "notes": "notes/5174368853801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88750,
+      "title": "perf(webviews): rAF-coalesce and dedupe stripReorder, ChatMinimap, WindowedRows, ViewerSendDock, and deeplinkTitles",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88750/hv-d45800a493be-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88760,
+      "title": "perf(cmux-proxy,cmux-egress,cmux-config): bound global inspected/unlisted caches and zero-alloc theme validation/sort",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88756,
+      "title": "Nightly throttle test: decide's sparse checkout as it is today",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88751,
+      "title": "perf(cmux-palette-ranker): optimize hot matching, typo/stem passes, and zero-alloc query parsing",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88748,
+      "title": "perf(webviews): virtualize ArtifactsPage text preview and coordinate virtual copy (4.25x–10.25x faster resize)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88748/hv-b0a92ca8e779-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88729,
+      "title": "acpmux: switching the account of a chat on another computer is refused, not silently dropped",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88739,
+      "title": "perf(bundle): compile CEF shim and wrapper with -Oz -DNDEBUG and dead-strip exports",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88618,
+      "title": "Bookmarks bar test: never opens a real menu",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88618/hv-abd7a86763d0-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88747,
+      "title": "perf(cmux-bookmarks-ops): ASCII fast-path folding, lazy URL scoring, and single-alloc URL keys",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88653,
+      "title": "perf(cmux-layout-reducer): eliminate per-row String/Vec/NFD allocations on 120Hz sidebar hot paths",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88692,
+      "title": "perf(swift): decouple Favicons, NowPlaying, Accounts, HostPressureUI, Diff, TerminalComments (-494k transitive LOC, layer_hard -1)",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88719,
+      "title": "TokenMemo: keep a composite for the turn while a change lands",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88734,
+      "title": "perf(webviews): virtualize live chats and share ContextMenu in AllChatsList",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88734/hv-4239213e296e-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88735,
+      "title": "perf(cmux-view-rows): prefix/suffix edit trimming, single-lookup diff, O(n) nearly-sorted LIS, O(k) in-place append, and zero-clone structural apply",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88703,
+      "title": "ci: host-ssh-fingerprints runs by name only",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88705,
+      "title": "ci: sparse checkouts take the files their scripts import",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88738,
+      "title": "perf(cmux-browser-import): bulk LZ4 copy, zero-alloc URL/search/version paths, O(U+K log K) exported history, and fsync-free SQLite snapshot",
+      "author": "quota-goblin-9022[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88694,
+      "title": "perf(cmux-proxy,tailnet,egress,mcp-connect): zero-alloc host/header matching and bounded borrowed proxy cache",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
