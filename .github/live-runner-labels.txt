@@ -49,13 +49,13 @@ cmux-need-xl
 cmux-owned-build-x64
 cmux-sim-1
 cmux-size-6c
-glaeda-gui-std-xcode-27.2
 glaeda-nightly-only-m4pro
 glaeda-nightly-only-xl-builder
 glaeda-trusted-next-compile-guest
 glaeda-trusted-next-signing
 mac-gateway
 mac-gui
+mac-gui-std
 mac-ios-sim
 mac-nightly
 mac-nightly-only
