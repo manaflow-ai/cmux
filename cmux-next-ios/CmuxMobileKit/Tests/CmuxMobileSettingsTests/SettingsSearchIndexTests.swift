@@ -78,6 +78,15 @@ import Testing
         #expect(SettingsSearchIndex.results("zzzz", in: entries).isEmpty)
     }
 
+    /// The query splits on punctuation like the entries do: "@cmux" and "follow-up" typed as they read on screen.
+    @Test func punctuationInTheQueryMatchesLikeTheEntries() {
+        let entries = SettingsSearchIndex.entries(everything)
+        #expect(SettingsSearchIndex.results("@cmux", in: entries).contains { $0.id == "about.x" })
+        #expect(SettingsSearchIndex.results("@cmux x", in: entries).map(\.id) == ["about.x"])
+        #expect(SettingsSearchIndex.results("running follow-up", in: entries).map(\.id) == ["composer.followUp"])
+        #expect(SettingsSearchIndex.results("@", in: entries).isEmpty)
+    }
+
     @Test func pageTitlesFindTheirSettings() {
         let ids = SettingsSearchIndex.results("privacy", in: SettingsSearchIndex.entries(everything)).map(\.id)
         #expect(ids.first == "privacy")
