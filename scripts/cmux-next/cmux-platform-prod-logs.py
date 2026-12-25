@@ -2511,12 +2511,18 @@ def query(token, service, frm, to, offset=None, needle=None):
         data=json.dumps(body).encode(), method="POST",
         headers={"authorization": f"Bearer {token}", "content-type": "application/json",
                  "user-agent": "cmux-platform-prod-logs/1"})
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return json.load(r)
-    except urllib.error.HTTPError as e:
-        # The refusal body is not printed: only the status.
-        sys.exit(f"telemetry query refused: HTTP {e.code}")
+    # A 7-day count is dozens of queries in a row and ran into the API's rate limit after 18 s (cmux run 51826429397):
+    # wait as long as the answer says, else 15 s, then 30 s, then a minute at a time.
+    for wait in (15, 30, 60, 60, 60, None):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or wait is None:
+                # The refusal body is not printed: only the status.
+                sys.exit(f"telemetry query refused: HTTP {e.code}")
+            said = (e.headers.get("retry-after") or "").strip()
+            time.sleep(min(int(said), 300) if said.isdigit() else wait)
 
 
 def fetch(token, service, frm, to, needle):
