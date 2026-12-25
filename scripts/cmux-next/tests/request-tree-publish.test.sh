@@ -101,7 +101,7 @@ X86=1 run_case rc-published published
 X86=1 run_case rc-refused refuse
 [[ "$status" == 1 ]] || fail "the rc_dry=intel dispatch refused: exit 1"
 # A dry run publishes nothing, by no side door either.
-export CMUX_TUI_TREE_NO_REQUEST=1
+export CMUX_TUI_TREE_NO_REQUEST=true
 X86=1 run_case dry-universal
 [[ "$status" == 1 && -z "$dispatched" ]] || fail "a dry RC build dispatches no publishing run"
 run_case dry-plain

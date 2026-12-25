@@ -27,12 +27,12 @@ on:
   workflow_dispatch:
     inputs:
       rc_dry:
-        description: "'intel' builds the RC client, Intel included, and PUBLISHES it at the commit's and the tree's addresses (request-tree-publish.sh and cmux_release.py need it there). It moves no channel. Empty: a normal run."
+        description: "'intel' builds the RC client, Intel included, and PUBLISHES it (request-tree-publish.sh and cmux_release.py need it), moving no channel. Empty: a normal run."
         required: false
         default: ''
         type: string
       no_publish:
-        description: "Build only: no job that holds a publishing key runs (tests/test_rc_intel_dry_run_touches_no_channel.py). rc-intel-dry-run.yml passes it with rc_dry=intel."
+        description: "Build only: no job that holds a publishing key runs. rc-intel-dry-run.yml passes it with rc_dry=intel."
         required: false
         default: false
         type: boolean
@@ -870,21 +870,7 @@ jobs:
           echo "owner_run_id=$owner_run_id" >> "$GITHUB_OUTPUT"
           echo "tree_ready=$tree_ready" >> "$GITHUB_OUTPUT"
 
-          # A published tree whose source.json says daemonTests "separate" is
-          # promotable only with tree/<key>/daemon-tests.json. Its owner run
-          # may never write it (a branch run whose publish-tree failed or whose
-          # daemon tests stay queued: tree c77d397b3a9f, 2026-10-14, blocked
-          # every feat-cmux-next promotion with that key), and a lane-branch
-          # push publishes without them (daemon-policy). Any testing run
-          # (daemon_tests true, not main) then runs them and writes the marker.
-          # It defers only to an active feat-cmux-next push that published the
-          # tree (source.json "run", cx-y0nf2): that run tests it and requests
-          # the promotion itself, and a second test job here would queue on
-          # the promote runner. Any other active publisher may never test it
-          # (a lane-branch push) or never requests promotion (a pull request
-          # or dispatch run), so it is tested here. The election above is
-          # skipped for a published tree, so this is one run lookup, only for
-          # an unmarked one. A lookup that fails, or names this run, tests.
+          # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-25-unmarked-tree-is-tested-here.md
           daemon_tested=true
           if [[ "$tree_ready" == true ]] &&
               source_json="$(curl -fsSL --proto '=https' --connect-timeout 5 --max-time 15 \

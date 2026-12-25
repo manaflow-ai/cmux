@@ -1351,8 +1351,7 @@ jobs:
     environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || github.ref == 'refs/heads/nightly-next' && 'artifacts' || '' }}
     timeout-minutes: ${{ 150 }}
     env:
-      # A dry run asks nobody to publish a tree (request-tree-publish.sh); the bundle step builds the client itself.
-      CMUX_TUI_TREE_NO_REQUEST: ${{ needs.decide.outputs.rc_dry_run == 'true' && '1' || '' }}
+      CMUX_TUI_TREE_NO_REQUEST: ${{ needs.decide.outputs.rc_dry_run }}
       CMUX_CI_XCODE_APP: ${{ inputs.verify_xcode_27_2 && '/Applications/Xcode_27.2.app' || vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ (inputs.verify_xcode_27_2 || contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27')) && '27' || '26' }}
       NIGHTLY_FAST_BUILD: *same-nightly-fast-build-34
@@ -8608,7 +8607,6 @@ jobs:
           github-token: ${{ github.token }}
           command: |
             set -euo pipefail
-            # The notes this run signed and published, checked against the content key.
             python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" --notes "notes/$NIGHTLY_BUILD.json" \
               --out "$RUNNER_TEMP/reel" --publish | tee "$RUNNER_TEMP/reel.log"
       - name: Summarize the reel

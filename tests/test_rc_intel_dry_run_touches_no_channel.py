@@ -169,8 +169,8 @@ class PublishesNothing(unittest.TestCase):
         # nightly.yml's prefetch and bundle steps otherwise dispatch a publishing rc_dry=intel run themselves.
         jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))["jobs"]
         value = strip_expr(jobs["build-nightly-app"]["env"]["CMUX_TUI_TREE_NO_REQUEST"])
-        for dry, want in (("true", "1"), ("false", "")):
-            self.assertEqual(Evaluator({"needs.decide.outputs.rc_dry_run": dry}.__getitem__).evaluate(value), want)
+        for dry in ("true", "false"):  # request-tree-publish.sh stops at "true"
+            self.assertEqual(Evaluator({"needs.decide.outputs.rc_dry_run": dry}.__getitem__).evaluate(value), dry)
 
     def test_a_release_prepare_still_publishes(self) -> None:
         # request-tree-publish.sh and cmux_release.py dispatch rc_dry=intel for the client a release bundles.

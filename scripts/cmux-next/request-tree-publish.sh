@@ -18,7 +18,7 @@
 #      publishes the newest head's tree: the key, or a newer tree the fallback search then finds.
 # CMUX_TUI_TREE_REQUIRE_X86_64=1 (an RC build): skips both and dispatches cmux-tui-artifacts.yml rc_dry=intel, the
 # only run on the branch that builds the x86_64 client (see below).
-# CMUX_TUI_TREE_NO_REQUEST=1 (a dry run): dispatches nothing; exit 1 when the tree is not published.
+# CMUX_TUI_TREE_NO_REQUEST=true (a dry run): dispatches nothing; exit 1 when the tree is not published.
 # Env: GH_TOKEN (actions: write), GH_TOKEN_SPARES (space-separated pool tokens with actions write, tried in turn when
 # a dispatch is refused), GITHUB_REPOSITORY, CMUX_TUI_PIN_SCRIPT (tests), CMUX_TUI_TREE_REQUEST_POLL_SECONDS.
 set -uo pipefail
@@ -80,9 +80,9 @@ published() { env -u CMUX_TUI_TREE_KEY bash "$pin" verify-key "$key" >/dev/null 
 active() { local p; p="$(bash "$pin" active-publisher "$key" 2>/dev/null)" || return 1; [[ -n "$p" && "$p" != unknown ]]; }
 
 if published; then echo "request-tree: tree $key is published; nothing to request"; exit 0; fi
-# A dry run (nightly.yml's rc_dry_run) publishes nothing, so it starts no run that does. The caller bundles the
-# newest published universal client, or fails with this line.
-if [[ "${CMUX_TUI_TREE_NO_REQUEST:-}" == 1 ]]; then
+# A dry run (nightly.yml's rc_dry_run) publishes nothing, so it starts no run that does. The caller builds
+# the client in its own run.
+if [[ "${CMUX_TUI_TREE_NO_REQUEST:-}" == true ]]; then
   echo "request-tree: tree $key is not published, and a dry run asks nobody to publish it" >&2
   exit 1
 fi
