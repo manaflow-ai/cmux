@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextPages
 import CmuxNextWakeups
 import Foundation
 import os

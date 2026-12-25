@@ -178,20 +178,26 @@ class Tree:
             base = self.repo / prefix
             if not base.exists():
                 return []
-            repo_prefix = str(self.repo)
-            if not repo_prefix.endswith(os.sep):
-                repo_prefix += os.sep
             found: list[str] = []
-            for root, dirs, files in os.walk(base):
-                dirs[:] = [d for d in dirs if d not in (".git", "target", ".build")]
-                rel_dir = root[len(repo_prefix):] if root.startswith(repo_prefix) else ""
-                if os.sep != "/":
-                    rel_dir = rel_dir.replace(os.sep, "/")
-                dir_prefix = f"{rel_dir}/" if rel_dir else ""
-                for name in files:
-                    if suffix and not name.endswith(suffix):
-                        continue
-                    found.append(dir_prefix + name)
+            init_clean = prefix.strip("/")
+            init_prefix = f"{init_clean}/" if init_clean and init_clean != "." else ""
+            stack = [(os.fspath(base), init_prefix)]
+            while stack:
+                cur, dir_prefix = stack.pop()
+                try:
+                    with os.scandir(cur) as it:
+                        for entry in it:
+                            name = entry.name
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    if name not in (".git", "target", ".build"):
+                                        stack.append((entry.path, f"{dir_prefix}{name}/"))
+                                elif not suffix or name.endswith(suffix):
+                                    found.append(f"{dir_prefix}{name}")
+                            except OSError:
+                                pass
+                except OSError:
+                    pass
             found.sort()
             return found
         self._ensure_index()

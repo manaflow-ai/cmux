@@ -159,6 +159,49 @@ fn read_in_the_window(
     (snapshot, in_window, waits)
 }
 
+/// A daemon stopped after it reopened a lost terminal's row and before the new shell ran (an app
+/// replaces its daemon right after a reboot). The next daemon finds a launching row with no
+/// incarnation and no host record: it starts that shell again, never a dead tab.
+#[test]
+fn a_respawn_cut_off_before_its_launch_is_planned_again_at_the_next_start() {
+    const TERMINAL: &str = "00000000000040008000000000408262";
+    const LOST: &str = "10000000000040008000000000408262";
+    let root = temp_root("respawn-cut-off");
+    let mux = session_at_rest("respawn-cut-off", &root);
+    let workspace_key = mux.create_empty_workspace(Some("cut".into()), None, None).unwrap().key;
+    mux.seed_running_terminal_for_test(TERMINAL, LOST, &workspace_key).unwrap();
+    let lost = TerminalEnd::host_lost("missing-host-record");
+    assert!(mux.persist_terminal_exit(TERMINAL, Some(LOST), &lost).unwrap());
+    let reopened =
+        mux.workspace_registry.lock().unwrap().begin_terminal_respawn(TERMINAL, Some(LOST), false);
+    assert!(reopened.unwrap().is_some(), "setup: the row of the lost terminal reopens");
+
+    // The next daemon's start: no host record of the launch.
+    let end = TerminalEnd::host_lost("missing-host-record");
+    assert!(mux.persist_terminal_exit(TERMINAL, None, &end).unwrap());
+    let cause = end.wire_json()["reason"].as_str().unwrap().to_string();
+    let registry = mux.workspace_registry.lock().unwrap();
+    let mut state = mux.lock_state_pinned(&registry).unwrap();
+    let decision =
+        mux.plan_terminal_respawn_locked(&registry, &mut state, TERMINAL, (cause, None), &end);
+    drop(state);
+    drop(registry);
+    let Some(RespawnDecision::Planned(plan)) = decision else {
+        panic!("the cut-off respawn is planned again");
+    };
+    let revision = mux
+        .workspace_registry
+        .lock()
+        .unwrap()
+        .begin_terminal_respawn(
+            &plan.terminal_id,
+            plan.old_incarnation.as_deref(),
+            plan.user_restart || plan.failed_launches > 0,
+        )
+        .unwrap();
+    assert!(revision.is_some(), "and its row reopens for the new launch");
+}
+
 /// The real respawn. The host of a placed terminal is lost: the exit commit, the respawn decision
 /// (`plan_terminal_respawn_locked`, which takes the dead runtime out of the tabs; the daemon makes it in the hold
 /// of the exit commit, `mux/terminal_exit.rs`, this test in a hold of its own after it), the reopen of the row
@@ -188,7 +231,7 @@ fn a_snapshot_read_in_the_window_of_a_terminal_respawn_shows_the_new_shell() {
             &registry,
             &mut state,
             TERMINAL,
-            (cause, LOST.to_string()),
+            (cause, Some(LOST.to_string())),
             &end,
         );
         match decision {

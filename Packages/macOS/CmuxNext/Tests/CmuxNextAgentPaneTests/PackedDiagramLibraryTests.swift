@@ -17,7 +17,7 @@ struct PackedDiagramLibraryTests {
     /// What these tests read: a read of the CI target graph.
     static let libraryReads = "Resources/markdown-viewer/*.min.js"
     static let packScript = repoRoot.appending(path: "scripts/cmux-next/pack-markdown-libraries.py")
-    static let packed = ["mermaid.min.js", "ondine.min.js", "vega.min.js", "vega-lite.min.js", "vega-embed.min.js"]
+    static let packed = ["mermaid.min.js", "ondine.min.js", "vega.min.js", "vega-lite.min.js"]
 
     /// A copy of the repository's libraries packed by the build's script, and an empty cache beside it.
     private static func packedFolder() throws -> (folder: URL, cache: URL) {

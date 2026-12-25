@@ -276,7 +276,23 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
     const element = bar.current;
     if (!element) return;
     // The forms follow the composer's width too, so they are written on every pass.
-    const fit = () => show(element, rowStep(element));
+    let frame = 0;
+    let chipsDirty = false;
+    const fit = () => {
+      frame = 0;
+      if (chipsDirty) {
+        chipsDirty = false;
+        watchChips();
+      }
+      show(element, rowStep(element));
+    };
+    const schedule = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        fit();
+        return;
+      }
+      if (!frame) frame = requestAnimationFrame(fit);
+    };
     fit();
     // The row's own width (the pane), and a chip's (a new model or mode name, a chip that comes or goes).
     // The row's own items too, through `display: contents` wrappers (the quiet row's `.acpmux-chips`,
@@ -286,7 +302,7 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
     // resize them as well; the next pass computes the same step (fitStep's LABELS_BACK keeps it from
     // flipping), so it settles. An item that leaves the row stops being observed; `disconnect` below
     // ends the rest.
-    const resize = new ResizeObserver(fit);
+    const resize = new ResizeObserver(schedule);
     resize.observe(element);
     const watched = new Set<Element>();
     const watchChips = () => {
@@ -307,8 +323,8 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
     };
     watchChips();
     const mutation = new MutationObserver(() => {
-      watchChips();
-      fit();
+      chipsDirty = true;
+      schedule();
     });
     // A label drawn from `data-label` (a short name, the effort suffix) changes no text node.
     mutation.observe(element, {
@@ -319,6 +335,7 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
       attributeFilter: ["data-label", "data-fit-forms", "data-fit-title", "aria-pressed"],
     });
     return () => {
+      if (frame) cancelAnimationFrame(frame);
       resize.disconnect();
       mutation.disconnect();
     };
@@ -345,17 +362,27 @@ export function useRowWrap(
     const element = bar.current;
     const host = element ? hostOf(element) : null;
     if (!element || !host) return;
+    let frame = 0;
     const fit = () => {
+      frame = 0;
       const wraps = rowWraps(rowLeast(element), room(host), host.hasAttribute("data-row-wrap"));
       if (wraps !== host.hasAttribute("data-row-wrap")) host.toggleAttribute("data-row-wrap", wraps);
     };
+    const schedule = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        fit();
+        return;
+      }
+      if (!frame) frame = requestAnimationFrame(fit);
+    };
     fit();
-    const resize = new ResizeObserver(fit);
+    const resize = new ResizeObserver(schedule);
     resize.observe(host);
     resize.observe(element);
-    const mutation = new MutationObserver(fit);
+    const mutation = new MutationObserver(schedule);
     mutation.observe(element, { childList: true, subtree: true, characterData: true });
     return () => {
+      if (frame) cancelAnimationFrame(frame);
       resize.disconnect();
       mutation.disconnect();
       host.removeAttribute("data-row-wrap");

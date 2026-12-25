@@ -1,4 +1,4 @@
-import CmuxNextFiles
+import CmuxNextFiles; import CmuxNextFilesUI
 import CmuxNextPages
 import CmuxNextSettings
 import Foundation

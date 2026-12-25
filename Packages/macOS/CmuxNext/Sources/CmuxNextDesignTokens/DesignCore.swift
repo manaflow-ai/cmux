@@ -187,17 +187,13 @@ public nonisolated struct DesignCore: Sendable {
     private static let emptyBody = Data("{}".utf8)
 
     static func encode<Request: Encodable>(_ op: String, _ request: Request) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        encoder.nonConformingFloatEncodingStrategy = .convertToString(
-            positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
-        do { return try encoder.encode(request) } catch {
+        do { return try JSONCoders.encodeSortedNonConformingFloats(request) } catch {
             throw Failure(op: op, code: nil, detail: "encode: \(error)")
         }
     }
 
     static func decode<Reply: Decodable>(_ op: String, _ data: Data) throws -> Reply {
-        do { return try JSONDecoder().decode(Reply.self, from: data) } catch {
+        do { return try JSONCoders.decode(Reply.self, from: data) } catch {
             throw Failure(op: op, code: nil, detail: "decode: \(error)")
         }
     }

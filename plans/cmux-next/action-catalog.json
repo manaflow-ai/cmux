@@ -31771,20 +31771,29 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : "noObject",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "newTab",
+            "folder" : null,
+            "group" : "create",
+            "label" : "New Chief Tab",
+            "parent" : null,
+            "rank" : 102,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"
       },
       "surfaces" : [
         "palette",
-        "menu"
+        "menu",
+        "contextMenu"
       ],
       "symbol" : "house",
       "targets" : [
-
+        "pane"
       ],
       "title" : "Open Chief in Tab",
       "waitsForKeyedCreate" : false,

@@ -59,8 +59,12 @@ export function useUnderSessionInfo(
   useLayoutEffect(() => {
     const panel = drawn ? shell?.querySelector<HTMLElement>(PANEL) : null;
     if (!shell || !panel) return;
+    let stage = shell.querySelector<HTMLElement>(STAGE);
+    let lastTop = "";
+    let lastRight = "";
+    let raf = 0;
     const publish = () => {
-      const stage = shell.querySelector<HTMLElement>(STAGE);
+      if (!stage || !stage.isConnected) stage = shell.querySelector<HTMLElement>(STAGE);
       const place = underSessionInfo(
         { top: panel.offsetTop, height: panel.offsetHeight, width: panel.offsetWidth },
         stage ? topIn(stage, shell) : 0,
@@ -68,13 +72,33 @@ export function useUnderSessionInfo(
         margin,
         room,
       );
-      shell.style.setProperty(TOP, `${place.top}px`);
-      shell.style.setProperty(RIGHT, `${place.right}px`);
+      const nextTop = `${place.top}px`;
+      const nextRight = `${place.right}px`;
+      if (nextTop !== lastTop) {
+        lastTop = nextTop;
+        shell.style.setProperty(TOP, nextTop);
+      }
+      if (nextRight !== lastRight) {
+        lastRight = nextRight;
+        shell.style.setProperty(RIGHT, nextRight);
+      }
+    };
+    const schedule = () => {
+      if (raf) return;
+      if (typeof requestAnimationFrame !== "function") {
+        publish();
+        return;
+      }
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        publish();
+      });
     };
     publish();
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(publish) : undefined;
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : undefined;
     observer?.observe(panel);
     return () => {
+      if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       observer?.disconnect();
       shell.style.removeProperty(TOP);
       shell.style.removeProperty(RIGHT);
@@ -88,11 +112,31 @@ export function useUnderSessionInfoRoom(card: HTMLElement | null): void {
   useLayoutEffect(() => {
     const shell = card?.closest<HTMLElement>(".acpmux-shell");
     if (!card || !shell) return;
-    const publish = () => shell.style.setProperty(ROOM, `${underSessionInfoRoom(card.offsetHeight)}px`);
+    let lastRoom = "";
+    let raf = 0;
+    const publish = () => {
+      const nextRoom = `${underSessionInfoRoom(card.offsetHeight)}px`;
+      if (nextRoom !== lastRoom) {
+        lastRoom = nextRoom;
+        shell.style.setProperty(ROOM, nextRoom);
+      }
+    };
+    const schedule = () => {
+      if (raf) return;
+      if (typeof requestAnimationFrame !== "function") {
+        publish();
+        return;
+      }
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        publish();
+      });
+    };
     publish();
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(publish) : undefined;
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : undefined;
     observer?.observe(card);
     return () => {
+      if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       observer?.disconnect();
       shell.style.removeProperty(ROOM);
     };

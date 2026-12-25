@@ -4416,6 +4416,7 @@ export class AcpmuxDirectClient {
     // Peer notices may be lost: reread so a downed machine never shows connected.
     if (this.peerEvents.supported) void this.refreshPeerStatesAndEmit();
     // Lost ask notices: reread chats with open asks, after the session list.
+    let sessionIdSet: Set<string> | undefined;
     if (params?.watch === true)
       void this.refreshSessions()
         .then((settled) => {
@@ -4424,10 +4425,17 @@ export class AcpmuxDirectClient {
           else this.rereadSessionsLater(true);
         })
         .catch(() => this.rereadSessionsLater(true));
-    else if (Array.isArray(params?.sessionIds)) this.asks.resync(this.sessions, new Set(params.sessionIds.map(String)));
+    else if (Array.isArray(params?.sessionIds)) {
+      sessionIdSet = new Set(params.sessionIds.map(String));
+      this.asks.resync(this.sessions, sessionIdSet);
+    }
     const sessionId = this.selectedSessionId;
     if (!sessionId) return;
-    if (Array.isArray(params?.sessionIds) && !params.sessionIds.map(String).includes(sessionId)) return;
+    if (sessionIdSet) {
+      if (!sessionIdSet.has(sessionId)) return;
+    } else if (Array.isArray(params?.sessionIds) && !params.sessionIds.some((id) => String(id) === sessionId)) {
+      return;
+    }
     // No cursor before attach, and its page misses the drop (marker/reply order varies,
     // server/outbound.rs): owed, read from the page's end (`attach`).
     if (this.attachedGeneration !== this.selectionGeneration) {

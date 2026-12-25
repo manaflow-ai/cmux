@@ -19,9 +19,25 @@ const SHARE = M;
 const QUEUE_WAIT_MS = 1_000;
 
 /** One queue object per test: a fresh name, so tests never share slots. */
-const admission = (settings: CreateAdmissionSettings) => {
-  const name = `provider creates ${crypto.randomUUID()}`;
-  return durableObjectCreateAdmission(() => env.TENANT_LIMITS.get(env.TENANT_LIMITS.idFromName(name)), settings);
+const admission = (settings: CreateAdmissionSettings, name = `provider creates ${crypto.randomUUID()}`) =>
+  durableObjectCreateAdmission(() => env.TENANT_LIMITS.get(env.TENANT_LIMITS.idFromName(name)), settings);
+
+/**
+ * Waits until `count` of `answers` are in, and names a miss: "late" when the rest still come within `graceMs` after
+ * `patienceMs` (a slow runner), "lost" when they do not, with what the queue holds then. A lost one is a create nobody
+ * answers: a fault of the queue or its callers, not of the runner.
+ */
+const answered = async <T extends { readonly index: number }>(answers: ReadonlyArray<Promise<T>>, count: number, queue: string, patienceMs = 15_000, graceMs = 10_000): Promise<Array<T>> => {
+  const done: Array<T> = [];
+  const all = new Promise<"all">((resolve, reject) => {
+    for (const answer of answers) void answer.then((value) => { if (done.push(value) === count) resolve("all"); }, reject);
+  });
+  const after = (ms: number) => new Promise<"waited">((resolve) => { setTimeout(() => { resolve("waited"); }, ms); });
+  if (await Promise.race([all, after(patienceMs)]) === "all") return done;
+  const had = done.length;
+  const held = await env.TENANT_LIMITS.get(env.TENANT_LIMITS.idFromName(queue)).readCreateQueue();
+  const ended = await Promise.race([all, after(graceMs)]);
+  throw new Error(`${ended === "all" ? "late" : "lost"}: ${had} of ${count} answers after ${patienceMs} ms, ${done.length} after ${patienceMs + graceMs} ms; the queue held ${held.inFlight} sent and ${held.queued} waiting`);
 };
 
 /** A provider that answers once `open` is called, and hangs (never answers) any create past M in flight. */
@@ -51,25 +67,24 @@ const lines = (event: string) => {
 };
 
 it(`answers a burst of ${N} creates from one team with at most its share of ${M} sent, and a quick named retryable 503 for the rest; the same keys then create`, async () => {
-  const t = (current = await makeHarness({ createAdmission: admission({ cap: M, queueWaitMs: QUEUE_WAIT_MS, leaseMs: 130_000 }) }));
+  const queue = `burst ${crypto.randomUUID()}`;
+  const t = (current = await makeHarness({ createAdmission: admission({ cap: M, queueWaitMs: QUEUE_WAIT_MS, leaseMs: 130_000 }, queue) }));
   const key = await t.addKey("team_alpha", ["vm:write"]);
   const provider = gatedProvider(t);
   const create = (index: number) => t.request("/v1/vms", { ...bearer(key), "idempotency-key": `burst-${index}` }, { method: "POST", body: { labels: { role: "burst" } } });
   const log = lines("vm_create");
   try {
-    const started = Date.now();
-    const answers = Array.from({ length: N }, (_, index) => create(index).then(async (response) => ({ index, status: response.status, body: await response.text(), ms: Date.now() - started })));
-    // Everything but the sent creates answers while those are still held by the provider.
-    const refused: Array<{ index: number; status: number; body: string; ms: number }> = [];
-    for (const answer of answers) void answer.then((done) => { refused.push(done); });
-    await vi.waitFor(() => { expect(refused.length).toBe(N - SHARE); }, { timeout: QUEUE_WAIT_MS * 10, interval: 20 });
+    const answers = Array.from({ length: N }, (_, index) => create(index).then(async (response) => ({ index, status: response.status, body: await response.text() })));
+    // Everything but the sent creates answers while those are still held by the provider (`open` comes after this), so
+    // none waited for it. A busy runner took 45 s for this file's usual 1.4 s, and had 26 of the 27 at the old 10 s
+    // bound; `answered` says whether a missing one was late or lost. The queue's own timing runs on fake timers
+    // (test/node/create-admission.test.ts).
+    const refused = await answered(answers, N - SHARE, queue);
     expect(provider.peak).toBe(SHARE);
     expect(provider.hung).toBe(0);
     for (const answer of refused) {
       expect(answer.status).toBe(503);
       expect(JSON.parse(answer.body)).toMatchObject({ message: "The cmux VM service is temporarily unavailable (vm-provider.createQueueFull)" });
-      // At once, or at the end of the bounded wait: never the provider's 120 s.
-      expect(answer.ms).toBeLessThan(QUEUE_WAIT_MS + 5_000);
     }
     expect(t.upstream.callsTo("POST", /^\/v5\/vms$/)).toHaveLength(SHARE);
     provider.open();
@@ -90,6 +105,14 @@ it(`answers a burst of ${N} creates from one team with at most its share of ${M}
   } finally {
     log.restore();
   }
+});
+
+it("names a missing answer: late when it still comes, lost when it never does", async () => {
+  const queue = `missing ${crypto.randomUUID()}`;
+  const now = Promise.resolve({ index: 0 });
+  const slow = new Promise<{ index: number }>((resolve) => { setTimeout(() => { resolve({ index: 1 }); }, 60); });
+  await expect(answered([now, slow], 2, queue, 20, 5_000)).rejects.toThrow("late: 1 of 2 answers after 20 ms, 2 after 5020 ms; the queue held 0 sent and 0 waiting");
+  await expect(answered([now, new Promise<{ index: number }>(() => {})], 2, queue, 20, 20)).rejects.toThrow("lost: 1 of 2 answers after 20 ms, 1 after 40 ms");
 });
 
 it("gives a freed slot to a start of an existing machine before a create queued ahead of it, over the queue object's RPC", async () => {

@@ -4,7 +4,8 @@ import CmuxNextAgentPane
 import CmuxNextAppCore
 @testable import CmuxNextApp
 import CmuxNextBridge
-import CmuxNextDaemon
+@testable import CmuxNextDaemon
+import CmuxNextDaemonService
 @testable import CmuxNextImportCards
 import CmuxNextImportSuggestions
 import CmuxNextOnboarding
@@ -105,7 +106,7 @@ struct ClassicMigrationTests {
         services.onboarding.importClassicSettings = { mac.settingsImportCalls += 1 }
         services.onboarding.classicSessionsDirectory = mac.home.classic
         services.daemon.start {
-            DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, clientHello: .init(installKey: verified ? key : nil)),
+            DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, sessionEvents: true, clientHello: .init(installKey: verified ? key : nil)),
                              endpointProvider: launcher.endpointProvider)
         }
         services.windows.restoreWhenLoaded()
@@ -425,6 +426,9 @@ struct ClassicMigrationTests {
             while Self.read(services).groups["made while downgraded"] == nil, ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(50))
             }
+            // The person typed that name: it is pinned, so no tab title takes its place.
+            let named = services.daemon.store.workspaces.first { $0.name == "made while downgraded" }
+            #expect(named?.nameSource == .user)
         }
         #expect(tree.names.filter { $0 == "made while downgraded" }.count == 1, "\(tree.names)")
         #expect(tree.names.filter { $0 == "split api" }.count == 1 && !tree.names.contains("renamed in classic"), "\(tree.names)")
@@ -448,6 +452,64 @@ struct ClassicMigrationTests {
         #expect(tree.names.filter { $0 == "pinned one" }.count == 1, "\(tree.names)")
         let resumed = try mac.readLedger()
         #expect(resumed.state == "completed" && resumed.workspaces[key]?.stage == "done" && resumed.runs == 2)
+    }
+
+    /// A half-made workspace the person has started something in since is never closed: the next launch makes the
+    /// workspace again beside it.
+    @Test func aHalfMadeWorkspaceSomeoneWorksInIsNotClosed() async throws {
+        let mac = try Mac()
+        let key = ClassicTestHome.pinnedKey
+        _ = try await launch(mac) { services in
+            var ledger = try mac.readLedger()
+            let half = try #require(ledger.workspaces[key]?.nextWorkspace)
+            ledger.state = "inProgress"
+            ledger.workspaces[key]?.stage = "created"
+            try ledger.write(mac.migration)
+            let store = services.daemon.store
+            let tab = try #require(store.workspace(id: half)?.screens.flatMap(\.panes).flatMap(\.tabs).first)
+            // Reported right before the run: its cleanup must not read the store before this shows there.
+            _ = try await #require(services.daemon.connection).request(ReportAgentRequest(surface: tab.surface, state: .idle))
+            let resume = try await Self.relaunch(services)
+            #expect(resume.decision == .resume && resume.opened.count == 1 && resume.opened != [half], "\(resume)")
+            #expect(store.workspace(id: half) != nil, "the workspace in use was closed")
+        }
+        let ledger = try mac.readLedger()
+        #expect(ledger.state == "completed" && ledger.workspaces[key]?.stage == "done", "\(ledger)")
+    }
+
+    /// What a failed import and the next run's cleanup close: only a workspace nothing runs in, by the daemon's state
+    /// at that moment. An agent the store does not show yet keeps its workspace, and so does a store that cannot catch up.
+    @Test func aHalfMadeWorkspaceClosesOnlyWhenTheDaemonShowsItUnused() async throws {
+        let mac = try Mac()
+        _ = try await launch(mac) { services in
+            let daemon = services.daemon, store = daemon.store
+            let connection = try #require(daemon.connection)
+            let made = try #require(try mac.readLedger().workspaces[ClassicTestHome.pinnedKey]?.nextWorkspace)
+            let half = HalfMadeWorkspace(made, on: daemon)
+            let tab = try #require(store.workspace(id: made)?.screens.flatMap(\.panes).flatMap(\.tabs).first)
+            _ = try await daemon.appliedThroughSyncBarrier()
+
+            // The store cannot catch up: the unused workspace stays.
+            store.eventHold = { _ in true }
+            _ = try await connection.request(ReportAgentRequest(surface: tab.surface, state: .idle))
+            #expect(!tab.runsCommandOrAgent, "fixture: the report is not late")
+            await half.closeUnlessUsed()
+            #expect(!tab.runsCommandOrAgent, "fixture: the store caught up while held")
+
+            // The report arrives while the close waits: the workspace is in use.
+            let close = Task { await half.closeUnlessUsed() }
+            try await Task.sleep(for: .milliseconds(300))
+            store.releaseHeldEvents()
+            await close.value
+            _ = try await daemon.appliedThroughSyncBarrier()
+            #expect(tab.runsCommandOrAgent && store.workspace(id: made) != nil, "the workspace in use was closed")
+
+            // The agent ended: nothing runs there.
+            _ = try await connection.request(ReportAgentRequest(surface: tab.surface, state: .done))
+            await half.closeUnlessUsed()
+            _ = try await daemon.appliedThroughSyncBarrier()
+            #expect(store.workspace(id: made) == nil, "the unused workspace stayed open")
+        }
     }
 
     /// A terminal whose shell ends at once (a broken login file) costs its own tab, never the workspace: the import

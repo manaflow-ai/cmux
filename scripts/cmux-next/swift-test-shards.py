@@ -7,8 +7,9 @@ commit walked more of them and throughput fell from about 2,000 to about 100 tes
 1,500 s limit with 466 tests unfinished. Several processes give each its own main thread and its own windows.
 
 `plan` splits the selected targets into shards: a target is one unit, and a target holding more than its share of
-the tests is split by suite-name prefix, each level ending in a negated class so every suite falls in exactly one
-shard. Units are packed largest first into about twice as many shards as run at once. `run` runs the
+the pass is split by suite-name prefix, each level ending in a negated class so every suite falls in exactly one
+shard. Units are packed longest first into about twice as many shards as run at once, by seconds: what
+swift-test-suite-seconds.json measured for a slow suite, else its tests at SECONDS_PER_TEST. `run` runs the
 shards through swift-test-with-hang-sampler.sh, at most `width` at a time (from the runner's cores and memory),
 each with the same skips, prints each shard's log as one group when it ends, and fails when any shard failed.
 A shard that would start with less than SHARD_FLOOR_SECONDS left before the deadline is written to `--spill`
@@ -48,6 +49,15 @@ MIN_SHARD_TESTS = 150
 # Shards to split the selected targets into at the least: about 700 tests each for all targets, the size that ran
 # without the window pile-up in run 40874507839 (14 packed shards and the Cloud one).
 SHARDS = 14
+# Seconds a full run took in each suite of 10 s or more ("Target.Suite"), read from its log by `seconds`. By test count
+# alone a shard of about 1,900 tests took from 4 to 27 minutes (job 5a00a5b22e93, 2026-12-24): seven suites, 40 tests,
+# were 2,200 of the pass's 6,000 s, and the two shards that got most of them ran out of time with tests unfinished.
+SUITE_SECONDS = Path(__file__).with_name("swift-test-suite-seconds.json")
+# What a test of any other suite took in that run, on average (3,267 suites).
+SECONDS_PER_TEST = 0.1
+# A shard holds at most this many times the mean test count, however little time its tests take: a process's windows
+# pile up over its run (see above).
+TESTS_OVER_MEAN = 1.25
 
 
 def test_targets(package: Path) -> list[str]:
@@ -77,73 +87,131 @@ def suite_counts(target_dir: Path) -> dict[str, int]:
     return counts
 
 
-def prefix_units(counts: dict[str, int], share: float, prefix: str = "") -> list[tuple[str, int]]:
-    """Regex fragments over suite-name prefixes, each at most about `share` tests where a longer prefix can split
-    it. Each level lists one fragment per next character the names use, then a negated class of those characters,
-    so every suite (any first character, or a name that ends at the prefix) falls in exactly one fragment."""
-    names = {n: c for n, c in counts.items() if n.startswith(prefix)}
-    total = sum(names.values())
-    longer = {n: c for n, c in names.items() if len(n) > len(prefix)}
+def suite_sizes(target: str, counts: dict[str, int], measured: dict[str, float]) -> dict[str, tuple[float, int]]:
+    """Each suite's (seconds, tests): the measured seconds, else its tests at SECONDS_PER_TEST."""
+    return {name: (measured.get(f"{target}.{name}", n * SECONDS_PER_TEST), n) for name, n in counts.items()}
+
+
+def total_size(sizes) -> tuple[float, int]:
+    sizes = list(sizes)
+    return sum(s for s, _ in sizes), sum(n for _, n in sizes)
+
+
+def prefix_units(sizes: dict[str, tuple[float, int]], share: float, most: float,
+                 prefix: str = "") -> list[tuple[str, tuple[float, int]]]:
+    """Regex fragments over suite-name prefixes, each at most about `share` seconds and `most` tests where a longer
+    prefix can split it. Each level lists one fragment per next character the names use, then a negated class of those
+    characters, so every suite (any first character, or a name that ends at the prefix) falls in exactly one fragment."""
+    names = {n: size for n, size in sizes.items() if n.startswith(prefix)}
+    seconds, tests = total_size(names.values())
+    longer = [n for n in names if len(n) > len(prefix)]
     # No depth cap: a family that shares a long prefix (CmuxNextAgentPaneTests' AgentPane*, 489 of its 737 tests
     # under a 4-character cap) still splits; it stops where one suite holds the rest.
-    if total <= share or not longer:
-        return [(re.escape(prefix), total)]
+    if (seconds <= share and tests <= most) or not longer:
+        return [(re.escape(prefix), (seconds, tests))]
     chars = sorted({n[len(prefix)] for n in longer})
-    units: list[tuple[str, int]] = []
+    units: list[tuple[str, tuple[float, int]]] = []
     for c in chars:
-        units += prefix_units(names, share, prefix + c)
-    rest = total - sum(n for _, n in units)
-    units.append((re.escape(prefix) + "[^" + "".join(re.escape(c) for c in chars) + "]", rest))
+        units += prefix_units(names, share, most, prefix + c)
+    units.append((re.escape(prefix) + "[^" + "".join(re.escape(c) for c in chars) + "]",
+                  names.get(prefix, (0.0, 0))))
     return units
 
 
-def pack_units(units: list[tuple[str, int]], bins: int) -> list[dict]:
-    """Pack indivisible suite-prefix units into balanced bins."""
-    packed: list[dict] = [{"units": [], "tests": 0} for _ in range(min(bins, len(units)) or 1)]
-    for unit, n in sorted(units, key=lambda u: -u[1]):
-        lightest = min(packed, key=lambda b: b["tests"])
+def pack_units(units: list[tuple[str, tuple[float, int]]], bins: int, most: float) -> list[dict]:
+    """Pack indivisible suite-prefix units into bins of about equal seconds, of at most `most` tests where one has room."""
+    packed: list[dict] = [{"units": [], "seconds": 0.0, "tests": 0} for _ in range(min(bins, len(units)) or 1)]
+    for unit, (seconds, tests) in sorted(units, key=lambda u: (-u[1][0], -u[1][1])):
+        room = [b for b in packed if b["tests"] + tests <= most] or packed
+        lightest = min(room, key=lambda b: (b["seconds"], b["tests"]))
         lightest["units"].append(unit)
-        lightest["tests"] += n
+        lightest["seconds"] += seconds
+        lightest["tests"] += tests
     return packed
 
 
-def plan(tests_root: Path, package: Path, selected: str, shards: int, exclude: set[str] = frozenset()) -> list[dict]:
+def plan(tests_root: Path, package: Path, selected: str, shards: int, exclude: set[str] = frozenset(),
+         measured: dict[str, float] | None = None) -> list[dict]:
+    """The shards, longest first. `measured`: seconds per "Target.Suite" (default: SUITE_SECONDS)."""
+    if measured is None:
+        measured = json.loads(SUITE_SECONDS.read_text(encoding="utf-8"))
     targets = [t for t in test_targets(package) if t not in exclude]
     if selected.strip() != "all":
         wanted = set(selected.split())
         targets = [t for t in targets if t in wanted]
     counts = {t: suite_counts(tests_root / t) for t in targets}
+    sizes = {t: suite_sizes(t, counts[t], measured) for t in targets}
+
+    def shard(packed: dict, pattern: str, skip: list[str]) -> dict:
+        return {"filter": pattern, "tests": packed["tests"], "seconds": round(packed["seconds"]), "skip": skip}
+
     own: list[dict] = []
     for target, prefix in OWN_SHARDS:
-        if target not in counts:
+        if target not in sizes:
             continue
-        family = {n: c for n, c in counts[target].items() if n.startswith(prefix)}
+        family = {n: sizes[target].pop(n) for n in list(sizes[target]) if n.startswith(prefix)}
         if family:
-            counts[target] = {n: c for n, c in counts[target].items() if n not in family}
-            family_tests = sum(family.values())
-            own_count = max(1, (family_tests + MIN_SHARD_TESTS - 1) // MIN_SHARD_TESTS)
-            family_units = prefix_units(family, max(family_tests / own_count, 1), prefix)
-            for packed in pack_units(family_units, own_count):
-                own.append({"filter": rf"^({re.escape(target)}\.(?:{'|'.join(sorted(packed['units']))}))",
-                            "tests": packed["tests"], "skip": []})
+            seconds, tests = total_size(family.values())
+            own_count = max(1, (tests + MIN_SHARD_TESTS - 1) // MIN_SHARD_TESTS)
+            most = TESTS_OVER_MEAN * tests / own_count
+            for packed in pack_units(prefix_units(family, seconds / own_count, most, prefix), own_count, most):
+                own.append(shard(packed, rf"^({re.escape(target)}\.(?:{'|'.join(sorted(packed['units']))}))", []))
     # Every other shard skips the families, whose names its prefix fragments could also match.
-    skip = [rf"{re.escape(t)}\.{re.escape(p)}" for t, p in OWN_SHARDS if t in counts]
-    total = sum(sum(c.values()) for c in counts.values())
-    shards = max(1, min(shards, total // MIN_SHARD_TESTS))
-    share = max(total / shards, 1)
-    units: list[tuple[str, int]] = []
+    skip = [rf"{re.escape(t)}\.{re.escape(p)}" for t, p in OWN_SHARDS if t in sizes]
+    seconds, tests = total_size(size for t in targets for size in sizes[t].values())
+    shards = max(1, min(shards, tests // MIN_SHARD_TESTS))
+    share, most = max(seconds / shards, 1), max(TESTS_OVER_MEAN * tests / shards, 1)
+    units: list[tuple[str, tuple[float, int]]] = []
     for target in targets:
-        if sum(counts[target].values()) <= share:
-            units.append((rf"{re.escape(target)}\.", sum(counts[target].values())))
+        of_target = total_size(sizes[target].values())
+        if of_target[0] <= share and of_target[1] <= most:
+            units.append((rf"{re.escape(target)}\.", of_target))
         else:
-            units += [(rf"{re.escape(target)}\.{frag}", n) for frag, n in prefix_units(counts[target], share)]
-    bins = pack_units(units, shards)
-    packed = [{"filter": "^(" + "|".join(sorted(b["units"])) + ")", "tests": b["tests"], "skip": skip}
-              for b in bins if b["units"]]
-    out = sorted(packed + own, key=lambda shard: -shard["tests"])
-    for index, shard in enumerate(out, 1):
-        shard["name"] = f"shard {index}"
+            units += [(rf"{re.escape(target)}\.{frag}", size) for frag, size in prefix_units(sizes[target], share, most)]
+    packed = [shard(b, "^(" + "|".join(sorted(b["units"])) + ")", skip)
+              for b in pack_units(units, shards, most) if b["units"]]
+    out = sorted(packed + own, key=lambda s: -s["seconds"])
+    for index, one in enumerate(out, 1):
+        one["name"] = f"shard {index}"
     return out
+
+
+# A finished test's line, and the lines around a shard's log that name its filter.
+FINISHED = re.compile(r"^[✔✘] Test ([A-Za-z_]\w*)\(.*?\).*? (?:passed|failed) after ([0-9.]+) seconds")
+STARTED_SHARD = re.compile(r"^started (shard \d+) \(.*?\): (.*)$")
+SHARD_LOG = re.compile(r"^::group::(shard \d+): ")
+
+
+def seconds_from_log(tests_root: Path, package: Path, log: str) -> dict[str, int]:
+    """Seconds per "Target.Suite" of 10 s or more in a pass's LOG. A test's line names no suite, so its suite is the one
+    that declares it, among those the shard's filter selects."""
+    declared: dict[str, set[str]] = {}
+    for target in test_targets(package):
+        for path in sorted((tests_root / target).rglob("*.swift")):
+            text = source_code(path)
+            starts = [(m.start(), m.group(1)) for m in SUITE.finditer(text)]
+            for i, (at, name) in enumerate(starts):
+                body = text[at:starts[i + 1][0] if i + 1 < len(starts) else len(text)]
+                for m in TEST.finditer(body):
+                    if func := FUNC.search(body, m.start()):
+                        declared.setdefault(func.group(1), set()).add(f"{target}.{name}")
+    filters: dict[str, re.Pattern] = {}
+    selects: re.Pattern | None = None
+    longest: dict[tuple[str, str], float] = {}
+    for line in log.splitlines():
+        if m := STARTED_SHARD.match(line):
+            filters[m.group(1)] = re.compile(m.group(2))
+        elif m := SHARD_LOG.match(line):
+            selects = filters.get(m.group(1))
+        elif selects and (m := FINISHED.match(line)):
+            suites = [s for s in declared.get(m.group(1), ()) if selects.search(f"{s}/")]
+            for suite in suites:
+                key = (suite, m.group(1))
+                longest[key] = max(longest.get(key, 0.0), float(m.group(2)) / len(suites))
+    total: dict[str, float] = {}
+    for (suite, _), seconds in longest.items():
+        total[suite] = total.get(suite, 0.0) + seconds
+    return {suite: round(seconds) for suite, seconds in sorted(total.items()) if seconds >= 10}
 
 
 def width(cores: int, memory_gb: float, override: str = "") -> int:
@@ -228,7 +296,7 @@ def starting(item: tuple) -> bool:
 
 def run(shards: list[dict], at_once: int, wrapper: str, extra: list[str], deadline: float,
         spill: Path | None = None) -> int:
-    """Runs every shard, at most `at_once` at a time, largest first. Each shard's hang limit is the time left to
+    """Runs every shard, at most `at_once` at a time, longest first. Each shard's hang limit is the time left to
     `deadline` when it starts. With SPILL, a shard with less than SHARD_FLOOR_SECONDS left is written there for the
     `spilled` step instead of started; without it (the spilled step itself) a shard with less than a minute left
     still starts, so its stacks are sampled.
@@ -300,7 +368,8 @@ def _run(pending: list[dict], spilled: list[dict], running: list, failed: list[s
                     # Its own process group, so the deadline ends the wrapper and everything under it.
                     proc = subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, env=env, start_new_session=True)
                 running.append((shard, proc, log, time.time()))
-                print(f"started {shard['name']} (~{shard['tests']} tests): {shard['filter']}", flush=True)
+                print(f"started {shard['name']} (~{shard['tests']} tests, ~{shard.get('seconds', 0)} s): "
+                      f"{shard['filter']}", flush=True)
             time.sleep(1)
             if time.time() >= deadline + KILL_GRACE_SECONDS:
                 for item in [r for r in running if r[1].poll() is None]:
@@ -386,9 +455,18 @@ def main(argv: list[str] | None = None) -> int:
     sub.choices["run"].add_argument("--spill", type=Path, help="write shards with under SHARD_FLOOR_SECONDS left here")
     sub.choices["run"].add_argument("extra", nargs=argparse.REMAINDER, help="-- then arguments every shard gets")
     sub.add_parser("width")
+    seconds = sub.add_parser("seconds", help="write swift-test-suite-seconds.json from a full pass's log")
+    seconds.add_argument("log", type=Path)
+    seconds.add_argument("--package", type=Path, default=Path("Package.swift"))
+    seconds.add_argument("--tests-root", type=Path, default=Path("Tests"))
     args = parser.parse_args(argv)
     if args.command == "width":
         print(runner_width())
+        return 0
+    if args.command == "seconds":
+        found = seconds_from_log(args.tests_root, args.package, args.log.read_text(encoding="utf-8", errors="replace"))
+        SUITE_SECONDS.write_text(json.dumps(found, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        print(f"{len(found)} suites of 10 s or more, {sum(found.values())} s: {SUITE_SECONDS}")
         return 0
     if args.command == "spilled":
         return run_spilled(args.spill, args.wrapper, args.deadline)

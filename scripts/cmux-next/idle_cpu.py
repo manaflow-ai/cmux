@@ -302,12 +302,21 @@ def chromium_dirs(home: Path) -> list[dict]:
             if entry.is_symlink() or not entry.is_dir():
                 size = entry.lstat().st_size
             else:
-                for folder, _, files in os.walk(entry):
-                    for name in files:
-                        try:
-                            size += os.lstat(os.path.join(folder, name)).st_size
-                        except OSError:
-                            pass
+                stack = [os.fspath(entry)]
+                while stack:
+                    cur = stack.pop()
+                    try:
+                        with os.scandir(cur) as it:
+                            for de in it:
+                                try:
+                                    if de.is_dir(follow_symlinks=False):
+                                        stack.append(de.path)
+                                    else:
+                                        size += de.stat(follow_symlinks=False).st_size
+                                except OSError:
+                                    pass
+                    except OSError:
+                        pass
             rows[entry.name] = rows.get(entry.name, 0) + size
     return [{"name": name, "bytes": size} for name, size in sorted(rows.items(), key=lambda item: (-item[1], item[0]))]
 
@@ -537,10 +546,13 @@ def fetch_app(digest: str, cache_root: Path) -> Path:
     if not fetched:
         subprocess.run(["curl", "-fsS", "--retry", "3", "-o", str(archive),
                         f"{CONTROLLER}/v1/artifacts/sha256:{hexd}"], check=True, timeout=1800)
-    digest_now = hashlib.sha256()
     with open(archive, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest_now.update(chunk)
+        if hasattr(hashlib, "file_digest"):
+            digest_now = hashlib.file_digest(handle, "sha256")
+        else:
+            digest_now = hashlib.sha256()
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest_now.update(chunk)
     if digest_now.hexdigest() != hexd:
         raise SystemExit(f"idle-cpu: the download of {hexd[:12]} has sha256 {digest_now.hexdigest()[:12]}")
     subprocess.run(["ditto", "-x", "-k", str(archive), str(folder / "x")], check=True, timeout=600)

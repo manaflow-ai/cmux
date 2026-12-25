@@ -368,11 +368,18 @@ fn is_session_id(id: &str) -> bool {
 /// Each one here is a store acpmux finds a session in (acpmux `adopt::has_store`) with a resume
 /// command a terminal runs (acpmux `release_to_watch::resume_argv`), so it switches both ways.
 pub fn harness(agent: Option<&str>) -> Option<&'static str> {
-    match agent?.to_lowercase().as_str() {
-        "claude" | "claude-code" | "claude_code" => Some("claude"),
-        "codex" => Some("codex"),
-        "antigravity" | "agy" => Some("antigravity"),
-        _ => None,
+    let agent = agent?;
+    if agent.eq_ignore_ascii_case("claude")
+        || agent.eq_ignore_ascii_case("claude-code")
+        || agent.eq_ignore_ascii_case("claude_code")
+    {
+        Some("claude")
+    } else if agent.eq_ignore_ascii_case("codex") {
+        Some("codex")
+    } else if agent.eq_ignore_ascii_case("antigravity") || agent.eq_ignore_ascii_case("agy") {
+        Some("antigravity")
+    } else {
+        None
     }
 }
 

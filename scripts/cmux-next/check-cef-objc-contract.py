@@ -164,11 +164,24 @@ def type_bodies(root: Path, owners: set[str] | None = None) -> dict[str, str]:
     sources_dir = root / SOURCES
     if not sources_dir.is_dir():
         return {}
-    for dirpath, _, files in os.walk(sources_dir):
-        for name in files:
-            if not name.endswith(".swift"):
-                continue
-            full = os.path.join(dirpath, name)
+    swift_paths: list[str] = []
+    stack = [os.fspath(sources_dir)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.name.endswith(".swift"):
+                            swift_paths.append(entry.path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    for full in swift_paths:
+        if True:
             with open(full, "rb") as handle:
                 raw = handle.read()
             if owner_bytes is not None and not any(ob in raw for ob in owner_bytes):
