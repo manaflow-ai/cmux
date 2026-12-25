@@ -211,23 +211,23 @@ enum WorkspaceVerbHandlers {
         guard let edge, try AppActions.moveBandWorkspace(workspace, context.services, origin: invocation.origin, { _ in edge }) else { _ = try bridge.get(); throw ActionFailure.invalidTarget(RefusalStrings.workspaceNotInSidebar) }
     }
 
-    /// Moves `workspace` to `slot` in `bridge`'s sidebar, as the Move
-    /// Workspace verbs do; false when that sidebar does not list it.
+    /// Moves `workspace` to `slot` in `bridge`'s sidebar, as the Move Workspace verbs do; false when that sidebar does
+    /// not list it. `undoable` false: a move the app makes by itself (a notification's), which puts no undo step.
     @discardableResult
-    static func place(_ workspace: WorkspaceModel, _ slot: WorkspaceSlot, in bridge: SidebarBridge, services: AppServices) -> Bool {
-        place([workspace.id], anchor: workspace, slot, in: bridge, services: services)
+    static func place(_ workspace: WorkspaceModel, _ slot: WorkspaceSlot, in bridge: SidebarBridge, services: AppServices, undoable: Bool = true) -> Bool {
+        place([workspace.id], anchor: workspace, slot, in: bridge, services: services, undoable: undoable)
     }
 
-    /// Moves `ids` (rows of `anchor`'s section; others stay) to `slot`, which names
-    /// `anchor`'s container, as one block in sidebar order. False when `bridge`'s
-    /// sidebar does not list `anchor`: the move would land it loose, out of its group.
+    /// Moves `ids` (rows of `anchor`'s section; others stay) to `slot`, which names `anchor`'s container, as one block in
+    /// sidebar order. False when `bridge`'s sidebar does not list `anchor`: the move would land it loose, out of its group.
+    /// Not `undoable`: the document takes it with no undo step, as a create's placement; a row it must adopt goes the usual way.
     @discardableResult
     static func place(_ ids: [String], anchor workspace: WorkspaceModel, _ slot: WorkspaceSlot, in bridge: SidebarBridge,
-                      services: AppServices) -> Bool {
+                      services: AppServices, undoable: Bool = true) -> Bool {
         guard services.machines.daemon(forWorkspace: workspace.id) != nil,
               let (moving, position) = slot.reorder(ids, anchor: workspace.id, in: bridge.model.sections, onDocument: services.sidebarDoc.isActive)
         else { return false }
-        bridge.handle(.reorder(moving, to: position))
+        if undoable || !services.sidebarDoc.handle(.reorder(moving, to: position), bridge: bridge, undoable: false) { bridge.handle(.reorder(moving, to: position)) }
         return true
     }
 
