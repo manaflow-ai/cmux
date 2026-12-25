@@ -164,7 +164,9 @@ fn status_by_name_in_either_team_and_an_unknown_name() {
     for (name, status) in [("api", "paused"), ("dev", "running")] {
         let (code, text) = app.vm(&["status", name]);
         assert_eq!(code, 0, "{text}");
-        assert!(text.contains(status), "{text}");
+        assert!(text.contains(&format!("State  {status}\n")), "{text}");
+        assert_eq!(text.contains("Team   Acme\n"), name == "api", "{text}");
+        assert!(!text.contains("result."), "{text}");
     }
     let (code, text) = app.vm(&["status", "nope"]);
     assert_ne!(code, 0, "{text}");

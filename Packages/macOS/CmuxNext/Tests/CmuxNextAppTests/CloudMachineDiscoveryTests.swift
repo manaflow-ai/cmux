@@ -23,6 +23,8 @@ struct CloudMachineDiscoveryTests {
         var teamCalls: [String] = []
         /// The other team's answer, when a test tells the two lists apart.
         var respondTeam: (() throws -> Value)?
+        /// How long the stand-in server takes for each answer.
+        var answerTime: Duration = .zero
         var restore: @MainActor () async -> Void = {}
         var respond: (Int) throws -> Value = { _ in .object(["machines": .array([]), "next_cursor": .null]) }
         let registry = ActionRegistry(catalog: [
@@ -43,10 +45,12 @@ struct CloudMachineDiscoveryTests {
                 #expect(op == "cloud.machine.list")
                 #expect(key == nil)
                 #expect(origin == .script)
+                try await Task.sleep(for: self.answerTime)
                 return try await self.page(args)
             }, teamCall: { [unowned self] team in
                 { path, body in
                     #expect(path == "v1/read")
+                    try await Task.sleep(for: self.answerTime)
                     return try await self.teamPage(team, JSONDecoder().decode(Value.self, from: body))
                 }
             }, rules: CloudHandlerRules(), errorText: CloudStrings.errorText)
@@ -185,6 +189,25 @@ struct CloudMachineDiscoveryTests {
         fixture.team = "team_0123456789abcdef0123"
         #expect(try await fixture.run()["count"] == .int(2))
         #expect(fixture.teamCalls.isEmpty)
+    }
+
+    /// A second team costs no second wait. One read after the other can never be under twice the server's time, so the
+    /// best of five runs tells the two apart on a busy machine too.
+    @Test func bothListsTakeTheTimeOfOne() async throws {
+        let fixture = Fixture()
+        fixture.managed = false
+        fixture.answerTime = .milliseconds(200)
+        fixture.bind()
+        var best = Duration.seconds(60)
+        for _ in 0..<5 {
+            fixture.calls = []
+            let start = ContinuousClock.now
+            #expect(try await fixture.run()["loaded"] == .bool(true))
+            best = min(best, ContinuousClock.now - start)
+            #expect(fixture.calls.count == 2)
+        }
+        print("Two lists at 200 ms per answer: \(best) (best of 5)")
+        #expect(best >= .milliseconds(200) && best < .milliseconds(400))
     }
 
     @Test func signedOutAndRestoredEmptyAreDifferent() async throws {
