@@ -81,6 +81,14 @@ public struct RemoteAgentDaemonStatus: Sendable, Equatable {
         return nil
     }
 
+    /// Whether a new chat's start may hand a run with live agents over to a keyed one: every agent is
+    /// adopted (``handoffBlocker``), and no other client loses its key (the run holds none, or
+    /// `ownInstance`, the run this app keyed, also before a relaunch: ``RemoteKeyedRuns``).
+    public func mayHandOffForNewChat(ownInstance: String?) -> Bool {
+        guard running else { return true }
+        return ready && handoffBlocker == nil && (!personKey || (ownInstance != nil && personInstance == ownInstance))
+    }
+
     /// cx-3r9mt: whether an automatic update may run: none runs, or it holds no other client's
     /// person key (none, or `ownInstance`). Live agents and peer sessions do not hold it back (Leo,
     /// 2026-10-21: the daemon update never waits for idle): the install hands terminals to the new

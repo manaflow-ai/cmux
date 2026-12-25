@@ -38,7 +38,6 @@ extension AppControl {
             .cloudRelay("cloud.automation", seconds: 30, disabledFeatures: { services.registry.disabledFeatures }, relay: CloudCLICall(cli: services.bundledCLI).automationRelay(signedIn: services.cloud.auth)),
             .cloudRelay("cloud.apps", seconds: 35, disabledFeatures: { services.registry.disabledFeatures }, relay: CloudCLICall(cli: services.bundledCLI).appsRelay(signedIn: services.cloud.auth)),
         ])
-        CaptureAuthControl().register(on: service?.router, remote: services.cmuxRemote.capture) { [weak services] in services?.cloud.auth }
         registerCloudEnvironmentMethods(services)
         registerVMAgentKeyMethods(services)
         // `cmux auth token` (cmux-platform#111) and `cmux auth handoff`: methods in CmuxNextControl, Cloud calls in CmuxNextCloud and cmux-tui.
@@ -50,6 +49,7 @@ extension AppControl {
         // Tagged DEV builds only (debug.* methods; a release build registers
         // none, and ControlRouter drops them too).
         #if DEBUG || CMUX_BENCH_HOOKS
+        CaptureAuthControl().register(on: service?.router, remote: services.cmuxRemote.capture) { [weak services] prepare, leaseID, bundleID in if let leaseID, let bundleID, let auth = services?.cloud.auth { return await auth.captureAuthCleanup(phase: prepare ? .prepare : .cleanup, leaseID: leaseID, requestedBundleIdentifier: bundleID) }; return CaptureAuthCleanupResult.failure(.invalidLease) }
         service?.router.register([
             // Ends the Cloud session here without the app's sign-out (as an
             // expired or remote sign-out does), for the link's GUI proof.
@@ -97,4 +97,5 @@ extension AppControl {
             }.withDeadline(.fixed(.seconds(120))),
         ])
     }
+    static func nightlySessionConsent(launch: LaunchIdentity, auth: CloudAuth, dialog: @escaping SessionConsentResponder.Dialog) -> SessionConsentResponder? { SessionConsentResponder.forNightly(launch: launch, isProductionAuth: auth.configuration.isProductionAuth, nightly: { @MainActor () async -> SessionConsentResponder.Nightly in await auth.awaitRestored(); let c = auth.configuration; return SessionConsentResponder.Nightly(stackProjectID: c.stackProjectID, apiOrigin: c.apiBaseURL.absoluteString, authWebOrigin: c.authWebOrigin.absoluteString, signedIn: auth.isSignedIn, accountEmail: auth.user?.primaryEmail) }, dialog: dialog, mint: { (call: SessionConsentMintCall) async -> (status: Int, body: Data) in guard let tokens = try? await auth.tokens(), var origin = URLComponents(url: call.url, resolvingAgainstBaseURL: false) else { return (0, Data()) }; (origin.path, origin.query) = ("", nil); guard let url = origin.url, let ans = try? await InstallHTTPTransport(baseURL: url, buildSpace: auth.configuration.buildSpace, machineIO: auth.machineIO).post(call.url.path, json: call.body, bearer: tokens.access, headers: ["X-Stack-Refresh-Token": tokens.refresh]) else { return (0, Data()) }; return (ans.status, ans.body) }) }
 }

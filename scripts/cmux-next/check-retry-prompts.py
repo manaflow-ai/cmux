@@ -137,16 +137,43 @@ class Site:
     text: str
 
 
+_DEFAULT_CHECK_OUTPUT = subprocess.check_output
+
+
+def _walk_surfaces(root: Path) -> list[str]:
+    names: list[str] = []
+    for pre in SURFACES:
+        base = root / pre
+        if not base.is_dir():
+            continue
+        init_prefix = pre.rstrip("/") + "/"
+        stack = [(os.fspath(base), init_prefix)]
+        while stack:
+            cur, prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append((entry.path, f"{prefix}{entry.name}/"))
+                            elif entry.is_file(follow_symlinks=True):
+                                names.append(f"{prefix}{entry.name}")
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+    return names
+
+
 def tracked(root: Path) -> list[str]:
     try:
         out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *SURFACES],
-                             check=True, capture_output=True).stdout.decode()
+                             check=True, capture_output=True, timeout=30).stdout.decode()
         names = [n for n in out.split("\0") if n]
     except (OSError, subprocess.CalledProcessError):
         names = []
     if not names:  # not a git tree (an exported copy): walk it
-        names = [p.relative_to(root).as_posix() for pre in SURFACES if (root / pre).is_dir()
-                 for p in (root / pre).rglob("*") if p.is_file()]
+        return sorted(_walk_surfaces(root))
     root_str = str(root)
     return sorted(n for n in names if os.path.isfile(os.path.join(root_str, n)))
 
@@ -155,15 +182,17 @@ def _tracked_split(root: Path) -> tuple[list[str], list[str]]:
     """Return (string_tables, candidate_sources) without statting 25k source files up front."""
     try:
         out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *SURFACES],
-                             check=True, capture_output=True).stdout.decode()
+                             check=True, capture_output=True, timeout=30).stdout.decode()
         names = [n for n in out.split("\0") if n]
+        from_walk = False
     except (OSError, subprocess.CalledProcessError):
         names = []
+        from_walk = False
     if not names:  # not a git tree (an exported copy): walk it
-        names = [p.relative_to(root).as_posix() for pre in SURFACES if (root / pre).is_dir()
-                 for p in (root / pre).rglob("*") if p.is_file()]
+        names = _walk_surfaces(root)
+        from_walk = True
     root_str = str(root)
-    tables = sorted(n for n in names if n.endswith(STRING_TABLE) and os.path.isfile(os.path.join(root_str, n)))
+    tables = sorted(n for n in names if n.endswith(STRING_TABLE) and (from_walk or os.path.isfile(os.path.join(root_str, n))))
     work = sorted(n for n in names if n.endswith(SOURCE_SUFFIXES) and not SKIP.search(n))
     return tables, work
 
@@ -663,18 +692,47 @@ def write_baseline(path: Path, rows: dict[str, int]) -> None:
     path.write_text(BASELINE_HEADER + body, encoding="utf-8")
 
 
+_HUNK_RE = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.M)
+
+
 def changed_lines(root: Path, revision: str) -> dict[str, set[int]]:
     """Added lines per file, using NUL-delimited names for unusual Git paths."""
     git = ["git", "-C", str(root), "diff", "--no-ext-diff", "--no-color", "--no-renames"]
     paths = subprocess.check_output([*git, "--name-only", "-z", "--diff-filter=AM",
-                                     revision, "--", *SURFACES])
-    result: dict[str, set[int]] = {}
-    for path in (os.fsdecode(name) for name in paths.split(b"\0") if name):
-        if not path.endswith(SOURCE_SUFFIXES) or SKIP.search(path):
-            continue
-        patch = subprocess.check_output([*git, "--unified=0", revision, "--", path])
-        lines = set()
-        for match in re.finditer(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", patch, re.M):
+                                     revision, "--", *SURFACES], timeout=30)
+    cand = [
+        p for p in (os.fsdecode(name) for name in paths.split(b"\0") if name)
+        if p.endswith(SOURCE_SUFFIXES) and not SKIP.search(p)
+    ]
+    if not cand:
+        return {}
+    if (len(cand) > 1 and subprocess.check_output is _DEFAULT_CHECK_OUTPUT
+            and all("\n" not in p and "\r" not in p and "\t" not in p for p in cand)):
+        patch = subprocess.check_output(
+            ["git", "-C", str(root), "-c", "core.quotePath=false", "diff",
+             "--no-ext-diff", "--no-color", "--no-renames", "--unified=0", revision, "--", *cand],
+            timeout=60,
+        )
+        result: dict[str, set[int]] = {p: set() for p in cand}
+        cand_set = set(cand)
+        cur_path: str | None = None
+        for line in patch.splitlines():
+            if line.startswith(b"+++ b/"):
+                p = os.fsdecode(line[6:])
+                cur_path = p if p in cand_set else None
+            elif line.startswith(b"diff --git "):
+                cur_path = None
+            elif cur_path is not None and line.startswith(b"@@ "):
+                m = _HUNK_RE.match(line)
+                if m:
+                    start = int(m[1])
+                    result[cur_path].update(range(start, start + int(m[2] or 1)))
+        return result
+    result = {}
+    for path in cand:
+        patch = subprocess.check_output([*git, "--unified=0", revision, "--", path], timeout=30)
+        lines: set[int] = set()
+        for match in _HUNK_RE.finditer(patch):
             start = int(match[1])
             lines.update(range(start, start + int(match[2] or 1)))
         result[path] = lines

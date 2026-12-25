@@ -64,7 +64,7 @@ public final class ProcessDirectoryLister: Sendable {
     /// The children of `folder`, or nil when the child could not answer (read in process).
     /// - Throws: ``FileBrowserError/unreadable(_:_:)`` when the child could not read the folder,
     ///   `CancellationError` when the caller was cancelled.
-    func list(_ folder: URL) async throws -> [FileEntry]? {
+    @concurrent func list(_ folder: URL) async throws -> [FileEntry]? {
         switch try await request(op: "list", path: folder.path, parent: folder) {
         case .entries(let entries): return entries
         case .unreadable(let code): throw FileBrowserError.unreadable(folder, code)
@@ -73,14 +73,14 @@ public final class ProcessDirectoryLister: Sendable {
     }
 
     /// The entry of `url`: `.some(nil)` when it is gone, nil when the child could not answer.
-    func entry(at url: URL) async throws -> FileEntry?? {
+    @concurrent func entry(at url: URL) async throws -> FileEntry?? {
         switch try await request(op: "entry", path: url.path, parent: url.deletingLastPathComponent()) {
         case .entry(let entry): return .some(entry)
         case .entries, .unreadable, nil: return nil
         }
     }
 
-    private func request(op: String, path: String, parent: URL) async throws -> Reply? {
+    @concurrent private func request(op: String, path: String, parent: URL) async throws -> Reply? {
         guard let client = resolvedClient() else { return nil }
         let id = RequestID()
         let line = await withTaskCancellationHandler {

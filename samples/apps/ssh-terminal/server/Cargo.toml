@@ -15,7 +15,7 @@ description = "Sample cmux app server: plain SSH over host-owned channels as a c
 [dependencies]
 # No SSH crate: the host owns the SSH transport (connection.channel.*).
 # Resume token nonces.
-rand = "0.10"
+rand = { version = "0.10", default-features = false, features = ["thread_rng"] }
 
 [dev-dependencies]
 # The one manifest validator (cmux-tui/crates/cmux-app-manifest), by path only.

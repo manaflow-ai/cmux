@@ -74,7 +74,7 @@ public nonisolated struct MailAppVerificationSource: VerificationEmailSource {
     }
     """
 
-    public func emails(receivedSince since: Date, accounts: Set<String>) async throws -> [VerificationEmail] {
+    @concurrent public func emails(receivedSince since: Date, accounts: Set<String>) async throws -> [VerificationEmail] {
         guard !accounts.isEmpty else { return [] }
         let milliseconds = String(Int64((since.timeIntervalSince1970 * 1000).rounded(.down)))
         let wanted = String(decoding: (try? JSONSerialization.data(withJSONObject: accounts.sorted())) ?? Data("[]".utf8), as: UTF8.self)
@@ -86,7 +86,7 @@ public nonisolated struct MailAppVerificationSource: VerificationEmailSource {
         return rows.compactMap(Self.email).filter { $0.account.map(accounts.contains) == true }
     }
 
-    public func availableAccounts() async throws -> [String] {
+    @concurrent public func availableAccounts() async throws -> [String] {
         let output = try await run(["-l", "JavaScript", "-e", Self.accountsScript])
         guard let addresses = try? JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String] else { throw Failure.unreadableOutput }
         var unique: [String] = []

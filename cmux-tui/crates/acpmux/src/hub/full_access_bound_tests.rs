@@ -150,7 +150,7 @@ async fn a_report_tapped_and_applied_while_the_view_is_read_is_seen() {
     for applied in [false, true] {
         let (hub, chat, _) = two_chats_on(&[], false).await;
         chat.meta.lock().unwrap().modes =
-            Some(json!({"currentModeId": "normal", "availableModes": []}));
+            Some(json!({"currentModeId": "normal", "availableModes": []}).into());
         for flag in [&VIEW_READ, &REPORT_DONE, &DONE_IN_READ] {
             flag.store(false, Ordering::SeqCst);
         }

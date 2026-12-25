@@ -2601,6 +2601,7 @@
     "sessionId": "s",
     "runId": "wf_run",
     "agentId": "agent",
+    "toolUseId": "toolu_1",
     "before": 3,
     "after": 7,
     "limit": 25

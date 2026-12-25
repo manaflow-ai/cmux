@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { isAllowedNativeScheme } from "../../../lib/native-callback";
+import { NATIVE_SESSION_EXPIRES_IN_MILLIS } from "../../../lib/native-session";
 import {
   redeemNativeSignInCode,
   restoreNativeSignInCode,
@@ -9,9 +10,6 @@ import { hasAuthRateLimitSignal } from "../../../../services/vms/authErrors";
 
 /** A redemption body is three short strings. */
 const MAX_BODY_BYTES = 4 * 1024;
-
-/** Lifetime of the session minted for the app (as the browser hand-off did). */
-const NATIVE_SESSION_EXPIRES_IN_MILLIS = 30 * 24 * 60 * 60 * 1000;
 
 type SessionUser = {
   createSession: (options: { expiresInMillis: number }) => Promise<{

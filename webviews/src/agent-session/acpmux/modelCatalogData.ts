@@ -956,13 +956,19 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
   const { session } = join;
   // The shown chat's profile, else the one this person's chats last finished a turn on (claude-sr
   // where only the subrouter is signed in), never a bare harness its chats only failed on.
-  const chosen =
-    members.find((entry) => entry.id === session?.harness) ??
-    join.worked
-      .map((id) => members.find((entry) => entry.id === id && (!entry.unavailable || entry.probeFailed)))
-      .find((entry) => entry !== undefined) ??
-    members.find((entry) => entry.id === harness.id) ??
-    members[0];
+  let chosen = session?.harness !== undefined ? members.find((entry) => entry.id === session.harness) : undefined;
+  if (!chosen) {
+    for (const id of join.worked) {
+      const entry = members.find(
+        (candidate) => candidate.id === id && (!candidate.unavailable || candidate.probeFailed),
+      );
+      if (entry) {
+        chosen = entry;
+        break;
+      }
+    }
+  }
+  chosen ??= members.find((entry) => entry.id === harness.id) ?? members[0];
   const probed = chosen?.models ?? (harness.modelSource === "probe" ? feedModels(harness.id, join) : []);
   const probedById = indexProbedById(probed);
   const topModelSet = chosen?.topModels ? new Set(chosen.topModels) : undefined;

@@ -266,10 +266,21 @@ def _walk_sorted_ext(base: Path, suffix: str) -> list[Path]:
     if not base.is_dir():
         return []
     found: list[Path] = []
-    for dirpath, _, names in os.walk(base):
-        for name in names:
-            if name.endswith(suffix):
-                found.append(Path(dirpath) / name)
+    stack = [os.fspath(base)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.name.endswith(suffix):
+                            found.append(Path(entry.path))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     found.sort()
     return found
 
@@ -277,17 +288,26 @@ def _walk_sorted_ext(base: Path, suffix: str) -> list[Path]:
 def _walk_sorted_ext_rel(base: Path, repo: Path, suffix: str) -> list[tuple[str, str]]:
     if not base.is_dir():
         return []
-    repo_prefix = str(repo).rstrip(os.sep) + os.sep
-    prefix_len = len(repo_prefix)
+    base_str = os.fspath(base)
+    repo_str = os.fspath(repo)
+    rel_base = os.path.relpath(base_str, repo_str).replace(os.sep, "/")
+    init_prefix = "" if rel_base == "." else f"{rel_base}/"
     found: list[tuple[str, str]] = []
-    for dirpath, _, names in os.walk(str(base)):
-        for name in names:
-            if name.endswith(suffix):
-                full = os.path.join(dirpath, name)
-                rel = full[prefix_len:] if full.startswith(repo_prefix) else os.path.relpath(full, str(repo))
-                if os.sep != "/":
-                    rel = rel.replace(os.sep, "/")
-                found.append((full, rel))
+    stack = [(base_str, init_prefix)]
+    while stack:
+        cur, prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{prefix}{entry.name}/"))
+                        elif entry.name.endswith(suffix):
+                            found.append((entry.path, f"{prefix}{entry.name}"))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     found.sort(key=lambda item: item[0])
     return found
 

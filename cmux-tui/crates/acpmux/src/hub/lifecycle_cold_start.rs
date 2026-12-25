@@ -487,8 +487,8 @@ impl Hub {
         let steering = super::steer_end::record_init_steering(session, &init);
         {
             let mut m = session.meta.lock().unwrap();
-            m.agent_info = init.get("agentInfo").cloned();
-            m.agent_capabilities = init.get("agentCapabilities").cloned();
+            m.agent_info = init.get("agentInfo").cloned().map(Into::into);
+            m.agent_capabilities = init.get("agentCapabilities").cloned().map(Into::into);
             m.steering = steering;
         }
         // What it says about asking before its tools, and whether acpmux believes it.
@@ -889,12 +889,13 @@ impl Hub {
                 Ok(res) => {
                     let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(reported) = res.get("models").filter(|v| !v.is_null()) {
-                        meta.models = Some(reported.clone());
+                        meta.models = Some(reported.clone().into());
                     }
-                    if let Some(models) = meta.models.as_mut().and_then(Value::as_object_mut) {
+                    if let Some(models) = meta.models.as_deref_mut().and_then(Value::as_object_mut)
+                    {
                         models.insert("currentModelId".into(), json!(model));
                     } else {
-                        meta.models = Some(json!({"currentModelId": model}));
+                        meta.models = Some(json!({"currentModelId": model}).into());
                     }
                 }
                 Err(e) => {
