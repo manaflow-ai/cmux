@@ -12,6 +12,10 @@ pub(super) enum Consolidate {
     Geometric,
     /// One pack with a bitmap (`repack -a -d`): drops what several packs hold twice.
     Full,
+    /// Every pack but the largest rolled into one (`repack -a -d --keep-pack=LARGEST`): what a
+    /// `Full` the disk floor refuses becomes, so the increments never pile up for want of room for
+    /// a second copy of the base pack.
+    Increments,
 }
 
 /// Increment packs a mirror keeps before they are rolled up.
@@ -63,6 +67,41 @@ pub(super) fn after_fill(fresh: bool, host: &crate::quiet::Host, sizes: &[u64]) 
     }
 }
 
+/// What a `Full` repack of packs `sizes` becomes when only `room` more bytes fit above the cache's
+/// floor: itself when its new pack (`total`, a whole second copy) fits, else `Increments` when the
+/// packs beside the largest fit and there are at least two of them to roll up, else nothing.
+///
+/// Without this, a mirror whose Full repack the floor kept refusing never consolidated: each
+/// fill only added a pack, and the cache grew without bound while its own floor refused the one
+/// step that shrinks it.
+pub(super) fn fit_full(sizes: &[u64], total: u64, room: Option<u64>) -> Consolidate {
+    let Some(room) = room else { return Consolidate::Full };
+    if total < room {
+        return Consolidate::Full;
+    }
+    let largest = sizes.iter().copied().max().unwrap_or(0);
+    let rest = sizes.iter().sum::<u64>().saturating_sub(largest);
+    if sizes.len() >= 3 && rest < room { Consolidate::Increments } else { Consolidate::None }
+}
+
+/// The file name of the largest `objects/pack/*.pack` git may rewrite (`--keep-pack` takes it).
+pub(super) fn largest_pack(dir: &Path) -> Option<String> {
+    let entries = std::fs::read_dir(dir.join("objects").join("pack")).ok()?;
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            let name = path.file_name()?.to_str()?.to_owned();
+            (name.starts_with("pack-")
+                && name.ends_with(".pack")
+                && !path.with_extension("keep").exists())
+            .then(|| e.metadata().ok().map(|m| (m.len(), name)))
+            .flatten()
+        })
+        .max()
+        .map(|(_, name)| name)
+}
+
 /// Sizes of the mirror's `objects/pack/*.pack` files git may rewrite (no `.keep` beside them).
 pub(super) fn pack_sizes(dir: &Path) -> Vec<u64> {
     let pack = dir.join("objects").join("pack");
@@ -84,6 +123,36 @@ pub(super) fn pack_sizes(dir: &Path) -> Vec<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const G: u64 = 1 << 30;
+
+    /// A large base and many fill increments: a Full the floor refuses rolls the increments up.
+    #[test]
+    fn a_full_repack_the_floor_refuses_rolls_up_the_increments() {
+        let sizes = [7 * G + G / 2, 2 * G, 3 * G / 4, 3 * G / 4, 3 * G / 4, G / 2, G / 2, G / 4];
+        let total: u64 = sizes.iter().sum();
+        // Room for the increments but not for a second copy of everything.
+        assert_eq!(fit_full(&sizes, total, Some(8 * G)), Consolidate::Increments);
+        assert_eq!(fit_full(&sizes, total, Some(20 * G)), Consolidate::Full);
+        assert_eq!(fit_full(&sizes, total, None), Consolidate::Full);
+        // Not even the increments fit: nothing starts.
+        assert_eq!(fit_full(&sizes, total, Some(2 * G)), Consolidate::None);
+        // One pack beside the base is already rolled up: no rewrite of it every fill.
+        assert_eq!(fit_full(&[8 * G, 3 * G], 11 * G, Some(5 * G)), Consolidate::None);
+    }
+
+    #[test]
+    fn the_largest_unkept_pack_is_named() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let pack = dir.path().join("objects/pack");
+        std::fs::create_dir_all(&pack)?;
+        std::fs::write(pack.join("pack-a.pack"), vec![0u8; 10])?;
+        std::fs::write(pack.join("pack-b.pack"), vec![0u8; 30])?;
+        std::fs::write(pack.join("pack-c.pack"), vec![0u8; 50])?;
+        std::fs::write(pack.join("pack-c.keep"), b"")?;
+        assert_eq!(largest_pack(dir.path()).as_deref(), Some("pack-b.pack"));
+        Ok(())
+    }
 
     #[test]
     fn repack_attempts_are_spaced_per_mirror_across_fills() -> std::io::Result<()> {
