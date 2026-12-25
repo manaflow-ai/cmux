@@ -129,6 +129,12 @@ import UIKit
                 }
                 #expect(kept > 4_900)
                 #expect(after.patchedItems.count <= members.count + 1, "items drawn again: \(after.patchedItems.count)")
+                // The items it wrote copied their tables alone, out of the last model's (which the memo, SwiftUI and
+                // the controller hold): a few rows' tables, never the 5000 rows' (counted, `WorkspacesListItems`).
+                let copied = counts["ws.model.itemsCopied"] ?? 0
+                #expect(after.items.tableCount >= 512, "tables \(after.items.tableCount)")
+                #expect(copied <= (members.count + 2) * after.items.largestTable, "items copied: \(copied)")
+                #expect(copied < 250, "items copied: \(copied)")
                 let whole = try #require(Self.wholeModel(store, creator))
                 #expect(Self.sameList(after, whole), "the folded model differs from a whole build (collapsed: \(collapsed))")
                 _ = probe.takeCounts()

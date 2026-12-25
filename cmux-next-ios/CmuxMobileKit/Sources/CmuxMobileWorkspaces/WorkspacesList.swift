@@ -748,7 +748,10 @@ public struct WorkspacesList: View {
     /// pages of workspaces to show (the body's are `listPages`).
     private func listModel(_ inbox: WorkspaceInbox, pages: Range<Int>) -> WorkspacesListModel {
         #if DEBUG
+        let copied = WorkspacesListItemsCopies.entries
         let model = ListApplyProbe.shared.phase("ws.model") { memoizedListModel(inbox, pages: pages) }
+        // The items a patch copied out of tables the last model still holds (`WorkspacesListItems`).
+        ListApplyProbe.shared.count("ws.model.itemsCopied", WorkspacesListItemsCopies.entries - copied)
         WorkspacesListModelProbe.note(model, by: listMemo)
         return model
         #else

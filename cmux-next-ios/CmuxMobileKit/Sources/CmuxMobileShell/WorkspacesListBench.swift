@@ -301,7 +301,8 @@ final class WorkspacesListBench: NSObject {
     private func fold(_ group: MacWorkspaceGroup, collapsed: Bool) {
         let current = shell.store.workspaces.first { $0.group?.id == group.id }?.group ?? group
         withAnimation(theme.motion.smooth.animation.unlessReduceMotion) {
-            shell.creator.setGroupCollapsed(current, on: ListBenchRows.macID, collapsed)
+            // The store's write, timed as a step of its frame (the list's own steps run after it).
+            ListApplyProbe.shared.phase("ws.store") { shell.creator.setGroupCollapsed(current, on: ListBenchRows.macID, collapsed) }
         }
     }
 
@@ -353,13 +354,13 @@ final class WorkspacesListBench: NSObject {
         for index in 0..<20 {
             // The Mac puts a new workspace first in its order.
             added.insert(ListBenchRows.added(index, now: now), at: 0)
-            store.replaceWorkspaces(macID: ListBenchRows.macID, with: added + base)
+            ListApplyProbe.shared.phase("ws.store") { store.replaceWorkspaces(macID: ListBenchRows.macID, with: added + base) }
             try? await Task.sleep(for: .milliseconds(100))
         }
         try? await Task.sleep(for: .milliseconds(600))
         while !added.isEmpty {
             added.removeFirst()
-            store.replaceWorkspaces(macID: ListBenchRows.macID, with: added + base)
+            ListApplyProbe.shared.phase("ws.store") { store.replaceWorkspaces(macID: ListBenchRows.macID, with: added + base) }
             try? await Task.sleep(for: .milliseconds(100))
         }
         try? await Task.sleep(for: .milliseconds(600))

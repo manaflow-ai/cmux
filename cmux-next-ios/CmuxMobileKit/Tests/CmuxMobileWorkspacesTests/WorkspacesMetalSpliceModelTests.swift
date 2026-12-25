@@ -56,6 +56,10 @@ import UIKit
                 #expect(kept > 4_900)
                 #expect((after.items["ws.w-new"] != nil) == (rows.count > base.count))
                 #expect(after.patchedItems.count <= 3, "items drawn again: \(after.patchedItems)")
+                // The rows it wrote copied their tables alone, never the 5000 rows' (counted, `WorkspacesListItems`).
+                let copied = counts["ws.model.itemsCopied"] ?? 0
+                #expect(copied <= 6 * after.items.largestTable, "items copied: \(copied)")
+                #expect(copied < 100, "items copied: \(copied)")
                 let whole = try #require(Fold.wholeModel(store, creator))
                 #expect(Fold.sameList(after, whole), "the model differs from a whole build (\(rows.count) rows)")
                 _ = probe.takeCounts()
