@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51744913738",
+  "recorded_at": "2026-12-25T07:21:09Z",
+  "reason": "cmux-tui 7e7f756a1287 changes the image's cmux-tui (pinned 2977398fb75d)",
+  "dry_run": false,
+  "cmux_tui": "7e7f756a1287dfaa55e37d3c7ff3228d3fecf9ba",
+  "fixes": [
+    {
+      "sha": "ec00d716d7b065fba2b1af57eb508f6c61071962",
+      "mergedAt": "2026-12-24T22:39:31-08:00",
+      "subject": "perf(cmux-palette-ranker): optimize hot matching, typo/stem passes, and zero-alloc query parsing (#88751)"
+    },
+    {
+      "sha": "932adcfea5bf8e9d8ae0828d2652788dd8da9111",
+      "mergedAt": "2026-12-25T06:24:25Z",
+      "subject": "acpmux: switching the account of a chat on another computer is refused, not silently dropped (#88729)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T07:21:09Z",
+    "snapshot_id": "sh-cbe23fe86a1249b5aa81e5efcacab006",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51744913738): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6a242aaf484449feb0ef61462c35a1555b6a28f8",
+    "image": "cloud-native-auto-7e7f756a-51744913738-1",
+    "revision": "ci-51744913738-1",
+    "at": "2026-12-25T07:21:09Z"
+  },
+  "rolled_back": false
+}
