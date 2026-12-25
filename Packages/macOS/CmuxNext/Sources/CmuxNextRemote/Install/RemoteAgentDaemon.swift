@@ -1,4 +1,3 @@
-public import CmuxNextCloud
 import CmuxNextCompat
 public import Foundation
 import os
@@ -25,13 +24,6 @@ public struct RemoteAgentDaemonStatus: Sendable, Equatable {
         remoteSessions = object["remoteSessions"] as? Int
         personKey = object["personKey"] as? Bool == true
         personInstance = object["personInstance"] as? String
-    }
-
-    /// The status of a Cloud machine's daemon, through the authenticated Cloud machine route (`api`'s exec), for older
-    /// cmux-tui builds that do not serve `agent-session-start-keyed-reason-v1`. Nil when it could not be read.
-    @concurrent public static func read(cloudMachine machine: String, api: CloudDaemon) async -> RemoteAgentDaemonStatus? {
-        guard let result = try? await api.exec(machine, command: cloudStatusCommand, timeoutMs: 10_000), result.exitCode == 0 else { return nil }
-        return RemoteAgentDaemonStatus(json: result.stdout)
     }
 
     /// The machine's exec script of ``read(cloudMachine:api:)``: the status as `cmux-tui` prints it; exit 82 with no cmux-tui.

@@ -130,6 +130,8 @@ type TermEntry = {
   shell: string;
   /** Where the output begins that waits in `outbox`. */
   waits?: number;
+  /** How far the control plane had it when it last said so. */
+  heard?: number;
   /** Its exit, once it has ended: `sent` on a link that may have died with it. */
   ended?: { code: number | null; sent: boolean };
 };
@@ -186,11 +188,13 @@ function openTerm(m: TermOpen) {
   });
 }
 
+/** The control plane says how far it has a terminal's output, and passes over what it has. */
+let termsNamed = false;
 /**
  * What the control plane lacks of a terminal's output: lost with a link. What was printed since that link waits in
  * `outbox` and follows by itself.
  */
-function sendTermAgain(termId: string, [shell, has]: TermSeq) {
+function sendTermAgain(termId: string, [shell, has]: TermSeq, again?: true) {
   const t = terms.get(termId) ?? endedTerms.get(termId);
   // Another shell than the one it heard: nothing of this one is known to be lost.
   if (!t || (shell && t.shell !== shell) || !ws) return;
@@ -199,12 +203,13 @@ function sendTermAgain(termId: string, [shell, has]: TermSeq) {
     t.out = new Ring(TERM_KEEP);
     t.out.head = has;
   }
+  t.heard = has;
   const end = t.waits ?? t.out.head;
   for (let at = Math.max(has, t.out.start); at < end; ) {
     const to = Math.min(end, at + 64 * 1024);
     const d = new Uint8Array(to - at);
     t.out.read(at, to, d);
-    ws.send(JSON.stringify({ op: "term.data", termId, data: Buffer.from(d).toString("base64"), seq: [t.shell, at] } satisfies FromMachine));
+    ws.send(JSON.stringify({ op: "term.data", termId, data: Buffer.from(d).toString("base64"), seq: [t.shell, at], ...(again ? { again } : {}) } satisfies FromMachine));
     at = to;
   }
   if (t.ended?.sent) ws.send(JSON.stringify({ op: "term.exit", termId, code: t.ended.code } satisfies FromMachine));
@@ -341,6 +346,10 @@ const linkFresh = () => (justWoke() || Date.now() - linkWall < REWRITE_FRESH_MS)
 /** The current link takes messages from here on: it answered, or HELLO_TRIES links did not. */
 const answered = () => {
   helloAt = null;
+  // Kept with no answer: the control plane may have taken the hello, and its answer be late. What waits here must not go
+  // before what it lacks, or it passes over that when it is sent. So all it has not confirmed goes first; it drops what it has.
+  if (helloTries > HELLO_TRIES && termsNamed)
+    for (const [termId, t] of [...endedTerms, ...terms]) sendTermAgain(termId, [t.shell, t.heard ?? 0], true);
   flushLink();
 };
 /**
@@ -692,6 +701,7 @@ async function handle(m: ToMachine) {
       pinged = true;
       return send({ op: "pong", at: m.at });
     case "link.seq": {
+      termsNamed ||= m.terms !== undefined;
       for (const [termId, has] of Object.entries(m.terms ?? {})) sendTermAgain(termId, has);
       // It knows this process's messages up to a count: the later ones were lost with a link.
       // It knows none of them (it started again): nothing to compare with, nothing is sent twice.
