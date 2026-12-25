@@ -313,7 +313,7 @@ pub fn cmux_skills_text(skills: &[UserSkill]) -> Option<String> {
 }
 
 /// The person's skills as a Claude Code plugin under `state_dir`, written once per content hash
-/// (to a temporary folder, then renamed). `None` with no skills. Only regular files are copied,
+/// (`agent_tools::plugin_folder`). `None` with no skills. Only regular files are copied,
 /// never a symlink's target, so a skill cannot pull in files from outside its folder.
 pub fn materialize_user_plugin(
     state_dir: &Path,
@@ -374,40 +374,8 @@ fn materialize_within(
         all.push(0);
     }
     let hash = crate::sha256::sha256_hex(&all);
-    let dir = state_dir.join(format!("user-{}", hash.get(..16).unwrap_or(&hash)));
-    if dir.join(".claude-plugin/plugin.json").is_file() {
-        return Ok(Some(dir));
-    }
-    // Written through the folder this daemon holds (`home_fs`): a home replaced after the check
-    // never gets the plugin.
-    crate::config::refuse_lost_home(state_dir)?;
-    crate::home_fs::create_dir_all(state_dir, 0o777)?;
-    let tmp = state_dir.join(format!(".tmp-user-{}", uuid::Uuid::now_v7()));
-    let write = || -> anyhow::Result<()> {
-        for (path, bytes) in &files {
-            let file = tmp.join(path);
-            if let Some(parent) = file.parent() {
-                crate::home_fs::create_dir_all(parent, 0o777)?;
-            }
-            crate::home_fs::write_synced(&file, bytes)?;
-        }
-        Ok(())
-    };
-    if let Err(e) = write() {
-        let _ = crate::home_fs::remove_dir_all(&tmp);
-        return Err(e);
-    }
-    match crate::home_fs::rename(&tmp, &dir) {
-        Ok(()) => Ok(Some(dir)),
-        Err(_) if dir.join(".claude-plugin/plugin.json").is_file() => {
-            let _ = crate::home_fs::remove_dir_all(&tmp);
-            Ok(Some(dir))
-        }
-        Err(e) => {
-            let _ = crate::home_fs::remove_dir_all(&tmp);
-            Err(e.into())
-        }
-    }
+    let name = format!("user-{}", hash.get(..16).unwrap_or(&hash));
+    crate::agent_tools::plugin_folder::install(state_dir, &name, &files).map(Some)
 }
 
 /// Regular files under `root/rel`, as paths relative to `root`; hidden entries and symlinks skipped.
