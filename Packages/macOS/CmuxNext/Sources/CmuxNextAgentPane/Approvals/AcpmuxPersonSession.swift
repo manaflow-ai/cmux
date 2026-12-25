@@ -252,7 +252,6 @@ public final class AcpmuxPersonLease: AgentDialogLine {
     private func call(_ method: String, _ params: [String: Any], through gate: (@Sendable (() -> Void) -> Bool)?,
                       goesOnUnproven: Bool) async -> [String: Any]? {
         guard !released else { return nil }
-        let proven = line.isPerson
         let deadline: Duration? = pooled ? callDeadline : nil
         if let result = await line.call(method, params, through: gate, deadline: deadline) {
             reused = false
@@ -269,7 +268,6 @@ public final class AcpmuxPersonLease: AgentDialogLine {
             return nil
         }
         line = fresh
-        guard fresh.isPerson || !proven || goesOnUnproven else { return nil }
         return await fresh.call(method, params, through: nil, deadline: callDeadline)
     }
 

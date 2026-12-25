@@ -101,11 +101,6 @@ public final class AcpmuxApprovalAnswerer: AgentApprovalAnswering, AgentAskAnswe
             logger.info("question answer: the question ended or changed since it was read; nothing answered")
             return false
         }
-        // The read above may have moved to a new connection: the answer goes out on that one.
-        guard line.isPerson else {
-            logger.error("question answer: the connection was renewed without the person's proof; nothing answered")
-            return false
-        }
         guard spend() else { return false }
         params["sessionId"] = input.sessionId
         params["permissionId"] = input.permissionId
@@ -153,11 +148,6 @@ public final class AcpmuxApprovalAnswerer: AgentApprovalAnswering, AgentAskAnswe
                   : AcpmuxPermissionPrompt.option(allow: allow, offered: offered(request))
         else {
             logger.info("approval banner: the prompt ended or changed since its banner posted; nothing answered")
-            return false
-        }
-        // The read above may have moved to a new connection: the answer goes out on that one.
-        if allow, !line.isPerson {
-            logger.error("approval banner: the connection was renewed without the person's proof; nothing allowed")
             return false
         }
         guard spend() else { return false }
