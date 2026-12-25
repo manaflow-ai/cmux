@@ -28,6 +28,7 @@ use std::net::TcpStream;
 use std::sync::{Arc, Mutex};
 
 mod ops;
+pub(crate) mod question;
 pub(crate) use ops::{live_state_op, run, serves};
 
 /// Forwards plus proxy routes one server keeps at most.
@@ -100,6 +101,10 @@ pub struct Edge {
     pub(crate) transfers: crate::fs::running::Transfers,
     pub(crate) forwards: BTreeMap<(String, u16), Forward>,
     pub(crate) proxies: BTreeMap<String, Forward>,
+    /// What `cloud.port.forward` asks its machine off the loop (crate::ports::question).
+    pub(crate) port_question: Option<question::Question>,
+    /// The machine's answer, for the one run of that op that waited for it.
+    pub(crate) port_answer: Option<question::Answer>,
     /// Closes by link state since the last [`Edge::take_events`], in order.
     events: Vec<EdgeDown>,
 }
@@ -125,6 +130,8 @@ impl Edge {
             transfers: crate::fs::running::Transfers::new(),
             forwards: BTreeMap::new(),
             proxies: BTreeMap::new(),
+            port_question: None,
+            port_answer: None,
             events: Vec::new(),
         }
     }

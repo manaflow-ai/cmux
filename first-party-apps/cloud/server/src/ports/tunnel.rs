@@ -16,6 +16,8 @@ use std::io::{Read, Write};
 pub enum TunnelError {
     /// The carrier is not reachable (link down, socket gone).
     Down(String),
+    /// The machine sent no answer in time.
+    Silent,
     /// The machine's cmux-tui lacks `loopback-forward-v1`.
     Unsupported(String),
     /// The machine refused the stream (`loopback.*` error code and message).
@@ -26,6 +28,7 @@ impl fmt::Display for TunnelError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Down(why) => write!(f, "the link to the machine is down: {why}"),
+            Self::Silent => write!(f, "the machine did not answer in time"),
             Self::Unsupported(why) => write!(f, "{why}"),
             Self::Refused { code, message } => write!(f, "{message} ({code})"),
         }

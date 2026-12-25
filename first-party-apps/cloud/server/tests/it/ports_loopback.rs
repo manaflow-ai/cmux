@@ -14,9 +14,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::attach_common::{FakeSpawner, FakeTransport, attach};
+use crate::attach_common::{FakeSpawner, FakeTransport, ManualClock, attach};
 use crate::common::FakeControlPlane;
 use crate::edge_common::FakeTransfer;
+use crate::serve_common::Host;
 
 fn socket_path(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("cxl-{}-{name}", std::process::id()));
@@ -327,4 +328,100 @@ fn a_forward_that_stops_working_is_down_in_the_list() {
     assert_eq!(broken["state"], "down", "{broken}");
     assert!(broken["reason"].as_str().unwrap().contains("remote_denied"), "{broken}");
     assert_eq!(server.handle(&forward("f-2")).unwrap_err().code, "cmux.cloud.port_refused");
+}
+
+/// The Cloud page's server, whose machine's link takes connections and never answers one.
+fn host_of_a_silent_machine(name: &str) -> (Host, ManualClock, UnixListener) {
+    let path = socket_path(name);
+    let silent = UnixListener::bind(&path).unwrap();
+    let (clock, spawner) = (ManualClock::default(), FakeSpawner::default());
+    let attached = attach(&spawner, &FakeTransport::default())
+        .with_env(crate::attach_common::test_env())
+        .with_wait_clock(Arc::new(clock.clone()));
+    let edge = Edge::new(Arc::new(RealTunnelTo(path)), Box::new(FakeTransfer::default()));
+    (Host::start_with(&["vm-get"], spawner, attached, edge), clock, silent)
+}
+
+/// A change carries a key, a read has none.
+fn op(host: &Host, id: &str, name: &str, args: Value) {
+    let mut line = json!({ "type": "op", "id": id, "op": name, "args": args, "origin": "user" });
+    if name != "cloud.port.list" {
+        line["idempotency_key"] = json!(format!("k-{id}"));
+    }
+    host.send(&line);
+}
+
+fn result(host: &mut Host, id: &str) -> Value {
+    loop {
+        let line = host.next_within(crate::serve_common::WAIT);
+        let line = line.unwrap_or_else(|| panic!("op {id} got no answer"));
+        if line["type"] == "result" && line["id"] == id {
+            return line;
+        }
+    }
+}
+
+/// Starts forward `1` and asks for the list until the forward waits for its machine: every list is
+/// answered meanwhile.
+fn forward_waits(host: &mut Host, clock: &ManualClock) {
+    op(host, "1", "cloud.port.forward", json!({"machine": "vm_alpha01", "port": 3000}));
+    for n in 0..1000 {
+        let id = format!("list-{n}");
+        op(host, &id, "cloud.port.list", json!({}));
+        let list = result(host, &id);
+        assert_eq!(list["ok"], true, "{list}");
+        if !clock.pending_delays().is_empty() {
+            break;
+        }
+    }
+    assert_eq!(clock.pending_delays(), [Duration::from_secs(10)], "the whole wait has one limit");
+}
+
+/// No real time passes: the limit is the injected clock's.
+#[test]
+fn a_machine_that_never_answers_holds_no_other_op_and_ends_at_the_limit() {
+    let (mut host, clock, _silent) = host_of_a_silent_machine("silent");
+    forward_waits(&mut host, &clock);
+    assert_eq!(clock.fire_all(), 1);
+    let answer = result(&mut host, "1");
+    assert_eq!(answer["error"]["code"], "cmux.cloud.port_refused", "{answer}");
+    assert_eq!(answer["error"]["retryable"], true, "{answer}");
+    let message = answer["error"]["message"].as_str().unwrap();
+    assert!(
+        message.ends_with("was not forwarded: the machine did not answer in time"),
+        "{message}"
+    );
+    op(&host, "after", "cloud.port.list", json!({}));
+    assert_eq!(result(&mut host, "after")["result"]["forwards"], json!([]));
+}
+
+#[test]
+fn a_cancelled_forward_stops_waiting_for_its_machine() {
+    let (mut host, clock, _silent) = host_of_a_silent_machine("cancel");
+    forward_waits(&mut host, &clock);
+    host.send(&json!({ "type": "op.cancel", "id": "1" }));
+    assert_eq!(result(&mut host, "1")["error"]["code"], "cmux.op.cancelled");
+    assert_eq!(clock.fire_all(), 0, "its timer is gone");
+}
+
+/// The same wait in the serve loop, with a machine that does answer.
+#[test]
+fn a_forward_in_the_serve_loop_answers_when_its_machine_does() {
+    let path = socket_path("loop");
+    let now = machine(&path, Machine::Echoes);
+    let spawner = FakeSpawner::default();
+    let attached =
+        attach(&spawner, &FakeTransport::default()).with_env(crate::attach_common::test_env());
+    let edge = Edge::new(Arc::new(RealTunnelTo(path)), Box::new(FakeTransfer::default()));
+    let mut host = Host::start_with(&["vm-get"], spawner, attached, edge);
+    op(&host, "1", "cloud.port.forward", json!({"machine": "vm_alpha01", "port": 3000}));
+    let up = result(&mut host, "1");
+    assert_eq!(
+        (&up["result"]["state"], ping(&up["result"])),
+        (&json!("up"), b"ping".to_vec()),
+        "{up}"
+    );
+    *now.lock().unwrap() = Machine::TakesNoStreams;
+    op(&host, "2", "cloud.port.forward", json!({"machine": "vm_alpha01", "port": 3001}));
+    assert_eq!(result(&mut host, "2")["error"]["code"], "cmux.cloud.port_refused");
 }

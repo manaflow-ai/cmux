@@ -140,8 +140,10 @@ fn request(
     let id = line["id"].clone();
     shared.send(&line).map_err(|e| TunnelError::Down(e.to_string()))?;
     loop {
-        let message =
-            next_line_before(lines, deadline).map_err(|e| TunnelError::Down(e.to_string()))?;
+        let message = next_line_before(lines, deadline).map_err(|e| match e.kind() {
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => TunnelError::Silent,
+            _ => TunnelError::Down(e.to_string()),
+        })?;
         if message.get("event").is_some() {
             early.push_back(message);
             continue;
