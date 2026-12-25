@@ -70,6 +70,7 @@ public final class ClassicCloudPaneView: NSView {
         notice.edgeInsets = NSEdgeInsets(top: Metrics.space6, left: Metrics.space5, bottom: Metrics.space5, right: Metrics.space5)
         noticeLabel.alignment = .center
         noticeLabel.isSelectable = true // a failure can be copied
+        noticeLabel.focusRingType = .none
         noticeLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         column.orientation = .vertical
