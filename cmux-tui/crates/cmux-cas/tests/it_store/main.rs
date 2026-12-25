@@ -43,6 +43,6 @@ fn every_test_file_in_tests_is_registered() {
         on_disk.iter().map(String::as_str).collect();
     assert_eq!(
         on_disk_refs, registered,
-        "cmux-cas: every tests/*.rs file must be wired in tests/it_{store,public}/main.rs or Cargo.toml [[test]]"
+        "cmux-cas: every tests/*.rs file must be wired in tests/it_store/main.rs, tests/it_public/main.rs, or Cargo.toml [[test]]"
     );
 }
