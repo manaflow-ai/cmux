@@ -33,6 +33,7 @@ import io
 import os
 import json
 import pathlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -40,6 +41,8 @@ import threading
 import time
 import unittest
 from unittest import mock
+
+import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
@@ -1168,6 +1171,31 @@ class LinuxReleaseTree(unittest.TestCase):
             self.assertIn(message, err.getvalue())
 
 
+class HealDispatchPoints(unittest.TestCase):
+    def setUp(self):
+        self.jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-machine-channel.yml").read_text())["jobs"]
+
+    def test_a_heal_dispatch_points_the_channel_and_asks_for_the_image(self):
+        # HEAL_POINTS: cmux_tui_channel_heal.py --cloud-machine dispatches this workflow to move a lagging channel. Its runs
+        # built both targets and skipped every job below, so a heal ended green and moved nothing.
+        feat = "refs/heads/feat-cmux-next"
+        for name in ("point-x86_64", "point-linux", "request-image-roll"):
+            with self.subTest(job=name):
+                self.assertTrue(self.runs(name, "push", feat))
+                self.assertTrue(self.runs(name, "workflow_dispatch", feat))
+                self.assertFalse(self.runs(name, "workflow_dispatch", "refs/heads/lane/x"))
+                self.assertFalse(self.runs(name, "pull_request", "refs/pull/1/merge"))
+
+    def runs(self, name, event, ref):
+        """The job's `if` for EVENT on REF, its builds and earlier jobs passed."""
+        text = self.jobs[name]["if"].strip().removeprefix("${{").removesuffix("}}")
+        text = text.replace("!cancelled()", "True").replace("&&", " and ").replace("||", " or ")
+        text = re.sub(r"needs\.[\w-]+\.result", "'success'", text)
+        text = re.sub(r"needs\.[\w-]+\.outputs\.\w+", "''", text)
+        text = text.replace("github.event_name", repr(event)).replace("github.repository", "'manaflow-ai/cmux'")
+        return bool(eval(text.replace("github.ref", repr(ref)), {"__builtins__": {}}))
+
+
 class CloudMachineRollback(unittest.TestCase):
     """`rollback` (cloud-machine-channel-journey.yml machine-channel-settle): a regressed build's channel moves back to the
     last proven build, its commit and URLs, past the regressed build's commit time, so the forward-only channel
@@ -1325,6 +1353,25 @@ class CloudMachineRevoke(unittest.TestCase):
         value = self.now()
         self.assertEqual((value["commit"], value["committed_at"], value["urgent"]), (fix, COMMITTED_AT + 180, "chats fail"))
         self.assertEqual(value["rollout"], {"pct": 0, "rings": {"internal": {"pct": 10}}})
+
+    def test_a_build_taken_back_never_returns_after_the_lift(self):
+        """A heal builds the branch's tip again: the taken back commit itself, or a later one with the same tree, whose
+        build is the same bytes. Neither is a decision to bring it back."""
+        self.two_builds()
+        later = COMMITTED_AT + 600  # taken back before the channel named it: no channel file is as new as this build
+        self.assert_ok(self.point(self.build(self.NEXT, later, "4" * 64, purpose="cmux-linux-release"), run_id="1"))
+        self.assert_ok(self.point(self.revoke(self.GOOD, (self.NEXT,)), run_id="2"))
+        self.assert_ok(self.point(self.run_tool("lift"), run_id="3"))
+        lifted = self.now()
+        for commit, at, sha in ((self.NEXT, later, "4" * 64), (self.NEXT, later, "8" * 64), ("c" * 40, later + 60, "4" * 64)):
+            with self.subTest(commit=commit[0], sha=sha[0]):
+                self.assert_ok(self.point(self.build(commit, at, sha), run_id="4"))
+                self.assertEqual(self.now(), lifted)
+        # An older build that ends late does not clear the way for it either.
+        self.assert_ok(self.point(self.build("9" * 40, later - 60, "9" * 64), run_id="5"))
+        self.assertEqual(self.now(), lifted)
+        self.assert_ok(self.point(self.build("e" * 40, later + 120, "5" * 64), run_id="6"))
+        self.assertEqual(self.now()["commit"], "e" * 40)
 
     def test_it_names_itself_to_the_file_server(self):
         """files.cmux.com answers Python's default User-Agent with a 403, for a published file too."""

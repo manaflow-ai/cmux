@@ -9,7 +9,9 @@ a machine on a listed build leaves it for the channel's build at its next check,
           both rings at 0, so only machines on a listed build move. The file is `held`: until `lift`, neither a new
           build nor the ring gate replaces it (web-ota-pointer.py newer), because the next merge's build would drop
           the list within minutes, often with the same fault still in it.
-  lift    the same file without the hold: the next build moves the channel again, from the first share.
+  lift    the same file without the hold: the next build moves the channel again, from the first share. Never a build
+          that was taken back: the file is dated past the newest of them, and `newer` refuses a listed commit or its
+          bytes under a later commit, so a heal (cmux-machine-channel.yml) cannot bring one back.
 
 --to is the channel's current build, the proven one (--proven, cloud-machine-proven.json) or any earlier commit with a
 signed cmux-tui/<commit>/release.json. Every source is a file CI signed: nothing is taken from the bucket on trust.
@@ -105,7 +107,7 @@ def good_build(args, known):
 
 
 def builds_of(commit, args, known):
-    """The sha256 of every cmux-tui a machine may run of COMMIT."""
+    """The sha256 of every cmux-tui a machine may run of COMMIT, and the signed files that name them."""
     found = set()
     if commit in known:
         found |= {files["cmux-tui"]["sha256"] for files in known[commit]["targets"].values()}
@@ -125,11 +127,12 @@ def builds_of(commit, args, known):
             os.remove(path)
     if not found:
         fail(f"{commit[:12]} published no Linux build: a machine cannot run it")
-    return found
+    return found, [f for f in (known.get(commit), release) if f]
 
 
 def write(args, value, committed_at):
-    """VALUE as the channel's next file, at COMMITTED_AT: the one order the channel and the machines keep."""
+    """VALUE as the channel's next file, at COMMITTED_AT: the one order the channel and the machines keep. A take-back
+    is past every file it takes back, a lift past the take-back, and a build put ahead at its own commit's time."""
     now = int(time.time())
     value |= {"schema": 1, "purpose": PURPOSE, "channel": CHANNEL, "committed_at": committed_at,
               "published_at": now, "expires_at": now + LIFETIME}
@@ -152,9 +155,11 @@ def revoke(args):
         fail(f"{args.to[:12]} is on the list already")
     os.makedirs(args.work, exist_ok=True)
     targets, key = good_build(args, known)
-    listed = list(current.get("revoked") or [])
+    listed, over = list(current.get("revoked") or []), [current]
     for commit in args.bad:
-        listed += [commit, *sorted(builds_of(commit, args, known))]
+        found, files = builds_of(commit, args, known)
+        listed += [commit, *sorted(found)]
+        over += files
     listed = list(dict.fromkeys(listed))
     # The machine refuses a file that lists its own build (updater/channel.rs), for every machine at once.
     own = {b["sha256"] for files in targets.values() for b in files.values()}
@@ -163,7 +168,7 @@ def revoke(args):
     if len(listed) > MAX_REVOKED:
         fail(f"{len(listed)} entries on the list, over {MAX_REVOKED}")
     write(args, {"commit": args.to, "key": key, "targets": targets, "revoked": listed, "held": True,
-                 "rollout": {"pct": 0, "rings": {"internal": {"pct": 0}}}}, int(current["committed_at"]) + 1)
+                 "rollout": {"pct": 0, "rings": {"internal": {"pct": 0}}}}, max(int(o["committed_at"]) for o in over) + 1)
     print(f"the channel goes to {args.to[:12]} for machines on {', '.join(c[:12] for c in args.bad)} only; "
           f"{len(listed)} entries on the list; held until lift")
 

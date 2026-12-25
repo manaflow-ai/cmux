@@ -1,6 +1,5 @@
 public import AppKit
 import CmuxNextDesign
-public import CmuxNextPages
 public import CmuxNextSettings
 import CmuxNextWakeups
 import Foundation

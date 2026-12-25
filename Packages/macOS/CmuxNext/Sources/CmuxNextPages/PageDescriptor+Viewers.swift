@@ -1,4 +1,4 @@
-public import Foundation
+public import Foundation; public import CmuxNextSettings
 
 /// The diff page's host commands on `cmux.page.command` (diff-host.md S1). The app's single key
 /// dispatcher (R59) maps the `diffViewer*` actions to these; the page adds no key handling.

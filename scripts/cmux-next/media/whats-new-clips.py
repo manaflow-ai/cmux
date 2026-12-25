@@ -10,6 +10,7 @@
     whats-new-clips.py tours --plan PLAN --role ROLE --dir DIR [--before SHA]  the planned tours of one role
     whats-new-clips.py publish-auto --plan PLAN --results DIR           render those, upload them
     whats-new-clips.py iphone-runs --plan PLAN                          the planned iPhone clips, one per line
+    whats-new-clips.py no-build --log LOG --commit SHA                  whether that before's app does not compile
     whats-new-clips.py record-iphone ID --simctl-set DIR --udid U --bundle-id B --app APP --out DIR
                                                                         one on a booted simulator (fleet step)
 
@@ -642,6 +643,42 @@ def failed_url(clip_id: str, role: str) -> str:
     return URL_PREFIX + failed_path(clip_id, role).removeprefix("whats-new/")
 
 
+# A before's commit whose iPhone app does not compile is built once. On 2026-12-18 ios-workspace-subtitle's before,
+# f82c9dd927d5, failed to compile (CmuxTabsKit), and every nightly built it again: 283 failed simulator steps from
+# 12-19 to 12-25, about 10 Mac-hours a day, no clip.
+COMPILE_COMMAND = re.compile(r"\t(?:SwiftCompile|SwiftEmitModule|SwiftGeneratePch|CompileC|CompileSwift\w*|EmitSwiftModule) ")
+HOST_FAULT = re.compile(r"No space left on device|Input/output error|Killed: 9|Killed|terminated by signal|unable to spawn", re.I)
+
+
+def no_build_path(commit: str) -> str:
+    """Where publish-auto marks a commit whose iPhone app does not compile: {"tip": SHA, "commit": SHA}."""
+    return f"whats-new/no-build/{commit}.json"
+
+
+def no_build_url(commit: str) -> str:
+    return URL_PREFIX + no_build_path(commit).removeprefix("whats-new/")
+
+
+def reported_no_build(results: Path, commit: str) -> bool:
+    """Whether the record job reported that a planned before's COMMIT does not compile. COMMIT comes from the plan's
+    row, never from a file name in RESULTS, and only a full lowercase SHA is ever a path here: a file in
+    RESULTS/no-build that no planned before names marks nothing."""
+    return re.fullmatch(r"[0-9a-f]{40}", commit) is not None and (results / "no-build" / commit).is_file()
+
+
+def does_not_compile(log: str, commit: str) -> bool:
+    """Whether a simulator step's LOG says the before app at COMMIT failed to compile: cmux-next-ios-sim.sh prints the
+    end of that build and then `- before: no app at COMMIT: ...`. Only a failed compile command counts. A lost host, a
+    full disk or a killed compiler says nothing about the commit, so the next nightly builds it again."""
+    head, found, _ = log.partition(f"- before: no app at {commit}: ")
+    if not found or "** BUILD FAILED **" not in head:
+        return False
+    if HOST_FAULT.search("\n".join(head.splitlines()[-60:])):
+        return False
+    failed = head.rpartition("** BUILD FAILED **")[2].partition("The following build commands failed:")[2]
+    return any(COMPILE_COMMAND.match(line) for line in failed.splitlines())
+
+
 def spec_digest(clip_id: str, specs: Path | None = None) -> str:
     """The spec file's SHA-256: a failure marker counts only for the spec it was recorded with, so a repaired
     spec is planned as a new one."""
@@ -884,6 +921,8 @@ def plan(base: str, head: str, tours: Path, limit: int = PLAN_LIMIT, exists=publ
     already failed with this same spec goes after every row not yet tried, in the same order, so a spec that
     keeps failing never holds a slot a newer highlight needs (four failing specs took all four slots for
     the 7 days, and a highlight added after them shipped with no clip). It still records when slots are left.
+    An iPhone row whose before's commit is marked as not compiling (no_build_url) loses its before role: it takes no
+    slot and no simulator step for it.
 
     A Mac row with only its before to record takes one of BEFORE_ONLY slots, not one of LIMIT: it is one short
     tour on an app the tour builds anyway. TIPS (nightly_tips; None reads none) lists the nightly-next tips a
@@ -914,6 +953,11 @@ def plan(base: str, head: str, tours: Path, limit: int = PLAN_LIMIT, exists=publ
             continue
         roles = [role for role in AUTO_ROLES[:2 if category == "improved" else 1]
                  if not (clip_line and role == "after") and not exists(auto_url(clip_id, role))]
+        if "before" in roles and is_iphone(spec) and marker is not None \
+                and (marker(no_build_url(before)) or {}).get("commit") == before:
+            print(f"::notice title=What's New clip::{clip_id}: no before; its app at {before[:12]} does not compile "
+                  "(built once, not built again)")
+            roles = [role for role in roles if role != "before"]
         if not roles:
             continue
         digest = spec_digest(clip_id, specs)
@@ -1205,12 +1249,15 @@ def publish_auto(rows: list[dict], results: Path, scratch: Path, tip: str = "", 
 
     A clip left out gets a failure marker at failed_path ({"tip": TIP, "spec": its spec's SHA-256}), which
     the next plan reads to put that row after the ones not tried yet. A marker that cannot be written is a
-    warning: the row then plans as before."""
+    warning: the row then plans as before.
+
+    A before left out because its commit does not compile (the iPhone record job wrote RESULTS/no-build/COMMIT) marks
+    the commit instead (no_build_path), never the spec."""
     outcomes = [{"id": row["id"], "role": role, "status": "unpublished",
                  "reason": "publisher stopped before confirming this clip"}
                 for row in rows for role in row["roles"]]
     try:
-        return _publish_clips(outcomes, results, scratch, tip, specs)
+        return _publish_clips(outcomes, results, scratch, tip, specs, {row["id"]: row.get("before", "") for row in rows})
     finally:
         counts = {status: sum(clip["status"] == status for clip in outcomes)
                   for status in ("published", "rejected", "no_tour", "unpublished")}
@@ -1223,8 +1270,9 @@ def publish_auto(rows: list[dict], results: Path, scratch: Path, tip: str = "", 
         print("\n```json", json.dumps(receipt), "```", sep="\n")
 
 
-def _publish_clips(outcomes: list[dict], results: Path, scratch: Path, tip: str, specs: Path | None) -> list[str]:
-    files, problems, failed = [], [], []
+def _publish_clips(outcomes: list[dict], results: Path, scratch: Path, tip: str, specs: Path | None,
+                   befores: dict[str, str]) -> list[str]:
+    files, problems, failed, broken = [], [], [], []
     # tour.py names a tour's folder by the slug of its file's name (40 characters at most).
     folder = tour_module().slug
     for clip in outcomes:
@@ -1236,7 +1284,13 @@ def _publish_clips(outcomes: list[dict], results: Path, scratch: Path, tip: str,
             # The tour never ran: its app did not build ("no app at SHA; its befores wait") or the step
             # ran out of time. Nothing says the spec fails, so no marker: markers put the befores of a
             # commit that does not compile behind every other row, past PLAN_LIMIT (2026-11-16).
-            clip.update(status="no_tour", reason="its tour did not run; it waits for the next tour")
+            before = befores.get(clip_id) or ""
+            if role == "before" and reported_no_build(results, before):  # a full SHA in this plan, or no marker
+                broken.append(before)
+                clip.update(status="no_tour",
+                            reason=f"its app at {before[:12]} does not compile; no later nightly builds it again")
+            else:
+                clip.update(status="no_tour", reason="its tour did not run; it waits for the next tour")
             problems.append(f"{clip_id} {role}: {clip['reason']}")
             continue
         try:
@@ -1268,15 +1322,20 @@ def _publish_clips(outcomes: list[dict], results: Path, scratch: Path, tip: str,
             clip.update(status="published", url=auto_url(clip_id, role), sha256=hashlib.sha256(data).hexdigest(),
                         bytes=len(data))
             print(clip["url"])
-    if failed:
+    if failed or broken:
         markers = {}
+        for commit in dict.fromkeys(broken):
+            local = scratch / f"no-build-{commit}.json"
+            local.write_text(json.dumps({"tip": tip, "commit": commit}) + "\n")
+            markers[no_build_path(commit)] = local
         for clip_id, role in failed:
             local = scratch / f"{clip_id}-{role}.failed.json"
             local.write_text(json.dumps({"tip": tip, "spec": spec_digest(clip_id, specs)}) + "\n")
             markers[failed_path(clip_id, role)] = local
         try:
             # JSON of hex digits only; put_files still reads it through the privacy check.
-            pr_media_module().put_files(REPO, BRANCH, markers, f"What's New clips: {len(markers)} tour(s) failed (nightly tour)")
+            pr_media_module().put_files(REPO, BRANCH, markers, f"What's New clips: {len(failed)} tour(s) failed, {len(markers) - len(failed)} commit(s) "
+                                        "do not compile (nightly tour)")
         except Exception as error:  # MediaError, a lost push race: the rows plan as never tried
             problems.append(f"failure markers not written: {type(error).__name__}")
     return problems
@@ -1382,6 +1441,9 @@ def main(argv: list[str] | None = None) -> int:
     u.add_argument("--tip", default=os.environ.get("GITHUB_SHA", ""), help="the nightly tip its failure markers name")
     i = sub.add_parser("iphone-runs")
     i.add_argument("--plan", type=Path, required=True)
+    b = sub.add_parser("no-build", help="exit 0 when LOG says the before app at COMMIT does not compile, else 1")
+    b.add_argument("--log", type=Path, required=True)
+    b.add_argument("--commit", required=True)
     c = sub.add_parser("count")
     c.add_argument("--plan", type=Path, required=True)
     c.add_argument("--app", choices=APPS, required=True)
@@ -1398,6 +1460,8 @@ def main(argv: list[str] | None = None) -> int:
             for line in iphone_runs(json.loads(a.plan.read_text())):
                 print(line)
             return 0
+        if a.command == "no-build":
+            return 0 if does_not_compile(a.log.read_text(errors="replace"), a.commit) else 1
         if a.command == "count":
             print(sum(1 for row in json.loads(a.plan.read_text()) if row_app(row) == a.app))
             return 0

@@ -21,6 +21,7 @@ import { LIMIT_CODES } from "@cloud-ts/protocol/ext/pricing";
 import { compact, type Store } from "./db.ts";
 import type { MachineBoot, MachineDriver, MachineOwner } from "./drivers/types.ts";
 import type { Feature, FeatureCtx, LiveClient, MachineAdmission } from "./features/types.ts";
+import { type PoolClock, PoolRetry } from "./pool-retry.ts";
 import { refusalFields, Refused } from "./refusal.ts";
 import { processRuntime, type Runtime } from "./runtime.ts";
 
@@ -99,6 +100,13 @@ export type ControlOpts = {
   socketNames?: boolean;
   /** `FeatureCtx.localFetch`. */
   localFetch?: (req: Request) => Promise<Response>;
+  /**
+   * For a driver that acts as the person asking: a mark of the sign-in the current request carries, never the sign-in
+   * itself; undefined outside a person's request. A pool a refusal stopped is tried again with a new one.
+   */
+  signIn?: () => string | undefined;
+  /** The clock of the pool's retries (the tests'). */
+  poolClock?: PoolClock;
 };
 
 export type CreateMachineOpts = {
@@ -200,6 +208,7 @@ export class Control {
     this.features = o.features ?? [];
     for (const f of this.features) if (f.binNs) this.binFeatures.set(f.binNs, f);
     this.rt = o.runtime ?? processRuntime;
+    this.poolRetry = new PoolRetry(() => this.refillPool(), o.signIn, o.poolClock);
     for (const m of o.store.machines()) if (m.state !== "deleted") this.machines.set(m.id, m as Machine);
     for (const t of o.store.threads(1000)) {
       this.threads.set(t.id, t);
@@ -361,8 +370,8 @@ export class Control {
     } catch (e) {
       this.making.delete(m.id);
       // A machine whose create failed is gone (the driver deletes what it made of it): a pool
-      // spare stuck in "creating" would hold its place in the pool for ever. The pool tries
-      // again a little later, not in a tight loop against a provider that is failing.
+      // spare stuck in "creating" would hold its place in the pool for ever. Whether and when
+      // the pool tries again is pool-retry.ts's.
       this.log(`machine ${m.id} create failed: ${(e as Error).message}`);
       this.machines.delete(m.id);
       this.lastHarnesses.delete(m.id);
@@ -371,14 +380,16 @@ export class Control {
       for (const w of this.linkWaiters.get(m.id) ?? []) w.rej(new NotMade(e));
       this.linkWaiters.delete(m.id);
       this.setMachine(m, { state: "deleted" });
-      if (m.pooled) (setTimeout(() => this.refillPool(), 10_000) as { unref?: () => void }).unref?.();
+      if (m.pooled) this.poolRetry.failed(e);
       throw e;
     }
     this.making.delete(m.id);
+    if (m.pooled) this.poolRetry.made();
     // Its minute to dial in (`claimPooled`, `nudgeUnlinked`) counts from now, when the VM exists, not from the record.
     if (!this.links.has(m.id)) this.unlinkedSince.set(m.id, Date.now());
     this.log(`machine ${m.id} created (${providerId})${m.pooled ? " for the pool" : ""}`);
     this.setMachine(m, { providerId, state: this.links.has(m.id) ? "ready" : "booting" });
+    if (!m.pooled) this.poolChanged();
     return m;
   }
 
@@ -735,7 +746,7 @@ export class Control {
     this.machines.delete(id);
     // Its chats ended with it: each says so, where the person reads it when they open the chat again.
     for (const t of [...this.threads.values()]) if (t.machineId === id) this.endWithMachine(t);
-    this.refillPool();
+    this.poolChanged();
   }
 
   /** The thread's machine is gone: said once in the chat, and the thread is in its end state. */
@@ -756,8 +767,23 @@ export class Control {
     return this.o.driver.snapshot(m.providerId, this.ownerOf(m));
   }
 
+  /** When a spare whose create failed is made again (pool-retry.ts). */
+  private readonly poolRetry: PoolRetry;
+
+  /** A person's request reached this plane: a pool a final refusal stopped tries their sign-in, if it is a new one. */
+  poolAsked() {
+    this.poolRetry.asked();
+  }
+
+  /** A machine was made, taken or deleted: a pool a final refusal stopped may be filled now. */
+  private poolChanged() {
+    this.poolRetry.changed();
+    this.refillPool();
+  }
+
   /** Keep `pool[size]` booted, linked, agent-warm machines waiting. */
   refillPool() {
+    if (!this.poolRetry.open) return;
     for (const [size, want] of Object.entries(this.o.pool) as [MachineSize, number][]) {
       const have = [...this.machines.values()].filter((m) => m.pooled && m.size === size && m.state !== "deleted").length;
       for (let i = have; i < want; i++) void this.createMachine({ size, pooled: true, name: `pool-${size}` }).catch(() => {});
@@ -786,7 +812,7 @@ export class Control {
     if (!m) return null;
     // A spare a chat took is that chat's machine: it is named as one made for the chat would be.
     this.setMachine(m, { pooled: false, name: this.nextMachineName(), teamId, ownerId });
-    this.refillPool();
+    this.poolChanged();
     return m;
   }
 
@@ -1969,6 +1995,7 @@ export class Control {
     this.idleTimer?.();
     this.pingTimer?.();
     this.startSweep?.();
+    this.poolRetry.stop();
     for (const f of this.features) f.shutdown?.(this.ctx);
     this.o.store.flush();
   }

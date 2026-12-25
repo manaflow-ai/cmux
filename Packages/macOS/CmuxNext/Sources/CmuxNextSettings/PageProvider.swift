@@ -1,4 +1,3 @@
-public import CmuxNextSettings
 import Foundation
 
 /// The owner side of one or more page namespaces: a relay to the daemon (`cmux.history.*` ->
