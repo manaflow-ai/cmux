@@ -27,11 +27,16 @@ public nonisolated struct DiffPageCommand {
     /// Puts the diff's text back at its default size (Cmd-0).
     public static let zoomReset = "zoomReset"
 
+    /// Shared find commands (`find`, `findNext`, `findPrevious`, `hideFind`) routed from Cmd-F / Cmd-G / Opt-Cmd-G / hideFind.
+    public static let findCommands: Set<String> = [
+        EditorPageCommand.find, EditorPageCommand.findNext, EditorPageCommand.findPrevious, EditorPageCommand.hideFind,
+    ]
+
     /// Every diff command; the diff page also takes the shared ``PageNativeOp/commands``.
-    public static let all: Set<String> = [
+    public static let all: Set<String> = Set([
         nextLine, previousLine, halfPageDown, halfPageUp, nextHunk, previousHunk, goToTop, goToBottom,
         nextFile, previousFile, toggleViewed, collapseFile, expandFile, zoomIn, zoomOut, zoomReset,
-    ]
+    ]).union(findCommands)
 
     /// The page command each of the 14 `diffViewer*` registry actions sends (CmuxNextActions,
     /// BrowserActionCatalog). `diffViewerSearch` (`/`) is the shared `find` command; the three

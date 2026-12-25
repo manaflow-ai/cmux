@@ -120,6 +120,27 @@ function cleanRect(rect: GlassRect): GlassRect {
   };
 }
 
+function sameGlassSurfaceStates(a: readonly GlassSurfaceState[], b: readonly GlassSurfaceState[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.id !== y.id ||
+      x.level !== y.level ||
+      x.left !== y.left ||
+      x.top !== y.top ||
+      x.right !== y.right ||
+      x.bottom !== y.bottom ||
+      x.radius !== y.radius ||
+      x.opacity !== y.opacity
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 type Entry = {
   surface: SurfaceImpl;
   state: Omit<GlassSurfaceState, "id">;
@@ -127,7 +148,6 @@ type Entry = {
   read?: () => Omit<GlassSurfaceState, "id" | "level"> | undefined;
   element?: Element;
   timer?: ReturnType<typeof setTimeout>;
-  observer?: ResizeObserver;
 };
 
 class SurfaceImpl implements GlassSurface {
@@ -173,7 +193,9 @@ class Host implements GlassHost {
   private frame = 0;
   private soon = false;
   private stable = 0;
-  private sent = "[]";
+  private sent: GlassSurfaceState[] = [];
+  private resizeObserver: ResizeObserver | undefined;
+  private observedElements = new Map<Element, number>();
   live = true;
 
   constructor(options: GlassHostOptions) {
@@ -224,11 +246,13 @@ class Host implements GlassHost {
       { read, element },
     );
     element.setAttribute(PHASE_ATTRIBUTE, surface.phase);
-    const entry = this.entries.get(surface.id)!;
     if (typeof view.ResizeObserver === "function") {
-      const observer = new view.ResizeObserver(() => this.kick());
-      observer.observe(element);
-      entry.observer = observer;
+      const count = this.observedElements.get(element) ?? 0;
+      this.observedElements.set(element, count + 1);
+      if (count === 0) {
+        this.resizeObserver ??= new view.ResizeObserver(() => this.kick());
+        this.resizeObserver.observe(element);
+      }
     }
     this.follow();
     return surface;
@@ -280,15 +304,37 @@ class Host implements GlassHost {
     this.kick();
   }
 
+  private hasAttached(): boolean {
+    for (const entry of this.entries.values()) {
+      if (entry.read) return true;
+    }
+    return false;
+  }
+
   close(id: string) {
     const entry = this.entries.get(id);
     if (!entry) return;
     if (entry.timer !== undefined) clearTimeout(entry.timer);
-    entry.observer?.disconnect();
-    entry.element?.removeAttribute(PHASE_ATTRIBUTE);
+    if (entry.element) {
+      const count = this.observedElements.get(entry.element);
+      if (count !== undefined) {
+        if (count <= 1) {
+          this.observedElements.delete(entry.element);
+          if (this.observedElements.size === 0) {
+            this.resizeObserver?.disconnect();
+            this.resizeObserver = undefined;
+          } else {
+            this.resizeObserver?.unobserve?.(entry.element);
+          }
+        } else {
+          this.observedElements.set(entry.element, count - 1);
+        }
+      }
+      entry.element.removeAttribute(PHASE_ATTRIBUTE);
+    }
     if (entry.surface.phase === "pending") this.setPhase(entry, "fallback");
     this.entries.delete(id);
-    if (![...this.entries.values()].some((other) => other.read)) {
+    if (!this.hasAttached()) {
       this.stopFollowing?.();
       this.stopFollowing = undefined;
     }
@@ -342,9 +388,12 @@ class Host implements GlassHost {
 
   destroy() {
     for (const id of this.entries.keys()) this.close(id);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = undefined;
+    this.observedElements.clear();
     if (this.frame) this.view.cancelAnimationFrame(this.frame);
     this.frame = 0;
-    if (this.live && this.sent !== "[]") void this.transport([]).catch(() => undefined);
+    if (this.live && this.sent.length > 0) void this.transport([]).catch(() => undefined);
     this.live = false;
   }
 
@@ -399,8 +448,7 @@ class Host implements GlassHost {
     const changed = this.report();
     this.stable = changed ? 0 : this.stable + 1;
     // Attached elements are read each frame while they move, until STABLE_FRAMES unchanged frames.
-    const following = [...this.entries.values()].some((entry) => entry.read);
-    if (following && this.stable < STABLE_FRAMES && this.live)
+    if (this.hasAttached() && this.stable < STABLE_FRAMES && this.live)
       this.frame = this.view.requestAnimationFrame(() => this.tick());
   }
 
@@ -432,9 +480,8 @@ class Host implements GlassHost {
       states.push({ id, ...entry.state });
       entries.push(entry);
     }
-    const text = JSON.stringify(states);
-    if (text === this.sent) return false;
-    this.sent = text;
+    if (sameGlassSurfaceStates(states, this.sent)) return false;
+    this.sent = states;
     this.transport(states).then(
       () => {
         if (!this.live) return;

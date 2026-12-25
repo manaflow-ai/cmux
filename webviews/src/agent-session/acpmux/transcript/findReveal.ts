@@ -1,18 +1,25 @@
 import { writeBoxScrollTop, writeScrollBy } from "../conversation/scrollController";
 import { FIND_ACTIVE_HIGHLIGHT } from "../conversation/chatFind";
 
-/// Scrolls `scroller` so `range` sits a third of the way down it, when it is not already in view
-/// above the `inset` px at its foot that the bottom stack covers. `by` moves it: the transcript's
-/// ScrollController unless the caller names another scroller's write.
+/// Scrolls `scroller` so `range` sits a third of the way down its visible band (below `topInset`
+/// px at its top and above `inset` px at its foot that floating chrome covers), when it is not
+/// already within that band. `by` moves it: the transcript's ScrollController unless the caller
+/// names another scroller's write.
 export function scrollRangeIn(
   scroller: HTMLElement,
   range: Range,
   inset = 0,
+  topInset = 0,
   by = (delta: number) => writeScrollBy(scroller, delta, "find"),
 ) {
   const box = range.getBoundingClientRect();
   const view = scroller.getBoundingClientRect();
-  if (box.top < view.top || box.bottom > view.bottom - inset) by(box.top - view.top - scroller.clientHeight / 3);
+  const visibleTop = view.top + topInset;
+  const visibleBottom = view.bottom - inset;
+  if (box.top < visibleTop || box.bottom > visibleBottom) {
+    const visibleHeight = Math.max(0, scroller.clientHeight - topInset - inset);
+    by(box.top - visibleTop - visibleHeight / 3);
+  }
 }
 
 /// Scrolls `range` into view in the scrollers between it and `transcript` (a command's capped
@@ -20,7 +27,7 @@ export function scrollRangeIn(
 export function scrollRangeInBoxes(transcript: HTMLElement, range: Range) {
   for (let box = range.startContainer.parentElement; box && box !== transcript; box = box.parentElement)
     if (box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))
-      scrollRangeIn(box, range, 0, (delta) => writeBoxScrollTop(box, box.scrollTop + delta));
+      scrollRangeIn(box, range, 0, 0, (delta) => writeBoxScrollTop(box, box.scrollTop + delta));
 }
 
 /// How long Find keeps a new match in view while its groups open and the rows above it measure:
