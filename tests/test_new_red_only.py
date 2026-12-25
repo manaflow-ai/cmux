@@ -40,9 +40,11 @@ def without_gate_env(env):
     """env less every variable scripts/ci/new_red_only.sh reads or hands its command, and CI_STEP_DEADLINE, which
     ci_steps.py hands the gate. A test run inside the gate's base pass or its run-it-again-alone pass inherits them,
     and the gate fixtures it spawns then take that pass's branch: cmux#85529 (job 153349555317) recorded
-    ['base', 'base'] for ['head', 'base', 'recheck']. The names are read from the gate, so a new one is dropped too."""
+    ['base', 'base'] for ['head', 'base', 'recheck']. The names are read from the gate, so a new one is dropped too.
+    CI_TOOLS is where the gate keeps the head's results for a retry: two fixtures that commit in one second have one
+    commit id, and the second resumed the first one's (cmux#89134 recorded ['base'] for ['head', 'base'])."""
     gate = (Path(__file__).resolve().parents[1] / "scripts/ci/new_red_only.sh").read_text()
-    names = {"CI_STEP_DEADLINE", *re.findall(r"\b(?:CI_|CMUX_)?NEW_RED_ONLY_[A-Z0-9_]+", gate),
+    names = {"CI_STEP_DEADLINE", "CI_TOOLS", *re.findall(r"\b(?:CI_|CMUX_)?NEW_RED_ONLY_[A-Z0-9_]+", gate),
              *re.findall(r'\b([A-Z][A-Z0-9_]*)="\$', gate)}
     return {key: value for key, value in env.items()
             if key not in names and not re.match(r"(?:CI_|CMUX_)?NEW_RED_ONLY_", key)}
@@ -58,7 +60,7 @@ def git(cwd, *args):
 
 class GateEnvTest(unittest.TestCase):
     def test_every_variable_the_gate_passes_is_dropped(self):
-        passed = {"CMUX_NEW_RED_ONLY_HEAD_OUT": "h", "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "r", "CMUX_GUARDS_HEAD_SHA": "s",
+        passed = {"CI_TOOLS": "/t", "CMUX_NEW_RED_ONLY_HEAD_OUT": "h", "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "r", "CMUX_GUARDS_HEAD_SHA": "s",
                   "CMUX_NEW_RED_ONLY_RESUME": "0", "CMUX_NEW_RED_ONLY_BASE_CACHE": "0", "NEW_RED_ONLY_RECHECK": "0",
                   "NEW_RED_ONLY_MARGIN_S": "0", "NEW_RED_ONLY_EXIT_ONLY": "x", "NEW_RED_ONLY_BASE_TIER": "1",
                   "CI_STEP_DEADLINE": "1", "CI_NEW_RED_ONLY_EXCUSED_FILE": "/tmp/excused"}
