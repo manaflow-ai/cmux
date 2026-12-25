@@ -157,6 +157,8 @@ public final class ListLayoutEngine {
     /// change applied without animation (a publication from elsewhere, with no transaction); a change applied animated
     /// animates every tagged part on `motion`'s curves as before. Under Reduce Motion nothing is asked.
     public var partMotion: ((_ old: ListRow, _ new: ListRow) -> [ListTag: ListCurve])?
+    /// Rows whose parts `partMotion` set moving in the apply under way: an unanimated apply keeps their motion.
+    private var partsStarted: Set<String> = []
     /// The last drop into a folded group (`landDroppedRow`): the dropped row and the row it lands in, inset by
     /// `insetX` at each side and `insetY` at top and bottom.
     public private(set) var droppedLanding: (rowID: String, into: String, insetX: Double, insetY: Double)?
@@ -482,6 +484,8 @@ public final class ListLayoutEngine {
         // Rows on screen whose content changed lay out now, so their new heights move their neighbours in this same
         // animation and their tagged primitives animate from the old layout.
         var sync = 0
+        partsStarted = []
+        defer { partsStarted = [] }
         for id in lastDrawn.keys {
             guard let index = newIndex[id] else { continue }
             let row = items[index].row
@@ -519,7 +523,15 @@ public final class ListLayoutEngine {
         settleDisplay = nil
 
         if !animated || motion.reducedOrNone {
+            // Rows take their places at once; the parts a cell animates on its own in this change (`partMotion`) go on.
+            let parts = rowMotion.filter { partsStarted.contains($0.key) }.mapValues { started in
+                var kept = RowMotion()
+                kept.primitives = started.primitives
+                kept.fading = started.fading
+                return kept
+            }
             rowMotion.removeAll()
+            rowMotion = parts
             // A landing dropped row flies on: the data path's model of the move follows the drop's apply, unanimated
             // too, and cleared it in its first frame (the folded-group clip at 1d8ad998: no shrink, the row gone).
             ghosts.removeAll { !$0.lands }
@@ -780,6 +792,7 @@ public final class ListLayoutEngine {
         let parts = partMotion(old, new)
         guard !parts.isEmpty else { return }
         animatePrimitives(id: id, from: from, to: to, only: parts)
+        partsStarted.insert(id)
     }
 
     /// `only`: these tags alone, each on its curve (`partMotion`); nil: every tag, on `motion`'s curves.
