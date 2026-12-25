@@ -68,18 +68,6 @@ cmux cloud restore-machine
 cmux cloud hand-off-machine
 ```
 
-## Ports and browser tabs
-
-Open a port of a machine in a cmux browser tab, or get its link. Name the machine with --target machine:<id>; cmux cloud list-machines lists the ids.
-
-```bash
-cmux cloud open-browser --target machine:<id> --port 3000
-cmux cloud machine-link --target machine:<id> --port 3000
-cmux cloud port-forward --target machine:<id> --port 3000
-cmux cloud port-list --target machine:<id>
-cmux cloud port-close --target machine:<id> --port 3000
-```
-
 > Running machines do not update themselves. New software reaches new machines first.
 
 - [Machines](machines.md)

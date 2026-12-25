@@ -106,4 +106,3 @@ The phone is working when the message you sent from it gets an answer in that ch
 - Move a chat you already have to Cloud with cmux cloud move, and bring it back with cmux cloud bring-back.
 - Run cmux setup list for every setup task: trust a folder, add another machine, connect GitHub, turn on Computer Use.
 - Stuck or slow? Run cmux cloud diagnostics, then cmux acp machine status. Read the named machine and next action before retrying.
-- Want to see a running service? Open its port in a browser with cmux cloud open-browser, or use the phone for the chat while the Mac keeps the connection.
