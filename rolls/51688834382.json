@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51688834382",
+  "recorded_at": "2026-12-25T00:02:11Z",
+  "reason": "cmux-tui 93c040e23110 changes the image's cmux-tui (pinned 57ca898b743c)",
+  "dry_run": false,
+  "cmux_tui": "93c040e23110fc5c31eae0ee065236ceb8f71e67",
+  "fixes": [
+    {
+      "sha": "93c040e23110fc5c31eae0ee065236ceb8f71e67",
+      "mergedAt": "2026-12-24T23:30:32Z",
+      "subject": "perf(cef): restore RunTasksByBatches task batching in GPU and renderer subprocesses (#86527)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T00:02:11Z",
+    "snapshot_id": "sh-8508060f46004bdcb7d0b14a59fcfe7a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51688834382): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "bef3abf9dc361347bdb68fef5730086ecebe8102",
+    "image": "cloud-native-auto-93c040e2-51688834382-1",
+    "revision": "ci-51688834382-1",
+    "at": "2026-12-25T00:02:11Z"
+  },
+  "rolled_back": false
+}
