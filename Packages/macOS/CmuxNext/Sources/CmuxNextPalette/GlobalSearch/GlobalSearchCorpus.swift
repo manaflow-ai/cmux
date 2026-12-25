@@ -40,13 +40,65 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         package let origin: Origin
         /// Non-empty trimmed lines, oldest first.
         package let lines: [String]
-        package let lowered: [String]
+        /// Lowercased view of `lines` (computed lazily; searching scans `flatBuffer` directly).
+        package var lowered: [String] { lines.map { $0.lowercased() } }
+
+        /// Contiguous NUL-delimited ASCII-lowercased bytes for all flat-ASCII-safe lines.
+        let flatBuffer: [UInt8]
+        /// Byte offset of each flat line in `flatBuffer`, plus sentinel `flatBuffer.count`.
+        let flatStarts: [UInt32]
+        /// Original index in `lines` for each flat slot (strictly increasing).
+        let flatLineIndices: [Int32]
+        /// Non-flat-ASCII lines (Unicode, CR, or NUL) paired with their lowercased `String`.
+        let unicodeLines: [(index: Int, lowered: String)]
 
         package init(origin: Origin, lines raw: [String]) {
             self.origin = origin
-            let lines = raw.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            self.lines = lines
-            lowered = lines.map { $0.lowercased() }
+            var trimmedLines: [String] = []
+            trimmedLines.reserveCapacity(raw.count)
+            var flatBuffer: [UInt8] = []
+            var flatStarts: [UInt32] = []
+            var flatLineIndices: [Int32] = []
+            var unicodeLines: [(index: Int, lowered: String)] = []
+
+            var estimatedBytes = 0
+            for rawLine in raw { estimatedBytes += rawLine.utf8.count + 1 }
+            flatBuffer.reserveCapacity(min(estimatedBytes, 64 * 1024 * 1024))
+            flatStarts.reserveCapacity(raw.count + 1)
+            flatLineIndices.reserveCapacity(raw.count)
+
+            for rawLine in raw {
+                let trimmed = GlobalSearchText.trimWhitespaces(rawLine)
+                guard !trimmed.isEmpty else { continue }
+                let lineIndex = trimmedLines.count
+                trimmedLines.append(trimmed)
+
+                var copy = trimmed
+                let startOffset = flatBuffer.count
+                let appendedFlat: Bool = copy.withUTF8 { buf in
+                    guard startOffset < Int(UInt32.max) - buf.count - 1 else { return false }
+                    for b in buf {
+                        if b >= 0x80 || b == 0 || b == 0x0D { return false }
+                    }
+                    flatStarts.append(UInt32(startOffset))
+                    flatLineIndices.append(Int32(lineIndex))
+                    for i in 0..<buf.count {
+                        flatBuffer.append(GlobalSearchText.lowerASCII(buf[i]))
+                    }
+                    flatBuffer.append(0)
+                    return true
+                }
+                if !appendedFlat {
+                    unicodeLines.append((lineIndex, trimmed.lowercased()))
+                }
+            }
+            flatStarts.append(UInt32(flatBuffer.count))
+
+            self.lines = trimmedLines
+            self.flatBuffer = flatBuffer
+            self.flatStarts = flatStarts
+            self.flatLineIndices = flatLineIndices
+            self.unicodeLines = unicodeLines
         }
     }
 
@@ -54,8 +106,17 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         package let tabID: String
         package let title: String
         package let loweredTitle: String
+        let titleIsFlatASCII: Bool
         /// The transcript first: its text is what was said, a TUI's history is redraws.
         package let texts: [Content]
+
+        init(tabID: String, title: String, loweredTitle: String, titleIsFlatASCII: Bool, texts: [Content]) {
+            self.tabID = tabID
+            self.title = title
+            self.loweredTitle = loweredTitle
+            self.titleIsFlatASCII = titleIsFlatASCII
+            self.texts = texts
+        }
     }
 
     /// One tab's match.
@@ -85,7 +146,39 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
     package static let limit = 200
 
     package static func words(_ query: String) -> [String] {
-        query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        var copy = query
+        let fast: [String]? = copy.withUTF8 { buf in
+            guard GlobalSearchText.isASCII(buf) else { return nil }
+            var result: [String] = []
+            let count = buf.count
+            var i = 0
+            while i < count {
+                while i < count, GlobalSearchText.isASCIIWhitespace(buf[i]) { i += 1 }
+                if i >= count { break }
+                let start = i
+                var hasUpper = false
+                while i < count, !GlobalSearchText.isASCIIWhitespace(buf[i]) {
+                    let b = buf[i]
+                    if b >= 0x41 && b <= 0x5A { hasUpper = true }
+                    i += 1
+                }
+                let len = i - start
+                if !hasUpper {
+                    if start == 0 && i == count {
+                        result.append(query)
+                    } else {
+                        result.append(String(decoding: UnsafeBufferPointer(rebasing: buf[start..<i]), as: UTF8.self))
+                    }
+                } else {
+                    result.append(String(unsafeUninitializedCapacity: len) { out in
+                        for k in 0..<len { out[k] = GlobalSearchText.lowerASCII(buf[start + k]) }
+                        return len
+                    })
+                }
+            }
+            return result
+        }
+        return fast ?? query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
     }
 
     /// A transcript's lines with this process's environment: `load`'s default reader, a named
@@ -111,7 +204,11 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
 
     /// Every source with its title and no text yet: what a search finds before any read lands.
     package init(titles sources: [Source]) {
-        documents = sources.map { Document(tabID: $0.tabID, title: $0.title, loweredTitle: $0.title.lowercased(), texts: []) }
+        documents = sources.map { source in
+            let lowered = GlobalSearchText.fastLowercased(source.title)
+            return Document(tabID: source.tabID, title: source.title, loweredTitle: lowered.lowered,
+                            titleIsFlatASCII: lowered.isFlatASCII, texts: [])
+        }
         unreadable = sources.count(where: \.disconnected)
     }
 
@@ -120,7 +217,7 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         guard documents.indices.contains(read.index) else { return }
         let document = documents[read.index]
         documents[read.index] = Document(tabID: document.tabID, title: document.title, loweredTitle: document.loweredTitle,
-                                         texts: read.texts)
+                                         titleIsFlatASCII: document.titleIsFlatASCII, texts: read.texts)
         if read.unreadable { unreadable += 1 }
     }
 
@@ -146,7 +243,6 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         _ sources: [Source],
         transcript: @escaping @Sendable (AgentTranscriptText.Session) async -> [String]? = transcriptLines(of:)
     ) -> AsyncStream<Read> {
-        // One read per source at most: the buffer never drops one.
         let (stream, continuation) = AsyncStream.makeStream(of: Read.self, bufferingPolicy: .bufferingOldest(max(1, sources.count)))
         // task-owner: the stream's consumer; onTermination cancels it, which stops queueing reads.
         let task = Task {
@@ -186,53 +282,5 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         }
         continuation.onTermination = { _ in task.cancel() }
         return stream
-    }
-
-    /// The tabs matching every word, at most `limit`: a word may match the
-    /// title and the rest one line of the tab's text. Tabs whose title
-    /// holds every word come first, then the others in source order.
-    @concurrent package func hits(_ words: [String], limit: Int = GlobalSearchCorpus.limit) async -> (hits: [Hit], limited: Bool) {
-        guard !words.isEmpty else { return ([], false) }
-        var titled: [Hit] = []
-        var others: [Hit] = []
-        for document in documents {
-            if Task.isCancelled { break }
-            let remaining = words.filter { !document.loweredTitle.contains($0) }
-            var best: (line: String, origin: Origin)?
-            var count = 0
-            for text in document.texts {
-                let needs = remaining.isEmpty ? words : remaining
-                for index in text.lowered.indices.reversed() where needs.allSatisfy({ text.lowered[index].contains($0) }) {
-                    if best == nil { best = (text.lines[index], text.origin) }
-                    count += 1
-                }
-            }
-            if remaining.isEmpty {
-                titled.append(Hit(tabID: document.tabID, line: best?.line, origin: best?.origin, count: count, titleMatched: true))
-            } else if let best {
-                others.append(Hit(tabID: document.tabID, line: best.line, origin: best.origin, count: count, titleMatched: false))
-            }
-        }
-        let all = titled + others
-        return (Array(all.prefix(limit)), all.count > limit)
-    }
-
-    /// `line` cut to about `before` characters ahead of the first word and
-    /// `after` from it, with an ellipsis where it was cut.
-    package static func snippet(_ line: String, words: [String], before: Int = 48, after: Int = 110) -> String {
-        guard let word = words.first(where: { line.range(of: $0, options: .caseInsensitive) != nil }),
-              let range = line.range(of: word, options: .caseInsensitive) else {
-            return line.count > before + after ? String(line.prefix(before + after)) + "…" : line
-        }
-        let start = line.index(range.lowerBound, offsetBy: -before, limitedBy: line.startIndex) ?? line.startIndex
-        let end = line.index(range.lowerBound, offsetBy: after, limitedBy: line.endIndex) ?? line.endIndex
-        return (start > line.startIndex ? "…" : "") + line[start..<end] + (end < line.endIndex ? "…" : "")
-    }
-
-    /// The word Find highlights: the first query word in the line, as typed there.
-    package static func needle(in line: String, words: [String]) -> String {
-        guard let word = words.first(where: { line.range(of: $0, options: .caseInsensitive) != nil }) ?? words.first else { return "" }
-        guard let range = line.range(of: word, options: .caseInsensitive) else { return word }
-        return String(line[range])
     }
 }
