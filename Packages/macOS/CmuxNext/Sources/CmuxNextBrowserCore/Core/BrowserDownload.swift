@@ -17,33 +17,33 @@ public final class BrowserDownload: Identifiable {
 
     public let id = UUID()
     public let sourceURL: URL?
-    public internal(set) var filename: String
-    public internal(set) var destination: URL?
+    public package(set) var filename: String
+    public package(set) var destination: URL?
     /// `0...1`, or nil when the size is unknown.
-    public internal(set) var fraction: Double?
+    public package(set) var fraction: Double?
     /// Bytes so far, the total (nil when unknown) and the current speed in
     /// bytes per second, when the engine reports them (Chromium).
-    public internal(set) var receivedBytes: Int64 = 0
-    public internal(set) var totalBytes: Int64?
-    public internal(set) var bytesPerSecond: Int64?
-    public internal(set) var isPaused = false
-    public internal(set) var status: Status = .inProgress
+    public package(set) var receivedBytes: Int64 = 0
+    public package(set) var totalBytes: Int64?
+    public package(set) var bytesPerSecond: Int64?
+    public package(set) var isPaused = false
+    public package(set) var status: Status = .inProgress
     /// The site (origin) whose automatic-downloads setting blocked this
     /// download; its Site settings change the choice. Nil otherwise.
-    public internal(set) var blockedSite: String?
+    public package(set) var blockedSite: String?
 
     /// Where the file is written and lands (`BrowserDownloadPlacement`).
     @ObservationIgnored
-    var placement: BrowserDownloadPlacement?
+    package var placement: BrowserDownloadPlacement?
     @ObservationIgnored
-    var cancelHandler: (() -> Void)?
+    package var cancelHandler: (() -> Void)?
     /// Pause and resume, when the engine can.
     @ObservationIgnored
-    var pauseHandler: ((Bool) -> Void)?
+    package var pauseHandler: ((Bool) -> Void)?
     /// Starts the same download again as a new one (Retry), when its engine
     /// can: a web link, from a tab still open. False when it could not start.
     @ObservationIgnored
-    var retryHandler: (() -> Bool)?
+    package var retryHandler: (() -> Bool)?
     @ObservationIgnored
     private var finishHandlers: [(BrowserDownload) -> Void] = []
     @ObservationIgnored
@@ -51,7 +51,7 @@ public final class BrowserDownload: Identifiable {
 
     /// The name the page suggested (sanitized), before a free file name was
     /// picked: what an agent's `download.suggestedFilename()` returns.
-    public internal(set) var suggestedFilename: String
+    public package(set) var suggestedFilename: String
 
     /// The engine knows the page's suggested name (`named()`); WebKit
     /// learns it only when it picks the destination.
@@ -74,7 +74,7 @@ public final class BrowserDownload: Identifiable {
     }
 
     /// The engine set the suggested name; later calls do nothing.
-    func named() {
+    package func named() {
         guard !isNamed else { return }
         isNamed = true
         let handlers = namedHandlers
@@ -85,7 +85,7 @@ public final class BrowserDownload: Identifiable {
     /// A download refused before it started, listed blocked: `reason`
     /// says why, `site` is the site whose setting blocked it. Both engines
     /// list their refused automatic downloads through this.
-    static func blocked(sourceURL: URL?, suggestedName: String, site: String?, reason: String) -> BrowserDownload {
+    package static func blocked(sourceURL: URL?, suggestedName: String, site: String?, reason: String) -> BrowserDownload {
         let item = BrowserDownload(sourceURL: sourceURL, filename: DownloadDestination.sanitizedFilename(suggestedName))
         item.blockedSite = site
         item.complete(.blocked(reason))
@@ -141,7 +141,7 @@ public final class BrowserDownload: Identifiable {
     }
 
     /// Progress from the engine.
-    func update(received: Int64, total: Int64?, bytesPerSecond: Int64? = nil, paused: Bool = false) {
+    package func update(received: Int64, total: Int64?, bytesPerSecond: Int64? = nil, paused: Bool = false) {
         guard status == .inProgress else { return }
         receivedBytes = received
         totalBytes = total
@@ -155,7 +155,7 @@ public final class BrowserDownload: Identifiable {
     /// then moves into place (`BrowserDownloadPlacement.finish`). A failed
     /// quarantine or move fails the download and leaves no file; a failed or
     /// cancelled download also leaves no file, and only the first end counts.
-    func complete(_ end: Status) {
+    package func complete(_ end: Status) {
         guard status == .inProgress, end != .inProgress else { return }
         // A download that ends before its engine named it is named first.
         named()

@@ -3,6 +3,7 @@ public import Foundation
 /// A browser engine. One instance per engine kind per process.
 ///
 /// `makeTab` is async because CEF initializes lazily on its first tab.
+@MainActor
 public protocol BrowserEngine: AnyObject, Sendable {
     var kind: BrowserEngineKind { get }
     var availability: BrowserEngineAvailability { get }
