@@ -2676,5 +2676,7 @@ async fn relay_circuit_close_frame_reaches_the_handshake_error() {
         text.starts_with("link closed during handshake: the relay closed the circuit"),
         "{text}"
     );
+    // The server reads until this end is gone too.
+    drop(link);
     server.await.unwrap();
 }
