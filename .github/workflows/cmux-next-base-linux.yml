@@ -92,10 +92,22 @@ jobs:
         include:
           - job: linux
             shard: "2/4"
-            key: linux-2of4
-            name: base linux (2/4)
+            key: linux-2of4-today
+            name: base linux (2/4) today
             minutes: 330
-            only: cmux-next-tui
+            variant: today
+          - job: linux
+            shard: "2/4"
+            key: linux-2of4-cold
+            name: base linux (2/4) cold
+            minutes: 330
+            variant: cold
+          - job: linux
+            shard: "2/4"
+            key: linux-2of4-both
+            name: base linux (2/4) both
+            minutes: 330
+            variant: both
     name: ${{ matrix.name }}
     needs: [coalesce]
     # The ref's serial lane moved here from the workflow: only the legs hold it, not the record job after them. One
@@ -150,7 +162,8 @@ jobs:
         run: |
           echo "drill: path $GITHUB_WORKSPACE, CARGO_HOME=${CARGO_HOME:-unset}"
           [[ "$GITHUB_WORKSPACE" == /home/runner/work/* ]] || { echo "drill: wrong slot, stopped"; exit 1; }
-      - name: Drill, cmux-infra#10445 and #10463 over the laid copy
+      - name: Drill, cmux-infra#10445 and #10505 over the laid copy
+        if: matrix.variant != 'today'
         run: cp -R .github/drill/files/. scripts/ci/ && chmod +x scripts/ci/*.sh && git -C . status --short scripts/ci | head -20
       # The pool admits a job on one job's need (17 GiB). The linux leg is not one job's: every step of the table
       # on a red base, cold cargo `gate` builds among them, for up to 80 minutes. Run 46206931100 (job
@@ -240,14 +253,16 @@ jobs:
           # cancelled at the timeout and showed no verdict. On a red job they run, one turn of the order a run,
           # until a deadline: 55 minutes into this step for the first pass, 78 for the re-run (CI_ALONE_DEADLINE,
           # scripts/ci/ci_steps.py), which leaves the job's last minutes to the steps after it.
-          CI_ALONE_TURN: ${{ github.run_number }}
+          CI_ALONE_TURN: 22634  # drill: one order for every variant
+          CI_STEP_RESULTS: 'off'  # drill: every step runs
+          DRILL_VARIANT: ${{ matrix.variant }}
           # Set when the cmux-next-daemon-tests step built in this leg: the save step below reads it.
           CMUX_TUI_TEST_TARGET_MARK: ${{ runner.temp }}/cmux-tui-test-target.mark
         run: |
           start="$(date +%s)"
           set +e
           export CI_ALONE_DEADLINE=$(( start + 55 * 60 ))
-          ci/run run --job "$TABLE_JOB" --only ${{ matrix.only }} 2>&1 | tee "$RUNNER_TEMP/linux-first.log"
+          ci/run run --job "$TABLE_JOB" 2>&1 | tee "$RUNNER_TEMP/linux-first.log"
           statuses=("${PIPESTATUS[@]}")
           first="${statuses[0]}"
           [[ "${statuses[1]}" -eq 0 ]] || exit 1
