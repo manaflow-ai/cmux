@@ -90,7 +90,7 @@ import Testing
                 "cli": .string(cli.rawValue), "revision": "1", "replayed": false,
                 "path": ["kind": "terminal", "workspace_id": .string("ws_" + suffix), "screen_id": .string("screen_" + suffix),
                     "pane_id": .string("pane_" + suffix), "tab_id": .string("tab_" + suffix), "terminal_id": .string("term_" + suffix)]]
-            return try JSONDecoder().decode(AgentCLIJobReceipt.self, from: Data(value.compactText.utf8))
+            return try JSONDecoder().decode(AgentCLIJobReceipt.self, from: try JSONEncoder().encode(value))
         }
     }
 
