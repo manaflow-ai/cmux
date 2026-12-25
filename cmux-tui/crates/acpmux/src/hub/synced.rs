@@ -662,6 +662,18 @@ impl Hub {
         let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
         for name in names {
             let Some(link) = self.peer(&name) else { continue };
+            if link.far_resting() {
+                // Told once the machine is back, everything it missed in one exchange.
+                if !link.sync_waits.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    let hub = hub.clone();
+                    rt.spawn(async move {
+                        link.until_awake().await;
+                        link.sync_waits.store(false, std::sync::atomic::Ordering::SeqCst);
+                        hub.synced_on_connect(&name, link.generation);
+                    });
+                }
+                continue;
+            }
             let Some(delta) = synced.delta_for_peer(&name) else { continue };
             if delta.entries.is_empty() || delta.entries.len() > MAX_PUSH_ENTRIES {
                 continue;

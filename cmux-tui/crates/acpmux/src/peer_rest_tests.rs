@@ -8,6 +8,7 @@
 use super::*;
 use crate::far_rest::FarRest;
 use crate::peer_link::{Backoff, PeerState};
+use crate::peer_paths::Via;
 use std::sync::atomic::AtomicUsize;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::{Message as Frame, protocol::Role};
@@ -123,15 +124,12 @@ fn undialed() -> (Arc<Peer>, Arc<FarRest>) {
     (peer, rest)
 }
 
-/// A link that ends during the pause (the relay closed the circuit) is not redialed, though a
-/// client asked for the peer moments before the pause; the next ask dials at once.
+/// A link that ends during the pause (the relay closed the circuit) is not redialed; the next ask
+/// dials at once.
 #[tokio::test(start_paused = true)]
 async fn a_link_that_ends_during_the_pause_is_redialed_only_by_the_next_ask() {
     test_dial::refuse_all();
     let (peer, rest) = undialed();
-    peer.want();
-    peer.wake();
-    tokio::time::sleep(Duration::from_millis(1)).await;
     rest.pausing();
     let ended = peer.finish_link(Err("the circuit closed".into()), &mut Backoff::default());
     assert!(matches!(ended, Some(PeerNotice::Idle)), "a pause is no outage: {ended:?}");
@@ -148,6 +146,28 @@ async fn a_link_that_ends_during_the_pause_is_redialed_only_by_the_next_ask() {
     peer.stop();
     run.await.unwrap();
     test_dial::clear();
+}
+
+/// A person asks for a machine whose link is down, and its note arrives before the dial: the ask is
+/// still owed, and it is one dial. An ask a link served is not owed one.
+#[tokio::test(start_paused = true)]
+async fn an_ask_just_before_the_note_is_still_dialed() {
+    test_dial::refuse_all();
+    let (peer, rest) = undialed();
+    peer.want();
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    rest.pausing();
+    let run = tokio::spawn(peer.clone().run());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(test_dial::attempts().len(), 1, "the ask goes through");
+    peer.stop();
+    run.await.unwrap();
+    test_dial::clear();
+
+    let link = linked().await;
+    link.peer.want();
+    link.rest.pausing();
+    assert!(!link.peer.ask_owed(), "its open link served it");
 }
 
 /// The machine came back by another device's hand: the peer dials again by itself.

@@ -32,3 +32,55 @@ async fn one_rest_per_daemon() {
     assert!(rests.of("a").resting());
     assert!(!rests.of("b").resting());
 }
+
+/// The note arrives after a person's dial began and before its circuit opens: the dial still opens
+/// it. This daemon's own opens do not.
+#[tokio::test(start_paused = true)]
+async fn a_dial_opens_its_circuit_though_the_note_comes_first() {
+    let rest = FarRest::default();
+    assert!(rest.admits(Opens::Own));
+    rest.end();
+    rest.pausing();
+    assert!(!rest.admits(Opens::Own), "a hold or a reopen waits");
+    assert!(rest.resting());
+    assert!(rest.admits(Opens::Use), "what a person asked for goes through");
+    assert!(!rest.resting(), "and it is the wake");
+}
+
+/// The hub as each daemon sees it: a machine that runs is heard every 10 s, the book it serves is
+/// up to 5 s old, and this daemon reads it every 10 s.
+async fn book_until_back(rest: &FarRests, heard: impl Fn(u64) -> u64, most: u64) -> Option<u64> {
+    let started = Instant::now();
+    for _ in 0..most {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let at = started.elapsed().as_secs();
+        if at % 10 == 0 {
+            let read = BTreeMap::from([("m".to_owned(), heard(at / 5 * 5))]);
+            rest.book(&read);
+        }
+        if !rest.of("m").resting() {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// No circuit is left to hear the machine on. Its last heartbeats before the pause, read after it,
+/// are no sign of life in 10 minutes; one from after another device woke it is, within 25 s.
+#[tokio::test(start_paused = true)]
+async fn the_hubs_book_says_a_machine_is_back_that_another_device_woke() {
+    const WOKEN: u64 = 600;
+    for beats_after in 0..=10 {
+        let rests = FarRests::default();
+        rests.book(&BTreeMap::from([("m".to_owned(), 1_000)]));
+        rests.of("m").pausing();
+        // It beat 1 s before the pause, which no read here had seen yet.
+        let heard = |at: u64| match at.checked_sub(WOKEN + beats_after) {
+            Some(late) => 2_000_000 + late / 10 * 10_000,
+            None => 1_999,
+        };
+        let back = book_until_back(&rests, heard, 700).await.expect("it is back");
+        assert!(back > WOKEN, "read as back at {back} s, asleep until {WOKEN} s");
+        assert!(back <= WOKEN + 25, "{} s after it woke", back - WOKEN);
+    }
+}

@@ -312,6 +312,7 @@ impl Peer {
             // `down_ms`: the outage, drop to ready. `reconnect_ms`: from the sleep or network
             // change that sent the attempt (`reconnect_cause`) to ready. Both absent when unknown.
             let took = me.reconnect_took();
+            me.ask_served();
             tracing::info!(
                 peer = %me.name,
                 frame_bytes = frames,

@@ -425,6 +425,8 @@ pub struct Peer {
     carried: Arc<StdMutex<carried::Carriers>>,
     /// The link ended to switch paths; its bound requests go again on the next link.
     switched: AtomicBool,
+    /// A synced edit waits for the peer's machine to be back (`hub/synced.rs`).
+    pub(crate) sync_waits: AtomicBool,
     /// The link ended with its daemon restarting (Close 1012): its reads that may run again go
     /// on the next link (`peer_dual::rerun_on_restart`).
     restarted: AtomicBool,

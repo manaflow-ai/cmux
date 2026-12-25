@@ -214,7 +214,8 @@ impl HubCarrier {
         if kept.live.as_ref().is_some_and(|live| !Arc::ptr_eq(live, old) && !live.is_closed()) {
             return Ok(Fresh::Already);
         }
-        let (circuit, said, stages) = self.open_kept(daemon, lane, path).await?;
+        let (circuit, said, stages) =
+            self.open_kept(daemon, lane, path, crate::far_rest::Opens::Use).await?;
         let circuit = Loose(Some(circuit));
         match tokio::time::timeout(self.timings.handshake, said).await {
             Ok(Ok(Ok(()))) => {

@@ -82,6 +82,9 @@ pub(super) struct Wanted {
     /// When the last ask came, so one made before a waiter listens still counts
     /// (`Peer::next_ask_after`); `asked` wakes only the waiters there are.
     asked_at: StdMutex<Option<Instant>>,
+    /// A client asked while the link was down, and no link has come up since: the ask is still
+    /// owed a dial, also to a machine that says it is pausing just after it (`await_far`).
+    owed: std::sync::atomic::AtomicBool,
     /// When a sleep or a network change last sent an attempt at once, and which (`"sleep"`,
     /// `"network"`): the next ready link logs the time since as `reconnect_ms`, the reconnect's
     /// duration that NOW's paths row reads (leo-workspace tools/now_paths_source.py).
@@ -109,7 +112,24 @@ impl Peer {
     /// A client waits on this peer: for `WANTED_FOR` its reconnects come within
     /// `Backoff::WANTED_CAP`, the wait running now included.
     pub(crate) fn want(&self) {
+        self.owe();
         self.want_for(WANTED_FOR);
+    }
+
+    fn owe(&self) {
+        if !self.ready() {
+            self.wanted.owed.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// The link is ready: it serves what was asked.
+    pub(super) fn ask_served(&self) {
+        self.wanted.owed.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether an ask still waits for a link: made while it was down, within its window.
+    pub(super) fn ask_owed(&self) -> bool {
+        self.wanted.owed.load(std::sync::atomic::Ordering::SeqCst) && self.is_wanted()
     }
 
     /// A message waits for this peer: for `WAKE_FOR` each connect attempt asks its route to
@@ -128,6 +148,7 @@ impl Peer {
         let mut held = self.wanted.wake_until.lock().unwrap_or_else(|e| e.into_inner());
         *held = Some(held.map_or(until, |was| was.max(until)));
         drop(held);
+        self.owe();
         self.want_for(WAKE_FOR);
         let mut ran = self.wanted.hook_at.lock().unwrap_or_else(|e| e.into_inner());
         let due = ran.is_none_or(|at| at.checked_add(WAKE_FOR).is_none_or(|next| next <= now));

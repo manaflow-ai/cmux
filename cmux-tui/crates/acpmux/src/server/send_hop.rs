@@ -93,7 +93,7 @@ pub(super) async fn try_hop(
     let Some(host) = hop_host(target, here, |h| hub.peer_by_name(h).is_some()) else {
         return Hop::NoRoute(vec![]);
     };
-    let peers = hub.connected_peers();
+    let peers = hub.awake_peers();
     if peers.is_empty() {
         return Hop::NoRoute(vec![json!({"peer": "none", "why": "no peer connected"})]);
     }

@@ -343,6 +343,18 @@ impl Peer {
         !was
     }
 
+    /// Returns once the peer's machine does not rest, or the peer is stopped: for what this daemon
+    /// has to send on its own and can send later.
+    pub(crate) async fn until_awake(&self) {
+        let mut stopped = self.stop_changed.subscribe();
+        while self.far_resting() {
+            tokio::select! {
+                _ = self.far_rest_turned(true) => {}
+                _ = stopped.wait_for(|stopped| *stopped) => return,
+            }
+        }
+    }
+
     /// While the peer's machine rests, wait undialed until something here asks for the peer (that
     /// dial wakes it) or the machine is back. False once the peer is stopped.
     async fn await_far(&self) -> bool {
@@ -353,7 +365,7 @@ impl Peer {
         loop {
             let resting = *turned.borrow_and_update();
             let Some(since) = resting else { break };
-            if self.asked_since(since) {
+            if self.asked_since(since) || self.ask_owed() {
                 rest.end();
                 break;
             }

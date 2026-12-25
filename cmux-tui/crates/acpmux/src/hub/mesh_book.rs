@@ -316,6 +316,20 @@ pub(crate) fn beats(
     out
 }
 
+/// Each of this person's machines the book lists, by its node key, with its last heartbeat (ms).
+#[cfg(feature = "hub-carrier")]
+fn beats_by_key(
+    book: &AddressBook,
+    own_user: &str,
+    own_daemon: Option<&str>,
+) -> BTreeMap<String, u64> {
+    book.daemons
+        .iter()
+        .filter(|d| !d.daemon_id.is_empty() && is_mine(d, own_user, own_daemon, &|_| false))
+        .map(|d| (d.daemon_id.clone(), d.last_seen_at))
+        .collect()
+}
+
 /// How old a pushed reading may be and still stand in for a pull: a few heartbeats.
 pub(crate) const PUSHED_FRESH_MS: u64 = 2 * 60_000;
 
@@ -453,6 +467,9 @@ impl Hub {
         // (2026-11-22). Only the session rows below leave ssh peers out, so none is listed twice.
         #[cfg(feature = "hub-carrier")]
         {
+            if let Some(carrier) = self.hub_carrier.get() {
+                carrier.far_book(&beats_by_key(&book, own_user, own_daemon));
+            }
             self.set_mesh_book_machines(mine_by_key(&book, own_user, own_daemon, &|_| false));
             let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
             book.machines_read = true;

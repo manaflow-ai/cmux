@@ -402,7 +402,7 @@ pub(super) async fn machines(hub: &Arc<Hub>, conn: &Conn) -> Result<Value, RpcEr
         };
         let connected = summary.get("connected").and_then(Value::as_bool).unwrap_or(false);
         match (connected, hub.peer_by_name(&name)) {
-            (true, Some(peer)) => {
+            (true, Some(peer)) if !peer.far_resting() => {
                 asks.spawn(async move {
                     let state = tokio::time::timeout(
                         STATE_WAIT,

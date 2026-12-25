@@ -68,6 +68,7 @@ impl Peer {
             token_paths: StdMutex::new(HashMap::new()),
             replaying: StdMutex::new(HashMap::new()),
             carried: Default::default(),
+            sync_waits: AtomicBool::new(false),
             switched: AtomicBool::new(false),
             restarted: AtomicBool::new(false),
             dual_nonce: uuid::Uuid::now_v7().simple().to_string(),

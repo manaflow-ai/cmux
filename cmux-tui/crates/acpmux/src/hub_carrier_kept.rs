@@ -1,6 +1,7 @@
 //! Kept circuits: opening, reopening and cutting the circuits a carrier keeps to each peer.
 
 use super::*;
+use crate::far_rest::Opens;
 
 impl HubCarrier {
     /// A stream on the `lane` kept circuit to `daemon`, opening that circuit first if there is
@@ -39,26 +40,27 @@ impl HubCarrier {
                         {
                             return KeptOpen::Failed(capacity::COOLDOWN_ACTIVE_ERR.into());
                         }
-                        let (mux, said, mut stages) = match self.open_kept(daemon, lane, path).await
-                        {
-                            Ok(opened) => {
-                                if matches!(path, Path::Relay) {
-                                    self.capacity.record_success(daemon, lane);
+                        let (mux, said, mut stages) =
+                            match self.open_kept(daemon, lane, path, Opens::Use).await {
+                                Ok(opened) => {
+                                    if matches!(path, Path::Relay) {
+                                        self.capacity.record_success(daemon, lane);
+                                    }
+                                    opened
                                 }
-                                opened
-                            }
-                            Err(e) => {
-                                if matches!(path, Path::Relay) && capacity::capacity_refusal(&e) {
-                                    self.capacity.record_refusal(
-                                        daemon,
-                                        lane,
-                                        &capacity::CAPACITY_WAITS,
-                                        Instant::now(),
-                                    );
+                                Err(e) => {
+                                    if matches!(path, Path::Relay) && capacity::capacity_refusal(&e)
+                                    {
+                                        self.capacity.record_refusal(
+                                            daemon,
+                                            lane,
+                                            &capacity::CAPACITY_WAITS,
+                                            Instant::now(),
+                                        );
+                                    }
+                                    return KeptOpen::Failed(e);
                                 }
-                                return KeptOpen::Failed(e);
-                            }
-                        };
+                            };
                         // This dial's OPEN goes right behind the `mux` hello, not after its
                         // answer: a new kept circuit costs no more round trips than a plain one.
                         let asked = Instant::now();
@@ -258,7 +260,10 @@ impl HubCarrier {
             return;
         }
         // A dial that took the punched connection first opened it already.
-        let (mux, said, _stages) = match self.open_kept(daemon, lane, Path::Punched).await {
+        let (mux, said, _stages) = match self
+            .open_kept(daemon, lane, Path::Punched, Opens::Own)
+            .await
+        {
             Ok(opened) => opened,
             Err(e) => {
                 tracing::info!("hub carrier punch: {daemon}'s kept circuit not opened now ({e})");
@@ -335,11 +340,12 @@ impl HubCarrier {
         daemon: &str,
         lane: CircuitLane,
         path: Path,
+        opens: Opens,
     ) -> Result<(Arc<mux::Mux>, mux::HelloAnswer, DialStages), String> {
         let far = self.rests.of(daemon);
-        // Every kept circuit opens here. A dial ended the rest already; a hold, a reopen or a move
-        // to a better relay did not, and would wake the machine for nothing.
-        if far.resting() {
+        // Every kept circuit opens here. A hold, a reopen or a move to a better relay would wake
+        // the machine for nothing; a dial goes through.
+        if !far.admits(opens) {
             return Err("the machine is paused; its next use opens the circuit".into());
         }
         crate::gauges::bump(&crate::gauges::links().hub_kept_dials);
@@ -442,7 +448,7 @@ impl HubCarrier {
             kept.saved_since = None;
             return false;
         }
-        let why = match self.open_kept(daemon, lane, path).await {
+        let why = match self.open_kept(daemon, lane, path, Opens::Own).await {
             Ok((mux, said, _)) => match tokio::time::timeout(self.timings.handshake, said).await {
                 Ok(Ok(Ok(()))) => {
                     self.stats.kept_circuits.fetch_add(1, Ordering::Relaxed);
