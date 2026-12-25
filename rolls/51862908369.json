@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51862908369",
+  "recorded_at": "2026-12-25T23:41:15Z",
+  "reason": "cmux-tui 1419bf08dbfb changes the image's cmux-tui (pinned d294e72d54c2)",
+  "dry_run": false,
+  "cmux_tui": "1419bf08dbfbeddb1ac4c4d390990c3e93a29cb7",
+  "fixes": [
+    {
+      "sha": "1419bf08dbfbeddb1ac4c4d390990c3e93a29cb7",
+      "mergedAt": "2026-12-25T23:01:19Z",
+      "subject": "cmux-tui: hand-written routes: count requests, not labels, and list what came in meanwhile (#89062)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T23:41:15Z",
+    "snapshot_id": "sh-f8650c47375647c18157207c96de1664",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51862908369): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2b30a257103038316d97d67e44a1041e20f00daa",
+    "image": "cloud-native-auto-1419bf08-51862908369-1",
+    "revision": "ci-51862908369-1",
+    "at": "2026-12-25T23:41:15Z"
+  },
+  "rolled_back": false
+}
