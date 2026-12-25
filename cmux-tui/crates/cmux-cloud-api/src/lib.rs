@@ -155,7 +155,11 @@ pub fn is_production_api_origin(raw: &str) -> bool {
         || host.ends_with(".cmux.com")
         || matches!(
             host,
-            "cloud-api.cmux.dev" | "api.cmux.dev" | "vm.cmux.dev" | "platform.cmux.dev"
+            "cloud-api.cmux.dev"
+                | "api.cmux.dev"
+                | "vm.cmux.dev"
+                | "platform.cmux.dev"
+                | "cmux-platform-production.debussy.workers.dev"
         )
 }
 

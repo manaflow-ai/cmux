@@ -3,6 +3,7 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
@@ -270,24 +271,52 @@ fn machine_io_isolates_429_cooldowns_and_headers_across_backends() {
     assert_eq!(calls[4].headers.get("x-cmux-cloud-backend").map(String::as_str), Some("v3"));
 }
 
+/// Production addresses, also with the trailing dots a full name may have.
+const PRODUCTION: &[&str] = &[
+    "https://cmux.com",
+    "https://cmux.com.",
+    "https://cmux.com..",
+    "https://api.cmux.com",
+    "https://api.cmux.com.",
+    "https://vm.cmux.com",
+    "https://cloud-api.cmux.dev",
+    "https://cloud-api.cmux.dev.",
+    "https://api.cmux.dev",
+    "https://vm.cmux.dev",
+    "https://vm.cmux.dev.",
+    "https://platform.cmux.dev",
+    "https://platform.cmux.dev.",
+    "https://cmux-platform-production.debussy.workers.dev",
+];
+
+/// A request that asks for `v3` goes to a production address without the header, whoever built it:
+/// the finished request is read, nothing is sent.
+#[test]
+fn a_request_to_a_production_address_names_no_backend() {
+    let header = |api: &str, backend: Option<&str>| {
+        let http = crate::http::Http::new(&test_request(api, backend)).unwrap();
+        let url = http.url(&["v1", "machines"], &[]);
+        let named: (Option<&str>, &[(&'static str, String)]) = (Some("key-1"), &[]);
+        let built = http.builder(reqwest::Method::POST, url, named, Duration::from_secs(1));
+        let built = built.build().unwrap();
+        // The other headers are there: this is the request that would go.
+        assert_eq!(built.headers()["idempotency-key"], "key-1");
+        assert_eq!(built.headers()["authorization"], "Bearer test-token");
+        built
+            .headers()
+            .get(CLOUD_BACKEND_REQUEST_HEADER)
+            .map(|value| value.to_str().unwrap().to_owned())
+    };
+    for api in PRODUCTION {
+        assert_eq!(header(api, Some("v3")), None, "{api}");
+    }
+    assert_eq!(header("https://vm-staging.cmux.dev", Some("v3")).as_deref(), Some("v3"));
+    assert_eq!(header("https://vm-staging.cmux.dev", None), None);
+}
+
 #[test]
 fn production_origins_and_non_vm_calls_always_drop_cloud_backend() {
-    for prod in [
-        "https://cmux.com",
-        "https://cmux.com.",
-        "https://cmux.com..",
-        "https://api.cmux.com",
-        "https://api.cmux.com.",
-        "https://vm.cmux.com",
-        "https://cloud-api.cmux.dev",
-        "https://cloud-api.cmux.dev.",
-        "https://api.cmux.dev",
-        "https://vm.cmux.dev",
-        "https://vm.cmux.dev.",
-        "https://platform.cmux.dev",
-        "https://platform.cmux.dev.",
-        "not-a-url",
-    ] {
+    for prod in PRODUCTION.iter().copied().chain(["not-a-url"]) {
         assert!(is_production_api_origin(prod), "{prod} must be treated as production");
         assert_eq!(effective_cloud_backend(Some("v3"), prod, "machine.io"), None);
         assert_eq!(effective_cloud_backend(Some("v3"), prod, "vm.scp_endpoint"), None);

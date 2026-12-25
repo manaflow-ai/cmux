@@ -680,3 +680,19 @@ fn read_ops_keep_raw_body_for_default_and_non_vm_calls_even_with_backend_header(
     assert_eq!(v3_vm["value"], expected_net);
     assert_eq!(v3_vm["cloud_backend_diagnostics"]["resolved_backend"], json!("v3"));
 }
+
+/// A client may write any `cloud_backend` beside any address: the daemon keeps it for a
+/// development address only, and never for production.
+#[test]
+fn the_daemon_drops_a_backend_named_for_a_production_address() {
+    let operation: ResourceOperation = serde_json::from_value(json!("cloud.vm.networks")).unwrap();
+    let kept = |api: &str| {
+        let mut fields = params(api, "worker", json!({}));
+        fields["cloud_backend"] = json!("v3");
+        calls::parse(operation, fields.as_object().unwrap()).unwrap().0.cloud_backend
+    };
+    for api in ["https://cloud-api.cmux.dev", " https://vm.cmux.dev. ", "https://api.cmux.com"] {
+        assert_eq!(kept(api), None, "{api}");
+    }
+    assert_eq!(kept("https://vm-staging.cmux.dev").as_deref(), Some("v3"));
+}
