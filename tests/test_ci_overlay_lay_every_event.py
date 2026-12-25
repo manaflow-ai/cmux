@@ -12,6 +12,10 @@ verdict: the land judge refused every web pull request whose base replay crashed
 This guard refuses, in any workflow, a step that runs `scripts/ci/NAME` where NAME is absent from cmux's own tree and
 the only lay steps to scripts/ci before it in its job are gated on `github.event_name` while the step itself is not
 gated on the same condition.
+
+It also refuses a `git reset --hard` of the checkout after the lay: it writes the branch's own scripts/ci back, and
+every later step runs that stale copy. cmux-tui-build-package.yml did so in "Init ghostty submodule": on 2026-12-24 and
+25 its release builds ran an r2-cache.sh older than the laid one, which nested each restored cargo registry in the last.
 """
 from __future__ import annotations
 
@@ -39,6 +43,8 @@ LAY = "Lay ci-stable scripts/ci (RFD 0284)"
 # A path rooted in the checkout: at a word start, or after `$(git rev-parse --show-toplevel)/`, `${{ ... }}/` or
 # `$GITHUB_WORKSPACE/`; never a copy elsewhere such as `.build/node-pin/scripts/ci/`.
 SCRIPT_RE = re.compile(r"(?:(?<![^\s\"'=(])|(?<=\)/)|(?<=\}/)|(?<=WORKSPACE/))scripts/ci/([\w./-]+\.(?:sh|py|mjs|cjs|js))")
+# A hard reset of the job's own checkout (a `git -C elsewhere` is another tree).
+RESET_RE = re.compile(r"^\s*(?:if\s+)?git\s+(?!-C\b)[^\n;&|]*\breset\b[^\n;&|]*--hard\b", re.M)
 EVENT_RE = re.compile(r"github\.event_name\s*[!=]=\s*'[a-z_]+'")
 
 
@@ -81,6 +87,23 @@ def findings(name: str, text: str, exists) -> list[str]:
     return out
 
 
+def undone(name: str, text: str) -> list[str]:
+    """Steps that hard-reset the checkout after scripts/ci was laid over it, in the same job."""
+    doc = _safe_load_yaml(text) or {}
+    out = []
+    for job_name, job in (doc.get("jobs") or {}).items():
+        laid = False
+        for step in (job.get("steps") or []) if isinstance(job, dict) else []:
+            if not isinstance(step, dict):
+                continue
+            if lay_destination(step) == "scripts/ci":
+                laid = True
+            elif laid and RESET_RE.search(str(step.get("run") or "")):
+                out.append(f"{name}:{job_name} step {step.get('name')!r} runs `git reset --hard` after scripts/ci was "
+                           "laid, so every later step runs the branch's own copy")
+    return out
+
+
 def tracked() -> set[str] | None:
     """cmux's own scripts/ci files (git ls-files), or None without git. The tree on disk is not the answer: a CI job
     or the fleet runner may already have laid the overlay over it."""
@@ -108,6 +131,32 @@ class OverlayLaidOnEveryEvent(unittest.TestCase):
             with self.subTest(finding=finding):
                 self.fail(f"[deterministic guard] RFD 0284 overlay: {finding}; lay scripts/ci on every event the "
                           "step runs on")
+
+    def test_nothing_resets_the_checkout_after_the_lay(self) -> None:
+        bad = []
+        for p in sorted(WORKFLOWS.glob("*.y*ml")):
+            bad += undone(p.name, p.read_text())
+        for finding in bad:
+            with self.subTest(finding=finding):
+                self.fail(f"[deterministic guard] RFD 0284 overlay: {finding}; reset before the lay")
+
+    def test_the_guard_sees_a_reset_after_the_lay(self) -> None:
+        lay = f"""      - name: "{LAY}"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+"""
+        reset = """      - name: Repair
+        run: |
+          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
+            git reset -q --hard HEAD
+          fi
+"""
+        head = "on: push\njobs:\n  build:\n    steps:\n      - uses: actions/checkout@abc\n"
+        self.assertEqual(len(undone("w.yml", head + lay + reset)), 1)
+        self.assertEqual(undone("w.yml", head + reset + lay), [])
+        self.assertEqual(undone("w.yml", head + lay + reset.replace("git reset", "git -C ghostty reset")), [])
+        self.assertEqual(undone("w.yml", head + lay + reset.replace("git reset", "# git reset")), [])
 
     def test_the_guard_sees_a_pull_request_only_lay(self) -> None:
         wf = f"""on: push

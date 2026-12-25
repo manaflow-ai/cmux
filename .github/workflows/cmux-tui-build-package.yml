@@ -475,6 +475,26 @@ jobs:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
 
+      # A persistent self-hosted runner (the owned GCP build lanes) reuses the workspace. After an
+      # earlier job's sparse checkout, actions/checkout's `sparse-checkout disable` leaves stale index
+      # stat data and its `checkout --force` stops at "not uptodate; will not remove from working
+      # tree" with HEAD already at the requested commit but files missing (run 44395720799: no
+      # scripts/ci/init-submodule.sh, no .github/actions/zig-global-cache). Writing every tracked
+      # file of HEAD again repairs it; an ephemeral runner starts clean and skips this.
+      # Before the lay, never after it: the reset writes HEAD's scripts/ci back over the laid one, and every later step
+      # then ran this branch's stale copy (r2-cache.sh nested each restored cargo registry in the one before, 5.4 GB an archive).
+      - name: Repair a reused self-hosted checkout
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
+            git sparse-checkout disable 2>/dev/null || true
+            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
+            if git rev-parse --git-dir >/dev/null 2>&1; then
+              git reset -q --hard HEAD
+            fi
+          fi
+
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -556,24 +576,10 @@ jobs:
             exit 1
           fi
 
-      # A persistent self-hosted runner (the owned GCP build lanes) reuses the workspace. After an
-      # earlier job's sparse checkout, actions/checkout's `sparse-checkout disable` leaves stale index
-      # stat data and its `checkout --force` stops at "not uptodate; will not remove from working
-      # tree" with HEAD already at the requested commit but files missing (run 44395720799: no
-      # scripts/ci/init-submodule.sh, no .github/actions/zig-global-cache). Writing every tracked
-      # file of HEAD again repairs it; an ephemeral runner starts clean and skips this.
       - name: Init ghostty submodule
         if: steps.stored.outputs.hit != 'true'
         shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] && [ "$RUNNER_OS" = Linux ]; then
-            git sparse-checkout disable 2>/dev/null || true
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
-          bash scripts/ci/init-submodule.sh ghostty-next
+        run: bash scripts/ci/init-submodule.sh ghostty-next
 
       - name: Install Linux build dependencies
         if: ${{ (runner.os == 'Linux') && steps.stored.outputs.hit != 'true' }}
