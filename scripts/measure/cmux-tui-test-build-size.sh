@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# The cmux-tui macOS CI build (clippy, then the whole workspace's test binaries) in three debug-info shapes, each once
+# The cmux-tui macOS CI build (clippy, then the whole workspace's test binaries) in three debug-info shapes and for one filter's crates, each once
 # cold in a target directory of its own, one after the other on one Mac: seconds, the directory's size, the lowest free
 # disk seen, and whether a failing test still names its file and line and its backtrace the frames.
 #   cmux-ci run --class isolated --os macos --measurement --script scripts/measure/cmux-tui-test-build-size.sh --ref SHA
-# Arguments: arms=full,lines,deps-none (that order by default). Rows start with TUI-BUILD-SIZE.
+# Clippy runs in the first and the last arm only: its share is check metadata, which debug info does not change.
+# Arguments: arms=full,lines,deps-none,one-filter (that order by default). Rows start with TUI-BUILD-SIZE.
 set -uo pipefail
 export LC_ALL=C
-arms="full,lines,deps-none"
+arms="full,lines,deps-none,one-filter"
 for arg in "$@"; do case "${arg#--arg=}" in arms=*) arms="${arg#*arms=}" ;; *) echo "bad argument $arg" >&2; exit 2 ;; esac; done
 root="$(git rev-parse --show-toplevel)"; cd "$root" || exit 2
 git submodule update --init --depth 1 ghostty-next >/dev/null || { echo "no ghostty-next" >&2; exit 3; }
@@ -36,20 +37,23 @@ for arm in ${arms//,/ }; do
   case "$arm" in
     full) ;;
     lines) cfg=(--config 'profile.dev.debug="line-tables-only"') ;;
-    deps-none) cfg=(--config 'profile.dev.debug="line-tables-only"' --config 'profile.dev.package."*".debug=false') ;;
+    deps-none|one-filter) cfg=(--config 'profile.dev.debug="line-tables-only"' --config 'profile.dev.package."*".debug=false') ;;
     *) echo "bad arm $arm" >&2; exit 2 ;;
   esac
+  what=(--workspace); lint=(--workspace --exclude cmux-holder-v3); filter=zz_size_probe
+  if [ "$arm" = one-filter ]; then filter=census_tests; read -ra what <<<"$(python3 ../scripts/measure/cmux-tui-test-packages.py "$filter")"; lint=("${what[@]}"); fi
   export CARGO_TARGET_DIR="$out/$arm"
   start_free=$(free_gib); echo "$start_free" > "$out/low"
   awk -v a="$start_free" 'BEGIN{exit !(a<48)}' && { echo "TUI-BUILD-SIZE $arm skipped: $start_free GiB free, this arm wants 48"; continue; }
   ( n=0; while sleep 5; do n=$((n+1)); f=$(free_gib); (( n % 12 )) || echo "  $arm: ${SECONDS}s, free $f GiB"; awk -v a="$f" -v b="$(cat "$out/low")" 'BEGIN{exit !(a<b)}' && echo "$f" > "$out/low"; done ) & watch=$!
-  t0=$SECONDS; build clippy --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going ${cfg[@]+"${cfg[@]}"} -- -D warnings; rc1=$?; cpu1=$cpu; t1=$SECONDS
+  t0=$SECONDS; rc1=skipped; cpu1=0; case "$arm" in full|one-filter) build clippy "${lint[@]}" --all-targets --locked --keep-going ${cfg[@]+"${cfg[@]}"} -- -D warnings; rc1=$?; cpu1=$cpu ;; esac; t1=$SECONDS
   clippy_kib=$(du -sk "$CARGO_TARGET_DIR" | cut -f1)
-  t2=$SECONDS; build test --workspace --locked --no-run ${cfg[@]+"${cfg[@]}"} zz_size_probe; rc2=$?; cpu2=$cpu; t3=$SECONDS
+  t2=$SECONDS; build test "${what[@]}" --locked --no-run ${cfg[@]+"${cfg[@]}"} "$filter"; rc2=$?; cpu2=$cpu; t3=$SECONDS
   kib=$(du -sk "$CARGO_TARGET_DIR" | cut -f1)
   kill "$watch" 2>/dev/null; wait "$watch" 2>/dev/null
-  echo "TUI-BUILD-SIZE $arm clippy_s=$((t1-t0)) cpu=$cpu1 rc=$rc1 clippy_gib=$(awk -v k="$clippy_kib" 'BEGIN{printf "%.1f",k/1048576}') tests_s=$((t3-t2)) cpu=$cpu2 rc=$rc2 total_gib=$(awk -v k="$kib" 'BEGIN{printf "%.1f",k/1048576}') free_start=$start_free free_low=$(cat "$out/low") load=$(sysctl -n vm.loadavg 2>/dev/null)"
+  echo "TUI-BUILD-SIZE $arm (${what[*]}) clippy_s=$((t1-t0)) cpu=$cpu1 rc=$rc1 clippy_gib=$(awk -v k="$clippy_kib" 'BEGIN{printf "%.1f",k/1048576}') tests_s=$((t3-t2)) cpu=$cpu2 rc=$rc2 total_gib=$(awk -v k="$kib" 'BEGIN{printf "%.1f",k/1048576}') free_start=$start_free free_low=$(cat "$out/low") load=$(sysctl -n vm.loadavg 2>/dev/null)"
   du -sk "$CARGO_TARGET_DIR"/debug/* 2>/dev/null | sort -rn | head -4 | awk -v a="$arm" '{printf "TUI-BUILD-SIZE %s part %.1f GiB %s\n",a,$1/1048576,$2}' | sed "s#$out/##"
+  [ "$arm" = one-filter ] && { rm -rf "$CARGO_TARGET_DIR"; continue; }
   echo "--- $arm: the failing test's own words"
   RUST_BACKTRACE=1 cargo test --locked ${cfg[@]+"${cfg[@]}"} -p cmux-theme-tokens --test zz_size_probe 2>&1 | grep -E "panicked at|probe|left:|right:|zz_size_probe.rs|test result" | head -14 | sed "s/^/TUI-BUILD-SIZE $arm says: /"
   rm -rf "$CARGO_TARGET_DIR"
