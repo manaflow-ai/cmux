@@ -1,4 +1,5 @@
 public import CmuxHomeCore
+public import Foundation
 
 /// A message's text flattened for a one-line preview (a sidebar row, a
 /// pinned tile, a reaction's quote): an agent's Markdown shows its words,
@@ -8,8 +9,9 @@ public import CmuxHomeCore
 public struct HomeMarkdownPreview: Sendable {
     public let text: String
 
-    public init(_ source: String, author: ParticipantID, in summary: ConversationSummary?) {
+    public init(_ source: String, author: ParticipantID, in summary: ConversationSummary?, strings: Bundle? = nil) {
         HomeMarkdownPolicy.install()
-        text = HomeMapping.isAgent(author, summary) ? MessagePreview(markdown: source).text(.home) : source
+        let words = strings.map(MessagePreview.Words.home(in:)) ?? .home
+        text = HomeMapping.isAgent(author, summary) ? MessagePreview(markdown: source).text(words) : source
     }
 }

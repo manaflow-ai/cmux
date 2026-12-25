@@ -7,6 +7,9 @@ use super::*;
 use crate::keys::KeyCombo;
 use crate::menus::{self, MenuItemInfo, MenuPolicy, MenuReport};
 
+mod events;
+pub use events::{Event, Single, SingleObserver};
+
 /// A pop-up button of a fake window: what its menu holds and shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FakePopup {
@@ -26,58 +29,6 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Event {
-    Click {
-        window: String,
-        point: Option<Point>,
-        element: Option<String>,
-        count: u8,
-    },
-    Type {
-        window: String,
-        element: Option<String>,
-        text: String,
-    },
-    Keys {
-        window: String,
-        combo: KeyCombo,
-    },
-    Scroll {
-        window: String,
-        dx: f64,
-        dy: f64,
-    },
-    Drag {
-        window: String,
-        from: Point,
-        to: Point,
-    },
-    /// A pointer move with no press (a hover).
-    Move {
-        window: String,
-        point: Option<Point>,
-        element: Option<String>,
-        delivery: Delivery,
-    },
-    SetValue {
-        window: String,
-        element: String,
-        value: String,
-    },
-    Action {
-        window: String,
-        element: String,
-        action: String,
-    },
-    Launch(String),
-    /// A system alert's button pressed ([`Desktop::press_alert_button`]).
-    AlertPress {
-        alert: String,
-        button: String,
-    },
-}
-
 pub struct FakeDesktop {
     /// Whether a window capture holds only the window's own pixels.
     pub isolated_window_capture: bool,
@@ -95,6 +46,10 @@ pub struct FakeDesktop {
     opened: Mutex<Vec<Window>>,
     pub scale: f64,
     pub events: Mutex<Vec<Event>>,
+    /// The single events of typing and dragging, in order.
+    pub singles: Mutex<Vec<Single>>,
+    /// Told after each single event how many there were.
+    pub on_single: Mutex<Option<SingleObserver>>,
     /// Bumped to change the pixels the next capture returns.
     pub paint: Mutex<u8>,
     /// Captures taken so far.
@@ -257,6 +212,8 @@ impl FakeDesktop {
             ],
             scale: 2.0,
             events: Mutex::new(vec![]),
+            singles: Mutex::new(vec![]),
+            on_single: Mutex::new(None),
             paint: Mutex::new(200),
             captures: Mutex::new(0),
             window_lists: Mutex::new(0),
@@ -832,12 +789,7 @@ impl Desktop for FakeDesktop {
         if *lock(&self.type_fails_at) == Some(call) {
             return Err(DesktopError::Unsupported("the caret gate refused".into()));
         }
-        self.push(Event::Type {
-            window: window_id.into(),
-            element: element.map(str::to_string),
-            text: text.into(),
-        });
-        Ok(self.delivered())
+        self.type_keys(window_id, element, text)
     }
     fn press_keys(
         &self,
@@ -872,8 +824,7 @@ impl Desktop for FakeDesktop {
         _d: Delivery,
     ) -> DResult<ActionOutcome> {
         self.known(window_id)?;
-        self.push(Event::Drag { window: window_id.into(), from, to });
-        Ok(self.delivered())
+        self.drag_steps(window_id, from, to)
     }
     fn set_value(&self, window_id: &str, element_id: &str, value: &str) -> DResult<ActionOutcome> {
         self.known(window_id)?;

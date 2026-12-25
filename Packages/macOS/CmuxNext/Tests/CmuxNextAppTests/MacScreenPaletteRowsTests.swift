@@ -22,11 +22,7 @@ import Testing
         #expect(row.keywords.contains("Studio"))
         #expect(row.keywords.contains("vnc"))
         #expect(row.frecencyKey == "macScreen.devices:\(mac.id)")
-        guard case let .perform(run) = row.primary.effect else {
-            Issue.record("a device row runs, it does not open a page")
-            return
-        }
-        run()
+        row.perform()
         #expect(ran.count == 1)
         #expect(ran.first?["device"]?.stringValue == mac.id)
         #expect(ran.first?.origin == .user)

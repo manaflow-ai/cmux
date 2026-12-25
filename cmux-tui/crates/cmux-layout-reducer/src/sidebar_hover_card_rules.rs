@@ -457,13 +457,7 @@ fn non_empty_trimmed(text: Option<&str>) -> Option<&str> {
 
 /// Not a local host plus the same title, nor empty (`WorkspaceRowContent.nonRedundantDetail`).
 pub fn non_redundant(text: &str, title: &str) -> bool {
-    if text.is_empty() {
-        return false;
-    }
-    let parts: Vec<&str> = text.split(SEPARATOR).map(trimmed).collect();
-    !matches!(parts.as_slice(), [host, name]
-        if host.to_lowercase() == "local"
-            && name.to_lowercase() == trimmed(title).to_lowercase())
+    !text.is_empty() && !crate::sidebar_row_content::title::is_redundant_local_detail(text, title)
 }
 
 /// Why the workspace waits on the person, trimmed; a blank reason is none (`needsInputReason`).
@@ -598,7 +592,7 @@ pub fn meaningful_folder(directory: Option<&str>, home: &str) -> Option<String> 
 }
 
 fn letters(text: &str) -> String {
-    text.to_lowercase().chars().filter(|c| c.is_alphabetic() || c.is_numeric()).collect()
+    crate::sidebar_row_content::title::alnum_lower(text)
 }
 
 /// The repository's name: the newest pull request's, else the folder's on a branch, unless

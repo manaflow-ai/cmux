@@ -499,13 +499,42 @@ pub(crate) fn managed_model_override(
     })
 }
 
+fn plist_value_to_json(value: plist::Value) -> Option<Value> {
+    match value {
+        plist::Value::Array(items) => {
+            items.into_iter().map(plist_value_to_json).collect::<Option<Vec<_>>>().map(Value::Array)
+        }
+        plist::Value::Dictionary(dict) => {
+            let mut map = serde_json::Map::with_capacity(dict.len());
+            for (k, v) in dict {
+                map.insert(k, plist_value_to_json(v)?);
+            }
+            Some(Value::Object(map))
+        }
+        plist::Value::Boolean(b) => Some(Value::Bool(b)),
+        plist::Value::String(s) => Some(Value::String(s)),
+        plist::Value::Integer(i) => {
+            i.as_signed().map(Value::from).or_else(|| i.as_unsigned().map(Value::from))
+        }
+        plist::Value::Real(r) => {
+            Some(serde_json::Number::from_f64(r).map_or(Value::Null, Value::Number))
+        }
+        plist::Value::Data(bytes) => {
+            Some(Value::Array(bytes.into_iter().map(Value::from).collect()))
+        }
+        plist::Value::Date(d) => Some(Value::String(d.to_xml_format())),
+        plist::Value::Uid(u) => Some(Value::from(u.get())),
+        _ => None,
+    }
+}
+
 fn provider_settings_at(path: &Path, include_headers: bool) -> bool {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
     };
     let value = if path.extension().is_some_and(|s| s == "plist") {
-        plist::from_bytes::<Value>(&bytes).ok()
+        plist::Value::from_reader(std::io::Cursor::new(&bytes)).ok().and_then(plist_value_to_json)
     } else {
         serde_json::from_slice::<Value>(&bytes).ok()
     };

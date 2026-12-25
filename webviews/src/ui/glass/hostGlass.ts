@@ -673,7 +673,7 @@ export function reportHostGlass(
   view.addEventListener(INTERFACE_SCALE_EVENT, follow);
   // A trackpad pinch zooms and pans the visual viewport without layout change: boxes move on screen.
   view.visualViewport?.addEventListener("resize", follow);
-  view.visualViewport?.addEventListener("scroll", follow);
+  view.visualViewport?.addEventListener("scroll", follow, { passive: true });
   doc.addEventListener("transitionrun", follow, true);
   doc.addEventListener("transitionend", follow, true);
   doc.addEventListener("animationstart", follow, true);

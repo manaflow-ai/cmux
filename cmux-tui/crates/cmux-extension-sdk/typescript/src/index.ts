@@ -18,7 +18,7 @@ import scopeTable from "../../../cmux-app-host/generated/scopes.json" with { typ
 /** This package's version. */
 export const SDK_VERSION = "1.0.0"
 /** The app API this package types (`cmux app API` in cmux-app.d.ts). */
-export const API_VERSION: string = scopeTable.apiVersion
+export const API_VERSION: string = /* @__PURE__ */ (() => scopeTable.apiVersion)()
 
 // ---------------------------------------------------------------------------------------------
 // The runtime's globals, as imports.
@@ -34,7 +34,7 @@ type Globals = Omit<typeof globalThis, "Text" | "Image"> & {
 const g = globalThis as unknown as Globals
 
 /** The runtime this extension runs in (it sets the global before the extension loads); an older cmux answers `operation.unsupported` for newer ops. */
-export const RUNTIME_VERSION: string = String((globalThis as { __cmuxAppRuntimeVersion?: unknown }).__cmuxAppRuntimeVersion ?? "")
+export const RUNTIME_VERSION: string = /* @__PURE__ */ (() => String((globalThis as { __cmuxAppRuntimeVersion?: unknown }).__cmuxAppRuntimeVersion ?? ""))()
 
 export const cmux: CmuxGlobal = g.cmux
 
@@ -52,9 +52,9 @@ export const {
  * `#RRGGBB[AA]`); the runtime's builders refuse a bad stop or angle. On a cmux older than them the
  * value is built here and an older renderer draws no fill. */
 export const linearGradient: (colors: readonly string[], angle?: number) => CmuxGradient =
-  g.linearGradient ?? ((colors, angle) => ({ linear: angle === undefined ? { colors: [...colors] } : { colors: [...colors], angle } }))
+  /* @__PURE__ */ (() => g.linearGradient ?? ((colors, angle) => ({ linear: angle === undefined ? { colors: [...colors] } : { colors: [...colors], angle } })))()
 export const radialGradient: (colors: readonly string[]) => CmuxGradient =
-  g.radialGradient ?? ((colors) => ({ radial: { colors: [...colors] } }))
+  /* @__PURE__ */ (() => g.radialGradient ?? ((colors) => ({ radial: { colors: [...colors] } })))()
 
 export type View = CmuxView
 export type Signal<T> = CmuxSignal<T>
@@ -256,7 +256,7 @@ export interface ComposerChipOptions {
 
 /** The streams an extension can subscribe to, with the read op (and so the scope) each needs. */
 export type EventStream = keyof typeof eventTable.events
-export const EVENT_STREAMS = Object.keys(eventTable.events) as EventStream[]
+export const EVENT_STREAMS = /* @__PURE__ */ (() => Object.keys(eventTable.events) as EventStream[])()
 
 /** The scope the manifest must ask for to hear `stream` (`workspace:read` for `workspace.changed`). */
 export function scopeFor(stream: EventStream): string {

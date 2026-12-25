@@ -49,8 +49,30 @@ impl Serialize for Kind {
 
 impl<'de> Deserialize<'de> for Kind {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        Ok(Self::parse(&text))
+        struct KindVisitor;
+
+        impl serde::de::Visitor<'_> for KindVisitor {
+            type Value = Kind;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a tab kind string")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(Kind::parse(v))
+            }
+
+            fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(match v.as_str() {
+                    "browser" => Kind::Browser,
+                    "terminal" => Kind::Terminal,
+                    "agent" => Kind::Agent,
+                    _ => Kind::Other(v),
+                })
+            }
+        }
+
+        deserializer.deserialize_str(KindVisitor)
     }
 }
 
@@ -251,6 +273,23 @@ impl RowPatch {
         take(&mut row.frame_hash, self.frame_hash);
         take(&mut row.captured_at_ms, self.captured_at_ms);
     }
+
+    /// Moves the carried fields into `row` without cloning owned strings.
+    pub(crate) fn apply_owned(self, row: &mut Row) {
+        take(&mut row.tab_key, self.tab_key);
+        take(&mut row.title, self.title);
+        take(&mut row.kind, self.kind);
+        take(&mut row.favicon_hash, self.favicon_hash);
+        take(&mut row.thumb_hash, self.thumb_hash);
+        take(&mut row.thumb_w, self.thumb_w);
+        take(&mut row.thumb_h, self.thumb_h);
+        take(&mut row.thumb_mime, self.thumb_mime);
+        take(&mut row.screen_hash, self.screen_hash);
+        take(&mut row.screen_cols, self.screen_cols);
+        take(&mut row.screen_rows, self.screen_rows);
+        take(&mut row.frame_hash, self.frame_hash);
+        take(&mut row.captured_at_ms, self.captured_at_ms);
+    }
 }
 
 /// Puts `rows` in `order`: the listed tabs first, in the listed order, then
@@ -261,33 +300,52 @@ impl RowPatch {
 /// lookup, not a scan of the rows. Rows sharing an id are taken first to
 /// last, as the scan took them.
 pub fn reorder<S: AsRef<str>>(rows: &mut Vec<Row>, order: &[S]) -> bool {
-    let mut pending: Vec<Option<Row>> = std::mem::take(rows).into_iter().map(Some).collect();
-    let before: Vec<String> = pending.iter().flatten().map(|r| r.tab_id.clone()).collect();
-    // The first untaken row of each id, and for each row the next row with
-    // its id.
-    let mut first: HashMap<&str, usize> = HashMap::with_capacity(before.len());
-    let mut next_same: Vec<Option<usize>> = vec![None; before.len()];
-    for (i, id) in before.iter().enumerate().rev() {
-        let later = first.insert(id.as_str(), i);
+    let len = rows.len();
+    if len <= 1 || order.is_empty() {
+        return false;
+    }
+    // Compute the target permutation while borrowing `rows` immutably (zero
+    // `tab_id` string clones, and zero `Row` moves when already in order).
+    let mut first: HashMap<&str, usize> = HashMap::with_capacity(len);
+    let mut next_same: Vec<Option<usize>> = vec![None; len];
+    for (i, row) in rows.iter().enumerate().rev() {
+        let later = first.insert(row.tab_id.as_str(), i);
         if let Some(slot) = next_same.get_mut(i) {
             *slot = later;
         }
     }
-    let mut out = Vec::with_capacity(pending.len());
+    let mut perm = Vec::with_capacity(len);
+    let mut taken = vec![false; len];
     for id in order {
         let Some(i) = first.get(id.as_ref()).copied() else { continue };
-        match (next_same.get(i).copied().flatten(), before.get(i)) {
-            (Some(next), Some(key)) => first.insert(key.as_str(), next),
+        match (next_same.get(i).copied().flatten(), rows.get(i)) {
+            (Some(next), Some(row)) => first.insert(row.tab_id.as_str(), next),
             _ => first.remove(id.as_ref()),
         };
-        if let Some(row) = pending.get_mut(i).and_then(Option::take) {
+        if let Some(flag) = taken.get_mut(i) {
+            *flag = true;
+        }
+        perm.push(i);
+    }
+    for (i, &was_taken) in taken.iter().enumerate() {
+        if !was_taken {
+            perm.push(i);
+        }
+    }
+    // Duplicate ids are always taken in ascending original index order, so
+    // `perm` differs from `0..len` iff the resulting `tab_id` sequence changed.
+    if perm.iter().enumerate().all(|(pos, &idx)| pos == idx) {
+        return false;
+    }
+    let mut pending: Vec<Option<Row>> = std::mem::take(rows).into_iter().map(Some).collect();
+    let mut out = Vec::with_capacity(len);
+    for idx in perm {
+        if let Some(row) = pending.get_mut(idx).and_then(Option::take) {
             out.push(row);
         }
     }
-    out.extend(pending.into_iter().flatten());
-    let changed = out.iter().map(|r| r.tab_id.as_str()).ne(before.iter().map(String::as_str));
     *rows = out;
-    changed
+    true
 }
 
 #[cfg(test)]

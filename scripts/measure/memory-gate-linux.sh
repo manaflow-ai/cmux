@@ -10,7 +10,10 @@
 # base defaults to the merge base with origin/feat-cmux-next (GITHUB_BASE_SHA when CI sets it). It builds both
 # with no LTO into a target folder of its own (infinite-items-linux.sh before=ref: builds the base incrementally
 # over the head in that folder), runs them interleaved `repeat` times on this runner, and has memory_gate.py judge
-# infinite_items.n<count>.mb_per_item. Exit 0 flat, 1 grew, 2 harness failed. To find which landing grew it:
+# infinite_items.n<count>.mb_per_item. The base differs from the head only by its cmux-tui/, so when that folder and
+# its harness are the same in both, there is nothing to build or measure: flat at once. On a base
+# leg most commits are such ones (7 of 11 on 2026-12-25), and each took the leg's whole 50 minutes.
+# Exit 0 flat, 1 grew, 2 harness failed. To find which landing grew it:
 # memory_bisect.py --good BASE --bad HEAD.
 set -uo pipefail
 base="" repeat=3 counts=100 days=1 tolerance=0.10 floor_mb=0.05
@@ -42,6 +45,12 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${RUNNER_TEMP:-/tmp}/memory-gate-ta
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 echo "MEMORY_GATE base=$base head=$(git rev-parse HEAD) repeat=$repeat counts=$counts days=$days"
+# A base commit this checkout lacks is no answer: git fails, and the harness fetches it.
+if git diff --quiet "$base" HEAD -- cmux-tui scripts/measure/memory-gate-linux.sh scripts/measure/memory_gate.py \
+    "scripts/measure/infinite-items*" scripts/measure/linux-build-env.sh 2>/dev/null; then
+  echo "MEMORY_GATE verdict=flat (same cmux-tui/ and harness as the base: nothing to measure)"
+  exit 0
+fi
 harness=0
 scripts/measure/infinite-items-linux.sh "before=ref:$base" "repeat=$repeat" "counts=$counts" "days=$days" pages=0 \
   2>&1 | tee "$log" || harness=$?

@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// One `cmux.protocol/2` resource request (cmux-tui/spec/resource-api-v2.md)
 /// on the same control socket as the raw protocol. The daemon routes a line
@@ -52,15 +53,13 @@ struct ResourceRequestEnvelope: Encodable {
     }
 
     func line() throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(self)
+        try JSONCoders.encodeSortedWithoutEscapingSlashes(self)
     }
 
     /// Decodes `result` of an `ok:true` resource response.
     static func decodeResult<R: Decodable>(_ type: R.Type, from line: Data) throws -> R {
         do {
-            return try JSONDecoder().decode(ResourceResponseEnvelope<R>.self, from: line).result
+            return try JSONCoders.decode(ResourceResponseEnvelope<R>.self, from: line).result
         } catch {
             throw DaemonError.malformedResponse("\(R.self): \(error)")
         }

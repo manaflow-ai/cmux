@@ -155,3 +155,27 @@ async fn a_lost_handshake_is_retried() {
     client.shutdown().await;
     server.shutdown().await;
 }
+
+/// Event-driven `wait_for_handshake`: waiting while the peer is unreachable
+/// registers a waiter once (never polling every 100 ms) and wakes immediately
+/// once the link heals and the handshake completes.
+#[tokio::test(start_paused = true)]
+async fn wait_for_handshake_does_not_poll_the_driver() {
+    let sim = SimNet::new();
+    let cut = LinkProfile { latency: Duration::ZERO, cut: true, ..LinkProfile::default() };
+    sim.set_link(addr(CLIENT), addr(SERVER), cut);
+    let (client, server, _configs) = pair(&sim, None);
+    // Let boringtun's initial active timer window settle so only wait_for_handshake wakes the driver.
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    let before = client.wakeups();
+    let err = client.wait_for_handshake(Duration::from_secs(10)).await.unwrap_err();
+    assert!(matches!(err, cmux_wg::WgError::HandshakeTimeout(_)), "unexpected error: {err:?}");
+    let after = client.wakeups();
+    assert_eq!(
+        after - before,
+        1,
+        "wait_for_handshake should wake the driver once to register (not poll at 10 Hz)"
+    );
+    client.shutdown().await;
+    server.shutdown().await;
+}

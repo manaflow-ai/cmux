@@ -34,7 +34,8 @@ Cloud status sender carries this updater block without a second route.
 
 `cmux host run`'s `updater` role (`cmux-tui/crates/cmux-host/src/updater`)
 reads the signed channel `https://files.cmux.com/cmux-tui/channels/cloud-machine.json`
-30 s after it starts, on every resume and every minute. CI moves the
+30 s after it starts, on every resume, about every 20 s while a turn runs and
+every 30 minutes while none does. CI moves the
 channel to every feat-cmux-next push whose cmux-tui build is published
 (`point-machine-channel` in `cmux-tui-artifacts.yml`; signed with the web update
 key, which never leaves CI). When the channel names another build, the machine
@@ -52,6 +53,7 @@ build.
 
 - Read it on a machine: `sudo cmux host update status`; run one check now:
   `sudo cmux host update check`.
+- A bad build: [take it back](#runbook-stop-or-take-back-a-build).
 - Off on one machine: `sudo touch /etc/cmux/no-self-update` (the bake writes it
   while it runs and removes it at park; the image smoke writes it on its clones).
   A machine whose `~/.cmux/bin/cmux-tui` the Mac app replaced in place
@@ -169,6 +171,68 @@ else is image-only: design it so old machines keep working without it.
 
 - Anything the daemon needs at start must work when absent: an old machine
   upgraded to the new binary will not have the new file, package or setting.
+
+## Runbook: stop or take back a build
+
+**Stop.** Freezes every share where it is:
+
+```sh
+gh workflow disable cloud-machine-rollout-step.yml -R manaflow-ai/cmux
+```
+
+Machines already let in by the current share still update, and a new build
+still replaces the channel's, with customers' share at its first step. Go on
+with `gh workflow enable`. A take-back below works either way.
+
+Two things that look like a stop and are not:
+
+- Never clear `CLOUD_MACHINE_FIRST_PCT`. It turns the shares off, so the next
+  build goes to every machine at once.
+- `CLOUD_MACHINE_ROLLOUT_STEP_GHA_OFF` does nothing: the schedule runs the
+  default branch's copy of the workflow, which does not read it.
+
+**Finish first.** A new build waits until the one before it is at every
+customer, or its share has stood still for 3 hours. The waiting run says so in
+its summary. Nothing comes back for that build: the next merge's build is
+offered in its place. A take-back, a lift and a rollback never wait. To put an
+urgent build ahead (it still starts with our own machines):
+
+```sh
+gh workflow run cloud-machine-take-back.yml -R manaflow-ai/cmux \
+  --ref feat-cmux-next -f ahead=COMMIT -f reason="WHY"
+```
+
+**Take back.** One command. Name the bad build and the one its machines go to,
+both as full commits:
+
+```sh
+gh workflow run cloud-machine-take-back.yml -R manaflow-ai/cmux \
+  --ref feat-cmux-next -f revoke=BAD -f to=GOOD    # -f dry_run=true prints the file only
+```
+
+- A machine on BAD goes to GOOD at its next check, whatever the shares and
+  even when GOOD is older. If it still holds GOOD, it downloads nothing.
+- Allow 30 minutes and more. While a turn runs a machine looks about every
+  20 s and moves when the turn ends. Awake with no turn, it looks every 30
+  minutes. After a resume it takes no update for 30 minutes. Nothing tells a
+  machine that the channel changed.
+- No other machine moves: both shares are 0.
+- The channel is held at that file. A new build or the next share would drop
+  the list within minutes, so neither is taken until the hold is lifted.
+- GOOD is any earlier commit with a published build. The proven build
+  (`cloud-machine-proven.json`) is not always one: a build is recorded there
+  minutes after its release, so it can be the bad one.
+- A machine paused through the whole hold stays on BAD until a later build's
+  share reaches it. New machines start on their image's build, which this
+  does not change.
+
+**Lift** it once the fix is merged and built:
+
+```sh
+gh workflow run cloud-machine-take-back.yml -R manaflow-ai/cmux --ref feat-cmux-next -f lift=true
+```
+
+The next build then moves the channel, from the first share.
 
 ## Runbook: upgrade cmux-tui on running machines
 

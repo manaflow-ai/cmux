@@ -113,11 +113,37 @@ def hits(text: str) -> list[tuple[int, str, str]]:
 
 
 def rust_files(top: str):
-    for here, dirs, files in os.walk(top):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and d not in ("tests", "benches", "examples"))
-        for name in sorted(files):
-            if name.endswith(".rs"):
-                yield os.path.join(here, name)
+    if not os.path.isdir(top):
+        return
+    skip = set(SKIP_DIRS) | {"tests", "benches", "examples"}
+    stack = [top]
+    while stack:
+        cur = stack.pop()
+        subdirs = []
+        rs_files = []
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in skip:
+                                subdirs.append((name, entry.path))
+                            continue
+                    except OSError:
+                        continue
+                    if name.endswith(".rs"):
+                        rs_files.append((name, entry.path))
+        except OSError:
+            continue
+        if rs_files:
+            rs_files.sort(key=lambda item: item[0])
+            for _, path in rs_files:
+                yield path
+        if subdirs:
+            subdirs.sort(key=lambda item: item[0], reverse=True)
+            for _, dpath in subdirs:
+                stack.append(dpath)
 
 
 HEAD_BYTES = 8192  # a module doc's first paragraph sits well inside this

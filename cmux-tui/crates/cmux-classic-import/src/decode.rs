@@ -167,7 +167,9 @@ pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Sna
     let mut all_containers = all.clone();
     all_containers.extend(docks.iter().flatten().copied());
     let mut scrollback = Checkpoints {
-        folder: checkpoints.filter(|_| !carries_scrollback(&all_containers)).map(Path::to_path_buf),
+        folder: checkpoints
+            .filter(|_| !budget.dropped_scrollback && !carries_scrollback(&all_containers))
+            .map(Path::to_path_buf),
         spent: 0,
     };
     let clues: Vec<names::Clues> =
@@ -297,11 +299,14 @@ impl Checkpoints {
 
 /// `8-4-4-4-12` hexadecimal digits.
 fn is_uuid(text: &str) -> bool {
-    let groups: Vec<&str> = text.split('-').collect();
-    groups.len() == 5
-        && groups.iter().zip([8, 4, 4, 4, 12]).all(|(group, length)| {
-            group.len() == length && group.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
+    let bytes = text.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    bytes.iter().enumerate().all(|(idx, &b)| match idx {
+        8 | 13 | 18 | 23 => b == b'-',
+        _ => b.is_ascii_hexdigit(),
+    })
 }
 
 fn decode_dock(
@@ -358,6 +363,7 @@ fn decode_dock(
     Some(Workspace {
         key: names::dock_key(window_id, window_index, value),
         name: "Dock".to_string(),
+        named: false,
         working_directory,
         layout: decoded_layout,
         remote: None,
@@ -410,6 +416,7 @@ fn workspace(
     Workspace {
         key: names::key(value, &name, home),
         name,
+        named: names::named_by_person(value),
         working_directory: names::directory(value, home),
         layout,
         remote: remote(value),

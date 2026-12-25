@@ -119,14 +119,23 @@ def main(argv: list[str]) -> int:
         if not package.is_dir():
             continue
         swift_paths: list[str] = []
-        for dirpath, dirnames, filenames in os.walk(str(package)):
-            dirnames[:] = [
-                d for d in dirnames
-                if d != ".build" and not d.endswith(".xcstrings.d")
-            ]
-            for fname in filenames:
-                if fname.endswith(".swift"):
-                    swift_paths.append(os.path.join(dirpath, fname))
+        stack = [os.fspath(package)]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name != ".build" and not name.endswith(".xcstrings.d"):
+                                    stack.append(entry.path)
+                            elif name.endswith(".swift"):
+                                swift_paths.append(entry.path)
+                        except OSError:
+                            pass
+            except OSError:
+                pass
         swift_paths.sort()
         all_swift.extend(swift_paths)
     global _GATED_SCAN_CTX

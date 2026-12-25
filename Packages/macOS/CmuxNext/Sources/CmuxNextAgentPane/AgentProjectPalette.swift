@@ -1,5 +1,6 @@
 import Foundation
 import CmuxNextSettings
+import CmuxNextCompat
 
 /// The composer describes a page of its Add project picker and owns all source actions.
 public nonisolated struct AgentProjectPalettePage: Decodable, Equatable, Sendable {
@@ -78,8 +79,8 @@ public nonisolated struct AgentProjectPaletteRequest: Sendable {
             operation = .close
         case "projectPalette.show", "projectPalette.update":
             guard let model = params["model"],
-                  let data = try? JSONEncoder().encode(model),
-                  let page = try? JSONDecoder().decode(AgentProjectPalettePage.self, from: data),
+                  let data = try? JSONCoders.encode(model),
+                  let page = try? JSONCoders.decode(AgentProjectPalettePage.self, from: data),
                   (page.page == .add) == (page.scope == nil),
                   Set(page.rows.map(\.id)).count == page.rows.count else { return nil }
             operation = method == "projectPalette.show"

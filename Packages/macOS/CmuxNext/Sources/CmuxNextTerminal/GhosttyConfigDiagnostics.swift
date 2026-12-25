@@ -193,7 +193,7 @@ extension GhosttyRuntime {
     nonisolated static func unsupportedKeybindActions(in text: String) -> [(Int, (name: String, support: GhosttyUnsupported))] {
         var found: [(Int, (name: String, support: GhosttyUnsupported))] = []
         for (index, raw) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
-            let line = raw.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r"))
+            let line = raw.trimmingCharacters(in: GhosttyColorOverride.lineTrimSet)
             guard !line.hasPrefix("#"), let equals = line.firstIndex(of: "="),
                   line[..<equals].trimmingCharacters(in: .whitespaces) == "keybind" else { continue }
             var value = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)

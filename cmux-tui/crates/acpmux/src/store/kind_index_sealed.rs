@@ -23,6 +23,9 @@ const CHUNK_RAW: usize = 64 * 1024;
 const LEVEL: i32 = 3;
 /// The longest chunk table a read takes: a copy of an 8 MiB segment has at most a few hundred.
 const TABLE_MAX: u64 = 4 << 20;
+/// The largest decoded chunk a read accepts: well past [`CHUNK_RAW`] plus a single `LINE_MAX`
+/// (64 MiB) record, while preventing a corrupted chunk table from triggering multi-GB allocations.
+const CHUNK_RAW_MAX: u64 = 128 << 20;
 
 /// One chunk: where its lines start among the copy's lines and how many, and where its frame is in
 /// the file and how long.
@@ -91,7 +94,10 @@ fn chunks_of(bytes: &[u8], header: &Header) -> Option<Vec<Chunk>> {
 
 /// The lines of `frame`, which must decode to `raw_len` bytes with its checksum.
 fn decode(frame: &[u8], raw_len: u64) -> Option<Vec<u8>> {
-    let mut raw = Vec::with_capacity(usize::try_from(raw_len).ok()?);
+    if raw_len > CHUNK_RAW_MAX {
+        return None;
+    }
+    let mut raw = Vec::with_capacity(usize::try_from(raw_len.min(CHUNK_RAW as u64)).ok()?);
     zstd::stream::Decoder::new(frame)
         .ok()?
         .take(raw_len.saturating_add(1))
@@ -118,7 +124,7 @@ pub(super) fn lines_of(bytes: &[u8], header: &Header) -> Option<Vec<u8>> {
 /// The lines of a compressed copy, open, read as if it were the plain copy: its header's bytes,
 /// then its lines from [`HEADER_WIDTH`] on (`Window`). A read decodes the chunk that holds its
 /// first byte and keeps it for the next read.
-pub(super) struct Lines {
+pub(in crate::store) struct Lines {
     file: std::fs::File,
     head: Vec<u8>,
     chunks: Vec<Chunk>,
@@ -131,13 +137,24 @@ impl Lines {
     /// The compressed copy `file` whose first [`HEADER_WIDTH`] bytes are `head`, parsed as
     /// `header`; None when its table does not read.
     pub(super) fn open(mut file: std::fs::File, head: Vec<u8>, header: &Header) -> Option<Self> {
-        if header.table == 0 || header.table > TABLE_MAX {
+        let file_len = file.metadata().ok()?.len();
+        if header.table == 0
+            || header.table > TABLE_MAX
+            || (HEADER_WIDTH as u64).checked_add(header.table).is_none_or(|end| end > file_len)
+        {
             return None;
         }
         file.seek(SeekFrom::Start(HEADER_WIDTH as u64)).ok()?;
         let mut table = vec![0u8; usize::try_from(header.table).ok()?];
         file.read_exact(&mut table).ok()?;
         let chunks = chunks_of(&table, header)?;
+        if chunks.iter().any(|c| c.raw_len > CHUNK_RAW_MAX)
+            || chunks
+                .last()
+                .is_some_and(|c| c.comp_at.checked_add(c.comp_len).is_none_or(|end| end > file_len))
+        {
+            return None;
+        }
         let end = (HEADER_WIDTH as u64).checked_add(header.lines_len)?;
         Some(Self { file, head, chunks, end, pos: 0, held: None })
     }
@@ -283,6 +300,40 @@ impl LocalStore {
             sealed.insert(dir, now);
         }
         Ok(saved)
+    }
+}
+
+/// Opens the copy at `path` for random-access line reads (`Read + Seek`), transparently decoding
+/// `SCHEMA_ZST` compressed copies as if plain (header at `0..HEADER_WIDTH`, lines from
+/// `HEADER_WIDTH` onward). None when the copy does not open or its header/table does not read.
+pub(in crate::store) fn open_copy(path: &Path) -> Option<Source> {
+    let mut file = crate::config::private_state_file(path).ok()?;
+    let mut head = Vec::with_capacity(HEADER_WIDTH);
+    (&mut file).take(HEADER_WIDTH as u64).read_to_end(&mut head).ok()?;
+    let end = head.iter().position(|b| *b == b'\n')?;
+    let header: Header = serde_json::from_slice(head.get(..end)?).ok()?;
+    let file_of = (header.dev, header.ino, header.born_ns);
+    if header.kinds != kinds()
+        || seal(
+            file_of,
+            header.len,
+            header.kinds,
+            header.parsed,
+            header.lines_len,
+            header.lines_hash,
+        ) != header.seal
+    {
+        return None;
+    }
+    if header.schema == SCHEMA_ZST {
+        if head.len() != HEADER_WIDTH || end + 1 != HEADER_WIDTH {
+            return None;
+        }
+        Some(Source::Sealed(Box::new(Lines::open(file, head, &header)?)))
+    } else if header.schema == SCHEMA {
+        Some(Source::Plain(file))
+    } else {
+        None
     }
 }
 

@@ -42,8 +42,8 @@ pub(super) struct RunParams {
     run: Option<String>,
 }
 
+/// A field of a newer app is ignored: it cannot change which run this names.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct ReadParams {
     run: String,
     #[serde(default)]
@@ -52,8 +52,8 @@ pub(super) struct ReadParams {
     wait_ms: Option<u64>,
 }
 
+/// A field of a newer app is ignored: it cannot change which run this names.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct StopParams {
     run: String,
 }

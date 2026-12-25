@@ -15,6 +15,7 @@ public final class AcpmuxPersonLine {
     private var nextID = 10
     private var waiters: [Int: CheckedContinuation<ResultBox?, Never>] = [:]
     private var closed = false
+    var isClosed: Bool { closed }
     /// acpmux took the person proof: this connection may allow.
     public private(set) var isPerson = false
     /// The surfaces this acpmux serves (`initialize`'s `_meta.acpmux.capabilities`, e.g. `machine-consent-v1`).
@@ -167,12 +168,33 @@ public final class AcpmuxPersonLine {
         await call(method, params, through: nil)
     }
 
+    /// Cancels the connection-wide connect deadline so a pooled session can keep the proven line open
+    /// across calls and arm a per-request deadline on each ``call(_:_:through:deadline:)``.
+    func clearDeadline() {
+        timer.cancel()
+    }
+
     /// One request as ``call(_:_:)``; with `gate`, it is written only through it, on the line's queue
     /// right before the bytes go out, and a refused one closes the connection and answers nil
     /// (``AcpmuxCheckedLine/send(_:through:)``).
     public func call(_ method: String, _ params: [String: Any],
                      through gate: (@Sendable (() -> Void) -> Bool)?) async -> [String: Any]? {
+        await call(method, params, through: gate, deadline: nil)
+    }
+
+    func call(_ method: String, _ params: [String: Any],
+              through gate: (@Sendable (() -> Void) -> Bool)?,
+              deadline: Duration?) async -> [String: Any]? {
         guard !closed else { return nil }
+        lastError = nil
+        lastErrorCode = nil
+        lastErrorReason = nil
+        if let deadline {
+            timer.schedule(after: deadline) { @MainActor [weak self] in self?.close() }
+        }
+        defer {
+            if deadline != nil { timer.cancel() }
+        }
         nextID += 1
         let id = nextID
         let frame = AcpmuxPermissionPrompt.frame(id: id, method: method, params: params)
