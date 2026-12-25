@@ -2278,7 +2278,7 @@ fn run_main() {
         // SAFETY: still single-threaded startup, as for the captures above.
         unsafe { startup_env::take_agent_caller_env() };
     }
-    let headless = args.headless;
+    let headless = startup_env::leaves_chat_scope(args.headless);
     let config = config::StartupConfigSnapshot::load();
     cmux_tui_core::startup_timings::process_mark("process.config");
     let provider = resolve_provider_launch(&args, &config)

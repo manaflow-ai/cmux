@@ -133,7 +133,9 @@ impl Hub {
                 self.remove_queued_because(session, &queued.prompt_id, Some("stopped"));
             }
         }
+        let mut scope = None;
         if let Some(child) = session.child.lock().await.take() {
+            scope = chat_end::scope_of(&child).await;
             if let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) {
                 let _ = tokio::time::timeout(
                     std::time::Duration::from_millis(500),
@@ -154,9 +156,12 @@ impl Hub {
             self.end_unadopted_host(session).await;
         }
         // What its agents left running, once the chat itself ends.
-        #[cfg(unix)]
-        if !self.agent_hosts_enabled() && chat_end::ends_chat(session, &why) {
-            chat_end::end_left_running(&session.id).await;
+        if chat_end::ends_chat(session, &why) {
+            #[cfg(unix)]
+            if !self.agent_hosts_enabled() {
+                chat_end::end_left_running(&session.id).await;
+            }
+            chat_end::end_agent_scopes(&session.id, scope).await;
         }
         // What it slept on as it ended, for its death record (RFD 0179 idea 18): read before the
         // turn's row goes.

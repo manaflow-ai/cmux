@@ -162,6 +162,56 @@ pub(crate) async fn ensure(session: &str, wait: Duration) -> Option<String> {
     }
 }
 
+/// The scopes `session`'s agents run or ran in, below `/sys/fs/cgroup`: those right in its slice
+/// that are not a background task's. `last`, the scope its last agent was read in, counts too when
+/// it is right in the slice all chats share (the session's total is off): nothing else there says
+/// whose a scope is, so those of earlier agents are not found.
+#[cfg(target_os = "linux")]
+pub(crate) fn agent_scopes(session: &str, last: Option<String>) -> Vec<String> {
+    let own = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    // SAFETY: geteuid has no preconditions.
+    let manager = sessions_manager(&own, unsafe { libc::geteuid() });
+    let slice = slice_name(session).unwrap_or_default();
+    let dir = format!("{manager}/{}/{slice}", crate::session_scope::SESSIONS_SLICE);
+    let names = std::fs::read_dir(format!("/sys/fs/cgroup{dir}"));
+    names
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|_| !slice.is_empty())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| is_agent_scope(name))
+        .map(|name| format!("{dir}/{name}"))
+        .chain(last.filter(|scope| in_shared_slice(scope)))
+        .collect()
+}
+
+/// The user manager the sessions' slices are under, below `/sys/fs/cgroup`: the one a process with
+/// the cgroup `own` runs under, else user `uid`'s. A daemon that a system service runs (a Cloud
+/// machine's) is under none itself and still asks that one for its agents' scopes.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn sessions_manager(own: &str, uid: u32) -> String {
+    crate::session_disk::manager_dir(own)
+        .and_then(|dir| dir.strip_prefix("/sys/fs/cgroup").map(str::to_owned))
+        .unwrap_or_else(|| format!("/user.slice/user-{uid}.slice/user@{uid}.service"))
+}
+
+/// Whether `scope` is an agent's, right in the slice all chats share.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn in_shared_slice(scope: &str) -> bool {
+    scope.rsplit_once('/').is_some_and(|(parent, name)| {
+        is_agent_scope(name)
+            && parent.rsplit('/').next() == Some(crate::session_scope::SESSIONS_SLICE)
+    })
+}
+
+/// Whether the unit `name` in a session's slice is an agent's scope: not the tasks' slice, nor the
+/// scope of a background task's host, which joins the session's slice when there is no tasks' one.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn is_agent_scope(name: &str) -> bool {
+    name.ends_with(".scope") && !name.starts_with("acpmux-agent-host-")
+}
+
 /// Makes the transient `slice` with `total` (or finds it made), bounded by `wait`.
 #[cfg(target_os = "linux")]
 async fn start(slice: &str, total: &Total, wait: Duration) -> bool {

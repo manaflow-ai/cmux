@@ -250,3 +250,12 @@ pub(crate) unsafe fn take_agent_caller_env() {
         unsafe { std::env::remove_var(key) };
     }
 }
+
+/// `headless`, after a headless owner left the scope of the chat whose agent started it, if any:
+/// it serves more than that chat (`cmux_process::chat_scope`).
+pub(crate) fn leaves_chat_scope(headless: bool) -> bool {
+    if headless && let Err(e) = cmux_process::chat_scope::leave("cmux-owner") {
+        eprintln!("cmux: it stays in the scope of the chat that started it: {e}");
+    }
+    headless
+}

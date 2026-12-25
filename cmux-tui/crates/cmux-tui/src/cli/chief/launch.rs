@@ -278,6 +278,10 @@ fn spawn_brain(brain: &Path, home: &ChiefHome, socket: &Path, user: &str) -> std
     }
     let mut child = command.spawn()?;
     let pid = child.id();
+    // It serves more than the chat whose agent may have started it.
+    if let Err(e) = cmux_process::chat_scope::move_out(pid, "cmux-chief-brain") {
+        eprintln!("cmux chief: the brain stays in the scope of the chat that started it: {e}");
+    }
     // Reap it if it exits while this CLI still runs (a second brain exits 0).
     let _ = std::thread::Builder::new().name("chief-brain-reaper".into()).spawn(move || {
         let _ = child.wait();
