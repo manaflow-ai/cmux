@@ -1,30 +1,36 @@
-import CmuxNextAgentActivity; import CmuxNextWakeups
-import CmuxNextAgentPane
 import CmuxNextCompat
-import CmuxNextSettings
+import CmuxNextWakeups
 import Foundation
 import Observation
 import os
 
 /// Pushes the config owner's effective privacy settings and new-chat permission mode to the local daemon. Socket replacement
-/// and settings observation are the only wakeups; no retry timer or polling is used.
+/// and settings observation are the only wakeups, and the spaced resend of a push a stopping daemon refused.
 @MainActor
-final class ChatSettingsPush {
+public final class ChatSettingsPush {
     private let socket: String
     private var watcher: ConfigFileWatcher?
     private var connection: AgentActivityLineConnection?
     private var desired: ChatSettings?
     private var sent: ChatSettings?
     private var loggedUnsupported = false
+    /// A stopping daemon refused the push in flight.
+    private var refused = false
+    private var resend: Task<Void, Never>?
+    private var spacing = Backoff(initial: .milliseconds(250), maximum: .seconds(30))
+    private let clock: any Clock<Duration>
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "chat-settings")
 
-    init(socketPath: String) { socket = socketPath }
+    init(socketPath: String, clock: any Clock<Duration> = ContinuousClock()) {
+        socket = socketPath
+        self.clock = clock
+    }
 
     /// App-lifetime observation, started at composition after the initial settings load.
     /// The observation task keeps the push alive for the app's lifetime (tests pass their own socket).
-    static func start(settings: SettingsController, socketPath: String?) {
+    public static func start(settings: SettingsController, socketPath: String?, clock: any Clock<Duration> = ContinuousClock()) {
         guard let socketPath else { return }
-        let push = ChatSettingsPush(socketPath: socketPath)
+        let push = ChatSettingsPush(socketPath: socketPath, clock: clock)
         push.watchSocket()
         Task { @MainActor in
             for await value in ObservationStream({ settings.chatSettings }) {
@@ -47,6 +53,9 @@ final class ChatSettingsPush {
                 self.connection?.cancel()
                 self.connection = nil
                 self.sent = nil
+                self.refused = false
+                self.resend?.cancel()
+                self.spacing.reset()
                 self.send()
             }
         }
@@ -72,15 +81,39 @@ final class ChatSettingsPush {
             Task { @MainActor in
                 guard let self, self.connection === current else { return }
                 self.connection = nil
-                if self.desired != desired { self.send() }
+                let refused = self.refused
+                self.refused = false
+                if self.desired != desired {
+                    self.send()
+                } else if refused {
+                    self.sendAgainLater()
+                }
                 // A restarted daemon replaces its socket. Its vnode event retries the latest
-                // settings; a settings change also triggers a new attempt.
+                // settings; a settings change also triggers a new attempt. A daemon that takes
+                // the listener over keeps the socket file, so only `sendAgainLater` reaches it.
             }
         })
     }
 
+    /// The stopping daemon may still accept connections, so the attempts are spaced.
+    private func sendAgainLater() {
+        resend?.cancel()
+        let pause = spacing
+        _ = spacing.next() // the next refusal waits longer
+        resend = Task { [weak self, clock] in
+            var pause = pause
+            do { try await pause.wait(owner: "chat-settings", clock: clock) } catch { return }
+            self?.send()
+        }
+    }
+
     private func received(_ line: Data, from current: AgentActivityLineConnection, value: ChatSettings) {
         guard connection === current, let message = try? JSONValue.parse(line), message["id"]?.doubleValue == 2 else { return }
+        if message["error"]?["data"]?["reason"]?.stringValue == "daemon.restarting" {
+            // It closes this connection as it stops.
+            refused = true
+            return
+        }
         let unsupported = message["error"]?["code"]?.doubleValue == -32601
         if unsupported, !loggedUnsupported {
             logger.debug("The local daemon does not support chat settings yet")
@@ -90,7 +123,10 @@ final class ChatSettingsPush {
         current.cancel()
         connection = nil
         // Treat an old daemon's refusal as settled; do not spin or surface an alert.
-        if applied || unsupported { sent = value }
+        if applied || unsupported {
+            sent = value
+            spacing.reset()
+        }
         if desired != value { send() }
     }
 }

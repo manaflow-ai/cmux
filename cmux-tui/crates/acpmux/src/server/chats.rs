@@ -638,12 +638,23 @@ pub(super) async fn route(
             };
             let forced = full_access_managed
                 .then(|| params.get("allowFullAccess") == Some(&Value::Bool(true)));
-            hub.apply_full_access_push(forced).await;
-            hub.apply_prompt_suggestions_push(prompt_suggestions_forced(&params)?).await;
-            hub.apply_lockdown_push(
-                crate::lockdown::from_params(&params).map_err(RpcError::invalid_params)?,
-            )
-            .await;
+            let suggestions = prompt_suggestions_forced(&params);
+            let lockdown = crate::lockdown::from_params(&params).map_err(RpcError::invalid_params);
+            // Kept before the off push, which may wait for the start's adoption: a daemon that
+            // ends meanwhile leaves every policy value to the next one.
+            if let Ok(forced) = &suggestions {
+                hub.apply_prompt_suggestions_push(*forced).await;
+            }
+            if let Ok(lockdown) = &lockdown {
+                hub.apply_lockdown_push(lockdown.clone()).await;
+            }
+            let off_carried_out = hub.apply_full_access_push(forced).await;
+            suggestions?;
+            lockdown?;
+            // The caller pushes again to the next daemon.
+            if !off_carried_out {
+                return Err(RpcError::internal(crate::hub::SHUTTING_DOWN));
+            }
             hub.set_session_recap(settings.session_recap);
             hub.set_terminal_chat_writable(settings.terminal_chat_writable).await;
             let hub = hub.clone();

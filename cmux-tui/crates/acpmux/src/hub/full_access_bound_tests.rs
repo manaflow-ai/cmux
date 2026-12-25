@@ -748,7 +748,7 @@ fn send(hub: &Arc<Hub>, from: &Arc<Session>, to: &Arc<Session>, text: &str) {
     });
 }
 
-fn push_off(hub: &Arc<Hub>) -> tokio::task::JoinHandle<()> {
+fn push_off(hub: &Arc<Hub>) -> tokio::task::JoinHandle<bool> {
     let hub = hub.clone();
     tokio::spawn(async move { hub.apply_full_access_push(Some(false)).await })
 }

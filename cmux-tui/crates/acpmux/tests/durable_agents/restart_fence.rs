@@ -127,3 +127,50 @@ async fn an_off_push_waits_for_adoption_when_the_chats_could_not_be_listed() {
     );
     std::fs::remove_file(sessions.join("a-link")).unwrap();
 }
+
+/// An off push still waiting for adoption when its daemon ends. A stop answers that the daemon is
+/// restarting, never that the push was applied. However the daemon ended, the next one has the
+/// off as it starts and ends the host, with no push of its own.
+#[tokio::test]
+async fn an_off_push_its_daemon_did_not_finish_holds_from_the_next_start() {
+    for crash in [false, true] {
+        let tag = if crash { "rfencecrash" } else { "rfencestop" };
+        let (mut daemon, session, _) = an_answer_queued_in_its_host(tag).await;
+        let host_pid = daemon.host_record(&session)["host_pid"].as_i64().unwrap();
+        daemon.env.push(("ACPMUX_TEST_DELAY_LOAD_LOGS_MS".into(), "10000".into()));
+        daemon.start();
+        let mut rpc = daemon.rpc().await;
+        let mut push = mdm_off_push();
+        push["promptSuggestions"] = json!(false);
+        push["promptSuggestionsManaged"] = json!(true);
+        let push = tokio::spawn(async move { rpc.reply("_acpmux/chat_settings", push).await });
+        // The push keeps its values, then waits.
+        let file = daemon.home.join("start-mode.json");
+        let kept = || -> Value {
+            std::fs::read(&file)
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default()
+        };
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while kept()["fullAccessManaged"] != json!(false) {
+            assert!(Instant::now() < deadline, "the push kept nothing: {}", kept());
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(kept()["promptSuggestionsManaged"], false, "kept after the wait: {}", kept());
+        if crash {
+            daemon.sigkill();
+            push.abort();
+        } else {
+            daemon.sigterm();
+            let reply = push.await.unwrap();
+            assert_eq!(reply["error"]["data"]["reason"], "daemon.restarting", "{reply}");
+        }
+        assert!(alive(host_pid), "the host ended with its daemon, so nothing is left to test");
+
+        daemon.env.pop();
+        daemon.start();
+
+        assert!(gone_within(host_pid, Duration::from_secs(10)), "the next daemon forgot the off");
+    }
+}

@@ -190,8 +190,10 @@ impl Hub {
 
     /// The app's push of `sessions.allowFullAccess` (`_acpmux/chat_settings`): the value MDM or
     /// the team policy forces, `None` when nothing forces it. Tells watchers (the pane's mode
-    /// menu, `_acpmux/start_mode`) when it changed.
-    pub async fn apply_full_access_push(&self, managed: Option<bool>) {
+    /// menu, `_acpmux/start_mode`) when it changed. False when the daemon stops before an off is
+    /// carried out: a stop cuts the start's adoption short, and a host it did not reach lives on until
+    /// the next daemon, which reads the kept value, adopts it.
+    pub async fn apply_full_access_push(&self, managed: Option<bool>) -> bool {
         // One push at a time, its teardown included: a later push (an unset) never lands while
         // an off push still ends what runs in full access (review 36 of #23322).
         let _one = self.full_access_pushes.lock().await;
@@ -211,7 +213,9 @@ impl Hub {
         // it: a second push may otherwise return while an ask still decides under the old bound.
         if after.full_access_managed == Some(false) {
             self.full_access_turned_off(before.full_access_managed != Some(false)).await;
+            return !self.shutting_down();
         }
+        true
     }
 
     /// The `agents.promptSuggestions` MDM or the team policy forces (`None`: nothing forces it),

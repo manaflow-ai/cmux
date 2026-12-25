@@ -160,6 +160,40 @@ async fn a_listed_chat_waits_for_late_host_readoption_before_prompting() {
         .expect("adoption completion releases the prompt");
 }
 
+/// A push of the off waits for the start's adoption. A stop cuts the adoption short with a host
+/// possibly still running, so the push says it was not carried out.
+#[tokio::test]
+async fn an_off_push_that_waits_for_adoption_is_not_applied_once_the_daemon_stops() {
+    let hub = hub();
+    hub.adoption_ready.send_replace(false);
+    let waiting = hub.adoption_ready.receiver_count();
+    let mut push = std::pin::pin!(hub.apply_full_access_push(Some(false)));
+    let first = std::future::poll_fn(|cx| std::task::Poll::Ready(push.as_mut().poll(cx))).await;
+    assert!(first.is_pending(), "the push did not wait for adoption");
+    assert_eq!(hub.adoption_ready.receiver_count(), waiting + 1, "it waits for something else");
+
+    // The daemon's stop: the fence, then the startup is aborted, which drops its mark.
+    hub.begin_shutdown();
+    drop(AdoptionReady(&hub.adoption_ready));
+
+    assert!(!push.await, "the push was answered as applied while the daemon stopped");
+    assert_eq!(hub.full_access_managed(), Some(false), "the next daemon still finds the off");
+}
+
+/// With no stop, the same push is applied when adoption ends.
+#[tokio::test]
+async fn an_off_push_that_waits_for_adoption_is_applied_when_it_ends() {
+    let hub = hub();
+    hub.adoption_ready.send_replace(false);
+    let mut push = std::pin::pin!(hub.apply_full_access_push(Some(false)));
+    let first = std::future::poll_fn(|cx| std::task::Poll::Ready(push.as_mut().poll(cx))).await;
+    assert!(first.is_pending(), "the push did not wait for adoption");
+
+    drop(AdoptionReady(&hub.adoption_ready));
+
+    assert!(push.await);
+}
+
 #[test]
 fn the_error_says_what_each_phase_is_doing() {
     let wait = std::time::Duration::from_secs(1);
