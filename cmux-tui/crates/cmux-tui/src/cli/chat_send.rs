@@ -9,7 +9,8 @@
 //! - a `HOST/NAME` session (what `cmux chat --on MACHINE` answers for a joined machine) goes
 //!   to acpmux as `acpmux send HOST/NAME`, which reaches it through the mesh hub (or a peer link);
 //! - any other session is this machine's: `cmux agents chat send SESSION`, which says when no
-//!   chat has that id.
+//!   chat has that id. One that moved to Cloud refuses there, and the prompt goes to its Cloud
+//!   thread (cloud_v2.rs).
 //!
 //! `--on here|vm:ID|NAME|MACHINE|joined:ID` names the place instead, without the lookup.
 //! `cmux chat send --to …` stays the message to a Chief, a person or a group (chief/chat_scope.rs).
@@ -21,6 +22,7 @@
 //! wait HOST/NAME` waits for a chat on another machine; `cmux chat read|wait --to …` stays the
 //! Chief's.
 
+mod cloud_v2;
 #[cfg(test)]
 mod tests;
 
@@ -47,7 +49,8 @@ Without SESSION (or with `last`) it goes to the last chat this terminal started 
   cmux chat --on vm:new 'Run the tests'
   cmux chat send -w 'Now fix the failing one'
 
-  --on TARGET        Where the chat runs, when the app does not show it: here, vm:ID|NAME,
+  --on TARGET        Where the chat runs, when the app does not show it: here, vm:ID|NAME or
+                     cloud (a chat that moved to Cloud needs no --on),
                      a joined machine by its name or joined:ID, or a machine acpmux reaches
                      (`cmux acp machine ls`) by its name
   -w, --wait         Wait for the turn to end and print the reply (here, on a Cloud VM or
@@ -142,6 +145,11 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     }
     if send.wait
         && let Some(code) = ends_on_signal()
+    {
+        return Some(code);
+    }
+    if send.on.as_deref().is_some_and(cloud_v2::names_cloud)
+        && let Some(code) = cloud_v2::send(&global, &send)
     {
         return Some(code);
     }
@@ -644,7 +652,9 @@ fn here(global: &GlobalArgs, send: &Send) -> i32 {
     if send.wait {
         let timeout = send.timeout.unwrap_or(turn::DEFAULT_TIMEOUT).min(turn::MAX_TIMEOUT);
         let begin = Begin::Send { session: send.session.clone(), text: send.text.clone() };
-        return turn::run(global, &begin, timeout);
+        return turn::run_unless(global, &begin, timeout, |receipt| {
+            cloud_v2::follow(global, send, receipt)
+        });
     }
     if send.timeout.is_some() {
         return usage_failure(
@@ -654,7 +664,8 @@ fn here(global: &GlobalArgs, send: &Send) -> i32 {
     }
     let mut words = chat_start::global_words(global);
     words.extend(["agents", "chat", "send", &send.session, "--", &send.text].map(str::to_owned));
-    super::agents::run_if_requested(&words).unwrap_or(2)
+    super::agents::run_unless(&words, |receipt| cloud_v2::follow(global, send, receipt))
+        .unwrap_or(2)
 }
 
 /// `acpmux send HOST/NAME` with the prompt: through the hub for a joined machine, whose answer

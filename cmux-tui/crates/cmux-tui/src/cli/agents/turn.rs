@@ -477,8 +477,26 @@ pub(in crate::cli) fn report(outcome: &Outcome, output: OutputMode) -> i32 {
 
 /// The run against this machine's app and acpmux.
 pub(in crate::cli) fn run(global: &GlobalArgs, begin: &Begin, timeout: Duration) -> i32 {
+    run_unless(global, begin, timeout, |_| None)
+}
+
+/// [`run`], but a prompt the chat refused goes to `refused` first (the send's receipt): an exit
+/// from it is the command's.
+pub(in crate::cli) fn run_unless(
+    global: &GlobalArgs,
+    begin: &Begin,
+    timeout: Duration,
+    refused: impl FnOnce(&Value) -> Option<i32>,
+) -> i32 {
     let mut port = Live { global, backend: mcp::cli_backend(global.clone()), found: None };
-    report(&run_turn(&mut port, begin, timeout), global.output)
+    let outcome = run_turn(&mut port, begin, timeout);
+    if let Outcome::Failed { error, .. } = &outcome
+        && error["code"] == "chat.send_failed"
+        && let Some(code) = error.pointer("/details/receipt").and_then(refused)
+    {
+        return code;
+    }
+    report(&outcome, global.output)
 }
 
 struct Live<'a, B> {
