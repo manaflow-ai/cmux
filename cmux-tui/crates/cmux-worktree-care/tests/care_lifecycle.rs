@@ -602,7 +602,7 @@ fn care_an_old_archive_with_the_only_copy_of_something_stays() {
 
     let mut expired = whole_pass(&base, &store, unguarded()).expired;
     expired.sort();
-    let mut gone = vec![branched.id.clone(), pushed.id.clone()];
+    let mut gone = vec![branched.id.clone(), pushed.id];
     gone.sort();
     assert_eq!(expired, gone);
     assert!(!branched.bundle.as_ref().unwrap().exists());
@@ -646,7 +646,7 @@ fn care_an_old_archive_stays_while_its_repository_cannot_be_asked() {
     assert!(whole_pass(&base, &store, guarded_under(&main)).expired.is_empty());
     assert!(bundle.exists());
     // Asked at last: the branch has the commit.
-    assert_eq!(whole_pass(&base, &store, unguarded()).expired, vec![archived.id.clone()]);
+    assert_eq!(whole_pass(&base, &store, unguarded()).expired, vec![archived.id]);
     assert!(!bundle.exists());
 }
 
@@ -804,7 +804,7 @@ fn pr_archive_preserves_late_writes_and_restores_the_linked_checkout() {
     assert!(item.outcome.as_ref().unwrap().ok, "{:?}", item.outcome);
     assert!(!wt.exists());
     let manifest = store.find("cmux/pr").unwrap();
-    assert!(archive::expire(&store, u64::MAX, 0).unwrap().is_empty());
+    assert!(archive::expire(&store, u64::MAX, 0, &|_| false).unwrap().is_empty());
     std::fs::create_dir(&wt).unwrap();
     assert!(restore(&store, &manifest, None).is_err());
     std::fs::remove_dir(&wt).unwrap();
