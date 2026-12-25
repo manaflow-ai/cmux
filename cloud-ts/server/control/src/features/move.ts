@@ -226,10 +226,10 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
   }
 
   /** The machine a chat's thread runs on, linked and awake; a new one if the old one is gone. */
-  async function machineFor(t: ThreadInfo, size: ToCloudRequest["size"], teamId: string | null): Promise<string> {
+  async function machineFor(t: ThreadInfo, size: ToCloudRequest["size"], chat: Row): Promise<string> {
     let m = t.machineId ? ctx.control.getMachine(t.machineId) : undefined;
     if (!m || m.state === "deleted" || m.state === "error") {
-      const made = await ctx.control.createMachine({ size: size ?? "sm", teamId });
+      const made = await ctx.control.createMachine({ size: size ?? "sm", teamId: chat.team_id, ownerId: chat.owner_id });
       ctx.control.updateThread(t.id, { machineId: made.id });
       return made.id;
     }
@@ -266,7 +266,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       pipelined = !!req.prompt;
       if (!pipelined) await waitStarted(t.id);
     } else {
-      const machineId = await machineFor(t, req.size, chat.team_id);
+      const machineId = await machineFor(t, req.size, chat);
       const body: MachineRestoreRequest = { chatId: chat.id, sessionId: t.sessionId, manifest, skipUserTurns: userTurns(t.id) };
       const r = await ctx.requestMachine<MachineRestoreResponse>(machineId, MOVE_NS, "restore", body, startTimeoutMs);
       ctx.control.updateThread(t.id, { cwd: r.cwd, status: "starting" });
@@ -405,19 +405,19 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
         let machineId: string;
         const t = r.thread_id ? ctx.control.getThread(r.thread_id) : undefined;
         if (t) {
-          machineId = await machineFor(t, b.size, r.team_id);
+          machineId = await machineFor(t, b.size, r);
         } else if (b.machineId) {
           const m = ctx.control.getMachine(b.machineId);
           if (m && !visibleTo(rc.principal, m.teamId)) throw new Error(`no machine ${b.machineId}`); // same check as to-cloud
           if (!m || m.state === "deleted" || m.state === "error") {
-            const made = await ctx.control.createMachine({ size: b.size ?? "sm", teamId: r.team_id });
+            const made = await ctx.control.createMachine({ size: b.size ?? "sm", teamId: r.team_id, ownerId: r.owner_id });
             machineId = made.id;
           } else {
             if (m.state === "paused") await ctx.control.resumeMachine(m.id);
             machineId = m.id;
           }
         } else {
-          machineId = (await ctx.control.createMachine({ size: b.size ?? "sm", teamId: r.team_id })).id;
+          machineId = (await ctx.control.createMachine({ size: b.size ?? "sm", teamId: r.team_id, ownerId: r.owner_id })).id;
         }
         const probe = await ctx.requestMachine<MachineReadyResponse>(machineId, MOVE_NS, "ready", { agent: r.agent }, 15_000);
         if (!probe.ok) return fail(422, probe.code, probe.message, probe.details);
@@ -473,7 +473,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           if (existing) {
             return json({ transferId: existing.id, manifest: JSON.parse(existing.manifest) as MoveManifest, chat: toChat(r) } satisfies BackBeginResponse);
           }
-          const machineId = await machineFor(t, undefined, r.team_id);
+          const machineId = await machineFor(t, undefined, r);
           const out = await ctx.requestMachine<MachineExportResponse>(
             machineId, MOVE_NS, "export", { chatId: r.id, sessionId: t.sessionId, haves: (b.haves ?? []).slice(0, 64) }, startTimeoutMs,
           ); // prettier-ignore

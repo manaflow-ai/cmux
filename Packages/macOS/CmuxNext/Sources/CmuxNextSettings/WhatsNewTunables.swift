@@ -20,7 +20,7 @@ public nonisolated enum WhatsNewDesign: String, Sendable, CaseIterable, TunableC
 public nonisolated struct WhatsNewTunables {
     public nonisolated init() {}
     public static let design = Tunable<WhatsNewDesign>.choice(
-        "whatsNew.design", PageTunables.section, "What's New design",
+        "whatsNew.design", TunableSection.pages, "What's New design",
         help: "Design of the What's New page. Applies the next time the page opens.",
         default: .sheet, code: "WhatsNewTunables.design")
 
