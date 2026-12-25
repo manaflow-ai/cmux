@@ -65,7 +65,7 @@ public final class HostPressureGaugesView: NSStackView {
         let level = gauge.level
         let value = label(percentText(gauge.percent), font: theme.captionDigitsFont, ink: .primary, theme: theme, color: { theme.levelColor(level) })
         let chip = HostPressureGaugeChip(views: [name, value], theme: theme)
-        chip.themedToolTip = gauge.detail
+        theme.setToolTip(chip, gauge.detail)
         chip.setAccessibilityElement(true)
         chip.setAccessibilityLabel("\(HostPressureGaugeStrings.name(gauge.kind)) \(percentText(gauge.percent)), \(gauge.detail)")
         chip.setAccessibilityIdentifier("cmux.hostPressure.gauge.\(gauge.kind)")

@@ -8,37 +8,38 @@ public struct HostPressureGaugeTheme {
     public var space2: CGFloat
     public var captionFont: NSFont
     public var captionDigitsFont: NSFont
-    public var makeLabel: (String, NSFont, Ink, (() -> NSColor)?) -> NSTextField
-    public var barColors: (NSView, String) -> (track: CGColor, fill: CGColor)
-    public var chipFill: (NSView) -> CGColor
-    public var levelColor: (String) -> NSColor
+    public var makeLabel: @MainActor (String, NSFont, Ink, (() -> NSColor)?) -> NSTextField
+    public var barColors: @MainActor (NSView, String) -> (track: CGColor, fill: CGColor)
+    public var chipFill: @MainActor (NSView) -> CGColor
+    public var levelColor: @MainActor (String) -> NSColor
+    public var setToolTip: @MainActor (NSView, String?) -> Void
 
     public init(space1: CGFloat = 4, space2: CGFloat = 8,
                 captionFont: NSFont = .systemFont(ofSize: NSFont.smallSystemFontSize),
                 captionDigitsFont: NSFont = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular),
-                makeLabel: @escaping (String, NSFont, Ink, (() -> NSColor)?) -> NSTextField = Self.defaultLabel,
-                barColors: @escaping (NSView, String) -> (track: CGColor, fill: CGColor) = Self.defaultBarColors,
-                chipFill: @escaping (NSView) -> CGColor = { _ in NSColor.quaternaryLabelColor.cgColor },
-                levelColor: @escaping (String) -> NSColor = Self.defaultLevelColor) {
+                makeLabel: @escaping @MainActor (String, NSFont, Ink, (() -> NSColor)?) -> NSTextField = Self.defaultLabel,
+                barColors: @escaping @MainActor (NSView, String) -> (track: CGColor, fill: CGColor) = Self.defaultBarColors,
+                chipFill: @escaping @MainActor (NSView) -> CGColor = { _ in NSColor.quaternaryLabelColor.cgColor },
+                levelColor: @escaping @MainActor (String) -> NSColor = Self.defaultLevelColor,
+                setToolTip: @escaping @MainActor (NSView, String?) -> Void = { $0.toolTip = $1 }) {
         self.space1 = space1; self.space2 = space2; self.captionFont = captionFont; self.captionDigitsFont = captionDigitsFont
-        self.makeLabel = makeLabel; self.barColors = barColors; self.chipFill = chipFill; self.levelColor = levelColor
+        self.makeLabel = makeLabel; self.barColors = barColors; self.chipFill = chipFill; self.levelColor = levelColor; self.setToolTip = setToolTip
     }
 
     public static let `default` = HostPressureGaugeTheme()
 
-    private static func defaultLevelColor(_ level: String) -> NSColor {
+    public static func defaultLevelColor(_ level: String) -> NSColor {
         switch level { case "critical": .systemRed; case "warn": .systemOrange; default: .systemGreen }
     }
 
-    private static func defaultBarColors(_ view: NSView, _ level: String) -> (CGColor, CGColor) {
+    public static func defaultBarColors(_ view: NSView, _ level: String) -> (track: CGColor, fill: CGColor) {
         (NSColor.quaternaryLabelColor.cgColor, defaultLevelColor(level).cgColor)
     }
 
-    private static func defaultLabel(_ text: String, _ font: NSFont, _ ink: Ink, _ color: (() -> NSColor)?) -> NSTextField {
+    public static func defaultLabel(_ text: String, _ font: NSFont, _ ink: Ink, _ color: (() -> NSColor)?) -> NSTextField {
         let label = NSTextField(labelWithString: text)
         label.font = font
         label.textColor = color?() ?? { switch ink { case .primary: .labelColor; case .secondary: .secondaryLabelColor; case .tertiary: .tertiaryLabelColor } }()
         return label
     }
 }
-
