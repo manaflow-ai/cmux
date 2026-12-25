@@ -63,12 +63,21 @@ function useAnchoredPopover(open: boolean, anchorRef: React.RefObject<HTMLElemen
           : { top, left, width: fitted, maxHeight },
       );
     };
+    let frame = 0;
+    const scheduleReposition = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        reposition();
+      });
+    };
     reposition();
-    window.addEventListener("resize", reposition);
-    window.addEventListener("scroll", reposition, true);
+    window.addEventListener("resize", scheduleReposition, { passive: true });
+    window.addEventListener("scroll", scheduleReposition, { capture: true, passive: true });
     return () => {
-      window.removeEventListener("resize", reposition);
-      window.removeEventListener("scroll", reposition, true);
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener("resize", scheduleReposition);
+      window.removeEventListener("scroll", scheduleReposition, true);
     };
   }, [anchorRef, open, width]);
   return style;
