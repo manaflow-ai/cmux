@@ -8,6 +8,8 @@ use std::sync::OnceLock;
 /// `schemas/keymap/key-styles.json`, the one table the web surfaces import too.
 pub const KEY_STYLES_JSON: &str = include_str!("../../../../schemas/keymap/key-styles.json");
 
+const MAC_DIRECT_LEN: usize = 128;
+
 #[derive(Deserialize)]
 struct StylesFile {
     commands: Vec<String>,
@@ -36,6 +38,32 @@ pub(crate) struct Row {
     pub strokes: Vec<Stroke>,
     pub command: ListCommand,
     pub in_text: bool,
+    pub first_mods_bit: u16,
+}
+
+/// One key style's rows plus precomputed fast-reject masks and `inText` indices.
+#[derive(Debug, Default)]
+pub(crate) struct StyleTable {
+    pub rows: Vec<Row>,
+    pub in_text_indices: Vec<usize>,
+    pub all_first_mods_mask: u16,
+    pub in_text_first_mods_mask: u16,
+}
+
+impl StyleTable {
+    fn from_rows(rows: Vec<Row>) -> Self {
+        let mut in_text_indices = Vec::new();
+        let mut all_first_mods_mask = 0u16;
+        let mut in_text_first_mods_mask = 0u16;
+        for (index, row) in rows.iter().enumerate() {
+            all_first_mods_mask |= row.first_mods_bit;
+            if row.in_text {
+                in_text_indices.push(index);
+                in_text_first_mods_mask |= row.first_mods_bit;
+            }
+        }
+        StyleTable { rows, in_text_indices, all_first_mods_mask, in_text_first_mods_mask }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -45,21 +73,137 @@ pub(crate) struct PhysicalKey {
     pub mac: u16,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Table {
-    pub standard: Vec<Row>,
-    pub vim: Vec<Row>,
-    pub emacs: Vec<Row>,
+    pub standard: StyleTable,
+    pub vim: StyleTable,
+    pub emacs: StyleTable,
     pub keys: Vec<PhysicalKey>,
+    mac_to_key: [u16; MAC_DIRECT_LEN],
+    has_high_mac: bool,
+    code_index: Vec<u16>,
+    code_mask: usize,
+}
+
+impl Default for Table {
+    fn default() -> Self {
+        Table {
+            standard: StyleTable::default(),
+            vim: StyleTable::default(),
+            emacs: StyleTable::default(),
+            keys: Vec::new(),
+            mac_to_key: [u16::MAX; MAC_DIRECT_LEN],
+            has_high_mac: false,
+            code_index: Vec::new(),
+            code_mask: 0,
+        }
+    }
+}
+
+#[inline]
+fn hash_code(bytes: &[u8]) -> usize {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h as usize
 }
 
 impl Table {
-    pub fn rows(&self, style: KeyStyle) -> &[Row] {
+    fn build(standard: Vec<Row>, vim: Vec<Row>, emacs: Vec<Row>, keys: Vec<PhysicalKey>) -> Self {
+        let mut mac_to_key = [u16::MAX; MAC_DIRECT_LEN];
+        let mut has_high_mac = false;
+        let cap = keys.len().saturating_mul(2).max(16).next_power_of_two();
+        let code_mask = cap.saturating_sub(1);
+        let mut code_index = vec![u16::MAX; cap];
+
+        for (index, key) in keys.iter().enumerate() {
+            let Ok(idx16) = u16::try_from(index) else {
+                has_high_mac = true;
+                continue;
+            };
+            if idx16 == u16::MAX {
+                has_high_mac = true;
+                continue;
+            }
+            if let Some(slot) = mac_to_key.get_mut(usize::from(key.mac)) {
+                if *slot == u16::MAX {
+                    *slot = idx16;
+                }
+            } else {
+                has_high_mac = true;
+            }
+            let start = hash_code(key.code.as_bytes()) & code_mask;
+            for step in 0..cap {
+                let pos = (start.wrapping_add(step)) & code_mask;
+                if let Some(slot) = code_index.get_mut(pos) {
+                    if *slot == u16::MAX {
+                        *slot = idx16;
+                        break;
+                    }
+                    if let Some(existing) = keys.get(usize::from(*slot))
+                        && existing.code == key.code
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+
+        Table {
+            standard: StyleTable::from_rows(standard),
+            vim: StyleTable::from_rows(vim),
+            emacs: StyleTable::from_rows(emacs),
+            keys,
+            mac_to_key,
+            has_high_mac,
+            code_index,
+            code_mask,
+        }
+    }
+
+    pub fn style(&self, style: KeyStyle) -> &StyleTable {
         match style {
             KeyStyle::Standard => &self.standard,
             KeyStyle::Vim => &self.vim,
             KeyStyle::Emacs => &self.emacs,
         }
+    }
+
+    #[inline]
+    pub fn find_by_mac(&self, mac: u16) -> Option<&PhysicalKey> {
+        if let Some(&idx) = self.mac_to_key.get(usize::from(mac)) {
+            if idx == u16::MAX {
+                return None;
+            }
+            return self.keys.get(usize::from(idx));
+        }
+        if self.has_high_mac {
+            return self.keys.iter().find(|k| k.mac == mac);
+        }
+        None
+    }
+
+    #[inline]
+    pub fn find_by_code(&self, code: &str) -> Option<&PhysicalKey> {
+        if self.code_index.is_empty() {
+            return None;
+        }
+        let start = hash_code(code.as_bytes()) & self.code_mask;
+        for step in 0..self.code_index.len() {
+            let pos = (start.wrapping_add(step)) & self.code_mask;
+            let &idx = self.code_index.get(pos)?;
+            if idx == u16::MAX {
+                return None;
+            }
+            if let Some(key) = self.keys.get(usize::from(idx))
+                && key.code == code
+            {
+                return Some(key);
+            }
+        }
+        None
     }
 }
 
@@ -89,7 +233,9 @@ fn parse() -> Result<Table, Vec<String>> {
             let strokes: Option<Vec<Stroke>> = row.keys.iter().map(|k| Stroke::parse(k)).collect();
             match strokes {
                 Some(strokes) if !strokes.is_empty() => {
-                    out.push(Row { strokes, command, in_text: row.in_text });
+                    let first_mods_bit =
+                        strokes.first().map_or(0u16, |s| 1u16.wrapping_shl(s.mods.bits()));
+                    out.push(Row { strokes, command, in_text: row.in_text, first_mods_bit });
                 }
                 _ => problems.push(format!("styles.{name}: unreadable keys {:?}", row.keys)),
             }
@@ -109,7 +255,7 @@ fn parse() -> Result<Table, Vec<String>> {
         .into_iter()
         .map(|k| PhysicalKey { code: k.code, qwerty: k.qwerty, mac: k.mac })
         .collect();
-    let table = Table { standard, vim, emacs, keys };
+    let table = Table::build(standard, vim, emacs, keys);
     if problems.is_empty() { Ok(table) } else { Err(problems) }
 }
 

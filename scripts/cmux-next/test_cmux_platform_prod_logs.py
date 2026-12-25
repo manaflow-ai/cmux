@@ -217,6 +217,29 @@ class GuardTests(unittest.TestCase):
                          [{"log": {"key_refused": True, "msg": msg, "why": "expired"}, "machines": 2}])
         self.assertNotRegex(json.dumps([head, rows]), r"vm_|aaaa|\"machine\"")
 
+    def test_a_plan_read_with_no_account_counts_its_teams_and_names_none(self):
+        msg = "cloud.entitlement.no_stack_user"
+        self.assertTrue(logs.count_needle_ok(msg))
+        self.assertEqual(logs.window_needle([msg]), msg)
+        events = [event({"msg": msg, "team": "team_" + c * 20}) for c in "aaab"]
+        for i, e in enumerate(events):
+            e["$metadata"]["id"] = f"n{i}"
+        head, rows = logs.window_totals(events, [msg])
+        self.assertEqual([(r["log"], r["n"]) for r in rows], [({"msg": msg}, 4)])
+        self.assertEqual(head["distinct_teams"], [{"log": {"msg": msg}, "teams": 2}])
+        counted, days = logs.count_totals({msg: (events, 1, 0)}, 1)
+        self.assertEqual((counted["distinct_teams"], counted["per_needle"][msg]["events"]), ({msg: 2}, 4))
+        self.assertNotRegex(json.dumps([head, rows, counted, days]), r"team_|aaaa|\"team\"")
+
+    def test_idle_kept_says_an_update_time_and_the_chat_controllers_clock(self):
+        def kept(**row):
+            row = {"msg": "cloud.idle.kept", "team": TEAM, "machine": VM, "running_s": 90_000, **row}
+            return logs.window_totals([event(row)], ["cloud.idle.kept"])[1][0]["log"]
+
+        self.assertEqual(kept(why="recent", active_at="update", active_s=7_200)["active_at"], "update")
+        self.assertNotIn("active_at", kept(why="recent", active_at="Jane"))
+        self.assertEqual(kept(why="owner_clock")["why"], "owner_clock")
+
     def test_a_taken_key_and_a_refused_sweep_leave_as_fixed_words(self):
         def left(msg, **row):
             rows = logs.window_totals([event({"msg": msg, **row})], [msg])[1]
@@ -1706,6 +1729,38 @@ class CountTests(unittest.TestCase):
         self.assertEqual(sorted((r.get("woken", False), r["n"], r["sums"]["idle_s"]) for r in rows),
                          [(False, 2, 139), (True, 1, 61)])
         self.assertNotIn(VM, json.dumps(rows))
+
+    def test_a_wake_a_restart_cut_off_is_read_by_state_and_age(self):
+        self.assertEqual(logs.window_needle(["cv2.wake.left"]), "cv2.wake.left")
+        self.assertTrue(logs.count_needle_ok("cv2.wake.left"))
+        left = [event({"event": "cv2.wake.left", "state": state, "age_s": age})
+                for state, age in (("resuming", 4), ("resuming", 172_800), ("pausing", 7), ("Not A State", 1))]
+        for i, e in enumerate(left):
+            e["$metadata"]["id"] = f"e{i}"
+        _, rows = logs.count_totals({"cv2.wake.left": (left, 1, 0)}, 1)
+        self.assertEqual(sorted((r.get("state", ""), r["n"], r["sums"]["age_s"]) for r in rows),
+                         [("", 1, 1), ("pausing", 1, 7), ("resuming", 2, 172_804)])
+
+    def test_a_failed_agent_install_says_where_and_never_the_machines_words(self):
+        head = "cloud v2 bind: install exec exit"
+        def row(text):
+            got = logs.line({"timestamp": 1, "$metadata": {"message": text}, "source": {"message": text}})
+            return got.get("log")
+        self.assertEqual(logs.window_needle([head]), head)
+        self.assertTrue(logs.count_needle_ok(head))
+        self.assertEqual(
+            row(f"{head} 1, trying again: mv: cannot stat '/home/anna/x/boot.json.new': No such file or directory\n"
+                'cv2-install failed (exit 1) at line 6: mv -f "$d/boot.json.new" "$d/boot.json"'),
+            {"msg": head, "exit": 1, "at_line": 6, "step": "mv", "file": "boot.json", "why": "no_file"})
+        self.assertEqual(
+            row(f"{head} 1, trying again: Failed to connect to bus: Host is down\n"
+                "cv2-install failed (exit 1) at line 90: sudo -n systemctl start x"),
+            {"msg": head, "exit": 1, "at_line": 90, "step": "sudo", "why": "systemd_bus"})
+        self.assertEqual(row(f"{head} 255, trying again: no output"), {"msg": head, "exit": 255, "why": "no_output"})
+        # Words of the machine's own leave nothing but "other".
+        secret = row(f"{head} 7, trying again: anna@example.com token=abc\ncv2-install failed (exit 7) at line 3: hunter2 anna")
+        self.assertEqual(secret, {"msg": head, "exit": 7, "at_line": 3, "step": "other", "why": "other"})
+        self.assertIsNone(row(f"x {head} 1, trying again: no output"))
 
     def test_count_says_whose_plan_paid_included_calls_by_word_only(self):
         paid = "model route: included call paid by"

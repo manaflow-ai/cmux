@@ -89,7 +89,11 @@ impl Shape {
     /// Looks up a key in a sorted `Shape::Object` slice by binary search.
     fn get(&self, key: &str) -> Option<&Shape> {
         let Shape::Object(entries) = self else { return None };
-        entries.binary_search_by(|(k, _)| k.as_ref().cmp(key)).ok().map(|idx| &entries[idx].1)
+        entries
+            .binary_search_by(|(k, _)| k.as_ref().cmp(key))
+            .ok()
+            .and_then(|idx| entries.get(idx))
+            .map(|(_, v)| v)
     }
 }
 
@@ -155,7 +159,7 @@ pub(crate) fn shape_of(v: &Value) -> Shape {
         Value::Object(o) => {
             let entries: Box<[(Box<str>, Shape)]> =
                 o.iter().map(|(k, v)| (k.as_str().into(), shape_of(v))).collect();
-            debug_assert!(entries.windows(2).all(|w| w[0].0 < w[1].0));
+            debug_assert!(entries.windows(2).all(|w| matches!(w, [(a, _), (b, _)] if a < b)));
             Shape::Object(entries)
         }
         Value::Array(a) => Shape::Array(a.iter().map(hash_of).collect()),
@@ -186,26 +190,33 @@ fn diff_inner(
         (Shape::Object(held), Shape::Object(shapes), Value::Object(now)) => {
             let mut patch = Map::new();
             let null = null_hash();
-            let mut hi = 0usize;
-            let mut si = 0usize;
+            let mut held_iter = held.iter().peekable();
+            let mut shape_iter = shapes.iter().peekable();
             for (k, v) in now {
-                while hi < held.len() && held[hi].0.as_ref() < k.as_str() {
-                    let (hk, hv) = &held[hi];
+                while let Some(&(hk, hv)) = held_iter.peek()
+                    && hk.as_ref() < k.as_str()
+                {
                     if omit_removal != Some(hk.as_ref())
                         && !matches!(hv, Shape::Leaf(h) if *h == null)
                     {
                         patch.insert(hk.to_string(), Value::Null);
                     }
-                    hi += 1;
+                    held_iter.next();
                 }
-                while si < shapes.len() && shapes[si].0.as_ref() < k.as_str() {
-                    si += 1;
+                while let Some(&(sk, _)) = shape_iter.peek()
+                    && sk.as_ref() < k.as_str()
+                {
+                    shape_iter.next();
                 }
-                let is = shapes.get(si).filter(|(sk, _)| sk.as_ref() == k.as_str()).map(|(_, s)| s);
-                let was = if hi < held.len() && held[hi].0.as_ref() == k.as_str() {
-                    let entry = &held[hi].1;
-                    hi += 1;
-                    Some(entry)
+                let is = shape_iter
+                    .peek()
+                    .filter(|&&(sk, _)| sk.as_ref() == k.as_str())
+                    .map(|&(_, s)| s);
+                let was = if let Some(&(hk, hv)) = held_iter.peek()
+                    && hk.as_ref() == k.as_str()
+                {
+                    held_iter.next();
+                    Some(hv)
                 } else if let Some((override_key, override_shape)) = kept_override
                     && override_key == k.as_str()
                 {
@@ -229,13 +240,11 @@ fn diff_inner(
                     }
                 }
             }
-            while hi < held.len() {
-                let (hk, hv) = &held[hi];
+            for (hk, hv) in held_iter {
                 if omit_removal != Some(hk.as_ref()) && !matches!(hv, Shape::Leaf(h) if *h == null)
                 {
                     patch.insert(hk.to_string(), Value::Null);
                 }
-                hi += 1;
             }
             (!patch.is_empty()).then_some(Value::Object(patch))
         }
