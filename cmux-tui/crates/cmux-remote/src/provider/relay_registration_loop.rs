@@ -266,9 +266,15 @@ impl RegisterLog {
     }
 }
 
-type PausingAck = oneshot::Sender<()>;
+/// What a live registration loop hears about its VM's pause.
+pub(super) enum PauseWord {
+    /// It is about to pause: close, then answer.
+    Pausing(oneshot::Sender<()>),
+    /// It does not pause after all (the platform took its mark away): register again now.
+    Lifted,
+}
 /// A live registration loop: its slot, and where it hears that its VM pauses.
-type PausingListener = (String, mpsc::UnboundedSender<PausingAck>);
+type PausingListener = (String, mpsc::UnboundedSender<PauseWord>);
 
 /// The live registration loops, for [`announce_registrations_pausing`].
 fn pausing_listeners() -> &'static std::sync::Mutex<Vec<PausingListener>> {
@@ -278,7 +284,7 @@ fn pausing_listeners() -> &'static std::sync::Mutex<Vec<PausingListener>> {
     LISTENERS.get_or_init(Default::default)
 }
 
-fn listen_for_pausing(slot: &str) -> mpsc::UnboundedReceiver<PausingAck> {
+fn listen_for_pausing(slot: &str) -> mpsc::UnboundedReceiver<PauseWord> {
     // A process other than acpmux hears the pause from the platform's mark (relay_pausing_mark.rs).
     relay_pausing_mark::watch_once();
     let (sender, receiver) = mpsc::unbounded_channel();
@@ -298,6 +304,18 @@ pub async fn announce_registrations_pausing(bound: Duration) -> usize {
     announce_pausing_where(bound, |_| true).await
 }
 
+/// Tell every relay registration this process runs that the pause it closed for is not coming.
+pub(super) fn announce_pause_lifted() {
+    announce_lifted_where(|_| true);
+}
+
+pub(super) fn announce_lifted_where(wanted: impl Fn(&str) -> bool) {
+    let listeners = pausing_listeners().lock().unwrap_or_else(|e| e.into_inner());
+    for (_, listener) in listeners.iter().filter(|(slot, _)| wanted(slot)) {
+        let _ = listener.send(PauseWord::Lifted);
+    }
+}
+
 /// [`announce_registrations_pausing`] for the slots `wanted` picks, so a test pauses its own
 /// registration and not those of the tests that run beside it in the same process.
 pub(super) async fn announce_pausing_where(
@@ -315,7 +333,7 @@ pub(super) async fn announce_pausing_where(
     };
     let answered = futures_util::future::join_all(listeners.iter().map(|listener| async move {
         let (ack, answered) = oneshot::channel();
-        if listener.send(ack).is_err() {
+        if listener.send(PauseWord::Pausing(ack)).is_err() {
             return false;
         }
         tokio::time::timeout(bound, answered).await.is_ok_and(|answered| answered.is_ok())
@@ -338,6 +356,8 @@ async fn run_registration_once(
     log: &RegisterLog,
     state: &watch::Sender<RegistrationState>,
 ) -> Result<(), ProviderError> {
+    // From before the sign-in: a pause announced during it closes this registration as soon as it stands.
+    let mut pausing = listen_for_pausing(&config.slot);
     let authentication = authenticate_daemon_control(config, credentials, tls);
     tokio::pin!(authentication);
     let control = tokio::select! {
@@ -380,7 +400,6 @@ async fn run_registration_once(
     let mut check_armed = true;
     let mut nonce = 0_u64;
     let far = || Instant::now() + Duration::from_secs(86_400);
-    let mut pausing = listen_for_pausing(&config.slot);
     loop {
         let next_check = liveness.next_check_at();
         if !check_armed || next_check != check_at {
@@ -389,7 +408,12 @@ async fn run_registration_once(
             check_armed = true;
         }
         let message = tokio::select! {
-            Some(ack) = pausing.recv() => {
+            Some(word) = pausing.recv() => {
+                // Nobody waits for it any more: an announcement from before the VM paused and ran again.
+                let PauseWord::Pausing(ack) = word else { continue };
+                if ack.is_closed() {
+                    continue;
+                }
                 liveness.hold(Instant::now(), wall_now(), pause_close::PARKED_HOLD);
                 state.send_replace(RegistrationState::Registering);
                 drop(renewal.take());

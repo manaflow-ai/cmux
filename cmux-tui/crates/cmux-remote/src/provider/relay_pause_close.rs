@@ -15,8 +15,8 @@ use super::*;
 /// after its mark at the earliest and never waits for this; a relay that does not answer must not
 /// make the pause, or acpmux's hold before it, longer than this.
 pub(super) const PAUSE_CLOSE_WAIT: Duration = Duration::from_millis(300);
-/// The registration comes back after this when no pause followed (the platform refused it, or a
-/// start cancelled it).
+/// The registration comes back after this when no pause followed and the platform did not take its
+/// mark away either (the provider refused the pause).
 pub(super) const PARKED_HOLD: Duration = Duration::from_secs(10);
 
 /// Close `socket` and wait, at most [`PAUSE_CLOSE_WAIT`], until the relay has closed it too: the
@@ -44,7 +44,7 @@ pub(super) async fn close_confirmed(mut socket: RelaySocket) -> Vec<RelayControl
 pub(super) enum Parked {
     /// The VM paused for longer than the circuits from before it live.
     Outlived,
-    /// The VM ran again after a short pause, or none came within [`PARKED_HOLD`].
+    /// The VM ran again after a short pause, or none is coming.
     Again,
     Shutdown,
 }
@@ -54,7 +54,7 @@ pub(super) enum Parked {
 pub(super) async fn parked(
     liveness: &mut Liveness,
     wake: &mut relay_wake::ResumeWake,
-    pausing: &mut mpsc::UnboundedReceiver<oneshot::Sender<()>>,
+    pausing: &mut mpsc::UnboundedReceiver<PauseWord>,
     circuits: &mut IncomingCircuitTasks,
     shutdown: &mut watch::Receiver<bool>,
 ) -> Parked {
@@ -63,7 +63,10 @@ pub(super) async fn parked(
             () = tokio::time::sleep_until(liveness.next_check_at()) => {}
             () = wake.woken() => {}
             _ = circuits.join_next(), if !circuits.is_empty() => continue,
-            Some(ack) = pausing.recv() => {
+            Some(word) = pausing.recv() => {
+                let PauseWord::Pausing(ack) = word else {
+                    return Parked::Again;
+                };
                 // The next pause's mark, with nothing left to close.
                 liveness.hold(Instant::now(), wall_now(), PARKED_HOLD);
                 let _ = ack.send(());

@@ -29,22 +29,37 @@ const ANNOUNCE_BOUND: Duration = Duration::from_secs(2);
 /// Remembers the last mark acted on, so each pause is announced once.
 pub(super) struct MarkWatch {
     seen: Option<SystemTime>,
+    /// A pause was announced and its mark is still there.
+    announced: bool,
+}
+
+/// What a look at the mark says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MarkWord {
+    /// A pause asked for since the last one acted on.
+    Pausing,
+    /// The announced pause's mark is gone: the platform cancelled that pause (cmux-platform
+    /// `pausingMarkLiftCommand`).
+    Lifted,
 }
 
 impl MarkWatch {
     /// Starts past whatever mark is there now: a mark from before this process is no pause of its.
     pub(super) fn starting_at(seen: Option<SystemTime>) -> Self {
-        Self { seen }
+        Self { seen, announced: false }
     }
 
-    /// Whether `mark` (read at `now`) is a pause asked for since the last one acted on.
-    pub(super) fn fresh(&mut self, mark: Option<SystemTime>, now: SystemTime) -> bool {
-        let Some(mark) = mark else { return false };
+    /// What `mark` (read at `now`) says that the last look did not.
+    pub(super) fn look(&mut self, mark: Option<SystemTime>, now: SystemTime) -> Option<MarkWord> {
+        let Some(mark) = mark else {
+            return std::mem::take(&mut self.announced).then_some(MarkWord::Lifted);
+        };
         if self.seen.is_some_and(|seen| mark <= seen) {
-            return false;
+            return None;
         }
         self.seen = Some(mark);
-        now.duration_since(mark).map_or(true, |age| age <= FRESH)
+        self.announced = now.duration_since(mark).map_or(true, |age| age <= FRESH);
+        self.announced.then_some(MarkWord::Pausing)
     }
 }
 
@@ -57,13 +72,24 @@ pub(super) fn watch_once() {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
     STARTED.get_or_init(|| {
         runtime.spawn(async {
-            linux_watch::watch(std::path::PathBuf::from(PAUSING_FILE), LOOK_EVERY, || async {
-                let told = super::announce_registrations_pausing(ANNOUNCE_BOUND).await;
-                tracing::info!(
-                    told,
-                    "relay registrations: the pausing mark; told them the VM pauses"
-                );
-            })
+            linux_watch::watch(
+                std::path::PathBuf::from(PAUSING_FILE),
+                LOOK_EVERY,
+                |word| async move {
+                    if word == MarkWord::Lifted {
+                        super::announce_pause_lifted();
+                        tracing::info!(
+                            "relay registrations: the pausing mark is gone; they connect"
+                        );
+                        return;
+                    }
+                    let told = super::announce_registrations_pausing(ANNOUNCE_BOUND).await;
+                    tracing::info!(
+                        told,
+                        "relay registrations: the pausing mark; told them the VM pauses"
+                    );
+                },
+            )
             .await;
         });
     });
@@ -74,7 +100,7 @@ pub(super) fn watch_once() {}
 
 #[cfg(target_os = "linux")]
 mod linux_watch {
-    use super::MarkWatch;
+    use super::{MarkWatch, MarkWord};
     use std::ffi::CString;
     use std::io::{Error, ErrorKind, Result};
     use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
@@ -118,6 +144,8 @@ mod linux_watch {
                 | libc::IN_MOVED_TO
                 | libc::IN_ATTRIB
                 | libc::IN_MODIFY
+                | libc::IN_DELETE
+                | libc::IN_MOVED_FROM
                 | libc::IN_DELETE_SELF
                 | libc::IN_MOVE_SELF;
             // SAFETY: `owned` is a valid inotify fd and `parent_c` is NUL-terminated.
@@ -207,7 +235,7 @@ mod linux_watch {
 
     pub(super) async fn watch<F, Fut>(path: PathBuf, fallback_poll: Duration, mut on_pause: F)
     where
-        F: FnMut() -> Fut,
+        F: FnMut(MarkWord) -> Fut,
         Fut: Future<Output = ()>,
     {
         let mut watch = MarkWatch::starting_at(mark_at(&path));
@@ -222,8 +250,8 @@ mod linux_watch {
             .ok();
         // Check once after arming inotify so a mark written during watch setup is never missed,
         // while a prior pause's mark from before startup never falsely triggers on restart.
-        if watch.fresh(mark_at(&path), SystemTime::now()) {
-            on_pause().await;
+        if let Some(word) = watch.look(mark_at(&path), SystemTime::now()) {
+            on_pause(word).await;
         }
         loop {
             if let Some(w) = inotify.as_ref() {
@@ -241,8 +269,8 @@ mod linux_watch {
             } else {
                 tokio::time::sleep(fallback_poll).await;
             }
-            if watch.fresh(mark_at(&path), SystemTime::now()) {
-                on_pause().await;
+            if let Some(word) = watch.look(mark_at(&path), SystemTime::now()) {
+                on_pause(word).await;
             }
         }
     }
@@ -258,13 +286,26 @@ mod tests {
     fn each_new_mark_is_announced_once_and_an_old_one_never() {
         let t0 = SystemTime::UNIX_EPOCH + S(1_000_000);
         let mut watch = MarkWatch::starting_at(Some(t0));
-        assert!(!watch.fresh(Some(t0), t0 + S(1)));
-        assert!(!watch.fresh(None, t0 + S(1)));
-        assert!(watch.fresh(Some(t0 + S(10)), t0 + S(10)));
-        assert!(!watch.fresh(Some(t0 + S(10)), t0 + S(11)));
-        assert!(!watch.fresh(Some(t0 + S(20)), t0 + S(20) + FRESH + S(1)));
-        assert!(watch.fresh(Some(t0 + S(100)), t0 + S(100)));
-        assert!(MarkWatch::starting_at(None).fresh(Some(t0), t0));
+        assert_eq!(watch.look(Some(t0), t0 + S(1)), None);
+        assert_eq!(watch.look(None, t0 + S(1)), None);
+        assert_eq!(watch.look(Some(t0 + S(10)), t0 + S(10)), Some(MarkWord::Pausing));
+        assert_eq!(watch.look(Some(t0 + S(10)), t0 + S(11)), None);
+        assert_eq!(watch.look(Some(t0 + S(20)), t0 + S(20) + FRESH + S(1)), None);
+        assert_eq!(watch.look(Some(t0 + S(100)), t0 + S(100)), Some(MarkWord::Pausing));
+        assert_eq!(MarkWatch::starting_at(None).look(Some(t0), t0), Some(MarkWord::Pausing));
+    }
+
+    /// A start that cancels a pause takes its mark away, once: said once, and only of a pause that
+    /// was announced. The next pause's mark is a new one.
+    #[test]
+    fn a_mark_taken_away_lifts_the_pause_it_announced() {
+        let t0 = SystemTime::UNIX_EPOCH + S(1_000_000);
+        let mut watch = MarkWatch::starting_at(Some(t0));
+        assert_eq!(watch.look(None, t0 + S(5)), None);
+        assert_eq!(watch.look(Some(t0 + S(10)), t0 + S(10)), Some(MarkWord::Pausing));
+        assert_eq!(watch.look(None, t0 + S(11)), Some(MarkWord::Lifted));
+        assert_eq!(watch.look(None, t0 + S(12)), None);
+        assert_eq!(watch.look(Some(t0 + S(60)), t0 + S(60)), Some(MarkWord::Pausing));
     }
 
     #[cfg(target_os = "linux")]
@@ -288,14 +329,17 @@ mod tests {
         let hits = Arc::new(AtomicUsize::new(0));
         let notify = Arc::new(tokio::sync::Notify::new());
         let (h, n) = (hits.clone(), notify.clone());
-        let task =
-            tokio::spawn(linux_watch::watch(mark.clone(), Duration::from_secs(3600), move || {
+        let task = tokio::spawn(linux_watch::watch(
+            mark.clone(),
+            Duration::from_secs(3600),
+            move |word| {
                 let (h, n) = (h.clone(), n.clone());
                 async move {
-                    h.fetch_add(1, Ordering::SeqCst);
+                    h.fetch_add(if word == MarkWord::Pausing { 1 } else { 10 }, Ordering::SeqCst);
                     n.notify_one();
                 }
-            }));
+            },
+        ));
 
         tokio::time::sleep(Duration::from_millis(20)).await;
         std::fs::write(dir.join("unrelated"), b"x").unwrap();
@@ -313,6 +357,12 @@ mod tests {
             .await
             .expect("inotify must wake immediately on pausing mark rename");
         assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        std::fs::remove_file(&mark).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), notify.notified())
+            .await
+            .expect("inotify must wake immediately when the mark is taken away");
+        assert_eq!(hits.load(Ordering::SeqCst), 11);
 
         task.abort();
         let _ = task.await;
