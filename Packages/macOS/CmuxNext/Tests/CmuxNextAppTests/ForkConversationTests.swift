@@ -121,21 +121,30 @@ struct ForkConversationTests {
         #expect(AgentHandlers.terminalFork(Self.hooked("kiro", id: "x")) == .unsupported)
     }
 
-    /// u18673: every new fork destination is a CLI verb, an MCP tool and a palette row, as the
-    /// other destinations are. Since the pointer-menu redesign (#76346) no destination is its own
-    /// catalog context-menu row: the right-click menu offers each one in its Fork Conversation To
-    /// submenu (``AgentForkMenu``), as it offers the split destinations.
-    @Test(arguments: ["palette.forkAgentConversationNewColumnRight", "palette.forkAgentConversationNewColumnLeft",
-                      "palette.forkAgentConversationNewRow"])
-    func aStripDestinationIsOfferedOnEverySurface(id: String) throws {
-        let descriptor = try #require(ActionCatalog.all.first { $0.id == ActionID(rawValue: id) })
-        #expect(descriptor.cliName.hasPrefix("agent fork-conversation-to-new-"))
+    /// u18673: every fork destination is a CLI verb, an MCP tool and a palette row, and none is its own
+    /// catalog context-menu row (the pointer-menu redesign, #76346). The Fork Conversation To submenu
+    /// (``AgentForkMenu``) offers the four split directions, each once, and no other destination (#86436).
+    @Test(arguments: destinations.map(\.0))
+    func aDestinationIsOfferedOnEverySurfaceAndOnlyASplitInTheSubmenu(id: ActionID) throws {
+        let descriptor = try #require(ActionCatalog.all.first { $0.id == id })
+        #expect(descriptor.cliName.hasPrefix("agent fork-conversation-"))
         #expect(descriptor.surfacePlan.cli == .offered)
         #expect(descriptor.surfacePlan.mcp == .offered)
         #expect(descriptor.surfacePlan.palette == .offered)
         #expect(descriptor.surfacePlan.contextMenuExemption == .pointerMenuTrim, "a catalog menu row besides the submenu")
+        let split: Set<ActionID> = ["palette.forkAgentConversationRight", "palette.forkAgentConversationLeft",
+                                    "palette.forkAgentConversationTop", "palette.forkAgentConversationBottom"]
         let submenu = AgentForkMenu.groups.joined().map(\.actionID)
-        #expect(submenu.filter { $0 == descriptor.id }.count == 1, "the Fork Conversation To submenu does not offer \(id)")
+        #expect(submenu.filter { $0 == id }.count == (split.contains(id) ? 1 : 0),
+                "the Fork Conversation To submenu offers \(submenu)")
+    }
+
+    /// A strip destination's CLI verb names the new column or row it opens.
+    @Test(arguments: ["palette.forkAgentConversationNewColumnRight", "palette.forkAgentConversationNewColumnLeft",
+                      "palette.forkAgentConversationNewRow"])
+    func aStripDestinationsVerbNamesItsNewColumnOrRow(id: String) throws {
+        let descriptor = try #require(ActionCatalog.all.first { $0.id == ActionID(rawValue: id) })
+        #expect(descriptor.cliName.hasPrefix("agent fork-conversation-to-new-"))
     }
 
     /// A terminal agent's fork opens its new terminal where the destination says: a strip column
