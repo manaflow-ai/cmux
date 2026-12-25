@@ -546,3 +546,75 @@ fn a_bg_reference_names_the_same_task_as_its_id() {
         "tool_name": "TaskStop", "tool_input": {"task_id": "bg:3f2a9c1d0e4b"}}));
     assert!(stop.is_some(), "TaskStop on a bg: reference gets the acpmux bg stop answer");
 }
+
+/// A subagent that ends while a task it started runs is held until it waited for the task's
+/// end (`subagent_stop_hold`): before, the end went to its lead, who sent it back to the
+/// subagent, three lead wakes for one result (goal wakes-per-landed-pr, 2026-12-13).
+#[cfg(unix)]
+#[test]
+fn a_subagent_stop_is_held_while_its_own_task_runs() {
+    use std::os::fd::AsRawFd;
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("bg").join("chat1");
+    std::fs::create_dir_all(&dir).unwrap();
+    let record = |id: &str, agent: &str, ended_at: Option<u64>| crate::bg_run::Record {
+        id: id.into(),
+        session_id: "chat1".into(),
+        command: "cmux-gh wait pr o/r#1 --until merged".into(),
+        description: Some("Wait for #1".into()),
+        notify: true,
+        ended_at,
+        subagent: Some(json!({"id": agent, "type": "general-purpose"})),
+        ..Default::default()
+    };
+    for (id, agent, ended) in [
+        ("bg-aaaaaaaaaaaa", "agent1", None),
+        ("bg-bbbbbbbbbbbb", "agent2", None),
+        ("bg-cccccccccccc", "agent1", Some(1)),
+    ] {
+        crate::bg_run::write_record(&dir, &record(id, agent, ended)).unwrap();
+    }
+    let lock = |id: &str| {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(crate::bg_run::lock_path(&dir, id))
+            .unwrap();
+        // SAFETY: flock on a descriptor this test owns.
+        assert_eq!(unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+        file
+    };
+    let (runner_a, runner_b) = (lock("bg-aaaaaaaaaaaa"), lock("bg-bbbbbbbbbbbb"));
+    let stop = |agent: Option<&str>| {
+        let mut input = json!({"hook_event_name": "SubagentStop"});
+        if let Some(agent) = agent {
+            input["agent_id"] = json!(agent);
+        }
+        answer(home.path(), "chat1", input)
+    };
+    let stopped = |agent: &str| {
+        crate::subagent_notice::agent_dir(home.path(), "chat1", agent).unwrap().join("stopped")
+    };
+    assert_eq!(stop(None), None, "the lead's own stop is never held");
+    assert_eq!(stop(Some("agent3")), None, "a subagent with no running task ends");
+
+    let hold = stop(Some("agent1")).expect("held while its task runs");
+    assert_eq!(hold["decision"], "block");
+    let reason = hold["reason"].as_str().unwrap();
+    assert!(reason.contains("`bg-aaaaaaaaaaaa` (Wait for #1)"), "{reason}");
+    assert!(reason.contains("run_wait"), "{reason}");
+    assert!(!reason.contains("bg-bbbbbbbbbbbb"), "another subagent's task: {reason}");
+    assert!(!reason.contains("bg-cccccccccccc"), "an ended task: {reason}");
+    assert!(!stopped("agent1").exists(), "a held subagent still reads its notices");
+    for _ in 1..STOP_HOLDS {
+        assert!(stop(Some("agent1")).is_some());
+    }
+    assert_eq!(stop(Some("agent1")), None, "held at most STOP_HOLDS times");
+    assert!(stopped("agent1").exists());
+
+    drop(runner_b);
+    assert_eq!(stop(Some("agent2")), None, "its runner is gone: nothing to wait for");
+    drop(runner_a);
+}
