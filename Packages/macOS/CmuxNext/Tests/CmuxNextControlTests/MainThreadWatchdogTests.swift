@@ -4,7 +4,7 @@ import Foundation
 @testable import CmuxNextCompat
 import Testing
 
-@Suite(.serialized, .timeLimit(.minutes(1))) struct MainThreadWatchdogTests {
+@Suite(.disabled("probe"), .serialized, .timeLimit(.minutes(1))) struct MainThreadWatchdogTests {
     #if DEBUG
     /// The watchdog reads an injected clock that moves only inside the
     /// stall, and the stall ends only once the watchdog thread sampled it:

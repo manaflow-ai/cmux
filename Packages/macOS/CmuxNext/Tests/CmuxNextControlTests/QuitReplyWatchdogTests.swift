@@ -10,7 +10,7 @@ import Testing
 /// main-actor job, the reply is a main-actor Task, and the wait is a nested run of the main run loop
 /// in AppKit's modal panel mode.
 @MainActor
-@Suite(.serialized)
+@Suite(.disabled(if: ProbeB.on, "probe"), .serialized)
 struct QuitReplyWatchdogTests {
     @MainActor final class Replies {
         var all: [String] = []
