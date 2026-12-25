@@ -68,6 +68,16 @@ LARGE_MAC_LAST_RESORT: dict[str, str] = {}
 # docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md; Leo: "A host problem why dont we move them to more
 # macs too?").
 ONE_MACHINE_BY_DESIGN: dict[str, str] = {}
+# Jobs only one owned GUI or session pool can run, and why: "file job" -> (label, reason). Such a job may wait on that
+# pool on every attempt, but asks for exactly that label, and the label stays in LIVE_LABELS (a live runner is behind
+# each one). An entry its job no longer needs fails the test (only_pool_problems()).
+ONLY_POOL_BY_DESIGN: dict[str, tuple[str, str]] = {
+    "stable-next.yml smoke-27": (
+        "mac-gui-std",
+        "cmux#88815: it needs macOS 27 and a GUI session, and no other pool promises both; two release runs that left "
+        "the pool on a re-run met macOS 26.5.2 (50979131975) and a Mac without a session (50669496231)"),
+}
+LIVE_LABELS = ROOT / ".github" / "live-runner-labels.txt"
 
 # One machine: a per-runner glaeda label, or a mini or perf host's name.
 SINGLE_HOST = re.compile(
@@ -497,6 +507,12 @@ def rescued_paths() -> set[str]:
             | owned_pool_sources.watched_paths(script) | owned_pool_sources.unrescued_paths(script))
 
 
+def unwatched(path: str, label: str, rescued: set[str]) -> list[str]:
+    """Why nothing accounts for a job of PATH that stays queued on LABEL, or []."""
+    return [] if path in rescued else [f"{label} is not watched by ci-owned-pool-rescue.yml (main's owned_pool_rescue.py "
+                                       "WATCHED_WORKFLOW_PATHS, or UNRESCUED_WORKFLOW_PATHS with its reason)"]
+
+
 def role_label_problems(path: str, text: str, rescued: set[str]) -> list[str]:
     """Why a runs-on that can take an owned GUI or session label could wait on that one pool with no way off.
 
@@ -525,12 +541,23 @@ def role_label_problems(path: str, text: str, rescued: set[str]) -> list[str]:
             found.append(f"{labels[0]} has no last alternative off the owned pools")
         found += [f"{label} is taken on every attempt, so a re-run queues on it again"
                   for label in ungated_role_labels(expression)]
-    if path not in rescued:
-        found.append(f"{labels[0]} is not watched by ci-owned-pool-rescue.yml (main's owned_pool_rescue.py "
-                     "WATCHED_WORKFLOW_PATHS, or UNRESCUED_WORKFLOW_PATHS with its reason)")
+    found += unwatched(path, labels[0], rescued)
     for placement in dict.fromkeys(ROLE_OUTPUT.findall(text)):
         if f"needs.{placement}.outputs.gui_overflow" not in text:
             found.append(f"reads needs.{placement}'s gui route without its gui_overflow")
+    return found
+
+
+def only_pool_problems(path: str, text: str, label: str, live: set[str], rescued: set[str]) -> list[str]:
+    """Why an ONLY_POOL_BY_DESIGN job may not wait on LABEL alone: it asks for something else too, or nothing serves it."""
+    asked = [unwrap(alternative) for expression in EXPRESSION.findall(text) or [text]
+             for alternative in split_top(unwrap(expression), "||")
+             if conjuncts(alternative)[0] != "github.repository_owner != 'manaflow-ai'"]
+    found = unwatched(path, label, rescued)
+    if asked != [f"'{label}'"]:
+        found.append(f"asks for {' || '.join(asked)}, not for {label} alone: drop its ONLY_POOL_BY_DESIGN entry")
+    if label not in live:
+        found.append(f"{label} is not in {LIVE_LABELS.name}: no live runner is behind the job's only pool")
     return found
 # A pull request from a fork: its own fixed route, before any placement output is read.
 FORK_CLAUSE = "head.repo.full_name != github.repository"
@@ -1118,11 +1145,17 @@ class RunsOnFallbackTests(unittest.TestCase):
 
     def test_an_owned_gui_or_session_label_always_has_a_way_off(self) -> None:
         rescued, failures, seen = rescued_paths(), [], 0
+        live = set(LIVE_LABELS.read_text(encoding="utf-8").split("\n")) if LIVE_LABELS.is_file() else set()
         for path in workflows():
             for job_id, job in (_read_workflow(path).get("jobs") or {}).items():
                 cells = runs_on_cells(job, path.name, job_id)
                 seen += bool(OWNED_ROLE_LABEL.search("\n".join(cells)))
+                only = ONLY_POOL_BY_DESIGN.get(f"{path.name} {job_id}")
                 for text in cells:
+                    if only:
+                        failures += [f"{path.name} {job_id}: {why}" for why in only_pool_problems(
+                            f".github/workflows/{path.name}", text, only[0], live, rescued)]
+                        continue
                     for why in role_label_problems(f".github/workflows/{path.name}", text, rescued):
                         failures.append(f"{path.name} {job_id}: {why}")
         self.assertEqual(failures, [], "a gui or session pool is one queue: it needs a member off it")
@@ -1203,6 +1236,21 @@ class RunsOnFallbackTests(unittest.TestCase):
         self.assertTrue(role_label_problems(here, placed, {here}))
         self.assertEqual(role_label_problems(here, placed.replace(
             "|| github.run_attempt == 1", "|| needs.p.outputs.gui_overflow || github.run_attempt == 1"), {here}), [])
+
+    def test_a_job_with_one_possible_pool_asks_for_that_live_pool_alone(self) -> None:
+        here, fork = ".github/workflows/x.yml", "github.repository_owner != 'manaflow-ai' && 'macos-26'"
+        alone = f"${{{{ {fork} || 'mac-gui-std' }}}}"
+        self.assertEqual(only_pool_problems(here, alone, "mac-gui-std", {"mac-gui-std"}, {here}), [])
+        # The pool lost its last runner: its label left the live set.
+        self.assertIn("no live runner", only_pool_problems(here, alone, "mac-gui-std", {"mac-gui"}, {here})[0])
+        self.assertIn("is not watched by", only_pool_problems(here, alone, "mac-gui-std", {"mac-gui-std"}, set())[0])
+        # Another label, or a way off the pool: the entry no longer describes the job.
+        for text in (f"${{{{ {fork} || 'mac-gui' }}}}",
+                     f"${{{{ {fork} || github.run_attempt == 1 && 'mac-gui-std' || 'blacksmith-6vcpu-macos-26' }}}}"):
+            self.assertIn("drop its ONLY_POOL_BY_DESIGN entry",
+                          only_pool_problems(here, text, "mac-gui-std", {"mac-gui-std"}, {here})[0])
+        # The exception is per job: the same runs-on anywhere else still needs a way off.
+        self.assertTrue(role_label_problems(here, alone, {here}))
 
     def test_no_fixed_blacksmith_leg_comes_before_the_gui_overflow(self) -> None:
         failures, seen = [], 0
