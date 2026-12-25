@@ -9,6 +9,7 @@
 // passive markup in srcdoc with the nonce'd frame script that refuses link clicks, and a frame that
 // leaves its document anyway shows the source. Other dev pages show their source only.
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { SplitEdge, useSplitOpenResize } from "../../../ui/SplitEdge";
 import { useT } from "../i18n";
 import {
@@ -31,7 +32,27 @@ import { renderFrameCSS } from "./renderBase";
 import { copyText } from "./clipboard";
 import { CodeBlock } from "./CodeBlock";
 import { languageLabel } from "./codeBlockModel";
-import { Check, ChevronLeft, ChevronRight, Close, Copy, Pin, SaveTray } from "./icons";
+import {
+  buildInertPrintDocument,
+  downloadArtifactFile,
+  extractMarkdownOutline,
+  scrollToOutlineHeading,
+} from "./artifactOutline";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Close,
+  Copy,
+  FileDoc,
+  Globe,
+  MoreActions,
+  OpenTab,
+  Pin,
+  Retry,
+  SaveTray,
+  SummaryToggle,
+} from "./icons";
 import { Markdown } from "./Markdown";
 import {
   canRender,
@@ -66,6 +87,8 @@ export function ArtifactPanel({
   versions = [opened],
   onClose,
   onSave,
+  onExportPdf,
+  onShare,
   pinned = false,
   onPinChange,
   sourceTitle,
@@ -78,6 +101,10 @@ export function ArtifactPanel({
   onClose(): void;
   /// Unset where the page has no host save panel (a gallery, a test): no Save.
   onSave?: SaveDocument;
+  /** Optional native host callback to print/export the inert script-free snapshot as PDF. */
+  onExportPdf?: (inertHtml: string, suggestedName: string) => Promise<void> | void;
+  /** Optional host callback to share the artifact; falls back to copying a share bundle. */
+  onShare?: (artifact: Artifact, title: string) => Promise<void> | void;
   /** Pin keeps this exact source chat's preview visible while browsing other chats in this pane. */
   pinned?: boolean;
   onPinChange?(pinned: boolean): void;
@@ -114,12 +141,24 @@ export function ArtifactPanel({
     artifact.kind === "markdown" || (artifact.render ? canRender() : artifactCanRender()) || artifactGallery();
   const [tab, setTab] = useState<"preview" | "code">(previews ? "preview" : "code");
   const [copied, setCopied] = useState(false);
+  const [copiedPath, setCopiedPath] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [shared, setShared] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [activeHeadingId, setActiveHeadingId] = useState<string>();
+  const docRef = useRef<HTMLDivElement>(null);
+  const outline = useMemo(
+    () => (artifact.kind === "markdown" ? extractMarkdownOutline(artifact.code) : []),
+    [artifact.kind, artifact.code],
+  );
   const step = (to: number) => {
     heldChoice.current = list[to]!;
     setShown(list[to]!.code);
     setCopied(false);
+    setCopiedPath(false);
     setSaved(false);
+    setShared(false);
   };
   // "Copied" is a moment's confirmation, then the button reads Copy again.
   useEffect(() => {
@@ -127,6 +166,16 @@ export function ArtifactPanel({
     const timer = setTimeout(() => setCopied(false), 1500);
     return () => clearTimeout(timer);
   }, [copied]);
+  useEffect(() => {
+    if (!copiedPath) return;
+    const timer = setTimeout(() => setCopiedPath(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copiedPath]);
+  useEffect(() => {
+    if (!shared) return;
+    const timer = setTimeout(() => setShared(false), 1500);
+    return () => clearTimeout(timer);
+  }, [shared]);
   // Opening the panel narrows the chat and its composer beside it, and closing it widens them again: a
   // split's resize (schemas/layout-motion/contract.json `resize`), one move of each box.
   useSplitOpenResize("side panel");
@@ -160,6 +209,62 @@ export function ArtifactPanel({
   const language = languageLabel(artifact.lang, t);
   const title =
     documentName(artifact) || artifact.path?.split("/").pop() || (artifact.table ? t("artifact.table") : language);
+
+  const exportDocument = async () => {
+    const text = jsx
+      ? galleryArtifactDocument((await import("./artifactJsx")).jsxDocument(artifact.code), renderFrameCSS())
+      : artifact.code;
+    const suggested = artifactFileName(artifact);
+    if (onSave) {
+      const outcome = await onSave(text, suggested, artifact.kind).catch(() => "unavailable" as const);
+      setSaved(outcome === "saved");
+      if (outcome === "unavailable") void copyText(artifact.code).then(() => setCopied(true));
+      return;
+    }
+    const ext = artifact.kind === "markdown" ? "md" : artifact.kind === "svg" ? "svg" : "html";
+    const fileName = suggested ? (suggested.includes(".") ? suggested : `${suggested}.${ext}`) : `artifact.${ext}`;
+    if (downloadArtifactFile(text, fileName)) {
+      setSaved(true);
+    } else {
+      void copyText(text).then(() => setCopied(true));
+    }
+  };
+
+  const exportPdf = async () => {
+    const inertHtml = buildInertPrintDocument(artifact, title);
+    const suggested = artifactFileName(artifact) || title;
+    if (onExportPdf) {
+      await onExportPdf(inertHtml, suggested);
+      return;
+    }
+    downloadArtifactFile(
+      inertHtml,
+      `${suggested.replace(/[^a-z0-9._-]+/gi, "-") || "artifact"}-print.html`,
+      "text/html;charset=utf-8",
+    );
+  };
+
+  const shareArtifact = async () => {
+    if (onShare) {
+      await onShare(artifact, title);
+      setShared(true);
+      return;
+    }
+    const header = `# ${title} (v${index + 1})${
+      artifact.path
+        ? `
+Path: ${artifact.path}`
+        : ""
+    }
+
+`;
+    await copyText(header + artifact.code);
+    setShared(true);
+  };
+
+  const showOutlineToggle = artifact.kind === "markdown" && outline.length > 0 && tab === "preview";
+  const showOutlineRail = showOutlineToggle && outlineOpen;
+
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape closes the panel from its tabs, buttons or a focused frame's edge.
     <aside
@@ -191,6 +296,7 @@ export function ArtifactPanel({
       />
       <div className="acpmux-artifact-bar">
         <span className="acpmux-artifact-title">{title}</span>
+        <span className="acpmux-artifact-version-badge">{`v${index + 1}`}</span>
         {pinned && (
           <span className="acpmux-artifact-source">
             {t("sidebar.pinned")}
@@ -269,28 +375,80 @@ export function ArtifactPanel({
               className="cv-iconbtn cv-iconbtn--compact"
               aria-label={saved ? t("artifact.saved") : t("artifact.save")}
               title={saved ? t("artifact.saved") : t("artifact.save")}
-              onClick={() =>
-                void (async () => {
-                  // JSX saves as a standalone offline HTML document; Copy keeps its original source.
-                  const text = jsx
-                    ? galleryArtifactDocument(
-                        (await import("./artifactJsx")).jsxDocument(artifact.code),
-                        renderFrameCSS(),
-                      )
-                    : artifact.code;
-                  return onSave(text, artifactFileName(artifact), artifact.kind);
-                })()
-                  // A host that failed to save is as good as none: copy the document instead.
-                  .catch(() => "unavailable" as const)
-                  .then((outcome) => {
-                    setSaved(outcome === "saved");
-                    if (outcome === "unavailable") void copyText(artifact.code).then(() => setCopied(true));
-                  })
-              }
+              onClick={() => void exportDocument()}
             >
               {saved ? <Check size={14} /> : <SaveTray size={14} />}
             </button>
           )}
+          <button
+            type="button"
+            className="cv-iconbtn cv-iconbtn--compact"
+            aria-label={t("artifact.reload")}
+            title={t("artifact.reload")}
+            onClick={() => setReloadNonce((n) => n + 1)}
+          >
+            <Retry size={14} />
+          </button>
+          {showOutlineToggle && (
+            <button
+              type="button"
+              className="cv-iconbtn cv-iconbtn--compact"
+              aria-label={t("artifact.outline")}
+              title={t("artifact.outline")}
+              aria-pressed={outlineOpen}
+              onClick={() => setOutlineOpen((open) => !open)}
+            >
+              <SummaryToggle size={14} />
+            </button>
+          )}
+          <Menu>
+            <MenuButton
+              className="cv-iconbtn cv-iconbtn--compact"
+              label={t("artifact.moreActions")}
+              data-menu="artifact-actions"
+            >
+              <MoreActions size={14} />
+            </MenuButton>
+            <MenuPopup align="end" label={t("artifact.moreActions")}>
+              <MenuItem data-value="copy" onSelect={() => void copyText(artifact.code).then(() => setCopied(true))}>
+                <span className="acpmux-artifact-menu-row">
+                  <Copy size={14} />
+                  <span>{copied ? t("turn.copied") : t("turn.copy")}</span>
+                </span>
+              </MenuItem>
+              <MenuItem
+                data-value="copy-path"
+                disabled={!artifact.path}
+                onSelect={() => {
+                  if (!artifact.path) return;
+                  void copyText(artifact.path).then(() => setCopiedPath(true));
+                }}
+              >
+                <span className="acpmux-artifact-menu-row">
+                  <Globe size={14} />
+                  <span>{copiedPath ? t("artifact.copiedPath") : t("artifact.copyPath")}</span>
+                </span>
+              </MenuItem>
+              <MenuItem data-value="export" onSelect={() => void exportDocument()}>
+                <span className="acpmux-artifact-menu-row">
+                  <SaveTray size={14} />
+                  <span>{t("artifact.export")}</span>
+                </span>
+              </MenuItem>
+              <MenuItem data-value="export-pdf" onSelect={() => void exportPdf()}>
+                <span className="acpmux-artifact-menu-row">
+                  <FileDoc size={14} />
+                  <span>{t("artifact.exportPdf")}</span>
+                </span>
+              </MenuItem>
+              <MenuItem data-value="share" onSelect={() => void shareArtifact()}>
+                <span className="acpmux-artifact-menu-row">
+                  <OpenTab size={14} />
+                  <span>{shared ? t("artifact.shared") : t("artifact.share")}</span>
+                </span>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
           <button
             type="button"
             className="cv-iconbtn cv-iconbtn--compact"
@@ -301,29 +459,53 @@ export function ArtifactPanel({
           </button>
         </span>
       </div>
-      <div className="acpmux-artifact-body">
-        {tab === "code" || !previews ? (
-          <CodeBlock code={artifact.code} lang={artifact.lang} />
-        ) : artifact.kind === "markdown" ? (
-          <div className="acpmux-artifact-doc">
-            {/* Its tables are already open here: they offer no Open into the panel that shows them. */}
-            <InArtifactPanel.Provider value>
-              <Markdown>{artifact.code}</Markdown>
-            </InArtifactPanel.Provider>
-          </div>
-        ) : (
-          // Each version is its own frame: a frame draws the first document it is sent, and a
-          // version with script waits for Run again.
-          <ArtifactFrame
-            key={artifact.identity ?? artifact.code}
-            html={previewHtml(artifact)}
-            code={artifact.code}
-            lang={artifact.lang}
-            title={title}
-            jsx={jsx}
-            render={!!artifact.render}
-            sourceSessionId={sourceSessionId}
-          />
+      <div className="acpmux-artifact-stage">
+        <div className="acpmux-artifact-body" ref={docRef}>
+          {tab === "code" || !previews ? (
+            <CodeBlock key={`code-${reloadNonce}`} code={artifact.code} lang={artifact.lang} />
+          ) : artifact.kind === "markdown" ? (
+            <div key={`md-${reloadNonce}`} className="acpmux-artifact-doc">
+              {/* Its tables are already open here: they offer no Open into the panel that shows them. */}
+              <InArtifactPanel.Provider value>
+                <Markdown>{artifact.code}</Markdown>
+              </InArtifactPanel.Provider>
+            </div>
+          ) : (
+            // Each version is its own frame: a frame draws the first document it is sent, and a
+            // version with script waits for Run again.
+            <ArtifactFrame
+              key={`${artifact.identity ?? artifact.code}:${reloadNonce}`}
+              html={previewHtml(artifact)}
+              code={artifact.code}
+              lang={artifact.lang}
+              title={title}
+              jsx={jsx}
+              render={!!artifact.render}
+              sourceSessionId={sourceSessionId}
+            />
+          )}
+        </div>
+        {showOutlineRail && (
+          <nav className="acpmux-artifact-outline" aria-label={t("artifact.outlineTitle")}>
+            <div className="acpmux-artifact-outline__title">{t("artifact.outlineTitle")}</div>
+            <ul className="acpmux-artifact-outline__list">
+              {outline.map((heading) => (
+                <li key={heading.id} className="acpmux-artifact-outline__item" data-level={heading.level}>
+                  <button
+                    type="button"
+                    className="acpmux-artifact-outline__link"
+                    aria-current={activeHeadingId === heading.id ? "location" : undefined}
+                    onClick={() => {
+                      setActiveHeadingId(heading.id);
+                      scrollToOutlineHeading(docRef.current, heading);
+                    }}
+                  >
+                    {heading.text}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </nav>
         )}
       </div>
     </aside>

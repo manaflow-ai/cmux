@@ -46,6 +46,7 @@ export const ArrowRight = glyph("action.go");
 export const Expand = glyph("view.expand");
 export const OpenTab = glyph("view.tab.trailing");
 export const SaveTray = glyph("action.save");
+export const MoreActions = glyph("action.more");
 export const Retry = glyph("action.retry");
 export const AlertCircle = glyph("status.failure");
 export const DoubleCheck = glyph("message.delivered");

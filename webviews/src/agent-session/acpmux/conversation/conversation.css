@@ -1224,6 +1224,235 @@ img.cv-user__image {
   border: 0;
   background: transparent;
 }
+.acpmux-artifact-version-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  height: var(--grid-pill);
+  padding: 0 var(--ds-space-2);
+  border-radius: var(--ds-radius-control);
+  background: var(--acpmux-composer-tray);
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+.acpmux-artifact-menu-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+.acpmux-artifact-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+}
+.acpmux-artifact-outline {
+  flex: 0 0 216px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-3);
+  border-left: 1px solid var(--agent-border);
+  overflow-y: auto;
+}
+.acpmux-artifact-outline__title {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--agent-muted);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+.acpmux-artifact-outline__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+}
+.acpmux-artifact-outline__item[data-level="2"] {
+  padding-left: var(--ds-space-2);
+}
+.acpmux-artifact-outline__item[data-level="3"] {
+  padding-left: var(--ds-space-4);
+}
+.acpmux-artifact-outline__item[data-level="4"] {
+  padding-left: var(--ds-space-5);
+}
+.acpmux-artifact-outline__link {
+  all: unset;
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--grid-half-step) var(--ds-space-2);
+  border-radius: var(--ds-radius-control);
+  font-size: var(--text-detail);
+  color: var(--agent-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+}
+.acpmux-artifact-outline__link:hover,
+.acpmux-artifact-outline__link[aria-current="location"] {
+  background: var(--acpmux-composer-tray);
+  color: var(--agent-text);
+}
+/* ---------- Session Artifact Shelf (SessionArtifactShelf.tsx) ---------- */
+.acpmux-artifact-shelf {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-3);
+  border-bottom: 1px solid var(--agent-border);
+  background: var(--agent-page-bg);
+  color: var(--agent-text);
+  font-family: var(--cv-font);
+}
+.acpmux-artifact-shelf__header {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+.acpmux-artifact-shelf__title {
+  font-size: var(--text-body);
+  font-weight: 600;
+  letter-spacing: var(--text-body--letter-spacing);
+}
+.acpmux-artifact-shelf__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--grid-pill);
+  height: var(--grid-pill);
+  padding: 0 var(--ds-space-1);
+  border-radius: var(--ds-radius-control);
+  background: var(--acpmux-composer-tray);
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
+  margin-right: auto;
+}
+.acpmux-artifact-shelf__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+.acpmux-artifact-shelf__search {
+  flex: 1 1 180px;
+  min-width: 0;
+  height: var(--ds-control-row);
+  padding: 0 var(--ds-space-2);
+  border: 1px solid var(--agent-border);
+  border-radius: var(--ds-radius-control);
+  background: var(--acpmux-composer-tray);
+  color: var(--agent-text);
+  font-family: inherit;
+  font-size: var(--text-detail);
+}
+.acpmux-artifact-shelf__filters {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--grid-half-step);
+}
+.acpmux-artifact-shelf__chip {
+  all: unset;
+  cursor: default;
+  height: var(--grid-pill);
+  padding: 0 var(--ds-space-2);
+  border-radius: var(--ds-radius-control);
+  font-size: var(--text-caption);
+  color: var(--agent-muted);
+}
+.acpmux-artifact-shelf__chip[aria-pressed="true"],
+.acpmux-artifact-shelf__chip:hover {
+  background: var(--acpmux-composer-tray);
+  color: var(--agent-text);
+}
+.acpmux-artifact-shelf__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+  max-height: 240px;
+  overflow-y: auto;
+}
+.acpmux-artifact-shelf__empty {
+  margin: var(--ds-space-2) 0;
+  font-size: var(--text-detail);
+  color: var(--agent-muted);
+}
+.acpmux-artifact-shelf__row {
+  all: unset;
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-height: var(--ds-control-row);
+  padding: var(--grid-half-step) var(--ds-space-2);
+  border-radius: var(--ds-radius-control);
+  cursor: default;
+}
+.acpmux-artifact-shelf__row:hover,
+.acpmux-artifact-shelf__row[data-active] {
+  background: var(--acpmux-composer-tray);
+}
+.acpmux-artifact-shelf__icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  color: var(--agent-muted);
+}
+.acpmux-artifact-shelf__meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.acpmux-artifact-shelf__row-title {
+  font-size: var(--text-detail);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acpmux-artifact-shelf__row-sub {
+  font-size: var(--text-caption);
+  color: var(--agent-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acpmux-artifact-shelf__badges {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+}
+.acpmux-artifact-shelf__badge,
+.acpmux-artifact-shelf__kind {
+  font-size: var(--text-caption);
+  color: var(--agent-muted);
+  font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
+}
+.acpmux-artifact-shelf-trigger {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  height: var(--grid-pill);
+  padding: 0 var(--ds-space-2);
+  border-radius: var(--ds-radius-control);
+  background: var(--acpmux-composer-tray);
+  color: var(--agent-text);
+  font-size: var(--text-caption);
+  font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
+  cursor: default;
+}
+.acpmux-artifact-shelf-trigger[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--agent-border);
+}
 /* A prompt's action row under its bubble's right edge (UserBubble.tsx), as Claude Code desktop's:
    shown while the pointer is over the prompt or a key reached it. Hidden, it keeps its one compact
    line, so pointing at a prompt moves nothing. Its buttons touch, each a 24px square (Claude's). */
@@ -10177,4 +10406,14 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   inset: 0;
   border-radius: var(--surface-card-radius);
   background: var(--ds-surface-card);
+}
+
+.acpmux-artifact-shelf-strip {
+  display: flex;
+  flex-direction: column;
+}
+.acpmux-artifact-shelf-strip__bar {
+  display: flex;
+  align-items: center;
+  padding: var(--grid-half-step) var(--ds-space-3);
 }
