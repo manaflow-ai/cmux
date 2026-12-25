@@ -2,7 +2,7 @@ import { timing } from "./timing.ts";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CloudClient, CloudError } from "@cloud-ts/client";
-import { isInferenceMode, type AgentKind, newId, type MachineSize } from "@cloud-ts/protocol";
+import { isInferenceMode, type AgentKind, newId, type MachineSize, NEW_INFERENCE_CHAT } from "@cloud-ts/protocol";
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
 import { MODEL_LOGIN_EVENT, MODEL_ROUTE_ACCOUNT_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import type { InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
@@ -17,7 +17,7 @@ import { optionsFromEnv } from "./config.ts";
 import { folderStart, resumeProjections } from "./folders.ts";
 import { GithubLogin, defaultMachineSize, gitIdentity } from "./github.ts";
 import { Prewarmer } from "./prewarm.ts";
-import { type ModelLoginSource, commandLogin, envLogin, firstLogin, loginMayGoTo } from "./model-login.ts";
+import { type ModelLoginSource, carriesHistory, commandLogin, envLogin, firstLogin, isParticleModel, loginMayGoTo, sharedDefault } from "./model-login.ts";
 
 // Cloud v2 without the app's window: the commands an agent or a Chief runs to start a chat on a
 // machine, talk to it, run a command there and put the machine away, and the same operations as
@@ -107,7 +107,7 @@ async function putLogin(c: CloudContext, chat: string): Promise<void> {
     const t = await c.ops.thread(chat);
     // A pinned included route never uses a person's BYO credential, including when this
     // CLI is a fresh process after the control plane restarted.
-    if (t.inferenceMode !== undefined) return;
+    if (t.inferenceMode !== undefined || isParticleModel(t.agent, t.model ?? undefined)) return;
     const login = await modelLogin(c)(t.agent, t.model ?? undefined);
     if (login) await c.client.call("PUT", `/v1/model-route/threads/${t.id}/credentials`, { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) });
   } catch {
@@ -137,6 +137,33 @@ async function send(c: CloudContext, a: Json): Promise<Json> {
   if (a.model_login === false) c.noModelLogin = true;
   await Promise.all([putLogin(c, a.chat as string), handAccount(c)]);
   return c.ops.chatSend({ thread: a.chat as string, text: a.prompt as string, steer: a.steer === true, wait: a.wait === true, timeout_s: a.timeout as number | undefined });
+}
+
+/** Resolve a fresh chat while the account's selection is known. The control plane cannot infer sharing
+ * later from an unmarked thread, which could have been created on a different privacy setting. */
+async function startOffer(c: CloudContext, agent: AgentKind, model: string | undefined, prompt: string) {
+  if (agent !== "claude" || (model && !model.includes("/"))) return;
+  const status = await asAccount<InferenceStatus>(c, "GET", "/v1/model-route/inference").catch(() => undefined);
+  const offer = status?.state === "included" && Array.isArray(status.offer)
+    ? status.offer.find((o) => o.agent === agent && (model ? o.model === model : o.preselect === "no_login"))
+    : undefined;
+  if (!offer || status?.state !== "included" || !isInferenceMode(offer.inference_mode)) {
+    // A failed catalog read must not turn an explicit Particle selection into a request on a personal login.
+    if (isParticleModel(agent, model))
+      throw new OpError("inference.unavailable", "This model is unavailable. Check cmux cloud inference status before starting a chat.", EXIT.unavailable);
+    return;
+  }
+  if (offer.credits_required) {
+    if (!model) return;
+    throw new OpError("inference.credits_required", "This model requires prepaid credits. Choose --inference-mode zdr to use them.", EXIT.usage);
+  }
+  if (offer.inference_mode === "free") {
+    if (carriesHistory(prompt)) throw new OpError("inference.new_chat", NEW_INFERENCE_CHAT, EXIT.usage);
+    if (status.retention?.active !== true)
+      throw new OpError("inference.consent_needed", "Check your team's sharing setting and review cmux cloud inference consent before starting a shared-data chat.");
+    if (!model && !sharedDefault(status, offer)) return;
+  } else if (offer.inference_mode === "zdr" && !model) return; // A paid default stays on the plan-only route.
+  return offer;
 }
 
 async function startChat(c: CloudContext, a: Json): Promise<Json> {
@@ -189,13 +216,21 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     if (str(a, "ref") && !repo) extra.repo = { ref: str(a, "ref") };
   }
   // The model login rides with the start as it does from the composer: the chat answers where no team route does.
-  const agent = (str(a, "agent") ?? c.opts.agent) as AgentKind;
+  // Ops.chatStart also accepts --agent <agent>/<model>. Resolve it before choosing a credential.
+  const spec = str(a, "agent") ?? c.opts.agent;
+  const slash = spec.indexOf("/");
+  const agent = (slash < 0 ? spec : spec.slice(0, slash)) as AgentKind;
+  const model = str(a, "model") ?? (slash < 0 ? undefined : spec.slice(slash + 1));
   if (a.model_login === false) c.noModelLogin = true;
-  // An explicit route is served by cmux's included model router. Do not read or forward a
-  // person's BYO credential, which would select their own provider and bypass the route pin.
-  const login = a.model_login !== false && inferenceMode === undefined ? await t.span("cli.model_login", () => modelLogin(c)(agent, str(a, "model"))) : undefined;
+  // A named included model takes priority over a personal login. An unnamed chat uses that
+  // login first and considers the account's free default only when it has no login of its own.
+  const offered = () => startOffer(c, agent, model, str(a, "prompt") ?? "");
+  let offer = model && inferenceMode === undefined ? await offered() : undefined;
+  const login = a.model_login !== false && inferenceMode === undefined && !offer ? await t.span("cli.model_login", () => modelLogin(c)(agent, model)) : undefined;
+  if (!login && !model && inferenceMode === undefined) offer = await offered();
   if (login) extra.credentials = { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) };
-  if (inferenceMode !== undefined) extra.inferenceMode = inferenceMode;
+  const selected = inferenceMode ?? offer?.inference_mode;
+  if (selected) extra.inferenceMode = selected;
   // With no login of its own the chat runs on the plan's included models, which are called as the person.
   await handAccount(c);
   let folder: Awaited<ReturnType<typeof folderStart>> | undefined;
@@ -224,8 +259,8 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   const tStart = performance.now();
   const out = await c.ops.chatStart({
     prompt: str(a, "prompt"),
-    agent: str(a, "agent") ?? c.opts.agent,
-    model: str(a, "model"),
+    agent,
+    model: model ?? offer?.model,
     effort: str(a, "effort"),
     // Nobody sits at a permission card of a chat started here: the agent acts on its own unless told otherwise.
     mode: str(a, "mode") === "default" ? undefined : (str(a, "mode") ?? "bypassPermissions"),

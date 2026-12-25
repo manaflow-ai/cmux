@@ -204,6 +204,19 @@ test("a protected Cloud fork and a resumed draft cannot share their parent’s c
     expect(cold.control.getThread(String(cloud(child).threadId))?.inferenceMode).toBe("free_zdr");
     await b.peer.request("session/resume", { sessionId: parent.sessionId, cwd: "/tmp", mcpServers: [] });
     await expect(share(parent.sessionId)).rejects.toThrow("Start a new chat");
+    await expect(b.peer.request("session/resume", {
+      sessionId: parent.sessionId, cwd: "/tmp", mcpServers: [], _meta: { acpmux: { inferenceMode: "free" } },
+    })).rejects.toThrow("Start a new chat");
+    const follow = (text: string) => b.peer.request("session/prompt", { sessionId: parent.sessionId, prompt: [{ type: "text", text }] });
+    await follow("still private");
+    // Even if a deployment loses the pin in a thread response, a restored session still requires it.
+    b.stop();
+    cold.control.updateThread(source.id, { inferenceMode: undefined });
+    b = bridge(cold, state);
+    await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    await b.peer.request("session/resume", { sessionId: parent.sessionId, cwd: "/tmp", mcpServers: [] });
+    await expect(follow("must not run")).rejects.toThrow("Start a new chat");
+    expect(cold.control.events(source.id).flatMap(({ ev }) => ev.t === "user" ? [ev.text] : [])).toEqual(["private context", "still private"]);
   } finally {
     b.stop();
   }

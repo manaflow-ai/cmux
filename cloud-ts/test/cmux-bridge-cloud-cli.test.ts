@@ -178,6 +178,64 @@ test("a follow-up on a pinned Particle chat does not restore a BYO credential af
   expect(credentialPut).toBe(false);
 });
 
+test("a fresh CLI or MCP chat picks the same free route as the composer without borrowing a personal login", async () => {
+  const model = "particle-ai/particle-1";
+  const second = "moonshotai/kimi-k3.1-pro";
+  const c = cloudContext(env({ ANTHROPIC_API_KEY: "byo-secret", CMUX_CLOUD_V2_AGENT: "claude" }));
+  const seen: Parameters<typeof c.ops.chatStart>[0][] = [];
+  const op = findOp(["start-chat"])!.op;
+  let active = true;
+  let mode = "free";
+  let plan = "free";
+  const start = (extra: Record<string, unknown> = {}) => op.run(c, { github_login: false, prompt: "hello", ...extra });
+  c.client.call = async <T = unknown>(_method: string, path: string) => {
+    if (path !== "/v1/model-route/inference") return {} as T;
+    return {
+      state: "included", included: { plan }, retention: { active },
+      offer: [model, second].map((id) => ({
+        agent: "claude", model: id, inference_mode: mode, credits_required: plan === "free" && mode === "zdr",
+        ...(id === model ? { preselect: "no_login" } : {}),
+      })),
+    } as T;
+  };
+  c.ops.chatStart = async (args) => {
+    seen.push(args);
+    return { thread_id: "th_cli", session_id: "se_cli", machine_id: null, sent: false, exit: 0 };
+  };
+  await start();
+  expect(seen[0]?.extra).toHaveProperty("credentials.env.ANTHROPIC_API_KEY", "byo-secret");
+  await start({ model_login: false });
+  expect(seen[1]).toMatchObject({ model, extra: { inferenceMode: "free" } });
+  await start({ model: second });
+  expect(seen[2]).toMatchObject({ model: second, extra: { inferenceMode: "free" } });
+  expect(seen[2]?.extra).not.toHaveProperty("credentials");
+  await start({ agent: `claude/${model}` });
+  expect(seen[3]).toMatchObject({ agent: "claude", model, extra: { inferenceMode: "free" } });
+  await expect(start({ model, prompt: "<restored_transcript old />" })).rejects.toMatchObject({ code: "inference.new_chat" });
+  active = false;
+  await expect(start({ model })).rejects.toMatchObject({ code: "inference.consent_needed" });
+  mode = "zdr";
+  await expect(start({ model })).rejects.toMatchObject({ code: "inference.credits_required" });
+  expect(seen).toHaveLength(4);
+  mode = "free_zdr";
+  await start({ model });
+  expect(seen[4]).toMatchObject({ model, extra: { inferenceMode: "free_zdr" } });
+  expect(seen[4]?.extra).not.toHaveProperty("credentials");
+  plan = "next_pro";
+  mode = "zdr";
+  await start({ model });
+  expect(seen[5]).toMatchObject({ model, extra: { inferenceMode: "zdr" } });
+  expect(seen[5]?.extra).not.toHaveProperty("credentials");
+  await start({ model_login: false });
+  expect(seen[6]?.extra).not.toHaveProperty("inferenceMode");
+  c.client.call = async <T = unknown>() => ({ state: "unavailable", reason: "upstream" }) as T;
+  await expect(start({ model })).rejects.toMatchObject({ code: "inference.unavailable" });
+  await expect(start({ model: second })).rejects.toMatchObject({ code: "inference.unavailable" });
+  await start({ model: "custom/claude" });
+  expect(seen[7]?.extra).toHaveProperty("credentials.env.ANTHROPIC_API_KEY", "byo-secret");
+  c.auth.close();
+});
+
 test("doctor: the backend, the account, the team and the plan, and never the token", async () => {
   const r = await cloud(["doctor"], env({ CMUX_BUILD_SPACE: "dev:cli-test" }));
   expect(r.code).toBe(0);

@@ -93,15 +93,31 @@ export class CloudClient {
   thread(id: string) {
     return this.call<{ thread: ThreadInfo }>("GET", `/v1/threads/${id}`).then((r) => r.thread);
   }
+  /** Old servers ignore unknown JSON fields and dispatch a prompt immediately. Use a distinct URL for
+   * every pinned write, including retries and resumed turns. Never retry it through the legacy route. */
+  private async threadPost<T>(suffix: string, body: object, mode?: ThreadInfo["inferenceMode"]): Promise<T> {
+    if (mode === undefined) return this.call<T>("POST", `/v1/threads${suffix}`, body);
+    try {
+      return await this.call<T>("POST", `/v1/pinned/threads${suffix}`, body);
+    } catch (e) {
+      if (e instanceof CloudError && (e.noRoute || e.refusal?.code === "route.not_found"))
+        throw new CloudError(409, "This Cloud server does not support the selected inference mode.", false, { code: "inference.unsupported" });
+      throw e;
+    }
+  }
   createThread(req: CreateThreadRequest) {
-    return this.call<{ thread: ThreadInfo }>("POST", "/v1/threads", req).then((r) => r.thread);
+    return this.threadPost<{ thread: ThreadInfo }>("", req, req.inferenceMode).then(({ thread }) => {
+      if (req.inferenceMode !== undefined && thread?.inferenceMode !== req.inferenceMode)
+        throw new CloudError(409, "Cloud did not confirm the selected inference mode.");
+      return thread;
+    });
   }
   events(id: string, since = 0) {
     return this.call<{ events: StoredEvent[] }>("GET", `/v1/threads/${id}/events?since=${since}`).then((r) => r.events);
   }
   /** Sends a prompt; while a turn runs it is queued, or goes into the turn with `steer`. */
-  prompt(id: string, text: string, extra?: { content?: PromptPart[]; steer?: boolean }) {
-    return this.call<{ promptId: string }>("POST", `/v1/threads/${id}/prompt`, { text, ...extra });
+  prompt(id: string, text: string, extra?: { content?: PromptPart[]; steer?: boolean; inferenceMode?: ThreadInfo["inferenceMode"] }) {
+    return this.threadPost<{ promptId: string }>(`/${id}/prompt`, { text, ...extra }, extra?.inferenceMode);
   }
   cancel(id: string) {
     return this.call("POST", `/v1/threads/${id}/cancel`);
@@ -125,7 +141,7 @@ export class CloudClient {
   }
   /** Change a thread's model, effort, mode or another harness setting mid-thread. */
   configure(id: string, patch: { model?: string; inferenceMode?: ThreadInfo["inferenceMode"]; effort?: string; mode?: string; config?: Record<string, string> }) {
-    return this.call("POST", `/v1/threads/${id}/config`, patch);
+    return this.threadPost(`/${id}/config`, patch, patch.inferenceMode);
   }
   unqueue(id: string, promptId: string) {
     return this.call("POST", `/v1/threads/${id}/unqueue`, { promptId });

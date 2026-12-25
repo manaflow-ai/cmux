@@ -65,9 +65,9 @@ beforeAll(() => {
         await (admitGate?.() ?? sleep(SLOW));
         return admitAnswer();
       }
-      if (url.pathname === "/v1/threads" && req.method === "POST") {
+      if ((url.pathname === "/v1/threads" || url.pathname === "/v1/pinned/threads") && req.method === "POST") {
         const now = Date.now();
-        return Response.json({ thread: { id: `th_${calls.length}`, title: "t", machineId: null, sessionId: "s_1", agent: "claude", model: "m1", createdAt: now, lastSeq: 0, status: "starting", marks: {} } });
+        return Response.json({ thread: { id: `th_${calls.length}`, title: "t", machineId: null, sessionId: "s_1", agent: "claude", model: "m1", inferenceMode: body?.inferenceMode, createdAt: now, lastSeq: 0, status: "starting", marks: {} } });
       }
       return Response.json({});
     },
@@ -123,7 +123,7 @@ function bridge(name: string, o: { loginMs?: number; env?: Record<string, string
   return { b, cmux, open, prompt, updates, statePath, logins };
 }
 
-const created = () => calls.find((c) => c.path === "POST /v1/threads");
+const created = () => calls.find((c) => c.path === "POST /v1/threads" || c.path === "POST /v1/pinned/threads");
 const until = async (what: () => unknown, ms = 5000) => {
   const end = Date.now() + ms;
   while (!what()) {
@@ -235,6 +235,7 @@ for (const [name, model, confirmAt, expected] of [
       await select(model);
       void x.prompt(sessionId);
       await until(created);
+      expect(created()!.path).toBe("POST /v1/pinned/threads");
       expect(created()!.body).toMatchObject({ model: `particle/${model}`, inferenceMode: expected });
       expect(created()!.body).not.toHaveProperty("credentials");
       expect(x.logins).toHaveLength(0);
@@ -244,6 +245,23 @@ for (const [name, model, confirmAt, expected] of [
     }
   });
 }
+
+test("a missing or old Cloud catalog cannot send a Particle selection through a personal login", async () => {
+  calls = [];
+  inferenceOffers = [{ agent: "claude", model: "particle-ai/particle-1" }];
+  const x = bridge("particle-catalog-missing");
+  try {
+    const sessionId = await x.open();
+    for (const id of ["particle-ai/particle-1", "deepseek-ai/deepseek-v41-flash-1017", "moonshotai/kimi-k3.1-pro", "particle-ai/glm-5.3-flash"]) {
+      await expect(x.cmux.request("session/set_model", { sessionId, modelId: `claude/${id}` })).rejects.toThrow("model is unavailable");
+    }
+    expect(created()).toBeUndefined();
+    expect(x.logins).toHaveLength(0);
+  } finally {
+    x.b.close();
+    inferenceOffers = [];
+  }
+});
 
 test("only a fresh keyless chat can inherit the opted-in Free default", async () => {
   for (const scenario of ["fresh", "restored", "no-consent", "own-login", "credit-only"] as const) {
