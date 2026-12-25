@@ -98,7 +98,8 @@ class Person(pair.App):
         return call(method, WEB + path, {"authorization": f"Bearer {self.access}", "x-stack-refresh-token": self.refresh, "accept": "application/json", "x-cmux-client": pair.AGENT}, body)
 
     def hub(self, method, path, body=None, team=None):
-        token, until = self.tokens.get("t", ("", 0))
+        token, until = self.tokens.get(team, ("", 0))
+        named = {"x-cmux-team": team} if team else {}
         if time.time() > until - 60:
             s, ch = call("POST", f"{API}/v1/auth/challenge", {}, {"user": self.user, "install": self.install})
             if s != 200:
@@ -106,16 +107,19 @@ class Person(pair.App):
             der = subprocess.run(["openssl", "dgst", "-sha256", "-sign", self.key], input=(ch["message_prefix"] + ch["nonce"]).encode(), check=True, capture_output=True).stdout
             r_len = der[3]; r = der[4:4 + r_len]; rest = der[4 + r_len:]; s_ = rest[2:2 + rest[1]]
             sig = b"".join(p.lstrip(b"\0").rjust(32, b"\0") for p in (r, s_))
-            s, tok = call("POST", f"{API}/v1/auth/token", {}, {"user": self.user, "install": self.install, "nonce": ch["nonce"], "signature": base64.urlsafe_b64encode(sig).rstrip(b"=").decode()})
+            s, tok = call("POST", f"{API}/v1/auth/token", named, {"user": self.user, "install": self.install, "nonce": ch["nonce"], "signature": base64.urlsafe_b64encode(sig).rstrip(b"=").decode()})
             if s != 200:
                 raise Failed(f"{self.label}: auth token {pair.said(s, tok)}")
-            token = hide(tok["access_token"]); self.tokens["t"] = (token, time.time() + 240)
-        return call(method, HUB + path, {"authorization": f"Bearer {token}", **({"x-cmux-team": team} if team else {})}, body)
+            token = hide(tok["access_token"]); self.tokens[team] = (token, time.time() + 240)
+            claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))
+            if team and claims.get("team") != team:
+                raise Failed(f"{self.label}: the access token names another team")
+        return call(method, HUB + path, {"authorization": f"Bearer {token}", **named}, body)
 
     def join_token(self, team, name):
         s, a = self.hub("POST", "/v1/machines/join-tokens", {"label": name, "ttlSeconds": 600}, team)
         if s != 200 or not str(a.get("token", "")).startswith("cmj_"):
-            raise Failed(f"{self.label}: no join token: {pair.said(s, a)}")
+            raise Failed(f"{self.label}: no join token: {pair.said(s, a)} {str(a.get('message'))[:200]}")
         return hide(a["token"])
 
 
