@@ -8,20 +8,27 @@ import Testing
 /// only on the strip's exit event, so a missed exit left three narrow tabs and an empty half bar.
 /// The mode is watched from the close itself.
 @MainActor @Suite(.serialized) struct TabClosingModeWatchedFromCloseTests {
-    private func strip(count: Int) -> (TabStripView, TabStripModel) {
+    /// A strip in a window, as the app has it: it reads its tabs when it enters one (`TabStripView.viewDidMoveToWindow`).
+    private func strip(count: Int) throws -> (TabStripView, NSWindow) {
         let model = TabStripModel(tabs: (0..<count).map { TabItem(id: TabID("tab\($0)"), title: "Tab \($0)") },
                                   selectedID: TabID("tab0"))
         let strip = TabStripView(model: model)
-        strip.frame = NSRect(x: 0, y: 0, width: 700, height: TabStripView.preferredHeight)
+        let frame = NSRect(x: 0, y: 0, width: 700, height: TabStripView.preferredHeight)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        strip.frame = frame
+        window.contentView = strip
         strip.layoutSubtreeIfNeeded()
         model.intentHandler = { [unowned model] intent in
             if case .close(let id, _) = intent { model.tabs.removeAll { $0.id == id } }
         }
-        return (strip, model)
+        try #require(strip.result.slots.count == count, "the strip lays out every tab before one closes")
+        return (strip, window)
     }
 
-    @Test func aMouseCloseIsWatchedWithNoExitEvent() {
-        let (strip, _) = strip(count: 12)
+    @Test func aMouseCloseIsWatchedWithNoExitEvent() throws {
+        let (strip, window) = try strip(count: 12)
+        defer { window.close() }
         // A tab before the last: closing the last keeps the previous width (`TabLayoutEngine.closingModeWidth`), so the
         // remaining tabs may grow back toward the pointer.
         strip.close(TabID("tab5"), source: .mouse)
@@ -32,9 +39,11 @@ import Testing
         #expect(!strip.closingWatch.isWatching)
     }
 
-    @Test func aKeyboardCloseHoldsNothing() {
-        let (strip, _) = strip(count: 12)
-        strip.close(TabID("tab11"), source: .contextMenu)
+    @Test func aKeyboardCloseHoldsNothing() throws {
+        let (strip, window) = try strip(count: 12)
+        defer { window.close() }
+        // The same tab as above: only how it is closed differs.
+        strip.close(TabID("tab5"), source: .contextMenu)
         #expect(strip.closingModeWidth == nil)
         #expect(!strip.closingWatch.isWatching)
     }
