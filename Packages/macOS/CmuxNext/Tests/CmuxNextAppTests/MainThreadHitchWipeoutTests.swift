@@ -3,6 +3,7 @@ import AppKit
 import CmuxNextAppCore
 import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextFiles
 import Foundation
 import os
 import Testing
