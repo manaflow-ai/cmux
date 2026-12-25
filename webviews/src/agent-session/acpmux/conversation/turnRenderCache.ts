@@ -24,6 +24,9 @@ const STORE_NAME = "entries";
 
 export const L1_MAX_ENTRIES = 2048;
 export const L1_MAX_BYTES = 8 * 1024 * 1024;
+/// Reduced L1 budget while a tab is hidden in a shared renderer; L2 IndexedDB stays intact on disk.
+export const HIDDEN_L1_MAX_ENTRIES = 128;
+export const HIDDEN_L1_MAX_BYTES = 512 * 1024;
 export const L2_MAX_ENTRIES = 4096;
 export const L2_MAX_BYTES = 24 * 1024 * 1024;
 /// Bounded per-idle-turn write batch so background IndexedDB persistence never blocks an animation frame.
@@ -922,6 +925,29 @@ export class TurnRenderCache {
     return this.l1.size;
   }
 
+  get l1ByteSize(): number {
+    return this.l1Bytes;
+  }
+
+  /// Trims the in-memory L1 LRU to at most `maxEntries` and `maxBytes`, leaving L2 IndexedDB and
+  /// pending disk writes untouched so reshowing the tab can rehydrate from disk.
+  trimL1(maxEntries: number, maxBytes: number): void {
+    let evicted = false;
+    // ends: each pass deletes the oldest L1 entry.
+    while (this.l1.size > maxEntries || this.l1Bytes > maxBytes) {
+      const oldest = this.l1.keys().next().value;
+      if (oldest === undefined) break;
+      const entry = this.l1.get(oldest);
+      this.l1.delete(oldest);
+      if (entry) this.l1Bytes = Math.max(0, this.l1Bytes - entry.bytes);
+      evicted = true;
+    }
+    if (evicted) {
+      this.lastHydrate = undefined;
+      this.drops += 1;
+    }
+  }
+
   clearMemory(): void {
     this.l1.clear();
     this.l1Bytes = 0;
@@ -937,6 +963,11 @@ export class TurnRenderCache {
 
 /// Shared singleton used by `IncrementalMarkdown`, `KeptLayouts`, and `VirtualTranscript`.
 export let turnRenderCache = new TurnRenderCache();
+
+/// Trims the shared L1 render cache when the page goes hidden (L2 IndexedDB remains warm on disk).
+export function trimTurnRenderCacheForHidden(): void {
+  turnRenderCache.trimL1(HIDDEN_L1_MAX_ENTRIES, HIDDEN_L1_MAX_BYTES);
+}
 
 /// Tests: swap the shared singleton (returns a restore function).
 export function setTurnRenderCacheForTest(next: TurnRenderCache): () => void {

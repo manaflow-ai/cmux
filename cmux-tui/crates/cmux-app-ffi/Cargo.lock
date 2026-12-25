@@ -1895,7 +1895,6 @@ dependencies = [
  "base64 0.23.1",
  "indexmap",
  "quick-xml 0.42.0",
- "serde",
  "time",
 ]
 

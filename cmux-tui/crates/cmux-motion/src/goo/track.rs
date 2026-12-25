@@ -4,7 +4,7 @@
 //! frame rate and under-damped springs ring as they should.
 
 use super::{GooSpring, finite_or};
-use crate::{GEOMETRY_EPSILON, SpringValue};
+use crate::{GEOMETRY_EPSILON, SpringValue, StepMatrix};
 
 /// How many velocity units per settle unit still count as at rest
 /// (design-tokens.json `motion.settle`, the same rule `SpringValue` uses).
@@ -76,20 +76,103 @@ impl Track {
         if bound <= 0. {
             return 0.;
         }
-        // The bound holds for good; walk back to the last time it does not.
-        let out = |dt: f64| {
-            let (x, v) = s.state(s.start + dt);
-            (x - s.target).abs() >= eps || v.abs() >= eps * VELOCITY_FACTOR
-        };
+        let p = s.spring.params();
+        let w0 = p.omega();
+        let zeta = p.damping_fraction.max(0.);
+        let x0 = s.x0 - s.target;
+        let v0 = s.v0;
+        let eps_v = eps * VELOCITY_FACTOR;
+        let h = REST_SCAN_STEP;
+
+        // Walk back from `bound` in `REST_SCAN_STEP` increments using scalar
+        // multiplicative/rotational updates re-anchored every 128 steps so
+        // `exp`/`sin_cos` runs ~128x less often with negligible drift.
         let mut t = bound;
-        for _ in 0..REST_SCAN_STEPS {
+        if zeta == 1. {
+            let b = v0 + w0 * x0;
+            let decay_step = (w0 * h).exp();
+            let mut decay = 0.0_f64;
+            for step in 0..REST_SCAN_STEPS {
+                if t <= 0. {
+                    return 0.;
+                }
+                if step & 127 == 0 || w0 * t >= 500. {
+                    decay = (-w0 * t).exp();
+                } else {
+                    decay *= decay_step;
+                }
+                let x = (x0 + b * t) * decay;
+                let v = (v0 - w0 * b * t) * decay;
+                if x.is_finite() && v.is_finite() && (x.abs() >= eps || v.abs() >= eps_v) {
+                    return (t + h).min(bound);
+                }
+                t -= h;
+            }
+            return t.max(0.);
+        }
+        if zeta < 1. {
+            let wd = w0 * ((1. - zeta) * (1. + zeta)).sqrt();
+            let zw = zeta * w0;
+            let decay_step = (zw * h).exp();
+            let (rot_s, rot_c) = (wd * h).sin_cos();
+            let bx = (v0 + zw * x0) / wd;
+            let bv = (w0 * w0 * x0 + zw * v0) / wd;
+            let mut decay = 0.0_f64;
+            let mut sn = 0.0_f64;
+            let mut cs = 1.0_f64;
+            for step in 0..REST_SCAN_STEPS {
+                if t <= 0. {
+                    return 0.;
+                }
+                if step & 127 == 0 || zw * t >= 500. {
+                    decay = (-zw * t).exp();
+                    (sn, cs) = (wd * t).sin_cos();
+                } else {
+                    decay *= decay_step;
+                    let next_sn = sn * rot_c - cs * rot_s;
+                    let next_cs = cs * rot_c + sn * rot_s;
+                    sn = next_sn;
+                    cs = next_cs;
+                }
+                let x = decay * (x0 * cs + bx * sn);
+                let v = decay * (v0 * cs - bv * sn);
+                if x.is_finite() && v.is_finite() && (x.abs() >= eps || v.abs() >= eps_v) {
+                    return (t + h).min(bound);
+                }
+                t -= h;
+            }
+            return t.max(0.);
+        }
+        // Overdamped (`zeta > 1.`): precompute roots once, re-anchor periodically.
+        let root = ((zeta - 1.) * (zeta + 1.)).sqrt();
+        let r1 = -w0 / (zeta + root);
+        let gap = 2. * w0 * root;
+        let delta = v0 - r1 * x0;
+        let decay_step = (-r1 * h).exp();
+        let rel_step = (gap * h).exp();
+        let mut decay = 0.0_f64;
+        let mut rel = 0.0_f64;
+        for step in 0..REST_SCAN_STEPS {
             if t <= 0. {
                 return 0.;
             }
-            if out(t) {
-                return (t + REST_SCAN_STEP).min(bound);
+            let gt = gap * t;
+            let mix = if step & 127 == 0 || -r1 * t >= 500. || !(1e-3..500.).contains(&gt) {
+                decay = (r1 * t).exp();
+                rel = (-gt).exp();
+                -(-gt).exp_m1() / gap
+            } else {
+                decay *= decay_step;
+                rel *= rel_step;
+                (1. - rel) / gap
+            };
+            let pos = x0 + delta * mix;
+            let x = decay * pos;
+            let v = decay * (r1 * pos + delta * rel);
+            if x.is_finite() && v.is_finite() && (x.abs() >= eps || v.abs() >= eps_v) {
+                return (t + h).min(bound);
             }
-            t -= REST_SCAN_STEP;
+            t -= h;
         }
         t.max(0.)
     }
@@ -129,6 +212,9 @@ impl Track {
         let s = self.sanitized();
         let hz = sanitize_hz(hz);
         let rest = s.rest_time(f64::from(GEOMETRY_EPSILON));
+        let step = StepMatrix::new(1. / hz, s.spring.params());
+        let mut x = s.x0 - s.target;
+        let mut v = s.v0;
         let mut written = 0usize;
         for (i, slot) in out.iter_mut().enumerate() {
             let dt = i as f64 / hz;
@@ -137,7 +223,17 @@ impl Track {
                 written = written.saturating_add(1);
                 break;
             }
-            *slot = s.state(s.start + dt).0;
+            if i > 0 {
+                let (nx, nv) = step.apply(x, v);
+                if nx.is_finite() && nv.is_finite() {
+                    x = nx;
+                    v = nv;
+                } else {
+                    x = 0.;
+                    v = 0.;
+                }
+            }
+            *slot = s.target + x;
             written = written.saturating_add(1);
         }
         written

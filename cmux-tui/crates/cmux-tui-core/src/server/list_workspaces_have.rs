@@ -20,9 +20,8 @@ use crate::tree_wire::row_digest::{self, Held, ROW_DIGEST_CHARS, ROW_DIGEST_FIEL
 use crate::tree_wire::tree_json::RowShape;
 
 /// `have`: the ids of the rows a client holds and their digests, [`ROW_DIGEST_CHARS`] characters
-/// each, in the ids' order.
+/// each, in the ids' order. A field this build does not know is a newer client's, and ignored.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Have {
     pub(crate) ids: Vec<u64>,
     pub(crate) digests: String,
