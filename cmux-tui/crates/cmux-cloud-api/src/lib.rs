@@ -52,9 +52,6 @@
 //! as the person's session: it answers `{status, content_type, commit, size, body_base64}` for
 //! every status ([`artifacts`]); a `stack` call is refused before any request.
 //!
-//! `owner.turn_checkpoint`, `owner.turn_rewind` and `owner.turns` are a Cloud chat's "back to
-//! before this turn": whole-machine turn checkpoints on cmux-platform (`turns.rs`).
-//!
 //! `owner.slack` and `owner.slack_awake` are Settings' Slack page: the connection, its install
 //! link, a bot of the person's own and a Chief's Slack awake time (`slack.rs`).
 //!
@@ -110,7 +107,6 @@ mod previews;
 pub mod sandbox;
 pub mod session;
 mod slack;
-mod turns;
 mod vm_agent_key;
 
 use serde_json::{Map, Value, json};
@@ -321,9 +317,6 @@ pub async fn perform_with_diagnostics(
         "owner.slack_awake" => slack::slack_awake(&http, args).await,
         "owner.account" => account::run(&http, args).await,
         "owner.flags" => flags::run(&http, args).await,
-        "owner.turn_checkpoint" | "owner.turn_rewind" | "owner.turns" => {
-            turns::run(&http, request.call.as_str(), args).await
-        }
         call if call.starts_with("owner.") => owner::run(&http, call, args).await,
         call if call.starts_with("previews.") => previews::run(request, call, args).await,
         other => Err(Failure::Transport(format!("no cloud api call {other:?}"))),
@@ -375,7 +368,7 @@ pub fn answer_line_with_diagnostics(
 }
 
 /// Every call [`perform`] answers.
-pub const CALLS: [&str; 56] = [
+pub const CALLS: [&str; 53] = [
     "vm.scp_endpoint",
     "vm.agent_key_create",
     "vm.tunnel_enroll",
@@ -417,9 +410,6 @@ pub const CALLS: [&str; 56] = [
     "owner.slack_awake",
     "owner.account",
     "owner.flags",
-    "owner.turn_checkpoint",
-    "owner.turn_rewind",
-    "owner.turns",
     "previews.refresh",
     "previews.create_link",
     "previews.revoke_link",

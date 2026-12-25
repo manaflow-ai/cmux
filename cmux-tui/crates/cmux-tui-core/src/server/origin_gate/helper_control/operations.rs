@@ -43,7 +43,7 @@ pub(super) const SEE: [&str; 35] = [
 ];
 
 /// Refused at every level: only a person in cmux may. Sorted (binary search).
-pub(super) const NEVER: [&str; 74] = [
+pub(super) const NEVER: [&str; 71] = [
     "browser_import.read",
     "classic_import.plan",
     "classic_import.record",
@@ -70,9 +70,6 @@ pub(super) const NEVER: [&str; 74] = [
     "cloud.owner.op",
     "cloud.owner.slack",
     "cloud.owner.slack_awake",
-    "cloud.owner.turn_checkpoint",
-    "cloud.owner.turn_rewind",
-    "cloud.owner.turns",
     "cloud.previews.create_link",
     "cloud.previews.revoke_link",
     "cloud.vm.agent_key_create",

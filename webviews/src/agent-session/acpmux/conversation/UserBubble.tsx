@@ -13,8 +13,6 @@
 // once sent). A long prompt opens collapsed on its first twenty lines with Show more, and a pasted
 // block is the bubble's own text under that fold (PromptText.tsx); Copy still copies the whole prompt. A video
 // it sent is its poster and length among them, playing on a click (SentVideoTile.tsx), frames or not.
-// A Cloud chat's prompt whose turn has a machine checkpoint taken before it ran adds Back to before
-// this turn after Fork (MessageActions.tsx RewindButton): one click puts the machine back there.
 import {
   parseAnnotatedPrompt,
   numberedAnnotations,

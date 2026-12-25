@@ -414,9 +414,6 @@ pub(super) const fn operation_owner(operation: ResourceOperation) -> OperationOw
         | ResourceOperation::CloudOwnerSlackAwake
         | ResourceOperation::CloudOwnerAccount
         | ResourceOperation::CloudOwnerFlags
-        | ResourceOperation::CloudOwnerTurnCheckpoint
-        | ResourceOperation::CloudOwnerTurnRewind
-        | ResourceOperation::CloudOwnerTurns
         | ResourceOperation::CloudPreviewsRefresh
         | ResourceOperation::CloudPreviewsCreateLink
         | ResourceOperation::CloudPreviewsRevokeLink

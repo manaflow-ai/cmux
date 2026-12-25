@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use cmux_cloud_machine::error::{self, ApiError};
+use cmux_cloud_machine::refusals;
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -556,11 +557,41 @@ pub(crate) fn vm_error(status: u16, body: &[u8], header_code: Option<&str>) -> F
     }
 }
 
-/// A Worker refusal: the one platform parser ([`super::turns::refusal_with`]), so the flat
+/// The platform's refusal: `{_tag, code, message, retryable, retryAfterSeconds}` or the Worker's
+/// `{error: {code, message}}`, with the answer's Retry-After header, a rate limit's window when the
+/// body names none.
+pub(crate) fn refusal_with(
+    status: u16,
+    body: Option<&Value>,
+    retry_after: Option<&str>,
+) -> Failure {
+    let nested = body.and_then(|b| b.get("error")).filter(|e| e.is_object());
+    let read = |name: &str| {
+        body.and_then(|b| b.get(name))
+            .and_then(Value::as_str)
+            .or_else(|| nested.and_then(|e| e.get(name)).and_then(Value::as_str))
+            .map(str::to_owned)
+    };
+    let facts = refusals::Facts::read(body, retry_after);
+    match Failure::http(status, read("code"), read("message")) {
+        Failure::Http { status, code, message, action, trace_id, .. } => Failure::Http {
+            status,
+            code,
+            message,
+            action,
+            trace_id,
+            retryable: facts.retryable,
+            retry_after_s: facts.retry_after_s,
+        },
+        other => other,
+    }
+}
+
+/// A Worker refusal: the one platform parser ([`refusal_with`]), so the flat
 /// `{_tag, code, message, retryable}` a 503 can answer with keeps its code, message and
 /// `retryable` like the nested `{error: {code, message}}`.
 pub(crate) fn worker_error(status: u16, body: Option<&Value>) -> Failure {
-    super::turns::refusal_with(status, body, None)
+    refusal_with(status, body, None)
 }
 
 #[cfg(test)]
@@ -573,6 +604,22 @@ mod worker_error_tests {
             Failure::Http { code, message, retryable, .. } => (code, message, retryable),
             other => panic!("not http: {other:?}"),
         }
+    }
+
+    /// A 429 whose window is only in its Retry-After header keeps that window; the body's own wins.
+    #[test]
+    fn a_rate_limits_window_is_the_bodys_or_the_headers() {
+        let window =
+            |body: Value, header: Option<&str>| match refusal_with(429, Some(&body), header) {
+                Failure::Http { retryable, retry_after_s, .. } => (retryable, retry_after_s),
+                other => panic!("not http: {other:?}"),
+            };
+        let bare =
+            json!({"_tag": "MachineRateLimited", "code": "cloud.rate_limited", "retryable": true});
+        assert_eq!(window(bare.clone(), Some("120")), (Some(true), Some(120)));
+        let mut named = bare;
+        named["retryAfterSeconds"] = json!(3);
+        assert_eq!(window(named, Some("120")), (Some(true), Some(3)));
     }
 
     #[test]
