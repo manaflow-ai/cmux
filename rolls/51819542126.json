@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51819542126",
+  "recorded_at": "2026-12-25T17:19:19Z",
+  "reason": "cmux-tui 10afffa828a5 changes the image's cmux-tui (pinned 66686334c59b)",
+  "dry_run": false,
+  "cmux_tui": "10afffa828a54af8d83d825c6ddf429547ecea55",
+  "fixes": [
+    {
+      "sha": "10afffa828a54af8d83d825c6ddf429547ecea55",
+      "mergedAt": "2026-12-25T16:38:51Z",
+      "subject": "test(acpmux): the umask test runs the daemon test it names (#89030)"
+    },
+    {
+      "sha": "c4560d31110dd06116c7a92ab0f42e5bad6843f1",
+      "mergedAt": "2026-12-25T16:38:41Z",
+      "subject": "care: old Claude and Codex transcripts are removed only when turned on (#88995)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T17:19:19Z",
+    "snapshot_id": "sh-ea1e4fb83fba45099eaeb566c08ffcf2",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51819542126): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6e5f95ddb0df612406bce5db0f2329bd31502c50",
+    "image": "cloud-native-auto-10afffa8-51819542126-1",
+    "revision": "ci-51819542126-1",
+    "at": "2026-12-25T17:19:19Z"
+  },
+  "rolled_back": false
+}
