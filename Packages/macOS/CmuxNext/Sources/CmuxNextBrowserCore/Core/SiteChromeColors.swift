@@ -1,6 +1,6 @@
 public import Foundation
 public import Observation
-import CmuxNextCompat
+package import CmuxNextCompat
 
 /// Persisted website top chrome colors (`0xAARRGGBB`) per origin and appearance (`dark` / `light`)
 /// per browser profile. Mirrors ``SiteZoomLevels``: O(1) in-memory lookups on the main thread,

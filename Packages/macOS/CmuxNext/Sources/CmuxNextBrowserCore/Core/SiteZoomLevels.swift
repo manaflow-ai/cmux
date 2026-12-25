@@ -1,4 +1,4 @@
-import CmuxNextCompat
+package import CmuxNextCompat
 public import Foundation
 
 /// Zoom per site (Chrome's per-host zoom): one level per host and browser
