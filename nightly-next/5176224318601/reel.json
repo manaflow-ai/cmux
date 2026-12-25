@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "build": "5176224318601",
+  "notes": "notes/5176224318601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88839,
+      "title": "perf(cmux-sync): 3-way merge decide_tree, O(A log N) delta_since, zero-clone revision commit/load, and single-pass presence/vv",
+      "author": "cmux-app[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88786,
+      "title": "tests: the mouse-close test's tab strip is in a window",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88826,
+      "title": "perf(webviews): fast single-pass GFM renderer and React tree cache for GitHubMarkdown (2.1x–4.26x faster)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88826/hv-25b275d665c0-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88811,
+      "title": "perf(macos): reuse AcpmuxPersonLine sessions and ignore unrelated consent-folder writes",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88779,
+      "title": "Chromium pack: only tar's standard output is the pack's listing",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88833,
+      "title": "SDK checks: the machine manifest tests run the script that writes it",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88783,
+      "title": "test: idle_wakeups keeps the daemon's one-off timers out of its windows",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88817,
+      "title": "ci: a red base no longer hides a further unrouted daemon file",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88832,
+      "title": "perf(cmux-bundle): reuse zstd contexts + in-place AEAD, O(1) receiver accept, 4x-unrolled CDC, and DirStore statx cuts",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88778,
+      "title": "acpmux tests: the unread-steer scan test bounds its waits",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88713,
+      "title": "swift test shards: a hung or crashed suite is named and its shard runs on without it",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84976,
+      "title": "ci: narrow motion token guard inputs",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88802,
+      "title": "perf(webviews): bound hidden-tab V8 caches and cut idle/fleet _acpmux/events read-ahead churn",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88802/hv-384e68e6ad5f-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88745,
+      "title": "perf(cmux-motion): LUT/streaming light_field, zero-trig/fused goo SDF, and StepMatrix springs",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88745/hv-a3754e11335c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88794,
+      "title": "build(rust): drop ratatui-macros, fs2, plist/serde, syntect, and time/macros bloat (wave 47)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88806,
+      "title": "perf(cmux-screenshots): zero-alloc compare_names/fold/prefix/folder-key and streaming pane filters",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88806/hv-5fe36a55898f-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
