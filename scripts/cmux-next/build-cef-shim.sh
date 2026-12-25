@@ -264,4 +264,14 @@ OUT_DIR=""
 # temporary directories of crashed builds).
 find "$CACHE_DIR" -mindepth 1 -maxdepth 1 -type d -mtime +7 ! -path "$FINAL_DIR" ! -path "$WRAPPER_DIR" -exec rm -rf {} + 2>/dev/null || true
 echo "==> CEF shim ready (abi ${ABI_ID:0:12})" >&2
+{
+  _mtmp="$(mktemp -d)"
+  for _f in cmux-rb-host-helper cmux-cef-helper; do
+    cp "$FINAL_DIR/$_f" "$_mtmp/$_f"
+    strip -x "$_mtmp/$_f"
+    printf "MEASURE %s raw=%s stripped=%s exports=%s\n" "$_f" "$(stat -f %z "$FINAL_DIR/$_f")" "$(stat -f %z "$_mtmp/$_f")" "$(nm -gU "$_mtmp/$_f" 2>/dev/null | wc -l | tr -d " ")"
+  done
+  size "$_mtmp/cmux-rb-host-helper" "$_mtmp/cmux-cef-helper"
+  rm -rf "$_mtmp"
+} >&2 || true
 echo "$FINAL_DIR"
