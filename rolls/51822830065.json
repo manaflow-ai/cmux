@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51822830065",
+  "recorded_at": "2026-12-25T17:50:15Z",
+  "reason": "cmux-tui 3641c3061ee7 changes the image's cmux-tui (pinned ae108048c98d)",
+  "dry_run": false,
+  "cmux_tui": "3641c3061ee7400ec8abb277f257d80b619129f8",
+  "fixes": [
+    {
+      "sha": "db5a4bb68cdebd6a6e8d48d40702e6551e5032d3",
+      "mergedAt": "2026-12-25T17:09:45Z",
+      "subject": "care: remove unused Tart and Lume machines only when turned on (#89014)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T17:50:15Z",
+    "snapshot_id": "sh-d2fe7770951e44dca6b59a1d46ec4593",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51822830065): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4fc3c783c99f302d21597c11fd19499347a0d6b6",
+    "image": "cloud-native-auto-3641c306-51822830065-1",
+    "revision": "ci-51822830065-1",
+    "at": "2026-12-25T17:50:15Z"
+  },
+  "rolled_back": false
+}
