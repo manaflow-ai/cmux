@@ -3,7 +3,7 @@
 //! Strings stay Swift's: an item says which words to show (`untitled`, `chiefEmpty`, a list time
 //! kind) and Swift words them.
 
-use super::model::{Contact, ContactSource, Roster, Row, RowKind, fold, standard_contains};
+use super::model::{Contact, ContactSource, Roster, Row, RowKind, fold, standard_contains_folded};
 use super::pins::Pins;
 use super::text::{self, LastMessage, ListTime, Preview};
 use serde::{Deserialize, Serialize};
@@ -162,7 +162,6 @@ pub fn name_key(name: &str) -> String {
 
 fn item(row: &Row, pinned: bool, request: &Request) -> Item {
     let me = request.me.as_deref();
-    let others: Vec<_> = row.others(me).collect();
     let waiting = if row.kind == RowKind::Direct {
         text::invite_waiting(&row.participants, me)
     } else {
@@ -188,7 +187,8 @@ fn item(row: &Row, pinned: bool, request: &Request) -> Item {
     }
     let time = text::list_time(row.timestamp, request.now, request.utc_offset);
     let unread = row.unread.max(i64::from(request.unread_marks.contains(&row.id)));
-    let mut accessibility = vec![LabelPart::Title];
+    let mut accessibility = Vec::with_capacity(6);
+    accessibility.push(LabelPart::Title);
     if unread > 0 {
         accessibility.push(LabelPart::Unread { count: unread });
     }
@@ -202,29 +202,28 @@ fn item(row: &Row, pinned: bool, request: &Request) -> Item {
         accessibility.push(LabelPart::Preview);
     }
     let is_group = row.kind == RowKind::Group;
+    let people: Vec<Person> = row
+        .others(me)
+        .map(|p| Person { id: p.id.clone(), name: p.display_name.clone(), initials: p.initials() })
+        .collect();
+    let avatars: Vec<Avatar> = people
+        .iter()
+        .take(if is_group { 3 } else { 1 })
+        .map(|p| Avatar { initials: p.initials.clone(), seed: p.id.clone() })
+        .collect();
+    let badge = if is_group { people.first().map(|p| p.initials.clone()) } else { None };
     let mut item = Item {
         id: row.id.clone(),
         title: row.title.clone(),
         untitled: row.title.is_empty(),
-        avatars: others
-            .iter()
-            .take(if is_group { 3 } else { 1 })
-            .map(|p| Avatar { initials: p.initials(), seed: p.id.clone() })
-            .collect(),
+        avatars,
         is_group,
-        badge: if is_group { others.first().map(|p| p.initials()) } else { None },
+        badge,
         preview,
         is_reply,
         time,
         last_at: row.timestamp,
-        people: others
-            .iter()
-            .map(|p| Person {
-                id: p.id.clone(),
-                name: p.display_name.clone(),
-                initials: p.initials(),
-            })
-            .collect(),
+        people,
         is_muted: row.muted,
         unread: unread > 0,
         unread_count: unread,
@@ -265,42 +264,60 @@ fn item(row: &Row, pinned: bool, request: &Request) -> Item {
 /// `HomeSidebarModel.init`.
 pub fn model(request: &Request) -> Model {
     let me = request.me.as_deref();
-    let (pinned_rows, rest, leading): (Vec<&Row>, Vec<&Row>, Option<&str>) = match &request.order {
-        Order::Pins { pins } => {
-            let (pinned, rest) = pins.split(&request.rows);
-            (pinned, rest, pins.leading(request.roster.main.as_deref()))
-        }
-        Order::Ordered { pinned } => (
-            request.rows.iter().filter(|r| pinned.contains(&r.id)).collect(),
-            request.rows.iter().filter(|r| !pinned.contains(&r.id)).collect(),
-            None,
-        ),
-    };
+    let (mut pinned_rows, mut rest, leading): (Vec<&Row>, Vec<&Row>, Option<&str>) =
+        match &request.order {
+            Order::Pins { pins } => {
+                let (pinned, rest) = pins.split(&request.rows);
+                (pinned, rest, pins.leading(request.roster.main.as_deref()))
+            }
+            Order::Ordered { pinned } => {
+                let mut pinned_rows = Vec::with_capacity(pinned.len().min(request.rows.len()));
+                let mut rest = Vec::with_capacity(request.rows.len());
+                for row in &request.rows {
+                    if pinned.contains(&row.id) {
+                        pinned_rows.push(row);
+                    } else {
+                        rest.push(row);
+                    }
+                }
+                (pinned_rows, rest, None)
+            }
+        };
     let needle = request.query.trim();
-    let keep = |row: &&Row| needle.is_empty() || row.matches(needle, me);
-    let mut pinned_rows: Vec<&Row> = pinned_rows.into_iter().filter(keep).collect();
-    let rest: Vec<&Row> = rest.into_iter().filter(keep).collect();
+    let folded_needle = if needle.is_empty() { String::new() } else { fold(needle) };
+    if !needle.is_empty() {
+        pinned_rows.retain(|row| row.matches_folded(&folded_needle, me));
+        rest.retain(|row| row.matches_folded(&folded_needle, me));
+    }
     if let Some(at) = leading.and_then(|main| pinned_rows.iter().position(|r| r.id == main)) {
         let main = pinned_rows.remove(at);
         pinned_rows.insert(0, main);
     }
     let pinned_items = pinned_rows.iter().map(|row| item(row, true, request));
     let rest_items = rest.iter().map(|row| item(row, false, request));
-    let dms: Vec<&Row> = request.rows.iter().filter(|r| r.kind == RowKind::Direct).collect();
-    let dm_peers: HashSet<&str> =
-        dms.iter().flat_map(|r| r.participants.iter().map(|p| p.id.as_str())).collect();
     if needle.is_empty() {
-        let mut listed: HashSet<String> =
-            dms.iter().flat_map(|r| r.others(me).map(|p| name_key(&p.display_name))).collect();
+        let mut dm_peers: HashSet<&str> = HashSet::new();
+        let mut listed: HashSet<String> = HashSet::new();
+        for row in request.rows.iter().filter(|r| r.kind == RowKind::Direct) {
+            for p in &row.participants {
+                dm_peers.insert(p.id.as_str());
+                if Some(p.id.as_str()) != me {
+                    listed.insert(name_key(&p.display_name));
+                }
+            }
+        }
         let teammates = request
             .contacts
             .iter()
             .filter(|c| {
+                if c.source != ContactSource::Team
+                    || Some(c.id.as_str()) == me
+                    || dm_peers.contains(c.id.as_str())
+                {
+                    return false;
+                }
                 let key = name_key(&c.name);
-                c.source == ContactSource::Team
-                    && Some(c.id.as_str()) != me
-                    && !dm_peers.contains(c.id.as_str())
-                    && (key == "member" || listed.insert(key))
+                key == "member" || listed.insert(key)
             })
             .cloned()
             .collect();
@@ -311,13 +328,22 @@ pub fn model(request: &Request) -> Model {
             teammates,
         }
     } else {
+        let dm_peers: HashSet<&str> = request
+            .rows
+            .iter()
+            .filter(|r| r.kind == RowKind::Direct)
+            .flat_map(|r| r.participants.iter().map(|p| p.id.as_str()))
+            .collect();
         Model {
             pinned: Vec::new(),
             rows: pinned_items.chain(rest_items).collect(),
             people: request
                 .contacts
                 .iter()
-                .filter(|c| !dm_peers.contains(c.id.as_str()) && standard_contains(&c.name, needle))
+                .filter(|c| {
+                    !dm_peers.contains(c.id.as_str())
+                        && standard_contains_folded(&c.name, &folded_needle)
+                })
                 .cloned()
                 .collect(),
             teammates: Vec::new(),

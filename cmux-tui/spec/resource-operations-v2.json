@@ -22684,6 +22684,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -22797,6 +22808,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -22929,6 +22951,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -23050,6 +23083,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -23173,6 +23217,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -23294,6 +23349,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -23417,6 +23483,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -23538,6 +23615,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -26899,6 +26987,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -27021,6 +27120,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -27134,6 +27244,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -27257,6 +27378,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -27379,6 +27511,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -27492,6 +27635,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -27607,6 +27761,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -27720,6 +27885,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -27843,6 +28019,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -27957,6 +28144,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -28070,6 +28268,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -28193,6 +28402,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -28314,6 +28534,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -28437,6 +28668,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -28558,6 +28800,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
@@ -28681,6 +28934,17 @@
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
           },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
+          },
           "args": {
             "required": false,
             "type": {
@@ -28802,6 +29066,17 @@
               "name": "boolean"
             },
             "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "cloud_backend": {
+            "required": false,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "v1",
+                "v3"
+              ]
+            },
+            "description": "Development builds only: the Cloud backend the call asks for. Ignored in released builds and for a production API."
           },
           "args": {
             "required": false,
