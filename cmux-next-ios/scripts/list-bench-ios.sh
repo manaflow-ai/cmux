@@ -134,7 +134,8 @@ on_host "find ~/$root/sims -path '*/Documents/list-bench.*' -delete 2>/dev/null;
 on_host "xcrun simctl --set ~/$root/sims ui cmux-ios-live-$slot appearance $appearance" >/dev/null 2>&1 || true
 # The text size too, read back: a run at a size it did not ask for measures another list.
 on_host "xcrun simctl --set ~/$root/sims ui cmux-ios-live-$slot content_size $content_size" >/dev/null 2>&1 || true
-content_size_read="$(on_host "xcrun simctl --set ~/$root/sims ui cmux-ios-live-$slot content_size" 2>/dev/null | tr -d '[:space:]' || true)"
+# simctl takes the sizes in lower case and may read one back otherwise ('extra-Small' for extra-small): compared lowered.
+content_size_read="$(on_host "xcrun simctl --set ~/$root/sims ui cmux-ios-live-$slot content_size" 2>/dev/null | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]' || true)"
 [[ "$content_size_read" == "$content_size" ]] || die "the simulator's text size reads '$content_size_read', not $content_size"
 # Reduce Motion likewise (the simulator's own accessibility domain, never the host's), posted so the app reads it.
 rm_bool=false; [[ "$reduce_motion" == on ]] && rm_bool=true
