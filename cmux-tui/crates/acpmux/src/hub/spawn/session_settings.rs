@@ -53,6 +53,16 @@ pub(in crate::hub) fn send_cloud_mode(meta: &SessionMeta, params: &mut Value) {
     }
 }
 
+/// Replay the model with its saved reasoning effort and the chat's own Cloud route.
+pub(in crate::hub) fn replay_model(meta: &SessionMeta, sid: &str, model: &str) -> Value {
+    let mut params = json!({"sessionId": sid, "modelId": model});
+    if let Some(tier) = crate::hub::meta_effort::current(meta) {
+        params["_meta"] = json!({"reasoningEffort": tier});
+    }
+    send_cloud_mode(meta, &mut params);
+    params
+}
+
 /// The session's own env last, over the preset, never expanded: its
 /// values were checked as given (session_env.rs).
 pub(super) fn apply_env(

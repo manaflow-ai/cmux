@@ -25,6 +25,7 @@ async function fixture(catalog: () => Response | Promise<Response>, inferenceMod
     env: { CLOUD_TS_INCLUDED_UPSTREAM: "https://router.test/v1/inference" },
     control: {
       getMachine: () => ({ id: thread.machineId, state: "ready" }),
+      machineOwner: (machineId: string) => machineId === thread.machineId ? { machineId, teamId: null, ownerId: thread.createdBy } : undefined,
       getThread: () => thread,
       updateThread: (_: string, patch: Partial<typeof thread>) => Object.assign(thread, patch),
     },
