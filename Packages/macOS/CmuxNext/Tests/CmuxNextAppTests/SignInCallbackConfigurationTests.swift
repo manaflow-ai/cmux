@@ -59,7 +59,8 @@ struct SignInCallbackConfigurationTests {
             let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [
                 PaneSnapshot(id: 1, tabs: [TabSnapshot(surface: SurfaceID(rawValue: 43), kind: .browser)]),
             ])
-            ssh.daemon.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "dev", screens: [screen])]))
+            // The store takes the registry's id from the tree, not from the handshake; without one there is no route.
+            ssh.daemon.store.apply(snapshot: DaemonTree(registryID: "reg-callback", workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "dev", screens: [screen])]))
             let tab = try #require(ssh.daemon.store.workspaces.first?.screens.first?.panes.first?.tabs.first)
             return Fixture(service: service, tab: tab, machine: ssh.machineID)
         }
