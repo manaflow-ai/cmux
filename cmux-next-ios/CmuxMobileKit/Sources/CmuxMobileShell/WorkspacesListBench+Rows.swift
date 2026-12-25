@@ -67,6 +67,16 @@ enum ListBenchRows {
         return ws
     }
 
+    /// The row the parts phase changes: an idle row on screen (no agent at work or asking, nothing unread, not pinned),
+    /// else the first idle row of the Mac's order the list shows (not in a folded group), brought to the top of the
+    /// clear part by `scroll` (false: the list has no such row). At n500 the top of the list is all Needs You and
+    /// Pinned rows, so the phase found no row there and measured nothing (2977f00d, both lists).
+    static func partsRow(onScreen: [Workspace], order: [Workspace], scroll: (String) -> Bool) -> String? {
+        func idle(_ ws: Workspace) -> Bool { !ws.isWorking && !ws.needsAttention && !ws.hasUnread && !ws.isPinnedAnywhere }
+        if let shown = onScreen.first(where: idle) { return shown.id }
+        return order.first { idle($0) && $0.group?.isCollapsed != true && scroll($0.id) }?.id
+    }
+
     /// The `index`th workspace the insert phase adds: a new loose row first in the Mac's order.
     static func added(_ index: Int, now: Date) -> Workspace {
         let id = "\(idPrefix)new\(index)"

@@ -246,9 +246,11 @@ final class WorkspacesListBench: NSObject {
         place(scroll, fraction: 0)
         try? await Task.sleep(for: .milliseconds(800))
         let store = shell.store
-        guard let id = surface.benchVisibleRowIDs().compactMap({ store.workspace(id: $0) })
-            .first(where: { !$0.isWorking && !$0.needsAttention && !$0.hasUnread && !$0.isPinnedAnywhere })?.id
-        else { return fail("parts", "no idle row in view") }
+        let onScreen = surface.benchVisibleRowIDs().compactMap { store.workspace(id: $0) }
+        guard let id = ListBenchRows.partsRow(onScreen: onScreen, order: current(excluding: []),
+                                              scroll: { surface.benchScrollToRow($0) })
+        else { return fail("parts", "no idle row the list shows") }
+        if !onScreen.contains(where: { $0.id == id }) { try? await Task.sleep(for: .milliseconds(800)) }
         begin("parts")
         let changes: [(String, (inout Workspace) -> Void)] = [
             ("done", { ListBenchRows.apply(status: .done, unread: 0, to: &$0) }),

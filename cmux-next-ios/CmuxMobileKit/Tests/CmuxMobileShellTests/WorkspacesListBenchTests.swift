@@ -28,6 +28,27 @@ import Testing
         #expect(rows.compactMap(\.group).allSatisfy { $0.isCollapsed == collapsed.contains($0.id) })
     }
 
+    /// At n500 the screen's top is all Needs You and Pinned rows: the parts phase takes the first idle row the list
+    /// shows and scrolls it in, never one in a folded group, and keeps an idle row already on screen.
+    @Test func thePartsPhaseFindsAnIdleRowOffScreen() throws {
+        let rows = ListBenchRows.workspaces(ListFixture.make(count: 500), now: Date(timeIntervalSince1970: 1_800_000_000))
+        func idle(_ ws: Workspace) -> Bool { !ws.isWorking && !ws.needsAttention && !ws.hasUnread && !ws.isPinnedAnywhere }
+        let busy = rows.filter { !idle($0) }.prefix(8).map { $0 }
+        var asked: [String] = []
+        let id = try #require(ListBenchRows.partsRow(onScreen: busy, order: rows, scroll: { asked.append($0); return true }))
+        let row = try #require(rows.first { $0.id == id })
+        #expect(idle(row) && row.group?.isCollapsed != true)
+        #expect(asked == [id])
+        // A row the list does not have (its scroll says false) is passed over.
+        let next = ListBenchRows.partsRow(onScreen: busy, order: rows, scroll: { $0 != id })
+        #expect(next != nil && next != id)
+        // An idle row on screen is the one, with no scroll.
+        asked = []
+        #expect(ListBenchRows.partsRow(onScreen: busy + [row], order: rows, scroll: { asked.append($0); return true }) == id)
+        #expect(asked.isEmpty)
+        #expect(ListBenchRows.partsRow(onScreen: busy, order: busy, scroll: { _ in true }) == nil)
+    }
+
     @Test func updateScriptChangesTheRowItNames() {
         let fixture = ListFixture.make(count: 50)
         var rows = Dictionary(uniqueKeysWithValues: ListBenchRows.workspaces(fixture, now: Date()).map { ($0.id, $0) })
