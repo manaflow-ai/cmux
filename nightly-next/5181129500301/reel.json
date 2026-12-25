@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "build": "5181129500301",
+  "notes": "notes/5181129500301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89007,
+      "title": "Every Cloud action the catalog offers has a handler",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89049,
+      "title": "perf(cmux-pane-protocol): fast-path confine (-70% syscalls), zero-alloc schema/name checks, RegexSet scope_class & canonical_owned",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88835,
+      "title": "build(rust): drop 17 crates from cmux-app-ffi (cmux-vnc/client, quick-xml 0.41, proptest fork/bit-set, signed-envelope/patch-bundle) (wave 48)",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89021,
+      "title": "prepush-gate: a reviewed process-scan row names its file and count",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88985,
+      "title": "swift test shards: suites that never ran are a red of their own",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89034,
+      "title": "build(rust): consolidate cmux-sdk, cmux-cas, optchat-host, chief-kernel, and optchat-core integration test binaries from 53 to 15 (wave 51)",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89040,
+      "title": "perf(webviews): single-pass prose pre-scanner, zero-rewrite code spans, and fast parseMarkdown",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89040/hv-f6d84f4ef192-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88969,
+      "title": "perf(cmux-rd-proto): O(1) LUT cursor base64 & fec_blocks, zero-copy clipboard/header/fold/rd_doc & direct LineSplitter",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88969/hv-8471eff10f41-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88782,
+      "title": "acpmux: announce remote.circuit, and ask for it only where it is announced",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89023,
+      "title": "ownership: a refused request does not take its key from other arguments",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88919,
+      "title": "perf(swift): decouple BrowserAutomation and BrowserHost from CmuxNextBrowser (-732k transitive LOC, layer_hard -2) (wave 17)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88966,
+      "title": "fix(computer-use): stopping Computer Use ends the calls that are running",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88869,
+      "title": "ci: name a Rust test file that no test binary holds",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89028,
+      "title": "test(remote): restore the two accept-retry tests",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89037,
+      "title": "perf(cmux-wallpaper): inline rope solver & squared dist, O(1)/bsearch Track::sample, Horner bezier, fast scene evaluate_at & pack_frame",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89039,
+      "title": "perf(cmux-next): wave 2 batch git cat-file and keep-alive HTTP in perf-cron and arch-report",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88988,
+      "title": "cloud client test: an unknown platform is the hub's to refuse",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
