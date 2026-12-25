@@ -205,6 +205,77 @@ fn an_archived_workspace_moved_into_an_archived_group_leaves_it_archived() {
     assert!(archived(&doc, "inner"));
 }
 
+/// A new workspace never joins an archived group, and adopting one never
+/// brings the group back (user 2026-12-09, on a group that came back after a
+/// new workspace: "it incorrectly made the group itself unarchived"). It
+/// lands beside the group: archived rows list last, so right above it.
+#[test]
+fn a_workspace_adopted_into_an_archived_group_lands_beside_it_and_wakes_nothing() {
+    for whole in [true, false] {
+        let mut doc = fixture();
+        let archive_inner = if whole {
+            Op::Archive { items: vec!["inner".into()] }
+        } else {
+            archive(&["w1", "w2"])
+        };
+        run(&mut doc, vec![archive_inner]);
+        assert!(archived(&doc, "inner"));
+        let after_w1 = Target {
+            section: machine(),
+            parent: Some("inner".into()),
+            after: Some(item_id("w1")),
+            ..Target::default()
+        };
+        run(&mut doc, vec![Op::Adopt { refs: vec![reference("w6")], to: Some(after_w1) }]);
+        assert!(archived(&doc, "inner"), "whole {whole}: the adopt brought the group back");
+        assert_eq!(archived(&doc, &item_id("w1")), !whole, "whole {whole}: its member's mark");
+        assert_eq!(list(&doc, Some("inner")), ["w1", "w2"], "whole {whole}");
+        assert_eq!(list(&doc, Some("outer")), ["w3", "w6", "inner"], "whole {whole}");
+        assert!(!archived(&doc, &item_id("w6")));
+    }
+}
+
+/// The same under a group that is archived further up: the new workspace goes
+/// beside the outermost archived group, here at the section's top level.
+#[test]
+fn a_workspace_adopted_under_an_archived_outer_group_lands_at_its_level() {
+    let mut doc = fixture();
+    run(&mut doc, vec![Op::Archive { items: vec!["outer".into()] }]);
+    assert_eq!(list(&doc, None), ["w4", "w5", "outer"]);
+    let first_in_inner = Target {
+        section: machine(),
+        parent: Some("inner".into()),
+        index: Some(0),
+        ..Target::default()
+    };
+    run(&mut doc, vec![Op::Adopt { refs: vec![reference("w6")], to: Some(first_in_inner) }]);
+    assert!(archived(&doc, "outer"), "the adopt brought the group back");
+    assert_eq!(list(&doc, None), ["w4", "w5", "w6", "outer"]);
+    assert_eq!(list(&doc, Some("outer")), ["inner", "w3"]);
+    assert_eq!(list(&doc, Some("inner")), ["w1", "w2"]);
+}
+
+/// An archived group of the Pinned band: beside it is the band's top level,
+/// where a row is pinned. The new workspace goes to its machine's list.
+#[test]
+fn a_workspace_adopted_into_an_archived_pinned_group_goes_to_its_machines_list() {
+    let mut doc = fixture();
+    run(&mut doc, vec![Op::Pin { items: vec!["outer".into()] }]);
+    run(&mut doc, vec![Op::Archive { items: vec!["outer".into()] }]);
+    assert_eq!(doc.item("outer").expect("outer").section, PINNED_SECTION_ID);
+    let into_inner = Target {
+        section: PINNED_SECTION_ID.into(),
+        parent: Some("inner".into()),
+        ..Target::default()
+    };
+    run(&mut doc, vec![Op::Adopt { refs: vec![reference("w6")], to: Some(into_inner) }]);
+    assert!(archived(&doc, "outer"), "the adopt brought the group back");
+    assert_eq!(list(&doc, None), ["w4", "w5", "w6"]);
+    let pinned: Vec<&str> =
+        doc.list(PINNED_SECTION_ID, None).map(|item| item.id.as_str()).collect();
+    assert_eq!(pinned, ["outer"], "the new workspace was pinned");
+}
+
 #[test]
 fn one_undo_takes_back_the_archive_and_its_roll_up() {
     let mut doc = fixture();
