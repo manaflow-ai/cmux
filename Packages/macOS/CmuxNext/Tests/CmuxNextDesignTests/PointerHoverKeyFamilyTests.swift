@@ -504,7 +504,10 @@ import Testing
         override func viewWillMove(toWindow newWindow: NSWindow?) {
             super.viewWillMove(toWindow: newWindow)
             guard newWindow == nil, let dying = window, dying.isBeingDeallocated else { return }
-            PointerHoverKeyFamilyTests.key(leaves: dying, goesTo: dying)
+            // Straight to the app's observer, not through the default center: on macOS 27.2 a system observer of
+            // the key notices forms a weak reference to their window and aborts for one in deallocation
+            // ("Cannot form weak reference to instance ... of class NSWindow"), so a post tests AppKit.
+            PointerHover.keyObserver?.keyNotice(leaves: dying, goesTo: dying)
             postedInDeallocation = true
         }
     }
