@@ -9,6 +9,7 @@ summary="$work/summary.md"
 # A copy in a scratch repo layout: floor removes <repo>/cmux-tui/target, which must never be a real checkout's.
 mkdir -p "$work/fake/scripts/ci" "$work/fake/cmux-tui" "$work/tmp"
 cp "$repo/scripts/ci/cmux-tui-test-target.sh" "$work/fake/scripts/ci/"
+cp -R "$repo/scripts/ci/lib" "$work/fake/scripts/ci/lib"
 status=0
 env -u CARGO_TARGET_DIR GITHUB_ACTIONS=true GITHUB_REPOSITORY=manaflow-ai/cmux RUNNER_NAME=test-runner-7 GITHUB_STEP_SUMMARY="$summary" \
   CMUX_TUI_TEST_TARGET_BUILD_FLOOR_GIB=999999999 CMUX_TUI_TEST_TARGET_HARD_FLOOR_GIB=999999999 TMPDIR="$work/tmp" \
