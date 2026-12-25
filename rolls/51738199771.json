@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51738199771",
+  "recorded_at": "2026-12-25T06:35:07Z",
+  "reason": "cmux-tui cdbd04ee7a45 changes the image's cmux-tui (pinned 09670c5aaa7a)",
+  "dry_run": false,
+  "cmux_tui": "cdbd04ee7a454d8c51c6433e4cc4a04c229e7c6e",
+  "fixes": [
+    {
+      "sha": "4491d499c598aaec9c5221e5c5cef299c80c1748",
+      "mergedAt": "2026-12-24T21:46:28-08:00",
+      "subject": "perf(cmux-proxy,tailnet,egress,mcp-connect): zero-alloc host/header matching and bounded borrowed proxy cache (#88694)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T06:35:07Z",
+    "snapshot_id": "sh-9d7f6e8a012c486b997f569255b9cc9b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51738199771): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "934935a62b5032f3aabf11d90a9c038f37cd77d4",
+    "image": "cloud-native-auto-cdbd04ee-51738199771-1",
+    "revision": "ci-51738199771-1",
+    "at": "2026-12-25T06:35:07Z"
+  },
+  "rolled_back": false
+}
