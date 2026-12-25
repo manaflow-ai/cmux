@@ -46,6 +46,8 @@ mod inventory_fs;
 pub mod ledger;
 pub mod made;
 pub mod never_delete;
+#[cfg(target_os = "macos")]
+mod open_files_mac;
 pub mod owner;
 mod park;
 pub mod pass;
