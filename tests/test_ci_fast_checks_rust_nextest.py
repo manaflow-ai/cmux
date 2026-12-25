@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -130,6 +131,33 @@ class FastChecksRustSetupCarriesNextest(unittest.TestCase):
         run = action_step()["run"]
         self.assertIn("::warning::", run, "a download failure warns instead of failing the setup")
         self.assertNotIn("set -euo", run, "the step handles the installer's failure itself")
+
+
+class EveryNamedBinaryExists(unittest.TestCase):
+    """cargo nextest refuses the whole config, before any test, when a `binary_id(...)` in it names no test binary of
+    the workspace. #87584 folded cmux-remote's tests into one binary and left the old name (2026-12-21), and #77474
+    mended the same for acpmux: until then every nextest run in cmux-tui ends with exit 96."""
+
+    CMUX_TUI = ROOT / "cmux-tui"
+
+    def binaries(self) -> set[str]:
+        found = set()
+        members = tomllib.loads((self.CMUX_TUI / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["members"]
+        for manifest in (m for pattern in members for m in self.CMUX_TUI.glob(f"{pattern}/Cargo.toml")):
+            crate = tomllib.loads(manifest.read_text(encoding="utf-8"))
+            name, tests = crate["package"]["name"], manifest.parent / "tests"
+            found.add(name)  # its unit tests
+            found |= {f"{name}::{test['name']}" for test in crate.get("test", [])}
+            if crate["package"].get("autotests", True):
+                found |= {f"{name}::{path.stem}" for path in tests.glob("*.rs")}
+                found |= {f"{name}::{path.parent.name}" for path in tests.glob("*/main.rs")}
+        return found
+
+    def test_every_binary_id_in_the_config_is_a_test_binary(self) -> None:
+        config = (self.CMUX_TUI / ".config" / "nextest.toml").read_text(encoding="utf-8")
+        named = set(re.findall(r"\bbinary_id\(=?\s*([\w:-]+)\s*\)", config))
+        self.assertTrue(named, "the config names no binary_id: this test reads nothing")
+        self.assertEqual(sorted(named - self.binaries()), [])
 
 
 if __name__ == "__main__":
