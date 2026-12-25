@@ -207,7 +207,7 @@ test("in-flight saveDraft does not wipe a newer draft opened on another line", a
   expect(appState.draft).toBe(secondDraft);
 
   await act(async () => {
-    releaseSave({ ok: true, value: makeComment("saved-1", { message: "first comment" }) });
+    releaseSave({ ok: true, value: { comment: makeComment("saved-1", { message: "first comment" }) } });
     await Promise.resolve();
   });
   expect(appState.comments.map((c) => c.id)).toEqual(["saved-1"]);
@@ -216,11 +216,78 @@ test("in-flight saveDraft does not wipe a newer draft opened on another line", a
   // Saving the active draft with no newer replacement clears it as expected.
   act(() => hook.saveDraft(item, "second comment"));
   await act(async () => {
-    releaseSave({ ok: true, value: makeComment("saved-2", { startLine: 2, endLine: 2, message: "second comment" }) });
+    releaseSave({
+      ok: true,
+      value: { comment: makeComment("saved-2", { startLine: 2, endLine: 2, message: "second comment" }) },
+    });
     await Promise.resolve();
   });
   expect(appState.comments.map((c) => c.id)).toEqual(["saved-1", "saved-2"]);
   expect(appState.draft).toBeNull();
+});
+
+test("a delayed refreshComments started before a save cannot overwrite the newly saved comment", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { useDiffComments } = await import("../src/diff-viewer/useDiffComments");
+  const { initialAppState, reducer } = await import("../src/diff-viewer/state");
+
+  const item = makeItem();
+  let appState = reducer(initialAppState({ payload: {} } as never, createDiffViewerStatus("", { loading: false })), {
+    type: "append-items",
+    items: [item],
+  });
+  const latestState = { current: appState };
+  const dispatch = (action: Parameters<typeof reducer>[1]) => {
+    appState = reducer(appState, action);
+    latestState.current = appState;
+  };
+
+  let releaseList!: (value: unknown) => void;
+  bridgeHandler = (message) => {
+    if (message.method === "comments.list") {
+      return new Promise((resolve) => {
+        releaseList = resolve;
+      });
+    }
+    if (message.method === "comments.save") {
+      return Promise.resolve({ ok: true, value: { comment: makeComment("saved-fresh", { message: "new note" }) } });
+    }
+    return Promise.resolve({ ok: true, value: null });
+  };
+
+  let hook!: ReturnType<typeof useDiffComments>;
+  function Probe() {
+    hook = useDiffComments({
+      bridgeAvailable: true,
+      canSend: true,
+      commentsThreads: true,
+      dispatch: dispatch as never,
+      latestState: latestState as never,
+      repoRoot: "/repo-a",
+    });
+    return null;
+  }
+
+  root = createRoot(host);
+  act(() => root!.render(<Probe />));
+
+  // Background refresh starts before the user saves a new comment.
+  const staleRefresh = hook.refreshComments();
+  const draft: CommentDraft = { itemId: "item-1", side: "additions", startLine: 1, endLine: 1 };
+  act(() => dispatch({ type: "set-draft", draft }));
+  await act(async () => {
+    hook.saveDraft(item, "new note");
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(appState.comments.map((c) => c.id)).toEqual(["saved-fresh"]);
+
+  // The earlier list returns after the save and must not erase the newly saved comment.
+  await act(async () => {
+    releaseList({ ok: true, value: { comments: [] } });
+    await staleRefresh;
+  });
+  expect(appState.comments.map((c) => c.id)).toEqual(["saved-fresh"]);
 });
 
 test("switching repoRoot immediately clears the previous worktree's PR review target", async () => {

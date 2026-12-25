@@ -10,7 +10,18 @@ import { teardownDom } from "./support/domTeardown";
 import { installVirtualSizes } from "./support/virtualSizes";
 
 const scope = globalThis as Record<string, unknown>;
-const keys = ["window", "document", "navigator", "HTMLElement", "customElements", "IS_REACT_ACT_ENVIRONMENT"] as const;
+const keys = [
+  "window",
+  "document",
+  "navigator",
+  "Node",
+  "Element",
+  "HTMLElement",
+  "customElements",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+  "IS_REACT_ACT_ENVIRONMENT",
+] as const;
 const saved = keys.map((key) => [key, key in scope, scope[key]] as const);
 let root: Root | undefined;
 let host: HTMLElement;
@@ -25,9 +36,13 @@ beforeAll(() => {
     window,
     document: window.document,
     navigator: window.navigator,
+    Node: window.Node,
+    Element: window.Element,
     HTMLElement: window.HTMLElement,
     // The file icons' sprite comes from @pierre/trees, which registers its element on import.
     customElements: window.customElements,
+    requestAnimationFrame: window.requestAnimationFrame.bind(window),
+    cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
     IS_REACT_ACT_ENVIRONMENT: true,
   });
   host = window.document.getElementById("root")!;
@@ -567,6 +582,73 @@ test("switching files while saveActive is in flight preserves post-save edits an
   await save3;
   expect(store.getSnapshot().activeFile?.path).toBe("README.md");
   expect(store.getSnapshot().activeFile?.dirty).toBe(false);
+});
+
+test("reopening a file while its save is in flight does not lose post-save edits when the read returns the old hash after save finishes", async () => {
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { FilesOps } = await import("../src/pages/files/types");
+  const { MockFilesProvider, sampleTree } = await import("../src/pages/files/mockProvider");
+  const provider = new MockFilesProvider(structuredClone(sampleTree));
+  const baseCall = provider.call.bind(provider);
+  let holdSave = false;
+  let releaseSave: (() => void) | undefined;
+  let holdReadmeRead = false;
+  let releaseReadmeRead: (() => void) | undefined;
+  provider.call = (async (op: string, params: unknown) => {
+    if (op === FilesOps.save && holdSave) {
+      await new Promise<void>((resolve) => {
+        releaseSave = resolve;
+      });
+      return baseCall(op, params);
+    }
+    if (op === FilesOps.read && holdReadmeRead && (params as { path?: string }).path === "README.md") {
+      // Capture pre-save disk contents before the save commits, then deliver the read after save finishes.
+      const preSaveRead = await baseCall(op, params);
+      await new Promise<void>((resolve) => {
+        releaseReadmeRead = resolve;
+      });
+      return preSaveRead;
+    }
+    return baseCall(op, params);
+  }) as typeof provider.call;
+
+  const store = new FilesStore(provider);
+  await store.start();
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  // Save v2, type v3, switch to package.json, then reopen README.md while save is still in flight.
+  store.setDraft("# v2");
+  holdSave = true;
+  const savePromise = store.saveActive();
+  store.setDraft("# v3");
+  store.openFile("package.json");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  holdReadmeRead = true;
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getSnapshot().activeFile?.loading).toBe(true);
+
+  // Save finishes first (rebasing draft to v2's new hash), then the stale pre-save read returns.
+  releaseSave?.();
+  await savePromise;
+  releaseReadmeRead?.();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(store.getSnapshot().activeFile?.path).toBe("README.md");
+  expect(store.getSnapshot().activeFile?.text).toBe("# v3");
+  expect(store.getSnapshot().activeFile?.savedText).toBe("# v2");
+  expect(store.getSnapshot().activeFile?.dirty).toBe(true);
+
+  // Navigating away and back must keep the "# v3" draft intact.
+  holdReadmeRead = false;
+  store.openFile("package.json");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getSnapshot().activeFile?.text).toBe("# v3");
+  expect(store.getSnapshot().activeFile?.dirty).toBe(true);
 });
 
 test("FilesPage closes quick open across Home navigation and resets search and inline creation on root folder switch", async () => {

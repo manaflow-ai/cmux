@@ -143,6 +143,10 @@ export class FilesStore {
   private history: Array<{ folder: string; file: string | null }> = [];
   private historyIndex = -1;
   private drafts = new Map<string, { text: string; baseHash: string }>();
+  private pendingReadSaves: {
+    readSeq: number;
+    entries: Array<{ path: string; baseHash: string; hash: string; text: string }>;
+  } | null = null;
   private gitStatuses: Record<string, GitBadge> = {};
   private gitStatusEpoch = 0;
   private gitVersion = 0;
@@ -345,6 +349,7 @@ export class FilesStore {
     this.readSeq++;
     this.activeFile = null;
     this.drafts.clear();
+    this.pendingReadSaves = null;
     if (pushHistory) {
       const cur = this.history[this.historyIndex];
       if (!cur || cur.folder !== folder || cur.file !== null) {
@@ -522,6 +527,7 @@ export class FilesStore {
   goHome({ pushHistory = true }: { pushHistory?: boolean } = {}): void {
     this.stashActiveDraft();
     this.readSeq++;
+    this.pendingReadSaves = null;
     this.activeFile = null;
     if (pushHistory && this.root) {
       const cur = this.history[this.historyIndex];
@@ -692,8 +698,34 @@ export class FilesStore {
       // matches what just saved, or rebase any post-save edits onto the new on-disk hash.
       const stashed = this.drafts.get(targetPath);
       if (stashed && stashed.baseHash === baseHash) {
-        if (stashed.text === textToSave) this.drafts.delete(targetPath);
-        else this.drafts.set(targetPath, { text: stashed.text, baseHash: saved.hash });
+        if (stashed.text === textToSave) {
+          this.drafts.delete(targetPath);
+        } else {
+          this.drafts.set(targetPath, { text: stashed.text, baseHash: saved.hash });
+          // If a reopen read already landed with the new saved hash before this reply arrived,
+          // it skipped the un-rebased draft; restore the post-save edits onto the clean view.
+          if (
+            this.activeFile?.path === targetPath &&
+            !this.activeFile.loading &&
+            !this.activeFile.readOnly &&
+            this.activeFile.hash === saved.hash &&
+            !this.activeFile.dirty
+          ) {
+            this.activeFile = { ...this.activeFile, text: stashed.text, dirty: true };
+            this.emit();
+          }
+        }
+      }
+      // If a read for this same file is already in flight, it may return pre-save disk contents
+      // after this rebase; record the hash transition for that read so it upgrades instead of
+      // discarding the rebased draft.
+      if (this.activeFile?.path === targetPath && this.activeFile.loading) {
+        const entry = { path: targetPath, baseHash, hash: saved.hash, text: textToSave };
+        if (this.pendingReadSaves?.readSeq === this.readSeq) {
+          this.pendingReadSaves.entries.push(entry);
+        } else {
+          this.pendingReadSaves = { readSeq: this.readSeq, entries: [entry] };
+        }
       }
       void this.fetchGitStatus();
     } catch (error) {
@@ -808,9 +840,17 @@ export class FilesStore {
     }
   }
 
+  private consumePendingReadSaves(seq: number) {
+    const pending = this.pendingReadSaves;
+    if (!pending || pending.readSeq !== seq) return undefined;
+    this.pendingReadSaves = null;
+    return pending.entries;
+  }
+
   private async readFile(path: string, name: string): Promise<void> {
     if (!this.client) return;
     const seq = ++this.readSeq;
+    this.pendingReadSaves = null;
     this.activeFile = {
       path,
       name,
@@ -830,14 +870,25 @@ export class FilesStore {
       const result = await this.client.call<FileReadResult>(FilesOps.read, { path });
       if (this.readSeq !== seq) return;
       const resolvedPath = result.path || path;
+      const completedSaves = this.consumePendingReadSaves(seq);
+      let effectiveText = result.text;
+      let effectiveHash = result.hash;
+      if (completedSaves && !result.binary && !result.readOnly) {
+        for (const save of completedSaves) {
+          if (save.path === resolvedPath && save.baseHash === effectiveHash) {
+            effectiveHash = save.hash;
+            effectiveText = save.text;
+          }
+        }
+      }
       const stashed = !result.binary && !result.readOnly ? this.drafts.get(resolvedPath) : undefined;
-      const restored = stashed && stashed.baseHash === result.hash ? stashed.text : undefined;
+      const restored = stashed && stashed.baseHash === effectiveHash ? stashed.text : undefined;
       this.activeFile = {
         path: resolvedPath,
         name: result.name || name,
-        text: restored ?? result.text,
-        savedText: result.text,
-        hash: result.hash,
+        text: restored ?? effectiveText,
+        savedText: effectiveText,
+        hash: effectiveHash,
         loadSeq: seq,
         size: result.size,
         binary: result.binary,
@@ -846,11 +897,12 @@ export class FilesStore {
         ...(result.dataUrl ? { dataUrl: result.dataUrl } : {}),
         loading: false,
         saving: false,
-        dirty: restored !== undefined && restored !== result.text,
+        dirty: restored !== undefined && restored !== effectiveText,
       };
       this.emit();
     } catch (error) {
       if (this.readSeq !== seq) return;
+      this.consumePendingReadSaves(seq);
       this.activeFile = {
         path,
         name,

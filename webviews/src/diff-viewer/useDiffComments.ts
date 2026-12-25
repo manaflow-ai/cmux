@@ -206,6 +206,7 @@ export function useDiffComments({
     const opid =
       prior?.draft === draft && prior.message === message ? prior.opid : `diff-comment-${crypto.randomUUID()}`;
     draftSave.current = { draft, message, opid };
+    loadGeneration.current += 1;
     const save =
       bridgeAvailable && repoRoot != null
         ? bridgeSaveComment(repoRoot, record, opid)
@@ -215,6 +216,7 @@ export function useDiffComments({
         if (activeRepoRoot.current !== repoRoot) {
           return;
         }
+        loadGeneration.current += 1;
         dispatch({ type: "upsert-comment", comment: saved });
         if (latestState.current.draft === draft) {
           dispatch({ type: "set-draft", draft: null });
@@ -232,10 +234,12 @@ export function useDiffComments({
     }
     const edited = { ...comment, message, updatedAt: new Date().toISOString() };
     const updated = { ...edited, submissionText: commentSubmissionText(edited, fileDiff) };
+    loadGeneration.current += 1;
     const save = bridgeAvailable && repoRoot != null ? bridgeSaveComment(repoRoot, updated) : Promise.resolve(updated);
     save
       .then((saved) => {
         if (activeRepoRoot.current === repoRoot) {
+          loadGeneration.current += 1;
           dispatch({ type: "upsert-comment", comment: saved });
         }
       })
@@ -250,10 +254,14 @@ export function useDiffComments({
       // it is gone.
       bridgeDeleteComment(repoRoot, comment.id).catch((error) => {
         console.warn("cmux diff comment delete failed", error);
-        if (activeRepoRoot.current === targetRepoRoot) dispatch({ type: "upsert-comment", comment });
+        if (activeRepoRoot.current === targetRepoRoot) {
+          loadGeneration.current += 1;
+          dispatch({ type: "upsert-comment", comment });
+        }
       });
     }
     if (activeRepoRoot.current === targetRepoRoot) {
+      loadGeneration.current += 1;
       dispatch({ type: "remove-comment", id: comment.id });
     }
   };
@@ -289,6 +297,7 @@ export function useDiffComments({
     }
     if (pending.length > 0) pendingSends.current.set(targetRepoRoot, pending);
     else pendingSends.current.delete(targetRepoRoot);
+    loadGeneration.current += 1;
     setSendState("sending");
     const sendRequest: Promise<string[] | undefined> = commentsThreads
       ? bridgeSendThreadedComments(targetRepoRoot, batch.ids, batch.opid).then(() => undefined)
@@ -302,6 +311,7 @@ export function useDiffComments({
         // Another repository is shown now: its button is idle; the sent one lists what the host kept
         // when it is shown again.
         if (activeRepoRoot.current !== targetRepoRoot) return setSendState("idle");
+        loadGeneration.current += 1;
         if (commentsThreads) {
           void refreshComments();
           setSendState("idle");
@@ -322,9 +332,13 @@ export function useDiffComments({
     (comment: DiffCommentRecord, message: string) => {
       if (!commentsThreads || !bridgeAvailable || repoRoot == null || message.trim() === "") return;
       const targetRepoRoot = repoRoot;
+      loadGeneration.current += 1;
       bridgeThreadComment(targetRepoRoot, comment.id, { reply: message }, `diff-comment-reply-${crypto.randomUUID()}`)
         .then((updated) => {
-          if (activeRepoRoot.current === targetRepoRoot) dispatch({ type: "upsert-comment", comment: updated });
+          if (activeRepoRoot.current === targetRepoRoot) {
+            loadGeneration.current += 1;
+            dispatch({ type: "upsert-comment", comment: updated });
+          }
         })
         .catch((error) => console.warn("cmux diff comment reply failed", error));
     },
@@ -335,9 +349,13 @@ export function useDiffComments({
     (comment: DiffCommentRecord, resolved: boolean) => {
       if (!commentsThreads || !bridgeAvailable || repoRoot == null) return;
       const targetRepoRoot = repoRoot;
+      loadGeneration.current += 1;
       bridgeThreadComment(targetRepoRoot, comment.id, { resolved }, `diff-comment-resolve-${crypto.randomUUID()}`)
         .then((updated) => {
-          if (activeRepoRoot.current === targetRepoRoot) dispatch({ type: "upsert-comment", comment: updated });
+          if (activeRepoRoot.current === targetRepoRoot) {
+            loadGeneration.current += 1;
+            dispatch({ type: "upsert-comment", comment: updated });
+          }
         })
         .catch((error) => console.warn("cmux diff comment resolve failed", error));
     },
@@ -374,12 +392,14 @@ export function useDiffComments({
             opid: postOpid(targetRepoRoot, ids, versions),
           }));
     pendingPosts.current.set(targetRepoRoot, batch);
+    loadGeneration.current += 1;
     setPostState("posting");
     setPostError(undefined);
     bridgePostComments(targetRepoRoot, batch.ids, batch.versions, batch.opid)
       .then(({ cleared, ...result }) => {
         pendingPosts.current.delete(targetRepoRoot);
         if (activeRepoRoot.current !== targetRepoRoot) return setPostState("idle");
+        loadGeneration.current += 1;
         // As with a send: a draft edited while the review was on its way stays, with its edit.
         removeUnchanged(cleared, batch.versions);
         setPosted(result);
