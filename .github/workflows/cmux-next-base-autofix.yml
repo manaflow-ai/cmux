@@ -1850,7 +1850,11 @@ jobs:
           OBJC_PROBE_ANSWERS: ${{ runner.temp }}/objc-probe/answers.json
         run: |
           set -euo pipefail
-          scripts/cmux-next/base-autofix-repair.sh "$GITHUB_WORKSPACE" | tee "$RUNNER_TEMP/autofix.txt"
+          # 3: some repairs failed and the others are made. Those land; "Name the repairs that failed" ends the job red.
+          status=0
+          scripts/cmux-next/base-autofix-repair.sh "$GITHUB_WORKSPACE" | tee "$RUNNER_TEMP/autofix.txt" || status=$?
+          sed -n 's/^failed: //p' "$RUNNER_TEMP/autofix.txt" > "$RUNNER_TEMP/base-autofix-failed.txt"
+          if ((status != 0 && status != 3)); then exit "$status"; fi
           { echo "### Base autofix at ${GITHUB_SHA:0:12}"; echo; sed 's/^/- /' "$RUNNER_TEMP/autofix.txt"; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Commit the repairs
@@ -1880,18 +1884,41 @@ jobs:
       # The daemon embeds schemas/settings/settings-schema.json and panics at startup on a
       # schema it cannot parse: 8091a040 pushed a "sound_rules" kind cmux-config did not know,
       # and no cmux-tui tree could publish. A regenerated schema is pushed only after
-      # cmux-config parses it and its accepts/refuses samples pass.
+      # cmux-config parses it and its accepts/refuses samples pass. A refused one is a failed repair like any other:
+      # it leaves the commit with the files made from it (the settings exports, the published keys, the settings
+      # reference, the defaults snapshot), the rest lands, and "Name the repairs that failed" ends the job red.
       - name: The daemon parses the regenerated settings schema
+        id: schema
         if: steps.commit.outputs.changed == 'true' && steps.areas.outputs.settings == 'true'
         run: |
           set -euo pipefail
           if git diff --quiet HEAD~1 HEAD -- schemas/settings/settings-schema.json; then
             echo "schemas/settings/settings-schema.json unchanged"; exit 0
           fi
+          leave_settings_out() { # REASON
+            local rel snapshot=schemas/defaults/cmux-next.json files
+            mapfile -t files < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' scripts/cmux-next/settings-exports.txt)
+            files+=(schemas/settings/published-keys.txt web/data/next-docs/settings-reference.generated.json "$snapshot")
+            put_back() { if git cat-file -e "HEAD~1:$1" 2>/dev/null; then git checkout --quiet HEAD~1 -- "$1"; else git rm --quiet --force --ignore-unmatch -- "$1"; fi; }
+            for rel in "${files[@]}"; do put_back "$rel"; done
+            # The snapshot follows the action exports too, which stay: made again from them and the old settings.
+            if python3 scripts/ci/defaults_guard.py snapshot >/dev/null && [[ -f "$snapshot" ]]; then git add -- "$snapshot"; else put_back "$snapshot"; fi
+            echo "settings schema: $1" >> "$RUNNER_TEMP/base-autofix-failed.txt"
+            if git diff --cached --quiet HEAD~1; then
+              echo "Nothing else to land." | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "empty=true" >> "$GITHUB_OUTPUT"
+            else
+              git log -1 --format=%B | grep -vF "${files[@]/#/-e}" > "$RUNNER_TEMP/base-autofix-message.txt"
+              git commit --quiet --amend --file="$RUNNER_TEMP/base-autofix-message.txt"
+            fi
+          }
           # cargo's whole output is kept so a stale Cargo.lock is named as such (cargo-locks.py explain).
           log="$RUNNER_TEMP/cmux-config-tests.log"
           if ! (cd cmux-tui && cargo test --locked -p cmux-config 2>&1 | tee "$log" | tail -60); then
-            if python3 scripts/cmux-next/cargo-locks.py explain "$log"; then exit 1; fi
+            if python3 scripts/cmux-next/cargo-locks.py explain "$log"; then
+              leave_settings_out "a stale Cargo.lock stopped cmux-config's tests"
+              exit 0
+            fi
             # A test that fails with the base's own schema too is a base red, not this schema's:
             # theme contrast and shader-name reds held every base autofix from 15:20Z on 2026-11-25.
             # The schema is blamed only for failures it adds; a build that runs no test stays a refusal.
@@ -1904,8 +1931,9 @@ jobs:
             new_failures=$(comm -23 <(failed "$log") <(failed "$RUNNER_TEMP/cmux-config-tests.base.log"))
             if [[ -z "$(failed "$log")" || -n "$new_failures" ]]; then
               [[ -n "$new_failures" ]] && printf 'fails only with the regenerated schema: %s\n' $new_failures
-              echo "::error::the regenerated schemas/settings/settings-schema.json fails cmux-config's tests (the daemon would not start); not pushing. Teach cmux-tui/crates/cmux-config/src/schema the change first."
-              exit 1
+              echo "::error::the regenerated schemas/settings/settings-schema.json fails cmux-config's tests (the daemon would not start); it and what is made from it are left out. Teach cmux-tui/crates/cmux-config/src/schema the change first."
+              leave_settings_out "the regenerated schema fails cmux-config's tests"
+              exit 0
             fi
             echo "::warning title=Base autofix::cmux-config tests also fail with the base's own schema (a base red, not this schema's): $(failed "$log" | paste -sd ' ')"
           fi
@@ -1969,7 +1997,7 @@ jobs:
 
       - name: Push the repairs
         id: push
-        if: steps.commit.outputs.changed == 'true'
+        if: steps.commit.outputs.changed == 'true' && steps.schema.outputs.empty != 'true'
         env:
           # The areas again, for the repair on a moved tip (base-autofix-repair.sh).
           GRAPH: ${{ steps.areas.outputs.graph }}
@@ -2034,6 +2062,7 @@ jobs:
           # no own-exports marker and the next run's "since" keeps the file. The settings and action exports
           # are judged from the commit the Mac job made them at.
           export CMUX_BASE_AUTOFIX_LEFT="$RUNNER_TEMP/base-autofix-left.txt"
+          export CMUX_BASE_AUTOFIX_FAILED="$RUNNER_TEMP/base-autofix-failed.txt"
           rm -f "$CMUX_BASE_AUTOFIX_LEFT"
           status=0
           if [[ "$PUSH_REFUSED" == refused ]]; then
@@ -2057,6 +2086,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/cmux-next/publish-bot-head-tree.sh feat-cmux-next 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # After the push, so a failed repair never holds back the others, and before the own-exports marker, so the next
+      # run's "since" still covers it. Until 2026-12-25 one failed repair ended the job before the commit.
+      - name: Name the repairs that failed
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          failed="$RUNNER_TEMP/base-autofix-failed.txt"
+          [[ -s "$failed" ]] || exit 0
+          sort -u "$failed" | while IFS= read -r line; do
+            echo "::error title=Base autofix::this repair failed (the others were still made): $line"
+          done
+          exit 1
 
       # A green run moves the next run's "since" past its changes: when its own Mac job made the exports
       # and the settings area is on, it fails when the settings exports are still stale for the sources
