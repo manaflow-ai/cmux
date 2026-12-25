@@ -2,7 +2,7 @@
 //! client (`cmux::raw::Client::request_raw`), and each call family against a fake Cloud API on a
 //! local port. Covers the result shapes, the scrub of a refusal and refused fields.
 
-use std::io::{Read as _, Write as _};
+use std::io::{BufRead as _, Read as _, Write as _};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -548,7 +548,9 @@ fn no_record_or_log_of_the_daemon_holds_a_credential() {
 fn many_in_flight_handoff_waits_do_not_hit_busy_or_block_short_owner_calls() {
     // Hold more concurrent long-polls than the old 32/64 thread caps on the shared async runtime,
     // and verify that a short owner call still completes immediately and every wait succeeds.
+    // Several on each connection, as the app sends them: the daemon serves 64 connections at once.
     const CONCURRENT_WAITS: usize = 70;
+    const CONNECTIONS: usize = 10;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let wait_origin = format!("http://{}", listener.local_addr().unwrap());
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
@@ -586,23 +588,22 @@ fn many_in_flight_handoff_waits_do_not_hit_busy_or_block_short_owner_calls() {
 
     let (short_origin, _) =
         fake(|_| (200, r#"{"handoffs":[{"id":"h"}],"nextCursor":null}"#.into()));
-    let daemon = Arc::new(Daemon::start("async-runtime-no-cap"));
+    let daemon = Daemon::start("async-runtime-no-cap");
 
-    let mut handles = Vec::with_capacity(CONCURRENT_WAITS);
-    for _ in 0..CONCURRENT_WAITS {
-        let wait_daemon = Arc::clone(&daemon);
-        let origin = wait_origin.clone();
-        handles.push(std::thread::spawn(move || {
-            wait_daemon.send(
-                "cloud.owner.handoff_wait",
-                params(
-                    &origin,
-                    "owner",
-                    json!({"id": "ho_0123456789abcdef0123", "after": 0, "timeoutMs": 5000}),
-                ),
-                None,
-            )
-        }));
+    let mut connections = Vec::with_capacity(CONNECTIONS);
+    for _ in 0..CONNECTIONS {
+        let mut stream = std::os::unix::net::UnixStream::connect(&daemon.socket).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        for id in 0..CONCURRENT_WAITS / CONNECTIONS {
+            let args = json!({"id": "ho_0123456789abcdef0123", "after": 0, "timeoutMs": 5000});
+            let mut params = params(&wait_origin, "owner", args);
+            params["machine"] = json!("current");
+            params["session"] = json!("current");
+            let request = json!({"protocol": "cmux.protocol/2", "type": "request",
+                "id": id.to_string(), "operation": "cloud.owner.handoff_wait", "params": params});
+            stream.write_all(format!("{request}\n").as_bytes()).unwrap();
+        }
+        connections.push(std::io::BufReader::new(stream));
     }
 
     for i in 0..CONCURRENT_WAITS {
@@ -620,10 +621,11 @@ fn many_in_flight_handoff_waits_do_not_hit_busy_or_block_short_owner_calls() {
         *lock.lock().unwrap() = true;
         cvar.notify_all();
     }
-    for (i, handle) in handles.into_iter().enumerate() {
-        let wait_result =
-            handle.join().unwrap().unwrap_or_else(|err| panic!("handoff_wait {i} failed: {err:?}"));
-        assert_eq!(wait_result["handoff"]["version"], 4);
+    for connection in connections {
+        for line in connection.lines().take(CONCURRENT_WAITS / CONNECTIONS) {
+            let reply: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            assert_eq!(reply["result"]["handoff"]["version"], 4, "{reply}");
+        }
     }
 }
 
