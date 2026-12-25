@@ -22,10 +22,6 @@ cmux-tui/src/link/start_chat_cli/reservations.rs /v1/machines/reservations/{}
 acpmux/src/mesh_http.rs /v1/machines/credentials/self
 cmux-cloud-config/src/install_auth.rs /v1/auth/challenge
 cmux-cloud-config/src/install_auth.rs /v1/auth/token
-cmux-host/src/cloud/machine_preview.rs /v1/cloud/machines/{machine}/previews/refresh
-cmux-host/src/cloud/machine_preview.rs /v1/cloud/machines/{machine}/previews/{port}/links
-cmux-host/src/cloud/preview.rs /v1/cloud/machines/{machine}/previews/refresh
-cmux-host/src/cloud/preview.rs /v1/cloud/machines/{machine}/previews/{port}
 cmux-server/src/pairing/unpair.rs /v1/auth/challenge
 cmux-tui/src/cli/automation_webhook.rs /v1/machines/{}/fork
 cmux-tui/src/cli/automation_webhook.rs /v1/workspaces/{}/machine/import
