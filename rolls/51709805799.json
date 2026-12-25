@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51709805799",
+  "recorded_at": "2026-12-25T02:41:37Z",
+  "reason": "cmux-tui dac0de88c5e3 changes the image's cmux-tui (pinned 2086da94bbb0)",
+  "dry_run": false,
+  "cmux_tui": "dac0de88c5e3ae237b26751b70aabe3b8ed3fd7e",
+  "fixes": [
+    {
+      "sha": "dac0de88c5e3ae237b26751b70aabe3b8ed3fd7e",
+      "mergedAt": "2026-12-25T02:13:42Z",
+      "subject": "perf(cmux-command-class): byte-sliced zero-Vec<char> lexer/sed/awk, Cow zero-copy words/heredocs/substitutions (Wave 18) (#88635)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T02:41:37Z",
+    "snapshot_id": "sh-e4973389afa8479782060dbfad31e1ba",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51709805799): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "618e710f5428f46ef94c32e2c855a52b084a1b89",
+    "image": "cloud-native-auto-dac0de88-51709805799-1",
+    "revision": "ci-51709805799-1",
+    "at": "2026-12-25T02:41:37Z"
+  },
+  "rolled_back": false
+}
