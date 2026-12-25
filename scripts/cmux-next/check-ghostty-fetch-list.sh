@@ -89,10 +89,12 @@ case "$mode" in
     target=()
     [[ "$(uname -s)" == Darwin ]] && target=(--target aarch64-macos)
     # The script's own prefetch is `zig build --fetch=all`, which unpacks every package whatever the build
-    # uses (#56519), so it is off here: the seed puts the archives in the cache, packed, and Zig unpacks
-    # only what the build asks for.
+    # uses (#56519), so it is off here and the archives come from the seed.
     mirror_route
     CMUX_ZIG_MIRROR_ONLY="$mirror_only" CMUX_ZIG_LOCK_TAG=ghostty "$ROOT/scripts/ci/seed-zig-package-archives.sh" "$ZIG_GLOBAL_CACHE_DIR" "$src"
+    # Zig unpacks every archive it finds in the cache, used or not. So the forbidden ones are not there: a build
+    # that needs one stops without a route to it, or fetches it, and the list below shows it.
+    for dir in $(forbidden_dirs "$src"); do rm -f "$ZIG_GLOBAL_CACHE_DIR/p/$dir.tar.gz"; done
     CMUX_GHOSTTY_HELPER_PREFETCH=0 CMUX_DISABLE_GHOSTTY_HELPER_CACHE=1 "${proxy[@]}" "$work/repo/scripts/build-ghostty-cli-helper.sh" ${target[@]+"${target[@]}"} --output "$work/out/ghostty"
     ;;
 esac
