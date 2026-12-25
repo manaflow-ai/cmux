@@ -1678,6 +1678,20 @@ class CountTests(unittest.TestCase):
             self.assertNotIn(leak, text)
         self.assertEqual(set(json.loads(out)), {"row_count", "pointer"})
 
+    def test_a_chat_clocks_own_pauses_are_asked_for_by_name(self):
+        # Production 2026-12-25: two windows for cv2.idle.paused stopped at 20,000 events and kept nothing.
+        self.assertEqual(logs.window_needle(["cv2.idle.paused"]), "cv2.idle.paused")
+        self.assertTrue(logs.count_needle_ok("cv2.idle.paused"))
+        paused = [event({"event": "cv2.idle.paused", "machine": VM, "idle_s": s, "limit_s": 60, **more})
+                  for s, more in ((64, {}), (75, {}), (61, {"woken": True}))]
+        for i, e in enumerate(paused):
+            e["$metadata"]["id"] = f"e{i}"
+        head, rows = logs.count_totals({"cv2.idle.paused": (paused, 1, 0)}, 1)
+        self.assertEqual(head["per_needle"]["cv2.idle.paused"]["events"], 3)
+        self.assertEqual(sorted((r.get("woken", False), r["n"], r["sums"]["idle_s"]) for r in rows),
+                         [(False, 2, 139), (True, 1, 61)])
+        self.assertNotIn(VM, json.dumps(rows))
+
     def test_count_says_whose_plan_paid_included_calls_by_word_only(self):
         paid = "model route: included call paid by"
         self.assertTrue(logs.count_needle_ok(paid))
