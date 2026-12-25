@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51860627444",
+  "recorded_at": "2026-12-25T23:11:14Z",
+  "reason": "cmux-tui d294e72d54c2 changes the image's cmux-tui (pinned 983479f97093)",
+  "dry_run": false,
+  "cmux_tui": "d294e72d54c2a7bd6eab399c4b8bc8e8e06678cd",
+  "fixes": [
+    {
+      "sha": "601df3e9fbd06ccd120702aa4b3ffcf9a4e12a83",
+      "mergedAt": "2026-12-25T22:29:40Z",
+      "subject": "cmux-cloud-api: a call Cloud v3 does not serve says so when a build asks for v3 (#89289)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T23:11:14Z",
+    "snapshot_id": "sh-884ac1272e214a189396eff6506823a6",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51860627444): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8c385da28b09970ad5e5a816b72436a0996477b0",
+    "image": "cloud-native-auto-d294e72d-51860627444-1",
+    "revision": "ci-51860627444-1",
+    "at": "2026-12-25T23:11:14Z"
+  },
+  "rolled_back": false
+}
