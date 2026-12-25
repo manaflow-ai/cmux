@@ -65,10 +65,18 @@ export type ThreadConfig = { model?: string; effort?: string; mode?: string; con
 export type PromptExtras = { content?: PromptPart[]; steer?: boolean };
 
 /** `ownerId`: the person the machine was made for (null: a pool spare, an internal caller). `held`: the
- * chat a spare is kept for until then (`machineForChat`). Never sent to clients. */
-export type Machine = MachineInfo & { providerId: string; token: string; ownerId?: string | null; held?: { by: string; until: number } };
+ * chat a spare is kept for until then (`machineForChat`). `wakeAt`: when the wake under way was asked for, only while
+ * the state is "resuming". Never sent to clients. */
+export type Machine = MachineInfo & { providerId: string; token: string; ownerId?: string | null; held?: { by: string; until: number }; wakeAt?: number };
 /** How long a spare is held for a chat that asked about it: a move's upload, and no longer if none follows. */
 const SPARE_HOLD_MS = 3 * 60_000;
+/** How long a wake may go without its agent's link or its provider's answer. Production, 2026-12-25: 17 wakes in 24 h, the
+ * slowest 11.5 s; so five times that, and as long as the link was waited for before. */
+const WAKE_LIMIT_MS = 60_000;
+/** A wake an earlier life of the plane left this long ago is started again without being asked: someone was waiting for it. */
+const WAKE_WANTED_MS = 2 * 60_000;
+/** How long the provider may take to say where a machine is (`takeUp`). */
+const STATE_READ_MS = 5_000;
 
 export type ControlOpts = {
   store: Store;
@@ -79,6 +87,8 @@ export type ControlOpts = {
   idlePauseMs: number; // pause a non-pooled machine idle this long; 0: never
   /** How long a request for a thread waits for its machine to dial in before it is refused (default 60 s). */
   linkWaitMs?: number;
+  /** How long a wake may go without an answer before the machine can be asked again (default 60 s). */
+  wakeLimitMs?: number;
   /** How long a spare is held for a chat about to start (`machineForChat`). */
   spareHoldMs?: number;
   features?: Feature[];
@@ -200,6 +210,7 @@ export class Control {
   /** Messages that wait for their machine's link; Stop reaches them here, before they are sent. */
   private unsent = new Set<{ threadId: string; stopped: boolean }>();
   private startSweep: (() => void) | null = null;
+  private wakeSweep: (() => void) | null = null;
   private threads = new Map<string, ThreadInfo>();
   private bySession = new Map<string, string>(); // sessionId -> threadId
   private subs = new Map<string, Set<Subscriber>>(); // threadId -> subscribers
@@ -285,6 +296,8 @@ export class Control {
       });
     // A start whose session was sent by an earlier life of this plane has nothing here that could send it again.
     this.startSweep = this.rt.timers.every(15_000, () => this.endLostStarts(), { when: () => this.lostStarts().length > 0 });
+    // Needed while a machine wakes or pauses, so an edge object that is restarted in the middle comes back for it.
+    this.wakeSweep = this.rt.timers.every(60_000, () => this.takeUpLeft(), { when: () => [...this.machines.values()].some((m) => m.state === "resuming" || m.state === "pausing") });
     if (o.idlePauseMs)
       this.idleTimer = this.rt.timers.every(Math.min(o.idlePauseMs, 30_000), () => this.pauseIdle(), {
         when: () => [...this.machines.values()].some((m) => m.state === "ready" && !m.pooled && !m.keep),
@@ -294,6 +307,7 @@ export class Control {
   /** Runs every feature's init. Call once after construction, before serving. */
   async init() {
     for (const f of this.features) await f.init?.(this.ctx);
+    this.takeUpLeft();
   }
 
   // ---------- machines ----------
@@ -313,6 +327,7 @@ export class Control {
 
   private setMachine(m: Machine, patch: Partial<Machine>) {
     Object.assign(m, patch);
+    if (m.state !== "resuming") delete m.wakeAt;
     this.o.store.putMachine(m);
     for (const s of this.globalSubs) if (visibleTo(s.principal, m.teamId)) s.send({ op: "machine", machine: this.machineInfo(m) });
   }
@@ -506,7 +521,7 @@ export class Control {
   }
 
   machineInfo(m: Machine): MachineInfo {
-    const { providerId: _p, token: _t, ownerId: _o, held: _h, ...info } = m;
+    const { providerId: _p, token: _t, ownerId: _o, held: _h, wakeAt: _w, ...info } = m;
     return info;
   }
 
@@ -520,31 +535,122 @@ export class Control {
     const m = this.machines.get(id);
     if (!m || m.state === "paused") return;
     this.setMachine(m, { state: "pausing" });
-    await this.o.driver.pause(m.providerId, this.ownerOf(m));
+    this.pausing.add(id);
+    try {
+      await this.o.driver.pause(m.providerId, this.ownerOf(m));
+    } catch (e) {
+      // Not paused: it runs on. Left as "pausing" nothing paused it again, and no request woke it.
+      if ((m.state as MachineInfo["state"]) === "pausing") this.setMachine(m, { state: "ready" });
+      throw e;
+    } finally {
+      this.pausing.delete(id);
+    }
     this.setMachine(m, { state: "paused" });
+  }
+
+  /** The pauses and the wakes this life of the plane has under way. */
+  private pausing = new Set<string>();
+  private resumes = new Map<string, Promise<void>>();
+
+  /** `work` as the machine's wake under way: whoever asks for the machine meanwhile waits for it (`resumeMachine`). */
+  private oneResume(m: Machine, work: () => Promise<void>): Promise<void> {
+    const p = work().finally(() => {
+      if (this.resumes.get(m.id) === p) this.resumes.delete(m.id);
+    });
+    this.resumes.set(m.id, p);
+    return p;
+  }
+
+  /**
+   * A machine stored as "resuming" or "pausing" that nothing here is waking or pausing: the plane was restarted in the
+   * middle. Each is looked at once. Before, it stayed so for good: every wake asked for did nothing ("paused" is what a
+   * wake starts from), a chat on it was told "did not answer" each time, and no idle clock ran for a machine that did run.
+   */
+  private takeUpLeft() {
+    for (const m of [...this.machines.values()]) {
+      if ((m.state !== "resuming" && m.state !== "pausing") || this.resumes.has(m.id) || this.pausing.has(m.id)) continue;
+      this.rt.waitUntil(this.takeUp(m).catch((e) => this.log(`machine ${m.id}: left by a restart, not woken: ${(e as Error).message}`)));
+    }
+  }
+
+  private takeUp(m: Machine): Promise<void> {
+    return this.oneResume(m, async () => {
+      const left = m.state;
+      const seen = await this.providerState(m);
+      const still = () => this.machines.get(m.id) === m && m.state === left;
+      if (!still()) return; // its agent dialed in meanwhile, or it was deleted
+      if (seen === "gone" || seen === "failed") return void (await this.vmGone(m, { status: 404 }));
+      const asleep = seen === "paused" || seen === "stopped";
+      const wanted = (left === "resuming" && Date.now() - (m.wakeAt ?? 0) < WAKE_WANTED_MS) || !!this.linkWaiters.get(m.id)?.length;
+      this.log(`machine ${m.id} was left ${left} by a restart: the provider says ${seen ?? "nothing"}${wanted ? ", waking it" : ""}`);
+      // A wake is asked for again also when the machine runs: the provider takes it as "is it up", and its agent dials.
+      if (wanted && !(this.links.has(m.id) && !asleep)) {
+        try {
+          return await this.wake(m, {});
+        } finally {
+          if (still()) this.setMachine(m, { state: this.unanswered(!asleep) });
+        }
+      }
+      this.setMachine(m, { state: this.links.has(m.id) && !asleep ? "ready" : this.unanswered(!asleep) });
+    });
+  }
+
+  /** Where the provider has the machine, when its driver can say (`MachineDriver.state`) and says it in time. */
+  private async providerState(m: Machine): Promise<string | undefined> {
+    if (!m.providerId || !this.o.driver.state) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), STATE_READ_MS)));
+    try {
+      return (await Promise.race([this.o.driver.state(m.providerId), late]))?.state;
+    } catch {
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * The state of a machine whose agent has not linked, from which the next request wakes it. `runs`: it runs, or may.
+   * With a provider that pauses by itself that is "ready": a request asks the provider when there is no link
+   * (`wokenLink`), and the idle clock runs from now on. Else "paused", the one state a wake starts from.
+   */
+  private unanswered(runs: boolean): "ready" | "paused" {
+    return runs && this.o.driver.capabilities.pausesIdle ? "ready" : "paused";
   }
 
   /** `timed: false`: the wake of a new thread's start, timed as that start (`marks.path` "resume"), not as a resume sample. */
   async resumeMachine(id: string, o: { timed?: boolean } = {}) {
     const m = this.machines.get(id);
     if (!m) throw new Error("no such machine");
-    if (m.state !== "paused") return;
+    // One wake for each machine: whoever asks during it waits for that one, and is told the same when it fails.
+    const under = this.resumes.get(id);
+    if (under) await under;
+    else if (m.state === "resuming") await this.takeUp(m);
+    if (this.machines.get(id) !== m) throw machineDeleted();
+    // Another who waited may have begun the next one first.
+    if (m.state !== "paused") return this.resumes.get(id);
+    return this.resumes.get(id) ?? this.oneResume(m, () => this.wake(m, o));
+  }
+
+  private async wake(m: Machine, o: { timed?: boolean }) {
+    const from = m.state;
     const w = o.timed === false ? undefined : this.wakeBegin(m.id);
     const admitted = this.admit({ action: "resume", size: m.size, teamId: m.teamId ?? null, pooled: m.pooled, machine: this.machineInfo(m) });
     if (admitted) await admitted;
-    if (m.state !== "paused") {
+    if (m.state !== from) {
       if (w) this.wakeLost(m.id, w);
       return;
     }
-    this.setMachine(m, { state: "resuming" });
+    this.setMachine(m, { state: "resuming", wakeAt: Date.now() });
     // The agent dials as soon as its VM runs, so its link is waited for from the provider's answer to the wake on,
     // beside the rest of the resume (the boot write), not after it. Each part is timed apart for the log.
     const asked = performance.now();
+    const limitMs = this.o.wakeLimitMs ?? WAKE_LIMIT_MS;
     let startMs: number | null = null;
     let onStarted!: () => void;
     const started = new Promise<void>((r) => (onStarted = r));
     const linked = started.then(() =>
-      this.links.has(m.id) ? undefined : Promise.race([this.waitLink(m.id), new Promise((r) => setTimeout(r, 60_000))]),
+      this.links.has(m.id) ? undefined : Promise.race([this.waitLink(m.id), new Promise((r) => setTimeout(r, limitMs))]),
     );
     linked.catch(() => {});
     const resuming = (async () => {
@@ -557,8 +663,18 @@ export class Control {
       });
       if (w) this.wakeLateMark(m.id, w, "provider_resumed");
     })();
+    resuming.catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let tooLate = false;
+    const late = new Promise<never>((_, rej) => {
+      timer = setTimeout(() => {
+        tooLate = true;
+        rej(unreachable());
+      }, limitMs);
+    });
+    late.catch(() => {});
     try {
-      if ((await this.helloOrResume(m.id, resuming)) === "linked") {
+      if ((await Promise.race([this.helloOrResume(m.id, resuming), late])) === "linked") {
         // The agent dialed in while the provider's call was still out (its tail: the provider's bookkeeping, the
         // boot write): the machine can be used now, and its hello set it ready. The rest finishes behind.
         this.log(`machine ${m.id} linked before the provider answered: linked ${Math.round(performance.now() - asked)} ms`);
@@ -576,8 +692,12 @@ export class Control {
       if (await this.vmGone(m, e)) throw machineDeleted();
       // Not woken (the provider refused, or did not say in time): it is still paused, and the next request that
       // needs it asks again. Left as "resuming" it was never asked again, and every request waited for a link.
-      if ((m.state as MachineInfo["state"]) === "resuming") this.setMachine(m, { state: "paused" });
+      // One that did start (its provider said so, or never answered) has its idle clock from now on.
+      if ((m.state as MachineInfo["state"]) === "resuming") this.setMachine(m, { state: this.unanswered(startMs !== null || tooLate) });
+      if (tooLate) this.log(`machine ${m.id}: its wake was not answered in ${limitMs} ms`);
       throw e;
+    } finally {
+      clearTimeout(timer);
     }
     // A memory-resumed agent may keep its socket; one that closed it before the pause, or that
     // booted from disk, says hello again (and that hello sets the state). A resume is done when
@@ -590,7 +710,8 @@ export class Control {
       `machine ${m.id} resumed: start ${startMs === null ? "?" : ms(startMs)} ms, ` +
         `boot write ${startMs === null ? "?" : ms(resumedMs - startMs)} ms, linked ${ms(performance.now() - asked)} ms`,
     );
-    if (this.links.has(m.id) && (m.state as MachineInfo["state"]) === "resuming") this.setMachine(m, { state: "ready" });
+    // No link in time: it runs with an agent that does not dial. The next request asks again.
+    if ((m.state as MachineInfo["state"]) === "resuming") this.setMachine(m, { state: this.links.has(m.id) ? "ready" : this.unanswered(true) });
     // An agent that kept its socket through the pause says no hello: the link it has is the one. (A prompt's wake
     // ends at its turn_start, which a held socket that is dead never sends.)
     if (w && !w.promptId && this.links.has(m.id)) this.wakeLinked(m.id);
@@ -1349,6 +1470,7 @@ export class Control {
    * nothing dials in, and there is no link to ask on. The driver is asked to wake it, at most once in ten seconds.
    */
   private async wokenLink(m: Machine): Promise<Link> {
+    if (m.state === "resuming" || this.resumes.has(m.id)) await this.resumeMachine(m.id);
     if (!this.links.has(m.id) && this.o.driver.capabilities.pausesIdle && (m.state === "ready" || m.state === "busy")) {
       // A quiet link that did not answer is being woken already (`probe`): that is the ask, counted from now.
       const asking = this.probing.get(m.id);
@@ -2131,6 +2253,7 @@ export class Control {
     this.idleTimer?.();
     this.pingTimer?.();
     this.startSweep?.();
+    this.wakeSweep?.();
     this.poolRetry.stop();
     for (const f of this.features) f.shutdown?.(this.ctx);
     this.o.store.flush();

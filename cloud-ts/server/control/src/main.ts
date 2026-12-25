@@ -22,6 +22,8 @@ export type StartOptions = {
   idlePauseMs?: number;
   /** How long a request for a thread waits for its machine to dial in (Control `linkWaitMs`). */
   linkWaitMs?: number;
+  /** How long a wake may go without an answer (Control `wakeLimitMs`). */
+  wakeLimitMs?: number;
   /** How long a spare is held for a chat about to move here (Control `spareHoldMs`). */
   spareHoldMs?: number;
   development?: boolean;
@@ -76,6 +78,7 @@ export async function start(o: StartOptions = {}) {
     features: o.features ?? FEATURES,
     env,
     linkWaitMs: o.linkWaitMs,
+    wakeLimitMs: o.wakeLimitMs,
     spareHoldMs: o.spareHoldMs,
     linkPingMs: Number(env.CLOUD_TS_LINK_PING_MS ?? 15_000),
     ...(env.CLOUD_TS_LINK_QUIET_MS ? { linkQuietMs: Number(env.CLOUD_TS_LINK_QUIET_MS) } : {}),

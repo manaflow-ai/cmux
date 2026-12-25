@@ -53,6 +53,11 @@ export interface MachineDriver {
   snapshot(providerId: string, owner?: MachineOwner): Promise<{ snapshotId: string }>;
   deleteSnapshot?(snapshotId: string): Promise<void>;
   resize?(providerId: string, size: MachineSize, owner?: MachineOwner): Promise<void>;
+  /**
+   * Where the provider has the machine now ("running", "paused", "gone", ...), without waking it. Undefined when that
+   * could not be read. Asked for a machine whose wake or pause a restart of the control plane interrupted.
+   */
+  state?(providerId: string): Promise<{ readonly state: string } | undefined>;
   exec?(providerId: string, cmd: string[], owner?: MachineOwner): Promise<{ code: number | null; stdout: string; stderr: string }>;
   destroy(providerId: string, owner?: MachineOwner): Promise<void>;
   shutdown?(): void;
