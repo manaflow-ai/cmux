@@ -54,6 +54,11 @@ const OPT_OUTS: &[&str] = &[
 /// The planning turn of each chat, by session id: its turn id, until that turn's end.
 static ASKED: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
 
+/// Drops `session`'s pending planning-turn marker when the session closes or is evicted.
+pub(super) fn forget(session: &str) {
+    ASKED.lock().unwrap_or_else(|e| e.into_inner()).remove(session);
+}
+
 /// Whether the feature is on, given the settings file and the kill switch: off unless the
 /// setting is `true`.
 pub(crate) fn enabled_by(doc: Option<&Value>, env: Option<&str>) -> bool {
