@@ -219,7 +219,7 @@ public final class TabFaviconStore {
         guard !failed.contains(key), pending[key] == nil else { return }
         pending[key] = Task { [weak self, loader] in
             let icon: NSImage?
-            if let tab { icon = await tab.fetch(key.url) } else { icon = await loader.favicon(at: key.url, profile: key.profile) }
+            if let tab, let fetched = await tab.fetch(key.url) { icon = fetched } else { icon = await loader.favicon(at: key.url, profile: key.profile) }
             guard let self else { return }
             self.pending[key] = nil
             if let cgImage = icon?.cgImage(forProposedRect: nil, context: nil, hints: nil) {

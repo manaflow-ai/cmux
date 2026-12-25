@@ -37,11 +37,11 @@ public struct TabFaviconClosureLoader: TabFaviconLoading {
 public struct TabFaviconLiveTab {
     public let readFavicon: @MainActor () -> NSImage?
     public let keepsOrigin: @MainActor () -> Bool
-    public let fetch: @MainActor (URL) async -> NSImage?
+    public let fetch: @MainActor (URL) async -> NSImage??
 
     public init(readFavicon: @escaping @MainActor () -> NSImage?,
                 keepsOrigin: @escaping @MainActor () -> Bool,
-                fetch: @escaping @MainActor (URL) async -> NSImage?) {
+                fetch: @escaping @MainActor (URL) async -> NSImage??) {
         self.readFavicon = readFavicon
         self.keepsOrigin = keepsOrigin
         self.fetch = fetch

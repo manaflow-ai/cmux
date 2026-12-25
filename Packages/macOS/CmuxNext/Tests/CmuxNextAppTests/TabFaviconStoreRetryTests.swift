@@ -57,7 +57,7 @@ import Testing
             BrowserTabConfiguration(initialURL: URL(string: "https://open.example/album/1")))
         let mapsAgain = MapsAgain()
         withObservationTracking {
-            #expect(store.image(for: Self.address, profile: .default, tab: TabFaviconLiveTab(readFavicon: { [weak album] in album?.favicon }, keepsOrigin: { true }, fetch: { [weak album] in await album?.fetchFavicon($0) })) == nil, "the album's icon is not loaded yet")
+            #expect(store.image(for: Self.address, profile: .default, tab: TabFaviconLiveTab(readFavicon: { [weak album] in album?.favicon }, keepsOrigin: { true }, fetch: { [weak album] url in guard let album else { return nil }; return .some(await album.fetchFavicon(url)) })) == nil, "the album's icon is not loaded yet")
         } onChange: {
             mapsAgain.fire()
         }
@@ -67,7 +67,7 @@ import Testing
         album.favicon = loader.cached
         await loader.until { mapsAgain.fired }
         #expect(mapsAgain.fired, "the album's row maps again when its page loads the icon")
-        #expect(store.image(for: Self.address, profile: .default, tab: TabFaviconLiveTab(readFavicon: { [weak album] in album?.favicon }, keepsOrigin: { true }, fetch: { [weak album] in await album?.fetchFavicon($0) })) != nil, "the icon shows instead of the globe")
+        #expect(store.image(for: Self.address, profile: .default, tab: TabFaviconLiveTab(readFavicon: { [weak album] in album?.favicon }, keepsOrigin: { true }, fetch: { [weak album] url in guard let album else { return nil }; return .some(await album.fetchFavicon(url)) })) != nil, "the icon shows instead of the globe")
         #expect(loader.calls == 1, "no second fetch: the page's own icon is used")
     }
 
