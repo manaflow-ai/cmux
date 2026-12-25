@@ -788,7 +788,7 @@ if [[ "$mode" == land-gates ]]; then
       echo "land gates: the remote did not answer for $requiredChecksBranch; judged at the recorded base ${tip:0:12}" >&2
       return 0
     fi
-    now="$(awk 'NR==1 && $1 ~ /^[0-9a-f]{40}$/ { print $1 }' <<<"$refs")"
+    now="$(awk 'NR==1 && $1 ~ /^[0-9a-f]{40}$/ { print $1 }' < <(printf '%s\n' "$refs"))"
     if [[ -z "$now" || "$now" == "$tip" ]]; then
       return 0
     fi
