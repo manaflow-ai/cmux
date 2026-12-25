@@ -3,6 +3,12 @@ import { matchStrength, newestFirstBySection } from "./modelRank";
 import { acpmuxPerf } from "./perf";
 import { levelFit, type LevelFit, type ParsedQuery, type QueryModel } from "./modelQuery";
 
+function allocArray<T>(length: number): T[] {
+  const arr: T[] = [];
+  arr.length = length;
+  return arr;
+}
+
 /** `at`: the row's position in `ModelSearchIndex.rows`. `words`: the model's other names (the
  * catalog's `searchWords.models` and aliases). `modes`: the modes its harness offers (Ultracode). */
 export type SearchRow<M, E> = {
@@ -26,26 +32,35 @@ export type SearchOptions<M, E> = {
 type Result<M, E> = { rows: readonly SearchRow<M, E>[]; ranked: readonly SearchRow<M, E>[] };
 
 type CachedResult = { rows: Uint32Array; ranked: Uint32Array };
-type RowSnapshot = {
-  entry: number;
-  id: string;
-  name: string;
-  harness: string;
-  words: string;
-  modes: string;
-  efforts: string;
-  fast: boolean | undefined;
-  own: boolean;
-};
 type CatalogCache = {
-  owner: ((entry: unknown) => boolean) | undefined;
-  rows: readonly RowSnapshot[];
-  results: Map<string, CachedResult>;
+  readonly count: number;
+  readonly owner: ((entry: unknown) => boolean) | undefined;
+  readonly entryAt: Int32Array;
+  readonly ids: readonly string[];
+  readonly names: readonly string[];
+  readonly harnesses: readonly string[];
+  readonly words: readonly string[];
+  readonly modes: readonly string[];
+  readonly efforts: readonly string[];
+  readonly fast: Int8Array;
+  readonly own: Uint8Array;
+  readonly text: SearchIndex<SearchRow<QueryModel, unknown>>;
+  readonly results: Map<string, CachedResult>;
 };
 
 /// The answers kept for a deleted letter or an effort word typed on: a query's few last steps. The
 /// text search (engine.ts) keeps its own and narrows from them.
 const HISTORY = 32;
+
+const DEFAULT_OWN = () => false;
+
+function toLowerAsciiFast(text: string): string {
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if ((c >= 65 && c <= 90) || c >= 128) return text.toLowerCase();
+  }
+  return text;
+}
 
 /// "opus-4" also finds an id that ends "4-opus" (Anthropic's older `claude-3-opus` order): the id's
 /// last two dash parts the other way round, as a field of its own.
@@ -55,8 +70,8 @@ function reversedTail(id: string): string {
   const lastDash = id.lastIndexOf("-");
   if (lastDash < start) return "";
   const prevDash = id.lastIndexOf("-", lastDash - 1);
-  const tail = id.slice(lastDash + 1).toLowerCase();
-  const prev = id.slice(prevDash < start ? start : prevDash + 1, lastDash).toLowerCase();
+  const tail = toLowerAsciiFast(id.slice(lastDash + 1));
+  const prev = toLowerAsciiFast(id.slice(prevDash < start ? start : prevDash + 1, lastDash));
   return `${tail}-${prev}`;
 }
 
@@ -70,6 +85,23 @@ const MODEL_SEARCH: SearchConfig<SearchRow<QueryModel, unknown>> = {
 /// its prepared fields and query rankings when every input they read did not change.
 let lastText: SearchIndex<SearchRow<QueryModel, unknown>> | undefined;
 let lastCatalog: CatalogCache | undefined;
+
+function sameJoined(joined: string, parts: readonly string[] | undefined): boolean {
+  if (parts === undefined || parts.length === 0) return joined.length === 0;
+  if (parts.length === 1) return joined === parts[0];
+  let pos = 0;
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    if (i > 0) {
+      if (pos >= joined.length || joined.charCodeAt(pos) !== 0) return false;
+      pos += 1;
+    }
+    if (!joined.startsWith(part, pos)) return false;
+    pos += part.length;
+  }
+  return pos === joined.length;
+}
+
 /// The model picker's search over a catalog of any size (a router's thousands of models), through the
 /// shared list search (src/search/engine.ts): a typed key reads only what it must, typing on narrows,
 /// and a name's words match fuzzily ("snt" Sonnet, "gpt5" GPT-5, "opsu" Opus). Each harness's
@@ -86,6 +118,7 @@ let lastCatalog: CatalogCache | undefined;
 export class ModelSearchIndex<M extends QueryModel, E> {
   readonly rows: readonly SearchRow<M, E>[];
   private readonly text: SearchIndex<SearchRow<M, E>>;
+  private readonly reusedText: boolean;
   private readonly cachedResults: Map<string, CachedResult>;
   private readonly own: (entry: E) => boolean;
   /** Whether a query's words name a harness, by harness name and words (one answer per query). */
@@ -102,40 +135,122 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     harnessName: (entry: E) => string,
     options: SearchOptions<M, E> = {},
   ) {
-    this.own = options.own ?? (() => false);
+    this.own = options.own ?? DEFAULT_OWN;
+    const owner = options.own as ((entry: unknown) => boolean) | undefined;
+    const wordsFn = options.words;
+    const modesFn = options.modes;
+    const prev = lastCatalog;
+    let sameAsPrev = prev !== undefined && prev.owner === owner;
+    const prevCount = prev?.count ?? 0;
+
+    const entryCount = entries.length;
+    const entryModesKeys = allocArray<string>(entryCount);
+    const entryOwns = new Uint8Array(entryCount);
     const rows: SearchRow<M, E>[] = [];
     const entryAtByRow: number[] = [];
-    for (let entryAt = 0; entryAt < entries.length; entryAt += 1) {
+
+    for (let entryAt = 0; entryAt < entryCount; entryAt += 1) {
       const entry = entries[entryAt]!;
       const harness = harnessName(entry);
-      const modes = options.modes?.(entry) ?? NO_MODES;
-      for (const model of models(entry)) {
-        const words = options.words?.(model) ?? NO_MODES;
-        rows.push({ model, entry, harness, at: rows.length, words: words.join(" "), modes });
+      const modes = modesFn ? modesFn(entry) : NO_MODES;
+      const modesKey = modes.length === 0 ? "" : modes.length === 1 ? modes[0]! : modes.join("\u0000");
+      const ownVal = this.own(entry) ? 1 : 0;
+      entryModesKeys[entryAt] = modesKey;
+      entryOwns[entryAt] = ownVal;
+
+      const list = models(entry);
+      for (let m = 0; m < list.length; m += 1) {
+        const model = list[m]!;
+        let rowWords = "";
+        if (wordsFn !== undefined) {
+          const w = wordsFn(model);
+          if (w.length === 1) rowWords = w[0]!;
+          else if (w.length > 1) rowWords = w.join(" ");
+        }
+        const rowAt = rows.length;
+        rows.push({ model, entry, harness, at: rowAt, words: rowWords, modes });
         entryAtByRow.push(entryAt);
+        if (sameAsPrev) {
+          const fastCode = model.fast === true ? 1 : model.fast === false ? 0 : -1;
+          if (
+            rowAt >= prevCount ||
+            prev!.entryAt[rowAt] !== entryAt ||
+            prev!.ids[rowAt] !== model.id ||
+            prev!.names[rowAt] !== model.name ||
+            prev!.harnesses[rowAt] !== harness ||
+            prev!.words[rowAt] !== rowWords ||
+            prev!.modes[rowAt] !== modesKey ||
+            prev!.fast[rowAt] !== fastCode ||
+            prev!.own[rowAt] !== ownVal ||
+            !sameJoined(prev!.efforts[rowAt]!, model.efforts)
+          ) {
+            sameAsPrev = false;
+          }
+        }
       }
     }
+
     this.rows = rows;
-    const owner = options.own as ((entry: unknown) => boolean) | undefined;
-    const snapshots = rows.map((row, rowAt) => ({
-      entry: entryAtByRow[rowAt]!,
-      id: row.model.id,
-      name: row.model.name,
-      harness: row.harness,
-      words: row.words,
-      modes: row.modes.join("\u0000"),
-      efforts: row.model.efforts?.join("\u0000") ?? "",
-      fast: row.model.fast,
-      own: this.own(row.entry),
-    }));
-    const previousCatalog = lastCatalog;
-    const reusable =
-      previousCatalog !== undefined && previousCatalog.owner === owner && sameCatalog(previousCatalog.rows, snapshots);
-    this.cachedResults = reusable ? previousCatalog.results : new Map();
-    lastCatalog = { owner, rows: snapshots, results: this.cachedResults };
+    const reusable = sameAsPrev && rows.length === prevCount;
+    if (reusable) {
+      this.cachedResults = prev!.results;
+      this.text = prev!.text as unknown as SearchIndex<SearchRow<M, E>>;
+      this.reusedText = true;
+      return;
+    }
+
+    const total = rows.length;
+    const entryAt = new Int32Array(total);
+    const ids = allocArray<string>(total);
+    const names = allocArray<string>(total);
+    const harnesses = allocArray<string>(total);
+    const words = allocArray<string>(total);
+    const modes = allocArray<string>(total);
+    const efforts = allocArray<string>(total);
+    const fast = new Int8Array(total);
+    const own = new Uint8Array(total);
+    for (let i = 0; i < total; i += 1) {
+      const row = rows[i]!;
+      const ea = entryAtByRow[i]!;
+      const model = row.model;
+      entryAt[i] = ea;
+      ids[i] = model.id;
+      names[i] = model.name;
+      harnesses[i] = row.harness;
+      words[i] = row.words;
+      modes[i] = entryModesKeys[ea]!;
+      const modelEfforts = model.efforts;
+      efforts[i] =
+        modelEfforts === undefined || modelEfforts.length === 0
+          ? ""
+          : modelEfforts.length === 1
+            ? modelEfforts[0]!
+            : modelEfforts.join("\u0000");
+      fast[i] = model.fast === true ? 1 : model.fast === false ? 0 : -1;
+      own[i] = entryOwns[ea]!;
+    }
+
     const config = MODEL_SEARCH as unknown as SearchConfig<SearchRow<M, E>>;
     this.text = SearchIndex.build(rows, config, lastText as SearchIndex<SearchRow<M, E>> | undefined);
-    lastText = this.text as unknown as SearchIndex<SearchRow<QueryModel, unknown>>;
+    this.reusedText = false;
+    this.cachedResults = new Map();
+    const sharedText = this.text as unknown as SearchIndex<SearchRow<QueryModel, unknown>>;
+    lastText = sharedText;
+    lastCatalog = {
+      count: total,
+      owner,
+      entryAt,
+      ids,
+      names,
+      harnesses,
+      words,
+      modes,
+      efforts,
+      fast,
+      own,
+      text: sharedText,
+      results: this.cachedResults,
+    };
   }
 
   /** The rows `query` finds, each harness's in the picker's order (modelRank.ts), harnesses in catalog
@@ -215,8 +330,24 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     }
     const start = performance.now();
     const words = query.words;
-    const text = words.join(" ");
-    const { items: matched, held } = this.text.filterWithHolds(text, strict);
+    const text = words.length === 0 ? "" : words.length === 1 ? words[0]! : words.join(" ");
+    let matched: readonly SearchRow<M, E>[];
+    let held: Uint8Array | undefined;
+    if (text.length === 0) {
+      matched = this.rows;
+      held = undefined;
+    } else {
+      const filtered = this.text.filterWithHolds(text, strict);
+      held = filtered.held;
+      if (this.reusedText) {
+        const rawItems = filtered.items;
+        const mapped = allocArray<SearchRow<M, E>>(rawItems.length);
+        for (let i = 0; i < rawItems.length; i += 1) mapped[i] = this.rows[rawItems[i]!.at]!;
+        matched = mapped;
+      } else {
+        matched = filtered.items;
+      }
+    }
 
     // Each harness's tier (lower first), from its best match: a harness the query names, then what
     // its catalog lists for the effort, mode and Fast the query named.
@@ -225,12 +356,12 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     const tierOf = new Map<E, number>();
     let fuzzyRows: Set<number> | undefined;
     const hasLevel = query.effort !== undefined || query.mode !== undefined || query.fast === true;
+    if (this.named.ref !== words) {
+      const wordsKey = words.length === 1 ? words[0]! : words.join("\u0000");
+      if (this.named.words !== wordsKey) this.named = { ref: words, words: wordsKey, byHarness: new Map() };
+      else this.named.ref = words;
+    }
     if (!hasLevel) {
-      if (this.named.ref !== words) {
-        const wordsKey = words.join("\u0000");
-        if (this.named.words !== wordsKey) this.named = { ref: words, words: wordsKey, byHarness: new Map() };
-        else this.named.ref = words;
-      }
       const baseTier = new Map<E, number>();
       let lastEntry: E | undefined;
       let lastBase = 0;
@@ -265,13 +396,32 @@ export class ModelSearchIndex<M extends QueryModel, E> {
         }
       }
     } else {
+      let lastEntry: E | undefined;
+      let lastNamed = false;
+      let lastOwn = false;
+      let lastOffersMode = false;
+      let lastBest = Infinity;
+      const wantedMode = query.mode;
       for (let i = 0; i < matched.length; i += 1) {
         const row = matched[i]!;
         const holds = held === undefined || held[i] === 1;
         if (!holds) (fuzzyRows ??= new Set()).add(row.at);
-        const tier = this.tier(row.at, query) + (holds ? 0 : FUZZY_TIER);
-        const was = tierOf.get(row.entry);
-        if (was === undefined || tier < was) tierOf.set(row.entry, tier);
+        const entry = row.entry;
+        if (entry !== lastEntry) {
+          let named = this.named.byHarness.get(row.harness);
+          if (named === undefined) this.named.byHarness.set(row.harness, (named = namesHarness(row.harness, words)));
+          lastEntry = entry;
+          lastNamed = named;
+          lastOwn = this.own(entry);
+          lastOffersMode = wantedMode !== undefined && row.modes.includes(wantedMode);
+          lastBest = tierOf.get(entry) ?? Infinity;
+        }
+        const tier =
+          searchTier(lastNamed, levelFit(row.model, query, lastOffersMode), lastOwn) + (holds ? 0 : FUZZY_TIER);
+        if (tier < lastBest) {
+          lastBest = tier;
+          tierOf.set(entry, tier);
+        }
       }
     }
     let firstTier: number | undefined;
@@ -305,27 +455,6 @@ export class ModelSearchIndex<M extends QueryModel, E> {
   }
 }
 
-function sameCatalog(a: readonly RowSnapshot[], b: readonly RowSnapshot[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let index = 0; index < a.length; index += 1) {
-    const left = a[index]!;
-    const right = b[index]!;
-    if (
-      left.entry !== right.entry ||
-      left.id !== right.id ||
-      left.name !== right.name ||
-      left.harness !== right.harness ||
-      left.words !== right.words ||
-      left.modes !== right.modes ||
-      left.efforts !== right.efforts ||
-      left.fast !== right.fast ||
-      left.own !== right.own
-    )
-      return false;
-  }
-  return true;
-}
-
 function indicesOf<M, E>(rows: readonly SearchRow<M, E>[]): Uint32Array {
   const indices = new Uint32Array(rows.length);
   for (let index = 0; index < rows.length; index += 1) indices[index] = rows[index]!.at;
@@ -333,7 +462,10 @@ function indicesOf<M, E>(rows: readonly SearchRow<M, E>[]): Uint32Array {
 }
 
 function rowsAt<M, E>(rows: readonly SearchRow<M, E>[], indices: Uint32Array): readonly SearchRow<M, E>[] {
-  return Array.from(indices, (index) => rows[index]!);
+  const len = indices.length;
+  const out = allocArray<SearchRow<M, E>>(len);
+  for (let i = 0; i < len; i += 1) out[i] = rows[indices[i]!]!;
+  return out;
 }
 
 const queryKey = (query: ParsedQuery) =>
@@ -352,11 +484,71 @@ export function searchTier(harnessNamed: boolean, fit: LevelFit, own = false): n
 /// Added to the tier of a match found only by letters in order or a typo.
 export const FUZZY_TIER = 8;
 
+const HARNESS_PARTS_CAP = 1024;
+const harnessPartsCache = new Map<string, readonly string[]>();
+const UNICODE_WORDS_RE = /[\p{L}\p{N}]+/gu;
+
+function harnessParts(name: string): readonly string[] {
+  let parts = harnessPartsCache.get(name);
+  if (parts) return parts;
+  const len = name.length;
+  let hasNonAscii = false;
+  const list: string[] = [];
+  for (let i = 0; i < len;) {
+    const c = name.charCodeAt(i);
+    if (c >= 128) {
+      hasNonAscii = true;
+      break;
+    }
+    const isAlnum = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57);
+    if (!isAlnum) {
+      i += 1;
+      continue;
+    }
+    const start = i;
+    let hasUpper = c >= 65 && c <= 90;
+    i += 1;
+    while (i < len) {
+      const ch = name.charCodeAt(i);
+      if (ch >= 128) {
+        hasNonAscii = true;
+        break;
+      }
+      if (ch >= 97 && ch <= 122) {
+        i += 1;
+      } else if (ch >= 65 && ch <= 90) {
+        hasUpper = true;
+        i += 1;
+      } else if (ch >= 48 && ch <= 57) {
+        i += 1;
+      } else {
+        break;
+      }
+    }
+    if (hasNonAscii) break;
+    const token = name.slice(start, i);
+    list.push(hasUpper ? token.toLowerCase() : token);
+  }
+  parts = hasNonAscii ? (name.toLowerCase().match(UNICODE_WORDS_RE) ?? []) : list;
+  if (harnessPartsCache.size >= HARNESS_PARTS_CAP) harnessPartsCache.clear();
+  harnessPartsCache.set(name, parts);
+  return parts;
+}
+
 /// Whether a query word names harness `name` (a word of the name starts with it: "copilot" names
 /// GitHub Copilot, "pi" names Pi but not Copilot). Two letters at least: one names too much.
 export function namesHarness(name: string, words: readonly string[]): boolean {
-  const parts = name.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  return words.some((word) => word.length >= 2 && parts.some((part) => part.startsWith(word)));
+  if (words.length === 0) return false;
+  const parts = harnessParts(name);
+  if (parts.length === 0) return false;
+  for (let w = 0; w < words.length; w += 1) {
+    const word = words[w]!;
+    if (word.length < 2) continue;
+    for (let p = 0; p < parts.length; p += 1) {
+      if (parts[p]!.startsWith(word)) return true;
+    }
+  }
+  return false;
 }
 
 /// Each filter's milliseconds while acpmuxPerf measures (the visible-lists bench reads them).
