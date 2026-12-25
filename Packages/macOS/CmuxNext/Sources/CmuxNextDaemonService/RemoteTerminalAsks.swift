@@ -9,8 +9,8 @@ nonisolated struct RemoteTerminalAsks {
         case named
         /// The machine's terminals changed while it answered: the answer may be old already.
         case askAgain
-        /// `first`: no answer of this terminal's was unnamed before.
-        case unnamed(first: Bool)
+        /// `tell`: the person should hear of it, once for each terminal.
+        case unnamed(tell: Bool)
     }
 
     private enum State { case asking(changed: Bool), unnamed }
@@ -25,8 +25,9 @@ nonisolated struct RemoteTerminalAsks {
         return true
     }
 
-    /// `answered`: false when the connection went away first, which says nothing about the terminal.
-    mutating func finish(_ ref: RemoteTerminalRef, named: Bool, answered: Bool = true) -> Answer {
+    /// `settled`: false when the name may still come: the connection went away first, or the machine
+    /// is still taking the terminal over.
+    mutating func finish(_ ref: RemoteTerminalRef, named: Bool, settled: Bool = true) -> Answer {
         if named {
             self.named(ref)
             return .named
@@ -36,7 +37,7 @@ nonisolated struct RemoteTerminalAsks {
             return .askAgain
         }
         states[ref.sessionID, default: [:]][ref.terminalID] = .unnamed
-        return .unnamed(first: answered && told.insert(ref).inserted)
+        return .unnamed(tell: settled && told.insert(ref).inserted)
     }
 
     mutating func named(_ ref: RemoteTerminalRef) {

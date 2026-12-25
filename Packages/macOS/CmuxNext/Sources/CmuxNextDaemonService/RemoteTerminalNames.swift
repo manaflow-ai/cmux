@@ -10,7 +10,7 @@ public final class RemoteTerminalNames {
     private var following: [String: (events: DaemonSideEvents, token: UInt64)] = [:]
     /// Keeps a terminal and names it (tests answer for it).
     var keep: (DaemonConnection, TerminalID) async throws -> ResourceID? = { try await $0.keepTerminal($1) }
-    /// The machine could not name a terminal; once for each.
+    /// The machine cannot name a terminal, or does not have it; once for each.
     private let refused: () -> Void
     /// These terminals of a session have an answer, or may be asked for again.
     private let changed: (_ session: String, _ terminals: Set<TerminalID>) -> Void
@@ -34,11 +34,17 @@ public final class RemoteTerminalNames {
         follow(ref.sessionID, on: daemon)
         // task-owner: one bounded keep request; `asks` dedupes it and a gone owner drops the result
         Task { [weak self, weak daemon, keep] in
-            let name = try? await keep(connection, ref.terminalID)
+            var name: ResourceID?
+            // A machine that names terminals and has no name for this one is still taking it over.
+            var settled = false
+            do {
+                name = try await keep(connection, ref.terminalID)
+                settled = daemon?.supports(DaemonCapability.remoteTerminalTabs.rawValue) != true
+            } catch { settled = true }
             guard let self else { return }
             if let name { names[ref.sessionID, default: [:]][ref.terminalID] = name }
-            let answer = asks.finish(ref, named: name != nil, answered: daemon?.connection === connection)
-            if answer == .unnamed(first: true) { refused() }
+            let answer = asks.finish(ref, named: name != nil, settled: settled && daemon?.connection === connection)
+            if answer == .unnamed(tell: true) { refused() }
             unfollowIfDone(ref.sessionID)
             changed(ref.sessionID, [ref.terminalID])
         }

@@ -12,7 +12,7 @@ import Testing
         var asks = RemoteTerminalAsks()
         #expect(asks.begin(ref))
         #expect(!asks.begin(ref), "one ask at a time")
-        #expect(asks.finish(ref, named: false) == .unnamed(first: true))
+        #expect(asks.finish(ref, named: false) == .unnamed(tell: true))
         #expect(!asks.begin(ref), "nothing changed, so the answer would be the same")
         #expect(asks.terminalsChanged(on: "b").isEmpty)
         #expect(!asks.begin(ref), "another machine's terminals changed")
@@ -35,13 +35,13 @@ import Testing
         var asks = RemoteTerminalAsks()
         for first in [true, false, false] {
             #expect(asks.begin(ref))
-            #expect(asks.finish(ref, named: false) == .unnamed(first: first))
+            #expect(asks.finish(ref, named: false) == .unnamed(tell: first))
             _ = asks.terminalsChanged(on: "a")
         }
         #expect(asks.begin(elsewhere))
-        #expect(asks.finish(elsewhere, named: false, answered: false) == .unnamed(first: false), "the connection went away")
+        #expect(asks.finish(elsewhere, named: false, settled: false) == .unnamed(tell: false), "the name may still come")
         _ = asks.terminalsChanged(on: "b")
         #expect(asks.begin(elsewhere))
-        #expect(asks.finish(elsewhere, named: false) == .unnamed(first: true))
+        #expect(asks.finish(elsewhere, named: false) == .unnamed(tell: true))
     }
 }
