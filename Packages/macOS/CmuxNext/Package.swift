@@ -2401,10 +2401,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         ),
         .testTarget(
             name: "CmuxNextCompatTests",
-            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextCompat",
-                "CmuxNextTestSupport",
-            ],
+            dependencies: ["CmuxNextCompat"], // in the Linux shape too, so never the AppKit CmuxNextTestSupport
             swiftSettings: uiSwiftSettings
         ),
         // The error journal (`cmux errors`): one bounded, deduplicated NDJSON log of the

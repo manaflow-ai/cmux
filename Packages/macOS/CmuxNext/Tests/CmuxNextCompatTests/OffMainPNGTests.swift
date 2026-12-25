@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 import CmuxNextCompat
 import CoreGraphics
 import Foundation
@@ -39,3 +40,4 @@ struct OffMainPNGTests {
         #expect(cache.dataURL(image) == urls.first!)
     }
 }
+#endif

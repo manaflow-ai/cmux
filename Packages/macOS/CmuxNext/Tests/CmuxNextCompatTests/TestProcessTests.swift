@@ -45,6 +45,8 @@ struct TestProcessTests {
     @Test func thisProcessIsATestProcess() {
         #expect(TestProcess.isCurrent)
         #expect(TestProcess(.processInfo).matches)
+        #if canImport(AppKit)
         #expect(ExternalOpens.refusedHere == TestProcess.isCurrent)
+        #endif
     }
 }
