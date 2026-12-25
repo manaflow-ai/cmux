@@ -58,6 +58,7 @@ acpmux:hub_rejoin_duress
 acpmux:hunk_summary_rpc
 acpmux:launch_credential
 acpmux:linux_sandbox_init
+acpmux:linux_sandbox_keeper
 acpmux:local_sessions_cost
 acpmux:login_env_background_job
 acpmux:login_env_child_plan
