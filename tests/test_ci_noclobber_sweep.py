@@ -47,6 +47,8 @@ import sys
 import tempfile
 import time
 import unittest
+import multiprocessing
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
@@ -340,6 +342,56 @@ def with_app_names(root: Path, only: set[str], found: list) -> list:
     return found + ([h for h in hits(root, more) if app_name(h)] if more else [])
 
 
+_HITS_POOL_ROOT: Path | None = None
+
+
+def _scan_one_file(root: Path, path: str) -> list[tuple[str, int, str, str, int]]:
+    try:
+        text = (root / path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    out: list[tuple[str, int, str, str, int]] = []
+    # A #! line shell_tree cannot resolve is a hit of its own: what reads the file is unknown.
+    if shell_tree.shebang(text) == "unresolved":
+        first = text.split("\n", 1)[0]
+        out.append((path, 1, first, first, 0))
+    # Parse each shell block once (combining shell_tree.unparsed and shell_tree.scan_file):
+    # scan_block() returns None iff parse() raises Unparsed (independent of Sources), so a single pass
+    # records every unparsed block and keeps its raw lines while following repo sources for whole shell files.
+    text_lines = text.split("\n")
+    is_yaml = path.endswith((".yml", ".yaml"))
+    scans: list[str | None] = [None] * len(text_lines)
+    for a, b in shell_tree.shell_blocks(path, text):
+        whole = (a, b) == (0, len(text_lines)) and not is_yaml
+        got = shell_tree.scan_block(text_lines[a:b], shell_tree.Sources.of(str(root), path) if whole else None)
+        if got is None:
+            n = a + 1 + next((k for k, line in enumerate(text_lines[a:b]) if line.strip()), 0)
+            first = text_lines[n - 1]
+            out.append((path, n, first, first.strip(), len(first) - len(first.lstrip())))
+            scans[a:b] = text_lines[a:b]
+        else:
+            scans[a:b] = got
+    # Sound prefilter: scan_text(code(line)) only blanks characters with spaces, never inserts them,
+    # and NOCLOBBER requires "set" while SHARED_TMP requires "/tmp" or "TMPDIR".
+    for n, (line, scan) in enumerate(zip(text_lines, scans), 1):
+        if scan is None:
+            if "/tmp" not in line and "TMPDIR" not in line and "set" not in line:
+                continue
+            scan = shell_tree.scan_text(shell_tree.code(line))
+        if "/tmp" not in scan and "TMPDIR" not in scan and "set" not in scan:
+            continue
+        for m in [*NOCLOBBER.finditer(scan), *SHARED_TMP.finditer(scan)]:
+            out.append((path, n, line, m.group(0), m.start()))
+    return out
+
+
+def _scan_file_worker(path: str) -> list[tuple[str, int, str, str, int]]:
+    root = _HITS_POOL_ROOT
+    if root is None:
+        return []
+    return _scan_one_file(root, path)
+
+
 def hits(root: Path = ROOT, only: set[str] | None = None) -> list[tuple[str, int, str, str, int]]:
     """(path, line number, the line, what was found, its offset in the line): one hit per set -C or guessable name,
     each with its own text and place, so an allowance approves that hit and no other on its line. ONLY: just these
@@ -348,45 +400,39 @@ def hits(root: Path = ROOT, only: set[str] | None = None) -> list[tuple[str, int
                            check=True).stdout.splitlines()
     if only is not None:
         files = [f for f in files if f in only]
-    out = []
-    for path in files:
-        if skipped(path):
-            continue
+    scan_files = [f for f in files if not skipped(f)]
+    workers = min(8, _available_cpus(), len(scan_files) // 16)
+    if (
+        workers >= 2
+        and os.environ.get("TEST_CI_NOCLOBBER_SWEEP_SERIAL") != "1"
+        and sys.modules.get(__name__) is not None
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and "fork" in multiprocessing.get_all_start_methods()
+    ):
+        global _HITS_POOL_ROOT
+        _HITS_POOL_ROOT = root
         try:
-            text = (root / path).read_text()
-        except (OSError, UnicodeDecodeError):
-            continue
-        # A #! line shell_tree cannot resolve is a hit of its own: what reads the file is unknown.
-        if shell_tree.shebang(text) == "unresolved":
-            first = text.split("\n", 1)[0]
-            out.append((path, 1, first, first, 0))
-        # Parse each shell block once (combining shell_tree.unparsed and shell_tree.scan_file):
-        # scan_block() returns None iff parse() raises Unparsed (independent of Sources), so a single pass
-        # records every unparsed block and keeps its raw lines while following repo sources for whole shell files.
-        text_lines = text.split("\n")
-        is_yaml = path.endswith((".yml", ".yaml"))
-        scans: list[str | None] = [None] * len(text_lines)
-        for a, b in shell_tree.shell_blocks(path, text):
-            whole = (a, b) == (0, len(text_lines)) and not is_yaml
-            got = shell_tree.scan_block(text_lines[a:b], shell_tree.Sources.of(str(root), path) if whole else None)
-            if got is None:
-                n = a + 1 + next((k for k, line in enumerate(text_lines[a:b]) if line.strip()), 0)
-                first = text_lines[n - 1]
-                out.append((path, n, first, first.strip(), len(first) - len(first.lstrip())))
-                scans[a:b] = text_lines[a:b]
+            ctx = multiprocessing.get_context("fork")
+            pool = ctx.Pool(processes=workers)
+            try:
+                per_file = pool.map(_scan_file_worker, scan_files, chunksize=8)
+            except BaseException:
+                pool.terminate()
+                pool.join()  # bounded: fork workers scan finite tracked files
+                raise
             else:
-                scans[a:b] = got
-        # Sound prefilter: scan_text(code(line)) only blanks characters with spaces, never inserts them,
-        # and NOCLOBBER requires "set" while SHARED_TMP requires "/tmp" or "TMPDIR".
-        for n, (line, scan) in enumerate(zip(text_lines, scans), 1):
-            if scan is None:
-                if "/tmp" not in line and "TMPDIR" not in line and "set" not in line:
-                    continue
-                scan = shell_tree.scan_text(shell_tree.code(line))
-            if "/tmp" not in scan and "TMPDIR" not in scan and "set" not in scan:
-                continue
-            for m in [*NOCLOBBER.finditer(scan), *SHARED_TMP.finditer(scan)]:
-                out.append((path, n, line, m.group(0), m.start()))
+                pool.close()
+                pool.join()  # bounded: fork workers scan finite tracked files
+        finally:
+            _HITS_POOL_ROOT = None
+        out: list[tuple[str, int, str, str, int]] = []
+        for chunk in per_file:
+            out.extend(chunk)
+        return out
+    out = []
+    for path in scan_files:
+        out.extend(_scan_one_file(root, path))
     return out
 
 
@@ -574,8 +620,12 @@ class ScratchClassificationTests(unittest.TestCase):
 
 
 class NoclobberSweep(unittest.TestCase):
+    _PREWARMED_FOR_FORK = False
+
     @classmethod
     def setUpClass(cls):
+        if cls._PREWARMED_FOR_FORK:
+            return
         only, base = scope()
         cls.only = only
         if only is None:
@@ -1177,5 +1227,158 @@ def live_in_roots(roots: list[str]) -> list[int]:
     return out
 
 
+def _available_cpus():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_one_parallel_test(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TestResult()
+    suite.run(result)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main(priority_classes=(), serial_methods=(), priority_methods=()):
+    t0 = time.monotonic()
+    loader = unittest.defaultTestLoader
+    all_work = []
+    seen = set()
+    for obj in list(globals().values()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+            and globals().get(obj.__name__) is obj
+            and obj not in seen
+        ):
+            seen.add(obj)
+            for method in loader.getTestCaseNames(obj):
+                all_work.append((obj.__name__, method))
+    serial_set = set(serial_methods)
+    unknown = serial_set - set(all_work)
+    if unknown:
+        raise ValueError(f"unknown serial_methods: {sorted(unknown)}")
+    work = [item for item in all_work if item not in serial_set]
+    serial_work = sorted(item for item in all_work if item in serial_set)
+    prio_m = set(priority_methods)
+    prio_c = set(priority_classes)
+    work.sort(key=lambda item: (0 if item in prio_m else (1 if item[0] in prio_c else 2), item[0], item[1]))
+    workers = min(len(work), min(_available_cpus(), 8))
+    if workers < 2:
+        unittest.main()
+        return 0
+
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    NoclobberSweep.setUpClass()
+    NoclobberSweep._PREWARMED_FOR_FORK = True
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_parallel_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: fork workers run finite test methods
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: fork workers run finite test methods
+
+    for item in serial_work:
+        ran, fails, errs, sk, xf, xp = _run_one_parallel_test(item)
+        total_run += ran
+        all_failures.extend(fails)
+        all_errors.extend(errs)
+        total_skipped += sk
+        total_xfail += xf
+        total_xpass += xp
+
+    elapsed = time.monotonic() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    out.write("OK" if ok else "FAILED")
+    if all_failures:
+        infos.append(f"failures={len(all_failures)}")
+    if all_errors:
+        infos.append(f"errors={len(all_errors)}")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        unittest.main is unittest.TestProgram
+        and set(sys.argv[1:]).issubset({"-v", "--verbose"})
+        and os.environ.get("TEST_CI_NOCLOBBER_SWEEP_SERIAL") != "1"
+        and _available_cpus() > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and "fork" in multiprocessing.get_all_start_methods()
+    ):
+        sys.exit(_run_parallel_main(('NoclobberSweep',), (('NoclobberSweep', 'test_a_bash_timeout_is_a_named_unavailable_answer'),), (('NoclobberSweep', 'test_bash_agrees_with_the_tree'), ('NoclobberSweep', 'test_the_corpus_is_shell'))))
     unittest.main()
