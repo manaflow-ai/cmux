@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -16,6 +17,7 @@ import { useT } from "../i18n";
 import { postNative } from "../native";
 import type { ChatImage } from "./chatImages";
 import { copyImage } from "./clipboard";
+import { COPIED_MS } from "./copyButtonModel";
 import { Check, ChevronLeft, ChevronRight, Close, Copy, Folder, Globe } from "./icons";
 import { MIN_SCALE, type View, FIT, activeElementToRestore, zoomAbout, dataUrl } from "./imageViewerModel";
 import { keyedIconProps } from "../../../ui/DialogButton";
@@ -47,7 +49,9 @@ export function ImageViewer({
 }) {
   const t = useT();
   const below = belowTabRowStyle(useTabRow());
-  const image = images[index];
+  const count = images.length;
+  const clampedIndex = count > 0 ? Math.min(Math.max(0, index), count - 1) : -1;
+  const image = clampedIndex >= 0 ? images[clampedIndex] : undefined;
   const [view, setView] = useState<View>(FIT);
   // The view a pinch started from, read by the gesture listener (registered once).
   const viewRef = useRef(view);
@@ -74,8 +78,18 @@ export function ImageViewer({
   // viewer). Its `pressed` also keeps the second click of the double click that opened the viewer
   // from zooming the image that just opened (#27955).
   const scrim = useScrimClose(onClose, view.scale === MIN_SCALE);
-  const count = images.length;
   const restoreFocus = useRef<HTMLElement | null>(activeElementToRestore());
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const onCloseRef = useRef(onClose);
+  const onIndexRef = useRef(onIndex);
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+    onIndexRef.current = onIndex;
+  });
+  useEffect(() => {
+    if (count === 0) onCloseRef.current();
+    else if (clampedIndex !== index) onIndexRef.current(clampedIndex);
+  }, [count, clampedIndex, index]);
 
   useEffect(() => {
     const target = restoreFocus.current;
@@ -92,16 +106,26 @@ export function ImageViewer({
   const shownSrc = useRef(image?.src);
   useEffect(() => {
     shownSrc.current = image?.src;
+    clearTimeout(copyTimer.current);
+    copyTimer.current = undefined;
     setView(FIT);
     setCopied(undefined);
     setFailed(undefined);
   }, [image?.src]);
+  useEffect(
+    () => () => {
+      shownSrc.current = undefined;
+      clearTimeout(copyTimer.current);
+      copyTimer.current = undefined;
+    },
+    [],
+  );
 
   const step = useCallback(
     (by: number) => {
-      if (count > 1) onIndex((index + by + count) % count);
+      if (count > 1) onIndex((clampedIndex + by + count) % count);
     },
-    [count, index, onIndex],
+    [count, clampedIndex, onIndex],
   );
 
   const center = () => {
@@ -151,6 +175,7 @@ export function ImageViewer({
   }, [stageElement]);
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const key = event.key;
     // Space closes, as Quick Look does; on a bar button it presses that button instead.
@@ -228,17 +253,27 @@ export function ImageViewer({
         <div className="acpmux-image-viewer-bar ui-glass" data-glass-level="popover">
           <span className="acpmux-image-viewer-title">{image.alt}</span>
           {count > 1 && (
-            <span className="acpmux-image-viewer-count">{t("image.position", { index: index + 1, count })}</span>
+            <span className="acpmux-image-viewer-count">{t("image.position", { index: clampedIndex + 1, count })}</span>
           )}
           <button
             type="button"
             className="acpmux-image-viewer-action"
             aria-label={copyLabel}
+            title={copyLabel}
             onClick={() => {
               // The result belongs to the image copied; the viewer may have moved on by then.
               const copiedSrc = image.src;
               const show = (result: "copied" | "failed") => {
-                if (shownSrc.current === copiedSrc) setCopied(result);
+                if (shownSrc.current !== copiedSrc) return;
+                clearTimeout(copyTimer.current);
+                copyTimer.current = undefined;
+                setCopied(result);
+                if (result === "copied") {
+                  copyTimer.current = setTimeout(() => {
+                    copyTimer.current = undefined;
+                    if (shownSrc.current === copiedSrc) setCopied(undefined);
+                  }, COPIED_MS);
+                }
               };
               void copyImage(copiedSrc).then(
                 () => show("copied"),
