@@ -192,3 +192,28 @@ fn the_cloud_start_ops_are_admitted_by_the_real_cloud_manifests_and_catalog() {
         }
     }
 }
+
+#[test]
+fn only_the_untouched_sidebar_starter_is_skipped() {
+    let dir = std::env::temp_dir().join(format!("cmux-sidebar-starter-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = include_str!("fixtures/sidebar-starter-manifest.txt");
+    let script = include_str!("fixtures/sidebar-starter-script.txt");
+    let sources = Sources { customize: Some(dir.clone()), ..Sources::default() };
+    let json = dir.join("cmux-app.json");
+    let js = dir.join("main.js");
+    std::fs::write(&json, manifest).unwrap();
+    std::fs::write(&js, script).unwrap();
+    let catalog = load(&sources);
+    assert!(catalog.rejected.is_empty(), "{:?}", catalog.rejected);
+    assert!(!catalog.packages.contains_key(CUSTOMIZE_APP));
+    assert_eq!(std::fs::read_to_string(&json).unwrap(), manifest);
+    assert_eq!(std::fs::read_to_string(&js).unwrap(), script);
+
+    std::fs::write(&js, script.replace("Today", "Later")).unwrap();
+    assert!(load(&sources).packages.contains_key(CUSTOMIZE_APP));
+    std::fs::write(&js, script).unwrap();
+    std::fs::write(&json, manifest.replace("My section", "My project")).unwrap();
+    assert!(load(&sources).packages.contains_key(CUSTOMIZE_APP));
+    std::fs::remove_dir_all(dir).unwrap();
+}
