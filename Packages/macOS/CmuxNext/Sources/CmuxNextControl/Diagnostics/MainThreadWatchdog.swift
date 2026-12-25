@@ -197,7 +197,8 @@ public final class MainThreadWatchdog: Sendable {
     /// Scheduled tasks that ran past their class's per-frame budget (``attach(board:)``): their own
     /// log, so a flood of them never pushes stalls out of ``log``.
     public let overBudget = HangLog(capacity: 128)
-    private let sampler = Mutex<ThreadStackSampler?>(nil)
+    /// The main thread's sampler, set by ``start()`` (tests that drive ``watch(sampler:)`` set it themselves).
+    let sampler = Mutex<ThreadStackSampler?>(nil)
     /// Samples scheduled tasks past their budget: made only in the task diagnostics mode
     /// (``attach(board:recordTaskBudgets:)``), nil in every other launch.
     let taskSampler = Mutex<ThreadStackSampler?>(nil)

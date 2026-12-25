@@ -483,6 +483,7 @@ struct HangEpisodeCompletionTests {
         watchdog.afterSampleForTesting.withLock { $0 = { sampled.fire() } }
         watchdog.onHang = { hang in hangs.values.withLock { $0.append(hang.addresses) } }
         let sampler = ThreadStackSampler(thread: mach_thread_self())
+        watchdog.sampler.withLock { $0 = sampler } // start() sets it; endStall copies the stall's sample through it
         watchdog.heartbeat(.afterWaiting)
         watchdog.running.store(true, ordering: .releasing)
         let thread = Thread { watchdog.watch(sampler: sampler) }
@@ -505,6 +506,9 @@ struct HangEpisodeCompletionTests {
         let hang = try #require(hangs.values.withLock { $0.first }, "the hang was not reported")
         let stall = try #require(watchdog.log.records().first, "no stall recorded")
         #expect(!stall.addresses.isEmpty, "the stall lost its sample")
+        // The stall's own sample, taken while the test waited for it: never a later one of the heartbeat logging it.
+        #expect(!stall.frames.contains { $0.symbol?.contains("heartbeat") == true },
+                "the stall's stack is the watchdog's own: \(stall.frames.prefix(8).map(\.description))")
         #expect(hang == stall.addresses, "the hang's stack is not the stall's: \(hang.count) frames against \(stall.addresses.count)")
     }
     #endif
