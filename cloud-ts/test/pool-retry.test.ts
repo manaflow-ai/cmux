@@ -7,8 +7,8 @@ import { POOL_RETRY_MAX_MS, POOL_RETRY_MS, type PoolClock } from "../server/cont
 import { Refused } from "../server/control/src/refusal.ts";
 import { BunSql } from "../server/control/src/sql.ts";
 
-// A pool spare whose create fails, on a clock that moves only when a test moves it. Production on 2026-12-25 asked
-// about 2,300 times a minute for spares that had been refused: every plane asked again each 10 s, for ever.
+// A pool spare whose create fails, on a clock that moves only when a test moves it. A plane used to ask again every
+// 10 s, for ever, for a spare it had been refused.
 
 class Clock implements PoolClock {
   at = 0;
