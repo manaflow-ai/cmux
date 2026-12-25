@@ -76,6 +76,10 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
 
     /// Highlights the next or previous match of `text`.
     func find(_ text: String, direction: BrowserFindDirection, caseSensitive: Bool) async -> BrowserFindResult
+    /// Updates or steps the active find-in-page search (`findNext: false` keeps the nearest match).
+    func find(_ text: String, direction: BrowserFindDirection, caseSensitive: Bool, findNext: Bool) async -> BrowserFindResult
+    /// Called when an engine delivers a fresher final find count after an earlier superseded result already resolved.
+    var onFindResult: ((BrowserFindResult) -> Void)? { get set }
     func clearFind()
 
     func setZoom(_ zoom: Double)
@@ -208,6 +212,15 @@ extension BrowserTab {
     public var pageChromeARGB: UInt32? { nil }
     public var hidesToolbar: Bool { false }
     public func setPasswordFillAllowedByProfile(_ allowed: Bool) {}
+
+    public func find(_ text: String, direction: BrowserFindDirection, caseSensitive: Bool, findNext: Bool) async -> BrowserFindResult {
+        await find(text, direction: direction, caseSensitive: caseSensitive)
+    }
+
+    public var onFindResult: ((BrowserFindResult) -> Void)? {
+        get { nil }
+        set {}
+    }
 
     public func zoomIn() { setZoom(BrowserZoom.zoomIn(from: state.zoom)) }
     public func zoomOut() { setZoom(BrowserZoom.zoomOut(from: state.zoom)) }

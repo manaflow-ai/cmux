@@ -16,18 +16,37 @@ const LIMIT = 200;
 const DEFAULT_DETAIL: ChatDetail = "messages";
 
 const listeners = new Set<() => void>();
-/// Choices storage refused: this page keeps them for its lifetime.
+/// Choices storage refused: this page keeps them for its lifetime, bounded to `LIMIT` in LRU order.
 const fallback = new Map<string, ChatDetail>();
+let storedCache: { raw: string | null; map: Record<string, unknown> } | undefined;
+
+function rememberFallback(conversation: string, level: ChatDetail): void {
+  fallback.delete(conversation);
+  fallback.set(conversation, level);
+  while (fallback.size > LIMIT) {
+    const oldest = fallback.keys().next().value;
+    if (oldest === undefined) break;
+    fallback.delete(oldest);
+  }
+}
 
 function storedMap(): Record<string, unknown> {
-  const value = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null") as unknown;
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const raw = window.localStorage.getItem(STORAGE_KEY);
+  if (storedCache && storedCache.raw === raw) return storedCache.map;
+  const value = JSON.parse(raw ?? "null") as unknown;
+  const map = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  storedCache = { raw, map };
+  return map;
 }
 
 export function readDetail(conversation?: string): ChatDetail {
   if (!conversation) return DEFAULT_DETAIL;
   const kept = fallback.get(conversation);
-  if (kept) return kept;
+  if (kept) {
+    fallback.delete(conversation);
+    fallback.set(conversation, kept);
+    return kept;
+  }
   try {
     if (typeof window === "undefined") return DEFAULT_DETAIL;
     const own = storedMap()[conversation];
@@ -40,18 +59,20 @@ export function readDetail(conversation?: string): ChatDetail {
 
 export function setDetail(conversation: string, level: ChatDetail): void {
   try {
-    const map = storedMap();
+    const map = { ...storedMap() };
     delete map[conversation];
     map[conversation] = level;
     const keys = Object.keys(map);
     for (const key of keys.slice(0, Math.max(0, keys.length - LIMIT))) delete map[key];
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+    const raw = JSON.stringify(map);
+    window.localStorage.setItem(STORAGE_KEY, raw);
+    storedCache = { raw, map };
     // The new map wins; the old key is no longer needed.
     window.localStorage.removeItem(LEGACY_PREFIX + conversation);
     fallback.delete(conversation);
   } catch {
     // Storage can be unavailable; the choice still works for this page's lifetime.
-    fallback.set(conversation, level);
+    rememberFallback(conversation, level);
   }
   for (const listener of listeners) listener();
 }
@@ -59,6 +80,7 @@ export function setDetail(conversation: string, level: ChatDetail): void {
 /// Test reset: every conversation starts at Messages again.
 export function resetDetails(): void {
   fallback.clear();
+  storedCache = undefined;
   try {
     window.localStorage.removeItem(STORAGE_KEY);
   } catch {
@@ -67,15 +89,23 @@ export function resetDetails(): void {
   for (const listener of listeners) listener();
 }
 
+const onStorage = (event: StorageEvent) => {
+  if (event.key === null || event.key === STORAGE_KEY || event.key.startsWith(LEGACY_PREFIX)) {
+    storedCache = undefined;
+    for (const listener of listeners) listener();
+  }
+};
+
 function subscribe(listener: () => void): () => void {
+  if (listeners.size === 0 && typeof window !== "undefined") {
+    window.addEventListener("storage", onStorage);
+  }
   listeners.add(listener);
-  const changed = (event: StorageEvent) => {
-    if (event.key === null || event.key === STORAGE_KEY || event.key.startsWith(LEGACY_PREFIX)) listener();
-  };
-  window.addEventListener("storage", changed);
   return () => {
     listeners.delete(listener);
-    window.removeEventListener("storage", changed);
+    if (listeners.size === 0 && typeof window !== "undefined") {
+      window.removeEventListener("storage", onStorage);
+    }
   };
 }
 

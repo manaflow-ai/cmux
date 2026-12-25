@@ -63,7 +63,7 @@ final class HostPressureService {
         self.acpmux = acpmux
         var reader: (@Sendable () async -> HostBudgetVerdict?)?
         if let read = acpmux?.hostPressureReader() {
-            reader = { (await read()).flatMap { try? JSONDecoder().decode(HostBudgetVerdict.self, from: $0) } }
+            reader = { (await read()).flatMap { try? JSONCoders.decode(HostBudgetVerdict.self, from: $0) } }
         }
         monitor = HostPressureMonitor(source: LocalHostPressureSource(acpmux: reader))
         // task-owner: the service (cancelled in stop()); event-driven (Observation of the tunable store)

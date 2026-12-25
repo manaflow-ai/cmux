@@ -28,6 +28,7 @@ import { CodeBlock } from "./CodeBlock";
 import { DiagramViewer } from "./DiagramViewer";
 import { Button } from "../../../ui/Button";
 import { Tooltip } from "../../../ui/Tooltip";
+import { COPIED_MS } from "./copyButtonModel";
 import { Check, Expand, SaveTray } from "./icons";
 import { useUnsettledHeight } from "./unsettledHeights";
 const libraries = new DiagramLibraries((name) => new URL(`__lib/${name}.js`, document.baseURI).href);
@@ -42,6 +43,18 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
   // Why the chart did not draw: the source's reason, or null when a renderer did not load.
   const [failure, setFailure] = useState<{ reason: string | null }>();
   const [saved, setSaved] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!saved) return;
+    const timer = window.setTimeout(() => setSaved(false), COPIED_MS);
+    return () => window.clearTimeout(timer);
+  }, [saved]);
   const [drawn, setDrawn] = useState(false);
   const [viewerSvg, setViewerSvg] = useState<SVGSVGElement | null>(null);
   const language = lang.toLowerCase();
@@ -98,7 +111,9 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
     // The host's save panel (`pane.saveFile`, as the side panel's Save); a host that has none, or
     // failed to write, is as good as none: copy the SVG instead.
     void postNative<boolean>("pane.saveFile", { text, suggestedName: mode, kind: "svg" })
-      .then((done) => setSaved(done === true))
+      .then((done) => {
+        if (mounted.current) setSaved(done === true);
+      })
       .catch(() => void copyText(text));
   };
 

@@ -66,7 +66,7 @@ beforeAll(async () => {
     dataDir: `${root}/two`,
     quiet: true,
     vars: { CLOUD_TS_POOL: "sm:0", CLOUD_TS_WARM: "echo:0", CLOUD_TS_IDLE_PAUSE_MS: "0", CLOUD_TS_PUBLIC_WS: `ws://127.0.0.1:${(proxy.address() as { port: number }).port}/v1/machine` },
-    machineEnv: { CLOUD_TS_DIAL_LATE_MS: "400", CLOUD_TS_HELLO_WAIT_MS: "500", ECHO_TOKEN_MS: "20" },
+    machineEnv: { CLOUD_TS_DIAL_LATE_MS: "400", CLOUD_TS_HELLO_WAIT_MS: "500", ECHO_TOKEN_MS: "20", ECHO_SETTINGS: "1" },
   });
 }, 180_000);
 afterAll(async () => {
@@ -136,9 +136,9 @@ for (const lost of ["toAgent", "toPlane"] as const)
 // Stop, an answer and a steer are lost the same way, and are sent again the same way.
 const told = async (id: string) => (await api.events(id)).map((e) => e.ev);
 /** What is sent from here on reaches nobody; `replace` ends that link, and the agent dials the next. */
-const losing = () => {
+const losing = (lost: "toAgent" | "toPlane" = "toAgent") => {
   const link = links.findLast((l) => l.open)!;
-  link.lost = "toAgent";
+  link.lost = lost;
   return { replace: async () => (await Bun.sleep(200), link.socket.destroy()) };
 };
 
@@ -207,6 +207,49 @@ test("a lost steer still goes into the running turn, once", async () => {
   expect(text.split("steered").length).toBe(2);
   expect((await told(t.id)).filter((e) => e.t === "turn_end").map((e) => (e as { stop: string }).stop)).toEqual(["cancelled", "end_turn"]);
 }, 60_000);
+
+// The rest of what a person does, lost on its way there (it must still arrive) and with only the agent's word for it lost
+// (it is sent again, and must not count twice): each arrival is one event of the chat.
+for (const lost of ["toAgent", "toPlane"] as const) {
+  test(`an answer to a question arrives, once (lost: ${lost})`, async () => {
+    reset([]);
+    const t = await api.createThread({ prompt: "Ask question: which color" });
+    const card = await until(async () => (await told(t.id)).find((e) => e.t === "question") as { id: string } | undefined, 30_000);
+    const l = losing(lost);
+    await api.call("POST", `/v1/threads/${t.id}/answer`, { requestId: card.id, action: "accept", content: { text: "blue" } });
+    await l.replace();
+    await until(async () => (await count(t.id, "turn_end")) === 1, 15_000);
+    await settled(t.id, 1, "blue");
+    expect(await count(t.id, "resolved")).toBe(1);
+  }, 60_000);
+
+  test(`a changed setting arrives, once (lost: ${lost})`, async () => {
+    reset([]);
+    const t = await api.startThread({ prompt: "Reply with exactly: one" });
+    const l = losing(lost);
+    await api.call("POST", `/v1/threads/${t.id}/config`, { model: "other" });
+    await l.replace();
+    await until(async () => (await count(t.id, "config")) >= 1, 15_000);
+    await settled(t.id, 1, "one");
+    expect((await told(t.id)).filter((e) => e.t === "config")).toEqual([{ t: "config", options: { model: "other" } }]);
+  }, 60_000);
+
+  test(`a message taken out of the queue does not run (lost: ${lost})`, async () => {
+    reset([]);
+    const said = words(200);
+    const t = await api.createThread({ prompt: `Reply with exactly: ${said}` });
+    await until(async () => textOf(await api.events(t.id)).length > 40, 30_000);
+    await api.call("POST", `/v1/threads/${t.id}/prompt`, { text: "Reply with exactly: two" });
+    const queues = async () => (await told(t.id)).filter((e) => e.t === "queue") as { items: { id: string }[] }[];
+    const waiting = await until(async () => (await queues()).at(-1)?.items[0], 10_000);
+    const l = losing(lost);
+    await api.call("POST", `/v1/threads/${t.id}/unqueue`, { promptId: waiting.id });
+    await l.replace();
+    await until(async () => (await count(t.id, "turn_end")) >= 1, 30_000);
+    await settled(t.id, 1, said);
+    expect((await queues()).map((q) => q.items.length)).toEqual([1, 0]);
+  }, 60_000);
+}
 
 test("a link lost in the middle of a turn, then one that opens and carries nothing: no message is lost or doubled", async () => {
   reset([]);
