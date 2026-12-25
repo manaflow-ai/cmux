@@ -29,7 +29,7 @@ extension WindowController {
 
     func windowWillExitFullScreen(_ notification: Notification) {
         services.hoverCards.dismiss(.action)
-        (window as? ShellWindow)?.isLeavingFullScreen = true
+        if let window { FullScreenTitlebarReveal.stop(window) }; (window as? ShellWindow)?.isLeavingFullScreen = true // first: the content view and AppKit's strip as they rest
         pagePresentationWindowWillExitFullScreen()
     }
 
@@ -50,7 +50,7 @@ extension WindowController {
         (window as? ShellWindow)?.isLeavingFullScreen = false
         root.applyMainPane() // a fullscreen window has no lit rim to leave room for (`Metrics.windowEdgeInset`)
         root.layoutSubtreeIfNeeded()
-        relayoutTopRowStrips()
+        relayoutTopRowStrips(); if let window { FullScreenTitlebarReveal.follow(window) { [weak self] in self?.relayoutTopRowStrips() } } // in full screen the row stays in view under the menu bar
     }
 }
 
