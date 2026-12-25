@@ -22,6 +22,7 @@ grammar. A shell variable in the target position is accepted as a target.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shlex
 import sys
@@ -471,8 +472,30 @@ def _skill_files(root: Path) -> list[Path]:
     for base in (root / "skills" / "cmux-browser",):
         if not base.is_dir():
             continue
-        paths.extend(sorted(path for path in base.rglob("*.md") if path.is_file()))
-        paths.extend(sorted(path for path in base.rglob("*.sh") if path.is_file()))
+        mds: list[Path] = []
+        shs: list[Path] = []
+        stack = [os.fspath(base)]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif name.endswith(".md") and entry.is_file(follow_symlinks=True):
+                                mds.append(Path(entry.path))
+                            elif name.endswith(".sh") and entry.is_file(follow_symlinks=True):
+                                shs.append(Path(entry.path))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        mds.sort()
+        shs.sort()
+        paths.extend(mds)
+        paths.extend(shs)
     return paths
 
 
