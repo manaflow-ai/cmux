@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51769429369",
+  "recorded_at": "2026-12-25T10:30:13Z",
+  "reason": "cmux-tui b854773921a1 changes the image's cmux-tui (pinned 2b107a6db09c)",
+  "dry_run": false,
+  "cmux_tui": "b854773921a1d8ca9b3dee3ceabb27410decb1f4",
+  "fixes": [
+    {
+      "sha": "558618435d93a7340abce3edabb47f87d1902e85",
+      "mergedAt": "2026-12-25T09:32:16Z",
+      "subject": "perf(acpmux): add overrideable default runtime memory bounds across harnesses (#88840)"
+    },
+    {
+      "sha": "6aa5eaa33aa1f737aeab27f502c78bdcc8a90e4e",
+      "mergedAt": "2026-12-25T01:31:48-08:00",
+      "subject": "fix(acpmux): decode cold segments in scan_heads_from and newest_window (#88829)"
+    },
+    {
+      "sha": "4fd560c9de1d3df24af8cc2c8aa48505a01a86e3",
+      "mergedAt": "2026-12-25T01:29:07-08:00",
+      "subject": "perf(cmux-terminal-projection): 2.7x–3.3x faster VT feed, grapheme fast paths, and pooled wrap/paint (#88844)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T10:30:13Z",
+    "snapshot_id": "sh-f80d3059b3974c17967e6a1c00bd210d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51769429369): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3ca087ba08d48b615b47d566845d99724cd2acd6",
+    "image": "cloud-native-auto-b8547739-51769429369-1",
+    "revision": "ci-51769429369-1",
+    "at": "2026-12-25T10:30:13Z"
+  },
+  "rolled_back": false
+}
