@@ -8,7 +8,8 @@ public import Foundation
 /// via `pthread_getspecific` (released on thread exit) avoids per-call class allocations and option
 /// setup while staying free of cross-thread sharing under Swift 6 strict concurrency and avoiding
 /// `Thread.current.threadDictionary` Objective-C bridging overhead.
-public nonisolated enum JSONCoders {
+public nonisolated struct JSONCoders {
+    public nonisolated init() {}
     private final class Storage {
         private static func makeEncoder(
             _ formatting: JSONEncoder.OutputFormatting = [],
