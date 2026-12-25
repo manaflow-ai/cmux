@@ -101,13 +101,13 @@ class Person(pair.App):
         token, until = self.tokens.get(team, ("", 0))
         named = {"x-cmux-team": team} if team else {}
         if time.time() > until - 60:
-            s, ch = call("POST", f"{API}/v1/auth/challenge", {}, {"user": self.user, "install": self.install})
+            s, ch = call("POST", f"{API}/v1/auth/challenge", {}, {"user": self.user, "install": self.install, **({"team": team} if team else {})})
             if s != 200:
                 raise Failed(f"{self.label}: auth challenge {pair.said(s, ch)}")
             der = subprocess.run(["openssl", "dgst", "-sha256", "-sign", self.key], input=(ch["message_prefix"] + ch["nonce"]).encode(), check=True, capture_output=True).stdout
             r_len = der[3]; r = der[4:4 + r_len]; rest = der[4 + r_len:]; s_ = rest[2:2 + rest[1]]
             sig = b"".join(p.lstrip(b"\0").rjust(32, b"\0") for p in (r, s_))
-            s, tok = call("POST", f"{API}/v1/auth/token", named, {"user": self.user, "install": self.install, "nonce": ch["nonce"], "signature": base64.urlsafe_b64encode(sig).rstrip(b"=").decode()})
+            s, tok = call("POST", f"{API}/v1/auth/token", {}, {**({"team": team} if team else {}), "user": self.user, "install": self.install, "nonce": ch["nonce"], "signature": base64.urlsafe_b64encode(sig).rstrip(b"=").decode()})
             if s != 200:
                 raise Failed(f"{self.label}: auth token {pair.said(s, tok)}")
             token = hide(tok["access_token"]); self.tokens[team] = (token, time.time() + 240)
