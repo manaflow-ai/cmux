@@ -60,6 +60,11 @@ export function capabilitiesFeature(o: CapabilitiesOpts = {}): Feature {
             features: { ...Object.fromEntries(ctx.control.features.map((f) => [f.name, true])), folderLink: ctx.control.linksFolders(), netEgress: true },
             refusalCodes: [...PLAN_REFUSAL_CODES, ...(inference ? INFERENCE_REFUSAL_CODES : [])],
             ...(inference ? { inference } : {}),
+            runtimes: {
+              default: "machine",
+              machine: { enabled: true },
+              workspace: { enabled: false, forkModes: [] },
+            },
           };
           return Response.json(o.extend ? await o.extend(base, rc.principal, ctx) : base);
         },

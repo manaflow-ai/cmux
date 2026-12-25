@@ -235,3 +235,19 @@ export class LiveSocket {
     this.ws?.close();
   }
 }
+
+export {
+  createWorkspacePrewarmTransport,
+  resolveWorkspaceTerminalTarget,
+  SpeculativePrewarmClient,
+} from "./workspace-terminal.ts";
+export type {
+  PrewarmTransport,
+  ResolvedTerminalTarget,
+  ResolveWorkspaceTerminalTargetInput,
+  SpeculativePrewarmOptions,
+  SpeculativePrewarmResult,
+  SpeculativePrewarmStatus,
+  TerminalTargetOverride,
+  WorkspaceTarget,
+} from "./workspace-terminal.ts";

@@ -34,6 +34,28 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max" | (string & {})
 export type PermissionMode = "default" | "acceptEdits" | "plan" | "bypassPermissions" | (string & {});
 export type RepoRef = { owner: string; name: string; ref?: string };
 
+export type RuntimeKind = "machine" | "workspace";
+
+/** The durable runtime bound to a thread. Missing runtime metadata selects the legacy machine path. */
+export type RuntimeBinding =
+  | { kind: "machine"; machineId: string }
+  | { kind: "workspace"; workspaceId: string; generation: number };
+
+/** Optional runtime choice on thread creation (`CreateThreadRequest.runtime`). */
+export type RuntimeChoice =
+  | { kind: "machine" }
+  | { kind: "workspace"; workspaceId?: string };
+
+export type ForkMode = "isolated" | "shared";
+
+export type ForkRequest = {
+  parentThreadId: string;
+  atSeq: number;
+  expectedGeneration: number;
+  mode: ForkMode;
+  operationId: string;
+};
+
 /** Who a request acts as. The accounts workstream fills it in; the default is one local admin. */
 export type Principal = {
   kind: "user" | "machine" | "service";
@@ -274,6 +296,8 @@ export type ThreadInfo = {
   usage?: Usage | null;
   acpSessionId?: string | null; // the harness's own session id, for session/load
   config?: Record<string, string> | null; // other harness settings asked for, by config id
+  /** The runtime bound to this thread. Absent on legacy machine-bound threads. */
+  runtime?: RuntimeBinding | null;
 };
 
 // ---- HTTP ----
@@ -310,6 +334,10 @@ export type CreateThreadRequest = {
    * characters): the conversation a fork continues. Not kept on the thread; its log holds the prompt alone.
    */
   context?: string;
+  /** Optional runtime choice for the new thread. Omitting it selects the legacy machine runtime. */
+  runtime?: RuntimeChoice;
+  /** Optional fork request when creating an isolated or shared child thread from an existing cut. */
+  fork?: ForkRequest;
 };
 export type CreateThreadResponse = { thread: ThreadInfo };
 
