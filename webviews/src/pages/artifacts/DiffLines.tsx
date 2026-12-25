@@ -26,6 +26,7 @@ import {
 import { defaultRangeExtractor, useVirtualizer, type Range as VirtualRange } from "@tanstack/react-virtual";
 import type { DiffHunk, DiffLine } from "./lineDiff";
 import { watchPress } from "../../ui/pressRelease";
+import { registerVirtualCopy } from "./virtualCopy";
 
 /** A line's height before the first one is measured (caption text, 14 px lines). */
 const LINE_ESTIMATE = 14;
@@ -215,33 +216,22 @@ export function DiffLines({ model, noNewline }: { model: DiffModel; noNewline: s
 
   const items = virtualizer.getVirtualItems();
 
-  // A copy whose selection crosses lines that are not mounted reads them from the model.
+  // A copy whose selection crosses lines that are not mounted reads them from the model,
+  // coordinated with TextPreview when a selection spans both virtualized blocks.
   useEffect(() => {
     const document = box.current?.ownerDocument;
     if (!document) return;
-    const onCopy = (event: ClipboardEvent) => {
-      const root = body.current;
-      const selection = document.getSelection();
-      if (!root || !selection || selection.rangeCount === 0 || selection.isCollapsed) return;
-      // A copy: reading the parts outside the lines sets the selection, which may change this range.
-      const range = selection.getRangeAt(0).cloneRange();
-      if (!range.intersectsNode(root)) return;
-      const start = pointOf(root, range.startContainer, range.startOffset, "start", lines.length);
-      const end = pointOf(root, range.endContainer, range.endOffset, "end", lines.length);
-      if (!start || !end || end.line < start.line) return;
-      let shown = 0;
-      for (const { index } of virtualizer.getVirtualItems()) if (index >= start.line && index <= end.line) shown++;
-      // Every line it crosses is mounted: the browser copies them as it always has.
-      if (shown === end.line - start.line + 1) return;
-      const parts: string[] = [];
-      if (!root.contains(range.startContainer)) parts.push(outside(range, root, "before"));
-      parts.push(copiedText(lines, noNewline, start, end));
-      if (!root.contains(range.endContainer)) parts.push(outside(range, root, "after"));
-      event.clipboardData?.setData("text/plain", parts.filter(Boolean).join("\n"));
-      event.preventDefault();
-    };
-    document.addEventListener("copy", onCopy);
-    return () => document.removeEventListener("copy", onCopy);
+    return registerVirtualCopy(document, {
+      getRoot: () => body.current,
+      lineSelector: "[data-line]",
+      lineCount: () => lines.length,
+      mountedCount: (startLine, endLine) => {
+        let shown = 0;
+        for (const { index } of virtualizer.getVirtualItems()) if (index >= startLine && index <= endLine) shown++;
+        return shown;
+      },
+      sliceText: (start, end) => copiedText(lines, noNewline, start, end),
+    });
   }, [lines, noNewline, virtualizer]);
 
   // A block of the lines' height stands in for each run of lines not mounted: `data-gap` is its first
@@ -289,79 +279,6 @@ export function DiffLines({ model, noNewline }: { model: DiffModel; noNewline: s
       </div>
     </div>
   );
-}
-
-/** Where a selection's boundary falls in the lines; undefined when it cannot say. */
-function pointOf(
-  root: HTMLElement,
-  node: Node,
-  offset: number,
-  edge: "start" | "end",
-  count: number,
-): DiffPoint | undefined {
-  if (count === 0) return undefined;
-  const lastLine = () => ({ line: count - 1, char: Number.POSITIVE_INFINITY });
-  // Outside the lines: the selection starts above them or ends below them.
-  if (node !== root && !root.contains(node)) return edge === "start" ? { line: 0, char: 0 } : lastLine();
-  const element = node.nodeType === 1 ? (node as Element) : node.parentElement;
-  const row = element?.closest<HTMLElement>("[data-line]");
-  if (row && root.contains(row)) {
-    const before = row.ownerDocument.createRange();
-    before.setStart(row, 0);
-    before.setEnd(node, offset);
-    return { line: Number(row.dataset.index), char: before.toString().length };
-  }
-  // Between rows: at the child `offset` points to (a row, or a block standing in for lines).
-  const container = node === root ? root : (element?.closest<HTMLElement>("[data-gap]") ?? undefined);
-  if (!container) return undefined;
-  if (container !== root) {
-    // Inside a block standing in for lines: the selection holds them all. Select-all ends here, in
-    // the block below the window, in Chromium and WebKit.
-    if (edge === "start") return { line: Number(container.dataset.gap), char: 0 };
-    const next = (container.nextElementSibling as HTMLElement | null)?.dataset.index;
-    return next === undefined ? lastLine() : { line: Number(next) - 1, char: Number.POSITIVE_INFINITY };
-  }
-  const next = root.childNodes[offset] as HTMLElement | undefined;
-  const at = next?.dataset?.index ?? next?.dataset?.gap;
-  if (at === undefined) return edge === "start" ? { line: count, char: 0 } : lastLine();
-  const line = Number(at);
-  return edge === "start" ? { line, char: 0 } : { line: line - 1, char: Number.POSITIVE_INFINITY };
-}
-
-/** The selected text before or after the lines, as the browser copies it: read through the
- *  selection (as the chat's copy reads a chip's text, conversation/chipCopy.ts), so text a person
- *  cannot select (a control's label, a heading of the page's chrome) is left out and a block keeps its
- *  line end, where the range's own text would run them together. Untrimmed, so a selection that starts
- *  or ends on a space copies it. The person's selection is put back as it was. */
-function outside(range: Range, root: HTMLElement, side: "before" | "after"): string {
-  const document = root.ownerDocument;
-  const part = document.createRange();
-  if (side === "before") {
-    part.setStart(range.startContainer, range.startOffset);
-    part.setEndBefore(root);
-  } else {
-    part.setStartAfter(root);
-    part.setEnd(range.endContainer, range.endOffset);
-  }
-  const selection = document.getSelection();
-  if (!selection || selection.rangeCount === 0 || !selection.anchorNode || !selection.focusNode) return part.toString();
-  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
-  const kept = selection.getRangeAt(0);
-  const forward = kept.startContainer === anchorNode && kept.startOffset === anchorOffset;
-  try {
-    selection.setBaseAndExtent(part.startContainer, part.startOffset, part.endContainer, part.endOffset);
-    // Less the line end where it meets the lines (the block it leaves, or the one the lines start):
-    // the copy puts one there. WebKit reads a selection that ends just above the lines as that alone.
-    const text = selection.toString();
-    return side === "before" ? text.replace(/\n$/, "") : text.replace(/^\n/, "");
-  } finally {
-    // A forward selection gets its own range back (whoever holds it still holds the selection's);
-    // a backward one, its anchor and focus.
-    if (forward) {
-      selection.removeAllRanges();
-      selection.addRange(kept);
-    } else selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
-  }
 }
 
 interface RowProps {
