@@ -1861,7 +1861,7 @@ supervise_all() {
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="" IOS_LIVE_PAIR="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
   pick_xcode
-  # A host nobody used for used_days days keeps no simulator up and builds nothing ahead (supervisor_version 17); the
+  # A host nobody used for used_days days keeps no simulator up and builds nothing ahead (supervisor_version 18); the
   # first real take is a use, so the next pass brings both back. Said once per change (logs/unused).
   local unused=0
   used_lately || unused=1
@@ -2458,9 +2458,9 @@ plist_label=com.cmux.ios-live.supervise
 # itself when that copy's version is higher, so a host nobody takes no longer keeps an old supervisor (and its pairs'
 # keeper copies) for days.
 # 16: under the floor the disk trim also takes the cargo targets of a running pair last built over a day ago.
-# 17: a host nobody took a slot on for 7 days keeps no simulator up and builds nothing ahead until the next take
+# 18: a host nobody took a slot on for 7 days keeps no simulator up and builds nothing ahead until the next take
 # (used_lately): most warm builds were on hosts whose last take was over a week old.
-supervisor_version=17
+supervisor_version=18
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
