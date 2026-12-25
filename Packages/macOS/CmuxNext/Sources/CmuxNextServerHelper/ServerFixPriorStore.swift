@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// Where the helper keeps the value each applied fix replaced, so `revert`
@@ -55,14 +56,14 @@ public final nonisolated class FileFixPriorStore: ServerFixPriorStore, @unchecke
 
     private func load() -> [String: Int] {
         guard directoryIsTrusted(), let data = try? Data(contentsOf: url) else { return [:] }
-        return (try? JSONDecoder().decode([String: Int].self, from: data)) ?? [:]
+        return (try? JSONCoders.decode([String: Int].self, from: data)) ?? [:]
     }
 
     private func save(_ values: [String: Int]) throws {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         guard directoryIsTrusted() else { throw CocoaError(.fileWriteNoPermission) }
-        try JSONEncoder().encode(values).write(to: url, options: [.atomic])
+        try JSONCoders.encode(values).write(to: url, options: [.atomic])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 }
