@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51725481500",
+  "recorded_at": "2026-12-25T04:47:12Z",
+  "reason": "cmux-tui d0f87d8687ea changes the image's cmux-tui (pinned 277add63e62a)",
+  "dry_run": false,
+  "cmux_tui": "d0f87d8687eaab626615cb7c536dfeb001b79033",
+  "fixes": [
+    {
+      "sha": "d0f87d8687eaab626615cb7c536dfeb001b79033",
+      "mergedAt": "2026-12-24T20:15:50-08:00",
+      "subject": "Fix Cmd-Shift-L to open a browser tab (#88659)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T04:47:12Z",
+    "snapshot_id": "sh-086bbb1b9daa49ceb047f0735378fdd4",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51725481500): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "148b9d26b27d672c6bb854d4eb26811d11e93666",
+    "image": "cloud-native-auto-d0f87d86-51725481500-1",
+    "revision": "ci-51725481500-1",
+    "at": "2026-12-25T04:47:12Z"
+  },
+  "rolled_back": false
+}
