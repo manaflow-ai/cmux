@@ -28,7 +28,7 @@ package struct CloudAccountMoment: Equatable, Sendable {
                                began: @MainActor (_ switched: Bool) async -> Void,
                                ended: @MainActor () async -> Void) async {
         var last: CloudAccountMoment?
-        for await now in ObservationStream(moment) {
+        for await now in ObservationStream({ CloudAccountMoment(account: moment().account, signOuts: 0) }) {
             let before = last
             last = now
             let missedSignOut = before?.account != nil && before?.signOuts != now.signOuts
