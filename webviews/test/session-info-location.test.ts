@@ -123,11 +123,11 @@ await requireBrowserLane("session-info-location.test.ts", async () => {
       await listed("paused", "Asleep");
       const wake = card.getByRole("button", { name: "Wake machine" });
       await wake.click();
-      await listed("paused", "Waking");
-      expect(await wake.count()).toBe(0);
       await editor.focus();
       await page.keyboard.press("End");
       await page.keyboard.press("Shift+ArrowLeft");
+      await listed("paused", "Waking");
+      expect(await wake.count()).toBe(0);
       await listed("booting", "Waking");
       await listed("failed", "Failed");
       await listed("ready", "Awake");

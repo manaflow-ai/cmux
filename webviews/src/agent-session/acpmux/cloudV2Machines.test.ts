@@ -139,24 +139,28 @@ test("a slow list cannot put a machine back to sleep after a successful wake", a
   expect(cloudMachinesFromReply(await p.call("cloudMachine.list"))[0]?.stage).toBe("ready");
 });
 
-test("a late wake answer cannot replace a newer machine list", async () => {
-  const first = Promise.withResolvers<unknown>();
-  let stage = "paused";
-  const p = page(undefined, {
-    told: async (heard) => {
-      heard(meta([{ ...sleeper, stage }]));
-    },
-    ask: () => first.promise,
+for (const stages of [["ready"], ["ready", "paused"]]) {
+  test(`a late wake answer cannot replace a newer machine list after ${stages.join(" then ")}`, async () => {
+    const first = Promise.withResolvers<unknown>();
+    let stage = "paused";
+    const p = page(undefined, {
+      told: async (heard) => {
+        heard(meta([{ ...sleeper, stage }]));
+      },
+      ask: () => first.promise,
+    });
+    await p.call("cloudMachine.list");
+    const resume = p.call("cloudMachine.resume", { id: sleeper.id });
+    for (const next of stages) {
+      stage = next;
+      await p.call("cloudMachine.list", { fresh: true });
+    }
+    first.resolve({ _meta: meta([{ ...sleeper, stage: "booting" }]) });
+    await resume;
+    expect(cloudV2MachineById(sleeper.id)?.stage).toBe(stage);
+    expect(cloudMachinesFromReply(await p.call("cloudMachine.list"))[0]?.stage).toBe(stage);
   });
-  await p.call("cloudMachine.list");
-  const resume = p.call("cloudMachine.resume", { id: sleeper.id });
-  stage = "ready";
-  await p.call("cloudMachine.list", { fresh: true });
-  first.resolve({ _meta: meta([{ ...sleeper, stage: "booting" }]) });
-  await resume;
-  expect(cloudV2MachineById(sleeper.id)?.stage).toBe("ready");
-  expect(cloudMachinesFromReply(await p.call("cloudMachine.list"))[0]?.stage).toBe("ready");
-});
+}
 
 test("a bridge that says nothing leaves the app's own list", async () => {
   const p = page(undefined, {}, false);
