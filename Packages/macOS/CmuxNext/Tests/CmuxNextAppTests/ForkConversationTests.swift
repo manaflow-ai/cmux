@@ -54,15 +54,35 @@ struct ForkConversationTests {
 
     /// The chat's right-click menu forks at once; its ten destinations stay in the palette's step, not in a submenu
     /// there (#76346 trimmed the pointer menus: `palette.forkAgentConversationTo` and the destinations are `pointerMenuTrim`).
-    @Test func emptySpaceOffersImmediateForkWithoutDestinationSubmenu() throws {
-        let services = Self.services()
-        AppActions.bind(services)
-        let menu = services.registry.makeContextMenu(for: .agentChat, implied: [.agentPaneFocused])
-        let title = try #require(ActionCatalog.all.first { $0.id == "palette.forkAgentConversation" }?.title)
-        let primary = try #require(menu.items.first { $0.title == title })
-        #expect(primary.submenu == nil)
-        #expect(!menu.items.contains { $0.submenu?.items.filter { !$0.isSeparatorItem }.count == Self.destinations.count },
-                "the chat menu has a Fork To… submenu again")
+    /// The menu is a real chat tab's: the fork rows show only on a started chat or a terminal agent, so a menu with no
+    /// tab behind it has none, and neither has a plain terminal's.
+    @Test(.timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
+    func emptySpaceOffersImmediateForkWithoutDestinationSubmenu() async throws {
+        try await AgentChatActionFixture.withApp { services, _ in
+            services.agentTabs.localHost = AgentSessionRef.host(installID: "fork-row-fixture")
+            try #require(services.agentTabs.canHostChat, "this build has no agent page")
+            let title = try #require(ActionCatalog.all.first { $0.id == "palette.forkAgentConversation" }?.title)
+            func menu(_ tab: TabModel) -> NSMenu {
+                services.registry.makeContextMenu(for: .agentChat, target: ActionTargetRef(kind: .tab, id: tab.id), implied: [.agentPaneFocused])
+            }
+            let terminal = try #require(PasswordManagerRouteTests.tabs(services).first { $0.kind == .pty && $0.agent == nil },
+                                        "SETUP: the app has no plain terminal")
+            #expect(!menu(terminal).items.contains { $0.title == title }, "a plain terminal offers the fork")
+
+            let before = Set(PasswordManagerRouteTests.tabs(services).map(\.id))
+            let source = AgentChatDestinations(localTitle: "This Mac", peers: { [] },
+                                               cloud: { .init(signedIn: false, loaded: true, machines: []) })
+            let invocation = ActionInvocation(arguments: ["host": .string("local"), "cwd": .string(AgentChatActionFixture.localCwd)], origin: .cli)
+            let result = await AgentHandlers.createOnHost("local", invocation: invocation, destinations: source,
+                                                          context: AppActionContext(services: services))
+            let chat = try await AgentChatActionFixture.created(in: services, after: before, fields: result.get())
+            _ = try #require(services.agentTabs.view(for: chat.id))
+            let chatMenu = menu(chat)
+            let primary = try #require(chatMenu.items.first { $0.title == title })
+            #expect(primary.submenu == nil)
+            #expect(!chatMenu.items.contains { $0.submenu?.items.filter { !$0.isSeparatorItem }.count == Self.destinations.count },
+                    "the chat menu has a Fork To… submenu again")
+        }
     }
 
     @Test func eachActionNamesItsDestination() {
