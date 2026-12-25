@@ -222,6 +222,16 @@ def fake_ocr(local: Path) -> list[str]:
     return ["cmux@cmux7s-Mac-mini ~ %"] if "leak" in local.name else ["ok"]
 
 
+@contextlib.contextmanager
+def expect_ocr_retries(case: unittest.TestCase):
+    """Run the OCR subprocesses and check both backoffs without waiting 40 seconds."""
+    # Keep the real clock for subprocess timeouts and the scan budget.
+    with mock.patch.object(privacy, "time", wraps=time) as clock:
+        clock.sleep.return_value = None
+        yield
+    case.assertEqual(clock.sleep.call_args_list, [mock.call(10), mock.call(30)])
+
+
 class CheckFilesTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory(prefix="cmux-pr-media-check-test-")
@@ -1426,10 +1436,12 @@ class OcrRetryTests(unittest.TestCase):
                 int((directory / "count").read_text())
 
     def test_a_failed_read_is_retried(self):
-        self.assertEqual(self.run_ocr(2), (["hello"], 3))
+        with expect_ocr_retries(self):
+            self.assertEqual(self.run_ocr(2), (["hello"], 3))
 
     def test_every_try_failing_fails_closed_with_the_retry_named(self):
-        with self.assertRaisesRegex(RuntimeError, r"held unreadable.*Retry when this Mac is less loaded"):
+        with expect_ocr_retries(self), self.assertRaisesRegex(
+                RuntimeError, r"held unreadable.*Retry when this Mac is less loaded"):
             self.run_ocr(3)
 
 
