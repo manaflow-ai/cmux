@@ -2,7 +2,7 @@
 //!
 //! `openBrowser` owns the shortcut, so terminal-first and chat-first work styles
 //! take the same browser-tab path.
-use cmux_action_catalog::{bindings, find, json, Binding, CMD, SHIFT};
+use cmux_action_catalog::{Binding, CMD, SHIFT, bindings, find, json};
 
 fn binding_tables() -> [&'static [Binding]; 11] {
     [
@@ -23,9 +23,7 @@ fn binding_tables() -> [&'static [Binding]; 11] {
 #[test]
 fn shift_cmd_l_opens_browser() {
     let open_browser = find("openBrowser").expect("openBrowser exists");
-    let shortcut = open_browser
-        .default_shortcut
-        .expect("openBrowser has Shift-Cmd-L");
+    let shortcut = open_browser.default_shortcut.expect("openBrowser has Shift-Cmd-L");
     assert_eq!((shortcut.key, shortcut.modifiers), ("l", SHIFT | CMD));
     let aliases: Vec<&Binding> = binding_tables()
         .into_iter()
