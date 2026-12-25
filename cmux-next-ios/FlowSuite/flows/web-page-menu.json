@@ -1,0 +1,22 @@
+{
+  "id": "web-page-menu",
+  "title": "A web page's ≡ (its bottom row, beside the tab drawer) is a short menu that grows out of its button and rests above the row: the page's tools, Open on iPhone or Mirror from Mac, More with the drawer's other rows, Close Tab; one line a row, no dimmed rows, clear of the bottom row, light and dark, with a long Mac name",
+  "source": [
+    "aziz:2026-12-13-web-page-menu"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/WebPageMenuTests",
+    "CmuxMobileWorkspacesTests/PageMenuVariantsTests"
+  ],
+  "ui": [
+    "WebPageMenuUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserBottomRow.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabAccessory.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+PageMenuVariants.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+Menus.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/PageMenu.swift",
+    "cmux-next-ios/UITests/WebPageMenuUITests.swift"
+  ]
+}
