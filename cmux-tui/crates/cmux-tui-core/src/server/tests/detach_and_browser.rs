@@ -29,12 +29,12 @@ fn self_detach_responds_before_closing_and_releases_the_size_lease() {
     let response: Value = serde_json::from_str(&outbound.try_pop().unwrap()).unwrap();
     assert_eq!(response["id"], 9);
     assert_eq!(response["ok"], true);
-    let detached: Value = serde_json::from_str(&outbound.try_pop().unwrap()).unwrap();
+    let detached = json!({"event": "detached", "surface": surface.id, "reason": "disconnected-by"});
     assert_eq!(
-        detached,
-        json!({"event": "detached", "surface": surface.id, "reason": "disconnected-by"})
+        drain_json(&outbound),
+        vec![json!({"event": "client-disconnected-by"}), detached],
+        "the connection's notice, then the stream's, and no stream data after it"
     );
-    assert_eq!(outbound.try_pop(), None, "stream data followed the terminal detach marker");
     assert_eq!(mux.client_surface_size(surface.id, client), None);
     assert!(mux.control_clients_json(client).as_array().unwrap().is_empty());
     assert!((0..4).any(|_| matches!(
