@@ -291,8 +291,8 @@ import UIKit
     }
 
     /// A collection view lays its cells on the screen's pixels, so the preview it lifts has crisp edges. The Metal
-    /// list placed its preview at the row's unrounded slot: with the list scrolled a fraction of a pixel the card's
-    /// top drew between two pixel rows, a blended row one pixel under the UIKit list's edge, for the whole drag (the
+    /// list placed its preview at the row's unrounded slot: with a slot between pixels the card's top drew between
+    /// two pixel rows, a blended row one pixel under the UIKit list's edge, for the whole drag (the
     /// into-group parity clip at 5811d8fd, 53 frames flagged against the UIKit list's 6).
     @Test func aLiftedRowsPreviewSitsOnThePixelsOfItsSlot() throws {
         let controller = WorkspacesMetalController(control: WorkspacesListControl())
@@ -322,25 +322,38 @@ import UIKit
         for _ in 0..<5 { turn() }
         let list = try #require(controller.list)
         let scale = window.screen.scale
-        var offset = list.scrollView.contentOffset
-        offset.y += 0.4 / scale
-        list.scrollView.contentOffset = offset
-        for _ in 0..<3 { turn() }
         let drag = try #require(list.scrollView.interactions.compactMap { $0 as? UIDragInteraction }.first)
         let id = WorkspacesListModel.rowID("w2")
         let row = try #require(list.engine.frame(at: CACurrentMediaTime()).rows.first { $0.id == id && $0.index != nil })
         func onPixel(_ value: CGFloat) -> Bool { abs((value * scale).rounded() - value * scale) < 0.001 }
-        try #require(!onPixel(row.frame.minY), "the slot sits between pixels: \(row.frame.minY)")
 
         let session = FakeDragSession(at: list, point: CGPoint(x: row.frame.midX, y: row.frame.midY))
         let item = try #require(list.dragInteraction(drag, itemsForBeginning: session).first)
         let lift = try #require(list.dragInteraction(drag, previewForLifting: item, session: session))
+        let cell = MetalListView.pixelRect(row.frame, scale: scale)
+        #expect(lift.target.center == CGPoint(x: cell.midX, y: cell.midY), "the slot on pixels is where it lifts from")
+        #expect(lift.view.bounds.size == cell.size)
         let top = lift.target.center.y - lift.view.bounds.height / 2
         let bottom = lift.target.center.y + lift.view.bounds.height / 2
         #expect(onPixel(top) && onPixel(bottom), "the card's edges on pixels: \(top), \(bottom)")
-        #expect(abs(top - row.frame.minY) <= 0.5 / scale + 0.001, "at the row's nearest pixel")
         let back = try #require(list.dragInteraction(drag, previewForCancelling: item, withDefault: lift))
         #expect(onPixel(back.target.center.y - lift.view.bounds.height / 2), "it goes back onto the same pixels")
+    }
+
+    /// A slot between pixels (a list scrolled by a fraction, a row of a fractional height) becomes the cell a collection
+    /// view would lay out: each edge on the nearest pixel.
+    @Test func aSlotBetweenPixelsTakesItsNearestPixels() {
+        let slot = CGRect(x: 0.1, y: 184.5, width: 401.8, height: 64.4)
+        let cell = MetalListView.pixelRect(slot, scale: 3)
+        #expect(cell.minY == (184.5 * 3).rounded() / 3)
+        #expect(cell.maxY == (248.9 * 3).rounded() / 3)
+        #expect(cell.minX == 0 && cell.maxX == 402)
+        for edge in [cell.minY, cell.maxY] {
+            #expect(abs((edge * 3).rounded() - edge * 3) < 0.000_1, "\(edge) on a pixel")
+        }
+        #expect(abs(cell.minY - slot.minY) <= 0.5 / 3 && abs(cell.maxY - slot.maxY) <= 0.5 / 3)
+        let kept = MetalListView.pixelRect(CGRect(x: 0, y: 554.0 / 3, width: 402, height: 64), scale: 3)
+        #expect(abs(kept.minY - 554.0 / 3) < 0.000_1 && abs(kept.height - 64) < 0.000_1, "a slot on pixels stays")
     }
 
     static func onPixels(_ rect: CGRect, _ scale: CGFloat) -> CGRect {

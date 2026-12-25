@@ -75,8 +75,10 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
     /// `rect` with each edge on the nearest pixel of the screen, as a collection view lays out its cells. A preview
     /// placed at a row's unrounded slot drew its edges between pixels: the into-group parity clip at 5811d8fd shows
     /// the lifted card's top a blended pixel row, one pixel under the UIKit list's crisp edge, the whole drag.
-    func pixelRect(_ rect: CGRect) -> CGRect {
-        let scale = max(1, surface.scale)
+    func pixelRect(_ rect: CGRect) -> CGRect { Self.pixelRect(rect, scale: surface.scale) }
+
+    public static func pixelRect(_ rect: CGRect, scale: CGFloat) -> CGRect {
+        let scale = max(1, scale)
         func pixel(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
         let minX = pixel(rect.minX), minY = pixel(rect.minY)
         return CGRect(x: minX, y: minY, width: pixel(rect.maxX) - minX, height: pixel(rect.maxY) - minY)
