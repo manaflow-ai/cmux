@@ -58,8 +58,11 @@ import copy
 import functools
 import importlib
 import json
+import multiprocessing
+import os
 import re
 import sys
+import threading
 import unittest
 from collections.abc import Mapping
 from contextlib import ExitStack
@@ -686,6 +689,53 @@ def outcome(result: unittest.TestResult) -> str:
     return "red: " + problems[0][1].strip().splitlines()[-1][:300]
 
 
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_green_fixture_worker(item: tuple[str, str, str]) -> str:
+    module, cls, method = item
+    return outcome(run_fixture(module, cls, method))
+
+
+def _run_red_fixture_worker(item: tuple[str, str, str, str]) -> str:
+    label, module, cls, red = item
+    with (ExitStack() if label in PRE_FIX_ONLY else PreFixReader.patched()) as stack:
+        for owner, name, old in (*PRE_FIX_GUARDS.get(label, ()), *PRE_FIX_ONLY.get(label, ())):
+            stack.enter_context(mock.patch.object(sys.modules[owner], name, old))
+        return outcome(run_fixture(module, cls, red))
+
+
+def _can_fork_fixtures(count: int) -> int:
+    if (
+        count < 4
+        or os.environ.get("TEST_CI_JOB_LIST_FIXTURE_MUTATIONS_SERIAL") == "1"
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or "fork" not in multiprocessing.get_all_start_methods()
+    ):
+        return 1
+    return min(count, min(_available_cpus(), 8))
+
+
 class PreFixMutation(unittest.TestCase):
     def test_there_are_twenty_six_fixtures(self) -> None:
         # 31 until the fork runner routing guard's four went with it (Leo asked to remove that guard, 2026-12-08).
@@ -694,18 +744,63 @@ class PreFixMutation(unittest.TestCase):
         self.assertLessEqual(set(PRE_FIX_ONLY), {row[0] for row in FIXTURES})
 
     def test_each_fixture_is_green_with_the_shared_reader(self) -> None:
-        for label, module, cls, red, green in FIXTURES:
-            for method in filter(None, (red, green)):
+        items = [
+            (label, module, cls, method)
+            for label, module, cls, red, green in FIXTURES
+            for method in filter(None, (red, green))
+        ]
+        workers = _can_fork_fixtures(len(items))
+        if workers >= 2:
+            # Warm unchanged workflow YAML parses once in the parent so every fork worker shares them via COW.
+            _documents()
+            ctx = multiprocessing.get_context("fork")
+            pool = ctx.Pool(processes=workers)
+            try:
+                outcomes = pool.map(_run_green_fixture_worker, [(m, c, meth) for _, m, c, meth in items], chunksize=1)
+            except BaseException:
+                pool.terminate()
+                pool.join()  # bounded: fork workers run finite unit fixtures
+                raise
+            else:
+                pool.close()
+                pool.join()  # bounded: fork workers run finite unit fixtures
+            for (label, _, _, method), got in zip(items, outcomes):
                 with self.subTest(list=label, fixture=method):
-                    self.assertEqual(outcome(run_fixture(module, cls, method)), "green")
+                    self.assertEqual(got, "green")
+            return
+        for label, module, cls, method in items:
+            with self.subTest(list=label, fixture=method):
+                self.assertEqual(outcome(run_fixture(module, cls, method)), "green")
 
     def test_each_fixture_is_red_with_the_pre_fix_reader(self) -> None:
-        for label, module, cls, red, _ in FIXTURES:
+        items = [(label, module, cls, red) for label, module, cls, red, _ in FIXTURES]
+        workers = _can_fork_fixtures(len(items))
+        if workers >= 2:
+            # Warm both current and pre-fix workflow YAML caches once in the parent for COW sharing across workers.
+            _documents()
+            for wf in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+                wf_text = wf.read_text(encoding="utf-8")
+                _prefixed_yaml(wf_text)
+                _prefixed_job_map(wf_text, PreFixReader.HEADER)
+            ctx = multiprocessing.get_context("fork")
+            pool = ctx.Pool(processes=workers)
+            try:
+                outcomes = pool.map(_run_red_fixture_worker, items, chunksize=1)
+            except BaseException:
+                pool.terminate()
+                pool.join()  # bounded: fork workers run finite unit fixtures
+                raise
+            else:
+                pool.close()
+                pool.join()  # bounded: fork workers run finite unit fixtures
+            for (label, _, _, red), found in zip(items, outcomes):
+                with self.subTest(list=label, fixture=red):
+                    print(f"pre-fix reader: {label}: {red}: {found}", file=sys.stderr)
+                    self.assertTrue(found.startswith("red"), f"{label}: {red} stays green with the pre-fix reader")
+            return
+        for label, module, cls, red in items:
             with self.subTest(list=label, fixture=red):
-                with (ExitStack() if label in PRE_FIX_ONLY else PreFixReader.patched()) as stack:
-                    for owner, name, old in (*PRE_FIX_GUARDS.get(label, ()), *PRE_FIX_ONLY.get(label, ())):
-                        stack.enter_context(mock.patch.object(sys.modules[owner], name, old))
-                    found = outcome(run_fixture(module, cls, red))
+                found = _run_red_fixture_worker((label, module, cls, red))
                 print(f"pre-fix reader: {label}: {red}: {found}", file=sys.stderr)
                 self.assertTrue(found.startswith("red"), f"{label}: {red} stays green with the pre-fix reader")
 
