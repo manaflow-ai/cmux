@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51811908740",
+  "recorded_at": "2026-12-25T16:21:20Z",
+  "reason": "cmux-tui c06d2a7161e3 changes the image's cmux-tui (pinned d30c2b703fdb)",
+  "dry_run": false,
+  "cmux_tui": "c06d2a7161e32592ecd5bdd517736e6b69586729",
+  "fixes": [
+    {
+      "sha": "c06d2a7161e32592ecd5bdd517736e6b69586729",
+      "mergedAt": "2026-12-25T15:41:47Z",
+      "subject": "build(rust): consolidate cmux-sdk, cmux-cas, optchat-host, chief-kernel, and optchat-core integration test binaries from 53 to 15 (wave 51) (#89034)"
+    },
+    {
+      "sha": "0baba89c2a93349580d8f954cf8545dffe786c2c",
+      "mergedAt": "2026-12-25T15:38:06Z",
+      "subject": "perf(cmux-rd-proto): O(1) LUT cursor base64 & fec_blocks, zero-copy clipboard/header/fold/rd_doc & direct LineSplitter (#88969)"
+    },
+    {
+      "sha": "ddfb2709f7187dac6d29b3027f2094e36b74ac4d",
+      "mergedAt": "2026-12-25T15:37:37Z",
+      "subject": "acpmux: announce remote.circuit, and ask for it only where it is announced (#88782)"
+    },
+    {
+      "sha": "4b52db6d9f20340fa38c80c406da7edb6fe87728",
+      "mergedAt": "2026-12-25T15:29:34Z",
+      "subject": "fix(computer-use): stopping Computer Use ends the calls that are running (#88966)"
+    },
+    {
+      "sha": "13ce1c55f3e0b2021127e25d4d0bfe3045ea59a3",
+      "mergedAt": "2026-12-25T15:28:40Z",
+      "subject": "test(remote): restore the two accept-retry tests (#89028)"
+    },
+    {
+      "sha": "e38572c0b8ba1744a8acb3b6299c7f11c8edb977",
+      "mergedAt": "2026-12-25T15:28:37Z",
+      "subject": "perf(cmux-wallpaper): inline rope solver & squared dist, O(1)/bsearch Track::sample, Horner bezier, fast scene evaluate_at & pack_frame (#89037)"
+    },
+    {
+      "sha": "75b3152325d5d059267a5ab9820b8f635b00d13e",
+      "mergedAt": "2026-12-25T15:25:22Z",
+      "subject": "cloud client test: an unknown platform is the hub's to refuse (#88988)"
+    },
+    {
+      "sha": "541d93d08487ae314b8a3e482f3d1a35107362fc",
+      "mergedAt": "2026-12-25T07:20:00-08:00",
+      "subject": "fix(acpmux,webviews): keep Antigravity reactive replies visible instead of trapping them in an open background_turn (#88999)"
+    },
+    {
+      "sha": "ccc1507a4ad96654a0755aa0a23b961266e0f9d9",
+      "mergedAt": "2026-12-25T15:18:17Z",
+      "subject": "acpmux tests: a changed record is met on both relay paths (#88957)"
+    },
+    {
+      "sha": "9aafb07704e327a950b4dcb8b3ab3964848c1420",
+      "mergedAt": "2026-12-25T07:15:08-08:00",
+      "subject": "test(machines): the provider environment test runs its helper (#89000)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T16:21:20Z",
+    "snapshot_id": "sh-17492980169f499cba018768767969b2",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51811908740): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "33936a224df5f519c7f2f2834b7d47d592da0e85",
+    "image": "cloud-native-auto-c06d2a71-51811908740-1",
+    "revision": "ci-51811908740-1",
+    "at": "2026-12-25T16:21:20Z"
+  },
+  "rolled_back": false
+}
