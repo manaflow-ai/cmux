@@ -604,10 +604,10 @@ async fn verify_path(
     // (`tests/durable_agents/handoff_gap.rs`): its connect hangs, or the queue stays full.
     #[cfg(debug_assertions)]
     if let Some(mode) = std::env::var_os("ACPMUX_TEST_HANDOVER_PROBE") {
-        if mode == "hang" {
-            if let Err(e) = tokio::time::timeout_at(deadline, std::future::pending::<()>()).await {
-                return Ok(Probed::Unanswered(e.into()));
-            }
+        if mode == "hang"
+            && let Err(e) = tokio::time::timeout_at(deadline, std::future::pending::<()>()).await
+        {
+            return Ok(Probed::Unanswered(e.into()));
         }
         return Ok(Probed::Unanswered(io::Error::from(io::ErrorKind::WouldBlock).into()));
     }
