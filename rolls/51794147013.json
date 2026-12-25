@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51794147013",
+  "recorded_at": "2026-12-25T13:56:47Z",
+  "reason": "cmux-tui 444ab14465c2 changes the image's cmux-tui (pinned 80ccc6ca6aa9)",
+  "dry_run": false,
+  "cmux_tui": "444ab14465c2cb975dbd153aeffbe07350dcbcbb",
+  "fixes": [
+    {
+      "sha": "1fc62d2d8c0f5151fbda48ec9de6d7b538a76293",
+      "mergedAt": "2026-12-25T13:22:42Z",
+      "subject": "test(computer-use): the caret gate test reads every macOS source file (#88962)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T13:56:47Z",
+    "snapshot_id": "sh-b40bb873c0a841ceada4a51910a86688",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51794147013): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6619fd1089920f017e427174e58299605dd35109",
+    "image": "cloud-native-auto-444ab144-51794147013-1",
+    "revision": "ci-51794147013-1",
+    "at": "2026-12-25T13:56:47Z"
+  },
+  "rolled_back": false
+}
