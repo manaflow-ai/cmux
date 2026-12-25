@@ -33,7 +33,8 @@ extension TerminalOutgoing {
 /// (``TerminalPasteHold``). One paste uploads at a time.
 nonisolated enum TerminalOutgoingWriter {
     static func run(_ outgoing: AsyncStream<TerminalOutgoing>, to io: any TerminalIO, input: TerminalInputSink,
-                    prediction: TerminalEchoPrediction?, onPasteFailure: @escaping @MainActor @Sendable () -> Void) async {
+                    prediction: TerminalEchoPrediction?, onPastesOver: @escaping @MainActor @Sendable () -> Void,
+                    onPasteFailure: @escaping @MainActor @Sendable () -> Void) async {
         var hold = TerminalPasteHold()
         var paste: Task<Void, Never>?
         defer { paste?.cancel() }
@@ -70,7 +71,10 @@ nonisolated enum TerminalOutgoingWriter {
                     if echoes { prediction?.sent(data) }
                     await io.write(data)
                 case .cancel: paste?.cancel()
-                case .over(let pastes): input.pastes.over(pastes)
+                case .over(let pastes):
+                    input.pastes.over(pastes)
+                    // Typed bytes never wait for the main thread: it hears of this when it runs, and reads the count then.
+                    Task { @MainActor in onPastesOver() }
                 case .forgetTyped: input.typed.forget()
                 case .start(let item, let id):
                     paste = Task.detached(priority: .userInitiated) {
@@ -110,11 +114,13 @@ extension TerminalSession {
             // waited seconds on page-ins on the main thread (hang-watch 3cbda935f7). One that fails reports as an
             // upload that failed (``filePasteFailed()``).
             input.pasteImageEncoding(contents)
+            pastesChanged()
             return true
         } else {
             return false
         }
         enqueueFilePaste(payload)
+        pastesChanged()
         return true
     }
 

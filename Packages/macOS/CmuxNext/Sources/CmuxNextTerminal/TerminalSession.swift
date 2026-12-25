@@ -227,8 +227,10 @@ public final class TerminalSession {
         localEcho?.adopt(self)
 
         let onPasteFailure: @MainActor @Sendable () -> Void = { [weak self] in self?.filePasteFailed() }
+        let onPastesOver: @MainActor @Sendable () -> Void = { [weak self] in self?.pastesChanged() }
         writerTask = Task.detached(priority: .userInitiated) { [io, input, engine = echo?.engine] in
-            await TerminalOutgoingWriter.run(outgoing, to: io, input: input, prediction: engine, onPasteFailure: onPasteFailure)
+            await TerminalOutgoingWriter.run(outgoing, to: io, input: input, prediction: engine,
+                                             onPastesOver: onPastesOver, onPasteFailure: onPasteFailure)
         }
 
         eventsTask = Self.consume(io.events, probeSource: io.typingProbeSource, changes: frameChanges, for: self)
