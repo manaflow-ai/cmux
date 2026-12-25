@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51858873406",
+  "recorded_at": "2026-12-25T22:58:19Z",
+  "reason": "cmux-tui 983479f97093 changes the image's cmux-tui (pinned e1f44b14d04c)",
+  "dry_run": false,
+  "cmux_tui": "983479f97093b7bea7afb32daff2ed20fd6f4ce0",
+  "fixes": [
+    {
+      "sha": "0dab87beebdf1147fba019cd04b34e555af2195d",
+      "mergedAt": "2026-12-25T14:15:40-08:00",
+      "subject": "fix(cmux-tui): a refused command says the session is at its connection limit (#89220)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T22:58:19Z",
+    "snapshot_id": "sh-4f500e599eb94689a22314accb0ed40d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51858873406): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "54c14dd9490f46b9852cac05f3ddbf72feb609f7",
+    "image": "cloud-native-auto-983479f9-51858873406-1",
+    "revision": "ci-51858873406-1",
+    "at": "2026-12-25T22:58:19Z"
+  },
+  "rolled_back": false
+}
