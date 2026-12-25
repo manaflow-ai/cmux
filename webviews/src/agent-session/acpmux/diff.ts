@@ -105,14 +105,15 @@ export function diffLines(oldText: string | undefined | null, newText: string | 
   const aMidEnd = a.length - suffix;
   const bMidEnd = b.length - suffix;
   if (prefix < aMidEnd || prefix < bMidEnd) {
-    const middleA = a.slice(prefix, aMidEnd);
-    const middleB = b.slice(prefix, bMidEnd);
-    const middle = myers(middleA, middleB);
+    // With only insertions or only deletions the replacement below is already
+    // the shortest edit script. Avoid building a quadratic trace for it.
+    const middle =
+      prefix === aMidEnd || prefix === bMidEnd ? undefined : myers(a.slice(prefix, aMidEnd), b.slice(prefix, bMidEnd));
     if (middle) {
       for (let i = 0; i < middle.length; i += 1) out.push(middle[i]!);
     } else {
-      for (let i = 0; i < middleA.length; i += 1) out.push({ type: "del", text: middleA[i]! });
-      for (let i = 0; i < middleB.length; i += 1) out.push({ type: "add", text: middleB[i]! });
+      for (let i = prefix; i < aMidEnd; i += 1) out.push({ type: "del", text: a[i]! });
+      for (let i = prefix; i < bMidEnd; i += 1) out.push({ type: "add", text: b[i]! });
     }
   }
   for (let i = aMidEnd; i < a.length; i += 1) out.push({ type: "context", text: a[i]! });

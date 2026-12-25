@@ -305,14 +305,79 @@ class OpenedApp(frames.App):
         finally:
             subprocess.Popen = real_popen
         pid = opened.get("pid")
-        parent = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        parent = _ppid_of(pid)
         self.launch_info = {"mode": "open -n", "pid": pid, "ppid": int(parent) if parent.isdigit() else parent}
         say("opened app", json.dumps(self.launch_info))
+
+
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _ps_is_system() -> bool:
+    ps_bin = shutil.which("ps")
+    return ps_bin in ("/bin/ps", "/usr/bin/ps")
+
+
+def _proc_ppid_of(pid, proc: str = "/proc") -> str:
+    try:
+        fd = os.open(f"{proc}/{pid}/stat", os.O_RDONLY)
+        try:
+            raw = os.read(fd, 4096)
+        finally:
+            os.close(fd)
+        rparen = raw.rfind(b")")
+        if rparen >= 0:
+            fields = raw[rparen + 2:].split()
+            if len(fields) >= 2:
+                return fields[1].decode("ascii", "replace")
+    except OSError:
+        pass
+    return ""
+
+
+def _ppid_of(pid) -> str:
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        return _proc_ppid_of(pid)
+    return subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout.strip()
+
+
+def _proc_pids_of(binary: str, proc: str = "/proc") -> list[int]:
+    real = os.path.realpath(binary)
+    paths = {binary, real}
+    needles = {os.fsencode(os.path.basename(p)) for p in paths if os.path.basename(p)}
+    pids: list[int] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    fd = os.open(f"{proc}/{name}/cmdline", os.O_RDONLY)
+                    try:
+                        raw = os.read(fd, 65536)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                if not raw:
+                    continue
+                if needles and not any(nd in raw for nd in needles):
+                    continue
+                command = raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+                if any(command == path or command.startswith(path + " ") for path in paths):
+                    pids.append(int(name))
+    except OSError:
+        return []
+    pids.sort()
+    return pids
 
 
 def pids_of(binary):
     """Pids whose command line starts with BINARY (the app's executable path) or its real path, from ps: LaunchServices
     starts a bundle under /var/folders from /private/var/folders."""
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        return _proc_pids_of(binary)
     listing = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, timeout=10).stdout
     paths = {binary, os.path.realpath(binary)}
     pids = []

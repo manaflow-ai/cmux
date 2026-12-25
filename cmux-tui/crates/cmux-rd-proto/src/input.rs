@@ -230,9 +230,11 @@ pub const INPUT_PACKET_PREFIX_LEN: usize = 5;
 impl InputPacket {
     /// Serializes the packet payload: `u32 first_seq`, `u8 n`, then `n` events.
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        out.extend_from_slice(&self.first_seq.to_le_bytes());
         let events = self.events.get(..usize::from(u8::MAX)).unwrap_or(&self.events);
+        let cap =
+            INPUT_PACKET_PREFIX_LEN + events.iter().map(InputEvent::encoded_len).sum::<usize>();
+        let mut out = Vec::with_capacity(cap);
+        out.extend_from_slice(&self.first_seq.to_le_bytes());
         out.push(u8::try_from(events.len()).unwrap_or(u8::MAX));
         for event in events {
             event.encode_into(&mut out);

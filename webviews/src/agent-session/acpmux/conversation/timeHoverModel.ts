@@ -135,6 +135,43 @@ export type TimeToken = { source: string; at: number; messageAt?: number };
 const MAY_HAVE_TIME = /\d(?::\d|\s?[AaPp]\.?[Mm])/;
 const TIME_TOKEN_RE = new RegExp(`${TOKEN_START}[^${TOKEN_END}]+${TOKEN_END}`, "g");
 
+/** Fast charCode equivalent of `MAY_HAVE_TIME` (`/\d(?::\d|\s?[AaPp]\.?[Mm])/`). */
+export function mayHaveTime(text: string): boolean {
+  const len = text.length;
+  for (let i = 0; i < len - 1; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c < 48 || c > 57) continue;
+    let j = i + 1;
+    let next = text.charCodeAt(j);
+    if (next === 58) {
+      if (j + 1 < len) {
+        const d = text.charCodeAt(j + 1);
+        if (d >= 48 && d <= 57) return true;
+      }
+      continue;
+    }
+    if (next === 32 || (next >= 9 && next <= 13)) {
+      j += 1;
+      if (j >= len) continue;
+      next = text.charCodeAt(j);
+    } else if (next >= 160) {
+      return MAY_HAVE_TIME.test(text);
+    }
+    const lower = next | 32;
+    if (lower !== 97 && lower !== 112) continue;
+    j += 1;
+    if (j >= len) continue;
+    let after = text.charCodeAt(j);
+    if (after === 46) {
+      j += 1;
+      if (j >= len) continue;
+      after = text.charCodeAt(j);
+    }
+    if ((after | 32) === 109) return true;
+  }
+  return false;
+}
+
 /** Whether `text` contains an embedded time token produced by `decorateTimes`. */
 export function hasTimeToken(text: string): boolean {
   return text.includes(TOKEN_START);
@@ -142,7 +179,7 @@ export function hasTimeToken(text: string): boolean {
 
 /** A UTC/ISO time embedded in rendered Markdown, represented without rescanning at render time. */
 export function decorateTimes(text: string, messageAt?: number): string {
-  if (!text || !MAY_HAVE_TIME.test(text)) return text;
+  if (!text || !mayHaveTime(text)) return text;
   if (!text.includes("`")) return decorateProse(text, messageAt);
   let out = "";
   let at = 0;
@@ -167,7 +204,7 @@ export function decorateTimes(text: string, messageAt?: number): string {
 }
 
 function decorateProse(text: string, messageAt?: number): string {
-  if (!text || !MAY_HAVE_TIME.test(text)) return text;
+  if (!text || !mayHaveTime(text)) return text;
   const ranges = mergeRanges([
     ...textLinks(text).map((link) => ({ start: link.start, end: link.end })),
     ...markdownDestinations(text),

@@ -174,3 +174,57 @@ async fn keeper_and_supervisor_exit_with_the_agent() {
     assert_eq!(status.code(), Some(7), "stdout={out:?}, stderr={err:?}");
     assert_eq!(std::fs::read_to_string(fixture.0.join("cwd/ok")).unwrap(), "ordinary");
 }
+
+/// Claude Code replaces `~/.claude.json` by rename while another chat's sandbox starts: the plan
+/// pinned the old file, and bwrap then found no path behind the descriptor and refused the start
+/// ("Can't find source path /proc/self/fd/N"). The keeper plans again from the HOME as it is.
+#[tokio::test]
+async fn keeper_starts_though_a_home_file_is_replaced_meanwhile() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    if !available() {
+        return;
+    }
+    let fixture = Fixture::new().await;
+    let file = fixture.0.join("home/.claude.json");
+    std::fs::write(&file, "{}").unwrap();
+    // Replaces it without a pause until the keeper says it saw that, so every try before races.
+    let seen = Arc::new(AtomicBool::new(false));
+    let replacer = {
+        let (seen, new) = (seen.clone(), fixture.0.join("claude.json.new"));
+        std::thread::spawn(move || {
+            while !seen.load(Ordering::SeqCst) {
+                std::fs::write(&new, "{}").unwrap();
+                std::fs::rename(&new, &file).unwrap();
+            }
+        })
+    };
+    let mut child = fixture.command("printf started").spawn().unwrap();
+    let (mut stdout, stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let ended = tokio::time::timeout(Duration::from_secs(30), async {
+        let read = async {
+            let mut lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(stderr));
+            let mut err = String::new();
+            while let Some(line) = lines.next_line().await.unwrap() {
+                if line.contains("pinned source replaced before start: kind=") {
+                    seen.store(true, Ordering::SeqCst);
+                }
+                err.push_str(&line);
+                err.push('\n');
+            }
+            err
+        };
+        let mut out = String::new();
+        let (status, read_out, err) =
+            tokio::join!(child.wait(), stdout.read_to_string(&mut out), read);
+        read_out.unwrap();
+        (status.unwrap(), out, err)
+    })
+    .await;
+    seen.store(true, Ordering::SeqCst);
+    replacer.join().unwrap();
+    let (status, out, err) = ended.expect("the keeper did not stop in 30 seconds");
+    assert!(status.success(), "{status}: stdout={out:?}, stderr={err:?}");
+    assert_eq!(out, "started");
+    assert!(!err.contains(".claude.json"), "a kind, never a name: {err}");
+}

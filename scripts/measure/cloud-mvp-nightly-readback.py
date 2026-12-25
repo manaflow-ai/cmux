@@ -36,7 +36,9 @@ import plistlib
 import pwd
 import re
 import secrets
+import shutil
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -599,13 +601,74 @@ def plan_text(plan: dict) -> str:
     return f"unread ({plan.get('error') or 'no plan_state in the reply'})"
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _ps_is_system() -> bool:
+    ps_bin = shutil.which("ps")
+    return ps_bin in ("/bin/ps", "/usr/bin/ps")
+
+
 def _run(argv: list, timeout: float = 30) -> str:
-    import subprocess
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
         return (done.stdout or "") + (done.stderr or "")
     except Exception as error:  # evidence only
         return f"{type(error).__name__}: {error}"
+
+
+_ORIG_RUN = _run
+
+
+def _proc_cmux_daemon_rows(proc: str = "/proc") -> list[str]:
+    rows: list[str] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                pid_s = entry.name
+                if not pid_s.isdigit():
+                    continue
+                try:
+                    cfd = os.open(f"{proc}/{pid_s}/cmdline", os.O_RDONLY)
+                    try:
+                        raw = os.read(cfd, 65536)
+                    finally:
+                        os.close(cfd)
+                except OSError:
+                    continue
+                if not raw:
+                    continue
+                if b"cmux-tui" not in raw and b"/bin/cmux" not in raw:
+                    continue
+                cmd = raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+                if not ("cmux-tui" in cmd or "/bin/cmux " in cmd or cmd.endswith("/bin/cmux")):
+                    continue
+                ppid_s = "0"
+                try:
+                    sfd = os.open(f"{proc}/{pid_s}/stat", os.O_RDONLY)
+                    try:
+                        sraw = os.read(sfd, 4096)
+                    finally:
+                        os.close(sfd)
+                    rparen = sraw.rfind(b")")
+                    if rparen >= 0:
+                        fields = sraw[rparen + 2:].split()
+                        if len(fields) >= 2:
+                            ppid_s = fields[1].decode("ascii", "replace")
+                except OSError:
+                    pass
+                rows.append(f"{pid_s} {ppid_s} {cmd}")
+    except OSError:
+        return []
+    return rows
+
+
+def _cmux_daemon_ps_rows() -> list[str]:
+    if sys.platform == "linux" and _run is _ORIG_RUN and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        return _proc_cmux_daemon_rows()
+    ps = _run(["ps", "-axo", "pid=,ppid=,command="])
+    return [line.strip() for line in ps.splitlines()
+            if "cmux-tui" in line or "/bin/cmux " in line or line.rstrip().endswith("/bin/cmux")]
 
 
 def team_of(path: Path) -> str:
@@ -635,8 +698,7 @@ def app_trust(app: str | None, pid: int | None) -> dict:
     trust["app_team"] = team_of(exes[0]) if exes else "missing"
     daemon = bundle / "Contents/Resources/bin/cmux"
     trust["bundled_daemon_team"] = team_of(daemon)
-    ps = _run(["ps", "-axo", "pid=,ppid=,command="])
-    rows = [line.strip() for line in ps.splitlines() if "cmux-tui" in line or "/bin/cmux " in line or line.rstrip().endswith("/bin/cmux")]
+    rows = _cmux_daemon_ps_rows()
     ours = [row for row in rows if str(bundle) in row]
     trust["daemons_of_copy"] = ours[:4]
     trust["other_daemons"] = len(rows) - len(ours)

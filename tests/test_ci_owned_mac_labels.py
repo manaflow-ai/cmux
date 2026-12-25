@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OWNED_LABEL = re.compile(r"(?<![A-Za-z0-9_.-])(?:cmux-mac|mac-std|mac-light|mac-xl|mac-gui)(?![A-Za-z0-9_.-])")
+OWNED_LABEL = re.compile(r"(?<![A-Za-z0-9_.-])(?:cmux-mac|mac-std|mac-light|mac-xl|mac-gui|mac-gui-std)(?![A-Za-z0-9_.-])")
 XCODE = "builds with the Xcode pin (scripts/ci/xcode-pins.txt), which Blacksmith's image is below"
 SIGN = "signs, notarizes or holds a keychain: the key stays on owned machines"
 SIM = "runs an iOS simulator, which Blacksmith's image has not at the pinned Xcode"
@@ -108,8 +108,10 @@ class OwnedMacLabels(unittest.TestCase):
         text = (ROOT / ".github" / "workflows" / "stable-next.yml").read_text(encoding="utf-8")
         job = re.search(r"^  smoke-27:\n(.*?)^  [a-z0-9-]+:\n", text, re.M | re.S)
         runs_on = re.findall(r"^    runs-on: (.*)$", job.group(1), re.M)
-        self.assertEqual(runs_on, ["${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'mac-gui' }}"],
-                         "smoke-27 needs macOS 27 and a GUI session: a re-run on another pool met macOS 26 or no session")
+        self.assertEqual(runs_on, ["${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'mac-gui-std' }}"],
+                         "smoke-27 needs macOS 27, a GUI session and no M6, on every attempt: a re-run on another pool met "
+                         "macOS 26 or no session, and mac-gui also holds M6 Macs, which its first step refuses")
+        self.assertIn("never uses an M6 mini", job.group(1), "the label steers the job; the chip check stays")
 
 
 if __name__ == "__main__":

@@ -252,6 +252,13 @@ extension CmuxRemoteService {
         return answer
     }
 
+    /// Stops `session` as one of all: a refusal is logged, and the revocation that follows ends its calls.
+    func stopComputerUseSession(_ session: String, label: String?) async {
+        do { try await computerUseSession(.stop, session: session, label: label) } catch {
+            computerUseLogger.error("cmux Remote Computer Use stop of one session failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
     /// ``computerUseSession(_:session:label:)`` for a menu row, which returns at once: a refusal is
     /// logged, not thrown.
     public func sendComputerUseSession(_ action: ComputerUseSessionAction, session: String) {

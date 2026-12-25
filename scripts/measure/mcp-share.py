@@ -36,8 +36,63 @@ def spec_key(spec: dict) -> str:
     return hashlib.sha256(raw).hexdigest()[:32]
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_PAGE_KIB = os.sysconf("SC_PAGESIZE") // 1024 if hasattr(os, "sysconf") else 4
+
+
+def _ps_is_system() -> bool:
+    ps_bin = shutil.which("ps")
+    return ps_bin in ("/bin/ps", "/usr/bin/ps")
+
+
+def _proc_tree_rss_kb(roots: list[int], proc: str = "/proc") -> tuple[int, int, set[int]]:
+    kids: dict[int, list[int]] = {}
+    rss: dict[int, int] = {}
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    fd = os.open(f"{proc}/{name}/stat", os.O_RDONLY)
+                    try:
+                        raw = os.read(fd, 4096)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                rparen = raw.rfind(b")")
+                if rparen < 0:
+                    continue
+                fields = raw[rparen + 2:].split()
+                if len(fields) < 22:
+                    continue
+                try:
+                    pid = int(name)
+                    ppid = int(fields[1])
+                    kb = int(fields[21]) * _PAGE_KIB
+                except ValueError:
+                    continue
+                kids.setdefault(ppid, []).append(pid)
+                rss[pid] = kb
+    except OSError:
+        return 0, 0, set()
+    seen: set[int] = set()
+    stack = list(roots)
+    while stack:
+        p = stack.pop()
+        if p in seen or p not in rss:
+            continue
+        seen.add(p)
+        stack.extend(kids.get(p, []))
+    return sum(rss[p] for p in seen), len(seen), seen
+
+
 def tree_rss_kb(roots: list[int]) -> tuple[int, int, set[int]]:
-    out = subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        return _proc_tree_rss_kb(roots)
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True, timeout=15).stdout
     kids: dict[int, list[int]] = {}
     rss: dict[int, int] = {}
     for line in out.splitlines():
@@ -117,10 +172,41 @@ def row(mode: str, n: int, results: list, rss_kb: int, procs: int, servers: int)
             print(f"MCP-SHARE-ERR mode={mode} n={n} {r!r}", flush=True)
 
 
-def count_servers(pids: set[int], marker: str) -> int:
+def _proc_count_servers(pids: set[int], marker: str, proc: str = "/proc") -> int:
+    marker_bytes = marker.encode("utf-8")
     n = 0
     for p in pids:
-        out = subprocess.run(["ps", "-o", "command=", "-p", str(p)], capture_output=True, text=True).stdout
+        try:
+            fd = os.open(f"{proc}/{p}/cmdline", os.O_RDONLY)
+            try:
+                raw = os.read(fd, 65536)
+            finally:
+                os.close(fd)
+        except OSError:
+            continue
+        if not raw or marker_bytes not in raw:
+            continue
+        out = raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+        # The server itself, not npx's `npm exec` and `sh -c` wrappers or a shim.
+        if marker in out and out.lstrip().startswith("node "):
+            n += 1
+    return n
+
+
+def count_servers(pids: set[int], marker: str) -> int:
+    if not pids:
+        return 0
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        return _proc_count_servers(pids, marker)
+    if subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system() and len(pids) > 1:
+        out = subprocess.run(
+            ["ps", "-o", "command=", "-p", ",".join(str(p) for p in pids)],
+            capture_output=True, text=True, timeout=15,
+        ).stdout
+        return sum(1 for line in out.splitlines() if marker in line and line.lstrip().startswith("node "))
+    n = 0
+    for p in pids:
+        out = subprocess.run(["ps", "-o", "command=", "-p", str(p)], capture_output=True, text=True, timeout=15).stdout
         # The server itself, not npx's `npm exec` and `sh -c` wrappers or a shim.
         if marker in out and out.lstrip().startswith("node "):
             n += 1

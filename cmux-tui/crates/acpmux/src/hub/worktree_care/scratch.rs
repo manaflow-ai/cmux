@@ -77,22 +77,70 @@ pub(crate) fn revive_peer_scratch_in(cwd: &Path, temp: &Path, uid: u32) -> std::
     }
     own_dir(root, uid)?;
     own_dir(cwd, uid)?;
+    mark(cwd)?;
+    Ok(true)
+}
+
+/// Marks `dir` as a folder acpmux made.
+#[cfg(unix)]
+fn mark(dir: &Path) -> std::io::Result<()> {
     match crate::home_fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(cwd.join(crate::trust::AGENT_HOME_MARKER))
+        .open(dir.join(crate::trust::AGENT_HOME_MARKER))
     {
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e),
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
     }
-    Ok(true)
 }
 
 /// `revive_peer_scratch_in` for this process's user and temp dir.
 #[cfg(unix)]
 pub(crate) fn revive_peer_scratch(cwd: &Path) -> std::io::Result<bool> {
     revive_peer_scratch_in(cwd, &std::env::temp_dir(), unsafe { libc::geteuid() })
+}
+
+/// A device chat's folder name below `~/chats` on a Cloud machine (`server/remote_guard.rs`
+/// `peer_folder`): `device-<32 hex>`, new for every chat.
+pub(crate) fn device_chat_name() -> String {
+    format!("{DEVICE_CHAT}{}", uuid::Uuid::now_v7().simple())
+}
+
+const DEVICE_CHAT: &str = "device-";
+
+/// Whether `name` is one `device_chat_name` makes.
+pub(crate) fn is_device_chat_name(name: &str) -> bool {
+    name.strip_prefix(DEVICE_CHAT)
+        .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Makes the missing device chat folder `cwd` (`<home>/chats/device-<32 hex>`) again, empty, by
+/// the rules of `revive_peer_scratch_in`: `Ok(true)` when it made it, `Ok(false)` when `cwd` is
+/// not one or is there.
+#[cfg(unix)]
+pub(crate) fn revive_device_chat_in(cwd: &Path, home: &Path, uid: u32) -> std::io::Result<bool> {
+    let chats = home.join("chats");
+    if cwd.parent() != Some(chats.as_path())
+        || !cwd.file_name().and_then(|n| n.to_str()).is_some_and(is_device_chat_name)
+        || crate::home_fs::symlink_metadata(cwd).is_ok()
+    {
+        return Ok(false);
+    }
+    own_dir(&chats, uid)?;
+    own_dir(cwd, uid)?;
+    mark(cwd)?;
+    Ok(true)
+}
+
+/// Whichever folder acpmux made for a peer's folderless chat, made again for this process's user.
+#[cfg(unix)]
+pub(crate) fn revive_peer_folder(cwd: &Path) -> std::io::Result<bool> {
+    if revive_peer_scratch(cwd)? {
+        return Ok(true);
+    }
+    let Some(home) = dirs::home_dir() else { return Ok(false) };
+    revive_device_chat_in(cwd, &home, unsafe { libc::geteuid() })
 }
 
 /// Whether `rel` (a chat's folder below a temp dir) is `claude-<uid>/<slug>/<uuid>/scratchpad`, the
@@ -233,6 +281,23 @@ mod tests {
         let other = cwd.parent().unwrap().join("cmux24-runner-heal");
         assert!(revive_peer_scratch_in(&other, &t, uid).unwrap());
         std::fs::remove_dir_all(&t).unwrap();
+    }
+
+    /// A device chat's folder in `~/chats` comes back the same way; no other name there does.
+    #[test]
+    fn a_gone_device_chat_folder_is_made_again_owner_only() {
+        let (home, uid) = temp();
+        let cwd = home.join("chats").join(device_chat_name());
+        assert!(revive_device_chat_in(&cwd, &home, uid).unwrap());
+        assert_eq!(std::fs::metadata(&cwd).unwrap().mode() & 0o777, 0o700);
+        assert!(cwd.join(crate::trust::AGENT_HOME_MARKER).is_file());
+        assert!(!revive_device_chat_in(&cwd, &home, uid).unwrap());
+        for name in ["chat-1", "device-1", "peer-7", "device-../x"] {
+            let other = home.join("chats").join(name);
+            assert!(!revive_device_chat_in(&other, &home, uid).unwrap(), "{name}");
+            assert!(!other.exists(), "{name}");
+        }
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     /// Any other folder stays gone: another shape, another user's root, another temp dir.

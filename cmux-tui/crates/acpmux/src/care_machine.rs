@@ -58,6 +58,8 @@ fn run_within<T: Send + 'static>(
 
 pub const SETTING_CLEAN_BUILD_CACHES: &str = "worktrees.cleanBuildCaches";
 pub const SETTING_AUTO_CLEANUP: &str = "worktrees.autoCleanup";
+/// Whether old Claude and Codex transcripts are archived and removed: off unless `true`.
+pub const SETTING_CLEAN_OLD_TRANSCRIPTS: &str = "worktrees.cleanOldTranscripts";
 pub const FAMILY_SETTING_PREFIX: &str = "care.families.";
 
 /// Whether automatic passes are on: the setting, else on; an unreadable file turns them off.
@@ -87,20 +89,41 @@ pub fn clean_build_caches_enabled() -> bool {
     }
 }
 
-/// Families switched off with `care.families.<name>: false`.
-/// Read raw: the settings schema does not list them yet.
+/// Families switched off: `care.families.<name>: false`, and the transcript families unless the
+/// person turned them on. Read raw: the settings schema does not list these keys yet.
 pub fn families_off() -> Vec<String> {
-    let crate::user_settings::Settings::Parsed(doc) = crate::user_settings::read() else {
-        return Vec::new();
+    families_off_in(&crate::user_settings::read())
+}
+
+/// [`families_off`] for `settings`. Transcripts are the person's own chats in other programs'
+/// folders, so with no settings file, an unreadable one, or neither key set, they are off:
+/// - `care.families.<name>` set by hand decides for that family, as it always did (`true` still
+///   does nothing where `worktrees.cleanBuildCaches` is off);
+/// - else `worktrees.cleanOldTranscripts` must be `true`.
+pub(crate) fn families_off_in(settings: &crate::user_settings::Settings) -> Vec<String> {
+    let flag = |key: &str| match settings {
+        crate::user_settings::Settings::Parsed(doc) => {
+            crate::user_settings::value(doc, key).and_then(|v| v.as_bool())
+        }
+        _ => None,
     };
+    let old_transcripts = flag(SETTING_CLEAN_OLD_TRANSCRIPTS) == Some(true);
+    let caches = flag(SETTING_CLEAN_BUILD_CACHES) != Some(false);
     let mut names: Vec<&'static str> = vec![care::WORKTREES];
     names.extend(cmux_worktree_care::caches::family_names());
     names
         .into_iter()
         .filter(|name| {
-            crate::user_settings::value(&doc, &format!("{FAMILY_SETTING_PREFIX}{name}"))
-                .and_then(|v| v.as_bool())
-                == Some(false)
+            let own = flag(&format!("{FAMILY_SETTING_PREFIX}{name}"));
+            if cmux_worktree_care::transcripts::FAMILIES.contains(name) {
+                match own {
+                    Some(false) => true,
+                    Some(true) => !(caches || old_transcripts),
+                    None => !old_transcripts,
+                }
+            } else {
+                own == Some(false)
+            }
         })
         .map(String::from)
         .collect()
