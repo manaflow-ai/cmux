@@ -3,7 +3,6 @@
 //! A `kill -9` of the daemon skips the supervisor's process-group shutdown, so
 //! without a host watch the scanner reconnects forever and a later daemon on
 //! the same socket gets a duplicate scanner.
-#![cfg(unix)]
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};

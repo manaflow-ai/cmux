@@ -1,5 +1,6 @@
 [package]
 name = "cmux-vm"
+autotests = false
 description = "Command-line client for the cmux VM API"
 version = "0.1.0"
 edition.workspace = true
@@ -41,3 +42,7 @@ wiremock.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
