@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// A browser or password manager whose export steps Import from Another Browser… shows.
 ///
@@ -63,6 +64,6 @@ public nonisolated struct BrowserExportSource: Decodable, Equatable, Sendable {
     /// - Returns: The rows; empty when `data` is not such a file.
     public static func rows(in data: Data) -> [BrowserExportSource] {
         struct File: Decodable { let browsers: [BrowserExportSource] }
-        return (try? JSONDecoder().decode(File.self, from: data))?.browsers ?? []
+        return (try? JSONCoders.decode(File.self, from: data))?.browsers ?? []
     }
 }

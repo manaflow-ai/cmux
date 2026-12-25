@@ -1,5 +1,6 @@
 import CryptoKit
 public import Foundation
+import CmuxNextCompat
 
 /// `https://files.cmux.com/cmux-tui/<commit>/manifest.json`: the digest of
 /// every binary the `cmux-tui artifacts` workflow published for one commit.
@@ -8,7 +9,7 @@ public struct CmuxTUIManifest: Decodable, Sendable {
     public var binaries: [String: String]
 
     public static func decode(_ data: Data) throws -> CmuxTUIManifest {
-        try JSONDecoder().decode(CmuxTUIManifest.self, from: data)
+        try JSONCoders.decode(CmuxTUIManifest.self, from: data)
     }
 }
 
@@ -20,7 +21,7 @@ public struct CmuxTUITreeSource: Decodable, Sendable {
     public var binaries: [String: String]
 
     public static func decode(_ data: Data) throws -> CmuxTUITreeSource {
-        try JSONDecoder().decode(CmuxTUITreeSource.self, from: data)
+        try JSONCoders.decode(CmuxTUITreeSource.self, from: data)
     }
 }
 

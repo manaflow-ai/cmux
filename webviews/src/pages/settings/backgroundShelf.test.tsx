@@ -202,3 +202,83 @@ test("upward popover shows 6 quick-pick ovals on top right and keeps bottom anch
   await click(swatches[5]!);
   expect(rendered.store.getSnapshot().rows.get("appearance.background")?.value).toBe("daily");
 });
+
+test("BackgroundShelf popover rAF-coalesces scroll/resize tracking and skips redundant pop.style.width writes", async () => {
+  const rendered = await renderAppearance();
+  const shelf = rendered.container.querySelector<HTMLElement>('[data-card="backgroundShelf"]')!;
+  const toggle = shelf.querySelector<HTMLButtonElement>("[data-bg-shelf-toggle]")!;
+  const card = (shelf.closest(".rows") as HTMLElement | null) ?? shelf;
+  const scroller = shelf.closest(".content") as HTMLElement | null;
+  expect(scroller).toBeTruthy();
+
+  let cardRectCalls = 0;
+  card.getBoundingClientRect = () => {
+    cardRectCalls += 1;
+    return {
+      top: 200,
+      bottom: 380,
+      left: 240,
+      right: 760,
+      width: 520,
+      height: 180,
+      x: 240,
+      y: 200,
+      toJSON() {},
+    } as DOMRect;
+  };
+  toggle.getBoundingClientRect = () =>
+    ({ top: 340, bottom: 367, left: 260, right: 404, width: 144, height: 27, x: 260, y: 340, toJSON() {} }) as DOMRect;
+  scroller!.getBoundingClientRect = () =>
+    ({ top: 0, bottom: 860, left: 200, right: 1000, width: 800, height: 860, x: 200, y: 0, toJSON() {} }) as DOMRect;
+
+  await click(toggle);
+  const popover = document.querySelector<HTMLElement>("[data-bg-shelf-drawer]")!;
+  expect(popover.style.width).toBe("520px");
+
+  let widthWrites = 0;
+  let currentWidth = popover.style.width;
+  Object.defineProperty(popover.style, "width", {
+    configurable: true,
+    get: () => currentWidth,
+    set: (value: string) => {
+      widthWrites += 1;
+      currentWidth = value;
+    },
+  });
+
+  const origRaf = window.requestAnimationFrame;
+  const origCaf = window.cancelAnimationFrame;
+  let nextId = 1;
+  const queued = new Map<number, FrameRequestCallback>();
+  window.requestAnimationFrame = (cb: FrameRequestCallback) => {
+    const id = nextId++;
+    queued.set(id, cb);
+    return id;
+  };
+  window.cancelAnimationFrame = (id: number) => {
+    queued.delete(id);
+  };
+
+  try {
+    const baselineCardRects = cardRectCalls;
+    // 12 scroll + resize events within one frame coalesce into 1 rAF tracking pass.
+    for (let i = 0; i < 6; i++) {
+      scroller!.dispatchEvent(new window.Event("scroll"));
+      window.dispatchEvent(new window.Event("resize"));
+    }
+    expect(cardRectCalls).toBe(baselineCardRects);
+    expect(queued.size).toBe(1);
+
+    act(() => {
+      const batch = [...queued.values()];
+      queued.clear();
+      for (const cb of batch) cb(16);
+    });
+    expect(cardRectCalls).toBe(baselineCardRects + 1);
+    // Unchanged card width skips pop.style.width write so offsetTop/offsetHeight do not force layout.
+    expect(widthWrites).toBe(0);
+  } finally {
+    window.requestAnimationFrame = origRaf;
+    window.cancelAnimationFrame = origCaf;
+  }
+});

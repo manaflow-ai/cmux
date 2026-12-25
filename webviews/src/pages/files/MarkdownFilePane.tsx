@@ -107,13 +107,25 @@ export const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
       const rawRailH = Math.max(1, headings.length) * RAIL_PITCH - (RAIL_PITCH - 1) + RAIL_PAD_Y * 2;
       const railH = Math.min(rawRailH, nextMax);
       const railTop = Math.min(Math.max(16, h1OpticalY - RAIL_PAD_Y), Math.max(16, h - railH - 16));
-      setGeometry({ railTop, maxRailH: nextMax, bodyH: h });
+      setGeometry((prev) =>
+        prev.railTop === railTop && prev.maxRailH === nextMax && prev.bodyH === h
+          ? prev
+          : { railTop, maxRailH: nextMax, bodyH: h },
+      );
     };
-    const raf = requestAnimationFrame(measure);
-    window.addEventListener("resize", measure);
+    let raf = 0;
+    const scheduleMeasure = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        measure();
+      });
+    };
+    scheduleMeasure();
+    window.addEventListener("resize", scheduleMeasure, { passive: true });
     return () => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener("resize", measure);
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener("resize", scheduleMeasure);
     };
   }, [headings.length, measureKey, bodyRef, scrollRef, hostRef]);
 
@@ -124,10 +136,9 @@ export const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
     if (activeDash && rail.scrollHeight > rail.clientHeight) {
       rail.scrollTop = Math.max(0, activeDash.offsetTop - (rail.clientHeight - activeDash.offsetHeight) / 2);
     }
-    setRailFade({
-      top: rail.scrollTop > 1,
-      bottom: rail.scrollTop + rail.clientHeight < rail.scrollHeight - 1,
-    });
+    const top = rail.scrollTop > 1;
+    const bottom = rail.scrollTop + rail.clientHeight < rail.scrollHeight - 1;
+    setRailFade((prev) => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }));
   }, [activeHeading, headings.length, geometry.maxRailH]);
 
   useEffect(() => {
@@ -334,10 +345,20 @@ export function MarkdownFilePane({
         const bodyTop = bodyRef.current?.getBoundingClientRect().top ?? 0;
         const nodes = hostRef.current?.querySelectorAll("h1, h2, h3, h4, h5, h6");
         if (!nodes?.length) return;
+        // Binary-search document-ordered headings in O(log N) layout reads instead of scanning all N.
+        const threshold = bodyTop + 110;
+        let lo = 0;
+        let hi = nodes.length - 1;
         let current = 0;
-        nodes.forEach((node, idx) => {
-          if (node.getBoundingClientRect().top - bodyTop <= 110) current = idx;
-        });
+        while (lo <= hi) {
+          const mid = (lo + hi) >>> 1;
+          if (nodes[mid]!.getBoundingClientRect().top <= threshold) {
+            current = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
         setActiveHeading(current);
       });
     };
