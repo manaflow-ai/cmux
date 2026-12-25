@@ -120,6 +120,7 @@
     "CmuxNextTerminalSharing": {"layer": "ui", "mixes": ["domain"], "note": "maps the daemon's size state for the terminal view; binds terminal.connectedDevices"},
     "CmuxNextFocusUI": {"layer": "ui"},
     "CmuxNextSettingsWindow": {"layer": "ui"},
+    "CmuxNextWindowChrome": {"layer": "ui", "note": "Debug-only window chrome playground for UiLayerHost scene coverage"},
     "CmuxNextOnboarding": {"layer": "ui"},
     "CmuxNextServer": {"layer": "ui"},
     "CmuxNextAppHealth": {"layer": "ui"},
