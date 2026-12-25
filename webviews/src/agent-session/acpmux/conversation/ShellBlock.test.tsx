@@ -425,21 +425,24 @@ test("one reflow watch per running block, on the output it shows, let go when th
   // Elements, compared by identity (a DOM node does not print).
   const watches = (entry: { targets: Element[] }, ...elements: Element[]) =>
     entry.targets.length === elements.length && entry.targets.every((target, at) => target === elements[at]);
-  // The same output, first finished, then running: the one observer that start makes is the
-  // follow watch (the sideways and fade watches observe the box too, and already did).
+  // The same output, first finished, then running: sideways, moreBelow, and follow all share the
+  // window's single ResizeObserver hub (zero extra native observers on live start or streaming).
   await act(async () => root!.render(<ShellBlock command="bun test" output={lines(30)} />));
-  const before = observers.length;
-  await act(async () => root!.render(<ShellBlock command="bun test" output={lines(30)} live />));
-  const follow = observers.slice(before);
-  expect(follow.length).toBe(1);
   const body = container.querySelector(".cv-shell__body")!;
   const first = container.querySelector(".cv-shell__output")!;
-  expect(watches(follow[0]!, body, first)).toBe(true);
-  // Streaming keeps that one observer on the box and the output it shows.
+  expect(observers.length).toBe(1);
+  expect(watches(observers[0]!, body, first)).toBe(true);
+  await act(async () => root!.render(<ShellBlock command="bun test" output={lines(30)} live />));
+  expect(observers.length).toBe(1);
+  expect(watches(observers[0]!, body, first)).toBe(true);
+  // Streaming keeps that one shared observer on the box and the output it shows.
   for (let n = 31; n <= 50; n++)
     await act(async () => root!.render(<ShellBlock command="bun test" output={lines(n)} live />));
-  expect(watches(follow[0]!, body, first)).toBe(true);
-  // The command ends: the follow watch lets go of the box and the output.
+  expect(observers.length).toBe(1);
+  expect(watches(observers[0]!, body, first)).toBe(true);
+  // The command ends and unmounts: all watches let go of the box and the output.
   await act(async () => root!.render(<ShellBlock command="bun test" output={lines(50)} />));
-  expect(follow[0]!.targets.length).toBe(0);
+  expect(observers.length).toBe(1);
+  await act(async () => root!.render(null));
+  expect(observers[0]!.targets.length).toBe(0);
 });
