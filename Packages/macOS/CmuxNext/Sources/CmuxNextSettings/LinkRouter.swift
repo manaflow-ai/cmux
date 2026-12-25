@@ -1,5 +1,4 @@
 public import AppKit
-public import CmuxNextSettings
 import CmuxNextCompat
 
 /// The one place a link the person clicks in cmux goes (cx-ir3z4): terminals, agent chats, the
@@ -8,6 +7,7 @@ import CmuxNextCompat
 /// `.urlsToAlwaysOpenExternally`): an http(s) link opens in a cmux browser tab unless the rule
 /// sends it to the default browser; any other scheme goes to the system. The App sets the
 /// closures once at launch; before that a link goes to the system.
+@MainActor
 public final class LinkRouter {
     public static let shared = LinkRouter()
 

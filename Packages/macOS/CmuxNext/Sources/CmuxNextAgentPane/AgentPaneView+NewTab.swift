@@ -109,7 +109,7 @@ extension AgentPaneView {
     /// shows, so Cmd-T does not wait for them): the page takes them in place, in the same
     /// `acpmux-newtab-places` event, with no remount, so what is typed stays. The actions' JSON comes encoded
     /// (off the main thread, once for every page); only the page's own tabs and workspaces are encoded here.
-    public func refreshNewTabActions(_ listed: AgentPaneNewTabActions.Listed) {
+    public func refreshNewTabActions(_ listed: AgentPaneNewTabListedActions) {
         guard model.sessionId == nil, var page = model.newTab, page.omnibar.actions != listed.actions else { return }
         page.omnibar.actions = listed.actions
         model.adoptNewTab(page)

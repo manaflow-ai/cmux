@@ -469,12 +469,13 @@ class RcDryInputOnFeatCmuxNextPublishesNothing(RcDryRunPublishesNothing):
         self.assertEqual(Evaluator(context.get).evaluate(strip_expr(decide_step_env()["RC_DRY"])), "intel")
 
     def test_cmux_tui_artifacts_reads_the_input_wherever_it_reads_rc_dry_refs(self) -> None:
-        # The dry run's cmux-tui tree must build x86_64 too: every rc-dry/ ref test there also takes rc_dry=intel.
+        # The dry run must build x86_64 too: every rc-dry/ ref test there also takes rc_dry=intel. The publishing jobs
+        # pair the ref with no_publish instead: rc_dry=intel alone is a release prepare, which publishes.
         path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
         doc = _safe_load_yaml(path.read_text(encoding="utf-8"))
         self.assertIn("rc_dry", (doc.get("on", doc.get(True))["workflow_dispatch"].get("inputs") or {}))
         bare = [n for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-                if ("'refs/heads/rc-dry/'" in line and not re.search(r"inputs\.rc_dry (?:==|!=) 'intel'", line))
+                if ("'refs/heads/rc-dry/'" in line and not re.search(r"inputs\.rc_dry (?:==|!=) 'intel'|!inputs\.no_publish\b", line))
                 or ("refs/heads/rc-dry/*" in line and "RC_DRY" not in line)]
         self.assertEqual(bare, [], "these cmux-tui-artifacts.yml lines read rc-dry/ refs but not the rc_dry input")
 

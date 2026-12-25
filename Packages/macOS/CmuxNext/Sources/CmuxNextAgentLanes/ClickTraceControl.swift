@@ -9,10 +9,17 @@ import Foundation
 public struct ClickTraceControl {
     public init() {}
     public static func method() -> ControlMethod {
-        .mainActor(ClickTrace.controlMethod) { call in
-            let report = ClickTrace.report(WindowOverlayHost.clickTraces, limit: call.params["limit"]?.intValue)
-            let json = try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode(report))
-            return .value(json ?? .null)
+        .async(ClickTrace.controlMethod) { call in
+            let report = await Self.snapshot(limit: call.params["limit"]?.intValue)
+            return Self.encode(report)
         }
+    }
+
+    @MainActor private static func snapshot(limit: Int?) -> ClickTrace.Report {
+        ClickTrace.report(WindowOverlayHost.clickTraces, limit: limit)
+    }
+
+    private nonisolated static func encode(_ value: ClickTrace.Report) -> CmuxNextSettings.JSONValue {
+        (try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode(value))) ?? .null
     }
 }

@@ -54,10 +54,11 @@ fn only_the_hermetic_helper_starts_the_acpmux_binary() {
         // Sandbox helpers, not daemons: the keeper child gets `env_clear()` and a fixed PATH;
         // init and the canary inherit this process's hermetic environment (`HERMETIC`).
         ("linux_sandbox_keeper.rs", "Command::new(daemon_env::bin())"),
-        ("linux_sandbox_init.rs", "Command::new(daemon_env::bin())"),
+        ("deny_tests/linux_sandbox_init.rs", "Command::new(daemon_env::bin())"),
         ("remote_sandbox_linux.rs", "PathBuf::from(daemon_env::bin())"),
         // The binary `Daemon::start` runs after `apply`, and the copy of it a test replaces.
         ("durable_agents.rs", "let exe = daemon_env::bin().to_path_buf();"),
+        ("deny_tests/antigravity_steer_restart.rs", "let exe = daemon_env::bin().to_path_buf();"),
         ("durable_agents/bg_replaced_binary.rs", "std::fs::copy(daemon_env::bin(), &copy)"),
         ("durable_agents/streaming_restart_gap.rs", "std::fs::copy(daemon_env::bin(), &copy)"),
         // The copy a restart's check runs at the installed path; it starts with `command_at`,

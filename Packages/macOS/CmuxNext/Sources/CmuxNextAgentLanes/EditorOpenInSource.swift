@@ -1,3 +1,4 @@
+public import CmuxNextAgentPane
 public import CmuxNextActions
 public import CmuxNextPalette
 
