@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import type { FromControl, MachineInfo, ToMachine } from "@cloud-ts/protocol";
 import { LocalDriver } from "../server/control/src/drivers/local.ts";
 import type { MachineBoot } from "../server/control/src/drivers/types.ts";
@@ -9,6 +9,10 @@ import { removeDir, tempDir } from "./tmp.ts";
 // A terminal open on a machine its provider paused unasked: the machine's socket stays open and answers nothing,
 // so what was typed went into it and was lost, with no echo and no error. Typed input now asks a quiet link first,
 // as a prompt does, wakes a machine that does not answer, and is delivered in the order it was typed.
+
+// Two of these tests need 4 to 5 s of real time, right at Bun's 5 s: on a busy machine they were cut off. Longer than
+// `until` waits, so a wait that never ends fails as its own.
+setDefaultTimeout(30_000);
 
 /** The local driver, as a provider that pauses unasked would be: it counts its wakes. */
 class SleepyDriver extends LocalDriver {
