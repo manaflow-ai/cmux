@@ -134,6 +134,16 @@ test("Earlier draws its header, a row per chat and Show More, with the row's spo
   expect(host.querySelector(".sc-block")?.hasAttribute("data-quiet")).toBe(true);
 });
 
+test("cloud placement is visible and spoken for every remote state", async () => {
+  const page = await mount();
+  await page.send(fixtureBlock({ rows: fixtureRows(8), tail: null }));
+  expect(host.querySelector('[data-chat="chat-2"]')?.getAttribute("data-place")).toBe("cloud");
+  expect(host.querySelector('[data-chat="chat-3"]')?.getAttribute("data-place")).toBe("fetching");
+  expect(host.querySelector('[data-chat="chat-5"]')?.getAttribute("data-place")).toBe("elsewhere");
+  expect(host.querySelector('[data-chat="chat-5"]')?.getAttribute("aria-label")).toContain("on Mac mini");
+  expect(host.querySelector('[data-chat="chat-6"]')?.getAttribute("aria-label")).toContain("offline");
+});
+
 test("Pinned has a header that does not fold, loud titles and no tail", async () => {
   const page = await mount();
   await page.send(fixtureBlock({ part: "pinned", rows: fixtureRows(2), tail: null }));
