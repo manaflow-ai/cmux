@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51721224967",
+  "recorded_at": "2026-12-25T04:14:59Z",
+  "reason": "cmux-tui fc3f93fde7c2 changes the image's cmux-tui (pinned ea4fda913af7)",
+  "dry_run": false,
+  "cmux_tui": "fc3f93fde7c2a49f758ff4571cd9e84d3d9c5bfc",
+  "fixes": [
+    {
+      "sha": "fc3f93fde7c2a49f758ff4571cd9e84d3d9c5bfc",
+      "mergedAt": "2026-12-25T03:37:07Z",
+      "subject": "perf(cmux-theme-tokens): 256-entry luminance LUT, hoisted OKLCH trig, stack constraints, O(1) spec lookup, and in-place median cut (#88672)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T04:14:59Z",
+    "snapshot_id": "sh-f90f2854f77e4e9ab8cb5739ae6859f5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51721224967): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1896f0483618f803f73197dd741cc402e9528ff0",
+    "image": "cloud-native-auto-fc3f93fd-51721224967-1",
+    "revision": "ci-51721224967-1",
+    "at": "2026-12-25T04:14:59Z"
+  },
+  "rolled_back": false
+}
