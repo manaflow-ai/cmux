@@ -443,7 +443,9 @@ final class HoverCardPanel: NSPanel, FullScreenFollowingChild {
         let scale = max(parentWindowRef?.backingScaleFactor ?? 2, 1)
         let screen = parentWindowRef?.screen ?? NSScreen.main
         let room = HoverCardRefitPin.verticalRoom(for: placement, screen: screen, window: parentWindowRef?.frame)
-        HoverCardRefitPin.applyBodyHeightCap(body: body, leavingBody: leavingBody, pinnedTop: pinnedTop, room: room)
+        // No screen (a Mac without a display): the parent window alone still bounds a sidebar card's details.
+        HoverCardRefitPin.applyBodyHeightCap(body: body, leavingBody: leavingBody, pinnedTop: pinnedTop,
+                                             room: room ?? (placement == .besideRow ? parentWindowRef?.frame : nil))
         let reported = leavingBody == nil ? (body as? HoverCardSizeReporting)?.reportedFittingSize : nil
         let fitting = reported ?? measuredContentSize()
         let size = CGSize(width: (fitting.width * scale).rounded(.up) / scale, height: (fitting.height * scale).rounded(.up) / scale)
