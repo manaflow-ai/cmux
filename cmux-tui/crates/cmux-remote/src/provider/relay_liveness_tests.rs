@@ -388,7 +388,7 @@ fn next_check_at_skips_idle_1hz_ticks_in_steady_state() {
     let end = t20 + Duration::from_secs(300);
     let mut wakeups = 0_usize;
     let mut pings = 0_usize;
-    while now < end {
+    while live.next_check_at() < end {
         let next = live.next_check_at();
         assert!(next > now, "next_check_at must strictly advance");
         now_w += next.duration_since(now);
