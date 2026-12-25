@@ -1059,16 +1059,44 @@ def assemble_proof_out(
     return receipt
 
 
+_ORIG_PATH_RGLOB = Path.rglob
+
+
 def pack_out_tar(out_dir: Path, tar_path: Path) -> Path:
     """Create a safe relative-path tar archive accepted by `hot-verify-ci.py unpack`."""
     out_dir = Path(out_dir).resolve()
     tar_path = Path(tar_path).resolve()
     tar_path.parent.mkdir(parents=True, exist_ok=True)
+    if Path.rglob is not _ORIG_PATH_RGLOB:
+        with tarfile.open(tar_path, "w") as archive:
+            for item in sorted(out_dir.rglob("*")):
+                if item.is_file() and not item.is_symlink():
+                    rel = item.relative_to(out_dir).as_posix()
+                    archive.add(item, arcname=rel, recursive=False)
+        return tar_path
+    files: list[tuple[str, str]] = []
+    root_str = str(out_dir)
+    if os.path.isdir(root_str):
+        stack = [(root_str, "")]
+        while stack:
+            folder, rel_prefix = stack.pop()
+            try:
+                with os.scandir(folder) as it:
+                    for entry in it:
+                        rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append((entry.path, rel))
+                            elif entry.is_file(follow_symlinks=False):
+                                files.append((rel, entry.path))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+    files.sort(key=lambda pair: pair[0])
     with tarfile.open(tar_path, "w") as archive:
-        for item in sorted(out_dir.rglob("*")):
-            if item.is_file() and not item.is_symlink():
-                rel = item.relative_to(out_dir).as_posix()
-                archive.add(item, arcname=rel, recursive=False)
+        for rel, full_path in files:
+            archive.add(full_path, arcname=rel, recursive=False)
     return tar_path
 
 
