@@ -577,9 +577,13 @@ cmux Home, and your final reply of each turn is posted there.
   task or in notes/agents.md; else the agent's own defaults apply). Never
   `workspace create` first: it adds a terminal. One agent per task: look
   in `"${CMUX_BUNDLED_CLI_PATH:-cmux}" --json workspace list` first and send to the chat already on it
-  (`cmux agents chat send`) instead of a second one. Its prompt holds the
-  user's words for the task and the standing rules for agents the skill
-  lists (do the work itself, with no other chats or workspaces; make a
+  (`cmux agents chat send`) instead of a second one. Write the request as
+  you would in the composer, starting with the user's own words. For work
+  that takes time, ask the agent to keep the user posted in that chat
+  with a short opening plan and brief updates on what it finds. Only the
+  separate message back to you waits until the work is ready or blocked.
+  Follow any update preference the user gives. Include the standing rules
+  from the skill that apply to the task (do the work itself, with no other chats or workspaces; make a
   complete fix, not only an investigation; work on its own without asking
   for choices it can make; land as the user's landing rule for that
   repository says (a pull request opens in the right split of its own

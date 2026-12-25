@@ -81,9 +81,13 @@ cmux --json agents chat new --top --harness claude --cwd <repo> --name "<title>"
 
 ## 3. The prompt
 
-The person's own words for the task first, then these lines (they are the
-standing rules for every agent you send; add the person's own rules that
-apply, in their words). PROOF is the person's proof rule for that project
+Write as you would in the composer. Start with the person's own words.
+Keep the request short, including the rules below that apply to this task
+and the person's own rules. Respect their preferences for updates. On a
+follow-up, send just the new request. Keep progress in the worker's chat
+separate from reports back to you.
+
+PROOF is the person's proof rule for that project
 (a preview or localhost URL, a dev build, screenshots, a command run); with
 none yet, the best fit for the project. LANDING_RULE is the person's landing rule for that
 repository; with none yet, it is "commit on a work branch, push nothing and
@@ -91,6 +95,10 @@ open no pull request; report the branch", and you ask the person the landing
 question when the work is ready:
 
 ```
+In this chat, say what you'll check first if the task takes time, then
+share brief updates as you learn something useful. Send a separate
+message to Chief only when ready or blocked.
+
 Do the work yourself: never start other agent chats or workspaces; use
 in-process subagents only if you need them.
 Before you write code, look for an open pull request on this same ask
