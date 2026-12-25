@@ -42,7 +42,7 @@ fn refusal(code: &str, message: &str, status: u16) -> Value {
 
 /// `Some(exit code)` when `args` is `cloud flags-relay`.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (_global, command_args) = super::parse_globals(args).ok()?;
+    let (_global, command_args) = crate::cli::parse_globals(args).ok()?;
     let [cloud, noun, rest @ ..] = command_args.as_slice() else { return None };
     if cloud != "cloud" || noun != "flags-relay" {
         return None;
@@ -89,5 +89,5 @@ async fn relay(input: &[u8]) -> Value {
 }
 
 #[cfg(test)]
-#[path = "cloud_flags_relay_tests.rs"]
+#[path = "relay_tests.rs"]
 mod tests;

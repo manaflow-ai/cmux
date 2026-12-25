@@ -8,6 +8,8 @@ use super::api_tokens::{ACCESS_TOKEN_ENV, TOKEN_PREFIX};
 use super::inference_gateway::TokenSource;
 use super::{OutputMode, UsageError};
 
+mod relay;
+
 const USAGE: &str = "USAGE\n  cmux flags ls|set <key>=<value>|unset <key>|reset [--team ID] [--platform ORIGIN] [--json]";
 const PAT_MSG: &str = "cmux_pat_ tokens cannot manage flags";
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +23,9 @@ pub(super) enum Verb {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Command(pub Verb, pub Option<String>, pub Option<String>);
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+    if let Some(code) = relay::run_if_requested(args) {
+        return Some(code);
+    }
     let (global, words) = super::parse_globals(args).ok()?;
     let [scope, rest @ ..] = words.as_slice() else { return None };
     if !matches!(scope.as_str(), "flags" | "flag") {
