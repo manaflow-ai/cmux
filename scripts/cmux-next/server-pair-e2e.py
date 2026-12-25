@@ -19,6 +19,7 @@ Never printed: the password, tokens, the code, the words. No model is called.
 """
 import argparse
 import base64
+import hashlib
 import json
 import os
 import platform
@@ -69,11 +70,11 @@ def shown_line(source, then):
 
 
 def check_words(thumbprint, words):
-    """The four words of a key: cmux-server-core pairing::fingerprint_words over the thumbprint (its SHA-256)."""
-    digest = base64.urlsafe_b64decode(thumbprint + "=" * (-len(thumbprint) % 4))
-    if len(digest) != 32 or len(words) != 2048:
-        raise Failed("the key's thumbprint is not a SHA-256, or the word list is not 2,048 words")
-    bits = int.from_bytes(digest[:8], "big")
+    """The app's words (PairingWords.swift): 4 x 11 bits of the SHA-256 of the thumbprint's 32 bytes."""
+    raw = base64.urlsafe_b64decode(thumbprint + "=" * (-len(thumbprint) % 4))
+    if len(raw) != 32 or len(words) != 2048:
+        raise Failed("the key's thumbprint is not 32 bytes, or the word list is not 2,048 words")
+    bits = int.from_bytes(hashlib.sha256(raw).digest()[:8], "big")
     return [words[(bits >> (64 - 11 * (i + 1))) & 0x7FF] for i in range(4)]
 
 
