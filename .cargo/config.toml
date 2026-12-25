@@ -16,8 +16,17 @@ LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_MEMORY_MANAGEMENT"
 # ld64 records the personality per entry. Unwinding (panics, catch_unwind, backtraces) is unchanged:
 # scripts/measure/bin-cmux-compact-unwind.sh checks it. A RUSTFLAGS variable replaces this list, so
 # scripts/cmux-next/build-app-ffi.sh (which sets one) does not get it yet.
+#
+# Apple targets also link with chained fixups (-fixup_chains, goal memory-per-chat). rustc's floor is
+# macOS 11, where ld64 still writes classic dyld opcodes; then dyld rebases every pointer in __DATA_CONST
+# at launch, dirtying each page. bin/cmux has 6.9 MB of it, so every acpmux process (daemon, each
+# chat's __agent-host, the CLI) paid about 7 MB of dirty memory: 14 MB phys_footprint per idle
+# __agent-host on the NIGHTLY 2026-12-07, 7056 KB of it __DATA_CONST. With chained fixups the
+# pages stay clean and shared (a 300k-string A/B: __DATA_CONST dirty 4704 KB -> 0, footprint 5.9 ->
+# 1.2 MB). dyld reads them from macOS 11 (arm64) and 12 (x86_64); the app's floor is 14
+# (plans/cmux-next/macos-floor.md). scripts/measure/rust-chained-fixups.sh checks it.
 [target.aarch64-apple-darwin]
-rustflags = ["-C", "llvm-args=--emit-compact-unwind-non-canonical"]
+rustflags = ["-C", "llvm-args=--emit-compact-unwind-non-canonical", "-C", "link-arg=-Wl,-fixup_chains"]
 
 [target.x86_64-apple-darwin]
-rustflags = ["-C", "llvm-args=--emit-compact-unwind-non-canonical"]
+rustflags = ["-C", "llvm-args=--emit-compact-unwind-non-canonical", "-C", "link-arg=-Wl,-fixup_chains"]
