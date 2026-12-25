@@ -130,6 +130,24 @@ export type StartMarks = Partial<
  */
 export type Named = { mid?: string };
 
+/**
+ * What a person types into a terminal, exactly once. A connection that dies loses what was on it, and nothing said so.
+ * So a viewer names itself (`w`, a random id), numbers what it types by its place in all it ever typed there, and keeps
+ * it until the machine has confirmed it (`term.typed`); the machine types only what comes next and passes over what it
+ * has. Both ends must know this: an agent says so in its hello (`typesOnce`) and answers `TypedFrom`. With either one
+ * older, nothing is numbered, confirmed or sent again, and all is as it was before this.
+ */
+/**
+ * With an open: what the viewer types next is at `from`. `known`: this terminal has met it before, so one that has not (a
+ * new shell) must not type for it, and answers null. `instead`: the name it had before; what still arrives under that
+ * one is given up and not typed any more.
+ */
+export type TypedFrom = { w: string; from: number; known?: boolean; instead?: string };
+/** With input: its place, how long ago it was typed (ms, by the viewer's own clock), and whether it was sent before. */
+export type TypedAt = { w: string; at: number; age: number; again?: boolean };
+/** Numbered input older than this is not typed any more: a command somebody gave up on must not run all of a sudden. */
+export const TYPED_MS = 60_000;
+
 // ---- control plane -> machine agent ----
 export type ToMachine =
   | {
@@ -173,8 +191,8 @@ export type ToMachine =
   | { op: "harness.probe"; agent: AgentKind } // start one, so its models and modes are known
   // `sessionId`: the chat the terminal belongs to. It opens where that chat's agent works (the session's own
   // folder on this machine), else in `cwd`, else at home: a chat's terminal and its agent are in one place.
-  | { op: "term.open"; termId: string; cols: number; rows: number; cwd?: string; cmd?: string[]; sessionId?: string }
-  | { op: "term.input"; termId: string; data: string }
+  | { op: "term.open"; termId: string; cols: number; rows: number; cwd?: string; cmd?: string[]; sessionId?: string; typed?: TypedFrom }
+  | { op: "term.input"; termId: string; data: string; typed?: TypedAt }
   | { op: "term.resize"; termId: string; cols: number; rows: number }
   | { op: "term.close"; termId: string }
   | { op: "exec"; reqId: string; cmd: string[]; cwd?: string; timeoutMs?: number }
@@ -193,8 +211,9 @@ export type LinkSeq = [epoch: string, n: number];
 
 // ---- machine agent -> control plane ----
 export type FromMachine =
-  // `takesOnce`: this agent takes a named message once and says that it has it (`Named`).
-  | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[]; takesOnce?: boolean }
+  // `takesOnce`: this agent takes a named message once and says that it has it (`Named`). `typesOnce`: it types what a
+  // viewer numbered once, and confirms it (`TypedFrom`).
+  | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[]; takesOnce?: boolean; typesOnce?: boolean }
   | { op: "session.got"; mid: string }
   | { op: "warm"; warm: Partial<Record<AgentKind, number>>; harnesses?: HarnessInfo[] }
   // `cwd`: the folder the session works in on the machine (a chat with no folder gets one of its own).
@@ -202,6 +221,8 @@ export type FromMachine =
   | { op: "session.event"; sessionId: string; ev: ChatEvent; seq?: LinkSeq }
   | { op: "term.data"; termId: string; data: string }
   | { op: "term.exit"; termId: string; code: number | null }
+  // What viewer `w` typed is in the terminal up to `at`. Null: this terminal has not met it (its shell is a new one).
+  | { op: "term.typed"; termId: string; w: string; at: number | null }
   // The terminals still running a while after a link came up: the control plane closes those nobody holds.
   | { op: "term.have"; termIds: string[] }
   | { op: "exec.result"; reqId: string; code: number | null; stdout: string; stderr: string }
@@ -219,9 +240,10 @@ export type ToControl =
   | { op: "answer"; threadId: string; requestId: string; action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }
   | { op: "unqueue"; threadId: string; promptId: string }
   // `threadId`: the chat whose terminal this is; it opens in the chat's folder on the machine, not at home.
-  | { op: "term.open"; machineId: string; termId: string; cols: number; rows: number; threadId?: string }
-  | { op: "term.input"; termId: string; data: string }
-  | { op: "term.resize"; termId: string; cols: number; rows: number }
+  | { op: "term.open"; machineId: string; termId: string; cols: number; rows: number; threadId?: string; typed?: TypedFrom }
+  | { op: "term.input"; termId: string; data: string; typed?: TypedAt }
+  // `wake: false`: a window that changed size is nobody typing. A machine asleep is not woken for it, and has it when it links next.
+  | { op: "term.resize"; termId: string; cols: number; rows: number; wake?: false }
   | { op: "term.close"; termId: string }
   | Ext;
 
@@ -232,6 +254,8 @@ export type FromControl =
   | { op: "machine"; machine: MachineInfo }
   | { op: "term.data"; termId: string; data: string }
   | { op: "term.exit"; termId: string; code: number | null }
+  // What viewer `w` typed is in the terminal up to `at`. Null: this terminal has not met it (its shell is a new one).
+  | { op: "term.typed"; termId: string; w: string; at: number | null }
   | { op: "error"; message: string }
   | Ext;
 

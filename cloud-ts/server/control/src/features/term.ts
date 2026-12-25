@@ -1,5 +1,6 @@
 import type { Ext, Principal } from "@cloud-ts/protocol";
-import { TERM_NS, type TermAttach, type TermAttached, type TermOpen } from "@cloud-ts/protocol/ext/index";
+import { TERM_NS, type TermAttach, type TermAttached, type TermOpen, type TermResize } from "@cloud-ts/protocol/ext/index";
+import { visibleTo } from "../control.ts";
 import { hubFor, json, machineFor, replyClient } from "../streams.ts";
 import type { Feature, FeatureCtx, LiveClient, Routes } from "./types.ts";
 
@@ -8,7 +9,8 @@ import type { Feature, FeatureCtx, LiveClient, Routes } from "./types.ts";
 // with the channel number rewritten: nothing is parsed, stored or re-encoded per keystroke.
 //
 // Live socket (ns "term"): attach { machineId, termId, chan, since?, cols?, rows?, create? },
-// detach { chan }, open, list, resize, kill (each with machineId), then binary frames on chan.
+// detach { chan }, open, list, resize, kill, wake (each with machineId), then binary frames on chan. `resize` with
+// `wake: false` wakes no machine; `wake` does, for one who types.
 // HTTP: GET/POST /v1/machines/:id/terminals, POST …/terminals/:termId/resize, DELETE …/terminals/:termId.
 
 const hubOf = hubFor(TERM_NS);
@@ -21,6 +23,14 @@ async function onClient(client: LiveClient, msg: Ext, ctx: FeatureCtx) {
     return replyClient(client, msg, { ok: true });
   }
   const { machineId, ...rest } = b;
+  if (machineId && msg.type === "resize" && b.wake === false) {
+    // A window that changed size is nobody typing: a machine asleep is not woken for it, and has it when it links next.
+    const m = ctx.control.getMachine(machineId);
+    if (!m || m.state === "deleted" || !visibleTo(client.principal, m.teamId)) throw new Error("no such machine");
+    const { termId, cols, rows } = rest as unknown as TermResize;
+    ctx.control.sendAwake(machineId, `${TERM_NS} ${termId}`, (link) => link.send({ op: "ext", ns: TERM_NS, type: "resize", body: { termId, cols, rows } }));
+    return replyClient(client, msg, { ok: true });
+  }
   if (!machineId || !(await machineFor(ctx, machineId, client.principal))) throw new Error("no such machine");
   switch (msg.type) {
     case "attach": {
@@ -28,6 +38,10 @@ async function onClient(client: LiveClient, msg: Ext, ctx: FeatureCtx) {
       if (typeof a.chan !== "number" || typeof a.termId !== "string") throw new Error("attach needs termId and chan");
       return replyClient(client, msg, await hub.openForClient<TermAttached>(client, machineId, a.chan, "attach", a));
     }
+    case "wake":
+      // Somebody typed and heard nothing: `machineFor` woke a machine known to be paused, this one that was paused unasked.
+      await ctx.control.wakeForTyping(machineId);
+      return replyClient(client, msg, { ok: true });
     case "open":
     case "list":
     case "resize":

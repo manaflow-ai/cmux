@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import type { FromControl, MachineInfo, ToMachine } from "@cloud-ts/protocol";
+import type { FromControl, FromMachine, MachineInfo, ToMachine, TypedAt } from "@cloud-ts/protocol";
+import { StreamClient, TermSession } from "../packages/client/src/streams.ts";
 import { LocalDriver } from "../server/control/src/drivers/local.ts";
 import type { MachineBoot } from "../server/control/src/drivers/types.ts";
 import { start } from "../server/control/src/main.ts";
@@ -16,12 +17,15 @@ class SleepyDriver extends LocalDriver {
   resumes = 0;
   /** "deaf": a wake that does nothing (the machine stays paused). "fails": the provider refuses it. */
   wake: "works" | "deaf" | "fails" | "limit" = "works";
+  /** A wake takes until this is done. */
+  slow: Promise<unknown> | undefined;
   override async resume(providerId: string, boot: MachineBoot) {
     this.resumes++;
     if (this.wake === "fails") throw new Error("provider said no");
     // The plan's machine minutes are used: the provider's own refusal, with the limit on its details.
     if (this.wake === "limit") throw new Refused("cloud_hours_exhausted", "the plan's machine minutes are used", { limit: { kind: "machine_minutes", used: 60, limit: 60 } });
     if (this.wake === "deaf") return;
+    await this.slow;
     return super.resume(providerId, boot);
   }
 }
@@ -116,7 +120,8 @@ async function terminal(machineId: string, a: App = app) {
     termId,
     out: "",
     errors: [] as string[],
-    type: (s: string) => a.control.termInput(termId, b64(s)),
+    type: (s: string, typed?: TypedAt) => a.control.termInput(termId, b64(s), typed),
+    typed: [] as { w: string; at: number | null }[],
     /** What went to the machine for this terminal from `from` on: "link:op" or "link:input text". */
     wire: (from = 0) =>
       sent
@@ -129,6 +134,7 @@ async function terminal(machineId: string, a: App = app) {
     send: (m: FromControl) => {
       if (m.op === "term.data") t.out += Buffer.from(m.data, "base64").toString();
       else if (m.op === "error") t.errors.push(m.message);
+      else if (m.op === "term.typed") t.typed.push({ w: m.w, at: m.at });
     },
   });
   t.type("echo ready-$((1+1))\n");
@@ -490,3 +496,138 @@ test("termOpen registers its async wake with rt.waitUntil so edge runtimes hold 
     rt.waitUntil = orig;
   }
 }, 30_000);
+
+/** The clock of this side `ms` ahead while `f` runs. */
+async function later(ms: number, f: () => Promise<void>) {
+  const real = Date.now;
+  Date.now = () => real() + ms;
+  try {
+    await f();
+  } finally {
+    Date.now = real;
+  }
+}
+/** Pauses a terminal's machine under it; the wake somebody asks for takes until `wake()`. */
+async function asleep(id: string) {
+  await driver.pause(app.control.providerId(id)!);
+  await Bun.sleep(QUIET + 150);
+  let wake!: () => void;
+  driver.slow = new Promise<void>((res) => (wake = res));
+  return () => {
+    driver.slow = undefined;
+    wake();
+  };
+}
+
+for (const numbered of [true, false])
+  test(`typed while the machine sleeps ten minutes: ${numbered ? "numbered input is not typed after the wake" : "a client that numbers nothing gets it typed, as before"}`, async () => {
+    const m = await machine();
+    const t = await terminal(m.id);
+    const wake = await asleep(m.id);
+    const from = sent.length;
+    const resumes = driver.resumes;
+    const line = "echo forgotten-$((1+1))\n";
+    const next = "echo later-$((2+2))\n";
+    t.type(line, numbered ? { w: "v", at: 0, age: 0 } : undefined);
+    await until(() => driver.resumes > resumes);
+    // Typed half a minute before the wake: without what came before it, it could be another command.
+    await later(9.5 * 60_000, async () => t.type(next, numbered ? { w: "v", at: line.length, age: 0 } : undefined));
+    await later(10 * 60_000, async () => {
+      wake();
+      await until(() => t.wire(from).length > 0);
+      if (!numbered) await until(() => t.out.includes("later-4"));
+      const link = Number(t.wire(from)[0]!.split(":")[0]);
+      expect(t.wire(from)).toEqual([`${link}:term.open`, ...(numbered ? [] : [`${link}:${line}`, `${link}:${next}`])]);
+      t.type("echo now-$((3+3))\n");
+      await until(() => t.out.includes("now-6"));
+    });
+    expect(t.out.includes("forgotten-2")).toBe(!numbered);
+    // Written nowhere what it was: it may have been a password.
+    expect(lines.filter((l) => l.includes("forgotten") || l.includes(b64(line)))).toEqual([]);
+    app.control.termClose(t.termId);
+  });
+
+test("input its viewer kept for 50 seconds already is too old after 20 more; what is 20 seconds old is typed", async () => {
+  // A machine each: one is not woken twice within ten seconds.
+  for (const [age, arrives] of [[50_000, false], [0, true]] as const) {
+    const m = await machine();
+    const t = await terminal(m.id);
+    const wake = await asleep(m.id);
+    const from = sent.length;
+    const resumes = driver.resumes;
+    t.type(`echo age-${age}\n`, { w: "v1", at: 0, age });
+    await until(() => driver.resumes > resumes);
+    await later(20_000, async () => {
+      wake();
+      await until(() => t.wire(from).length > 0);
+      if (arrives) await until(() => t.out.includes(`age-${age}`));
+    });
+    expect(t.wire(from).some((w) => w.includes("echo age"))).toBe(arrives);
+    app.control.termClose(t.termId);
+  }
+});
+
+test("what a viewer numbered goes to the machine as it is and its confirmation comes back; sent again only to an agent that types it once", async () => {
+  const m = await machine();
+  const t = await terminal(m.id);
+  const link = (await app.control.waitLink(m.id)) as { typesOnce?: boolean };
+  const numbered = (from: number) => sent.slice(from).flatMap((s) => (s.msg.op === "term.input" && s.msg.termId === t.termId ? [s.msg.typed] : []));
+  link.typesOnce = false;
+  let from = sent.length;
+  t.type("a", { w: "v1", at: 0, age: 0 });
+  t.type("a", { w: "v1", at: 0, age: 2_000, again: true });
+  expect(numbered(from)).toEqual([{ w: "v1", at: 0, age: 0 }]);
+  link.typesOnce = true;
+  from = sent.length;
+  t.type("a", { w: "v1", at: 0, age: 2_000, again: true });
+  t.type("b");
+  expect(numbered(from)).toEqual([{ w: "v1", at: 0, age: 2_000, again: true }, undefined]);
+  app.control.onMachineMessage(m.id, link as never, { op: "term.typed", termId: t.termId, w: "v1", at: 1 } satisfies FromMachine);
+  expect(t.typed).toEqual([{ w: "v1", at: 1 }]);
+  app.control.termClose(t.termId);
+});
+
+for (const wakes of [false, true])
+  test(`a window changed size: ${wakes ? "a client that says nothing of it wakes the machine, as before" : "`wake: false` wakes no machine, and the size is there once somebody types"}`, async () => {
+    const m = await machine();
+    const t = await terminal(m.id);
+    await driver.pause(app.control.providerId(m.id)!);
+    await Bun.sleep(QUIET + 150);
+    const before = driver.resumes;
+    app.control.termResize(t.termId, 90, 30, wakes);
+    app.control.termResize(t.termId, 91, 31, wakes);
+    await Bun.sleep(700); // longer than the question a quiet link is asked
+    expect(driver.resumes).toBe(before + (wakes ? 1 : 0));
+    t.type("stty size\n");
+    await until(() => t.out.includes("31 91"));
+    expect(driver.resumes).toBe(before + 1);
+    app.control.termClose(t.termId);
+  });
+
+test("a stream terminal's machine with no link any more: a size with `wake: false` leaves it asleep and is there after `wake`", async () => {
+  const m = await machine();
+  const client = new StreamClient({ baseUrl: app.url });
+  const termId = `ts-${++terms}`;
+  let out = "";
+  const s = new TermSession(
+    client,
+    { machineId: m.id, termId, cols: 200, rows: 24, create: { cmd: ["/bin/sh"] } },
+    { data: (b, done) => ((out += Buffer.from(b).toString()), done()), reset: () => (out = "") },
+  );
+  s.write("echo ready-$((1+1))\n");
+  await until(() => out.includes("ready-2"));
+  const link = await app.control.waitLink(m.id);
+  await driver.pause(app.control.providerId(m.id)!);
+  link.close!();
+  await until(() => !app.control.isLinked(m.id));
+  const before = driver.resumes;
+  await client.ext("term", "resize", { machineId: m.id, termId, cols: 101, rows: 41, wake: false });
+  await Bun.sleep(300);
+  expect(driver.resumes).toBe(before);
+  await client.ext("term", "wake", { machineId: m.id });
+  expect(driver.resumes).toBe(before + 1);
+  expect(app.control.isLinked(m.id)).toBe(true);
+  s.write("stty size\n");
+  await until(() => out.includes("41 101"));
+  client.close();
+});
