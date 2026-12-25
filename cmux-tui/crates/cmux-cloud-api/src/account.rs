@@ -101,10 +101,7 @@ pub(crate) async fn run(http: &Http, args: &Map<String, Value>) -> Result<Value,
     // One deadline for the whole call, as the app's had. The send's own request timeout covers
     // the body but starts again with each connect try, so a call whose first try did not connect
     // could end past `timeout`; this one holds the call, body included, to it.
-    let reply = match tokio::time::timeout(timeout, send).await {
-        Ok(reply) => reply?,
-        Err(_) => return Err(Failure::TimedOut(route)),
-    };
+    let reply = send.await?;
     let text = String::from_utf8_lossy(&reply.body);
     // A refusal's body goes back to the caller as it came, unlike a failure's (`scrub` redacts only
     // those): a server that echoes the token it was sent must not hand it on.
