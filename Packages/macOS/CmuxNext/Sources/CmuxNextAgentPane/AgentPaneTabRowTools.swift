@@ -110,6 +110,13 @@ nonisolated enum AgentPaneTabRowTools {
         } else {
             separatorBefore = false
         }
+        let hidden: Bool
+        if let rawHidden = object["hidden"], !(rawHidden is NSNull) {
+            guard let parsed = rawHidden as? Bool else { return nil }
+            hidden = parsed
+        } else {
+            hidden = false
+        }
         let url: String?
         if let rawURL = object["url"], !(rawURL is NSNull) {
             guard let parsed = optionalURL(rawURL) else { return nil }
@@ -118,7 +125,7 @@ nonisolated enum AgentPaneTabRowTools {
             url = nil
         }
         return PaneTabRowMenuItem(id: id, label: label, enabled: enabled, checked: checked, role: role,
-                                  separatorBefore: separatorBefore, children: children, url: url)
+                                  separatorBefore: separatorBefore, children: children, url: url, hidden: hidden)
     }
 
     private nonisolated static func text(_ value: Any?) -> String? {

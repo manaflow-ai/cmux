@@ -54,6 +54,7 @@ import {
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
+  MenuAnchorTrigger,
   MenuSeparator,
   Submenu,
 } from "../../../ui/Menu";
@@ -83,6 +84,7 @@ import {
   HEADER_GLYPH,
   type ChatMenuItem,
   menuGroups,
+  drawnMenuRows,
   type ChatMenuChild,
   menuKeycap,
   menuItemForShortcut,
@@ -929,6 +931,8 @@ export function ChatMenu({
   if (nativeOpen && !nativeFailed) return null;
   return (
     <Menu open={open} onOpenChange={onOpenChange}>
+      {/* The native "..." opens it (no web button): its submenus need a trigger in the menu's tree. */}
+      {anchored && <MenuAnchorTrigger />}
       {!anchored && (
         <MenuButton
           className={triggerClassName ?? "acpmux-header-tool acpmux-header-more"}
@@ -949,7 +953,7 @@ export function ChatMenu({
       >
         {children
           ? childRows(children)
-          : rows.map((row, index) =>
+          : drawnMenuRows(rows).map((row, index) =>
               row === "separator" ? (
                 // oxlint-disable-next-line react/no-array-index-key
                 <MenuSeparator key={`separator-${index}`} />

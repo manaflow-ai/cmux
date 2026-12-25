@@ -290,6 +290,28 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
   );
 }
 
+/** The trigger of a menu that no web control opens: a native button's popup (the agent chat's "..." since
+ * #77412, nativeRowPopup.ts), automation. Put it inside `Menu` beside a `MenuPopup` given an `anchor`.
+ *
+ * Base UI registers a top-level menu's node in its floating tree through the menu's trigger. A menu with
+ * none has no node, so its submenus read as its siblings rather than its children, and opening one
+ * closes the whole menu (reason `sibling-open`): Copy › and Transcript View › closed the "..." menu on
+ * hover or → (Leo, 2026-12-14: "when i hover over them, the context menu disappears!!!"). This trigger
+ * is never seen, clicked or tabbed to; it only gives the menu its node, so hover with Base UI's safe
+ * triangle, → and ← work as in any other menu. */
+export function MenuAnchorTrigger() {
+  return (
+    <BaseMenu.Trigger
+      nativeButton={false}
+      render={<span />}
+      tabIndex={-1}
+      aria-hidden
+      data-menu-anchor-trigger=""
+      style={{ position: "fixed", top: 0, left: 0, width: 0, height: 0, overflow: "hidden", pointerEvents: "none" }}
+    />
+  );
+}
+
 export interface MenuButtonProps {
   className?: string;
   /** The accessible name when the button shows only an icon. */

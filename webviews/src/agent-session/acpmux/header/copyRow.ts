@@ -25,24 +25,36 @@ export function copyRow(
       shortcutAction: SHORTCUT_ACTIONS.copyTabLink,
       onSelect: () => copy(link),
     });
-  if (answered && lastResponse(rows))
-    children.push({ key: "copyResponse", label: t("chatMenu.copyResponse"), onSelect: () => copy(lastResponse(rows)) });
-  if (answered)
+  // The same rows in every chat (pane/chatMenu.ts): before an answer they are drawn disabled, not dropped.
+  const response = answered ? lastResponse(rows) : "";
+  children.push({
+    key: "copyResponse",
+    label: t("chatMenu.copyResponse"),
+    disabled: !response,
+    onSelect: () => copy(lastResponse(rows)),
+  });
+  children.push({
+    key: "copyMarkdown",
+    label: t("chatMenu.copyMarkdown"),
+    disabled: !answered,
+    onSelect: () => {
+      if (!copyFullConversation) {
+        copy(chatMarkdown(rows));
+        return;
+      }
+      void copyFullConversation().then((markdown) => {
+        if (markdown) copy(markdown);
+      });
+    },
+  });
+  // Save as Markdown only where the host has a save panel.
+  if (saveMarkdown)
     children.push({
-      key: "copyMarkdown",
-      label: t("chatMenu.copyMarkdown"),
-      onSelect: () => {
-        if (!copyFullConversation) {
-          copy(chatMarkdown(rows));
-          return;
-        }
-        void copyFullConversation().then((markdown) => {
-          if (markdown) copy(markdown);
-        });
-      },
+      key: "saveMarkdown",
+      label: t("chatMenu.saveMarkdown"),
+      disabled: !answered,
+      onSelect: saveMarkdown,
     });
-  if (answered && saveMarkdown)
-    children.push({ key: "saveMarkdown", label: t("chatMenu.saveMarkdown"), onSelect: saveMarkdown });
   if (!children.length) return undefined;
   return { key: "copy", label: t("chatMenu.copy"), icon: "action.copy", children };
 }

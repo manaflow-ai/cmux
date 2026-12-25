@@ -299,6 +299,8 @@ public final class PaneToolbarView: NSView {
         let row = NSMenuItem(title: item.label, action: #selector(NativeMenuInvoker.run), keyEquivalent: "")
         let enabled = ancestorsEnabled && item.enabled
         row.isEnabled = enabled
+        // Found by id for openMenu's `only`, never drawn in the whole menu (PaneTabRowMenuItem.hidden).
+        row.isHidden = item.hidden
         if let checked = item.checked { row.state = checked ? .on : .off }
         let invoker = NativeMenuInvoker(enabled: { [weak self] in
             enabled && self?.isNativeToolActive(tool) == true
