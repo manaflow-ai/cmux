@@ -123,3 +123,64 @@ describe("ListEstimator live partial resize", () => {
     expect(counter.calls).toBe(largeRows.length);
   });
 });
+
+test("a resize back to the recorded width persists a reopened middle row without rewriting the prefix", async () => {
+  const { setMessageOpened } = await import("../conversation/incomingOpened");
+  const { setTurnRenderCacheForTest, TurnRenderCache } = await import("../conversation/turnRenderCache");
+  const { heightLook } = await import("./listEstimate");
+  const { gridScale } = await import("../transcriptGrid");
+  let writes = 0;
+  const cache = new TurnRenderCache({
+    l1MaxEntries: 32,
+    backend: {
+      async getMany() {
+        return [];
+      },
+      async putMany(records) {
+        writes += records.length;
+      },
+      async prune() {},
+    },
+  });
+  const restore = setTurnRenderCacheForTest(cache);
+  const estimator = new ListEstimator();
+  const sessionId = "resize-open-message";
+  const source = { registry: {} as NativeRegistry, sessionId, look: "default", attachments: "inline" };
+  const rows = makeRows(160);
+  const text = Array.from({ length: 15 }, (_, i) => "Report line " + i).join("\n");
+  const message: AcpmuxRow = {
+    id: "message",
+    version: 1,
+    at: 1140,
+    kind: "user",
+    text,
+    incoming: { kind: "message", message: { name: "worker", text, raw: text } },
+  };
+  rows[140] = message;
+  const cached = () => cache.getRowHeight(message, 760, gridScale(), heightLook(source));
+  try {
+    const closed = estimator.estimate(rows, 760, source).heights[140]!;
+    estimator.record();
+    await cache.flush();
+    expect(cached()?.height).toBe(closed);
+    estimator.noteMounted(sessionId, rows, 136, 144);
+    setMessageOpened(sessionId, message.id, true);
+    // Persistence is deferred during a drag. A new turn lands before the width settles.
+    estimator.estimate(rows, 710, source);
+    estimator.record({ persist: false });
+    const appended = [...rows, { id: "next", version: 1, at: 1160, kind: "user", text: "Next question" }];
+    estimator.estimate(appended, 760, source);
+    estimator.record({ persist: false });
+    const open = estimator.estimate(appended, 760, source, undefined, { settleToken: 1 }).heights[140]!;
+    writes = 0;
+    estimator.persistHeights();
+    await cache.flush();
+    expect(open).toBeGreaterThan(closed);
+    expect(cached()?.height).toBe(open);
+    expect(cached()?.open).toBe("m");
+    expect(writes).toBeLessThanOrEqual(3);
+  } finally {
+    setMessageOpened(sessionId, message.id, false);
+    restore();
+  }
+});
