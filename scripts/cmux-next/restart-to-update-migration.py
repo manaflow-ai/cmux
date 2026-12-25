@@ -253,15 +253,93 @@ def launch(app, log):
     return wait(lambda: find_socket(app) and rpc("updates.status").get("build"), 120)
 
 
+_ORIG_RUN = run
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _ps_is_system() -> bool:
+    ps_bin = shutil.which("ps")
+    return ps_bin in ("/bin/ps", "/usr/bin/ps")
+
+
+def _proc_app_pids(app: str, proc: str = "/proc") -> list[int]:
+    prefix = os.path.realpath(app) + "/Contents/MacOS/"
+    prefix_b = os.fsencode(prefix)
+    found: list[int] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    exe = os.readlink(f"{proc}/{name}/exe")
+                    if os.path.realpath(exe).startswith(prefix):
+                        found.append(int(name))
+                        continue
+                except OSError:
+                    pass
+                try:
+                    fd = os.open(f"{proc}/{name}/cmdline", os.O_RDONLY)
+                    try:
+                        raw = os.read(fd, 65536)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                if raw and prefix_b in raw:
+                    argv0 = raw.split(b"\x00", 1)[0].decode("utf-8", "replace")
+                    if argv0 and os.path.realpath(argv0).startswith(prefix):
+                        found.append(int(name))
+    except OSError:
+        return []
+    found.sort()
+    return found
+
+
 def app_pids(app):
     # The app's own executables only: Sparkle's installer carries the app's path in its arguments too.
+    if sys.platform == "linux" and run is _ORIG_RUN and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        return _proc_app_pids(app)
     prefix = os.path.realpath(app) + "/Contents/MacOS/"
     rows = (line.strip().split(None, 1) for line in run("ps", "-axo", "pid=,comm=").stdout.splitlines() if line.strip())
     return [int(r[0]) for r in rows if len(r) == 2 and os.path.realpath(r[1]).startswith(prefix)]
 
 
+def _proc_processes(app: str, proc: str = "/proc") -> list[str]:
+    prefix = os.path.realpath(app) + "/Contents/"
+    prefix_b = os.fsencode(prefix)
+    out: list[str] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    fd = os.open(f"{proc}/{name}/cmdline", os.O_RDONLY)
+                    try:
+                        raw = os.read(fd, 65536)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                if not raw:
+                    continue
+                if prefix_b not in raw and b"cmux-tui" not in raw and b"cmux-holder" not in raw:
+                    continue
+                cmd = raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+                if prefix in cmd or "cmux-tui" in cmd or "cmux-holder" in cmd:
+                    out.append(f"{name} {cmd}")
+    except OSError:
+        return []
+    return out
+
+
 def processes(app):
     """Every process running from the bundle, with its start time: a restart between two reads shows here."""
+    if sys.platform == "linux" and run is _ORIG_RUN and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        return _proc_processes(app)
     prefix = os.path.realpath(app) + "/Contents/"
     rows = run("ps", "-axo", "pid=,lstart=,command=").stdout.splitlines()
     return [r.strip() for r in rows if prefix in r or "cmux-tui" in r or "cmux-holder" in r]

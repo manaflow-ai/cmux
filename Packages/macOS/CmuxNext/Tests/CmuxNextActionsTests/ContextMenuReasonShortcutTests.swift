@@ -83,7 +83,8 @@ struct ContextMenuReasonShortcutTests {
             registry.bind(id, invoke: { _ in })
             ActionTargetReasons.set(id, in: registry) { _ in "There are no workspaces." }
         }
-        let menu = registry.makeContextMenu(for: .workspaceRow, target: target)
+        // The rows are named here: which menu lists them is ContextMenuEssentials' choice (#76346 moved some to the palette).
+        let menu = registry.makeContextMenu(for: .workspaceRow, target: target, entries: ids.map(ContextMenuEntry.action))
         for id in ids {
             let row = try #require(rows(menu).first { $0.identifier?.rawValue == "cmux.action.\(id.rawValue)" })
             if #available(macOS 14.4, *) { #expect(row.subtitle == nil) }

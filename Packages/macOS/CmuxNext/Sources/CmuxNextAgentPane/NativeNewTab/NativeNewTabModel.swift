@@ -42,7 +42,7 @@ public final class NativeNewTabModel {
     @ObservationIgnored private var paletteRefresh: PaletteActionsRequest?
     /// The host's favicon revision and a cheap context refresh. Both run only in the view's background observation task,
     /// never while the field ranks a keystroke.
-    @ObservationIgnored var favicons: NativeNewTabFavicons?
+    @ObservationIgnored package var favicons: NativeNewTabFavicons?
     /// Which ask an answer belongs to: an adoption (a new tab's context) drops an earlier page's answer.
     @ObservationIgnored private var paletteAsk = 0
 

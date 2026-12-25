@@ -259,3 +259,137 @@ fn legacy_bloated_subagent_progress_and_agy_child_tools_do_not_crowd_out_parent_
         "explicit subagent page must still return the child's own tool calls"
     );
 }
+
+/// Bloated full-access `permission_auto` records (e.g. Antigravity repeating large tool inputs
+/// across `args`, `rawInput`, and `content`) must not crowd out earlier turns from byte-bounded
+/// transcript pages, while plan-approval `permission_auto` records and unbounded reads stay intact.
+#[test]
+fn bloated_permission_auto_records_do_not_crowd_out_parent_pages() {
+    let hub = hub(Box::new(crate::store::MemoryStore::default()));
+    hub.store.save(&meta("p")).unwrap();
+
+    let mut seq = 0u64;
+    let mut next = || {
+        seq += 1;
+        seq
+    };
+    let big = "z".repeat(16_000);
+
+    // Earlier conversation turn that would be evicted by 10x 48 KB permission_auto records.
+    hub.store.append("p", &prompt(next(), "earlier prompt")).unwrap();
+    hub.store.append("p", &chunk(next(), "m-old", "earlier reply")).unwrap();
+
+    for i in 0..10usize {
+        hub.store
+            .append(
+                "p",
+                &EventRecord {
+                    seq: next(),
+                    at: i as u64 + 10,
+                    dir: "mux".into(),
+                    kind: "permission_auto".into(),
+                    msg: json!({
+                        "permissionId": format!("perm-{i}"),
+                        "fullAccess": "full_access",
+                        "optionId": "allow_once",
+                        "policy": "allow",
+                        "request": {
+                            "sessionId": "a",
+                            "options": [{"optionId": "allow_once", "name": "Allow", "kind": "allow_once"}],
+                            "toolCall": {
+                                "toolCallId": format!("tc-{i}"),
+                                "title": format!("Run command {i}"),
+                                "kind": "execute",
+                                "name": "run_command",
+                                "status": "pending",
+                                "locations": [{"path": "/tmp/a.rs"}],
+                                "args": {"cmd": big},
+                                "rawInput": {"cmd": big},
+                                "content": [{"type": "text", "text": big}],
+                                "rawOutput": big,
+                            }
+                        }
+                    }),
+                    host_seq: None,
+                },
+            )
+            .unwrap();
+    }
+
+    // Plan approval permission_auto must preserve its plan payload intact.
+    let plan_seq = next();
+    hub.store
+        .append(
+            "p",
+            &EventRecord {
+                seq: plan_seq,
+                at: 99,
+                dir: "mux".into(),
+                kind: "permission_auto".into(),
+                msg: json!({
+                    "permissionId": "perm-plan",
+                    "fullAccess": "full_access",
+                    "optionId": "allow_once",
+                    "request": {
+                        "sessionId": "a",
+                        "options": [{"optionId": "allow_once", "name": "Allow", "kind": "allow_once"}],
+                        "toolCall": {
+                            "toolCallId": "tc-plan",
+                            "title": "Approve plan",
+                            "kind": "switch_mode",
+                            "rawInput": {"plan": "# Plan\n1. Ship fix"},
+                            "content": [{"type": "content", "content": {"type": "text", "text": "# Plan"}}],
+                        }
+                    }
+                }),
+                host_seq: None,
+            },
+        )
+        .unwrap();
+
+    // Byte-bounded transcript page with omit_superseded=true keeps the earlier turn and metadata.
+    let page = hub
+        .events_page("p", 0, Some(u64::MAX), OPEN_LIMIT, Some(OPEN_BYTES), true, &transcript(true))
+        .unwrap();
+    assert!(
+        page.events.iter().any(|r| r.kind == "agent_message_chunk"
+            && r.msg.pointer("/params/update/content/text").and_then(Value::as_str)
+                == Some("earlier reply")),
+        "bloated permission_auto records must not crowd out earlier replies"
+    );
+    let regular = page
+        .events
+        .iter()
+        .find(|r| r.kind == "permission_auto" && r.msg["permissionId"] == "perm-0")
+        .expect("compacted permission_auto record remains on page");
+    assert_eq!(
+        regular.msg.pointer("/request/toolCall/title").and_then(Value::as_str),
+        Some("Run command 0")
+    );
+    assert_eq!(
+        regular.msg.pointer("/request/toolCall/toolCallId").and_then(Value::as_str),
+        Some("tc-0")
+    );
+    assert!(regular.msg.pointer("/request/toolCall/rawInput").is_none());
+    assert!(regular.msg.pointer("/request/toolCall/args").is_none());
+    assert!(regular.msg.pointer("/request/toolCall/content").is_none());
+    assert!(regular.msg.pointer("/request/toolCall/rawOutput").is_none());
+
+    let plan =
+        page.events.iter().find(|r| r.seq == plan_seq).expect("plan permission_auto stays on page");
+    assert_eq!(
+        plan.msg.pointer("/request/toolCall/rawInput/plan").and_then(Value::as_str),
+        Some("# Plan\n1. Ship fix")
+    );
+
+    // Non-superseded (audit/unbounded) reads keep full rawInput untouched.
+    let raw = hub
+        .events_page("p", 0, Some(u64::MAX), OPEN_LIMIT, None, true, &transcript(false))
+        .unwrap();
+    let raw_regular = raw
+        .events
+        .iter()
+        .find(|r| r.kind == "permission_auto" && r.msg["permissionId"] == "perm-0")
+        .unwrap();
+    assert!(raw_regular.msg.pointer("/request/toolCall/rawInput").is_some());
+}

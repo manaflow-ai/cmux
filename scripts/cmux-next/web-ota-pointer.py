@@ -94,6 +94,9 @@ SIGNING_TIME_FIELDS = ("published_at", "expires_at")
 LINUX_RELEASE_SIGNING_FIELDS = ("sequence", "version")
 # `same-build --same-tree`: the commit of a tree file is whichever commit of the tree signed it first.
 TREE_COMMIT_FIELDS = ("commit", "committed_at")
+# `newer`: a Cloud machine build that has not reached every customer keeps the channel until its share has stood
+# still this long (waits_for).
+FINISH_FIRST_SECONDS = 3 * 3600
 # `newer --tree-key`: a published file of the same source tree is kept only while it has this long
 # to live (the Cloud machine file lives 30 days, cmux-machine-channel.py LIFETIME).
 TREE_KEEP_MIN_SECONDS = 7 * 24 * 3600
@@ -644,9 +647,39 @@ def widens(new, current):
     return all(n >= c for n, c in pairs) and any(n > c for n, c in pairs)
 
 
+def taken_back(new, current):
+    """The entry of CURRENT's `revoked` list NEW is: its commit, or a cmux-tui's bytes (a later commit of the same
+    source tree takes the build an earlier one made). None when it is not on the list, or says why it goes ahead."""
+    if new.get("purpose") != MACHINE_UPDATE or new.get("urgent"):
+        return None
+    listed = set(current.get("revoked") or [])
+    names = [new["commit"], *(files["cmux-tui"]["sha256"] for files in new["targets"].values())]
+    return next((name for name in names if name in listed), None)
+
+
 def held(value):
     """True for a Cloud machine file a person holds the channel at (cloud-machine-revoke.py revoke, until lift)."""
     return value.get("purpose") == MACHINE_UPDATE and value.get("held") is True
+
+
+def waits_for(new, current, now):
+    """Why the Cloud machine build NEW waits for CURRENT, or None when it may replace it: finish first. Every merge
+    publishes a build, and a new one starts again at the first share, so with a merge every few minutes no build ever
+    reached the customers. A build keeps the channel until it is at every customer, or until its share has stood still
+    for FINISH_FIRST_SECONDS (the ring gate holds it, or nothing steps). These do not wait: a file that says why it is
+    `urgent` (cloud-machine-revoke.py ahead), the first build after a lift, a file with no shares (the staged rollout is
+    turned off), and a rollback, which is the build before it retold one second past the current one
+    (cmux-machine-channel.py rollback). A take-back never gets here."""
+    if new.get("purpose") != MACHINE_UPDATE or new.get("commit") == current.get("commit"):
+        return None
+    if "rollout" not in new or new.get("urgent") or current.get("held") is False or new["committed_at"] == current["committed_at"] + 1:
+        return None
+    share, still = rollout_pct(current), int(now - current["published_at"])
+    if share >= 100 or still >= FINISH_FIRST_SECONDS:
+        return None
+    return (f"{new['commit'][:12]} waits: {current['commit'][:12]} is at {share}% of customers (internal "
+            f"{internal_pct(current)}%) and moved {still // 60} min ago. A later build takes over once it is at 100%, or "
+            f"after {FINISH_FIRST_SECONDS // 3600} h at one share. To put a build ahead: docs/cloud-guest-upgrades.md")
 
 
 def completes(new, current):
@@ -834,6 +867,12 @@ def run(args):
                       "cloud-machine-revoke.py lift", file=sys.stderr)
                 return SKIP
             return 0
+        # After the lift too: a person decides that a build taken back comes back, never a push or a heal.
+        listed = taken_back(new, current)
+        if listed:
+            print(f"{new['commit'][:12]} was taken back ({listed[:12]} is on the published pointer's list); keeping "
+                  f"{current['commit'][:12]}", file=sys.stderr)
+            return SKIP
         # The same commit's file with more targets completes the published one: the Cloud machine channel
         # is pointed first from the x86_64 leg alone (point-machine-channel-early), then from both Linux
         # legs (point-machine-channel-early-linux). It moves only when every target the published file
@@ -921,6 +960,13 @@ def run(args):
                 return SKIP
             print(f"the published pointer has the same tree but expires in {int(left)} s; re-signing it",
                   file=sys.stderr)
+        waiting = waits_for(new, current, time.time())
+        if waiting:
+            print(waiting, file=sys.stderr)
+            if os.environ.get("GITHUB_STEP_SUMMARY"):
+                with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                    summary.write(f"{waiting}\n")
+            return SKIP
     elif args.command == "sequence":
         try:
             # Check any present ML-DSA-87 signature while permitting a pre-PQ classical published file.

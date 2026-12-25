@@ -3,15 +3,15 @@
 //! (`HomeGroupMember`, `HomeGroupInfo`).
 
 use super::model::{
-    Contact, ContactSource, Membership, Participant, ParticipantKind, Role, Row, RowKind,
-    standard_compare,
+    Contact, ContactSource, Membership, Participant, ParticipantKind, Role, Row, RowKind, fold,
+    standard_compare, standard_compare_folded,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 /// `HomeContact.connections(in:me:)`: each DM's active human peer, once.
 pub fn connections(rows: &[Row], me: &str) -> Vec<Contact> {
-    let mut seen = HashSet::new();
+    let mut seen: HashSet<&str> = HashSet::new();
     let mut out = Vec::new();
     for row in rows.iter().filter(|row| row.kind == RowKind::Direct) {
         let Some(peer) = row.participants.iter().find(|p| p.id != me) else {
@@ -20,7 +20,7 @@ pub fn connections(rows: &[Row], me: &str) -> Vec<Contact> {
         if peer.kind != ParticipantKind::Human
             || peer.membership != Membership::Active
             || peer.display_name.is_empty()
-            || !seen.insert(peer.id.clone())
+            || !seen.insert(peer.id.as_str())
         {
             continue;
         }
@@ -45,11 +45,20 @@ pub fn without_dm(contacts: &[Contact], rows: &[Row]) -> usize {
 
 /// `HomeContact.merged`: the team by name, then connections, then agents, each id once.
 pub fn merged(team: &[Contact], connections: &[Contact], agents: &[Contact]) -> Vec<Contact> {
-    let mut members = team.to_vec();
-    members.sort_by(|a, b| standard_compare(&a.name, &b.name));
-    let mut ids: HashSet<String> = members.iter().map(|c| c.id.clone()).collect();
+    let mut members = Vec::with_capacity(team.len() + connections.len() + agents.len());
+    if team.iter().all(|c| c.name.is_ascii()) {
+        members.extend_from_slice(team);
+        members.sort_by(|a, b| standard_compare(&a.name, &b.name));
+    } else {
+        let mut keyed: Vec<(String, &Contact)> = team.iter().map(|c| (fold(&c.name), c)).collect();
+        keyed.sort_by(|(a, _), (b, _)| standard_compare_folded(a, b));
+        members.extend(keyed.into_iter().map(|(_, c)| c.clone()));
+    }
+    let mut ids: HashSet<&str> =
+        HashSet::with_capacity(team.len() + connections.len() + agents.len());
+    ids.extend(team.iter().map(|c| c.id.as_str()));
     for contact in connections.iter().chain(agents) {
-        if ids.insert(contact.id.clone()) {
+        if ids.insert(contact.id.as_str()) {
             members.push(contact.clone());
         }
     }
@@ -58,18 +67,22 @@ pub fn merged(team: &[Contact], connections: &[Contact], agents: &[Contact]) -> 
 
 /// `HomeContact.agents(in:me:)`: every agent in a Chief row, once.
 pub fn agents(rows: &[Row], me: &str) -> Vec<Contact> {
-    let mut seen = HashSet::new();
+    let mut seen: HashSet<&str> = HashSet::new();
     let mut out = Vec::new();
     for row in rows.iter().filter(|row| row.kind == RowKind::Chief) {
         for peer in &row.participants {
             if peer.id == me || peer.kind != ParticipantKind::Agent {
                 continue;
             }
-            let name = peer.visible_name();
-            if name.is_empty() || !seen.insert(peer.id.clone()) {
+            let name = peer.visible_name_str();
+            if name.is_empty() || !seen.insert(peer.id.as_str()) {
                 continue;
             }
-            out.push(Contact { id: peer.id.clone(), name, source: ContactSource::Agent });
+            out.push(Contact {
+                id: peer.id.clone(),
+                name: name.to_owned(),
+                source: ContactSource::Agent,
+            });
         }
     }
     out
@@ -80,13 +93,18 @@ pub fn main_first(contacts: &[Contact], rows: &[Row], main: Option<&str>) -> Vec
     let Some(row) = main.and_then(|main| rows.iter().find(|row| row.id == main)) else {
         return contacts.to_vec();
     };
-    let is_main = |c: &Contact| row.participants.iter().any(|p| p.id == c.id);
-    contacts
-        .iter()
-        .filter(|c| is_main(c))
-        .chain(contacts.iter().filter(|c| !is_main(c)))
-        .cloned()
-        .collect()
+    let main_ids: HashSet<&str> = row.participants.iter().map(|p| p.id.as_str()).collect();
+    let mut lead = Vec::with_capacity(contacts.len());
+    let mut tail = Vec::new();
+    for contact in contacts {
+        if main_ids.contains(contact.id.as_str()) {
+            lead.push(contact.clone());
+        } else {
+            tail.push(contact.clone());
+        }
+    }
+    lead.extend(tail);
+    lead
 }
 
 /// `HomeChiefRoster.groupMembers`: agents, then the team, then connections; never me.
@@ -96,14 +114,40 @@ pub fn group_members(
     main: Option<&str>,
     me: Option<&str>,
 ) -> Vec<Contact> {
-    let ordered: Vec<Contact> = main_first(contacts, rows, main)
-        .into_iter()
-        .filter(|c| Some(c.id.as_str()) != me)
-        .collect();
-    [ContactSource::Agent, ContactSource::Team, ContactSource::Connection]
-        .iter()
-        .flat_map(|source| ordered.iter().filter(move |c| c.source == *source).cloned())
-        .collect()
+    let main_ids: Option<HashSet<&str>> = main
+        .and_then(|main| rows.iter().find(|row| row.id == main))
+        .map(|row| row.participants.iter().map(|p| p.id.as_str()).collect());
+    let mut main_agents: Vec<&Contact> = Vec::new();
+    let mut other_agents: Vec<&Contact> = Vec::new();
+    let mut main_team: Vec<&Contact> = Vec::new();
+    let mut other_team: Vec<&Contact> = Vec::new();
+    let mut main_conns: Vec<&Contact> = Vec::new();
+    let mut other_conns: Vec<&Contact> = Vec::new();
+    for contact in contacts {
+        if Some(contact.id.as_str()) == me {
+            continue;
+        }
+        let is_main = main_ids.as_ref().is_some_and(|ids| ids.contains(contact.id.as_str()));
+        match (contact.source, is_main) {
+            (ContactSource::Agent, true) => main_agents.push(contact),
+            (ContactSource::Agent, false) => other_agents.push(contact),
+            (ContactSource::Team, true) => main_team.push(contact),
+            (ContactSource::Team, false) => other_team.push(contact),
+            (ContactSource::Connection, true) => main_conns.push(contact),
+            (ContactSource::Connection, false) => other_conns.push(contact),
+        }
+    }
+    let total = main_agents.len()
+        + other_agents.len()
+        + main_team.len()
+        + other_team.len()
+        + main_conns.len()
+        + other_conns.len();
+    let mut out = Vec::with_capacity(total);
+    for bucket in [main_agents, other_agents, main_team, other_team, main_conns, other_conns] {
+        out.extend(bucket.into_iter().cloned());
+    }
+    out
 }
 
 /// `HomeChiefDefault`: where a new Chief runs by default.
