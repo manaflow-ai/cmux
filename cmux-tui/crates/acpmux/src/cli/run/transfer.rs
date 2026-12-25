@@ -728,18 +728,17 @@ async fn abort_end(src: &mut MoveEnd<'_>, id: &str, begun: &Begun, e: anyhow::Er
     }
 }
 
-/// Whether the target took this move (its log has the `transferred_in` of `transfer_id`); `None`
-/// when it cannot say.
+/// Whether the target took this move (its log has a daemon-authored `transferred_in` of
+/// `transfer_id`); `None` when it cannot say.
 async fn landed(dst: &mut MoveEnd<'_>, id: &str, transfer_id: &str) -> Option<bool> {
     let kinds = json!({"sessionId": id, "afterSeq": 0, "kinds": ["transferred_in"]});
     match dst.call(method::MUX_EVENTS, kinds, Wait::Page, true).await {
-        Ok(page) => Some(
-            field(&page, "events")
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|e| *field(field(e, "msg"), "transferId") == transfer_id),
-        ),
+        Ok(page) => Some(field(&page, "events").as_array().into_iter().flatten().any(|e| {
+            // The daemon's own records only: an agent's update may carry any kind.
+            *field(e, "dir") == "mux"
+                && *field(e, "kind") == "transferred_in"
+                && *field(field(e, "msg"), "transferId") == transfer_id
+        })),
         Err(e) => {
             let m = e.to_string().to_lowercase();
             (m.contains("no session") || m.contains("not found")).then_some(false)

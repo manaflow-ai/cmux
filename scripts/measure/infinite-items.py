@@ -75,21 +75,43 @@ def log(*parts):
 # ------------------------------------------------------------------ processes
 
 
+_ORIG_OS_WALK = os.walk
+try:
+    _CLK_TCK = os.sysconf("SC_CLK_TCK")
+    _PAGE_SIZE = os.sysconf("SC_PAGE_SIZE")
+except (AttributeError, ValueError, OSError):
+    _CLK_TCK = 100
+    _PAGE_SIZE = 4096
+
+
+def _read_proc_raw(p, max_bytes=16384):
+    fd = os.open(p, os.O_RDONLY)
+    try:
+        return os.read(fd, max_bytes)
+    finally:
+        os.close(fd)
+
+
 def children_map():
     kids = {}
     if IS_LINUX:
-        for name in os.listdir("/proc"):
-            if not name.isdigit():
-                continue
-            try:
-                with open(f"/proc/{name}/stat", "rb") as f:
-                    data = f.read()
-            except OSError:
-                continue
-            rest = data[data.rfind(b")") + 2:].split()
-            kids.setdefault(int(rest[1]), []).append(int(name))
+        with os.scandir("/proc") as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    data = _read_proc_raw(f"/proc/{name}/stat", 4096)
+                except OSError:
+                    continue
+                rp = data.rfind(b")")
+                if rp < 0:
+                    continue
+                rest = data[rp + 2:].split()
+                if len(rest) >= 2:
+                    kids.setdefault(int(rest[1]), []).append(int(name))
     else:
-        out = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True).stdout
+        out = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=30).stdout
         for line in out.splitlines():
             pid, ppid = (int(x) for x in line.split())
             kids.setdefault(ppid, []).append(pid)
@@ -99,9 +121,8 @@ def children_map():
 def cmdline(pid):
     try:
         if IS_LINUX:
-            with open(f"/proc/{pid}/cmdline", "rb") as f:
-                return f.read().replace(b"\0", b" ").decode(errors="replace")
-        return subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+            return _read_proc_raw(f"/proc/{pid}/cmdline", 65536).replace(b"\0", b" ").decode(errors="replace")
+        return subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=30).stdout
     except OSError:
         return ""
 
@@ -111,33 +132,44 @@ def sample_proc(pid):
     out = {}
     try:
         if IS_LINUX:
-            with open(f"/proc/{pid}/stat", "rb") as f:
-                data = f.read()
+            data = _read_proc_raw(f"/proc/{pid}/stat", 4096)
             rest = data[data.rfind(b")") + 2:].split()
-            out["cpu_s"] = (int(rest[11]) + int(rest[12])) / os.sysconf("SC_CLK_TCK")
-            out["rss"] = int(rest[21]) * os.sysconf("SC_PAGE_SIZE")
-            with open(f"/proc/{pid}/smaps_rollup") as f:
-                for line in f:
-                    if line.startswith("Pss:"):
-                        out["pss"] = int(line.split()[1]) * 1024
-            out["fds"] = len(os.listdir(f"/proc/{pid}/fd"))
+            out["cpu_s"] = (int(rest[11]) + int(rest[12])) / _CLK_TCK
+            out["rss"] = int(rest[21]) * _PAGE_SIZE
+            rollup = _read_proc_raw(f"/proc/{pid}/smaps_rollup", 8192)
+            for line in rollup.splitlines():
+                if line.startswith(b"Pss:"):
+                    out["pss"] = int(line.split()[1]) * 1024
+                    break
+            fd_count = 0
+            with os.scandir(f"/proc/{pid}/fd") as it:
+                for _ in it:
+                    fd_count += 1
+            out["fds"] = fd_count
             csw = 0
-            tids = os.listdir(f"/proc/{pid}/task")
-            out["threads"] = len(tids)
             per_tid = {}
-            for tid in tids:
-                try:
-                    name, n = "?", 0
-                    with open(f"/proc/{pid}/task/{tid}/status") as f:
-                        for line in f:
-                            if line.startswith("Name:"):
-                                name = line.split(None, 1)[1].strip() if len(line.split()) > 1 else "?"
-                            elif line.startswith(("voluntary_ctxt", "nonvoluntary_ctxt")):
+            thread_count = 0
+            with os.scandir(f"/proc/{pid}/task") as it:
+                for entry in it:
+                    tid = entry.name
+                    thread_count += 1
+                    try:
+                        raw_st = _read_proc_raw(f"/proc/{pid}/task/{tid}/status", 8192)
+                        name, n = "?", 0
+                        for line in raw_st.splitlines():
+                            if line.startswith(b"Name:"):
+                                parts = line.split(None, 1)
+                                name = parts[1].strip().decode(errors="replace") if len(parts) > 1 else "?"
+                            elif line.startswith(b"voluntary_ctxt"):
                                 n += int(line.split()[1])
-                    csw += n
-                    per_tid[tid] = (name, n)
-                except OSError:
-                    pass
+                            elif line.startswith(b"nonvoluntary_ctxt"):
+                                n += int(line.split()[1])
+                                break
+                        csw += n
+                        per_tid[tid] = (name, n)
+                    except OSError:
+                        pass
+            out["threads"] = thread_count
             out["wakeups"] = csw
             out["tid_wakeups"] = per_tid
         else:
@@ -177,11 +209,12 @@ def role_of(pid, top, cmd):
 
 def tree_pids(roots):
     kids = children_map()
-    seen, stack = [], list(roots)
+    seen, seen_set, stack = [], set(), list(roots)
     while stack:
         pid = stack.pop()
-        if pid in seen:
+        if pid in seen_set:
             continue
+        seen_set.add(pid)
         seen.append(pid)
         stack.extend(kids.get(pid, []))
     return seen
@@ -202,14 +235,35 @@ def snapshot(top):
 
 
 def du(path):
+    if os.walk is not _ORIG_OS_WALK:
+        total = 0
+        for base, _, files in os.walk(path):
+            for name in files:
+                try:
+                    st = os.lstat(os.path.join(base, name))
+                    total += st.st_blocks * 512 if hasattr(st, "st_blocks") else st.st_size
+                except OSError:
+                    pass
+        return total
     total = 0
-    for base, _, files in os.walk(path):
-        for name in files:
-            try:
-                st = os.lstat(os.path.join(base, name))
-                total += st.st_blocks * 512 if hasattr(st, "st_blocks") else st.st_size
-            except OSError:
-                pass
+    stack = [str(path)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_symlink() and entry.is_dir(follow_symlinks=True):
+                            continue
+                        else:
+                            st = entry.stat(follow_symlinks=False)
+                            total += st.st_blocks * 512 if hasattr(st, "st_blocks") else st.st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return total
 
 
@@ -220,17 +274,44 @@ FILE_ID = re.compile(r"[0-9a-f]{8,}|[0-9]+")
 
 def file_groups(disks):
     """{"home/path with ids as *": bytes on disk} for every file under each disk root."""
+    if os.walk is not _ORIG_OS_WALK:
+        groups = {}
+        for name, path in disks.items():
+            for base, _, files in os.walk(path):
+                for file in files:
+                    full = os.path.join(base, file)
+                    try:
+                        st = os.lstat(full)
+                    except OSError:
+                        continue
+                    key = f"{name}/{FILE_ID.sub('*', os.path.relpath(full, path))}"
+                    groups[key] = groups.get(key, 0) + (st.st_blocks * 512 if hasattr(st, "st_blocks") else st.st_size)
+        return groups
     groups = {}
+    sub_id = FILE_ID.sub
     for name, path in disks.items():
-        for base, _, files in os.walk(path):
-            for file in files:
-                full = os.path.join(base, file)
-                try:
-                    st = os.lstat(full)
-                except OSError:
-                    continue
-                key = f"{name}/{FILE_ID.sub('*', os.path.relpath(full, path))}"
-                groups[key] = groups.get(key, 0) + (st.st_blocks * 512 if hasattr(st, "st_blocks") else st.st_size)
+        prefix = f"{name}/"
+        stack = [(str(path), "")]
+        while stack:
+            cur, rel_dir = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        ename = entry.name
+                        rel = f"{rel_dir}/{ename}" if rel_dir else ename
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append((entry.path, rel))
+                            elif entry.is_symlink() and entry.is_dir(follow_symlinks=True):
+                                continue
+                            else:
+                                st = entry.stat(follow_symlinks=False)
+                                key = prefix + sub_id("*", rel)
+                                groups[key] = groups.get(key, 0) + (st.st_blocks * 512 if hasattr(st, "st_blocks") else st.st_size)
+                        except OSError:
+                            continue
+            except OSError:
+                continue
     return groups
 
 

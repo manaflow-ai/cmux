@@ -27,12 +27,67 @@ use std::process::Command;
 /// Bumped when the key's preimage changes, so old and new keys never collide.
 pub const KEY_VERSION: &str = "golden-key/v2";
 
+#[derive(Debug, Clone)]
+enum RuleMatcher {
+    Exact(String),
+    DirSubtree(String),
+    AnySuffix(String),
+    Glob(Vec<String>),
+}
+
+impl RuleMatcher {
+    fn compile(pat: &str) -> Self {
+        let segs: Vec<String> = pat.split('/').map(str::to_string).collect();
+        let has_wild = |s: &str| s.as_bytes().iter().any(|&b| b == b'*' || b == b'?');
+        if segs.iter().all(|s| !has_wild(s)) {
+            return Self::Exact(pat.to_owned());
+        }
+        if let Some((last, prefix)) = segs.split_last()
+            && last == "**"
+            && !prefix.is_empty()
+            && prefix.iter().all(|s| !has_wild(s))
+        {
+            let mut prefix_slash = String::with_capacity(pat.len().saturating_sub(2));
+            for seg in prefix {
+                prefix_slash.push_str(seg);
+                prefix_slash.push('/');
+            }
+            return Self::DirSubtree(prefix_slash);
+        }
+        if let [first, second] = segs.as_slice()
+            && first == "**"
+            && let Some(suffix) = second.strip_prefix('*')
+            && !has_wild(suffix)
+        {
+            return Self::AnySuffix(suffix.to_owned());
+        }
+        Self::Glob(segs)
+    }
+
+    #[inline]
+    fn matches<'a>(&self, path: &'a str, segs: &mut Vec<&'a str>, split_done: &mut bool) -> bool {
+        match self {
+            Self::Exact(lit) => path == lit,
+            Self::DirSubtree(prefix_slash) => path.starts_with(prefix_slash.as_str()),
+            Self::AnySuffix(suffix) => path.ends_with(suffix.as_str()),
+            Self::Glob(pat) => {
+                if !*split_done {
+                    segs.clear();
+                    segs.extend(path.split('/'));
+                    *split_done = true;
+                }
+                glob_segments(pat, segs)
+            }
+        }
+    }
+}
+
 /// One family from the inputs file.
 #[derive(Debug, Clone)]
 pub struct Family {
     pub name: String,
     pub variants: Vec<String>,
-    rules: Vec<(bool, Vec<String>)>,
+    rules: Vec<(bool, RuleMatcher)>,
     canonical: String,
 }
 
@@ -104,7 +159,7 @@ impl Family {
                 if pat.is_empty() || pat.starts_with('/') {
                     return Err(format!("family {name}: bad path {p:?}"));
                 }
-                Ok((neg, pat.split('/').map(str::to_string).collect()))
+                Ok((neg, RuleMatcher::compile(pat)))
             })
             .collect::<Result<_, String>>()?;
         Ok(Family { name: name.to_string(), variants, rules, canonical: canonical_json(entry) })
@@ -112,14 +167,18 @@ impl Family {
 
     /// Whether the family reads this repository path (the last matching rule wins).
     pub fn wants(&self, path: &str) -> bool {
-        let segs: Vec<&str> = path.split('/').collect();
-        let mut keep = false;
-        for (neg, pat) in &self.rules {
-            if glob_segments(pat, &segs) {
-                keep = !neg;
+        let mut segs = Vec::new();
+        self.wants_with_buf(path, &mut segs)
+    }
+
+    fn wants_with_buf<'p>(&self, path: &'p str, segs: &mut Vec<&'p str>) -> bool {
+        let mut split_done = false;
+        for (neg, matcher) in self.rules.iter().rev() {
+            if matcher.matches(path, segs, &mut split_done) {
+                return !*neg;
             }
         }
-        keep
+        false
     }
 
     /// The variant to key by: `default` when the family has none and none was asked for.
@@ -147,11 +206,24 @@ impl Family {
         extras: &[String],
     ) -> Result<InputKey, String> {
         let mut h = Sha256::new();
-        h.update(format!("{KEY_VERSION}\n{}\n{variant}\n{}\n", self.name, self.canonical));
+        h.update(KEY_VERSION.as_bytes());
+        h.update(b"\n");
+        h.update(self.name.as_bytes());
+        h.update(b"\n");
+        h.update(variant.as_bytes());
+        h.update(b"\n");
+        h.update(self.canonical.as_bytes());
+        h.update(b"\n");
         let mut files = 0;
+        let mut segs: Vec<&str> = Vec::new();
         for (mode, blob, path) in rows {
-            if self.wants(path) {
-                h.update(format!("{mode} {blob} {path}\n"));
+            if self.wants_with_buf(path, &mut segs) {
+                h.update(mode.as_bytes());
+                h.update(b" ");
+                h.update(blob.as_bytes());
+                h.update(b" ");
+                h.update(path.as_bytes());
+                h.update(b"\n");
                 files += 1;
             }
         }
@@ -159,12 +231,14 @@ impl Family {
             return Err(format!("family {}: no file matches its paths", self.name));
         }
         let mut extras: Vec<&String> = extras.iter().collect();
-        extras.sort();
+        extras.sort_unstable();
         for e in extras {
             if e.contains('\n') {
                 return Err(format!("family {}: an extra input holds a newline", self.name));
             }
-            h.update(format!("extra {e}\n"));
+            h.update(b"extra ");
+            h.update(e.as_bytes());
+            h.update(b"\n");
         }
         Ok(InputKey {
             family: self.name.clone(),
@@ -228,14 +302,28 @@ pub fn input_key(
     rev: &str,
     extras: &[String],
 ) -> Result<InputKey, String> {
-    let rows = tree_rows(repo, rev)?;
-    family
-        .key_over(
-            variant,
-            rows.iter().map(|(m, b, p)| (m.as_str(), b.as_str(), p.as_str())),
-            extras,
-        )
-        .map_err(|e| format!("{e} at {rev}"))
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["ls-tree", "-r", "-z", "--full-tree", rev])
+        .output()
+        .map_err(|e| format!("git: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("git ls-tree {rev}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    let text = String::from_utf8(out.stdout)
+        .map_err(|_| "git ls-tree: a path is not UTF-8".to_string())?;
+    let mut rows: Vec<(&str, &str, &str)> = Vec::new();
+    for item in text.split('\0').filter(|s| !s.is_empty()) {
+        let (meta, path) =
+            item.split_once('\t').ok_or_else(|| format!("git ls-tree: bad row {item:?}"))?;
+        let mut parts = meta.split(' ');
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(mode), Some(_kind), Some(blob)) => rows.push((mode, blob, path)),
+            _ => return Err(format!("git ls-tree: bad row {item:?}")),
+        }
+    }
+    family.key_over(variant, rows, extras).map_err(|e| format!("{e} at {rev}"))
 }
 
 /// Where one key's goldens live under a store root: `ROOT/<family>/<variant>/<key>`.
@@ -264,17 +352,36 @@ fn glob_segments(pat: &[String], path: &[&str]) -> bool {
 }
 
 fn glob_name(pat: &[u8], name: &[u8]) -> bool {
-    match pat.split_first() {
-        None => name.is_empty(),
-        Some((b'*', rest)) => {
-            (0..=name.len()).any(|i| name.get(i..).is_some_and(|tail| glob_name(rest, tail)))
+    let (mut pi, mut ni) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ni = 0usize;
+    while ni < name.len() {
+        match pat.get(pi) {
+            Some(&b'*') => {
+                star_pi = Some(pi);
+                pi += 1;
+                star_ni = ni;
+            }
+            Some(&b'?') => {
+                pi += 1;
+                ni += 1;
+            }
+            Some(&pc) if name.get(ni) == Some(&pc) => {
+                pi += 1;
+                ni += 1;
+            }
+            _ => {
+                let Some(sp) = star_pi else { return false };
+                star_ni += 1;
+                ni = star_ni;
+                pi = sp + 1;
+            }
         }
-        Some((b'?', rest)) => name.split_first().is_some_and(|(_, tail)| glob_name(rest, tail)),
-        Some((c, rest)) => match name.split_first() {
-            Some((n, tail)) => n == c && glob_name(rest, tail),
-            None => false,
-        },
     }
+    while pat.get(pi) == Some(&b'*') {
+        pi += 1;
+    }
+    pi == pat.len()
 }
 
 /// JSON with object keys sorted at every depth and no whitespace, so the key does not depend on how the

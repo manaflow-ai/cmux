@@ -56,10 +56,54 @@ mod sqlite_reader {
     use crate::watch::sidecar;
     use rusqlite::types::ValueRef;
     use rusqlite::{Connection, OpenFlags};
-    use std::collections::{BTreeMap, HashSet};
+    use std::collections::HashMap;
     use std::io;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// Bitmask of Chromium `cookies` table columns read by this crate.
+    /// Avoids allocating a `HashSet<String>` of ~20 column names on every scan.
+    #[derive(Clone, Copy, Default)]
+    pub(crate) struct CookieColumns(u16);
+
+    impl CookieColumns {
+        pub(crate) const HOST_KEY: u16 = 1 << 0;
+        pub(crate) const ENCRYPTED_VALUE: u16 = 1 << 1;
+        pub(crate) const IS_SECURE: u16 = 1 << 2;
+        pub(crate) const SECURE: u16 = 1 << 3;
+        pub(crate) const IS_HTTPONLY: u16 = 1 << 4;
+        pub(crate) const HTTPONLY: u16 = 1 << 5;
+        pub(crate) const SAMESITE: u16 = 1 << 6;
+        pub(crate) const HAS_EXPIRES: u16 = 1 << 7;
+        pub(crate) const TOP_FRAME_SITE_KEY: u16 = 1 << 8;
+        pub(crate) const NAME: u16 = 1 << 9;
+        pub(crate) const PATH: u16 = 1 << 10;
+        pub(crate) const CREATION_UTC: u16 = 1 << 11;
+
+        #[inline]
+        pub(crate) fn has(self, mask: u16) -> bool {
+            self.0 & mask == mask
+        }
+
+        fn mark(&mut self, name: &[u8]) {
+            let bit = match name {
+                b"host_key" => Self::HOST_KEY,
+                b"encrypted_value" => Self::ENCRYPTED_VALUE,
+                b"is_secure" => Self::IS_SECURE,
+                b"secure" => Self::SECURE,
+                b"is_httponly" => Self::IS_HTTPONLY,
+                b"httponly" => Self::HTTPONLY,
+                b"samesite" => Self::SAMESITE,
+                b"has_expires" => Self::HAS_EXPIRES,
+                b"top_frame_site_key" => Self::TOP_FRAME_SITE_KEY,
+                b"name" => Self::NAME,
+                b"path" => Self::PATH,
+                b"creation_utc" => Self::CREATION_UTC,
+                _ => 0,
+            };
+            self.0 |= bit;
+        }
+    }
 
     /// The fingerprint of the Chromium `Cookies` database at `database`.
     pub fn fingerprint(database: &Path) -> Result<Scan, ScanError> {
@@ -68,25 +112,37 @@ mod sqlite_reader {
 
     /// The fingerprint of an open Chromium cookie store.
     pub fn read(conn: &Connection) -> Result<Scan, ScanError> {
-        let columns = columns(conn)?;
-        if !columns.contains("host_key") || !columns.contains("encrypted_value") {
+        let cols = columns(conn)?;
+        if !cols.has(CookieColumns::HOST_KEY | CookieColumns::ENCRYPTED_VALUE) {
             return Err(ScanError::Unreadable("not a Chromium cookies table".to_owned()));
         }
-        let pick = |names: &[&'static str], fallback: &'static str| {
-            names.iter().copied().find(|name| columns.contains(*name)).unwrap_or(fallback)
+        let secure = if cols.has(CookieColumns::IS_SECURE) {
+            "is_secure"
+        } else if cols.has(CookieColumns::SECURE) {
+            "secure"
+        } else {
+            "0"
         };
-        let secure = pick(&["is_secure", "secure"], "0");
-        let http_only = pick(&["is_httponly", "httponly"], "0");
-        let same_site = pick(&["samesite"], "-1");
-        let has_expires = pick(&["has_expires"], "1");
-        let partition = pick(&["top_frame_site_key"], "''");
+        let http_only = if cols.has(CookieColumns::IS_HTTPONLY) {
+            "is_httponly"
+        } else if cols.has(CookieColumns::HTTPONLY) {
+            "httponly"
+        } else {
+            "0"
+        };
+        let same_site = if cols.has(CookieColumns::SAMESITE) { "samesite" } else { "-1" };
+        let has_expires = if cols.has(CookieColumns::HAS_EXPIRES) { "has_expires" } else { "1" };
+        let partition =
+            if cols.has(CookieColumns::TOP_FRAME_SITE_KEY) { "top_frame_site_key" } else { "''" };
         let sql = format!(
             "SELECT host_key, {partition}, name, path, value, encrypted_value, expires_utc, \
          {has_expires}, {secure}, {http_only}, {same_site} FROM cookies"
         );
         let mut statement = conn.prepare(&sql).map_err(|e| sqlite("query", &e))?;
         let mut rows = statement.query([]).map_err(|e| sqlite("query", &e))?;
-        let mut hosts: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+        // Group in a `HashMap` and probe with borrowed `&str` so existing hosts
+        // incur zero `String` allocations per cookie row.
+        let mut hosts: HashMap<String, Vec<u64>> = HashMap::new();
         let mut scan = Scan { fingerprint: Fingerprint::new(), rows: 0, partitioned: 0 };
         while let Some(row) = rows.next().map_err(|e| sqlite("query", &e))? {
             let partitioned = match row.get_ref(1).map_err(|e| sqlite("row", &e))? {
@@ -97,19 +153,27 @@ mod sqlite_reader {
                 scan.partitioned = scan.partitioned.saturating_add(1);
                 continue;
             }
-            let host = match row.get_ref(0).map_err(|e| sqlite("row", &e))? {
-                ValueRef::Text(text) => String::from_utf8_lossy(text).into_owned(),
-                _ => String::new(),
-            };
             let mut cookie = Fnv::new();
             for column in 2..=10 {
                 hash_value(&mut cookie, row.get_ref(column).map_err(|e| sqlite("row", &e))?);
             }
-            hosts.entry(host).or_default().push(cookie.finish());
+            let digest = cookie.finish();
+            match row.get_ref(0).map_err(|e| sqlite("row", &e))? {
+                ValueRef::Text(text) => match std::str::from_utf8(text) {
+                    Ok(host) => push_host(&mut hosts, host, digest),
+                    Err(_) => {
+                        let lossy = String::from_utf8_lossy(text);
+                        push_host(&mut hosts, lossy.as_ref(), digest);
+                    }
+                },
+                _ => push_host(&mut hosts, "", digest),
+            }
             scan.rows = scan.rows.saturating_add(1);
         }
         for (host, mut cookies) in hosts {
-            cookies.sort_unstable();
+            if cookies.len() > 1 {
+                cookies.sort_unstable();
+            }
             let mut hash = Fnv::new();
             hash.u64(u64::try_from(cookies.len()).unwrap_or(u64::MAX));
             for cookie in cookies {
@@ -120,38 +184,50 @@ mod sqlite_reader {
         Ok(scan)
     }
 
+    #[inline]
+    fn push_host(hosts: &mut HashMap<String, Vec<u64>>, host: &str, digest: u64) {
+        if let Some(bucket) = hosts.get_mut(host) {
+            bucket.push(digest);
+        } else {
+            hosts.insert(host.to_owned(), vec![digest]);
+        }
+    }
+
     /// One column's value with its type, so `NULL`, `0` and `''` differ.
+    #[inline]
     fn hash_value(hash: &mut Fnv, value: ValueRef<'_>) {
         match value {
-            ValueRef::Null => hash.bytes(&[0]),
+            ValueRef::Null => hash.byte(0),
             ValueRef::Integer(int) => {
-                hash.bytes(&[1]);
+                hash.byte(1);
                 hash.bytes(&int.to_le_bytes());
             }
             ValueRef::Real(real) => {
-                hash.bytes(&[2]);
+                hash.byte(2);
                 hash.bytes(&real.to_bits().to_le_bytes());
             }
             ValueRef::Text(text) => {
-                hash.bytes(&[3]);
+                hash.byte(3);
                 hash.field(text);
             }
             ValueRef::Blob(blob) => {
-                hash.bytes(&[4]);
+                hash.byte(4);
                 hash.field(blob);
             }
         }
     }
 
-    pub(crate) fn columns(conn: &Connection) -> Result<HashSet<String>, ScanError> {
+    pub(crate) fn columns(conn: &Connection) -> Result<CookieColumns, ScanError> {
         let mut statement =
             conn.prepare("PRAGMA table_info(cookies)").map_err(|e| sqlite("schema", &e))?;
-        let names = statement
-            .query_map([], |row| row.get::<_, String>(1))
-            .map_err(|e| sqlite("schema", &e))?
-            .collect::<Result<HashSet<_>, _>>()
-            .map_err(|e| sqlite("schema", &e))?;
-        Ok(names)
+        let mut rows = statement.query([]).map_err(|e| sqlite("schema", &e))?;
+        let mut cols = CookieColumns::default();
+        while let Some(row) = rows.next().map_err(|e| sqlite("schema", &e))? {
+            if let ValueRef::Text(name) = row.get_ref(1).map_err(|e| sqlite("schema", &e))? {
+                cols.mark(name);
+            }
+        }
+        Ok(cols)
     }
 
     /// A short reason from SQLite's error code (its messages can carry a path).
@@ -214,6 +290,11 @@ mod sqlite_reader {
             let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
             let conn = Connection::open_with_flags(self.database(), flags)
                 .map_err(|e| sqlite("open", &e))?;
+            // The snapshot is a private disposable copy deleted on Drop:
+            // skip fsyncs on hot-journal rollback / WAL replay and avoid
+            // per-statement POSIX lock churn.
+            let _ =
+                conn.execute_batch("PRAGMA synchronous = OFF; PRAGMA locking_mode = EXCLUSIVE;");
             read(&conn)
         }
     }
@@ -263,7 +344,7 @@ mod sqlite_reader {
 }
 
 #[cfg(feature = "full")]
-pub(crate) use sqlite_reader::{Snapshot, columns, sqlite};
+pub(crate) use sqlite_reader::{CookieColumns, Snapshot, columns, sqlite};
 #[cfg(all(test, feature = "full"))]
 use sqlite_reader::{create_new_private_dir, fresh_private_dir};
 #[cfg(feature = "full")]

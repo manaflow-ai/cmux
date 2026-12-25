@@ -33,7 +33,7 @@ cmux-wg = { path = "../cmux-wg" }
 getrandom = "0.3"
 tokio = { version = "1", features = ["macros", "rt", "sync"] }
 x25519-dalek = { version = "2", features = ["static_secrets"] }
-zeroize = "1"
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 # The bench decoder only (OpenH264 from source never ships in the host).
 openh264 = { version = "0.9", default-features = false, features = ["source"], optional = true }
 # VP9 and AV1 for measurement (features `vp9`, `av1`).

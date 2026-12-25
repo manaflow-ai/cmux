@@ -2401,12 +2401,8 @@ async fn dispatch_method(
             let reply = cmux_tailnet_front::PlacementReply::from(&applied);
             serde_json::to_value(reply).map_err(|e| RpcError::internal(e.to_string()))
         }
-        // `listCounts`: only what `acpmux ls --json` reads (`Hub::list_counts`), skipping the full
-        // status's budgeted host, disk and agent reads; an older daemon sends the full status.
-        method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => {
-            Ok(hub.list_counts())
-        }
-        method::MUX_STATUS => Ok(super::shutdown_drain::status(hub).await),
+        // Lightweight modes (`listCounts`, `hostPressure`, `omitPeers`) run in `shutdown_drain::status_for`.
+        method::MUX_STATUS => Ok(super::shutdown_drain::status_for(hub, &params).await),
         // A heap profile (`heap_profile.rs`); the local socket only.
         method::MUX_HEAP_PROFILE => {
             if conn.origin != Origin::Local {
@@ -3949,11 +3945,11 @@ async fn dispatch_method(
             if restart {
                 hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst);
             }
-            hub.stop_idle_reaper();
-            // Committed only here, with no await before the stop is woken: a request that failed
-            // above leaves nothing armed for a later stop. Listeners already handed to a
-            // take-over start are that process's to serve: this stop then does not exec in place.
+            // Committed before waking `hub.shutdown` (including via `stop_idle_reaper()`):
+            // otherwise the daemon loop can reach `handoff::confirm()` first and turn a checked
+            // restart into a plain exit. Handed listeners stay with the take-over process.
             let handoff = checked && handed.is_empty() && crate::daemon::commit_handoff();
+            hub.stop_idle_reaper();
             hub.shutdown.notify_waiters();
             hub.shutdown.notify_one();
             let kept = if end_agents {

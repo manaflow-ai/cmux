@@ -179,7 +179,8 @@ pub fn push(
     }
     let draft = Draft { id: new_id(), text: text.to_owned(), attachments, at: now_ms };
     // Only a draft `stash_get` can answer whole is kept.
-    let whole = serde_json::to_vec(&draft).map_err(|e| RpcError::internal(e.to_string()))?.len();
+    let whole = crate::hub::page_bytes::serialized_bytes(&draft)
+        .map_err(|e| RpcError::internal(e.to_string()))?;
     if whole + REPLY_SLACK > crate::rpc::MAX_MESSAGE_BYTES {
         return Err(RpcError::invalid_params(format!(
             "the draft is too large to stash (more than {} MiB); it stays in the prompt",

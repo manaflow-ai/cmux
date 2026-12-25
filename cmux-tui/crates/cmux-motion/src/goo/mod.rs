@@ -60,8 +60,11 @@ impl Point {
         Point::new(self.x * s, self.y * s)
     }
 
+    #[inline]
     pub(crate) fn len(self) -> f64 {
-        self.x.hypot(self.y)
+        // Coordinates are clamped to ±GOO_COORD_MAX (1e6), so x^2 + y^2 stays
+        // well inside normal f64 range without needing libm hypot's scaling.
+        (self.x * self.x + self.y * self.y).sqrt()
     }
 
     pub(crate) fn lerp(self, o: Point, t: f64) -> Point {

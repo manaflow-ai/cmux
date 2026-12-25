@@ -205,19 +205,29 @@ _WALK_SKIP_DIRS = frozenset({
 
 def walk(root, base, suffixes):
     root_norm = os.path.normpath(root)
-    root_prefix = root_norm.rstrip(os.sep) + os.sep
-    prefix_len = len(root_prefix)
     top = os.path.join(root_norm, base)
-    for directory, dirs, files in os.walk(top):
-        # Galleries and prototypes are dev surfaces that compare looks; they draw what they compare.
-        dirs[:] = [d for d in dirs if d not in _WALK_SKIP_DIRS]
-        for name in files:
-            if name.endswith(suffixes) and ".test." not in name and ".spec." not in name and ".gallery" not in name:
-                path = os.path.join(directory, name)
-                rel = path[prefix_len:] if path.startswith(root_prefix) else os.path.relpath(path, root)
-                if os.sep != "/":
-                    rel = rel.replace(os.sep, "/")
-                yield rel, path
+    if not os.path.isdir(top):
+        return
+    base_clean = base.strip("/")
+    init_prefix = f"{base_clean}/" if base_clean and base_clean != "." else ""
+    stack = [(top, init_prefix)]
+    while stack:
+        cur, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in _WALK_SKIP_DIRS:
+                                stack.append((entry.path, f"{rel_prefix}{name}/"))
+                            continue
+                    except OSError:
+                        continue
+                    if name.endswith(suffixes) and ".test." not in name and ".spec." not in name and ".gallery" not in name:
+                        yield f"{rel_prefix}{name}", entry.path
+        except OSError:
+            pass
 
 
 def _scan_radius_chunk(chunk):

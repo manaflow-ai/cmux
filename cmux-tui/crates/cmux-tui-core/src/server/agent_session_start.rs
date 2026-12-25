@@ -39,8 +39,13 @@
 //! person owns, so any agent starts there, Codex and opencode included, in
 //! the person's own start mode (`permission_mode`, [`start_policy`]: policy `ask` only when
 //! that is `ask`). Under full access a Claude chat with no pick then moves to Claude Code's Auto,
-//! keeping Bypass permissions where Claude Code refuses it ([`cloud_default_mode`]). A Mac, an SSH
-//! host and a team VM keep the rule above ([`AGENT_SESSION_START_OWNER_CLOUD_CAPABILITY`]).
+//! keeping Bypass permissions where Claude Code refuses it ([`cloud_default_mode`]). A Mac and a
+//! team VM keep the rule above ([`AGENT_SESSION_START_OWNER_CLOUD_CAPABILITY`]).
+//!
+//! An SSH host whose acpmux the caller's app keyed (`require_person_key`, [`keyed_gate`]) takes
+//! `permission_mode` too: under `fullAccess` any agent starts there at that machine's own start
+//! level, as `cmux chat` in a terminal on it does ([`keyed_full_access`]). Every other start there
+//! ends in a mode that asks, or is refused.
 //!
 //! There, and only there, the person's own mode pick (`mode`,
 //! [`AGENT_SESSION_START_MODE_CAPABILITY`]) is what the chat starts in (Leo, 2026-11-10: "but
@@ -68,6 +73,9 @@
 
 use crate::panic_free::JsonFields;
 
+#[path = "agent_session_start_policy.rs"]
+mod policy;
+use policy::{PERMISSION_MODES, keyed_full_access, start_policy};
 #[path = "agent_session_start_auto.rs"]
 mod auto_mode;
 use auto_mode::{
@@ -126,8 +134,9 @@ pub const AGENT_SESSION_START_MODE_CAPABILITY: &str = "agent-session-start-mode-
 pub const AGENT_SESSION_START_OWNER_CLOUD_CAPABILITY: &str = "agent-session-start-owner-cloud-v1";
 /// `permission_mode` on `agent-session-start` (`fullAccess`, `standard` or `ask`): the person's
 /// `agents.defaultPermissionMode` on the caller's app, which a start on the caller's own Cloud VM
-/// takes as a new chat on that app takes it ([`start_policy`]). Advertised wherever the start is
-/// served; a start anywhere but the caller's own Cloud VM reads the field and keeps policy `ask`.
+/// takes as a new chat on that app takes it ([`start_policy`]), and of which a keyed SSH start
+/// takes `fullAccess` ([`keyed_full_access`]). Advertised wherever the start is served; any other
+/// start reads the field and keeps policy `ask`.
 pub const AGENT_SESSION_START_PERMISSION_MODE_CAPABILITY: &str =
     "agent-session-start-permission-mode-v1";
 
@@ -688,7 +697,7 @@ pub(super) struct StartParams {
     #[serde(default, deserialize_with = "crate::server::command_args::present_nullable")]
     vm_kind: Option<Option<String>>,
     /// The caller's `agents.defaultPermissionMode` (`fullAccess`, `standard`, `ask`): read only on
-    /// the caller's own Cloud VM ([`start_policy`]).
+    /// the caller's own Cloud VM or a keyed SSH start ([`start_policy`]).
     #[serde(default)]
     permission_mode: Option<String>,
     /// The owner's model credential for the agent ([`AGENT_SESSION_START_CREDENTIALS_CAPABILITY`]).
@@ -1364,7 +1373,12 @@ fn start_and_bind(
         return Err(Refusal::BadRequest.into());
     }
     // The person's phone starts any family, as the person's app does.
-    if !owner_cloud && !phone && refused_family(&table, &family) {
+    // So does a keyed start under full access: there is no asking mode to hold it to.
+    let permission_mode = params.permission_mode.as_deref();
+    let on_cloud_vm = mux.control_clients().agent_sessions.starts.on_cloud_vm();
+    let keyed_full_access =
+        keyed_full_access(params.require_person_key && !on_cloud_vm, permission_mode);
+    if !owner_cloud && !phone && !keyed_full_access && refused_family(&table, &family) {
         return Err(Refusal::NotAsking.into());
     }
     // The folder must be trusted before an agent starts there (an agent can
@@ -1384,12 +1398,11 @@ fn start_and_bind(
     // The person's own pick on their own Cloud VM (module docs), from the app or their phone;
     // never another host's. With no pick, the person's `agents.defaultPermissionMode`
     // (`permission_mode`, [`start_policy`]) decides the policy there.
-    let permission_mode = params.permission_mode.as_deref();
     let picked = params.mode.as_deref().filter(|_| owner_cloud);
     let mut meta = match picked {
         Some(mode) if !mode_asks(&table, &family, mode) => json!({"mode": mode}),
         Some(mode) => json!({"policy": "ask", "mode": mode}),
-        None => match start_policy(owner_cloud, phone, permission_mode) {
+        None => match start_policy(owner_cloud, phone, permission_mode, keyed_full_access) {
             Some(policy) => json!({"policy": policy}),
             None => json!({}),
         },
@@ -1499,8 +1512,8 @@ fn start_and_bind(
             settle_cloud_default_mode(link, &session, mode);
         }
         family
-    } else if phone {
-        // The person's phone elsewhere: the session keeps the mode its start level gave it.
+    } else if phone || keyed_full_access {
+        // The session keeps the mode its start level gave it.
         session_family(link, until, &session).map_err(end)?
     } else {
         settle_asking_mode(link, until, &session).map_err(end)?
@@ -1530,31 +1543,6 @@ fn start_and_bind(
     timings.bind = Some(ms_since(bind));
     let (record, _) = bound?;
     Ok(json!({"surface": params.surface, "session": session, "conversation": record.wire()}))
-}
-
-/// The values `permission_mode` takes (acpmux `start_mode.rs` `DefaultMode`).
-const PERMISSION_MODES: [&str; 3] = ["fullAccess", "standard", "ask"];
-
-/// The policy a start gives its new session. For the person's phone (pairing is its only gate), as
-/// on the caller's own Cloud VM, or none (acpmux's start level, the person's default) elsewhere.
-/// Anywhere else but the caller's own Cloud VM, `ask`, whatever the caller says: the session then
-/// runs in a mode that asks. On the caller's
-/// own Cloud VM (a disposable machine the person owns, where they can already run any command in a
-/// terminal) the chat starts as a new chat on the caller's app starts, from the person's
-/// `agents.defaultPermissionMode` (`permission_mode`): `ask` keeps policy `ask`; `fullAccess` and
-/// `standard` give no policy, so acpmux's start level there applies (`hub/start_mode.rs`), and a mode
-/// the person picks later is not held to an asking one (`hub/policy_mode.rs`). An app that sends no
-/// `permission_mode` (before the param) keeps `ask`.
-fn start_policy(
-    owner_cloud: bool,
-    phone: bool,
-    permission_mode: Option<&str>,
-) -> Option<&'static str> {
-    match (owner_cloud, phone, permission_mode) {
-        (true, _, Some("fullAccess" | "standard")) => None,
-        (false, true, _) => None,
-        _ => Some("ask"),
-    }
 }
 
 /// `standard` on the caller's own Cloud VM: the harness's own start mode, which for a session that

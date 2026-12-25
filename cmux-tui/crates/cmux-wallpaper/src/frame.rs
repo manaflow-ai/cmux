@@ -84,36 +84,63 @@ fn flag(b: bool) -> f32 {
 /// so no frame hands the GPU a NaN.
 pub fn pack_frame(input: &FrameInput) -> [f32; FRAME_FLOATS] {
     let i = input;
-    let rgb1 = |c: [f32; 3]| [finite(c[0]), finite(c[1]), finite(c[2]), 1.0];
-    let [ink, paper, accent] = [rgb1(i.ink), rgb1(i.paper), rgb1(i.accent)];
-    let p = i.params.map(finite);
-    let rows: [[f32; 4]; 11] = [
-        [finite(i.time), finite(i.delta), finite(i.frame_number), flag(i.still)],
-        [finite(i.width), finite(i.height), finite(i.backing_scale), finite(i.seed)],
-        [finite(i.pointer_x), finite(i.pointer_y), finite(i.velocity_x), finite(i.velocity_y)],
-        [
+    let [ir, ig, ib] = i.ink;
+    let [pr, pg, pb] = i.paper;
+    let [ar, ag, ab] = i.accent;
+    let [p0, p1, p2, p3, p4, p5, p6, p7] = i.params;
+    let mut out = [0.0; FRAME_FLOATS];
+    if let Some(head) = out.get_mut(..TRAIL_START) {
+        head.copy_from_slice(&[
+            finite(i.time),
+            finite(i.delta),
+            finite(i.frame_number),
+            flag(i.still),
+            finite(i.width),
+            finite(i.height),
+            finite(i.backing_scale),
+            finite(i.seed),
+            finite(i.pointer_x),
+            finite(i.pointer_y),
+            finite(i.velocity_x),
+            finite(i.velocity_y),
             finite(i.presence).clamp(0.0, 1.0),
             finite(i.since_moved).clamp(0.0, MAX_SINCE_MOVED),
             flag(i.button_down),
             flag(i.dark),
-        ],
-        ink,
-        paper,
-        accent,
-        [p[0], p[1], p[2], p[3]],
-        [p[4], p[5], p[6], p[7]],
-        [
+            finite(ir),
+            finite(ig),
+            finite(ib),
+            1.0,
+            finite(pr),
+            finite(pg),
+            finite(pb),
+            1.0,
+            finite(ar),
+            finite(ag),
+            finite(ab),
+            1.0,
+            finite(p0),
+            finite(p1),
+            finite(p2),
+            finite(p3),
+            finite(p4),
+            finite(p5),
+            finite(p6),
+            finite(p7),
             finite(i.activity).clamp(0.0, 1.0),
             finite(i.since_agent_event).clamp(0.0, MAX_SINCE_MOVED),
             finite(i.agent_events).clamp(0.0, f32::from(AGENT_EVENT_WRAP)),
             0.0,
-        ],
-        [finite(i.grade).clamp(0.0, 1.0), 0.0, 0.0, 0.0],
-    ];
-    let trail = i.trail.iter().flatten().map(|v| finite(*v));
-    let mut out = [0.0; FRAME_FLOATS];
-    for (slot, v) in out.iter_mut().zip(rows.iter().flatten().copied().chain(trail)) {
-        *slot = v;
+            finite(i.grade).clamp(0.0, 1.0),
+            0.0,
+            0.0,
+            0.0,
+        ]);
+    }
+    if let Some(tail) = out.get_mut(TRAIL_START..) {
+        for (dst, &[x, y, age, valid]) in tail.chunks_exact_mut(4).zip(&i.trail) {
+            dst.copy_from_slice(&[finite(x), finite(y), finite(age), finite(valid)]);
+        }
     }
     out
 }
@@ -232,7 +259,10 @@ impl PointerState {
         let decay = (-VELOCITY_DECAY * dt).exp();
         self.vx *= decay;
         self.vy *= decay;
-        if self.vx.hypot(self.vy) < VELOCITY_REST || !self.vx.is_finite() || !self.vy.is_finite() {
+        if !self.vx.is_finite()
+            || !self.vy.is_finite()
+            || self.vx * self.vx + self.vy * self.vy < VELOCITY_REST * VELOCITY_REST
+        {
             self.vx = 0.0;
             self.vy = 0.0;
         }

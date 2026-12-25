@@ -74,14 +74,36 @@ def _scan_temp_files_chunk(paths):
 
 def check(roots):
     paths = []
+    sources_seg = os.sep + "Sources" + os.sep
     for root in roots:
-        for dirpath, dirs, files in os.walk(root):
-            dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
-            if os.sep + "Sources" + os.sep not in dirpath + os.sep:
+        root_str = os.fspath(root)
+        if not os.path.isdir(root_str):
+            continue
+        stack = [(root_str, sources_seg in (root_str + os.sep))]
+        while stack:
+            cur, in_sources = stack.pop()
+            subdirs = []
+            swifts = []
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in _SKIP_DIRS:
+                                    subdirs.append((entry.path, in_sources or name == "Sources"))
+                            elif in_sources and name.endswith(".swift"):
+                                swifts.append(entry.path)
+                        except OSError:
+                            pass
+            except OSError:
                 continue
-            for filename in sorted(files):
-                if filename.endswith(".swift"):
-                    paths.append(os.path.join(dirpath, filename))
+            if swifts:
+                swifts.sort()
+                paths.extend(swifts)
+            if subdirs:
+                for item in reversed(subdirs):
+                    stack.append(item)
     workers = min(os.cpu_count() or 1, 8)
     if (
         len(paths) >= 256

@@ -18,7 +18,10 @@
 
 use super::incognito_remote::{Conn, app, create, v2};
 use super::*;
-use crate::server::cmd_subscribe::SIDEBAR_DOC_DELTAS_CAPABILITY;
+use crate::server::cmd_subscribe::{Judged, SIDEBAR_DOC_DELTAS_CAPABILITY, SidebarDocFollower};
+use crate::server::incognito_remote::{
+    fail_ephemeral_reads_for_test, failed_ephemeral_reads_for_test,
+};
 use crate::server::personal::LIST_PERSONAL_KNOWN_CAPABILITY;
 use cmux_layout_reducer::sidebar_doc::mirror::Mirror;
 use flate2::Compression;
@@ -527,6 +530,116 @@ fn a_remote_devices_changed_rows_leave_out_an_incognito_workspace() {
         held, fresh,
         "the phone's document is not what its own read answers; its events: {events:?}"
     );
+    mux.shutdown();
+}
+
+/// After a batch that held an incognito workspace's row, a remote device still gets the rows of
+/// the workspaces it sees, on the same subscription.
+#[test]
+fn a_remote_device_gets_later_rows_after_an_incognito_workspaces_batch() {
+    let mux = test_mux();
+    let app = app(&mux);
+    create(&mux, &app, "first", false);
+    let mut phone = FollowingPhone::start(&mux, true);
+
+    let private = create(&mux, &app, "private-space", true);
+    settle(&mux, "private-marker");
+    let events = phone.line.events_until("private-marker");
+    assert!(
+        events.iter().all(|event| event["event"] != "sidebar-doc-changed"),
+        "rows of a change the phone may not see: {events:?}"
+    );
+    phone.take(&mux, &events);
+
+    for name in ["second", "third"] {
+        let normal = add_at_bottom(&mux, &app, name);
+        let marker = format!("{name}-marker");
+        settle(&mux, &marker);
+        let events = phone.line.events_until(&marker);
+        assert!(
+            events
+                .iter()
+                .map(Value::to_string)
+                .all(|event| { !event.contains(&private) && !event.contains("private-space") }),
+            "an incognito workspace reached the phone: {events:?}"
+        );
+        phone.take(&mux, &events);
+        assert_eq!(phone.document_rereads, 0, "the rows of {name} did not follow: {events:?}");
+        let (held, fresh) = phone.held_and_fresh_document(&mux);
+        assert!(fresh.to_string().contains(&normal), "no {name} in the phone's own read: {fresh}");
+        assert_eq!(held, fresh, "the phone misses the rows of {name}; its events: {events:?}");
+    }
+    mux.shutdown();
+}
+
+/// Rows read while an incognito workspace was open and sent after it closed still leave it out:
+/// its item's change and its item's removal.
+#[test]
+fn a_closed_incognito_workspaces_rows_are_left_out() {
+    let mux = test_mux();
+    let app = app(&mux);
+    let normal = create(&mux, &app, "normal-space", false);
+    let private = create(&mux, &app, "private-space", true);
+    let document = Line::subscribed(&mux, &[], false).resource(&mux, "sidebar.get");
+    let mut read = Mirror::new();
+    read.load(document["result"].to_string().as_bytes());
+    let items: Vec<Value> = read.confirmed().items_unordered().map(|item| json!(item)).collect();
+    let id_of = |workspace: &str| {
+        let item = items.iter().find(|item| item.to_string().contains(workspace));
+        let item = item.unwrap_or_else(|| panic!("no item of {workspace}: {document}"));
+        item["id"].as_str().unwrap().to_string()
+    };
+    let (kept, left_out) = (id_of(&normal), id_of(&private));
+    let closed = v2(&mux, &app, "workspace.close", json!({"workspace": private}), "close");
+    assert_eq!(closed["ok"], true, "{closed}");
+
+    let phone = Line::subscribed(&mux, &[], true);
+    let mut filter = crate::server::incognito_remote::EventFilter::start(&mux, phone.conn.0);
+    let upsert = |id: &str| {
+        let item = items.iter().find(|item| item["id"] == id).unwrap();
+        json!({"kind": "state_upsert", "resource": "sidebar_item", "id": id, "value": item})
+    };
+    let delete = |id: &str| json!({"kind": "state_delete", "resource": "sidebar_item", "id": id});
+    let mut batch = json!({"event": "sidebar-doc-changed", "previous_revision": "1",
+        "revision": "2", "changes": [upsert(&left_out), upsert(&kept), delete(&left_out)]});
+    assert!(matches!(filter.judge_rows(&mux, phone.conn.0, &mut batch), Judged::Send));
+    assert_eq!(batch["changes"], json!([upsert(&kept)]));
+    let mut hidden_only = json!({"event": "sidebar-doc-changed", "previous_revision": "2",
+        "revision": "3", "changes": [delete(&left_out)]});
+    let judged = filter.judge_rows(&mux, phone.conn.0, &mut hidden_only);
+    assert!(matches!(judged, Judged::Nothing), "{hidden_only}");
+    mux.shutdown();
+}
+
+/// While the daemon cannot read which workspaces to keep from a remote device it sends it no row,
+/// and the rows of that time come with the next change: none is lost, and the client is not told
+/// a revision whose rows it did not get.
+#[test]
+fn rows_that_could_not_be_judged_come_with_the_next_change() {
+    let mux = test_mux();
+    let app = app(&mux);
+    create(&mux, &app, "first", false);
+    let phone = Line::subscribed(&mux, &[], true);
+    let mut filter = crate::server::incognito_remote::EventFilter::start(&mux, phone.conn.0);
+    let mut follower = SidebarDocFollower::start(&mux);
+    let mut next = || follower.changed(&mux, |rows| filter.judge_rows(&mux, phone.conn.0, rows));
+
+    let before = create(&mux, &app, "before", false);
+    let told = next().unwrap();
+    assert!(told.to_string().contains(&before), "{told}");
+    fail_ephemeral_reads_for_test(&mux, true);
+    let unread = create(&mux, &app, "unread", false);
+    assert_eq!(next(), None);
+    assert!(failed_ephemeral_reads_for_test(&mux) > 0);
+    fail_ephemeral_reads_for_test(&mux, false);
+
+    let after = create(&mux, &app, "after", false);
+    let batch = next().unwrap();
+    assert_eq!(batch["previous_revision"], told["revision"], "{batch}");
+    for workspace in [&unread, &after] {
+        assert!(batch.to_string().contains(workspace), "no row of {workspace}: {batch}");
+    }
+    assert_eq!(next(), None);
     mux.shutdown();
 }
 

@@ -165,76 +165,104 @@ pub fn route(request: &Request) -> Route {
     }
 }
 
-fn lowercase_scheme(link: &Link) -> Option<String> {
-    link.scheme.as_deref().map(str::to_lowercase)
+fn eq_ignore_case(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a.to_lowercase() == b.to_lowercase()
+    }
 }
 
 fn scheme_is(link: &Link, scheme: &str) -> bool {
-    lowercase_scheme(link).as_deref() == Some(scheme)
+    link.scheme.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(scheme))
 }
 
 fn open(request: &Request) -> Route {
     let link = &request.link;
     if let (Some(own), Some(scheme)) = (request.link_scheme.as_deref(), link.scheme.as_deref())
-        && own.to_lowercase() == scheme.to_lowercase()
+        && eq_ignore_case(own, scheme)
     {
         // The sign-in callback shares the scheme; it stays auth's, in every
         // form auth accepts.
         if link.auth_callback {
             return Route::Unsupported;
         }
-        if link.host.as_deref().map(str::to_lowercase).as_deref() == Some(SHARE_LINK_TARGET) {
+        if link.host.as_deref().is_some_and(|h| h.eq_ignore_ascii_case(SHARE_LINK_TARGET)) {
             return Route::ShareLink;
         }
         return Route::DeepLink;
     }
-    match lowercase_scheme(link).as_deref() {
-        Some("https") if is_share_page_path(&link.path_encoded) => Route::ShareLink,
-        Some("https") if is_screen_link(link) => Route::DeepLink,
-        Some("http" | "https") => Route::BrowserTab,
-        Some("file") => request.file.as_ref().map_or(Route::Unsupported, route_file),
-        Some("ssh") => ssh(link),
-        Some("x-man-page") => man_page(link),
-        _ => Route::Unsupported,
+    let Some(scheme) = link.scheme.as_deref() else { return Route::Unsupported };
+    if scheme.eq_ignore_ascii_case("https") {
+        if is_share_page_path(&link.path_encoded) {
+            return Route::ShareLink;
+        }
+        if is_screen_link(link) {
+            return Route::DeepLink;
+        }
+        return Route::BrowserTab;
     }
+    if scheme.eq_ignore_ascii_case("http") {
+        return Route::BrowserTab;
+    }
+    if scheme.eq_ignore_ascii_case("file") {
+        return request.file.as_ref().map_or(Route::Unsupported, route_file);
+    }
+    if scheme.eq_ignore_ascii_case("ssh") {
+        return ssh(link);
+    }
+    if scheme.eq_ignore_ascii_case("x-man-page") {
+        return man_page(link);
+    }
+    Route::Unsupported
 }
 
 fn continuing(link: &Link) -> Route {
-    match lowercase_scheme(link).as_deref() {
-        Some("https") if is_share_page_path(&link.path_encoded) => Route::ShareLink,
-        Some("http" | "https") if is_screen_link(link) => Route::DeepLink,
-        Some("http" | "https") => Route::BrowserTab,
-        _ => Route::Unsupported,
+    let Some(scheme) = link.scheme.as_deref() else { return Route::Unsupported };
+    if scheme.eq_ignore_ascii_case("https") {
+        if is_share_page_path(&link.path_encoded) {
+            return Route::ShareLink;
+        }
+        if is_screen_link(link) {
+            return Route::DeepLink;
+        }
+        return Route::BrowserTab;
     }
+    if scheme.eq_ignore_ascii_case("http") {
+        if is_screen_link(link) {
+            return Route::DeepLink;
+        }
+        return Route::BrowserTab;
+    }
+    Route::Unsupported
 }
 
 /// A run's screen link's web form (`https://cmux.com/deeplink/screen?...`):
 /// `link.open` opens that device's Screen Sharing tab.
 pub fn is_screen_link(link: &Link) -> bool {
-    let host = link.host.as_deref().map(str::to_lowercase);
-    if !scheme_is(link, "https") || !matches!(host.as_deref(), Some("cmux.com" | "www.cmux.com")) {
+    let host_ok = link.host.as_deref().is_some_and(|h| {
+        h.eq_ignore_ascii_case("cmux.com") || h.eq_ignore_ascii_case("www.cmux.com")
+    });
+    if !scheme_is(link, "https") || !host_ok {
         return false;
     }
-    let mut path = link.path.as_str();
-    while path.chars().count() > 1 && path.ends_with('/') {
-        path = path.strip_suffix('/').unwrap_or(path);
-    }
-    path == "/deeplink/screen"
+    link.path.trim_end_matches('/') == "/deeplink/screen"
 }
 
 /// A path shaped like a chat share page (`/g/<id>` or `/i/<id>`); the
 /// daemon decides whether its host is a share room's.
 pub fn is_share_page_path(path: &str) -> bool {
-    let mut parts: Vec<&str> = path.split('/').collect();
-    if parts.last() == Some(&"") && parts.len() == 4 {
-        parts.pop();
-    }
-    let [first, kind, id] = parts.as_slice() else { return false };
-    if !first.is_empty() || !(*kind == "g" || *kind == "i") {
+    let mut parts = path.split('/');
+    let (Some(""), Some(kind), Some(id), fourth, None) =
+        (parts.next(), parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    if fourth.is_some_and(|tail| !tail.is_empty()) || !(kind == "g" || kind == "i") {
         return false;
     }
-    (16..=128).contains(&id.chars().count())
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    (16..=128).contains(&id.len())
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// The sign-in callback in any form auth accepts: `<scheme>://auth-callback`,
@@ -244,9 +272,9 @@ pub fn is_sign_in_callback(host: Option<&str>, path: &str) -> bool {
     if let Some(host) = host.map(|host| host.trim_matches('/'))
         && !host.is_empty()
     {
-        return host.to_lowercase() == AUTH_CALLBACK_TARGET;
+        return host.eq_ignore_ascii_case(AUTH_CALLBACK_TARGET);
     }
-    path.trim_matches('/').to_lowercase() == AUTH_CALLBACK_TARGET
+    path.trim_matches('/').eq_ignore_ascii_case(AUTH_CALLBACK_TARGET)
 }
 
 /// A file: a folder opens a terminal there, a page a browser tab, a script

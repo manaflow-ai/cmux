@@ -65,7 +65,12 @@ pub fn reply_result(content_type: &str, body: &str, id: u64) -> Result<Value, Re
 
 /// The JSON messages from a complete response body, including any final SSE event.
 pub fn response_messages(content_type: &str, body: &str) -> serde_json::Result<Vec<Value>> {
-    if !content_type.to_ascii_lowercase().starts_with("text/event-stream") {
+    const SSE_MIME: &[u8] = b"text/event-stream";
+    if !content_type
+        .as_bytes()
+        .get(..SSE_MIME.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(SSE_MIME))
+    {
         return Ok(match serde_json::from_str(body)? {
             Value::Array(items) => items,
             one => vec![one],

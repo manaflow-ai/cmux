@@ -41,7 +41,16 @@ impl<'de> Deserialize<'de> for MenuMode {
         let value = serde_json::Value::deserialize(d)?;
         Ok(value
             .as_str()
-            .and_then(|text| MenuMode::parse(&text.trim().to_ascii_lowercase()))
+            .and_then(|text| {
+                let trimmed = text.trim();
+                if trimmed.eq_ignore_ascii_case("open") {
+                    Some(MenuMode::Open)
+                } else if trimmed.eq_ignore_ascii_case("refuse") {
+                    Some(MenuMode::Refuse)
+                } else {
+                    None
+                }
+            })
             .unwrap_or(MenuMode::Refuse))
     }
 }
@@ -140,14 +149,27 @@ pub fn match_item(titles: &[String], wanted: &str) -> ItemMatch {
     if let Some(i) = titles.iter().position(|t| *t == wanted) {
         return ItemMatch::Found(i);
     }
-    let lower = wanted.to_lowercase();
-    if let Some(i) = titles.iter().position(|t| t.to_lowercase() == lower) {
+    let lower = (!wanted.is_ascii()).then(|| wanted.to_lowercase());
+    let eq_ci = |t: &str| match lower.as_deref() {
+        None if t.is_ascii() => t.eq_ignore_ascii_case(&wanted),
+        None => t.to_lowercase().eq_ignore_ascii_case(&wanted),
+        Some(l) => t.to_lowercase() == l,
+    };
+    if let Some(i) = titles.iter().position(|t| eq_ci(t)) {
         return ItemMatch::Found(i);
     }
+    let starts_ci = |t: &str| match lower.as_deref() {
+        None if t.is_ascii() => t
+            .as_bytes()
+            .get(..wanted.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(wanted.as_bytes())),
+        None => t.to_lowercase().starts_with(&wanted.to_ascii_lowercase()),
+        Some(l) => t.to_lowercase().starts_with(l),
+    };
     let prefixed: Vec<usize> = titles
         .iter()
         .enumerate()
-        .filter(|(_, t)| !t.is_empty() && t.to_lowercase().starts_with(&lower))
+        .filter(|(_, t)| !t.is_empty() && starts_ci(t))
         .map(|(i, _)| i)
         .collect();
     match prefixed.as_slice() {
@@ -350,16 +372,33 @@ pub fn pick(titles: &[String], hidden: &[bool], wanted: &str) -> Pick {
         return Pick::Missing(ItemMatch::NotFound);
     }
     let norm: Vec<String> = titles.iter().map(|t| normalized(t)).collect();
-    let lower = want.to_lowercase();
     let exact = norm.iter().position(|t| *t == want);
-    let case = || norm.iter().position(|t| t.to_lowercase() == lower);
+    let lower = (!want.is_ascii()).then(|| want.to_lowercase());
+    let eq_ci = |t: &str| match lower.as_deref() {
+        None if t.is_ascii() => t.eq_ignore_ascii_case(&want),
+        None => t.to_lowercase().eq_ignore_ascii_case(&want),
+        Some(l) => t.to_lowercase() == l,
+    };
+    let case = || norm.iter().position(|t| eq_ci(t));
     // An item without a hidden flag counts as hidden (fail closed).
     let hidden_at = |i: usize| hidden.get(i).copied().unwrap_or(true);
     if let Some(i) = exact.or_else(case) {
         return if hidden_at(i) { Pick::Hidden } else { Pick::Item(i) };
     }
     let starts = |i: &usize| {
-        norm.get(*i).is_some_and(|t| !t.is_empty() && t.to_lowercase().starts_with(&lower))
+        norm.get(*i).is_some_and(|t| {
+            if t.is_empty() {
+                return false;
+            }
+            match lower.as_deref() {
+                None if t.is_ascii() => t
+                    .as_bytes()
+                    .get(..want.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(want.as_bytes())),
+                None => t.to_lowercase().starts_with(&want.to_ascii_lowercase()),
+                Some(l) => t.to_lowercase().starts_with(l),
+            }
+        })
     };
     let visible: Vec<usize> = (0..titles.len()).filter(|i| !hidden_at(*i)).filter(starts).collect();
     match visible.as_slice() {

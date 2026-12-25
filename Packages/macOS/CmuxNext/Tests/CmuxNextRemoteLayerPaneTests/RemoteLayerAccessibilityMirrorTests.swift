@@ -59,6 +59,8 @@ struct RemoteLayerAccessibilityMirrorTests {
         nodes[1].label = "changed"
         let again = clock.measure { mirror.update(nodes, in: pane) }
         #expect(mirror.element(1)?.accessibilityLabel() == "changed")
+        let gone = clock.measure { mirror.update([], in: pane) }
+        #expect(gone < .milliseconds(500), "ending every element took \(gone)")
         // Generous: a few milliseconds on a fleet Mac; seconds when every node's children were found by a scan.
         #expect(first < .milliseconds(500), "the first update took \(first)")
         #expect(again < .milliseconds(500), "the second update took \(again)")

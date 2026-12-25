@@ -17,12 +17,30 @@ use crate::config::{Endpoint, InterfaceAddress, WgConfig};
 pub mod sim;
 pub mod tcp_oracle;
 
-/// Make every tunnel this process starts from now on use the loss-based
-/// controller (Cubic) instead of the default BBR, as `CMUX_WG_ULTRA_CC=cubic`
-/// does, for a test whose subject is a window that loss cuts. Unlike setting
-/// the variable, it is safe while other test threads run.
-pub fn pin_loss_based_congestion() {
-    crate::ultra::CUBIC_PINNED.store(true, std::sync::atomic::Ordering::Relaxed);
+thread_local! {
+    /// This thread's pin, held by [`LossBasedCongestion`]: it
+    /// wins over [`crate::ultra::CC_ENV`], and setting it needs no environment write.
+    pub(crate) static CUBIC_PINNED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Holds [`pin_loss_based_congestion`]; the pin ends when this is dropped.
+#[must_use = "the pin ends when this is dropped"]
+pub struct LossBasedCongestion(std::marker::PhantomData<*const ()>);
+
+/// Make every tunnel this thread starts, until the returned guard is dropped,
+/// use the loss-based controller (Cubic) instead of the default BBR, as
+/// `CMUX_WG_ULTRA_CC=cubic` does, for a test whose subject is a window that
+/// loss cuts. Tests in the same process on other threads, and later ones on
+/// this thread, keep the default.
+pub fn pin_loss_based_congestion() -> LossBasedCongestion {
+    CUBIC_PINNED.set(true);
+    LossBasedCongestion(std::marker::PhantomData)
+}
+
+impl Drop for LossBasedCongestion {
+    fn drop(&mut self) {
+        CUBIC_PINNED.set(false);
+    }
 }
 
 /// A fresh Curve25519 keypair as `(private, public)`.

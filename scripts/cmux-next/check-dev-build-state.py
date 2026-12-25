@@ -61,23 +61,31 @@ _SWIFT_RULES = tuple((finding, pattern) for scope, finding, pattern in RULES if 
 
 def files(root: Path) -> list[str]:
     out: list[str] = []
-    root_str = str(root)
-    prefix = root_str.rstrip(os.sep) + os.sep
     for scope, ext in SCOPES:
         base = root / scope
         if not base.is_dir():
             continue
-        for dirpath, dirnames, filenames in os.walk(str(base)):
-            dirnames[:] = [d for d in dirnames if d not in PRUNE]
-            for name in filenames:
-                if not name.endswith(ext) or name.endswith("Tests.swift") or name.endswith("tests.rs"):
-                    continue
-                full = os.path.join(dirpath, name)
-                if full.startswith(prefix):
-                    rel_posix = full[len(prefix):].replace(os.sep, "/")
-                else:
-                    rel_posix = Path(full).relative_to(root).as_posix()
-                out.append(rel_posix)
+        scope_clean = str(scope).strip("/")
+        init_prefix = "" if not scope_clean or scope_clean == "." else f"{scope_clean}/"
+        stack = [(os.fspath(base), init_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in PRUNE:
+                                    stack.append((entry.path, f"{rel_prefix}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith(ext) or name.endswith("Tests.swift") or name.endswith("tests.rs"):
+                            continue
+                        out.append(f"{rel_prefix}{name}")
+            except OSError:
+                pass
     return sorted(out)
 
 

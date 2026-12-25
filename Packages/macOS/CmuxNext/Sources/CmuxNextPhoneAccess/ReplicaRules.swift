@@ -1,4 +1,5 @@
 internal import CCmuxLayoutReducerFFI
+import CmuxNextCompat
 import Foundation
 
 /// The cloud host replica follower's decisions in Rust (`cmux-phone-core`'s `replica_*` requests over the app FFI's
@@ -10,7 +11,7 @@ nonisolated enum ReplicaRules {
         body["op"] = op
         guard JSONSerialization.isValidJSONObject(body), let request = try? JSONSerialization.data(withJSONObject: body),
               let reply = call(request) else { return nil }
-        return try? JSONDecoder().decode(T.self, from: reply)
+        return try? JSONCoders.decode(T.self, from: reply)
     }
 
     /// The defaults keys (`replica_keys`).

@@ -48,8 +48,8 @@ pub fn parse(data: &[u8], limit: i64) -> Option<ExportedHistory> {
     } else {
         return None;
     };
-    let mut order: Vec<String> = Vec::new();
-    let mut by_url: HashMap<String, HistoryEntry> = HashMap::new();
+    let mut entries: Vec<HistoryEntry> = Vec::new();
+    let mut by_url: HashMap<&str, usize> = HashMap::new();
     for row in rows {
         let Some(text) = json::string(row.get("url")).and_then(url::importable) else { continue };
         let microseconds = json::double(row.get("time_usec")).unwrap_or(0.0);
@@ -59,35 +59,54 @@ pub fn parse(data: &[u8], limit: i64) -> Option<ExportedHistory> {
         } else {
             1
         };
-        let title = json::non_empty(row.get("title")).map(str::to_owned);
-        match by_url.get_mut(text) {
+        match by_url.get(text).copied() {
             None => {
-                order.push(text.to_owned());
-                by_url.insert(
-                    text.to_owned(),
-                    HistoryEntry {
-                        url: text.to_owned(),
-                        title,
-                        visit_count: visits,
-                        last_visit: visit,
-                    },
-                );
+                let idx = entries.len();
+                let title = json::non_empty(row.get("title")).map(str::to_owned);
+                entries.push(HistoryEntry {
+                    url: text.to_owned(),
+                    title,
+                    visit_count: visits,
+                    last_visit: visit,
+                });
+                by_url.insert(text, idx);
             }
-            Some(entry) => {
-                entry.visit_count = entry.visit_count.saturating_add(visits);
-                if visit > entry.last_visit {
-                    entry.last_visit = visit;
-                    if title.is_some() {
-                        entry.title = title;
+            Some(idx) => {
+                if let Some(entry) = entries.get_mut(idx) {
+                    entry.visit_count = entry.visit_count.saturating_add(visits);
+                    if visit > entry.last_visit {
+                        entry.last_visit = visit;
+                        if let Some(t) = json::non_empty(row.get("title")) {
+                            entry.title = Some(t.to_owned());
+                        }
                     }
                 }
             }
         }
     }
-    let mut entries: Vec<HistoryEntry> =
-        order.into_iter().filter_map(|key| by_url.remove(&key)).collect();
-    entries.sort_by(|a, b| b.last_visit.total_cmp(&a.last_visit));
-    entries.truncate(usize::try_from(limit.max(0)).unwrap_or(usize::MAX));
+    drop(by_url);
+    let cap = usize::try_from(limit.max(0)).unwrap_or(usize::MAX);
+    if cap == 0 {
+        entries.clear();
+    } else if cap < entries.len() / 2 {
+        // O(U + K log K) partial selection with insertion-index tie-break,
+        // matching `sort_by` stability identically.
+        let mut order: Vec<usize> = (0..entries.len()).collect();
+        let cmp = |&a: &usize, &b: &usize| {
+            let ta = entries.get(a).map_or(0.0, |e| e.last_visit);
+            let tb = entries.get(b).map_or(0.0, |e| e.last_visit);
+            tb.total_cmp(&ta).then_with(|| a.cmp(&b))
+        };
+        order.select_nth_unstable_by(cap, cmp);
+        order.truncate(cap);
+        order.sort_unstable_by(cmp);
+        let mut slots: Vec<Option<HistoryEntry>> = entries.into_iter().map(Some).collect();
+        entries =
+            order.into_iter().filter_map(|i| slots.get_mut(i).and_then(Option::take)).collect();
+    } else {
+        entries.sort_by(|a, b| b.last_visit.total_cmp(&a.last_visit));
+        entries.truncate(cap);
+    }
     Some(ExportedHistory { format, entries })
 }
 

@@ -290,7 +290,7 @@ fn cancelling_a_pi_context_check_keeps_the_spare_tracked() {
         {
             let claim = spec.take_if_current(|| pool.take(&spec.key));
             tokio::pin!(claim);
-            assert!(futures::poll!(claim.as_mut()).is_pending());
+            assert!(futures_util::poll!(claim.as_mut()).is_pending());
         }
         drop(go);
         occupied.await.unwrap();

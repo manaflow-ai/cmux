@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// The targets ``DaemonUpdatePolicy`` already tried for one bundled build, kept across launches in
 /// `attempted.json`, so a relaunch never retries a target that rolled back or failed on this
@@ -45,7 +46,7 @@ nonisolated struct DaemonUpdateLedger: Codable, Sendable, Equatable {
     static func read(_ directory: URL, build: String) -> DaemonUpdateLedger {
         let url = file(in: directory)
         guard FileManager.default.fileExists(atPath: url.path) else { return DaemonUpdateLedger(build: build) }
-        guard let data = try? Data(contentsOf: url), let ledger = try? JSONDecoder().decode(Self.self, from: data) else {
+        guard let data = try? Data(contentsOf: url), let ledger = try? JSONCoders.decode(Self.self, from: data) else {
             let blocked = DaemonUpdateLedger(build: build, targets: [everyTarget: "unreadable"])
             try? blocked.write(directory)
             return blocked
@@ -56,6 +57,6 @@ nonisolated struct DaemonUpdateLedger: Codable, Sendable, Equatable {
     func write(_ directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        try JSONEncoder().encode(self).write(to: Self.file(in: directory), options: .atomic)
+        try JSONCoders.encode(self).write(to: Self.file(in: directory), options: .atomic)
     }
 }

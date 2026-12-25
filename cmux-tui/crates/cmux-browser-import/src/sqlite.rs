@@ -35,14 +35,16 @@ impl Snapshot {
         std::fs::copy(source, &copy).map_err(|e| ReadError::Copy(e.to_string()))?;
         for suffix in ["-wal", "-journal"] {
             let side = sidecar(source, suffix);
-            if side.exists() {
-                // A side file that vanished or cannot be read leaves the copy without it.
-                let _ = std::fs::copy(&side, sidecar(&copy, suffix));
-            }
+            // A side file that is missing or cannot be read leaves the copy without it.
+            let _ = std::fs::copy(&side, sidecar(&copy, suffix));
         }
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let connection = Connection::open_with_flags(&copy, flags)
             .map_err(|e| ReadError::Open(e.to_string()))?;
+        // Private disposable copy deleted on Drop: skip fsyncs on WAL replay /
+        // hot-journal rollback and avoid per-statement POSIX lock churn.
+        let _ =
+            connection.execute_batch("PRAGMA synchronous = OFF; PRAGMA locking_mode = EXCLUSIVE;");
         snapshot.connection = Some(connection);
         Ok(snapshot)
     }
@@ -194,14 +196,22 @@ fn be32(bytes: &[u8], at: usize) -> Option<u32> {
 /// reading words big-endian when `big`.
 fn wal_checksum(data: &[u8], big: bool, sum: (u32, u32)) -> (u32, u32) {
     let (mut s1, mut s2) = sum;
-    for pair in data.chunks_exact(8) {
-        let word = |b: &[u8]| {
-            let w: [u8; 4] = b.try_into().unwrap_or_default();
-            if big { u32::from_be_bytes(w) } else { u32::from_le_bytes(w) }
-        };
-        let (x, y) = pair.split_at(4);
-        s1 = s1.wrapping_add(word(x)).wrapping_add(s2);
-        s2 = s2.wrapping_add(word(y)).wrapping_add(s1);
+    if big {
+        for pair in data.chunks_exact(8) {
+            let (x, y) = pair.split_at(4);
+            let wx = u32::from_be_bytes(x.try_into().unwrap_or_default());
+            let wy = u32::from_be_bytes(y.try_into().unwrap_or_default());
+            s1 = s1.wrapping_add(wx).wrapping_add(s2);
+            s2 = s2.wrapping_add(wy).wrapping_add(s1);
+        }
+    } else {
+        for pair in data.chunks_exact(8) {
+            let (x, y) = pair.split_at(4);
+            let wx = u32::from_le_bytes(x.try_into().unwrap_or_default());
+            let wy = u32::from_le_bytes(y.try_into().unwrap_or_default());
+            s1 = s1.wrapping_add(wx).wrapping_add(s2);
+            s2 = s2.wrapping_add(wy).wrapping_add(s1);
+        }
     }
     (s1, s2)
 }
@@ -211,8 +221,24 @@ fn wal_checksum(data: &[u8], big: bool, sum: (u32, u32)) -> (u32, u32) {
 /// after the last valid commit (a torn or stale tail: wrong salt or checksum) are left out, and
 /// a WAL with a bad header is ignored.
 pub fn replay_wal(main: &[u8], wal: &[u8]) -> Vec<u8> {
-    let mut image = main.to_vec();
-    if let Some((page_size, frames)) = wal_frames(wal) {
+    let parsed = wal_frames(wal);
+    let peak_len = parsed.as_ref().map_or(main.len(), |(page_size, frames)| {
+        let mut max_len = main.len();
+        for &(page, _, commit_pages) in frames {
+            if let Some(end) = usize::try_from(page).ok().and_then(|p| p.checked_mul(*page_size)) {
+                max_len = max_len.max(end);
+            }
+            if let Some(end) =
+                commit_pages.and_then(|p| usize::try_from(p).ok()?.checked_mul(*page_size))
+            {
+                max_len = max_len.max(end);
+            }
+        }
+        max_len
+    });
+    let mut image = Vec::with_capacity(peak_len);
+    image.extend_from_slice(main);
+    if let Some((page_size, frames)) = parsed {
         for (page, data, commit_pages) in frames {
             let Some(start) =
                 usize::try_from(page.saturating_sub(1)).ok().and_then(|p| p.checked_mul(page_size))

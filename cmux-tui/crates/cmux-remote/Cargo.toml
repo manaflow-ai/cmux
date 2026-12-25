@@ -93,7 +93,7 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 tower = { workspace = true, optional = true }
 tower-http = { workspace = true, optional = true }
 url.workspace = true
-uuid.workspace = true
+uuid = { version = "1", default-features = false, features = ["v4"] }
 x25519-dalek.workspace = true
 zeroize = { version = "1", default-features = false, features = ["alloc"] }
 # A Linux build's wire-only `.zst` sibling, decoded on arrival (ssh_artifacts).
@@ -158,6 +158,11 @@ path = "tests/netdrop_fuzz_e2e.rs"
 [[test]]
 name = "no_dead_view_e2e"
 path = "tests/no_dead_view_e2e.rs"
+
+# crate-level inner attribute; a measurement (scripts/measure/mux-bridge-output-linux.sh)
+[[test]]
+name = "mux_bridge_output_bench"
+path = "tests/mux_bridge_output_bench.rs"
 
 # mutates process env/cwd; crate-level inner attribute
 [[test]]

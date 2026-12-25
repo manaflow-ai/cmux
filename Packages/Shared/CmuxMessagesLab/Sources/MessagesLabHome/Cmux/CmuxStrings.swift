@@ -247,32 +247,32 @@ enum CmuxStrings {
     // MARK: A message's preview (HomeQuotePreview, HomeMarkdownPreview): its words, never its Markdown
 
     /// A table named by its column titles: "Table: Before / After".
-    static func previewTable(_ columns: String) -> String {
-        String(format: String(localized: "home.preview.table", defaultValue: "Table: %@", table: "CmuxHome", bundle: .module), columns)
+    static func previewTable(_ columns: String, bundle: Bundle = MessagesLabLocalization.bundle) -> String {
+        String(format: String(localized: "home.preview.table", defaultValue: "Table: %@", table: "CmuxHome", bundle: bundle), columns)
     }
     /// A table whose columns have no titles.
-    static var previewTableUntitled: String {
-        String(localized: "home.preview.tableUntitled", defaultValue: "Table", table: "CmuxHome", bundle: .module)
+    static func previewTableUntitled(bundle: Bundle = MessagesLabLocalization.bundle) -> String {
+        String(localized: "home.preview.tableUntitled", defaultValue: "Table", table: "CmuxHome", bundle: bundle)
     }
     /// One picture with no words.
-    static var previewImage: String {
-        String(localized: "home.preview.image", defaultValue: "Image", table: "CmuxHome", bundle: .module)
+    static func previewImage(bundle: Bundle = MessagesLabLocalization.bundle) -> String {
+        String(localized: "home.preview.image", defaultValue: "Image", table: "CmuxHome", bundle: bundle)
     }
     /// Several pictures with no words: "2 images".
-    static func previewImages(_ n: Int) -> String {
-        String(format: String(localized: "home.preview.images", defaultValue: "%lld images", table: "CmuxHome", bundle: .module), n)
+    static func previewImages(_ n: Int, bundle: Bundle = MessagesLabLocalization.bundle) -> String {
+        String(format: String(localized: "home.preview.images", defaultValue: "%lld images", table: "CmuxHome", bundle: bundle), n)
     }
     /// A table card's one body row.
     static var previewOneRow: String {
-        String(localized: "home.preview.oneRow", defaultValue: "1 row", table: "CmuxHome", bundle: .module)
+        String(localized: "home.preview.oneRow", defaultValue: "1 row", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
     /// A table card's body rows: "3 rows".
     static func previewRows(_ n: Int) -> String {
-        String(format: String(localized: "home.preview.rows", defaultValue: "%lld rows", table: "CmuxHome", bundle: .module), n)
+        String(format: String(localized: "home.preview.rows", defaultValue: "%lld rows", table: "CmuxHome", bundle: MessagesLabLocalization.bundle), n)
     }
     /// A quoted diagram.
     static var previewDiagram: String {
-        String(localized: "home.preview.diagram", defaultValue: "Diagram", table: "CmuxHome", bundle: .module)
+        String(localized: "home.preview.diagram", defaultValue: "Diagram", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
 
     static func tableOpenPicture(_ alt: String) -> String {

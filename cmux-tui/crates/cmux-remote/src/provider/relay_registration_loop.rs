@@ -269,23 +269,24 @@ impl RegisterLog {
 pub(super) const PAUSE_HOLD: Duration = Duration::from_secs(120);
 
 type PausingAck = oneshot::Sender<()>;
+/// A live registration loop: its slot, and where it hears that its VM pauses.
+type PausingListener = (String, mpsc::UnboundedSender<PausingAck>);
 
 /// The live registration loops, for [`announce_registrations_pausing`].
-fn pausing_listeners() -> &'static std::sync::Mutex<Vec<mpsc::UnboundedSender<PausingAck>>> {
+fn pausing_listeners() -> &'static std::sync::Mutex<Vec<PausingListener>> {
     // test-hook-allow: not a test hook; the registrations this process runs, each added by its own loop
-    static LISTENERS: std::sync::OnceLock<
-        std::sync::Mutex<Vec<mpsc::UnboundedSender<PausingAck>>>,
-    > = std::sync::OnceLock::new();
+    static LISTENERS: std::sync::OnceLock<std::sync::Mutex<Vec<PausingListener>>> =
+        std::sync::OnceLock::new();
     LISTENERS.get_or_init(Default::default)
 }
 
-fn listen_for_pausing() -> mpsc::UnboundedReceiver<PausingAck> {
+fn listen_for_pausing(slot: &str) -> mpsc::UnboundedReceiver<PausingAck> {
     // A process other than acpmux hears the pause from the platform's mark (relay_pausing_mark.rs).
     relay_pausing_mark::watch_once();
     let (sender, receiver) = mpsc::unbounded_channel();
     let mut listeners = pausing_listeners().lock().unwrap_or_else(|e| e.into_inner());
-    listeners.retain(|listener| !listener.is_closed());
-    listeners.push(sender);
+    listeners.retain(|(_, listener)| !listener.is_closed());
+    listeners.push((slot.to_owned(), sender));
     receiver
 }
 
@@ -297,10 +298,23 @@ fn listen_for_pausing() -> mpsc::UnboundedReceiver<PausingAck> {
 /// (census `resume_to_echo.wake_sockets`, `established:443:cmux:relay`,
 /// `close_wait:443:cmux:relay`). Returns how many registrations the relay answered within `bound`.
 pub async fn announce_registrations_pausing(bound: Duration) -> usize {
+    announce_pausing_where(bound, |_| true).await
+}
+
+/// [`announce_registrations_pausing`] for the slots `wanted` picks, so a test pauses its own
+/// registration and not those of the tests that run beside it in the same process.
+pub(super) async fn announce_pausing_where(
+    bound: Duration,
+    wanted: impl Fn(&str) -> bool,
+) -> usize {
     let listeners: Vec<_> = {
         let mut listeners = pausing_listeners().lock().unwrap_or_else(|e| e.into_inner());
-        listeners.retain(|listener| !listener.is_closed());
-        listeners.clone()
+        listeners.retain(|(_, listener)| !listener.is_closed());
+        listeners
+            .iter()
+            .filter(|(slot, _)| wanted(slot))
+            .map(|(_, listener)| listener.clone())
+            .collect()
     };
     let answered = futures_util::future::join_all(listeners.iter().map(|listener| async move {
         let (ack, answered) = oneshot::channel();
@@ -362,18 +376,27 @@ async fn run_registration_once(
     let mut renewal: Option<Renewal<'_>> = None;
     let mut retiring: Option<RelaySocket> = None;
     let mut retire_until = Instant::now();
-    let mut interval = tokio::time::interval(CHECK_INTERVAL);
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut wake = relay_wake::ResumeWake::start();
+    let mut check_at = liveness.next_check_at();
+    let check_sleep = tokio::time::sleep_until(check_at);
+    tokio::pin!(check_sleep);
+    let mut check_armed = true;
     let mut nonce = 0_u64;
     let far = || Instant::now() + Duration::from_secs(86_400);
-    let mut pausing = listen_for_pausing();
+    let mut pausing = listen_for_pausing(&config.slot);
     // The pausing Ping's nonce and who waits for its Pong.
     let mut pausing_ack: Option<(u64, PausingAck)> = None;
     loop {
+        let next_check = liveness.next_check_at();
+        if !check_armed || next_check != check_at {
+            check_at = next_check;
+            check_sleep.as_mut().reset(check_at);
+            check_armed = true;
+        }
         let message = tokio::select! {
             Some(ack) = pausing.recv() => {
                 nonce = nonce.wrapping_add(1);
-                liveness.hold(Instant::now(), PAUSE_HOLD);
+                liveness.hold(Instant::now(), wall_now(), PAUSE_HOLD);
                 standbys.pause();
                 pausing_ack = Some((nonce, ack));
                 match send_control(&mut socket, &RelayControl::Ping { nonce, pausing: true }).await {
@@ -450,7 +473,15 @@ async fn run_registration_once(
                 retiring = None;
                 continue;
             }
-            _ = interval.tick() => {
+            woke_by_timer = async {
+                tokio::select! {
+                    () = &mut check_sleep => true,
+                    () = wake.woken() => false,
+                }
+            } => {
+                if woke_by_timer {
+                    check_armed = false;
+                }
                 let check = liveness.check(Instant::now(), wall_now());
                 if !liveness.is_held()
                     && standbys.is_paused()
