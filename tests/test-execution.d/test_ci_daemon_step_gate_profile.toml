@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ci_daemon_step_gate_profile.py"
+lane = "linux-guard"

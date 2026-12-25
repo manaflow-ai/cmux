@@ -3263,6 +3263,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_pair_targets_trim.py
 
+      - name: Validate the base daemon tests step builds with the daemon gate's profile
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ci_daemon_step_gate_profile.py
+
       - name: Validate an iOS live checkout that fails stops pair-up and the receipt names the built commit
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_checkout_stops.py
