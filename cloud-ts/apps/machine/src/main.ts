@@ -487,6 +487,9 @@ const soon = (i: Identity) => new Promise<boolean>((res) => setTimeout(() => voi
 /** An identity without the fields that change on every write. */
 const stable = (i: Identity) => JSON.stringify({ ...i, t0: 0 });
 
+/** What a link is made of: everything but the values the machine works with. A link made for one is good for the other. */
+const linkOf = ({ env: _env, warm: _warm, ...i }: Identity) => stable(i);
+
 /** Take a boot file's identity. A rewrite of the current one only means "dial now". */
 function bind(next: Identity) {
   dbg("boot file");
@@ -505,11 +508,14 @@ function bind(next: Identity) {
   const owns = soon(next);
   // Another machine's identity (a clone of a snapshot): its source's messages are not this one's to send.
   if (id && id.machineId !== next.machineId) recent.length = 0;
+  // Every wake writes the file with a new key for the model route. Machine and address are the same, so the link the
+  // wake just made stays and only the values are taken (below). It was dropped for a second one at every wake.
+  const keep = !!id && !parked && (!!ws || connecting) && linkFresh() && linkOf(id) === linkOf(next);
   boundRaw = key;
   if (next.t0) bootT0 = next.t0;
   id = next;
   setControlIdentity(next);
-  dial(owns);
+  if (!keep) dial(owns);
   void owns.then((ok) => {
     if (!ok || id !== next) return;
     dbg("identity is this host's");
