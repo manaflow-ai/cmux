@@ -463,6 +463,10 @@ fn cmux_next_idle_verdict_ignores_a_one_off_burst_but_not_a_periodic_wake() {
 #[test]
 fn cmux_next_daemon_idle_has_no_periodic_wakeups() {
     let daemon = Daemon::start("daemon");
+    // A slow start, as on a loaded machine: it moves the windows against the daemon's one-off timers. 3 to 8 s late,
+    // three one-off runs of its memory trim fell into the three windows and read as a periodic wake (base linux job
+    // 157140008006, 2026-12-21).
+    std::thread::sleep(Duration::from_secs(5));
     // acpmux's folder is there from an earlier run; only its socket is not.
     fs::create_dir_all(daemon.acpmux.parent().unwrap()).unwrap();
     assert_idle(&daemon, || {});
