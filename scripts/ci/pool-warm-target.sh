@@ -132,6 +132,11 @@ restore_pool() {
     [[ -e "$slot" ]] && discard "$slot"
     return 0
   fi
+  # Nothing kept: not linked and not kept, so the R2 cargo build restores (2026-11-27-fast-tier-pool-miss-r2.md).
+  if [[ "${CMUX_POOL_WARM_TARGET_MISS_R2:-}" == 1 && ! -e "$slot" ]]; then
+    echo "pool warm target: the tree is empty; not linked, the R2 cargo build restores instead"
+    return 0
+  fi
   echo "keep=true" >> "${GITHUB_OUTPUT:-/dev/null}"
   local manifest="$slot/$manifest_name"
   if [[ -d "$slot" && ! -L "$slot" && -f "$manifest" && ! -L "$manifest" && ! -e "$here" ]] && ! too_big "$slot" \
