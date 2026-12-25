@@ -24,7 +24,7 @@ CLI:
       every suite, one per line, as Target.Suite
   swift_static_suites.py check PACKAGE_DIR FILTER[,FILTER...]... [--configuration debug|release]
       exit 0 when every filter can match a compiled test (or the package has no test source to read);
-      exit 1 naming each one that cannot
+      exit 1 naming each one that cannot; an OldTarget.Suite whose suite moved names the target that holds it now
 """
 from __future__ import annotations
 
@@ -296,7 +296,21 @@ def filter_matches(flt: str, ids: list[str], joined: str | None = None) -> bool:
         return any(word in i.split(".", 1)[-1] for i in ids)
     if not re.fullmatch(r"[A-Za-z_][\w.]*", flt):
         return True
-    return flt in joined or ("." in flt and ("." + flt.split(".")[-1] + "/") in joined)
+    if flt in joined:
+        return True
+    if "." not in flt or ("." + flt.split(".")[-1] + "/") not in joined:
+        return False
+    # Outer.Inner names a nested suite. Any other first part is a test target, and that target holds no such suite.
+    outer = flt.split(".")[0]
+    return f".{outer}/" in joined or f"{outer}.{flt.split('.')[-1]}/" in joined
+
+
+def moved_to(flt: str, ids: list[str]) -> list[str]:
+    """Where the suite of a Target.Suite filter is now, when another target holds it (cmux#88699 moved 116 suites out
+    of CmuxNextAppTests, 2026-12-25)."""
+    if not re.fullmatch(r"[A-Za-z_]\w*(\.\w+)+", flt):
+        return []
+    return [i for i in ids if i.split(".", 1)[-1] == flt.split(".")[-1]]
 
 
 def main(argv: list[str]) -> int:
@@ -325,6 +339,13 @@ def main(argv: list[str]) -> int:
     wanted = [f for arg in args.filters for f in arg.split(",") if f]
     joined = "\n".join(i + "/" for i in ids)
     missing = [f for f in wanted if not filter_matches(f, ids, joined)]
+    moved = {f: at for f in missing if (at := moved_to(f, ids))}
+    for flt, at in moved.items():
+        print(f"::error title=Swift suite moved::{flt} in {package_dir}: that target holds no such suite; it is"
+              f" {' or '.join(at)} now. Use the suite's bare name or its new target.", file=sys.stderr)
+    if moved and args.sort:  # not a suite this commit lacks: a stale name, never "nothing to run"
+        return 1
+    missing = [f for f in missing if f not in moved]
     if args.sort:
         print("\n".join(f"{'gone' if f in missing else 'kept'} {f}" for f in wanted))
         return 0
@@ -333,7 +354,7 @@ def main(argv: list[str]) -> int:
               f" the {args.configuration} build compiles (a helper type, or a suite inside an #if this configuration"
               f" leaves out); the step would fail after its build. Drop the filter (scripts/cmux-next/gate-plan.py"
               f" plans only compiled suites).", file=sys.stderr)
-    return 1 if missing else 0
+    return 1 if missing or moved else 0
 
 
 if __name__ == "__main__":

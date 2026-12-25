@@ -198,6 +198,31 @@ class StepRefusesBeforeItsBuild(unittest.TestCase):
 
 
 class PackageDiscovery(unittest.TestCase):
+    def test_a_suite_that_moved_to_another_target_is_an_error_with_its_new_name(self):
+        # cmux#88699 moved TooltipHoverIntentTests from CmuxNextAppTests to CmuxNextMobileHostTests (2026-12-25). The old
+        # Target.Suite passed this check, and the lane built for minutes before no test matched.
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp)
+            (pkg / "Package.swift").write_text("// swift-tools-version: 6.0\n")
+            for target, body in (("AppTests", "struct StaysTests { @Test func a() {} }"),
+                                 ("HostTests", "struct MovedTests { @Test func a() {}\n struct InnerTests { @Test func b() {} } }")):
+                (pkg / "Tests" / target).mkdir(parents=True)
+                (pkg / "Tests" / target / "x.swift").write_text(body + "\n")
+
+            def check(*args):
+                return subprocess.run([sys.executable, str(ROOT / "scripts/ci/swift_static_suites.py"), "check", str(pkg), *args],
+                                      capture_output=True, text=True)
+            for good in ("MovedTests", "HostTests.MovedTests", "MovedTests.InnerTests", "HostTests.MovedTests.InnerTests", "AppTests"):
+                self.assertEqual(check(good).returncode, 0, good)
+            for mode in ((), ("--sort",)):
+                r = check("AppTests.MovedTests", "StaysTests", *mode)
+                self.assertEqual(r.returncode, 1, mode)
+                self.assertIn("AppTests.MovedTests", r.stderr)
+                self.assertIn("HostTests.MovedTests now", r.stderr)
+                self.assertNotIn("gone", r.stdout)
+            r = check("BaseOnlyTests", "StaysTests", "--sort")  # a suite only the base has: listed, no error
+            self.assertEqual((r.returncode, r.stdout), (0, "gone BaseOnlyTests\nkept StaysTests\n"))
+
     def test_excluded_trees_are_pruned_before_enumeration(self):
         import os
         from unittest import mock
