@@ -607,29 +607,11 @@ final class CEFRuntime {
         CEFFrameworkPrefetch.noteMapped(clock.now - mapStarted)
         CEFFrameworkPrefetch.warm(layout)
         // Lists the framework's locale directories here, off the main thread.
-        // Downloaded Chromium paks (CMUX-570) live under Application Support outside BUNDLE_PATH,
-        // which the current CEF Seatbelt sandbox denies helper processes from reading.
-        let downloaded = Bundle.main.bundleIdentifier.map { ChromiumLocalePaks.directory(bundleID: $0) }
-        let localesDir = Self.sandboxReadableLocalesDirectory(downloaded, inside: Bundle.main.bundleURL)
-        let locale = CEFLocale.current(frameworkDirectory: layout.frameworkDirectory, downloadedDirectory: localesDir)
-        if let localesDir { localesDir.path.withCString { shim.setLocalesDir($0) } }
+        // Downloaded Chromium paks (CMUX-570) are listed with them, and Chromium reads that folder first, where its helpers may.
+        let downloaded = Bundle.main.bundleIdentifier.flatMap { CEFLocale.sandboxReadableDirectory(ChromiumLocalePaks.directory(bundleID: $0), inside: Bundle.main.bundleURL) }
+        let locale = CEFLocale.current(frameworkDirectory: layout.frameworkDirectory, downloadedDirectory: downloaded)
+        if let downloaded { downloaded.path.withCString { shim.setLocalesDir($0) } }
         return .success(CEFLoadedLibrary(shim: shim, shimABI: shimABI ?? "", layout: layout, locale: locale, loadDuration: clock.now - started))
-    }
-
-    /// Returns `directory` only when it resolves inside `bundleURL` (`BUNDLE_PATH`).
-    ///
-    /// Chromium's macOS Seatbelt profile (`sandbox/policy/mac/common.sb`) grants `file-read-metadata`
-    /// on `/` and `file-read*` only under `BUNDLE_PATH`. Passing an external `ChromiumLocales` folder
-    /// under Application Support as `locales_dir_path` lets sandboxed `cmux Helper (Renderer)` and
-    /// utility helpers `stat()` `<locale>.lproj/locale.pak` successfully and then fail `open()` with
-    /// `EPERM`, trapping in `ResourceBundle::LoadLocaleResources` (`EXC_BREAKPOINT` / `SIGTRAP`).
-    /// Keep external folders disabled until the CEF fork permits helper reads of `locales_dir_path`.
-    nonisolated static func sandboxReadableLocalesDirectory(_ directory: URL?, inside bundleURL: URL) -> URL? {
-        guard let directory else { return nil }
-        let bundle = bundleURL.standardizedFileURL.resolvingSymlinksInPath().path
-        let candidate = directory.standardizedFileURL.resolvingSymlinksInPath().path
-        let prefix = bundle.hasSuffix("/") ? bundle : bundle + "/"
-        return (candidate == bundle || candidate.hasPrefix(prefix)) ? directory : nil
     }
 
     /// The first Chromium window decodes its first image with
