@@ -22,8 +22,8 @@ name: cmux NEXT Stable
 #   publish       the selected build was never pulled, has no fail verdict,
 #                 and Sentry saw no new unhandled issue first seen in its release
 # Runners (no M6 mini; every owned macOS job also refuses an M6 chip at its first step):
-#   smoke-27      mac-gui on every attempt (the owned GUI pool with a console session that
-#                 cmux-next's own UI suites use): no other pool has both macOS 27 and a session.
+#   smoke-27      mac-gui with glaeda-class-std on every attempt (the M4 Pro Macs of the owned GUI
+#                 pool with a console session): no other pool has both macOS 27 and a session.
 #                 ci-owned-pool-rescue does not watch this workflow (main lists it unrescued):
 #                 main's tick cancels a run with a job waiting over 90 min, and the next tick starts fresh.
 #   sign          a publish run: Blacksmith macOS 26, so the Developer ID certificate, notary key and
@@ -660,7 +660,8 @@ jobs:
       needs.sign.result == 'skipped' && needs.plan.outputs.tested_27 == ''))
     # Every attempt: a re-run used to leave the GUI pool and met macOS 26.5.2 (run 50979131975) and a Mac with no GUI
     # session (run 50669496231). No other pool promises both, so there is no fallback.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'mac-gui' }}
+    # The pool also holds M6 Macs, which the first step refuses (run 51764244886): the class label keeps the job off them.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["mac-gui","glaeda-class-std"]') }}
     timeout-minutes: 30
     permissions:
       contents: read

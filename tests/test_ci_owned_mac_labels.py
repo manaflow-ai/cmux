@@ -108,8 +108,11 @@ class OwnedMacLabels(unittest.TestCase):
         text = (ROOT / ".github" / "workflows" / "stable-next.yml").read_text(encoding="utf-8")
         job = re.search(r"^  smoke-27:\n(.*?)^  [a-z0-9-]+:\n", text, re.M | re.S)
         runs_on = re.findall(r"^    runs-on: (.*)$", job.group(1), re.M)
-        self.assertEqual(runs_on, ["${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'mac-gui' }}"],
-                         "smoke-27 needs macOS 27 and a GUI session: a re-run on another pool met macOS 26 or no session")
+        self.assertEqual(runs_on, ["${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
+                                   "fromJSON('[\"mac-gui\",\"glaeda-class-std\"]') }}"],
+                         "smoke-27 needs macOS 27 and a GUI session: a re-run on another pool met macOS 26 or no session; "
+                         "without the class label it lands on an M6, which its first step refuses")
+        self.assertIn("never uses an M6 mini", job.group(1), "the class label steers the job; the chip check stays")
 
 
 if __name__ == "__main__":
