@@ -7325,6 +7325,11 @@
       "title" : "Section Order",
       "type" : "array"
     },
+    "sidebar.selectedWorkspaceOutline" : {
+      "description" : "An outline in this color around the active workspace row. Unset, no outline.",
+      "title" : "Selected Workspace Outline",
+      "type" : "string"
+    },
     "sidebar.sessionTree" : {
       "default" : false,
       "description" : "Lists workspaces an agent started under the workspace that started them.",
