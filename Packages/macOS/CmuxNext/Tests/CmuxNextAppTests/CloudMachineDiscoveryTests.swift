@@ -205,8 +205,16 @@ struct CloudMachineDiscoveryTests {
         fixture.bind()
         let said = ActionResultValue.object(["reasons": .array([.string("sessions"), .string("a_new_word")]), "until": .null, "decided_at": .int(1000)])
         guard case .array(let rows)? = try await fixture.run()["machines"] else { Issue.record("missing rows"); return }
-        #expect(rows.map { row in if case .object(let fields) = row { fields["awake"] } else { nil } } == [said, .null, nil])
-        #expect(rows.map { row in if case .object(let fields) = row { fields["workspace"] } else { nil } } == [.string("cv2-m_1"), nil, nil])
+        func listed(_ field: String) -> [ActionResultValue?] {
+            rows.map { row in
+                guard case .object(let fields) = row else { return nil }
+                return fields[field]
+            }
+        }
+        let awake: [ActionResultValue?] = [said, .null, nil]
+        let workspaces: [ActionResultValue?] = [.string("cv2-m_1"), nil, nil]
+        #expect(listed("awake") == awake)
+        #expect(listed("workspace") == workspaces)
         for (id, awake) in [("vm-said", said), ("vm-unknown", .null), ("vm-silent", nil)] as [(String, ActionResultValue?)] {
             #expect(try await fixture.run("palette.cloud.status", target: .init(kind: .machine, id: id))["awake"] == awake)
         }
