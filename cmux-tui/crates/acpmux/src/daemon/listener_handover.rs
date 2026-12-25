@@ -28,6 +28,8 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+#[cfg(debug_assertions)]
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 /// The `_acpmux/shutdown` key that names the side socket.
@@ -580,47 +582,35 @@ pub(super) struct Backlog {
 // A retained descriptor must not be able to hold startup here indefinitely.
 const MAX_ACCEPTS: usize = 8192;
 
-/// What the probe of the socket's path found.
-enum Probed {
-    /// The path leads to the handed listener.
-    Ours,
-    /// Neither yes nor no: the connect hung, or the queue stayed full.
-    Unanswered(anyhow::Error),
-}
-
 /// A staged listener's bound name alone identifies only its folder. Verify that a
 /// connection to this specific path arrives at the handed descriptor. Bind the client
 /// in the new private staging directory so it can be recognized without writing a byte.
-/// The connections accepted on the way go to `early`, whatever the answer.
-/// An error means the path leads elsewhere, or cannot be connected to at all.
+///
+/// Every end of it is an answer, because this start is the only one that accepts here: the
+/// daemon before it stopped accepting before it gave up the lock, and a keeper only holds. So a
+/// connect refused (or `WouldBlock`) twice with nothing to accept in between met another socket,
+/// a dead one or a full one: a full queue of ours would have yielded a client. And a connect
+/// whose answer does not come in time is in our queue or is not ours: the kernel queues a unix
+/// connection within `connect` itself, and only the runtime's word of it can be late.
 async fn verify_path(
     listener: &UnixListener,
     socket: &Path,
     probe: &Path,
-    early: &mut Vec<UnixStream>,
-) -> anyhow::Result<Probed> {
+) -> anyhow::Result<Vec<UnixStream>> {
+    let mut early = Vec::new();
     let deadline = tokio::time::Instant::now() + SIDE_WITHIN;
-    // Debug builds only: a probe that gets no answer, for the take-over test
-    // (`tests/durable_agents/handoff_gap.rs`): its connect hangs, or the queue stays full.
-    #[cfg(debug_assertions)]
-    if let Some(mode) = std::env::var_os("ACPMUX_TEST_HANDOVER_PROBE") {
-        if mode == "hang"
-            && let Err(e) = tokio::time::timeout_at(deadline, std::future::pending::<()>()).await
-        {
-            return Ok(Probed::Unanswered(e.into()));
-        }
-        return Ok(Probed::Unanswered(io::Error::from(io::ErrorKind::WouldBlock).into()));
-    }
     let mut connected = None;
+    // Kept open until our queue was read: closed, the kernel may abort it before we accept it.
+    let mut unanswered = None;
     let mut busy = None;
     for _ in 0..MAX_ACCEPTS {
         match listener.accept() {
             Ok((stream, address))
-                if connected.is_some()
+                if (connected.is_some() || unanswered.is_some())
                     && address.as_pathname() == Some(probe)
                     && peer_pid(&stream) == Some(std::process::id()) =>
             {
-                return Ok(Probed::Ours);
+                return Ok(early);
             }
             Ok((stream, _)) => {
                 early.push(stream);
@@ -628,15 +618,20 @@ async fn verify_path(
             }
             // Drain the queue before connecting. A racing dialer can fill it again.
             // Retry a busy probe only if this listener has since yielded another client.
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock && connected.is_none() => {
+            Err(e)
+                if e.kind() == io::ErrorKind::WouldBlock
+                    && connected.is_none()
+                    && unanswered.is_none() =>
+            {
                 if let Some(e) = busy {
-                    return refused_or_full(e);
+                    return Err(e);
                 }
                 let client = tokio::net::UnixSocket::new_stream()?;
                 client.bind(probe)?;
-                let answer = match tokio::time::timeout_at(deadline, client.connect(socket)).await {
-                    Ok(answer) => answer,
-                    Err(e) => return Ok(Probed::Unanswered(e.into())),
+                let mut connecting = Box::pin(answer_late(client.connect(socket)));
+                let Ok(answer) = tokio::time::timeout_at(deadline, &mut connecting).await else {
+                    unanswered = Some(connecting);
+                    continue;
                 };
                 match answer {
                     Ok(stream) => connected = Some(stream),
@@ -647,33 +642,46 @@ async fn verify_path(
                         ) =>
                     {
                         crate::home_fs::remove_file(probe)?;
-                        busy = Some(e);
+                        busy = Some(e.into());
                     }
                     Err(e) => return Err(e.into()),
                 }
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted
-                ) =>
-            {
-                continue;
-            }
+            // A client that gave up in the queue: it made room there as an accepted one does.
+            Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => busy = None,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e.into()),
         }
     }
     anyhow::bail!("{} is no longer the handed listener", socket.display())
 }
 
-/// A queue that is still full says nothing about whose it is. Linux refuses a connect only where
-/// nobody listens, so there a refusal is an answer: the path does not lead to our listener.
-fn refused_or_full(e: io::Error) -> anyhow::Result<Probed> {
-    if e.kind() == io::ErrorKind::ConnectionRefused && !cfg!(target_os = "macos") {
-        return Err(e.into());
+/// The probe's connect. Debug builds only: `ACPMUX_TEST_HANDOVER_PROBE_LATE` makes the call and
+/// then hears no more of it, as in a runtime that is late with the word (the take-over test in
+/// `tests/durable_agents/handoff_gap.rs`). A refusal comes with the call itself, late or not.
+async fn answer_late(
+    connect: impl Future<Output = io::Result<tokio::net::UnixStream>>,
+) -> io::Result<tokio::net::UnixStream> {
+    #[cfg(debug_assertions)]
+    if late_for_test() {
+        let mut connect = std::pin::pin!(connect);
+        let called = std::future::poll_fn(|cx| Poll::Ready(connect.as_mut().poll(cx))).await;
+        if let Poll::Ready(Err(e)) = called {
+            return Err(e);
+        }
+        return std::future::pending().await;
     }
-    Ok(Probed::Unanswered(e.into()))
+    connect.await
+}
+
+#[cfg(debug_assertions)]
+fn late_for_test() -> bool {
+    #[cfg(test)]
+    if tests::LATE.get() {
+        return true;
+    }
+    std::env::var_os("ACPMUX_TEST_HANDOVER_PROBE_LATE").is_some()
 }
 
 /// A same-process exec already has the right kernel peer PID. Across processes the old
@@ -695,25 +703,8 @@ pub(super) async fn activate(
                     return Ok((tokio::net::UnixListener::from_std(old)?, None));
                 }
                 if let Some(stage) = crate::server::replace_daemon_unix(socket)? {
-                    let mut early = Vec::new();
-                    match verify_path(&old, socket, &stage.probe(), &mut early).await? {
-                        Probed::Ours => {
-                            return Ok((stage.publish()?, Some(Backlog { early, listener: old })));
-                        }
-                        // The daemon before this one has stopped: ending here would leave nobody
-                        // serving. Dials to the handed listener still name the process that made it.
-                        Probed::Unanswered(why) => {
-                            tracing::warn!(
-                                "the probe of {} got no answer ({why:#}); keeping the handed listener",
-                                socket.display()
-                            );
-                            let listener = old.try_clone()?;
-                            return Ok((
-                                tokio::net::UnixListener::from_std(old)?,
-                                Some(Backlog { early, listener }),
-                            ));
-                        }
-                    }
+                    let early = verify_path(&old, socket, &stage.probe()).await?;
+                    return Ok((stage.publish()?, Some(Backlog { early, listener: old })));
                 }
                 tracing::warn!(
                     "no room to stage {}, keeping the handed listener",

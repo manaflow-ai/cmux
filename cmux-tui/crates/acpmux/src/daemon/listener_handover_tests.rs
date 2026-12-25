@@ -109,6 +109,67 @@ async fn a_handed_descriptor_cannot_replace_another_live_socket() {
     }
 }
 
+thread_local! {
+    /// The probe's answer is held back in this test's thread ([`super::late_for_test`]).
+    pub(super) static LATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The word of the probe's connection comes too late, and the connection is in our queue: the
+/// start serves the path, and keeps the client that waited.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn a_late_probe_is_found_in_the_handed_queue() {
+    LATE.set(true);
+    let dir = cmux_unix_socket::short_test_dir("lhl");
+    let path = dir.path().join("s.sock");
+    let handed = UnixListener::bind(&path).unwrap();
+    let _queued = UnixStream::connect(&path).unwrap();
+    let (new, pending) = activate(&path, None, Some(handed)).await.unwrap();
+    let mut drained = Vec::new();
+    drain(pending.unwrap(), |s| drained.push(s));
+    assert_eq!(drained.len(), 1);
+    let _fresh = UnixStream::connect(&path).unwrap();
+    new.into_std().unwrap().accept().unwrap();
+}
+
+/// The handed listener lives, but the path leads to a socket nobody serves, or to another
+/// process's whose queue is full. macOS refuses both, as it does a full queue of our own. No
+/// client could reach a daemon that stayed, and it would hold the lock.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn a_start_never_stays_behind_a_path_that_leads_elsewhere() {
+    for (dead, late) in [(true, false), (true, true), (false, false), (false, true)] {
+        LATE.set(late);
+        let dir = cmux_unix_socket::short_test_dir("lhd");
+        let path = dir.path().join("s.sock");
+        let handed = UnixListener::bind(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let other = tokio::net::UnixSocket::new_stream().unwrap();
+        other.bind(&path).unwrap();
+        let other = other.listen(1).unwrap();
+        let mut clients = Vec::new();
+        let other = if dead {
+            drop(other);
+            None
+        } else {
+            for _ in 0..16 {
+                match tokio::net::UnixSocket::new_stream().unwrap().connect(&path).await {
+                    Ok(stream) => clients.push(stream),
+                    Err(_) => break,
+                }
+            }
+            assert!(!clients.is_empty() && clients.len() < 16);
+            Some(other)
+        };
+        assert!(path.exists());
+        let started = std::time::Instant::now();
+        assert!(activate(&path, None, Some(handed)).await.is_err(), "dead {dead}, late {late}");
+        // Refused at once, on every system: no limit has to pass.
+        assert!(started.elapsed() < SIDE_WITHIN, "dead {dead}, late {late}");
+        drop(other);
+    }
+}
+
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
 #[tokio::test]
 async fn a_replaced_socket_path_is_never_overwritten_by_a_handover() {
