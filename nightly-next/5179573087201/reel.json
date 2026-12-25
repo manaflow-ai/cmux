@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "build": "5179573087201",
+  "notes": "notes/5179573087201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88965,
+      "title": "perf(cmux-agent-cli-render): zero-DOM lean/vt transcoding, O(1) keyframe, fast row_hash, SIMD ESC scan & O(N) claude render",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88940,
+      "title": "Cloud machine channel: a heal dispatch points the channel it was sent to move",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88967,
+      "title": "cloud-ts: a move carries an edit made in the tick its file was committed",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88894,
+      "title": "ci(stable-next): the macOS 27 smoke asks only for GUI Macs that are no M6",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88973,
+      "title": "perf(measure): wave 3 zero-fork /proc, os.scandir, and file_digest in 6 measure scripts",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88968,
+      "title": "prod-logs: count whose plan paid an included model call",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88663,
+      "title": "A key resize taken back before its frame lets go of the size it drew ahead",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88663/hv-e61719f90bf7-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88757,
+      "title": "fix(acpmux): a session start no longer waits on a disk sync for every skill file",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88757/hv-0acbdddea746-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88932,
+      "title": "perf(cmux-image-linear): fused streaming area downscaler, const LUTs, opaque fast path, and branchless reciprocal division (5.3x–7.6x faster)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88606,
+      "title": "cmux-next: pin CCmuxAppFFI to cmux-app-ffi-607e9ef423116df12314ed1be535dd479fbb6a61",
+      "author": "manaflow-cmux-ffi-release[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88964,
+      "title": "model route: the log says whose plan paid an included call",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88962,
+      "title": "test(computer-use): the caret gate test reads every macOS source file",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88961,
+      "title": "perf(webviews): eliminate eager rowsByBit/fieldDetail churn and add radix sort + prefix-score reuse in SearchIndex",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88961/hv-c3419f245103-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
