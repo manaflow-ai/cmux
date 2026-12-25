@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51805226223",
+  "recorded_at": "2026-12-25T15:29:30Z",
+  "reason": "cmux-tui 7902acee67fa changes the image's cmux-tui (pinned 23048cf4e3df)",
+  "dry_run": false,
+  "cmux_tui": "7902acee67faa6e3220a9adaf81f1eff6475eaab",
+  "fixes": [
+    {
+      "sha": "7902acee67faa6e3220a9adaf81f1eff6475eaab",
+      "mergedAt": "2026-12-25T14:48:31Z",
+      "subject": "test(design-core): the daily rotation has 178 works (#88914)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T15:29:30Z",
+    "snapshot_id": "sh-a21900efaa1d4d7d8672db3392221815",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51805226223): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b01fcb879762fbc1cc79dc4fa6ac009906dbf273",
+    "image": "cloud-native-auto-7902acee-51805226223-1",
+    "revision": "ci-51805226223-1",
+    "at": "2026-12-25T15:29:30Z"
+  },
+  "rolled_back": false
+}
