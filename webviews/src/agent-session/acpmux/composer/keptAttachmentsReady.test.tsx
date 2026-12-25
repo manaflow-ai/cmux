@@ -1,13 +1,18 @@
 // The stash waits until the chat's own chips were read back (useKeptAttachments' answer), so a
 // read still out never sets them over a restored draft's. A chat shown again reads them again, and
 // is not ready until that read answers.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { ComposerAttachment } from "../attachments";
-import { useKeptAttachments, type KeptAttachments } from "./keptAttachments";
+import {
+  KEPT_ATTACHMENTS_RETRY_MS,
+  KEPT_ATTACHMENTS_SETTLE_MS,
+  useKeptAttachments,
+  type KeptAttachments,
+} from "./keptAttachments";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -347,4 +352,77 @@ test("a failed handoff read when leaving mid-read does not overwrite saved attac
   );
   expect(ready).toBe(true);
   expect(currentChips.map((c) => c.id)).toEqual(["a-saved", "a-early"]);
+});
+
+test("returning to a chat with deferred handoff chips while reads still fail retries automatically and resumes saving once reads recover", async () => {
+  jest.useFakeTimers();
+  try {
+    const savedByChat = new Map<string, ComposerAttachment[]>([["chat-a", [chip("a-saved")]]]);
+    const writes: { sessionId: string; ids: string[] }[] = [];
+    let failChatAReads = false;
+    const reads = new Map<string, { resolve: (chips: ComposerAttachment[]) => void; reject: (err: Error) => void }[]>();
+    const store: KeptAttachments = {
+      read: (sessionId) =>
+        new Promise((resolve, reject) => {
+          if (sessionId === "chat-a" && failChatAReads) {
+            reject(new Error("offline"));
+            return;
+          }
+          const list = reads.get(sessionId) ?? [];
+          list.push({ resolve, reject });
+          reads.set(sessionId, list);
+        }),
+      write: async (sessionId, attachments) => {
+        writes.push({ sessionId, ids: attachments.map((c) => c.id) });
+        savedByChat.set(sessionId, attachments);
+        return { held: attachments.map((c) => c.id) };
+      },
+    };
+    let currentChips: ComposerAttachment[] = [];
+    let setSessionRef: (session: string | undefined) => void = () => {};
+    let addChip: (next: ComposerAttachment) => void = () => {};
+    let ready = false;
+    function Probe() {
+      const [session, setSession] = useState<string | undefined>("chat-a");
+      const [chips, setChips] = useState<ComposerAttachment[]>([]);
+      setSessionRef = setSession;
+      addChip = (next) => setChips((prev) => [...prev, next]);
+      currentChips = chips;
+      ready = useKeptAttachments(session, chips, setChips, store, () => false);
+      return null;
+    }
+    root = createRoot(installDom());
+    await act(async () => root!.render(<Probe />));
+    await act(async () => addChip(chip("a-early")));
+
+    // Leave chat-a while reads are failing -> handoff defers [a-early] without writing.
+    failChatAReads = true;
+    await act(async () => setSessionRef("chat-b"));
+    await act(async () => reads.get("chat-b")!.shift()!.resolve([]));
+    expect(writes).toEqual([]);
+
+    // Return to chat-a while reads are STILL failing: [a-early] is shown, ready stays false, and
+    // nothing overwrites [a-saved] on the host.
+    await act(async () => setSessionRef("chat-a"));
+    expect(currentChips.map((c) => c.id)).toEqual(["a-early"]);
+    expect(ready).toBe(false);
+    expect(writes).toEqual([]);
+
+    // Connection recovers: the scheduled retry reads [a-saved], merges [a-early], marks ready,
+    // and persists the merged list without requiring a chat switch.
+    failChatAReads = false;
+    await act(async () => void jest.advanceTimersByTime(KEPT_ATTACHMENTS_RETRY_MS + 10));
+    await act(async () =>
+      reads
+        .get("chat-a")!
+        .at(-1)!
+        .resolve(savedByChat.get("chat-a") ?? []),
+    );
+    expect(ready).toBe(true);
+    expect(currentChips.map((c) => c.id)).toEqual(["a-saved", "a-early"]);
+    await act(async () => void jest.advanceTimersByTime(KEPT_ATTACHMENTS_SETTLE_MS + 10));
+    expect(writes).toEqual([{ sessionId: "chat-a", ids: ["a-saved", "a-early"] }]);
+  } finally {
+    jest.useRealTimers();
+  }
 });

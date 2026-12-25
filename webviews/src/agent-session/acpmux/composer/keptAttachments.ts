@@ -19,6 +19,10 @@ export type KeptAttachments = {
 /// screenshots write once.
 export const KEPT_ATTACHMENTS_SETTLE_MS = 300;
 
+/// How long to wait before retrying a failed read for a chat that still has deferred mid-read
+/// handoff chips, so attachment saves resume automatically once the connection recovers.
+export const KEPT_ATTACHMENTS_RETRY_MS = 2_000;
+
 /// The chips a chat keeps: a shell run's chip stays with its page (its output fills when the prompt goes).
 /// A video's poster, frames and transcript stay too: the host reads them again when the chip comes
 /// back (composer/videoAttachments.ts), so a draft write never carries them.
@@ -79,6 +83,8 @@ export function useKeptAttachments(
   suppressCarry: (from: string | undefined) => boolean = () => false,
 ): boolean {
   const [readFor, setReadFor] = useState<string>();
+  const [readRetry, setReadRetry] = useState(0);
+  const awaitingRetry = useRef(false);
   /// The chips' ids the host holds for the chat as last written, and which of them it has contents for.
   const written = useRef<{
     sessionId?: string;
@@ -192,6 +198,7 @@ export function useKeptAttachments(
   };
   const handoffNow = useRef(handoffUnsaved);
   handoffNow.current = handoffUnsaved;
+  const retryReadNow = useRef(() => setReadRetry((n) => n + 1));
 
   useEffect(() => {
     const prevOwner = ownerSession.current;
@@ -232,9 +239,11 @@ export function useKeptAttachments(
       ownerStore.current = store;
     }
     // Not read until this read answers: a chat shown again reads its chips again.
+    awaitingRetry.current = false;
     setReadFor(undefined);
     if (!nextSession || !store) return;
     let current = true;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
     // Wait for any in-flight handoff for this chat before reading it back.
     const handoff = storeHandoffs(store).get(nextSession);
     let readFailed = false;
@@ -250,7 +259,7 @@ export function useKeptAttachments(
         // This chat's last write was refused or a prior mid-read handoff failed: merge those chips
         // back with the read result so they are never lost. If this read also failed while a
         // handoff is still pending, keep the chips visible without marking the chat read so we
-        // never overwrite saved attachments on the host until a read succeeds.
+        // never overwrite saved attachments on the host until a read succeeds, and schedule a retry.
         const unkept = refused.current.get(nextSession);
         const deferred = pendingHandoffs.current.get(nextSession);
         let back = unkept ? [...read, ...unkept.filter((chip) => !read.some((k) => k.id === chip.id))] : read;
@@ -268,13 +277,23 @@ export function useKeptAttachments(
           const others = held.filter((chip) => !back.some((k) => k.id === chip.id));
           return back.length || others.length !== held.length ? [...back, ...others] : held;
         });
-        if (!readFailed || !deferred) setReadFor(nextSession);
+        if (readFailed && deferred) {
+          awaitingRetry.current = true;
+          retryTimer = setTimeout(() => {
+            awaitingRetry.current = false;
+            setReadRetry((n) => n + 1);
+          }, KEPT_ATTACHMENTS_RETRY_MS);
+        } else {
+          setReadFor(nextSession);
+        }
       });
     return () => {
       current = false;
+      awaitingRetry.current = false;
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
     };
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- flush only sends what rests; a chat is read once per session.
-  }, [sessionId, store, setAttachments]);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- flush only sends what rests; a chat is read once per session (and retried on deferred-handoff read failure).
+  }, [sessionId, store, setAttachments, readRetry]);
 
   useEffect(() => {
     if (!sessionId || !store || readFor !== sessionId) return;
@@ -326,7 +345,13 @@ export function useKeptAttachments(
         if (other) return "composer.attachments-unsaved";
         const chips = keptChips(attachments);
         // The host's chips not read back yet: a page that reloads now reads them then.
-        if (sessionId && store && readFor !== sessionId) return "composer.attachments-unread";
+        if (sessionId && store && readFor !== sessionId) {
+          if (awaitingRetry.current) {
+            awaitingRetry.current = false;
+            retryReadNow.current();
+          }
+          return "composer.attachments-unread";
+        }
         if (!sessionId || !store) return chips.length ? "composer.attachments-unkept" : null;
         const kept = written.current;
         const behind =
