@@ -10,6 +10,8 @@ nonisolated struct CEFShutdownSequence: Equatable, Sendable {
         case closingBrowsers
         case waitingForWindows
         case readyToShutdown
+        /// CefShutdown ran (`engineStopped()`); a skipped one (timeout, an update's relaunch) stays `readyToShutdown`.
+        case engineStopped
     }
 
     private(set) var phase: Phase = .running
@@ -40,6 +42,8 @@ nonisolated struct CEFShutdownSequence: Equatable, Sendable {
         guard windows >= 0 else { return }
         windows = count
     }
+
+    mutating func engineStopped() { phase = .engineStopped }
 
     mutating func windowDestroyed(remaining: Int) {
         windows = remaining
