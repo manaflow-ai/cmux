@@ -73,17 +73,17 @@ fn spawn_and_read_colorterm(id: SurfaceId, extra_env: Vec<(String, String)>) -> 
     spawn_and_read_env(id, "COLORTERM", extra_env)
 }
 
-/// What a child spawned with `extra_env` sees in `key`, as `CT=[value]`.
+/// What a child spawned with `extra_env` sees in `key`, as `ENV=[value]`.
 #[cfg(unix)]
 fn spawn_and_read_env(id: SurfaceId, key: &str, extra_env: Vec<(String, String)>) -> String {
-    let mux = Mux::new_for_test("colorterm-env", SurfaceOptions::default());
+    let mux = Mux::new_for_test("child-env", SurfaceOptions::default());
     let surface = Surface::spawn(
         id,
         SurfaceOptions {
             command: Some(vec![
                 "/bin/sh".into(),
                 "-c".into(),
-                format!("printf 'CT=[%s]' \"${key}\""),
+                format!("printf 'ENV=[%s]' \"${key}\""),
             ]),
             extra_env,
             ..SurfaceOptions::default()
@@ -94,7 +94,7 @@ fn spawn_and_read_env(id: SurfaceId, key: &str, extra_env: Vec<(String, String)>
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         let text = surface.try_with_terminal(|terminal| terminal.viewport_text()).unwrap().unwrap();
-        if let Some(start) = text.find("CT=[")
+        if let Some(start) = text.find("ENV=[")
             && let Some(len) = text[start..].find(']')
         {
             return text[start..=start + len].to_string();
@@ -246,7 +246,7 @@ fn default_shell_prompt_survives_rapid_resizes_after_a_partial_line() {
 #[cfg(unix)]
 #[test]
 fn child_env_advertises_truecolor_colorterm() {
-    assert_eq!(spawn_and_read_colorterm(151, Vec::new()), "CT=[truecolor]");
+    assert_eq!(spawn_and_read_colorterm(151, Vec::new()), "ENV=[truecolor]");
 }
 
 /// extra_env stays authoritative: a caller that sets COLORTERM explicitly
@@ -256,7 +256,7 @@ fn child_env_advertises_truecolor_colorterm() {
 fn child_env_colorterm_yields_to_extra_env() {
     assert_eq!(
         spawn_and_read_colorterm(152, vec![("COLORTERM".into(), "24bit".into())]),
-        "CT=[24bit]"
+        "ENV=[24bit]"
     );
 }
 
@@ -271,5 +271,5 @@ fn child_env_without_a_locale_gets_a_utf8_ctype() {
     };
     let ctype = spawn_and_read_env(153, "LC_CTYPE", env(""));
     assert!(ctype.ends_with(".UTF-8]"), "got {ctype}");
-    assert_eq!(spawn_and_read_env(154, "LC_CTYPE", env("C")), "CT=[C]");
+    assert_eq!(spawn_and_read_env(154, "LC_CTYPE", env("C")), "ENV=[C]");
 }

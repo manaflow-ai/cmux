@@ -2,4 +2,4 @@ title: Copied text keeps its accents and non-Latin letters
 category: fixed
 docs: https://cmux.com/docs/next/workspaces
 
-Text that a tool in a terminal copies, such as Korean or an accented name, now pastes as you saw it. A terminal you open from now on also keeps its language and sort order when it is restored.
+In a new or restored terminal, text that a tool copies, such as Korean or an accented name, pastes as you saw it. Terminals the app opens from now on also keep their language and sort order when restored.
