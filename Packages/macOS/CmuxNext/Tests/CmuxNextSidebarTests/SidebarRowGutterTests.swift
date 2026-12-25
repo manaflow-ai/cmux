@@ -83,8 +83,11 @@ import Testing
         // The control slot on that line still clears the resize band (#27954, 9a79771762c4).
         #expect(centerInset - SidebarStyle.trailingSlotSide / 2 >= SidebarStyle.trailingColumnInset,
                 "the trailing control slot ends \(centerInset - SidebarStyle.trailingSlotSide / 2) pt in, inside the resize clearance")
-        let slotEnd = centerInset - LayoutGrid.iconBox / 2
-        let columnTrailing = centerInset - SidebarStyle.statusGlyphSize / 2
+        // The column never comes nearer the fill's end than the resize band's clearance allows (#27954). It decides here
+        // since the fill moved out under the red light (#55982).
+        let column = max(centerInset, SidebarStyle.minTrailingCenterInset)
+        let slotEnd = column - LayoutGrid.iconBox / 2
+        let columnTrailing = column - SidebarStyle.statusGlyphSize / 2
         for (name, row) in [("unselected", unread), ("selected", selected)] {
             let (leading, trailing, lastMidX) = try Self.insets(row)
             if row === unread { #expect(lastMidX != nil, "the unread row shows its count and status glyph") }
