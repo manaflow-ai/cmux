@@ -2075,6 +2075,30 @@ def bind_exit(e):
     return None
 
 
+# The same bind when it came through: its wait until the machine took the command, how many asks that took, the time of
+# the command (both tries together when the first failed) and of its steps on the machine. Numbers and one fixed word.
+# `slow` sets apart an install of 20 s or more, so that a count, which only sums, still shows it by itself.
+BIND_DONE = "cloud v2 bind: wait="
+BIND_DONE_LINE = re.compile(re.escape(BIND_DONE) + r"(\d{1,7})ms tries=(\d{1,4}) exec=(\d{1,7})ms "
+                            r"(?:unread|(installed|started|running) files=(\d{1,7})ms agent=(\d{1,7})ms unit=(\d{1,7})ms)")
+BIND_SLOW_MS = 20_000
+
+
+def bind_done(e):
+    """A finished agent install's times, or None for any other event."""
+    for cand in (base.dig(e, "$metadata", "message"), base.dig(e, "message"), base.dig(e, "source", "message"),
+                 base.dig(e, "source")):
+        m = BIND_DONE_LINE.fullmatch(cand) if isinstance(cand, str) else None
+        if not m:
+            continue
+        out = {"msg": BIND_DONE, "did": m.group(4) or "unread", "slow": int(m.group(3)) >= BIND_SLOW_MS,
+               "wait_ms": int(m.group(1)), "tries": int(m.group(2)), "exec_ms": int(m.group(3))}
+        if m.group(4):
+            out.update(files_ms=int(m.group(5)), agent_ms=int(m.group(6)), unit_ms=int(m.group(7)))
+        return out
+    return None
+
+
 UNLISTED_NAMED_MAX = 24
 
 
@@ -2119,7 +2143,7 @@ def line(e, counts=None):
         j = vm_event_line(e)
     if j is None:
         j = forum_line(e)
-    paid = (included_paid(e) or bind_exit(e)) if j is None else None
+    paid = (included_paid(e) or bind_exit(e) or bind_done(e)) if j is None else None
     if paid is not None:
         rec["log"] = paid
         return rec
@@ -2308,7 +2332,8 @@ def window_needle(needles):
         return None
     needle = needles[0]
     if (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
-            or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in FORUM_ROWS or needle == BIND_EXIT):
+            or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in FORUM_ROWS
+            or needle in (BIND_EXIT, BIND_DONE)):
         return needle
     if len(needle) >= PHRASE_NEEDLE_MIN and any(needle in phrase for phrase in PROVIDER_ERROR_PHRASES):
         return needle
@@ -2347,7 +2372,7 @@ def count_needle_ok(needle):
     """A count asks the query for each needle's events, so each must be one of the reader's own msg or route literals."""
     return (needle in COUNT_ROUTES or needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
             or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS
-            or needle in (INCLUDED_PAID, BIND_EXIT))
+            or needle in (INCLUDED_PAID, BIND_EXIT, BIND_DONE))
 
 
 def count_chunks(frm, to, minutes=COUNT_CHUNK_MINUTES):
