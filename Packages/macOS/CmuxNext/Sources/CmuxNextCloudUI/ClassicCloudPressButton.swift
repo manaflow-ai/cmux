@@ -16,7 +16,7 @@ final class ClassicCloudPressButton: ClickableButton {
         isBordered = false
         focusRingType = .none
         wantsLayer = true
-        layer?.cornerRadius = Metrics.itemCornerRadius
+        layer?.cornerRadius = Metrics.buttonCornerRadius
         layer?.cornerCurve = .continuous
         translatesAutoresizingMaskIntoConstraints = false
         setAccessibilityLabel(label)

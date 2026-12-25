@@ -25,6 +25,7 @@ final class ClassicCloudMachineRow: NSView {
     private lazy var openButton = ClassicCloudPressButton(label: machine.name)
     private let moreButton = OverflowButton(label: ClassicCloudStrings.more)
     private let rows = NSStackView()
+    private var workspaceRows: [String: (button: ClassicCloudPressButton, label: NSTextField)] = [:]
 
     init(machine: Machine, act: @escaping (Action, String) -> Void) {
         (self.machine, self.act) = (machine, act)
@@ -111,26 +112,39 @@ final class ClassicCloudMachineRow: NSView {
     private func showWorkspaces() {
         foldButton.isHidden = machine.workspaces.isEmpty
         foldButton.image = .icon(symbol: isFolded ? "chevron.right" : "chevron.down", size: 11)
-        rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for workspace in isFolded ? [] : machine.workspaces {
-            let button = ClassicCloudPressButton(label: workspace.name)
-            button.onPress = { [weak self] in self?.send(.show(workspace.id)) }
-            button.setAccessibilityIdentifier("cmux.classicCloud.workspace.\(workspace.id)")
-            let label = NSTextField(labelWithString: workspace.name)
-            label.lineBreakMode = .byTruncatingTail
-            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            label.translatesAutoresizingMaskIntoConstraints = false
-            button.addSubview(label)
-            rows.addArrangedSubview(button)
-            NSLayoutConstraint.activate([
-                button.widthAnchor.constraint(equalTo: rows.widthAnchor),
-                button.heightAnchor.constraint(equalToConstant: 26),
-                // Under the machine's name: past the dot and its gaps.
-                label.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: Metrics.space2 + 7 + Metrics.space3),
-                label.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: -Metrics.space2),
-                label.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-            ])
+        let shown = isFolded ? [] : machine.workspaces
+        for (id, row) in workspaceRows where !shown.contains(where: { $0.id == id }) {
+            row.button.removeFromSuperview()
+            workspaceRows[id] = nil
         }
+        for (index, workspace) in shown.enumerated() {
+            let row = workspaceRows[workspace.id] ?? makeWorkspaceRow(workspace.id)
+            row.label.stringValue = workspace.name
+            row.button.setAccessibilityLabel(workspace.name)
+            guard rows.arrangedSubviews.firstIndex(of: row.button) != index else { continue }
+            rows.insertArrangedSubview(row.button, at: index)
+            row.button.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
+        }
+    }
+
+    private func makeWorkspaceRow(_ id: String) -> (button: ClassicCloudPressButton, label: NSTextField) {
+        let button = ClassicCloudPressButton(label: "")
+        button.onPress = { [weak self] in self?.send(.show(id)) }
+        button.setAccessibilityIdentifier("cmux.classicCloud.workspace.\(id)")
+        let label = NSTextField(labelWithString: "")
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(label)
+        NSLayoutConstraint.activate([
+            button.heightAnchor.constraint(equalToConstant: 26),
+            // Under the machine's name: past the dot and its gaps.
+            label.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: Metrics.space2 + 7 + Metrics.space3),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: -Metrics.space2),
+            label.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+        ])
+        workspaceRows[id] = (button, label)
+        return (button, label)
     }
 
     /// Colors and fonts in this view's theme; the pane calls it when either changes.
@@ -142,9 +156,9 @@ final class ClassicCloudMachineRow: NSView {
             stateLabel.textColor = Palette.textTertiary
             foldButton.contentTintColor = Palette.textTertiary
             dot.layer?.backgroundColor = dotColor.cgColor
-            for case let label as NSTextField in rows.arrangedSubviews.flatMap(\.subviews) {
-                label.font = Typography.body
-                label.textColor = Palette.textSecondary
+            for row in workspaceRows.values {
+                row.label.font = Typography.body
+                row.label.textColor = Palette.textSecondary
             }
         }
     }
