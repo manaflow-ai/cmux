@@ -120,7 +120,7 @@ impl Supervisor {
             }
             (None, Some(app)) => {
                 let props = p.props.unwrap_or_else(|| json!({}));
-                let fits = serde_json::to_vec(&props).is_ok_and(|b| b.len() <= MAX_FIELD_BYTES);
+                let fits = crate::json_bytes::json_bytes(&props) <= MAX_FIELD_BYTES;
                 if !props.is_object() || !fits {
                     return Err(bad_request("props must be an object of at most 16 KiB"));
                 }
@@ -207,7 +207,7 @@ fn tool_context(tool: ToolCall) -> Value {
         out.insert("status".into(), json!(cut(&status, 64)));
     }
     if let Some(input) = tool.input
-        && serde_json::to_vec(&input).is_ok_and(|b| b.len() <= MAX_FIELD_BYTES)
+        && crate::json_bytes::json_bytes(&input) <= MAX_FIELD_BYTES
     {
         out.insert("input".into(), input);
     }

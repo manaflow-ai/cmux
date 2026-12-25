@@ -72,7 +72,7 @@ import { useLiveSummary } from "../../liveSummary";
 import { useMachineCard, useMachineName } from "../../useMachineCard";
 import { refreshCloudMachines, useCloudMachines } from "../../cloudMachines";
 import { useMachineRefresh } from "../../environmentPickerModel";
-import { SESSION_INFO_MACHINE_MOVES } from "../environmentSectionModel";
+import { SESSION_INFO_MACHINE_MOVES, sessionInfoMachineSource } from "../environmentSectionModel";
 import { useHeaderState } from "../../header/headerState";
 import { offloadReasonsOf } from "../../environments";
 import { machineChipActions } from "../../machine/machineChipActions";
@@ -221,12 +221,12 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const { shown, onShowUsage } = props;
   // A usage update reaches the panel without the pane (liveSummary.ts).
   const summary = useLiveSummary(props.summary);
+  const source = useMemo(() => sessionInfoMachineSource(summary), [summary]);
+  const machineNow = chatMachine(source, props.machineName, props.peerKinds, props.place);
   // A Cloud v2 chat's machine has no screen route in the app: no View screen row (cloudV2.ts).
   const screenSharing = useScreenSharing(
     summary?.sessionId,
-    isCloudV2Chat(summary)
-      ? undefined
-      : screenSharingKind(chatMachine(summary, props.machineName, props.peerKinds, props.place)),
+    isCloudV2Chat(summary) ? undefined : screenSharingKind(machineNow),
   );
   const imessage = useIMessage(shown);
   const imessageStatus = imessage?.data.status;
@@ -245,11 +245,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
       ? compactingUsage(summary?.usage, summary?.usageStats, summary?.contextBreakdown)
       : props.usage;
   const environmentEditor = useSyncExternalStore(subscribeCloudEnvironment, cloudEnvironmentRequest);
-  const cloudSession =
-    props.cloudRepositoryAvailable &&
-    chatMachine(summary, props.machineName, props.peerKinds, props.place).kind === "cloud"
-      ? summary?.sessionId
-      : undefined;
+  const cloudSession = props.cloudRepositoryAvailable && machineNow.kind === "cloud" ? summary?.sessionId : undefined;
   const cloud = useCloudRepositories(cloudSession, shown);
   const activeStops = useMemo(
     () => [
@@ -339,15 +335,14 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   );
   const { reconnecting, reconnect } = useMcpReconnect(onReconnectMcp);
   // A Cloud chat's machine card, the composer chip's own (useMachineCard), drawn as native rows (environment.ts).
-  const machineNow = chatMachine(summary, props.machineName, props.peerKinds, props.place);
   // A Cloud v2 chat's machine is the bridge's word (cloudV2.ts `cloudV2Machine`): its size and whether it is awake.
   // The account's machine list names it ("machine-3") and says its own state: a thread idles while its machine pauses.
   // Read again while the panel shows a v2 chat.
   const listedMachines = useCloudMachines();
-  useMachineRefresh(shown && isCloudV2Chat(summary), refreshCloudMachines);
+  useMachineRefresh(shown && isCloudV2Chat(source), refreshCloudMachines);
   const v2Machine = useMemo(
-    () => cloudV2Machine(summary, t, machineNow.name ?? "", listedMachines),
-    [summary, t, machineNow.name, listedMachines],
+    () => cloudV2Machine(source, t, machineNow.name ?? "", listedMachines),
+    [source, t, machineNow.name, listedMachines],
   );
   const cardComputer = useMemo(
     () =>

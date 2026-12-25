@@ -585,12 +585,16 @@ pub struct Player {
     rope_scratch: Vec<[f32; 2]>,
 }
 
-fn set(out: &mut [f32; SCENE_FLOATS], row: usize, v: [f32; 4]) {
+#[inline(always)]
+fn set(out: &mut [f32; SCENE_FLOATS], row: usize, [x0, x1, x2, x3]: [f32; 4]) {
     let at = row * 4;
     if let Some(slot) = out.get_mut(at..at + 4) {
-        for (s, x) in slot.iter_mut().zip(v) {
-            *s = if x.is_finite() { x } else { 0.0 };
-        }
+        slot.copy_from_slice(&[
+            if x0.is_finite() { x0 } else { 0.0 },
+            if x1.is_finite() { x1 } else { 0.0 },
+            if x2.is_finite() { x2 } else { 0.0 },
+            if x3.is_finite() { x3 } else { 0.0 },
+        ]);
     }
 }
 
@@ -646,7 +650,11 @@ impl Player {
         if let Some(world) = self.world.as_mut() {
             world.advance(now, w, h, pointer, frame.button_down);
         }
-        let pose = |i: Option<usize>| -> Option<Pose> { Some(self.world.as_ref()?.pose(i?)) };
+        let poses: [Option<Pose>; physics::MAX_BODIES] = match self.world.as_ref() {
+            Some(world) => [Some(world.pose(0)), Some(world.pose(1))],
+            None => [None, None],
+        };
+        let pose = |i: Option<usize>| -> Option<Pose> { poses.get(i?).copied().flatten() };
 
         let sc = &self.scene;
         // Still grain keeps seed 0; moving grain gets a new seed each frame.
@@ -687,15 +695,21 @@ impl Player {
             let size = sh.size.at(t);
             let mut rot = sh.rotate.at(t).to_radians();
             let mut squash = 1.0;
+            let sh_at = sh.at.at(t);
             let center = match pose(sh.body) {
                 Some(b) => {
-                    let off =
-                        rotate([sh.at.at(t)[0] * s * b.squash, sh.at.at(t)[1] * s], b.rotation);
+                    let off = if sh_at == [0.0, 0.0] {
+                        [0.0, 0.0]
+                    } else if b.rotation == 0.0 {
+                        [sh_at[0] * s * b.squash, sh_at[1] * s]
+                    } else {
+                        rotate([sh_at[0] * s * b.squash, sh_at[1] * s], b.rotation)
+                    };
                     rot += b.rotation;
                     squash = b.squash;
                     [b.x + off[0], b.y + off[1]]
                 }
-                None => place(sh.at.at(t)),
+                None => place(sh_at),
             };
             let c0 = sh.from.at(t, &theme);
             let c1 = sh.to.at(t, &theme);

@@ -394,3 +394,37 @@ test("ready uses a machine of the caller's, by the same check as to-cloud", asyn
   }
   expect((await readyForMove(client, chat, { machineId })).machineId).toBe(machineId);
 });
+
+test("a move whose answer is lost is finished when Cloud has the chat, and can be asked again when it has not", async () => {
+  const repo = makeRepo("lost");
+  const local = await localSession(repo);
+  await local.say("one");
+  local.stop();
+  const chat = { cwd: repo, agent: "claude" as const, agentSessionId: local.id, title: "lost", home: localHome };
+  /** A client whose to-cloud request, or only its answer, never arrives. */
+  const cut = (lose: "request" | "answer") => {
+    const c = new CloudClient({ baseUrl: app.url });
+    const call = c.call.bind(c);
+    c.call = (async (method: string, path: string, ...rest: [unknown?, Record<string, string>?]) => {
+      const lost = path.endsWith("/to-cloud");
+      if (!lost || lose === "answer") {
+        const r = await call(method, path, ...rest);
+        if (!lost) return r;
+      }
+      throw new Error("the connection was cut");
+    }) as typeof c.call;
+    return c;
+  };
+  const threads = (await client.threads()).length;
+
+  // Cloud never got it: the chat is still here, and the move says so.
+  await expect(moveToCloud(cut("request"), chat)).rejects.toThrow("the connection was cut");
+  const { chat: registered } = await registerChat(client, chat);
+  expect(registered.place).toBe("local");
+
+  // Asked again, Cloud took it and only the answer was lost: a refusal here would start the chat on this computer too.
+  const r = await moveToCloud(cut("answer"), chat);
+  expect(r.chat).toMatchObject({ id: registered.id, place: "cloud", threadId: r.thread!.id });
+  expect((await client.threads()).length).toBe(threads + 1);
+  expect(await cloudTurn(r.thread!.id, "two")).toBe("turn 2: two");
+});

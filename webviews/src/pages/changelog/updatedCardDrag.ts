@@ -193,7 +193,7 @@ export function pressCard(
   const blur = () => end(null, true);
   pressed.set(target, { pointerId: event.pointerId, end: (last) => end(last, false) });
   events.addEventListener("blur", blur);
-  events.addEventListener("pointermove", move as EventListener);
+  events.addEventListener("pointermove", move as EventListener, { passive: true });
   events.addEventListener("pointerup", up as EventListener);
   events.addEventListener("pointercancel", cancel as EventListener);
 }

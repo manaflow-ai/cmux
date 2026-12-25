@@ -1,17 +1,17 @@
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
 public import Foundation
 public import WebKit
 
 /// One WebKit tab the driver may drive, as the App layer lists it.
 public struct AutomationTab {
-    public let tab: WebKitTab
+    public let tab: any BrowserAutomationWebKitTab
     /// The workspace or window that shows the tab (`windowId` on the wire).
     public let windowID: String
     /// Whether the tab is the selected tab of its pane.
     public let isActive: Bool
     public let openerID: BrowserTabID?
 
-    public init(tab: WebKitTab, windowID: String, isActive: Bool, openerID: BrowserTabID? = nil) {
+    public init(tab: any BrowserAutomationWebKitTab, windowID: String, isActive: Bool, openerID: BrowserTabID? = nil) {
         self.tab = tab
         self.windowID = windowID
         self.isActive = isActive
@@ -31,7 +31,7 @@ public protocol AutomationTabProvider: AnyObject {
     func automationTabs(all: Bool) -> [AutomationTab]
     /// Opens a background WebKit tab beside the session's caller (`place`),
     /// else in the focused pane.
-    func openAutomationTab(url: URL?, place: AutomationTabPlace) async throws -> WebKitTab
+    func openAutomationTab(url: URL?, place: AutomationTabPlace) async throws -> any BrowserAutomationWebKitTab
     /// Closes a tab the session opened or claimed.
     func closeAutomationTab(_ id: BrowserTabID)
     /// A session's end closes tab `id` (either engine), which the session created and did not
@@ -46,7 +46,7 @@ public protocol AutomationTabProvider: AnyObject {
     /// Keeps a tab that no pane shows rendering in a window nobody sees, so
     /// trusted input, animation frames, focus and snapshots work. Nothing is
     /// shown and no focus moves. True when the tab moved into a window now.
-    func keepRendering(_ tab: WebKitTab) async -> Bool
+    func keepRendering(_ tab: any BrowserAutomationWebKitTab) async -> Bool
     /// Restores tab `targetID` when it hibernated (its WebKit page was closed
     /// to free memory) and waits for the page, bounded, so a call on it finds
     /// a live page instead of no tab. Nothing is shown and no focus moves.
@@ -60,7 +60,7 @@ public protocol AutomationTabProvider: AnyObject {
 
 public extension AutomationTabProvider {
     /// An App with no render window: hidden tabs stay as they are.
-    func keepRendering(_ tab: WebKitTab) async -> Bool { false }
+    func keepRendering(_ tab: any BrowserAutomationWebKitTab) async -> Bool { false }
     /// An App whose tabs never hibernate.
     func wakeIfHibernated(_ targetID: String) async {}
     /// An App that lists only WebKit tabs.

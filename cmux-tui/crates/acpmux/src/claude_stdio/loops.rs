@@ -47,6 +47,17 @@ pub(super) struct Loops {
     /// The keys armed from `.claude/scheduled_tasks.json` (`durable_loops`), not a CronCreate this
     /// process made: a task gone from the file disarms.
     durable: HashSet<String>,
+    /// What tells the time here: a durable task ages out by it, a wakeup's next run counts from it.
+    pub(super) clock: Clock,
+}
+
+/// Milliseconds since 1970 as [`Loops`] reads them: the system's, a fixed time in tests.
+pub(super) struct Clock(pub(super) fn() -> u64);
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self(now_ms)
+    }
 }
 
 /// The recurring durable tasks `session` created, from a `scheduled_tasks.json`'s text, as
@@ -157,6 +168,7 @@ impl Translator {
             return None;
         }
         let before = loops.shown();
+        let now = (loops.clock.0)();
         let data = result.cloned().unwrap_or(Value::Null);
         match tool {
             WAKEUP if input.get("stop") == Some(&Value::Bool(true)) => {
@@ -176,7 +188,7 @@ impl Translator {
                     data.get("scheduledFor").and_then(Value::as_u64).filter(|at| *at > 0).or_else(
                         || {
                             let delay = input.get("delaySeconds").and_then(Value::as_f64)?;
-                            Some(now_ms() + (delay.clamp(60.0, 3600.0) * 1000.0) as u64)
+                            Some(now + (delay.clamp(60.0, 3600.0) * 1000.0) as u64)
                         },
                     );
                 if let Some(at) = at {
@@ -221,9 +233,10 @@ impl Translator {
     /// process made) keeps its goal; one gone from the file since the last read disarms.
     pub(super) async fn durable_loops(&self, cwd: &str, session: &str) -> Option<Value> {
         let path = Path::new(cwd).join(".claude").join("scheduled_tasks.json");
+        let now = (self.loops.lock().await.clock.0)();
         // No file: no durable task (an unreadable one keeps what was armed).
         let tasks = match std::fs::read_to_string(&path) {
-            Ok(text) => durable_tasks(&text, session, now_ms()),
+            Ok(text) => durable_tasks(&text, session, now),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(_) => return None,
         };

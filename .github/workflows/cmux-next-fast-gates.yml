@@ -738,6 +738,7 @@ jobs:
             /cmux.xcworkspace/contents.xcworkspacedata
             /tests/test_cmux_next_static_capability_runtime_only.py
             /tests/test_normalize_pbxproj.py
+            /tests/test_check_cloud_action_handlers.py
             /tests/test_ci_pbxproj_test_wiring.sh
             /agent-chat/adapters/claude-environment-policy.generated.ts
             /backend/db/migrations/

@@ -24,8 +24,11 @@ export const DIFF_PAGE_COMMAND_ACTIONS: Readonly<Record<string, string>> = {
   zoomIn: "diffViewerZoomIn",
   zoomOut: "diffViewerZoomOut",
   zoomReset: "diffViewerZoomReset",
-  // The shared page commands: Find opens the find bar, focusSearch the file search.
+  // The shared page commands: Find opens/steps/closes the find bar, focusSearch the file search.
   find: "diffViewerOpenFind",
+  findNext: "diffViewerFindNext",
+  findPrevious: "diffViewerFindPrevious",
+  hideFind: "diffViewerCloseFind",
   focusSearch: "diffViewerOpenFileSearch",
 };
 

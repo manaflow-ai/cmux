@@ -77,7 +77,7 @@ impl ResourceJournal {
             revision: WireDecimal::new(revision),
             deltas,
         };
-        let bytes = serde_json::to_vec(&batch)?.len();
+        let bytes = crate::json_bytes::serialized_bytes(&batch)?;
         if bytes > self.byte_capacity {
             anyhow::bail!("one resource delta batch exceeds journal byte capacity");
         }

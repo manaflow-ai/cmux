@@ -247,7 +247,6 @@ cmux-design-core:it
 cmux-design-core:tokens
 cmux-egress:seeded_secret
 cmux-embed:packed_str
-cmux-encode:start_keyframe  # behind the feature openh264-source, which its step leaves off
 cmux-extension-sdk:customize
 cmux-extension-sdk:sdk
 cmux-feed-core:feed_churn_stress
@@ -355,8 +354,6 @@ cmux-projection:s3_push
 cmux-projection:seeded_secret
 cmux-rd-core:it
 cmux-rd-engine:it
-cmux-rd-link:dlink_turn  # unix only; its one step runs on Windows
-cmux-rd-link:turn  # unix only; its one step runs on Windows
 cmux-rd-proto:it
 cmux-relay:cli
 cmux-remote-browser:client_vectors

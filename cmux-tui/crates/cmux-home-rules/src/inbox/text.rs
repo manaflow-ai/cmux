@@ -80,7 +80,7 @@ pub enum Preview {
 }
 
 fn one_line(text: &str) -> String {
-    text.replace('\n', " ")
+    if !text.as_bytes().contains(&b'\n') { text.to_owned() } else { text.replace('\n', " ") }
 }
 
 /// `InboxRow.homePreview(me:)`.
@@ -170,9 +170,56 @@ pub fn indicator(status: GlanceStatus) -> Indicator {
 
 /// `HomeAgentGlance.shortlist`: indices of the `limit` most urgent agents, stable.
 pub fn shortlist(statuses: &[GlanceStatus], limit: usize) -> Vec<usize> {
-    let mut order: Vec<(GlanceStatus, usize)> =
-        statuses.iter().copied().enumerate().map(|(i, status)| (status, i)).collect();
-    order.sort();
-    order.truncate(limit);
-    order.into_iter().map(|(_, i)| i).collect()
+    let total = limit.min(statuses.len());
+    if total == 0 {
+        return Vec::new();
+    }
+    let (mut c0, mut c1, mut c2, mut c3, mut c4) = (0usize, 0usize, 0usize, 0usize, 0usize);
+    for &status in statuses {
+        match status {
+            GlanceStatus::NeedsYou => c0 += 1,
+            GlanceStatus::Failed => c1 += 1,
+            GlanceStatus::Done => c2 += 1,
+            GlanceStatus::Idle => c3 += 1,
+            GlanceStatus::Working => c4 += 1,
+        }
+    }
+    let mut rem = total;
+    let mut take0 = c0.min(rem);
+    rem -= take0;
+    let mut take1 = c1.min(rem);
+    rem -= take1;
+    let mut take2 = c2.min(rem);
+    rem -= take2;
+    let mut take3 = c3.min(rem);
+    rem -= take3;
+    let mut take4 = c4.min(rem);
+    let mut off0 = 0usize;
+    let mut off1 = take0;
+    let mut off2 = off1 + take1;
+    let mut off3 = off2 + take2;
+    let mut off4 = off3 + take3;
+    let mut out = vec![0usize; total];
+    let mut left = total;
+    for (i, &status) in statuses.iter().enumerate() {
+        let (take, off) = match status {
+            GlanceStatus::NeedsYou => (&mut take0, &mut off0),
+            GlanceStatus::Failed => (&mut take1, &mut off1),
+            GlanceStatus::Done => (&mut take2, &mut off2),
+            GlanceStatus::Idle => (&mut take3, &mut off3),
+            GlanceStatus::Working => (&mut take4, &mut off4),
+        };
+        if *take > 0 {
+            if let Some(slot) = out.get_mut(*off) {
+                *slot = i;
+            }
+            *off += 1;
+            *take -= 1;
+            left -= 1;
+            if left == 0 {
+                break;
+            }
+        }
+    }
+    out
 }

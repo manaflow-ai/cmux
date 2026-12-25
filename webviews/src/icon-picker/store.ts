@@ -123,6 +123,7 @@ export class PickerStore {
   private emoji: readonly EmojiRecord[] = [];
   /** Emoji key -> position in `emoji`. */
   private readonly emojiPos = new Map<string, number>();
+  private language?: string;
   private emojiCells?: { tone: SkinTone; cells: readonly PickerCell[] };
   private symbols: readonly SymbolItem[] = [];
   private symbolCells: readonly PickerCell[] = [];
@@ -139,6 +140,7 @@ export class PickerStore {
   private cache?: { key: string; layout: GridLayout<PickerCell>; categories: readonly CategoryOption[] };
 
   constructor(private readonly options: PickerStoreOptions) {
+    this.language = options.language;
     this.load(options.symbols ?? [], options.maxEmojiVersion);
     this.snapshot = this.compute({ view: "grid", category: ALL_CATEGORIES, query: "", tone: 0, active: 0, reveal: 0 });
     const loaded = options.prefs?.load();
@@ -193,6 +195,15 @@ export class PickerStore {
   reset(tab: PickerTab = "emoji") {
     const view: PickerView = tab === "image" || tab === "svg" ? tab : "grid";
     this.update({ view, category: ALL_CATEGORIES, query: "", active: 0 });
+  }
+
+  /** Refreshes cached emoji labels and section/category titles after an app language change. */
+  setLanguage(language: string) {
+    if (language === this.language) return;
+    this.language = language;
+    this.emojiCells = undefined;
+    this.cache = undefined;
+    this.update({});
   }
 
   setView(view: PickerView) {
@@ -393,7 +404,7 @@ export class PickerStore {
 
   private emojiCellsFor(tone: SkinTone): readonly PickerCell[] {
     if (this.emojiCells?.tone !== tone) {
-      const ja = this.options.language === "ja";
+      const ja = this.language === "ja";
       const cells = this.emoji.map((record): PickerCell => {
         const emoji = withTone(record, tone);
         const code = record.shortcodes[0];

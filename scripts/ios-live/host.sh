@@ -2074,6 +2074,9 @@ def parked(i, s):  # a slot the cap has held PARKED_S: nobody can take it, so no
 #     two builds kept twice);
 #   - pair_floor (under the floor itself only, as each costs the next pair build its warm start): ModuleCache.noindex,
 #     then Build/Intermediates.noindex, of dd and then mac-dd.
+#     Then, a day after the pair was last built, the cargo targets of its checkout: only build caches, no app runs from them.
+PAIR_TARGETS = ("src/cmux-tui/target", "src/cmux-next-ios/rust/target", "src/Native/OptChat/optchat-chief/target",
+                "src/cmux-tui/crates/cmux-rd-host/target")
 CLONE_MIN = 16384
 def pair_nums():
     try: return sorted(int(x) for x in os.listdir(os.path.join(base, "pairs")) if x.isdigit() and int(x) < 100)
@@ -2149,6 +2152,16 @@ def pair_floor(p, d):
                 "mac-dd/Build/Intermediates.noindex"):
         if not under_floor(): return
         premove(p, os.path.join(d, rel), rel)
+    try: age = now - os.stat(os.path.join(d, "state.json")).st_mtime  # every pair-up build writes it
+    except OSError: return
+    if age < PARKED_S: return
+    for rel in PAIR_TARGETS:
+        path = os.path.join(d, rel)
+        if not under_floor(): return
+        if not os.path.isdir(path): continue
+        why = open_by(path)
+        if why: say("pair %d: kept %s: %s" % (p, rel, why)); continue
+        premove(p, path, "%s (under the floor, last built %.0f h ago)" % (rel, age / 3600))
 f0 = free_gib()
 say("start: Data %s GiB free, under the %d GiB mark (the %d GiB floor and one %d GiB cold slot)" % (f0, mark, floor, cold))
 for phase in (old_runs, parked, leftovers, builds, warm_build):
@@ -2397,7 +2410,8 @@ plist_label=com.cmux.ios-live.supervise
 # 15: the supervisor follows the tip (supervisor_follow_tip): it reads this file at the fleet mirror's tip and installs
 # itself when that copy's version is higher, so a host nobody takes no longer keeps an old supervisor (and its pairs'
 # keeper copies) for days.
-supervisor_version=15
+# 16: under the floor the disk trim also takes the cargo targets of a running pair last built over a day ago.
+supervisor_version=16
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
