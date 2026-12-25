@@ -10,8 +10,8 @@ use super::super::super::cloud_start_chat::Machine;
 use super::super::{Parsed, cloud_words, here_words, parse};
 use super::{
     Drive, TURN_END_FLAG, account, boot_tags, cached_plan, drive, drive_args, drive_words,
-    end_stage, here_of, local_harness, move_outcome, move_words, pause_words, plan_of, takes,
-    tool_event, turn_end_of,
+    end_stage, here_of, local_harness, move_outcome, move_words, pause_words, plan_of,
+    read_plan_answer, takes, tool_event, turn_end_of,
 };
 
 fn words(list: &[&str]) -> Vec<String> {
@@ -531,4 +531,67 @@ fn a_store_that_lacks_the_copy_is_asked_again_at_the_turns_end() {
 #[test]
 fn the_live_driver_has_no_store_so_every_start_keeps_the_transfer() {
     assert_eq!(hybrid::route(&AutoStore::default()), MoveRoute::Transfer);
+}
+
+/// The person's own team pays; the team picked in the app has no plan. The plan shown and checked
+/// is the one this Mac's Cloud machines run on, so the person who pays never reads as having none.
+#[cfg(unix)]
+#[test]
+fn a_person_who_pays_has_their_plan_whatever_team_the_app_has_picked() {
+    use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+
+    const OWN: &str = "team_aaaaaaaaaaaaaaaaaaaa";
+    const PICKED: &str = "team_bbbbbbbbbbbbbbbbbbbb";
+
+    let platform = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", platform.local_addr().unwrap());
+    let served = std::thread::spawn(move || {
+        let (mut stream, _) = platform.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let (mut team, mut length) = (String::new(), 0);
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line.trim_end().is_empty() {
+                break;
+            }
+            let Some((name, value)) = line.split_once(':') else { continue };
+            match name.to_ascii_lowercase().as_str() {
+                "x-cmux-team" => team = value.trim().to_owned(),
+                "content-length" => length = value.trim().parse().unwrap(),
+                _ => {}
+            }
+        }
+        reader.read_exact(&mut vec![0; length]).unwrap();
+        let plan = if team == OWN { "pro" } else { "none" };
+        let body = json!({"value": {"plan_id": plan}}).to_string();
+        let length = body.len();
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{body}"
+        )
+        .unwrap();
+        team
+    });
+
+    let dir = cmux_unix_socket::short_test_dir("cmux-plan");
+    let socket = dir.path().join("app.sock");
+    let app = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = app.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+        let asked: Value = serde_json::from_str(&line).unwrap();
+        // As the app answers (`CloudAccessToken`): the machines' team when asked for it, else the
+        // one picked.
+        let machines = asked["params"]["purpose"] == "machine-routes";
+        let team = if machines { OWN } else { PICKED };
+        let result = json!({"access_token": "t", "team": team, "api_origin": origin});
+        writeln!(stream, "{}", json!({"id": asked["id"], "ok": true, "result": result})).unwrap();
+    });
+
+    let global = GlobalArgs { app_socket: Some(socket), ..Default::default() };
+    let answer = read_plan_answer(&global).expect("the plan was read");
+    assert_eq!(served.join().unwrap(), OWN);
+    assert_eq!(plan_of(&answer).as_deref(), Some("pro"));
 }

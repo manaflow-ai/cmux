@@ -158,17 +158,19 @@ pub(super) fn flag() -> Option<bool> {
     )
 }
 
-/// The team's plan: `cloud.plan.get` (the team's grant, from its billing owner; never `account.me`,
-/// the person's own plan), read with a token the app mints for its current team. None when either
-/// read fails: the start stays the Cloud one.
-fn read_plan() -> Option<String> {
-    plan_of(&read_plan_answer()?)
+/// The plan a Cloud start here runs on: `cloud.plan.get` (from its billing owner), read for the
+/// team this Mac's Cloud machines are in. None when either read fails: the start stays the Cloud
+/// one.
+fn read_plan(global: &GlobalArgs) -> Option<String> {
+    plan_of(&read_plan_answer(global)?)
 }
 
-/// The raw `cloud.plan.get` answer for the app's current team (also what `cmux billing status`
-/// shows as the Cloud plan). None when the token or the read fails.
-pub(in crate::cli) fn read_plan_answer() -> Option<Value> {
-    let token = super::super::auth_token::app_token_in(None).ok()?;
+/// The raw `cloud.plan.get` answer for the team this Mac's Cloud machines are in (also what
+/// `cmux billing status` shows as the Cloud plan). Never the app's current team: with a team of
+/// no plan picked, a person who pays read as having none (#79444, #78496). None when the token or
+/// the read fails.
+pub(in crate::cli) fn read_plan_answer(global: &GlobalArgs) -> Option<Value> {
+    let token = super::super::auth_token::machines_app_token(global).ok()?;
     let platform =
         super::super::Platform::new(token.api_origin, token.token.to_string(), PLAN_TIMEOUT)
             .ok()?
@@ -177,7 +179,7 @@ pub(in crate::cli) fn read_plan_answer() -> Option<Value> {
 }
 
 fn account_of(global: &GlobalArgs, flag: Option<bool>) -> Account {
-    account(flag, cloud_start_chat::app_machines(global), read_plan)
+    account(flag, cloud_start_chat::app_machines(global), || read_plan(global))
 }
 
 /// The plan cache: the last plan `cloud.plan.get` answered and when (`{plan, read_at_ms}`, Unix
@@ -207,8 +209,8 @@ fn read_cached_plan() -> Option<String> {
 }
 
 /// Reads the plan and keeps it in the cache (written whole, then renamed). None: unread.
-fn refresh_plan() -> Option<String> {
-    let plan = read_plan()?;
+fn refresh_plan(global: &GlobalArgs) -> Option<String> {
+    let plan = read_plan(global)?;
     if let Ok(path) = plan_cache() {
         let line = json!({"plan": plan, "read_at_ms": unix_ms()}).to_string();
         let staged = path.with_extension(format!("json.{}", std::process::id()));
@@ -234,7 +236,7 @@ fn account_for_start(global: &GlobalArgs, flag: Option<bool>) -> Account {
         return account(flag, cloud_start_chat::app_machines(global), || cached);
     }
     std::thread::scope(|scope| {
-        let plan = scope.spawn(refresh_plan);
+        let plan = scope.spawn(|| refresh_plan(global));
         let listed = cloud_start_chat::app_machines(global);
         account(flag, listed, || plan.join().ok().flatten())
     })
@@ -901,7 +903,7 @@ fn run_drive(global: &GlobalArgs, rest: &[String]) -> i32 {
     };
     // The start's own cost, then the plan read again for the next start (off the start's path).
     println!("{}gate {gate} ms", hybrid::PREFIX);
-    let plan = refresh_plan();
+    let plan = refresh_plan(global);
     println!("{}", json!({"plan": plan}));
     let turn_end = turn_end_of(rest);
     println!("{}", json!({"turn_end": turn_end}));
@@ -941,7 +943,7 @@ fn status(global: &GlobalArgs) -> i32 {
     let flag = flag();
     let mut account = account_of(global, flag);
     if account.plan.is_none() {
-        account.plan = read_plan();
+        account.plan = read_plan(global);
     }
     let (local, harness_ms) = local_harness_of(global, None);
     let decided = hybrid::enabled(&account).and(local);

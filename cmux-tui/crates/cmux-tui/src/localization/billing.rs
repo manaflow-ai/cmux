@@ -42,7 +42,7 @@ pub(super) const ENGLISH: BillingMessages = BillingMessages {
     status_plan: "plan: {plan}",
     status_source: " (billed through {source})",
     status_team: "team plan: {plan}",
-    status_cloud: "Cloud plan of this team: {plan}, {limit}",
+    status_cloud: "Cloud plan: {plan}, {limit}",
     status_cloud_unlimited: "no machine limit",
     status_cloud_limit: "up to {count} machines",
 };
@@ -65,7 +65,7 @@ pub(super) const JAPANESE: BillingMessages = BillingMessages {
     status_plan: "プラン: {plan}",
     status_source: " ({source} で請求)",
     status_team: "チームのプラン: {plan}",
-    status_cloud: "このチームの Cloud プラン: {plan}、{limit}",
+    status_cloud: "Cloud プラン: {plan}、{limit}",
     status_cloud_unlimited: "マシン数の上限なし",
     status_cloud_limit: "マシンは {count} 台まで",
 };
