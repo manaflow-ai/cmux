@@ -234,6 +234,24 @@ struct CloudApprovalsPrepareTests {
         #expect(sent.withLock { $0 } == (accepted ? ["none", "new-run"] : ["none", "new-run", "unkeyed"]))
     }
 
+    /// The daemon's word picks the preparation: agents that run there are checked before any handover.
+    @Test(arguments: [true, false])
+    func aMachineWithRunningAgentsIsPreparedAsSuch(safe: Bool) async throws {
+        let asked = Mutex<[AgentPaneRemoteApprovals.Preparation]>([])
+        let machine = "approvals-running-\(UUID().uuidString)"
+        let approvals = AgentPaneRemoteApprovals(machineID: machine, label: "m", restart: { nil }, prepare: { preparation in
+            asked.withLock { $0.append(preparation) }
+            return false
+        })
+        let started: String = try await AgentRemoteStartCoordinator(approvals: approvals, servesKeyedReason: true)
+            .keyedStart(nil, nil, nil, proceed: {}, start: { _, _, _, key in
+                if key != nil { throw AgentRemoteStartRefusal(code: AgentSessionAttachError.needsKeyedStart, machine: machine, keyedRestartSafe: safe) }
+                return "unkeyed"
+            })
+        #expect(started == "unkeyed")
+        #expect(asked.withLock { $0 } == [safe ? .daemonSaidSafe : .agentsRunning])
+    }
+
     private actor Prep {
         var ended = false, cancelled = false
         func end(cancelled: Bool) { (ended, self.cancelled) = (true, cancelled) }
