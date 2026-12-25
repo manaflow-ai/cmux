@@ -325,72 +325,101 @@ describe("Wave 33 120Hz perf regressions", () => {
     });
   });
 
-  test("RunScroll rAF-coalesces 12 scroll events, skips no-op fade attribute mutations, and cancels on unmount", async () => {
-    const { RunScroll } = await import("../src/agent-session/acpmux/conversation/RunScroll");
-    const host = win.document.getElementById("root")!;
-    activeRoot = createRoot(host);
-    act(() =>
-      activeRoot!.render(
-        <RunScroll>
-          <p>calls</p>
-        </RunScroll>,
-      ),
-    );
-
-    const box = host.querySelector<HTMLElement>(".cv-run-scroll")!;
-    let scrollReads = 0;
-    let scrollTop = 100;
-    Object.defineProperty(box, "clientHeight", { configurable: true, value: 220 });
-    Object.defineProperty(box, "scrollHeight", {
-      configurable: true,
-      get() {
-        scrollReads += 1;
-        return 500;
-      },
-    });
-    Object.defineProperty(box, "scrollTop", {
-      configurable: true,
-      get: () => scrollTop,
-      set: (v: number) => {
-        scrollTop = v;
-      },
-    });
-
-    const origToggle = box.toggleAttribute.bind(box);
-    let toggleCalls = 0;
-    box.toggleAttribute = (name: string, force?: boolean) => {
-      toggleCalls += 1;
-      return origToggle(name, force);
+  test("RunScroll defers fade writes to 1 rAF, keeps follow decision across growth before frame flush, and cancels on unmount", async () => {
+    let roCallback: ResizeObserverCallback | undefined;
+    const observedTargets = new Set<Element>();
+    const TriggerableRO = class {
+      constructor(cb: ResizeObserverCallback) {
+        roCallback = cb;
+      }
+      observe(el: Element) {
+        observedTargets.add(el);
+      }
+      unobserve(el: Element) {
+        observedTargets.delete(el);
+      }
+      disconnect() {
+        observedTargets.clear();
+      }
     };
 
-    // 12 rapid scroll events in 1 frame -> 0 sync reads -> 1 rAF read -> sets top & bottom fades.
-    for (let i = 0; i < 12; i++) {
+    await withResizeObserver(TriggerableRO, async () => {
+      const { RunScroll } = await import("../src/agent-session/acpmux/conversation/RunScroll");
+      const host = win.document.getElementById("root")!;
+      activeRoot = createRoot(host);
+      act(() =>
+        activeRoot!.render(
+          <RunScroll running>
+            <p>calls</p>
+          </RunScroll>,
+        ),
+      );
+
+      const box = host.querySelector<HTMLElement>(".cv-run-scroll")!;
+      const inner = box.firstElementChild as HTMLElement;
+      let scrollHeight = 500;
+      let scrollTop = 100;
+      Object.defineProperty(box, "clientHeight", { configurable: true, value: 220 });
+      Object.defineProperty(box, "scrollHeight", {
+        configurable: true,
+        get: () => scrollHeight,
+      });
+      Object.defineProperty(box, "scrollTop", {
+        configurable: true,
+        get: () => scrollTop,
+        set: (v: number) => {
+          scrollTop = v;
+        },
+      });
+
+      const origToggle = box.toggleAttribute.bind(box);
+      let toggleCalls = 0;
+      box.toggleAttribute = (name: string, force?: boolean) => {
+        toggleCalls += 1;
+        return origToggle(name, force);
+      };
+
+      // 12 rapid scroll events in 1 frame perform 0 sync DOM writes and coalesce into 1 rAF write.
+      for (let i = 0; i < 12; i++) {
+        box.dispatchEvent(new win.Event("scroll"));
+      }
+      expect(toggleCalls).toBe(0);
+      expect(queuedFrames.size).toBe(1);
+
+      flushFrames();
+      expect(toggleCalls).toBe(2);
+      expect([box.hasAttribute("data-fade-top"), box.hasAttribute("data-fade-bottom")]).toEqual([true, true]);
+
+      // Scrolling within the same fade state (100 -> 140) performs 0 redundant DOM toggleAttribute writes.
+      scrollTop = 140;
       box.dispatchEvent(new win.Event("scroll"));
-    }
-    expect(scrollReads).toBe(0);
-    expect(queuedFrames.size).toBe(1);
+      flushFrames();
+      expect(toggleCalls).toBe(2);
 
-    flushFrames();
-    expect(scrollReads).toBe(1);
-    expect([box.hasAttribute("data-fade-top"), box.hasAttribute("data-fade-bottom")]).toEqual([true, true]);
-    const togglesAfterFirst = toggleCalls;
+      // Reader scrolls to the bottom (atEnd becomes true on scroll), then content grows BEFORE the queued
+      // frame flushes: flushing the frame must NOT reset atEnd, so the subsequent resize follows new output.
+      scrollTop = 280;
+      box.dispatchEvent(new win.Event("scroll"));
+      expect(queuedFrames.size).toBe(1);
+      scrollHeight = 640;
+      flushFrames();
+      roCallback?.([{ target: inner } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+      expect(scrollTop).toBe(640);
+      expect([box.hasAttribute("data-fade-top"), box.hasAttribute("data-fade-bottom")]).toEqual([true, false]);
 
-    // Scrolling within the same fade state (100 -> 140) performs 0 redundant DOM toggleAttribute writes.
-    scrollTop = 140;
-    box.dispatchEvent(new win.Event("scroll"));
-    flushFrames();
-    expect(toggleCalls).toBe(togglesAfterFirst);
-
-    // Unmounting with a pending scroll rAF cancels it cleanly.
-    box.dispatchEvent(new win.Event("scroll"));
-    expect(queuedFrames.size).toBe(1);
-    act(() => {
-      activeRoot!.unmount();
-      activeRoot = undefined;
+      // Unmounting with a pending scroll rAF cancels it cleanly.
+      scrollTop = 100;
+      box.dispatchEvent(new win.Event("scroll"));
+      expect(queuedFrames.size).toBe(1);
+      const togglesBeforeUnmount = toggleCalls;
+      act(() => {
+        activeRoot!.unmount();
+        activeRoot = undefined;
+      });
+      expect(queuedFrames.size).toBe(0);
+      flushFrames();
+      expect(toggleCalls).toBe(togglesBeforeUnmount);
     });
-    expect(queuedFrames.size).toBe(0);
-    flushFrames();
-    expect(scrollReads).toBe(2);
   });
 
   test("OutlineRail rAF-coalesces 12 scroll events, skips no-op edge mutations, and cancels on unmount", async () => {

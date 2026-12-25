@@ -20,34 +20,55 @@ function useScrollFades(follow: boolean) {
     following.current = follow;
   }, [follow]);
   const scrollFrame = useRef(0);
+  const pendingFades = useRef<{ top: boolean; bottom: boolean } | null>(null);
+  const writeFades = useCallback((node: HTMLDivElement, fadeTop: boolean, fadeBottom: boolean) => {
+    if (node.hasAttribute("data-fade-top") !== fadeTop) node.toggleAttribute("data-fade-top", fadeTop);
+    if (node.hasAttribute("data-fade-bottom") !== fadeBottom) node.toggleAttribute("data-fade-bottom", fadeBottom);
+  }, []);
   const mark = useCallback(() => {
     const node = box.current;
     if (!node) return;
     const top = node.scrollTop;
     const end = node.scrollHeight - node.clientHeight;
-    const fadeTop = top > 1;
-    const fadeBottom = top < end - 1;
-    if (node.hasAttribute("data-fade-top") !== fadeTop) node.toggleAttribute("data-fade-top", fadeTop);
-    if (node.hasAttribute("data-fade-bottom") !== fadeBottom) node.toggleAttribute("data-fade-bottom", fadeBottom);
+    writeFades(node, top > 1, top < end - 1);
     atEnd.current = top >= end - 1;
-  }, []);
+  }, [writeFades]);
   const scheduleMark = useCallback(() => {
+    const node = box.current;
+    if (!node) return;
+    const top = node.scrollTop;
+    const end = node.scrollHeight - node.clientHeight;
+    // Keep the follow decision tied to the scroll event so content growing before the next frame
+    // cannot flip `atEnd` back to false (or miss a reader scrolling away from the bottom).
+    atEnd.current = top >= end - 1;
+    pendingFades.current = { top: top > 1, bottom: top < end - 1 };
     if (scrollFrame.current) return;
-    const win = box.current?.ownerDocument.defaultView;
+    const win = node.ownerDocument.defaultView;
     if (win?.requestAnimationFrame) {
       scrollFrame.current = win.requestAnimationFrame(() => {
         scrollFrame.current = 0;
-        mark();
+        const next = pendingFades.current;
+        pendingFades.current = null;
+        if (next && node.isConnected) writeFades(node, next.top, next.bottom);
       });
     } else {
-      mark();
+      const next = pendingFades.current;
+      pendingFades.current = null;
+      if (next) writeFades(node, next.top, next.bottom);
     }
-  }, [mark]);
+  }, [writeFades]);
   // Lines arrive, or one inside opens, without a scroll: the content's size says so.
   useLayoutEffect(() => {
     const node = box.current;
     const inner = content.current;
     if (!node || !inner) return;
+    const cancelPendingScrollFades = () => {
+      pendingFades.current = null;
+      if (scrollFrame.current) {
+        node.ownerDocument.defaultView?.cancelAnimationFrame?.(scrollFrame.current);
+        scrollFrame.current = 0;
+      }
+    };
     const stopResize = observeElementResize(inner, () => {
       const scrollHeight = node.scrollHeight;
       const end = scrollHeight - node.clientHeight;
@@ -55,29 +76,23 @@ function useScrollFades(follow: boolean) {
         const nextTop = Math.max(0, end);
         atEnd.current = true;
         return () => {
+          cancelPendingScrollFades();
           node.scrollTop = scrollHeight;
-          const fadeTop = nextTop > 1;
-          if (node.hasAttribute("data-fade-top") !== fadeTop) node.toggleAttribute("data-fade-top", fadeTop);
-          if (node.hasAttribute("data-fade-bottom")) node.toggleAttribute("data-fade-bottom", false);
+          writeFades(node, nextTop > 1, false);
         };
       }
       const top = node.scrollTop;
       atEnd.current = top >= end - 1;
       return () => {
-        const fadeTop = top > 1;
-        const fadeBottom = top < end - 1;
-        if (node.hasAttribute("data-fade-top") !== fadeTop) node.toggleAttribute("data-fade-top", fadeTop);
-        if (node.hasAttribute("data-fade-bottom") !== fadeBottom) node.toggleAttribute("data-fade-bottom", fadeBottom);
+        cancelPendingScrollFades();
+        writeFades(node, top > 1, top < end - 1);
       };
     });
     return () => {
       stopResize();
-      if (scrollFrame.current) {
-        node.ownerDocument.defaultView?.cancelAnimationFrame?.(scrollFrame.current);
-        scrollFrame.current = 0;
-      }
+      cancelPendingScrollFades();
     };
-  }, []);
+  }, [writeFades]);
   // A click inside (a call or its output opened) is the reader at work there: the box stops following
   // the end, so the line they opened stays in sight, until they scroll back to the end (`mark`).
   const hold = useCallback(() => {
