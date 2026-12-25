@@ -82,7 +82,12 @@ const COMMANDS: SlashCommand[] = [
   { name: "release", description: "Cut a release", source: "skill" },
   { name: "help", description: "", descriptionKey: "composer.slashHelp", source: "cmux" },
 ];
-const t = ((key: string) => key) as Parameters<typeof helpRows>[2];
+const t = ((key: string) => {
+  if (key === "help.escape.projectFiles.detail") {
+    return "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox.";
+  }
+  return key;
+}) as Parameters<typeof helpRows>[2];
 
 test("the sheet lists the / list's commands, then skills, then keys, without /help", () => {
   const rows = helpRows(COMMANDS, {}, t);
@@ -94,10 +99,15 @@ test("the sheet lists the / list's commands, then skills, then keys, without /he
   expect(rows.map((row) => row.section)).toEqual(
     rows
       .map((row) => row.section)
-      .sort((a, b) => ["commands", "skills", "keys"].indexOf(a) - ["commands", "skills", "keys"].indexOf(b)),
+      .sort(
+        (a, b) =>
+          ["commands", "skills", "keys", "safety"].indexOf(a) - ["commands", "skills", "keys", "safety"].indexOf(b),
+      ),
   );
   expect(rows.some((row) => row.kind === "key" && row.keys === "⌘↩")).toBe(true);
   expect(rows.find((row) => row.kind === "key" && row.keys === "⌥↩")?.title).toBe("help.key.newline");
+  expect(rows.filter((row) => row.kind === "note")).toHaveLength(4);
+  expect(rows.find((row) => row.kind === "note")?.section).toBe("safety");
 });
 
 test("a host shortcut shows only with its keycap", () => {
@@ -110,8 +120,9 @@ test("a host shortcut shows only with its keycap", () => {
 
 test("search keeps rows holding every word, a leading slash ignored", () => {
   const rows = helpRows(COMMANDS, {}, t);
-  expect(searchHelp(rows, "/rev").map((row) => row.title)).toEqual(["/review"]);
+  expect(searchHelp(rows, "/rev").map((row) => row.title)).toEqual(["/review", "help.escape.review.title"]);
   expect(searchHelp(rows, "pull request").map((row) => row.title)).toEqual(["/review"]);
+  expect(searchHelp(rows, "build proc macros").map((row) => row.title)).toEqual(["help.escape.projectFiles.title"]);
   expect(searchHelp(rows, "zzz")).toEqual([]);
   expect(searchHelp(rows, "  ").length).toBe(rows.length);
 });

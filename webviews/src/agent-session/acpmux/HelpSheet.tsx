@@ -9,7 +9,7 @@ import { usePopupSettle } from "../../ui/popupSettle";
 import type { SlashCommand } from "./slashCommands";
 
 /**
- * `/help` (composerHelp.ts): the composer's commands, skills and keys in one searchable list, drawn
+ * `/help` (composerHelp.ts): the composer's commands, skills, keys and sandbox limits in one searchable list, drawn
  * where the `/` list draws (ComposerListLayer: above the box, its corners and glass) and in its row
  * type, with a quiet label over each group. Typing searches; the arrows move; Return on a command
  * writes `/name ` into the prompt; Escape closes and gives the prompt the keyboard back. A key row
@@ -119,7 +119,7 @@ export function HelpSheet({
         listRef={list}
         items={rows as readonly HelpRow[]}
         getKey={(row) => row.id}
-        textValue={(row) => row.title}
+        textValue={(row) => (row.kind === "note" ? `${row.title} ${row.detail}` : row.title)}
         label={t("help.title")}
         autoFocus={false}
         activeIndex={at}
@@ -141,12 +141,14 @@ export function HelpSheet({
                 {row.detail && <span className="acpmux-slash-description">{row.detail}</span>}
                 {row.tag && <span className="acpmux-slash-source">{row.tag}</span>}
               </>
-            ) : (
+            ) : row.kind === "key" ? (
               <span className="acpmux-help-keys">
                 {row.keys.split(" ").map((key, n) => (
                   <KeyHint key={`${n}:${key}`} keys={key} />
                 ))}
               </span>
+            ) : (
+              <span className="acpmux-help-note-detail">{row.detail}</span>
             )}
           </>
         )}
