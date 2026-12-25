@@ -16,7 +16,7 @@ writeFileSync(`${R}/gate`, gate, { mode: 0o600 });
 chmodSync(`${R}/gate`, 0o600);
 writeFileSync(
   `${R}/ts`,
-  `#!/bin/sh\ncase "$3" in 100.64.0.1) id=phone;; 100.64.0.2) id=laptop;; *) exit 1;; esac\necho "{\\"Node\\":{\\"StableID\\":\\"$id\\",\\"Name\\":\\"$id.x.\\"},\\"UserProfile\\":{\\"LoginName\\":\\"me@example.com\\"}}"\n`,
+  `#!/bin/sh\ncase "$3" in 100.64.0.1) id=phone;; 100.64.0.2) id=laptop;; 100.64.0.3) id=work; tags=',"Tags":["tag:mine"]';; 100.64.0.4) id=ci; tags=',"Tags":["tag:ci"]';; *) exit 1;; esac\necho "{\\"Node\\":{\\"StableID\\":\\"$id\\",\\"Name\\":\\"$id.x.\\"$tags},\\"UserProfile\\":{\\"LoginName\\":\\"me@example.com\\"}}"\n`,
   { mode: 0o755 },
 );
 writeFileSync(`${R}/helper`, `#!/bin/sh\necho ran >> ${R}/helper-ran\nsleep 20\n`, { mode: 0o755 });
@@ -191,7 +191,8 @@ for (const extra of [
   ["--account", "me@example.com", "--sign-ins", `${R}/x`],
 ])
   check(`does not start with only ${extra.join(" ").replace(R, "")}`, (await code([...base, ...extra])) === 2);
-const locked = run([...base, "--account", account, "--sign-ins", `${R}/sign-ins`]);
+check("does not start with a tagged device and no sign-in", (await code([...base, "--tagged-device", "work"])) === 2);
+const locked = run([...base, "--account", account, "--sign-ins", `${R}/sign-ins`, "--tagged-device", "work"]);
 locked.stdout.on("data", (d) => (log += d));
 locked.stderr.on("data", (d) => (log += d));
 await new Promise((r) => setTimeout(r, 700));
@@ -224,6 +225,20 @@ check(
   "a device that is not on the list is refused with its own session",
   (await ask("/", { ...cookie("b"), "x-forwarded-for": "100.64.0.2" })).startsWith("403"),
 );
+const at = async (ip, login) => {
+  const headers = { ...good, "x-forwarded-for": ip };
+  if (login) headers["tailscale-user-login"] = login;
+  else delete headers["tailscale-user-login"];
+  return (await fetch(`http://127.0.0.1:8476/${gate}/`, { headers })).text();
+};
+check("the named tagged device gets only the sign-in page", (await at("100.64.0.3")) === "sign in");
+check("another tagged device is refused", (await at("100.64.0.4")).startsWith("This device"));
+check(
+  "a tagged device that names a login is refused",
+  (await at("100.64.0.3", "me@example.com")).startsWith("This device"),
+);
+check("a device with a login that comes without it is refused", (await at("100.64.0.1")).startsWith("This device"));
+check("an unknown address without a login is refused", (await at("100.64.0.9")).startsWith("This device"));
 check("signed in: the page", (await ask("/", cookie("a"))) === "200 page");
 check(
   "a cookie of the same name from another port does not lock out",

@@ -6,6 +6,8 @@
 //  host    It names this page's own address (a web page that points its own name at loopback does not).
 //  login   Tailscale says it is this person. Serve replaces a caller's own copy of the header, and
 //          sends none for a tagged machine or a Funnel visitor.
+//          A tagged machine has no login. One passes only if it is named as such, and then the cmux
+//          sign-in (signIn.mjs) says who the person is.
 //  device  Tailscale says it is one of the devices named here. One login is often on many machines,
 //          and any program on them could reach this page.
 //  origin  A WebSocket is opened by this very page.
@@ -22,18 +24,20 @@ export function throughGate(pathname, secret) {
 }
 
 /** Why a request is refused, or null when only its device is left to check. */
-export function refusal({ host, login, origin, upgrade }, { logins, origins }) {
+export function refusal({ host, login, origin, upgrade }, { logins, origins, tagged = [] }) {
   if (!origins.some((own) => new URL(own).host === host)) return "host";
-  if (!login || !logins.includes(login.toLowerCase())) return "login";
+  if (login ? !logins.includes(login.toLowerCase()) : !tagged.length) return "login";
   return upgrade && !origins.includes(origin) ? "origin" : null;
 }
 
-/** The device `tailscale whois` describes, or null when it is not one of `devices` on one of `logins`. */
-export function allowedDevice(whois, { logins, devices }) {
+/** The device `tailscale whois` describes, or null when it is neither one of `devices` on one of `logins`
+ * nor one of the `tagged` machines. */
+export function allowedDevice(whois, { logins, devices, tagged = [] }) {
   const { StableID: id, Name: name, Tags: tags } = whois?.Node ?? {};
   const login = whois?.UserProfile?.LoginName?.toLowerCase();
-  if (tags?.length || !logins.includes(login) || !devices.includes(id)) return null;
-  return { id, name: String(name ?? id).split(".")[0] };
+  const allowed = tags?.length ? tagged.includes(id) : logins.includes(login) && devices.includes(id);
+  if (!allowed) return null;
+  return { id, name: String(name ?? id).split(".")[0], tagged: Boolean(tags?.length) };
 }
 
 const KEEP_MS = 30_000;

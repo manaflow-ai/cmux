@@ -4,7 +4,7 @@
 //   bun scripts/mac-bridge.mjs --dist DIR --login you@example.com --device NODE_ID \
 //     --origin https://NAME.ts.net:8450 --gate FILE [--port 8450] [--theme GHOSTTY_THEME_FILE] \
 //     --cloud HELPER --cloud-state DIR --cloud-layout DIR --cloud-page DIR [--mac-socket PATH] \
-//     [--account USER_ID --sign-ins FILE]
+//     [--account USER_ID --sign-ins FILE [--tagged-device NODE_ID]]
 //
 // It listens on loopback only, and `tailscale serve --https=8450 http://127.0.0.1:8450/SECRET` puts
 // HTTPS and the caller's identity in front. FILE holds SECRET. access.mjs says who gets in.
@@ -15,6 +15,7 @@
 //
 // --account also asks for a cmux sign-in as that account (`cmux whoami --json`), on top of the rest
 // (signIn.mjs). FILE keeps who is signed in, so a restart does not ask again.
+// --tagged-device lets in a machine that has a Tailscale tag in place of a login; only with --account.
 //
 // --mac-socket joins the page to a running cmux session too. That is a shell on this Mac for whoever
 // holds an allowed device, so it is off unless given here; no page can turn it on. Even then the page
@@ -46,6 +47,7 @@ const { values: opts } = parseArgs({
     port: { type: "string", default: "8450" },
     login: { type: "string", multiple: true },
     device: { type: "string", multiple: true },
+    "tagged-device": { type: "string", multiple: true, default: [] },
     gate: { type: "string" },
     account: { type: "string" },
     "sign-ins": { type: "string" },
@@ -72,10 +74,12 @@ const gate = readFileSync(opts.gate, "utf8").trim();
 if (!/^[\w-]{32,}$/.test(gate)) stop("the --gate secret must be 32 or more letters and digits");
 if (Boolean(opts.account) !== Boolean(opts["sign-ins"])) stop("--account and --sign-ins go together");
 if (opts.account && !/^user_[0-9a-f]{20}$/.test(opts.account)) stop("--account is the ID from `cmux whoami --json`");
+if (opts["tagged-device"].length && !opts.account) stop("--tagged-device needs --account");
 const signIn = opts.account ? new SignIn({ account: opts.account, file: opts["sign-ins"] }) : null;
 const access = {
   logins: opts.login.map((login) => login.toLowerCase()),
   devices: opts.device,
+  tagged: opts["tagged-device"],
   origins: opts.origin,
 };
 const devices = new Devices({ tailscale: opts.tailscale, access });
@@ -524,7 +528,9 @@ const server = Bun.serve({
       upgrade,
     };
     const refused = pathname === null ? "gate" : refusal(asked, access);
-    const from = refused ? null : await devices.find(headers.get("x-forwarded-for"));
+    const found = refused ? null : await devices.find(headers.get("x-forwarded-for"));
+    // Serve names a login exactly when the device has one.
+    const from = found && found.tagged === !asked.login ? found : null;
     if (!from) {
       note(`refused ${refused ?? `device ${headers.get("x-forwarded-for")}`}`);
       return new Response("This device may not use this cmux.\n", { status: 403 });
