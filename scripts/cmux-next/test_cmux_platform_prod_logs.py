@@ -217,6 +217,29 @@ class GuardTests(unittest.TestCase):
                          [{"log": {"key_refused": True, "msg": msg, "why": "expired"}, "machines": 2}])
         self.assertNotRegex(json.dumps([head, rows]), r"vm_|aaaa|\"machine\"")
 
+    def test_a_plan_read_with_no_account_counts_its_teams_and_names_none(self):
+        msg = "cloud.entitlement.no_stack_user"
+        self.assertTrue(logs.count_needle_ok(msg))
+        self.assertEqual(logs.window_needle([msg]), msg)
+        events = [event({"msg": msg, "team": "team_" + c * 20}) for c in "aaab"]
+        for i, e in enumerate(events):
+            e["$metadata"]["id"] = f"n{i}"
+        head, rows = logs.window_totals(events, [msg])
+        self.assertEqual([(r["log"], r["n"]) for r in rows], [({"msg": msg}, 4)])
+        self.assertEqual(head["distinct_teams"], [{"log": {"msg": msg}, "teams": 2}])
+        counted, days = logs.count_totals({msg: (events, 1, 0)}, 1)
+        self.assertEqual((counted["distinct_teams"], counted["per_needle"][msg]["events"]), ({msg: 2}, 4))
+        self.assertNotRegex(json.dumps([head, rows, counted, days]), r"team_|aaaa|\"team\"")
+
+    def test_idle_kept_says_an_update_time_and_the_chat_controllers_clock(self):
+        def kept(**row):
+            row = {"msg": "cloud.idle.kept", "team": TEAM, "machine": VM, "running_s": 90_000, **row}
+            return logs.window_totals([event(row)], ["cloud.idle.kept"])[1][0]["log"]
+
+        self.assertEqual(kept(why="recent", active_at="update", active_s=7_200)["active_at"], "update")
+        self.assertNotIn("active_at", kept(why="recent", active_at="Jane"))
+        self.assertEqual(kept(why="owner_clock")["why"], "owner_clock")
+
     def test_a_taken_key_and_a_refused_sweep_leave_as_fixed_words(self):
         def left(msg, **row):
             rows = logs.window_totals([event({"msg": msg, **row})], [msg])[1]

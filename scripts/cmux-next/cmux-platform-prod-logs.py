@@ -158,6 +158,8 @@ PLATFORM_MSGS = frozenset({
     "cloud.egress.failed",
     "cloud.egress.org_invalid",
     "cloud.egress.read",
+    "cloud.entitlement.no_stack_user",
+    "cloud.entitlement.paid_read_unavailable",
     "cloud.entitlement.profile_heal_failed",
     "cloud.entitlement.read_failed",
     "cloud.flight_join.long",
@@ -1004,7 +1006,7 @@ def bind_probe(p):
 
 # cloud.idle.kept's reasons (IdleKept.ts idleKept, first match); anything else prints as "other".
 IDLE_KEPT_WHY = frozenset({"not_allowed", "changing", "no_report", "no_activity", "held", "sessions", "workload",
-                           "no_turns", "recent"})
+                           "no_turns", "recent", "owner_clock"})
 # cmux#54889: every image since cmux#50074 (2026-11-22) installs cmux-chief-update.timer disabled, and the guest's
 # workload reader counted it as the person's work, so a machine whose only workload was that timer never paused idle.
 CHIEF_UPDATE_TIMERS = frozenset({"systemd:cmux-chief-update.timer", "cmux-chief-update.timer"})
@@ -1027,7 +1029,7 @@ KNOWN_WORKLOAD_NAMES = frozenset({
     "fwupd", "fwupdmgr", "update-notifier", "ubuntu-advantag", "landscape-sysi", "motd-news", "man-db",
 })
 # cloud.idle.kept `recent`'s `active_at` (IdleKept.ts: the newest idle-clock time) and its age, in coarse bands.
-IDLE_ACTIVE_AT = frozenset({"input", "agent", "busy", "power"})
+IDLE_ACTIVE_AT = frozenset({"input", "agent", "busy", "power", "update"})
 ACTIVE_BANDS = ((60, "lt1m"), (300, "1m-5m"), (900, "5m-15m"), (3600, "15m-1h"))
 
 
@@ -2175,6 +2177,7 @@ def window_totals(events, needles):
     cpu = {}
     shapes = {}
     machines = {}
+    teams = {}
     for e in events:
         rec = line(e, counts)
         when = rec.get("t", "?")
@@ -2194,6 +2197,8 @@ def window_totals(events, needles):
                           if PUBLIC_FIELDS.get(k) != ID and WORK_MACHINE_FIELDS.get(k) != ID}
             if isinstance(log.get("machine"), str):
                 machines.setdefault(json.dumps(key["log"], sort_keys=True), set()).add(log["machine"])
+            elif isinstance(log.get("team"), str):
+                teams.setdefault(json.dumps(key["log"], sort_keys=True), set()).add(log["team"])
         k = json.dumps(key, sort_keys=True)
         totals[k] = totals.get(k, 0) + 1
         spent = cpu.setdefault(k, [0.0, 0.0, 0.0])
@@ -2221,6 +2226,11 @@ def window_totals(events, needles):
     distinct = [r for r in distinct if base.matches(r, needles)]
     if distinct:
         head["distinct_machines"] = distinct[:MAX_ROWS]
+    # The same for a line that names a team and no machine (a plan read): how many teams, never which.
+    distinct = [{"log": json.loads(k), "teams": len(v)} for k, v in sorted(teams.items())]
+    distinct = [r for r in distinct if base.matches(r, needles)]
+    if distinct:
+        head["distinct_teams"] = distinct[:MAX_ROWS]
     return head, rows[:MAX_ROWS]
 
 
@@ -2302,9 +2312,9 @@ def count_key(log):
 
 def count_totals(by_needle, days):
     """(header, rows): each needle's events by UTC day and fixed fields, ids and times dropped, ints summed."""
-    rows, per_needle = {}, {}
+    rows, per_needle, distinct = {}, {}, {}
     for needle, (events, reads, cut) in by_needle.items():
-        seen, kept, other = set(), 0, 0
+        seen, kept, other, teams = set(), 0, 0, set()
         for e in events:
             # Adjacent chunks may both return an event on their shared edge: count it once.
             eid = base.dig(e, "$metadata", "id")
@@ -2319,6 +2329,8 @@ def count_totals(by_needle, days):
                 other += 1
                 continue
             kept += 1
+            if isinstance(log.get("team"), str):
+                teams.add(log["team"])
             day = (datetime.datetime.fromtimestamp(rec["_ts"] / 1000, datetime.timezone.utc).strftime("%Y-%m-%d")
                    if rec.get("_ts") else "?")
             fields, sums = count_key(log)
@@ -2328,6 +2340,9 @@ def count_totals(by_needle, days):
             for s, v in sums.items():
                 row["sums"][s] = row["sums"].get(s, 0) + v
         per_needle[needle] = {"events": kept, "other_text": other, "reads": reads, "chunks_cut": cut}
+        if teams:
+            # How many different teams the needle's lines name over the whole count: the number only.
+            distinct[needle] = len(teams)
     out = [{**json.loads(k), "n": r["n"], **({"sums": r["sums"]} if r["sums"] else {})}
            for k, r in sorted(rows.items())]
     by_day = {}
@@ -2335,7 +2350,7 @@ def count_totals(by_needle, days):
         day = by_day.setdefault(r["needle"], {})
         day[r["day"]] = day.get(r["day"], 0) + r["n"]
     head = {"days": days, "per_needle": per_needle, "by_day": by_day, "kept_any": bool(out),
-            "rows_cut": len(out) > MAX_ROWS}
+            "rows_cut": len(out) > MAX_ROWS, **({"distinct_teams": distinct} if distinct else {})}
     return head, out[:MAX_ROWS]
 
 
