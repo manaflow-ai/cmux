@@ -89,6 +89,10 @@ public final class PanePaintHold {
     private var release: ((NSView) -> Void)?
     private var ended: (() -> Void)?
     private var deadline: DemandTimer
+    /// How long the run of swaps under way has kept ``kept`` on screen: from the first hold, through every hand-off.
+    private var runAge: (@MainActor () -> Duration)?
+    /// The next ``begin(outgoing:incoming:in:keepingPlaceIn:release:ended:)`` takes over a hold handed on.
+    private var handedOn = false
     /// Where the outgoing view shows in the container (``begin(outgoing:incoming:in:keepingPlaceIn:release:ended:)``).
     private var place: KeptPlace?
     /// Work that waits for the kept view to stop showing (``afterHold(of:_:)``); it outlives a hand-off to the next hold.
@@ -179,14 +183,26 @@ public final class PanePaintHold {
         #endif
         gated.whenFirstPainted { [weak self] in self?.end(token) }
         // A later hold replaces this deadline; the token keeps it to its own hold. A hand-off to the next swap starts the
-        // next one's own limit: a run of swaps faster than the limit keeps one view on screen and never shows the views it
-        // passes over (ending holds mid-burst showed each one and started a new hold on it, cmux#44329).
-        let cap = gated.paintHoldLimit ?? Self.limit
+        // next one's own short limit: a run of swaps faster than it keeps one view on screen and never shows the views it
+        // passes over (ending holds mid-burst showed each one and started a new hold on it, cmux#44329). The run keeps
+        // one limit from its first swap: the view before it stays that long at most, however many swaps come.
+        if !handedOn { runAge = Self.age(on: clock) }
+        handedOn = false
+        let cap = max(.zero, (gated.paintHoldLimit ?? Self.limit) - (runAge?() ?? .zero))
         let first = min(cap, firstLimit(in: host))
         let rest = cap > first ? cap - first : .zero
         deadline.schedule(after: first) { @MainActor [weak self] in
             self?.firstLimitPassed(token, rest: rest)
         }
+    }
+
+    /// The time since now on `clock`, read later.
+    private static func age(on clock: any Clock<Duration>) -> @MainActor () -> Duration {
+        func open<C: Clock<Duration>>(_ clock: C) -> @MainActor () -> Duration {
+            let start = clock.now
+            return { start.duration(to: clock.now) }
+        }
+        return open(clock)
     }
 
     /// The short limit passed before `incoming` painted: the pages still waiting in it stand in with their pictures
@@ -253,6 +269,7 @@ public final class PanePaintHold {
     public func handOff(remove: (NSView) -> Void) {
         guard holding else { return }
         holding = false
+        handedOn = true
         deadline.cancel()
         release = nil
         ended = nil
@@ -289,7 +306,7 @@ public final class PanePaintHold {
     /// no composer, until a workspace switch. So the cancel tells Chromium again, as ``end(_:)`` and
     /// ``handOff(remove:)`` do.
     public func cancel() {
-        token &+= 1; holding = false; deadline.cancel()
+        token &+= 1; holding = false; handedOn = false; deadline.cancel()
         release = nil; ended = nil; afterEnd = []
         releasePlace(); showUnseen()
         #if DEBUG || CMUX_BENCH_HOOKS
