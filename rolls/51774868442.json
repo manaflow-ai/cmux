@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51774868442",
+  "recorded_at": "2026-12-25T11:10:23Z",
+  "reason": "cmux-tui 4fd100cdebd4 changes the image's cmux-tui (pinned 3ca087ba08d4)",
+  "dry_run": false,
+  "cmux_tui": "4fd100cdebd47ea6a1cd35c812beed8e120ef8ef",
+  "fixes": [
+    {
+      "sha": "cfeed2b07a47eed00d928dd672448acd6eb0bba0",
+      "mergedAt": "2026-12-25T10:29:57Z",
+      "subject": "perf(cmux-feed-core): ASCII fold fast path, single-pass view/reduce, O(1) detail/pending, zero-clone ledger (#88870)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-25T11:10:23Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/51774868442#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
