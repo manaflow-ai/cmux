@@ -293,6 +293,7 @@ mod outside_hooks;
 mod probe_retry;
 mod turn_terminal;
 use message_key::message_key;
+mod fork_infer;
 mod fork_lineage;
 mod moved_forward;
 mod moved_prompt_fence;
