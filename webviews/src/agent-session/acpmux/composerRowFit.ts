@@ -106,12 +106,23 @@ function px(value: string): number {
   return parseFloat(value) || 0;
 }
 
-function shows(part: Element, forms: Forms): boolean {
+type PartRule = {
+  always: boolean;
+  unit: FitUnit | null;
+  forms: readonly string[];
+};
+
+function readPartRule(part: Element): PartRule {
   const unit = part.getAttribute("data-fit-part") as FitUnit | null;
-  if (!unit || !UNITS.includes(unit)) return true;
+  if (!unit || !UNITS.includes(unit)) return { always: true, unit: null, forms: [] };
   // A mic that is listening stays in the row (composerLocation.css): it is the way to stop.
-  if (unit === "mic" && part.querySelector('[aria-pressed="true"]')) return true;
-  return (part.getAttribute("data-fit-forms") ?? "").split(/\s+/).includes(forms[unit]);
+  if (unit === "mic" && part.querySelector('[aria-pressed="true"]')) return { always: true, unit, forms: [] };
+  return { always: false, unit, forms: (part.getAttribute("data-fit-forms") ?? "").split(/\s+/) };
+}
+
+function ruleShows(rule: PartRule, forms: Forms): boolean {
+  if (rule.always || !rule.unit) return true;
+  return rule.forms.includes(forms[rule.unit]);
 }
 
 /** Whether `part` takes room in the row now (the CSS lays a part of another form out of it). Layout
@@ -125,12 +136,19 @@ function inRow(part: Element): boolean {
 
 /** The flex items of `container`, looking through `display: contents` wrappers. */
 function items(container: Element): HTMLElement[] {
-  return [...container.children].flatMap((child) => {
-    if (!(child instanceof HTMLElement)) return [];
+  const out: HTMLElement[] = [];
+  const { children } = container;
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i];
+    if (!(child instanceof HTMLElement)) continue;
     const style = getComputedStyle(child);
-    if (style.display === "contents") return items(child);
-    return style.display === "none" || style.position === "absolute" ? [] : [child];
-  });
+    if (style.display === "contents") {
+      for (const nested of items(child)) out.push(nested);
+    } else if (style.display !== "none" && style.position !== "absolute") {
+      out.push(child);
+    }
+  }
+  return out;
 }
 
 /** How many drawn px one of `bar`'s layout px is. A zoomed composer (New Tab's `--cmux-composer-zoom`) draws its
@@ -149,37 +167,121 @@ function boxWidth(element: Element, scale: number): number {
   return element.getBoundingClientRect().width / scale;
 }
 
-/** The width `element` takes at `then`, from the width it takes now. */
-function widthAt(element: HTMLElement, then: Forms, scale: number): number {
-  if (element.classList.contains("acpmux-chips")) return row(element, then, scale);
-  // A hidden item that may shrink (a footer item at rest) gives its
-  // box up before a label goes: it counts at its min width, not the room it holds while there is some.
-  const own = getComputedStyle(element);
-  if (own.visibility === "hidden" && px(own.flexShrink) > 0) return px(own.minWidth);
-  let width = boxWidth(element, scale);
-  for (const part of element.querySelectorAll("[data-fit-part]")) {
-    const before = inRow(part);
-    if (before === shows(part, then)) continue;
-    const parent = part.parentElement;
-    const taken = boxWidth(part, scale) + (parent ? px(getComputedStyle(parent).columnGap) : 0);
-    width += before ? -taken : taken;
+type MeasuredPart = {
+  element: Element;
+  before: boolean;
+  rule: PartRule;
+  taken?: number;
+};
+
+type MeasuredRoom = {
+  room: HTMLElement;
+  label: HTMLElement;
+  rule: PartRule;
+  extra?: number;
+};
+
+type MeasuredItem =
+  | { kind: "row"; row: MeasuredRow }
+  | { kind: "fixed"; width: number }
+  | { kind: "leaf"; baseWidth: number; parts: MeasuredPart[]; rooms: MeasuredRoom[] };
+
+type MeasuredRow = {
+  gap: number;
+  items: MeasuredItem[];
+};
+
+/** Captures a row's layout geometry once so `fitStep` can evaluate all candidate steps without
+ *  repeating `querySelectorAll`, `getComputedStyle`, or `getBoundingClientRect` per step. */
+function measureRow(container: HTMLElement, scale: number): MeasuredRow {
+  const children = items(container);
+  const gap = px(getComputedStyle(container).columnGap);
+  const measuredItems: MeasuredItem[] = [];
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]!;
+    if (child.classList.contains("acpmux-chips")) {
+      measuredItems.push({ kind: "row", row: measureRow(child, scale) });
+      continue;
+    }
+    // A hidden item that may shrink (a footer item at rest) gives its
+    // box up before a label goes: it counts at its min width, not the room it holds while there is some.
+    const own = getComputedStyle(child);
+    if (own.visibility === "hidden" && px(own.flexShrink) > 0) {
+      measuredItems.push({ kind: "fixed", width: px(own.minWidth) });
+      continue;
+    }
+    const baseWidth = boxWidth(child, scale);
+    const parts: MeasuredPart[] = [];
+    const ruleByElement = new Map<Element, PartRule>();
+    for (const part of child.querySelectorAll("[data-fit-part]")) {
+      const rule = readPartRule(part);
+      ruleByElement.set(part, rule);
+      parts.push({ element: part, before: inRow(part), rule });
+    }
+    // The mode chip hugs its label but the row keeps room for its longest mode (`.acpmux-mode-room`,
+    // AccessMenu), so a mode pick never changes the row's forms (cmux#53226) and no blank gap sits
+    // between the label and its chevron (cmux#68790).
+    const rooms: MeasuredRoom[] = [];
+    for (const roomEl of child.querySelectorAll<HTMLElement>(".acpmux-mode-room")) {
+      const label = roomEl.closest<HTMLElement>("[data-fit-part]");
+      if (!label) continue;
+      const rule = ruleByElement.get(label) ?? readPartRule(label);
+      rooms.push({ room: roomEl, label, rule });
+    }
+    measuredItems.push({ kind: "leaf", baseWidth, parts, rooms });
   }
-  // The mode chip hugs its label but the row keeps room for its longest mode (`.acpmux-mode-room`,
-  // AccessMenu), so a mode pick never changes the row's forms (cmux#53226) and no blank gap sits
-  // between the label and its chevron (cmux#68790).
-  for (const room of element.querySelectorAll<HTMLElement>(".acpmux-mode-room")) {
-    const label = room.closest<HTMLElement>("[data-fit-part]");
-    if (!label || !shows(label, then)) continue;
-    width += Math.max(0, boxWidth(room, scale) - boxWidth(label, scale));
+  return { gap, items: measuredItems };
+}
+
+function evalRow(measured: MeasuredRow, then: Forms, scale: number, parentGaps: Map<Element, number>): number {
+  let sum = measured.gap * Math.max(0, measured.items.length - 1);
+  for (let i = 0; i < measured.items.length; i += 1) {
+    const item = measured.items[i]!;
+    if (item.kind === "row") {
+      sum += evalRow(item.row, then, scale, parentGaps);
+      continue;
+    }
+    if (item.kind === "fixed") {
+      sum += item.width;
+      continue;
+    }
+    let width = item.baseWidth;
+    for (let j = 0; j < item.parts.length; j += 1) {
+      const part = item.parts[j]!;
+      if (part.before === ruleShows(part.rule, then)) continue;
+      if (part.taken === undefined) {
+        const parent = part.element.parentElement;
+        let parentGap = 0;
+        if (parent) {
+          const cached = parentGaps.get(parent);
+          if (cached !== undefined) {
+            parentGap = cached;
+          } else {
+            parentGap = px(getComputedStyle(parent).columnGap);
+            parentGaps.set(parent, parentGap);
+          }
+        }
+        part.taken = boxWidth(part.element, scale) + parentGap;
+      }
+      width += part.before ? -part.taken : part.taken;
+    }
+    for (let j = 0; j < item.rooms.length; j += 1) {
+      const entry = item.rooms[j]!;
+      if (!ruleShows(entry.rule, then)) continue;
+      if (entry.extra === undefined) {
+        entry.extra = Math.max(0, boxWidth(entry.room, scale) - boxWidth(entry.label, scale));
+      }
+      width += entry.extra;
+    }
+    sum += width;
   }
-  return width;
+  return sum;
 }
 
 /** The width a flex row's items take at `then`, gaps included. */
 function row(container: HTMLElement, then: Forms, scale: number): number {
-  const children = items(container);
-  const gap = px(getComputedStyle(container).columnGap);
-  return children.reduce((sum, child) => sum + widthAt(child, then, scale), 0) + gap * Math.max(0, children.length - 1);
+  const parentGaps = new Map<Element, number>();
+  return evalRow(measureRow(container, scale), then, scale, parentGaps);
 }
 
 /**
@@ -221,13 +323,25 @@ function stepOf(bar: HTMLElement): number {
   return Number.isInteger(step) && step >= 0 ? step : 0;
 }
 
-/** The extra steps `bar`'s controls need past its width's to fit. */
-export function rowStep(bar: HTMLElement): number {
+function rowStepWithWidth(bar: HTMLElement): { step: number; width: number } {
   const style = getComputedStyle(bar);
   const room = bar.clientWidth - px(style.paddingLeft) - px(style.paddingRight);
   const width = paneWidth(bar);
   const scale = drawnScale(bar);
-  return fitStep(stepOf(bar), (step) => row(bar, fitForms(width, step), scale), room, ROW_STEP_COUNT);
+  const parentGaps = new Map<Element, number>();
+  const measured = measureRow(bar, scale);
+  const step = fitStep(
+    stepOf(bar),
+    (candidate) => evalRow(measured, fitForms(width, candidate), scale, parentGaps),
+    room,
+    ROW_STEP_COUNT,
+  );
+  return { step, width };
+}
+
+/** The extra steps `bar`'s controls need past its width's to fit. */
+export function rowStep(bar: HTMLElement): number {
+  return rowStepWithWidth(bar).step;
 }
 
 /** The width `bar`'s controls take at its last step: the least it can be, with every label it can give up gone. */
@@ -235,10 +349,10 @@ export function rowLeast(bar: HTMLElement): number {
   return row(bar, fitForms(paneWidth(bar), ROW_STEP_COUNT), drawnScale(bar));
 }
 
-function show(bar: HTMLElement, step: number): void {
+function show(bar: HTMLElement, step: number, width: number): void {
   if (step === 0) delete bar.dataset.fitExtra;
   else bar.dataset.fitExtra = String(step);
-  const forms = fitForms(paneWidth(bar), step);
+  const forms = fitForms(width, step);
   nameIcons(bar, forms);
   for (const unit of UNITS) {
     const name = `data-fit-${unit}`;
@@ -285,7 +399,8 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
         chipsDirty = false;
         watchChips();
       }
-      show(element, rowStep(element));
+      const { step, width } = rowStepWithWidth(element);
+      show(element, step, width);
     };
     const schedule = () => {
       if (typeof requestAnimationFrame !== "function") {
