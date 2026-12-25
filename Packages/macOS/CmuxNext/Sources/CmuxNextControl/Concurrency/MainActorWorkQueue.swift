@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-import CmuxNextCompat
+public import CmuxNextCompat
 public import CmuxNextWakeups
 
 /// The one path from the control socket to main-actor state
