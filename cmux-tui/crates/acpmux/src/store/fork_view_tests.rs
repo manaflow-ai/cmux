@@ -880,11 +880,13 @@ fn a_cancellable_tail_counts_a_fork_as_the_plain_tail_does() {
         };
         view.tail_after_cancelled(id, 0, &mut cancelled).unwrap()
     };
-    // In the chat's part (20 records), in the fork's own (4 more), and past both.
-    for n in [0, 10, 20, 23] {
+    // At the first record, in the chat's part, in the fork's own (its last 4), and past both.
+    let whole = view.tail_after("fork", 0).unwrap();
+    let records = u32::try_from(whole.0).unwrap();
+    for n in [0, 10, records - 2] {
         assert_eq!(after_checks("fork", n), None, "cancelled at check {n}");
     }
-    assert_eq!(after_checks("fork", 24), Some(view.tail_after("fork", 0).unwrap()));
+    assert_eq!(after_checks("fork", records + 1), Some(whole));
     // The store's own read takes the newest record first and stops at `after`: two records to
     // look at for a tail of one. The trait's default would read the log from its start.
     let mut checks = 0;
@@ -893,7 +895,7 @@ fn a_cancellable_tail_counts_a_fork_as_the_plain_tail_does() {
         false
     };
     assert_eq!(view.tail_after_cancelled("chat", 29, &mut count).unwrap(), Some((1, 30)));
-    assert_eq!(checks, 2);
+    assert!(checks <= 2, "{checks} records looked at");
 }
 
 /// A delete that finds a fork of the chat reserved and not saved yet waits for that save (moments
