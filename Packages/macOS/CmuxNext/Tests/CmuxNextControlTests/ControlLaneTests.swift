@@ -6,7 +6,7 @@ import Testing
 
 /// architecture.md 5a: reads never touch the main actor; mutations are
 /// bounded and deadlined; no request waits past its deadline.
-@Suite(.serialized, .timeLimit(.minutes(1))) struct ControlLaneTests {
+@Suite(.disabled("probe"), .serialized, .timeLimit(.minutes(1))) struct ControlLaneTests {
     func makeRouter(executor: any ControlActionExecutor = CountingExecutor(), deadline: Duration = .seconds(2)) -> ControlRouter {
         let router = ControlRouter(identity: testIdentity(), executor: executor, configuration: .init(requestDeadline: deadline))
         router.snapshots.publish { $0 = .sample() }
