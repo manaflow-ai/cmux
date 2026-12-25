@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// A cmux-next feature flag evaluated by our Cloudflare Worker + PlanetScale backend
 /// (`POST /v1/flags/evaluate`, `backend/apps/api/src/feature-flags/`), read through the daemon's
@@ -272,7 +273,7 @@ nonisolated enum CmuxFeatureFlagsWire {
     }
 
     static func decodeSnapshot(_ data: Data) -> CmuxFeatureFlagsSnapshot? {
-        try? JSONDecoder().decode(CmuxFeatureFlagsSnapshot.self, from: data)
+        try? JSONCoders.decode(CmuxFeatureFlagsSnapshot.self, from: data)
     }
 
     static func fetchSnapshot(
@@ -281,15 +282,15 @@ nonisolated enum CmuxFeatureFlagsWire {
         payload: EvalPayload,
         transport: CmuxFeatureFlagsTransport
     ) async -> FetchedSnapshot? {
-        guard let body = try? JSONEncoder().encode(payload) else { return nil }
+        guard let body = try? JSONCoders.encode(payload) else { return nil }
         let call = CmuxFeatureFlagsCall(base: base, route: "evaluate", body: body, credential: token ?? "",
                                         clientVersion: payload.appVersion)
         var fetched: FetchedSnapshot?
         do {
             let (status, data) = try await transport.send(call)
             if !Task.isCancelled, (200..<300).contains(status) {
-                let decoded = try JSONDecoder().decode(CmuxFeatureFlagsSnapshot.self, from: data)
-                let encoded = try? JSONEncoder().encode(decoded)
+                let decoded = try JSONCoders.decode(CmuxFeatureFlagsSnapshot.self, from: data)
+                let encoded = try? JSONCoders.encode(decoded)
                 fetched = FetchedSnapshot(snapshot: decoded, encoded: encoded)
             }
         } catch {
@@ -304,7 +305,7 @@ nonisolated enum CmuxFeatureFlagsWire {
         batch: ExposureBatch,
         transport: CmuxFeatureFlagsTransport
     ) async {
-        guard let body = try? JSONEncoder().encode(batch) else { return }
+        guard let body = try? JSONCoders.encode(batch) else { return }
         _ = try? await transport.send(CmuxFeatureFlagsCall(base: base, route: "exposures", body: body, credential: token ?? ""))
     }
 }

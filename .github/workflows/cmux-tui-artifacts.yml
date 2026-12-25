@@ -1,6 +1,6 @@
 name: cmux-tui artifacts
 # rc-intel-dry-run.yml's build job finds its dispatched run by this title (workflow_run carries no inputs).
-run-name: ${{ inputs.rc_dry == 'intel' && 'cmux-tui artifacts (RC Intel dry run)' || '' }}
+run-name: ${{ inputs.no_publish == true && 'cmux-tui artifacts (RC Intel dry run, publishes nothing)' || inputs.rc_dry == 'intel' && 'cmux-tui artifacts (RC Intel dry run)' || '' }}
 
 # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-10-publishes-raw-cmuxtui-the-rust-tui.md
 
@@ -27,10 +27,15 @@ on:
   workflow_dispatch:
     inputs:
       rc_dry:
-        description: "'intel' makes this run the RC Intel dry run (rc-intel-dry-run.yml dispatches it on feat-cmux-next): the RC build, Intel included, that signs and publishes nothing, as an rc-dry/** ref would. Empty: a normal run."
+        description: "'intel' builds the RC client, Intel included, and PUBLISHES it (request-tree-publish.sh and cmux_release.py need it), moving no channel. Empty: a normal run."
         required: false
         default: ''
         type: string
+      no_publish:
+        description: "Build only: no job that holds a publishing key runs. rc-intel-dry-run.yml passes it with rc_dry=intel."
+        required: false
+        default: false
+        type: boolean
       macos_runner:
         description: "Optional macOS runner label when the build profile uses a native Mac"
         required: false
@@ -84,7 +89,7 @@ on:
 
 concurrency:
   # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-10-one-group-per-featcmuxnext-or-nightlynext.md
-  group: cmux-tui-artifacts-${{ github.event_name == 'workflow_dispatch' && (inputs.rc_dry == 'intel' || startsWith(github.ref, 'refs/heads/rc-dry/')) && format('rc-dry-dispatch-{0}', github.sha) || github.ref == 'refs/heads/main' && 'main' || github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && format('push-{0}', github.sha) || github.ref == 'refs/heads/nightly-next' && github.event_name == 'push' && format('nightly-push-{0}', github.sha) || (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/rc-dry/')) && github.event_name == 'push' && format('rc-push-{0}', github.sha) || github.event_name == 'push' && format('ref-{0}', github.ref) || format('sha-{0}', github.sha) }}
+  group: cmux-tui-artifacts-${{ github.event_name == 'workflow_dispatch' && (inputs.rc_dry == 'intel' || startsWith(github.ref, 'refs/heads/rc-dry/')) && format('rc-dry-dispatch-{0}{1}', github.sha, inputs.no_publish == true && '-build-only' || '') || github.ref == 'refs/heads/main' && 'main' || github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && format('push-{0}', github.sha) || github.ref == 'refs/heads/nightly-next' && github.event_name == 'push' && format('nightly-push-{0}', github.sha) || (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/rc-dry/')) && github.event_name == 'push' && format('rc-push-{0}', github.sha) || github.event_name == 'push' && format('ref-{0}', github.ref) || format('sha-{0}', github.sha) }}
   cancel-in-progress: false
 
 permissions: {}
@@ -865,21 +870,7 @@ jobs:
           echo "owner_run_id=$owner_run_id" >> "$GITHUB_OUTPUT"
           echo "tree_ready=$tree_ready" >> "$GITHUB_OUTPUT"
 
-          # A published tree whose source.json says daemonTests "separate" is
-          # promotable only with tree/<key>/daemon-tests.json. Its owner run
-          # may never write it (a branch run whose publish-tree failed or whose
-          # daemon tests stay queued: tree c77d397b3a9f, 2026-10-14, blocked
-          # every feat-cmux-next promotion with that key), and a lane-branch
-          # push publishes without them (daemon-policy). Any testing run
-          # (daemon_tests true, not main) then runs them and writes the marker.
-          # It defers only to an active feat-cmux-next push that published the
-          # tree (source.json "run", cx-y0nf2): that run tests it and requests
-          # the promotion itself, and a second test job here would queue on
-          # the promote runner. Any other active publisher may never test it
-          # (a lane-branch push) or never requests promotion (a pull request
-          # or dispatch run), so it is tested here. The election above is
-          # skipped for a published tree, so this is one run lookup, only for
-          # an unmarked one. A lookup that fails, or names this run, tests.
+          # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-25-unmarked-tree-is-tested-here.md
           daemon_tested=true
           if [[ "$tree_ready" == true ]] &&
               source_json="$(curl -fsSL --proto '=https' --connect-timeout 5 --max-time 15 \
@@ -1933,8 +1924,8 @@ jobs:
       include_windows: false
       target_set: ${{ needs.linux-retry-plan.outputs.target_set }}
       lto: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.lto }}
-      # build-linux's profile: a retried leg is published beside the leg build-linux kept, so it builds the same bytes.
-      release_profile: ${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel'))) && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile }}
+      # build-linux's profile: a retried leg is published beside one build-linux kept.
+      release_profile: ${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel' || inputs.include_intel == true))) && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile }}
       build_cmux_rd: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.build_cmux_rd }}
       darwin_builder: ${{ needs.tree-preflight.outputs.darwin_builder }}
       linux_runner: cmux-linux
@@ -3053,7 +3044,7 @@ jobs:
           needs.darwin-fallback-plan.result != 'failure' && needs.darwin-fallback-plan.result != 'cancelled' &&
           needs.build-darwin-fallback.result != 'failure' && needs.build-darwin-fallback.result != 'cancelled' &&
           needs.cmux-next-daemon-tests.result != 'failure' && needs.cmux-next-daemon-tests.result != 'cancelled' &&
-          !(github.event_name == 'workflow_dispatch' && inputs.mac_live_only == true && !(startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) }}
+          !(github.event_name == 'workflow_dispatch' && inputs.mac_live_only == true && !(startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) && !inputs.no_publish && !startsWith(github.ref, 'refs/heads/rc-dry/') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
@@ -3102,7 +3093,7 @@ jobs:
     # so Sentry symbolicates their crashes in the app bundle, where the
     # binaries are stripped. Never blocks a publish: a failed upload is a warning.
     name: upload cmux-tui dSYMs to Sentry
-    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && (!(startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request' && needs.tree-preflight.outputs.rc_build_mode == 'full') || needs.build-intel.result == 'success' || needs.build-darwin-fallback-intel.result == 'success' || needs.darwin-fallback-plan-intel.outputs.recovered == 'true') && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && (!(startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request' && needs.tree-preflight.outputs.rc_build_mode == 'full') || needs.build-intel.result == 'success' || needs.build-darwin-fallback-intel.result == 'success' || needs.darwin-fallback-plan-intel.outputs.recovered == 'true') && github.event_name != 'pull_request' && !inputs.no_publish && !startsWith(github.ref, 'refs/heads/rc-dry/') }}
     needs: [tree-preflight, build, darwin-fallback-plan, build-darwin-fallback, build-intel, darwin-fallback-plan-intel, build-darwin-fallback-intel]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
@@ -3149,7 +3140,7 @@ jobs:
     # PR runs of this workflow only validate the build. Only the refs the
     # artifacts environment admits publish; a dispatch from any other branch
     # is a green build-only run (publish-ref-notice says how to publish).
-    if: ${{ !cancelled() && (needs.tree-preflight.outputs.rc_build_mode == 'reuse-universal' || (((needs.build-linux.result == 'success' || needs.build-linux-retry.result == 'success') || (needs.tree-preflight.outputs.rc_build_mode == 'x86_64-only' && needs.build-linux.result == 'skipped') || needs.tree-preflight.outputs.variant == 'darwin-only') && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && (!(startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request' && needs.tree-preflight.outputs.rc_build_mode == 'full') || needs.build-intel.result == 'success' || needs.build-darwin-fallback-intel.result == 'success' || needs.darwin-fallback-plan-intel.outputs.recovered == 'true'))) && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) }}
+    if: ${{ !cancelled() && (needs.tree-preflight.outputs.rc_build_mode == 'reuse-universal' || (((needs.build-linux.result == 'success' || needs.build-linux-retry.result == 'success') || (needs.tree-preflight.outputs.rc_build_mode == 'x86_64-only' && needs.build-linux.result == 'skipped') || needs.tree-preflight.outputs.variant == 'darwin-only') && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && (!(startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request' && needs.tree-preflight.outputs.rc_build_mode == 'full') || needs.build-intel.result == 'success' || needs.build-darwin-fallback-intel.result == 'success' || needs.darwin-fallback-plan-intel.outputs.recovered == 'true'))) && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) && !inputs.no_publish && !startsWith(github.ref, 'refs/heads/rc-dry/') }}
     needs: [tree-preflight, build-linux, linux-retry-plan, build-linux-retry, build, darwin-fallback-plan, build-darwin-fallback, build-intel, darwin-fallback-plan-intel, build-darwin-fallback-intel]
     # Publish takes the owned credentialed label cmux-need-secret-deploy on every run (a literal label:
     # tests/test_ci_linux_runs_on_no_variable.py forbids a variable in runs-on): it holds R2 credentials, and a secret never
@@ -3546,81 +3537,6 @@ jobs:
             )
           }
 
-          build_machine_manifest() {
-            local directory="$1"
-            local dependency_directory="$2"
-            directory="$(cd "$directory" && pwd)"
-            dependency_directory="$(cd "$dependency_directory" && pwd)"
-            local version="0.0.0-r2.sha-${GITHUB_SHA}"
-            local release_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/chatmux-relay-r2-${GITHUB_SHA}"
-            local workflow_run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-            python3 - "$directory" "$dependency_directory" "$GITHUB_SHA" "$version" \
-              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$release_url" "$workflow_run_url" <<'PY'
-          import hashlib
-          import json
-          import os
-          import pathlib
-          import sys
-          from typing import Any
-
-          directory = pathlib.Path(sys.argv[1])
-          dependency_directory = pathlib.Path(sys.argv[2])
-          source_commit = sys.argv[3]
-          version = sys.argv[4]
-          server_url = sys.argv[5].rstrip("/")
-          repository = sys.argv[6]
-          run_id = sys.argv[7]
-          release_url = sys.argv[8]
-          workflow_run_url = sys.argv[9]
-          if not source_commit or not run_id:
-              raise SystemExit("source commit and workflow run are required")
-          source_repository = f"{server_url}/{repository}"
-          if not source_repository.startswith("https://github.com/"):
-              raise SystemExit("machine manifest requires a GitHub source repository")
-          targets = (
-              "aarch64-apple-darwin",
-              "x86_64-apple-darwin",
-              "x86_64-unknown-linux-musl",
-              "aarch64-unknown-linux-musl",
-          )
-          if not os.environ.get("CMUX_TUI_DARWIN_X86_64"):
-              targets = tuple(t for t in targets if t != "x86_64-apple-darwin")
-          if "CMUX_TUI_DARWIN_ONLY" in os.environ:
-              targets = tuple(t for t in targets if "-linux-" not in t)
-
-          def record(path: pathlib.Path, name: str, prefix: str) -> dict[str, Any]:
-              if path.name != name or not path.is_file():
-                  raise SystemExit(f"missing machine artifact: {path}")
-              return {
-                  "name": name,
-                  "url": f"https://files.cmux.com/{prefix}/{source_commit}/{name}",
-                  "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-                  "size": path.stat().st_size,
-              }
-
-          artifacts: dict[str, dict[str, dict[str, Any]]] = {}
-          for target in targets:
-              relay_name = f"chatmux-relay-{target}"
-              tui_name = f"cmux-tui-{target}"
-              artifacts[target] = {
-                  "chatmux-relay": record(directory / relay_name, relay_name, "chatmux-relay"),
-                  "cmux-tui": record(dependency_directory / tui_name, tui_name, "chatmux-relay"),
-              }
-
-          manifest = {
-              "schemaVersion": 1,
-              "sourceRepository": source_repository,
-              "sourceCommit": source_commit,
-              "version": version,
-              "workflowRunUrl": workflow_run_url,
-              "releaseUrl": release_url,
-              "artifacts": artifacts,
-          }
-          (directory / (os.environ.get("MANIFEST_FILENAME") or "manifest.json")).write_text(json.dumps(manifest, indent=2) + "\n")
-          print(json.dumps(manifest, indent=2))
-          PY
-          }
-
           machine_targets=(
             aarch64-apple-darwin
             ${CMUX_TUI_DARWIN_X86_64:+x86_64-apple-darwin}
@@ -3628,7 +3544,9 @@ jobs:
             ${CMUX_TUI_DARWIN_ONLY-aarch64-unknown-linux-musl}
           )
           for target in "${machine_targets[@]}"; do
-            cp "assets/cmux-tui/cmux-tui-${target}" "assets/chatmux-relay/cmux-tui-${target}"
+            # One already here came from this commit's published chatmux-relay/ (rc_tui_reuse.py): keep that build.
+            [[ -f "assets/chatmux-relay/cmux-tui-${target}" ]] ||
+              cp "assets/cmux-tui/cmux-tui-${target}" "assets/chatmux-relay/cmux-tui-${target}"
           done
           checksums_suffix="-checksums.txt"
           if [[ "${MANIFEST_FILENAME:-manifest.json}" == manifest-universal.json ]]; then
@@ -3639,7 +3557,7 @@ jobs:
             MANIFEST_FILENAME=manifest.json build_manifest assets/cmux-tui-windows cmux-tui- cmux-tui-windows-checksums.txt
           fi
           build_manifest assets/cmux-relay cmux-relay- "cmux-relay${checksums_suffix}"
-          build_machine_manifest assets/chatmux-relay assets/cmux-tui
+          python3 scripts/cmux-next/machine_manifest.py assets/chatmux-relay
 
       - name: Verify Unix manifests before upload
         env:
@@ -4656,7 +4574,7 @@ jobs:
     if: ${{ !cancelled() && needs.tree-preflight.result == 'success' && needs.tree-preflight.outputs.stale != 'true' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref != 'refs/heads/main' && !(startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel')) && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-') &&
       (needs.tree-preflight.outputs.run_macos != 'true' ||
-      (needs.tree-preflight.outputs.owns_key != 'true' && needs.tree-owner-wait.outputs.takeover != 'true')) }}
+      (needs.tree-preflight.outputs.owns_key != 'true' && needs.tree-owner-wait.outputs.takeover != 'true')) && !inputs.no_publish && !startsWith(github.ref, 'refs/heads/rc-dry/') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # About 25 s to read the tree's 1.1 GB (29 binaries for tree 77865e8e) and
     # the same to upload it, plus one attestation back-off.
@@ -4946,7 +4864,7 @@ jobs:
     outputs:
       image_roll_requested: ${{ steps.image_roll.outputs.requested }}
     if: ${{ !cancelled() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next')) && needs.tree-preflight.result == 'success' &&
-      (needs.publish-tree.result == 'success' || needs.adopt-commit-manifest.outputs.state == 'adopted') }}
+      (needs.publish-tree.result == 'success' || needs.adopt-commit-manifest.outputs.state == 'adopted') && !inputs.no_publish && !startsWith(github.ref, 'refs/heads/rc-dry/') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # The hand-off waits out a quota refusal that resets within 20 minutes (HANDOFF_WAIT_MAX_S).
     timeout-minutes: 30
@@ -5036,7 +4954,7 @@ jobs:
       needs.adopt-commit-manifest.outputs.cdn_verified != 'true' &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next'))) &&
-      !startsWith(github.ref, 'refs/heads/cmux-tui-pin-') }}
+      !startsWith(github.ref, 'refs/heads/cmux-tui-pin-') && !inputs.no_publish && !startsWith(github.ref, 'refs/heads/rc-dry/') }}
     needs: [tree-preflight, publish, publish-tree, adopt-commit-manifest]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-tui-artifacts/verify-cdn-publication'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
@@ -6031,7 +5949,7 @@ jobs:
       pointed: ${{ steps.point.outputs.pointed }}
     needs: [tree-preflight, tree-owner-wait, publish-tree, cmux-next-daemon-tests]
     # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-daemon-test-tree-marker.md
-    if: ${{ always() && needs.cmux-next-daemon-tests.result == 'success' && needs.cmux-next-daemon-tests.outputs.key == needs.tree-preflight.outputs.key && (github.event_name != 'pull_request' || needs.publish-tree.result == 'success' || needs.tree-preflight.outputs.tree_ready == 'true' || needs.tree-owner-wait.outputs.unmarked == 'true') }}
+    if: ${{ always() && needs.cmux-next-daemon-tests.result == 'success' && needs.cmux-next-daemon-tests.outputs.key == needs.tree-preflight.outputs.key && (github.event_name != 'pull_request' || needs.publish-tree.result == 'success' || needs.tree-preflight.outputs.tree_ready == 'true' || needs.tree-owner-wait.outputs.unmarked == 'true') && !inputs.no_publish && !startsWith(github.ref, 'refs/heads/rc-dry/') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
@@ -6081,7 +5999,7 @@ jobs:
   request-team-signed-tree:
     name: request the Team-signed tree
     needs: [tree-preflight, publish-tree-tested]
-    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' && needs.tree-preflight.result == 'success' && needs.publish-tree-tested.result != 'failure' && inputs.rc_dry != 'intel' }}
+    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' && needs.tree-preflight.result == 'success' && needs.publish-tree-tested.result != 'failure' && inputs.rc_dry != 'intel' && !inputs.no_publish }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # The dispatch may wait up to the hourly reset (GH_BUDGET_WAIT_MAX_SECONDS: 3600, #64913), so the job outlasts it, as request-image-roll does.
     timeout-minutes: 65
@@ -6147,7 +6065,7 @@ jobs:
   # Why: docs/ci/cmux-tui-artifacts-workflow-notes/channel-pointing.md
   keep-feat-channel:
     name: keep the feat-cmux-next channel on the newest tested tree
-    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' && inputs.rc_dry != 'intel' }}
+    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' && inputs.rc_dry != 'intel' && !inputs.no_publish }}
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
@@ -6192,7 +6110,7 @@ jobs:
       cancel-in-progress: false
     needs: [tree-preflight, publish-tree-tested]
     # Why: docs/ci/cmux-tui-artifacts-workflow-notes/channel-pointing.md
-    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' && needs.tree-preflight.result == 'success' && needs.publish-tree-tested.result != 'failure' && needs.publish-tree-tested.outputs.pointed != 'true' && inputs.rc_dry != 'intel' }}
+    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' && needs.tree-preflight.result == 'success' && needs.publish-tree-tested.result != 'failure' && needs.publish-tree-tested.outputs.pointed != 'true' && inputs.rc_dry != 'intel' && !inputs.no_publish }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 20
     permissions:
@@ -6245,7 +6163,7 @@ jobs:
       group: cmux-tui-point-windows-${{ github.ref }}
       cancel-in-progress: false
     needs: [tree-preflight, publish-tree-windows, publish-tree-tested]
-    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.publish-tree-windows.result == 'success' && inputs.rc_dry != 'intel' }}
+    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.publish-tree-windows.result == 'success' && inputs.rc_dry != 'intel' && !inputs.no_publish }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
@@ -6281,7 +6199,7 @@ jobs:
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: mark the commits whose tree is ready
     needs: [tree-preflight, publish-tree]
-    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && needs.tree-preflight.result == 'success' && (needs.publish-tree.result == 'success' || needs.publish-tree.result == 'skipped') && inputs.rc_dry != 'intel' }}
+    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && needs.tree-preflight.result == 'success' && (needs.publish-tree.result == 'success' || needs.publish-tree.result == 'skipped') && inputs.rc_dry != 'intel' && !inputs.no_publish }}
     # This gate writes the exact commit marker and uses the nightly Linux release signing key.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
@@ -7129,7 +7047,7 @@ jobs:
     # The macOS cross jobs keep the run in progress; waiting for them makes this the run's last
     # job, so a run re-run below finds this owner ended (cx-urd.26).
     needs: [tree-preflight, tree-owner-wait, build-linux, build, build-windows, cmux-next-daemon-tests, publish, publish-windows, publish-tree, publish-tree-windows, macos-cross-shadow, macos-cross-runtime-x86_64]
-    if: ${{ !cancelled() && needs.tree-preflight.result == 'success' && ((needs.tree-preflight.outputs.tree_ready != 'true' && needs.tree-preflight.outputs.run_macos == 'true' && (needs.tree-owner-wait.outputs.takeover == 'true' || needs.tree-preflight.outputs.owns_key == 'true') && needs.publish-tree.result != 'success') || (needs.tree-preflight.outputs.tree_ready == 'true' && needs.tree-preflight.outputs.daemon_tested == 'false' && needs.tree-owner-wait.outputs.unmarked == 'true')) && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) }}
+    if: ${{ !cancelled() && needs.tree-preflight.result == 'success' && ((needs.tree-preflight.outputs.tree_ready != 'true' && needs.tree-preflight.outputs.run_macos == 'true' && (needs.tree-owner-wait.outputs.takeover == 'true' || needs.tree-preflight.outputs.owns_key == 'true') && needs.publish-tree.result != 'success') || (needs.tree-preflight.outputs.tree_ready == 'true' && needs.tree-preflight.outputs.daemon_tested == 'false' && needs.tree-owner-wait.outputs.unmarked == 'true')) && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) && !inputs.no_publish && !startsWith(github.ref, 'refs/heads/rc-dry/') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # The hand-off waits out a quota refusal that resets within 20 minutes (HANDOFF_WAIT_MAX_S).
     timeout-minutes: 30

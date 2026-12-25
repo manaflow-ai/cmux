@@ -456,6 +456,6 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
     }
 
     private nonisolated static func json(_ value: ImmersivePagePayload) throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(value))
+        try JSONCoders.decode(JSONValue.self, from: JSONCoders.encode(value))
     }
 }

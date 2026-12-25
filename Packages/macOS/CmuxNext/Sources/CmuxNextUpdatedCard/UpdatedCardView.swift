@@ -1,7 +1,6 @@
 import AppKit
 import CmuxNextDesign
 import CmuxNextDesignTokens
-import CmuxNextSidebar
 import CmuxNextUpdater
 import CmuxNextWakeups
 

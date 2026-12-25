@@ -205,59 +205,130 @@ impl std::fmt::Display for BadRevision {
 
 impl std::error::Error for BadRevision {}
 
+#[inline]
+fn usize_decimal_len(mut n: usize) -> usize {
+    let mut digits = 1usize;
+    while n >= 10 {
+        n /= 10;
+        digits += 1;
+    }
+    digits
+}
+
+#[inline]
+fn format_usize_buf(mut n: usize, buf: &mut [u8; 20]) -> &[u8] {
+    let mut pos = buf.len();
+    loop {
+        pos -= 1;
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = b'0' + (n % 10) as u8;
+        }
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    buf.get(pos..).unwrap_or_default()
+}
+
+fn encode_tree(tree: &Tree) -> Vec<u8> {
+    let mut cap = REVISION_MAGIC.len();
+    for (path, hash) in tree {
+        cap += usize_decimal_len(path.len()) + 1 + path.len();
+        cap += usize_decimal_len(hash.len()) + 1 + hash.len();
+    }
+    let mut bytes = Vec::with_capacity(cap);
+    bytes.extend_from_slice(REVISION_MAGIC.as_bytes());
+    let mut num_buf = [0u8; 20];
+    for (path, hash) in tree {
+        for field in [path.as_str(), hash.as_str()] {
+            bytes.extend_from_slice(format_usize_buf(field.len(), &mut num_buf));
+            bytes.push(b':');
+            bytes.extend_from_slice(field.as_bytes());
+        }
+    }
+    bytes
+}
+
+fn decode_tree_with_canonical(bytes: &[u8]) -> Result<(Tree, bool), BadRevision> {
+    let mut rest = bytes.strip_prefix(REVISION_MAGIC.as_bytes()).ok_or(BadRevision("magic"))?;
+    let mut canonical = true;
+    let mut next_field = |canonical: &mut bool| -> Result<Option<&str>, BadRevision> {
+        if rest.is_empty() {
+            return Ok(None);
+        }
+        let colon = rest.iter().position(|&b| b == b':').ok_or(BadRevision("length"))?;
+        let len_bytes = rest.get(..colon).ok_or(BadRevision("length"))?;
+        if *canonical
+            && !(len_bytes == b"0" || len_bytes.first().is_some_and(|b| (b'1'..=b'9').contains(b)))
+        {
+            *canonical = false;
+        }
+        let len: usize = std::str::from_utf8(len_bytes)
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .ok_or(BadRevision("length"))?;
+        let start = colon + 1;
+        let end = start.checked_add(len).ok_or(BadRevision("truncated"))?;
+        let body = rest.get(start..end).ok_or(BadRevision("truncated"))?;
+        let text = std::str::from_utf8(body).map_err(|_| BadRevision("utf-8"))?;
+        rest = rest.get(end..).ok_or(BadRevision("truncated"))?;
+        Ok(Some(text))
+    };
+    let mut tree = Tree::new();
+    let mut last: Option<&str> = None;
+    while let Some(path) = next_field(&mut canonical)? {
+        let hash = next_field(&mut canonical)?.ok_or(BadRevision("path without hash"))?;
+        if last.is_some_and(|prev| prev >= path) {
+            return Err(BadRevision("paths out of order"));
+        }
+        last = Some(path);
+        tree.insert(path.to_owned(), hash.to_owned());
+    }
+    Ok((tree, canonical))
+}
+
 impl Revision {
     /// Canonical bytes: the magic line, then each path and hash length-prefixed, in path order, so
     /// any path (newlines included) round-trips and equal trees have equal bytes.
     pub fn encode(&self) -> Vec<u8> {
-        let mut bytes = REVISION_MAGIC.as_bytes().to_vec();
-        for (path, hash) in &self.tree {
-            for field in [path, hash] {
-                bytes.extend_from_slice(field.len().to_string().as_bytes());
-                bytes.push(b':');
-                bytes.extend_from_slice(field.as_bytes());
-            }
-        }
-        bytes
+        encode_tree(&self.tree)
     }
 
     /// Reads canonical bytes back.
     pub fn decode(bytes: &[u8]) -> Result<Self, BadRevision> {
-        let mut rest = bytes.strip_prefix(REVISION_MAGIC.as_bytes()).ok_or(BadRevision("magic"))?;
-        let mut field = || -> Result<Option<String>, BadRevision> {
-            if rest.is_empty() {
-                return Ok(None);
-            }
-            let colon = rest.iter().position(|&b| b == b':').ok_or(BadRevision("length"))?;
-            let len: usize = std::str::from_utf8(rest.get(..colon).ok_or(BadRevision("length"))?)
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .ok_or(BadRevision("length"))?;
-            let body = rest.get(colon + 1..colon + 1 + len).ok_or(BadRevision("truncated"))?;
-            let text = String::from_utf8(body.to_vec()).map_err(|_| BadRevision("utf-8"))?;
-            rest = rest.get(colon + 1 + len..).ok_or(BadRevision("truncated"))?;
-            Ok(Some(text))
-        };
-        let mut tree = Tree::new();
-        let mut last: Option<String> = None;
-        while let Some(path) = field()? {
-            let hash = field()?.ok_or(BadRevision("path without hash"))?;
-            if last.as_ref().is_some_and(|last| *last >= path) {
-                return Err(BadRevision("paths out of order"));
-            }
-            last = Some(path.clone());
-            tree.insert(path, hash);
-        }
+        let (tree, _) = decode_tree_with_canonical(bytes)?;
         Ok(Self { tree })
     }
 
     /// The revision's id: the SHA-256 of its canonical bytes, hex.
     pub fn id(&self) -> String {
-        hex(&Sha256::digest(self.encode()))
+        let mut hasher = Sha256::new();
+        hasher.update(REVISION_MAGIC.as_bytes());
+        let mut num_buf = [0u8; 20];
+        for (path, hash) in &self.tree {
+            for field in [path.as_str(), hash.as_str()] {
+                hasher.update(format_usize_buf(field.len(), &mut num_buf));
+                hasher.update(b":");
+                hasher.update(field.as_bytes());
+            }
+        }
+        hex(&hasher.finalize())
     }
 }
 
+#[inline]
+const fn nibble_hex(n: u8) -> u8 {
+    if n < 10 { b'0' + n } else { b'a' + (n - 10) }
+}
+
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    let mut out = Vec::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(nibble_hex(b >> 4));
+        out.push(nibble_hex(b & 0x0f));
+    }
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// Where synced revisions live: content-addressed blobs plus one head per folder pair. Both sides
@@ -275,19 +346,21 @@ pub trait Store {
 pub fn load(store: &impl Store, pair: &str) -> Result<Tree, BadRevision> {
     let Some(id) = store.head(pair) else { return Ok(Tree::new()) };
     let bytes = store.get(&id).ok_or(BadRevision("head names a missing revision"))?;
-    let revision = Revision::decode(&bytes)?;
-    if revision.id() != id {
+    let (tree, canonical) = decode_tree_with_canonical(&bytes)?;
+    let actual_id =
+        if canonical { hex(&Sha256::digest(&bytes)) } else { Revision { tree: tree.clone() }.id() };
+    if actual_id != id {
         return Err(BadRevision("revision does not hash to its id"));
     }
-    Ok(revision.tree)
+    Ok(tree)
 }
 
 /// Records `tree` as the pair's synced revision: the revision first, then the head, so a crash in
 /// between leaves the old head pointing at a whole revision. Returns the id.
 pub fn commit(store: &mut impl Store, pair: &str, tree: &Tree) -> String {
-    let revision = Revision { tree: tree.clone() };
-    let id = revision.id();
-    store.put(&id, revision.encode());
+    let bytes = encode_tree(tree);
+    let id = hex(&Sha256::digest(&bytes));
+    store.put(&id, bytes);
     store.set_head(pair, &id);
     id
 }

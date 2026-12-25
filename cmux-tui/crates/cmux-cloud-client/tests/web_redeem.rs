@@ -118,9 +118,13 @@ async fn web_redeem_rejects_a_success_without_machine_identity() {
     check_wire(&seen.await.unwrap());
 }
 
-#[test]
-fn web_redeem_keeps_native_platforms_and_rejects_unknown_platforms() {
-    for platform in ["macos", "linux", "windows", "web"] {
+/// The generated client reads the schema's list of platforms as a plain string, so that a client
+/// still reads a value the server added later (`cmux-vm-codegen`, `normalize.rs`). Which platforms may
+/// join is therefore the hub's answer: a name it does not know reaches it unchanged, and its refusal
+/// reaches the caller.
+#[tokio::test]
+async fn web_redeem_keeps_native_platforms_and_leaves_unknown_ones_to_the_hub() {
+    for platform in ["macos", "linux", "windows", "web", "unknown"] {
         let mut value = request();
         value["platform"] = json!(platform);
         let body: JoinRedeem = serde_json::from_value(value.clone()).unwrap();
@@ -128,5 +132,11 @@ fn web_redeem_keeps_native_platforms_and_rejects_unknown_platforms() {
     }
     let mut value = request();
     value["platform"] = json!("unknown");
-    assert!(serde_json::from_value::<JoinRedeem>(value).is_err());
+    let body: JoinRedeem = serde_json::from_value(value.clone()).unwrap();
+    let (origin, seen) = hub(400, json!({"message": "platform"}), String::new()).await;
+    let error = client(&origin).machine_redeem_redeem(&body).await.unwrap_err();
+    assert_eq!(cmux_cloud_client::ApiError::from_api(error).await.status, Some(400));
+    let seen = seen.await.unwrap();
+    let (_, sent) = seen.split_once("\r\n\r\n").unwrap();
+    assert_eq!(serde_json::from_str::<Value>(sent).unwrap(), value);
 }

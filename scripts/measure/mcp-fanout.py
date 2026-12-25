@@ -254,9 +254,71 @@ def cpu_seconds(s):
     return days * 86400 + secs
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_PAGE_KIB = os.sysconf("SC_PAGESIZE") // 1024 if hasattr(os, "sysconf") else 4
+_CLK_TCK = float(os.sysconf("SC_CLK_TCK")) if hasattr(os, "sysconf") else 100.0
+
+
+def _ps_is_system() -> bool:
+    ps_bin = shutil.which("ps")
+    return ps_bin in ("/bin/ps", "/usr/bin/ps")
+
+
+def _proc_ps_table(proc: str = "/proc"):
+    rows = {}
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    sfd = os.open(f"{proc}/{name}/stat", os.O_RDONLY)
+                    try:
+                        sraw = os.read(sfd, 4096)
+                    finally:
+                        os.close(sfd)
+                except OSError:
+                    continue
+                lparen = sraw.find(b"(")
+                rparen = sraw.rfind(b")")
+                if lparen < 0 or rparen <= lparen:
+                    continue
+                fields = sraw[rparen + 2:].split()
+                if len(fields) < 22:
+                    continue
+                try:
+                    pid = int(name)
+                    ppid = int(fields[1])
+                    cpu_s = (int(fields[11]) + int(fields[12])) / _CLK_TCK
+                    rss_kb = int(fields[21]) * _PAGE_KIB
+                except ValueError:
+                    continue
+                cmd = ""
+                try:
+                    cfd = os.open(f"{proc}/{name}/cmdline", os.O_RDONLY)
+                    try:
+                        craw = os.read(cfd, 65536)
+                    finally:
+                        os.close(cfd)
+                    if craw:
+                        cmd = craw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                except OSError:
+                    pass
+                if not cmd:
+                    comm = sraw[lparen + 1:rparen].decode("utf-8", "replace")
+                    cmd = f"[{comm}]"
+                rows[pid] = (ppid, rss_kb, cpu_s, cmd)
+    except OSError:
+        return {}
+    return rows
+
+
 def ps_table():
     """{pid: (ppid, rss_kb, cpu_s, argv string)} of every process."""
-    out = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,rss=,time=,command="], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        return _proc_ps_table()
+    out = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,rss=,time=,command="], capture_output=True, text=True, timeout=15).stdout
     rows = {}
     for line in out.splitlines():
         f = line.split(None, 4)
@@ -273,7 +335,8 @@ def roots_of(daemon):
     roots = [daemon.p.pid]
     for path in glob.glob(os.path.join(daemon.home, "hosts", "*.json")):
         try:
-            rec = json.load(open(path))
+            with open(path) as fh:
+                rec = json.load(fh)
         except (OSError, ValueError):
             continue
         roots += [p for p in (rec.get("host_pid"), rec.get("harness_pid")) if isinstance(p, int)]
@@ -284,11 +347,12 @@ def tree(rows, roots):
     kids = {}
     for pid, r in rows.items():
         kids.setdefault(r[0], []).append(pid)
-    seen, stack = [], [p for p in roots if p in rows]
+    seen, seen_set, stack = [], set(), [p for p in roots if p in rows]
     while stack:
         p = stack.pop()
-        if p in seen:
+        if p in seen_set:
             continue
+        seen_set.add(p)
         seen.append(p)
         stack.extend(kids.get(p, []))
     return seen
@@ -457,7 +521,7 @@ def emit_raw(harness, n, snap, stop_at):
         print(f"MCP-FANOUT-RAW harness={harness} n={n} (no tool-server process)")
         return
     out = subprocess.run(["ps", "-ww", "-o", "pid,ppid,lstart,rss,%cpu,command", "-p", ",".join(map(str, pids))],
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True, timeout=15).stdout
     for line in out.splitlines():
         print(f"MCP-FANOUT-RAW harness={harness} n={n} {redact(line)}")
     rows = ps_table()

@@ -88,6 +88,14 @@ pub const STREAM_OPERATION_PREFIX: &str = "screen_stream_";
 
 /// One stream op: the request must be a JSON object, the answer is the op's.
 fn stream(operation: &str, op: &str, request: &[u8]) -> Result<Value, JsonError> {
+    if request
+        .iter()
+        .find(|&&b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+        .is_some_and(|&b| b == b'{')
+        && let Some(answer) = crate::stream::ops::call_object_bytes(op, request)
+    {
+        return Ok(answer);
+    }
     let request: Value = read(request)?;
     if !request.is_object() {
         return Err(JsonError::Invalid("the request is not a JSON object".to_owned()));
@@ -166,8 +174,8 @@ pub fn respond(operation: &str, request: &[u8]) -> Result<Value, JsonError> {
             let r: Request = read(request)?;
             let mut producer = r.producer.unwrap_or_default();
             match producer.tick(&r.sample, r.now_us) {
-                Some(tick) => {
-                    let messages = tick.messages.clone();
+                Some(mut tick) => {
+                    let messages = std::mem::take(&mut tick.messages);
                     let mut failed = producer.clone();
                     failed.failed();
                     producer.commit(tick);
