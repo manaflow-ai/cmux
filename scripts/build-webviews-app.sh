@@ -96,6 +96,12 @@ else
   webviews_install() { (cd "${1:-.}" && bun install --frozen-lockfile); }
 fi
 
+# Share one persistent content-addressed React Compiler transform cache across standalone builds,
+# web-bundle-matrix.sh, and warm rebuilds on the same host (matching build-web-bundles.sh). An
+# explicit caller setting (including empty string to opt out) is preserved.
+if [ "${CMUX_VITE_TRANSFORM_CACHE+set}" != set ]; then
+  export CMUX_VITE_TRANSFORM_CACHE="${CMUX_CI_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cmux}/webviews-transform-cache"
+fi
 if [ "$MODE" = "--check" ]; then
   tmp_dir="$(mktemp -d)"
   trap 'rm -rf "$tmp_dir"' EXIT

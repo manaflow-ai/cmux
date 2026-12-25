@@ -1,0 +1,24 @@
+{
+  "id": "mac-file-page-whole",
+  "title": "A Mac's HTML file opens on the iPhone with everything beside it: relative, ../, subfolder, root-absolute and file:// pictures, video and audio with Range reads and a seek, CSS url()/@import/fonts, modules, fetch and XHR, lazy pictures, odd names, symlinks, a Latin-1 page and a page over 24 MiB; a read the link drops goes on; a web page never reads the Mac's files",
+  "source": [
+    "regression:mac-file-page-whole"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/MacFileSchemeTests",
+    "CmuxMobileWorkspacesTests/MacFilePageTests",
+    "CmuxMobileWorkspacesTests/MacFilePageCorpusTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/MacFileScheme.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/MacFileSchemeHandler.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserTab.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserPagePlacement.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/MacFileReading.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/LinkFileArtifactSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/Fixtures/LocalFiles/",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/services.rs",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/file_range.rs"
+  ]
+}

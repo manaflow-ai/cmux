@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ci_android_parity.py"
+lane = "linux-guard"

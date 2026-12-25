@@ -102,7 +102,7 @@ pub struct Transcript {
     pub turn_times: Vec<(usize, u64, Option<u64>)>,
     /// Steers the agent has not read yet: (promptId, user item index). A steer that
     /// lands as its turn ends is run as the next prompt and logged again with the
-    /// same promptId and no `steer` (`hub/steer_end.rs`); that record replaces its row.
+    /// same promptId and no `steer` (`hub/steer_end.rs`). That record updates its row in place.
     waiting_steers: Vec<(String, usize)>,
     /// The row the next `turn_started` belongs to when it is not the last user row: a re-run
     /// steer's, which stays where it was sent.
@@ -110,9 +110,6 @@ pub struct Transcript {
     /// The next reply chunk starts a reply of its own: a re-run steer's turn adds no row at the
     /// end, so its reply would otherwise run on into the reply before it.
     reply_ends: bool,
-    /// Item indices removed since the TUI last read them, in order, so it can move
-    /// state it keys by index (folds) with the rows that stay.
-    pub removed_items: Vec<usize>,
     /// The chat's capacity wait from its session row (`hub/capacity_wait.rs`, the row's
     /// `capacityWait`): acpmux holds the cut turn and goes on by itself. A client draws that
     /// turn's error as a calm wait, never red. Set by the TUI from the row; None otherwise.
@@ -887,9 +884,6 @@ impl Transcript {
             rebuilt.available_commands = std::mem::take(&mut self.available_commands);
             rebuilt.command_descriptions = std::mem::take(&mut self.command_descriptions);
         }
-        // A rebuild names every row afresh: folds move by the prepended count, not by
-        // removals the replay made along the way.
-        rebuilt.removed_items.clear();
         rebuilt.layout_dirty_from = 0;
         *self = rebuilt;
         self.items.len().saturating_sub(previous_items)
@@ -1106,10 +1100,10 @@ fn short_duration(ms: u64) -> String {
     }
 }
 
-/// A message or thought chunk: the words a reader of the chat's own text keeps.
+/// A message, prompt, or thought chunk: the words a reader of the chat's own text keeps.
 fn is_words(update: &Value) -> bool {
     matches!(
         update.get("sessionUpdate").and_then(Value::as_str),
-        Some("agent_message_chunk" | "agent_thought_chunk")
+        Some("agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk")
     )
 }

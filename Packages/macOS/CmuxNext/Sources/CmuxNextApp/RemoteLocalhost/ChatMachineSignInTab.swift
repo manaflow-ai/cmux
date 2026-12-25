@@ -1,16 +1,10 @@
 import CmuxNextBrowser
-import CmuxNextDaemonService
 import CmuxNextRemoteLocalhostService
 import Foundation
 
 extension PaneController: ChatMachineSignInHost {
-    func signInDaemon(for chat: String) -> DaemonService? {
-        services.locateTab(chat, onMachine: daemon.machineID).flatMap { try? services.machines.agentDaemon(forTab: $0.0) }
-    }
-
-    func signInLifetime(for chat: String, onMachine machine: String) -> @MainActor () -> Bool {
-        { [weak services] in services?.locateTab(chat, onMachine: machine) != nil }
-    }
+    func signInDaemon(for chat: String) -> (any RemoteLocalhostDaemon)? { services.locateTab(chat, onMachine: daemon.machineID).flatMap { try? services.machines.agentDaemon(forTab: $0.0) } }
+    func signInLifetime(for chat: String, onMachine machine: String) -> @MainActor () -> Bool { { [weak services] in services?.locateTab(chat, onMachine: machine) != nil } }
 
     func signInProfile() -> (wire: String?, engine: BrowserProfileID) {
         let tabs = services.cache.browserTabs

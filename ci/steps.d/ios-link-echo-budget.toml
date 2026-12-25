@@ -12,6 +12,8 @@ timeout = 1200
 title = "iOS terminal: key-to-echo p95 budget on the link"
 about = "link_stream_bench echo-flood, paced and saturated rows, median of 3 runs: key-to-echo p95 under 15 ms and 30 ms, no echo missing"
 needs = ["rust"]
+# reads_diff = false: builds and benchmarks link_stream_bench from the matched crate/lockfile tree, never the diff.
+reads_diff = false
 inputs = [
   "ci/steps.toml",
   "ci/steps.d/ios-link-echo-budget.toml",
@@ -37,6 +39,8 @@ inputs = [
   "cmux-tui/crates/cmux-cloud-wire/**",
   "cmux-tui/crates/cmux-deadline/**",
   "cmux-tui/crates/cmux-egress/**",
+  "cmux-tui/crates/cmux-embed/**",
+  "cmux-tui/crates/cmux-embed-macros/**",
   "cmux-tui/crates/cmux-fault/**",
   "cmux-tui/crates/cmux-hop-relay/**",
   "cmux-tui/crates/cmux-json/**",
@@ -65,8 +69,16 @@ inputs = [
   "cmux-tui/vendor/crossterm/**",
   "cmux-tui/vendor/smoltcp/**",
   "cmux-tui/vendor/terminput-crossterm/**",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
+# Keep terminput-crossterm/README.md (compiled via include_str!("../README.md")); ignore all other docs.
+ignore = ["**/*.md", "!cmux-tui/vendor/terminput-crossterm/README.md"]
 run = '''
+root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
 cd cmux-next-ios/rust
 export CARGO_TERM_COLOR=never
 # Held while the bench has no echo-flood workload: #73277 put the link back to the 11-22 code, from before the

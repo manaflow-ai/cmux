@@ -54,6 +54,9 @@
 #           test-without-building, each timed in the summary).
 #           Optional arguments after it (each one `--arg`; the controller's
 #           argument pattern has no spaces, so lists are comma-separated):
+#             wire=RTT_MS:BYTES_PER_SECOND   the chat-speed live tests
+#               (ChatLongTurnMiddleLiveTests) read over this link in place of
+#               their own, e.g. wire=55:2500000 (a phone's measured round trip)
 #             only=TARGET/SUITE[,TARGET/SUITE...]   run only those kit tests
 #               (-only-testing), e.g. only=CmuxMobileLiveTests/LinkRecoveryTests
 #               (only= naming ResumeMatrixBenchTests or ResumeStagesBenchTests turns it on)
@@ -590,6 +593,12 @@ if [[ "$mode" == test && $# -gt 1 ]]; then
           [[ "$item" == */TickHarnessCellsTests* ]] && kit_env+=(TEST_RUNNER_CMUX_TICK_HARNESS=1)
           [[ "$item" == */Resume*BenchTests* ]] && kit_env+=(TEST_RUNNER_CMUX_RESUME_LIVE_BENCH=1)
         done ;;
+      wire=?*)
+        # wire=RTT_MS:BYTES_PER_SECOND: the chat-speed live tests time their reads at this link (a phone's
+        # measured one) in place of their own (ChatLongTurnMiddleLiveTests.askedWire).
+        [[ "${sel#wire=}" =~ ^([0-9]+):([0-9]+)$ ]] ||
+          { echo "cmux-next-ios-sim.sh: wire= wants RTT_MS:BYTES_PER_SECOND, got '${sel#wire=}'" >&2; exit 2; }
+        kit_env+=("TEST_RUNNER_CMUX_MOBILE_WIRE_RTT_MS=${BASH_REMATCH[1]}" "TEST_RUNNER_CMUX_MOBILE_WIRE_BPS=${BASH_REMATCH[2]}") ;;
       ui=?*)
         IFS=',' read -r -a items < <(printf '%s\n' "${sel#ui=}")
         for item in "${items[@]}"; do
@@ -1424,7 +1433,15 @@ ios_sim_dd_guard() {
   local rc=0
   xcode_binary_module_guard "$root" "$1" -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp || rc=$?
   [[ $rc -ne 75 ]] || { note "- SwiftPM packages did not resolve on any try: no build ran (exit 75, rerun the step)"; exit 75; }
+  ios_sim_dd_prune_embedded "$1"
   [[ -d "$1/Build" ]] && note "- DerivedData: kept in $1 (incremental)" || note "- DerivedData: empty in $1 (cold)"
+}
+# ios_sim_dd_prune_embedded DIR: a kept DerivedData's apps lose their embedded extensions before a build, so
+# the build embeds exactly this project's: an extension another branch built (a target this head lacks) stays in
+# the app's PlugIns otherwise, and `simctl install` refuses its bundle id (ios-dd-prune-embedded.sh).
+ios_sim_dd_prune_embedded() {
+  local line
+  while IFS= read -r line; do note "- $line"; done < <(bash scripts/ci/ios-dd-prune-embedded.sh "$1")
 }
 # ios_sim_built: the app built at this commit; the worker keeps this step's .build (see the contract above).
 ios_sim_built() { git rev-parse HEAD >"$root/.build/.cmux-ci-built-ref" 2>/dev/null || true; }
@@ -1553,6 +1570,7 @@ device_app_xcodebuild() {
 device_app_build() {
   local log="$work/build-device.log" status last tally started=$SECONDS
   rm -f "$log" "$log.retry"
+  ios_sim_dd_prune_embedded "$dd_root/dd-device"
   if [[ "${CMUX_IOS_DEVICE_COMPILATION_CACHE:-1}" == 0 || ! -f scripts/ci/lib/fleet-cache-fallback.sh ||
         ! -f scripts/ci/fleet-compilation-cache.sh ]]; then
     CMUX_IOS_DEVICE_COMPILATION_CACHE=0 device_app_xcodebuild >"$log" 2>&1 && status=0 || status=$?
@@ -1717,6 +1735,7 @@ build_base_app() {
   fi
   (cd "$base_src/cmux-next-ios" && "$xcodegen" generate -q) >"$work/xcodegen-base.log" 2>&1 || {
     cat "$work/xcodegen-base.log"; echo "error: base xcodegen failed" >&2; exit 1; }
+  ios_sim_dd_prune_embedded "$dd_root/dd-base"
   set +e
   xcodebuild -project "$base_src/cmux-next-ios/CmuxMobileApp.xcodeproj" -scheme CmuxMobileApp -configuration Demo \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath "$dd_root/dd-base" \

@@ -1,27 +1,26 @@
 import { describe, expect, test } from "bun:test";
+import "./testCatalog";
 import { menuChoices, pickMenuChoice } from "./editors/menuChoices";
-import { PHASE1_PAGES, PHASE1_TITLES } from "./phase1Overhaul";
+import { PHASE1_PAGES, PHASE1_SUMMARIES, PHASE1_TITLES } from "./phase1Overhaul";
 import { rowsByKey } from "./schema";
 import type { SettingsStore } from "./store";
 
-// The first-run choice (Agents First or Terminal First, `tabs.newTabTemplate`) had no row in the Phase 1
-// layout, so a person could not find it in Settings after the first run. It is now General's first row,
-// Work style: GUI or Terminals.
 const KEY = "tabs.newTabTemplate";
 const row = rowsByKey.get(KEY)!;
 
-describe("General > Workflow > Work style", () => {
-  test("is the first row of General", () => {
-    expect(PHASE1_PAGES.general[0].rows[0]).toBe(KEY);
+describe("General > Window > Work style", () => {
+  test("sits directly under Titlebar", () => {
+    expect(PHASE1_PAGES.general[0].rows.slice(0, 3)).toEqual(["window.titlebar", KEY, "window.titlebarButtons"]);
     expect(PHASE1_TITLES[KEY]).toBe("Work style");
+    expect(PHASE1_SUMMARIES[KEY]).toBe("Choose what opens in a new workspace or tab.");
   });
 
-  test("shows GUI and Terminals", () => {
+  test("shows Chat and Terminal", () => {
     expect(menuChoices(row, "terminal")).toEqual({
       selected: "terminal",
       options: [
-        { value: "minimal", label: "GUI" },
-        { value: "terminal", label: "Terminals" },
+        { value: "minimal", label: "Chat" },
+        { value: "terminal", label: "Terminal" },
       ],
     });
     for (const value of [null, undefined, "minimal", "classic"]) {
@@ -29,7 +28,7 @@ describe("General > Workflow > Work style", () => {
     }
   });
 
-  test("Terminals saves terminal, GUI clears the key", () => {
+  test("choosing Terminal saves the override and choosing Chat clears it", () => {
     const calls: string[] = [];
     const store = {
       set: (key: string, value: unknown) => (calls.push(`set ${key} ${String(value)}`), Promise.resolve()),

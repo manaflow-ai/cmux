@@ -1,3 +1,4 @@
+import postcss from "postcss";
 // FOCUS-RING (src/ui/focusModality.ts): every `:focus-visible` in a webviews stylesheet also asks
 // whether the keyboard earned the ring. The build appends FOCUS_RING_GATE after each one, so a rule
 // draws its ring only while the page's root is not `data-focus-modality="pointer"`: a click, a
@@ -268,3 +269,143 @@ export default function focusRingGate() {
   };
 }
 focusRingGate.postcss = true;
+
+const BLOCK_SENTINEL = "a{}";
+
+function isUrlStart(css, index) {
+  if (index + 4 > css.length) return false;
+  const c0 = css.charCodeAt(index) | 32;
+  const c1 = css.charCodeAt(index + 1) | 32;
+  const c2 = css.charCodeAt(index + 2) | 32;
+  if (c0 !== 117 || c1 !== 114 || c2 !== 108 || css.charCodeAt(index + 3) !== 40) return false;
+  if (index === 0) return true;
+  const prev = css.charCodeAt(index - 1);
+  // Not part of an identifier (e.g. `my-url(`).
+  return !(
+    (prev >= 65 && prev <= 90) ||
+    (prev >= 97 && prev <= 122) ||
+    (prev >= 48 && prev <= 57) ||
+    prev === 95 ||
+    prev === 45
+  );
+}
+
+function splitTopLevelCssBlocks(css) {
+  const chunks = [];
+  let start = 0;
+  let depth = 0;
+  let quote = 0;
+  const len = css.length;
+  for (let i = 0; i < len; i += 1) {
+    const ch = css.charCodeAt(i);
+    if (quote) {
+      if (ch === 92) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = 0;
+      continue;
+    }
+    if (ch === 92) {
+      i += 1;
+      continue;
+    }
+    if (ch === 47 && css.charCodeAt(i + 1) === 42) {
+      const end = css.indexOf("*/", i + 2);
+      if (end < 0) return null;
+      i = end + 1;
+      continue;
+    }
+    if (ch === 34 || ch === 39) {
+      quote = ch;
+      continue;
+    }
+    if ((ch === 117 || ch === 85) && isUrlStart(css, i)) {
+      i += 4;
+      let urlQuote = 0;
+      while (i < len) {
+        const u = css.charCodeAt(i);
+        if (!urlQuote && u === 47 && css.charCodeAt(i + 1) === 42) {
+          const end = css.indexOf("*/", i + 2);
+          if (end < 0) return null;
+          i = end + 2;
+          continue;
+        }
+        if (u === 92) {
+          i += 2;
+          continue;
+        }
+        if (urlQuote) {
+          if (u === urlQuote) urlQuote = 0;
+        } else if (u === 34 || u === 39) {
+          urlQuote = u;
+        } else if (u === 41) {
+          break;
+        }
+        i += 1;
+      }
+      if (i >= len || urlQuote !== 0) return null;
+      continue;
+    }
+    if (ch === 123) {
+      depth += 1;
+    } else if (ch === 125) {
+      depth -= 1;
+      if (depth < 0) return null;
+      if (depth === 0) {
+        chunks.push(css.slice(start, i + 1));
+        start = i + 1;
+      }
+    } else if (ch === 59 && depth === 0) {
+      chunks.push(css.slice(start, i + 1));
+      start = i + 1;
+    }
+  }
+  if (depth !== 0 || quote !== 0) return null;
+  if (start < len) chunks.push(css.slice(start));
+  return chunks;
+}
+
+/**
+ * Runs `postcss([focusRingGate()])` only over top-level CSS blocks that contain `:focus-visible`,
+ * preserving byte-for-byte identical output (including PostCSS `raws.before` formatting on split
+ * rules via a non-root sentinel when a block is not at byte 0). Falls back to full PostCSS on any
+ * malformed block nesting. Optional `blockCache` deduplicates identical blocks across pages.
+ */
+export async function gateCssFocusVisible(css, { from, blockCache } = {}) {
+  if (!css.includes(":focus-visible")) return css;
+  const processor = postcss([focusRingGate()]);
+  const chunks = splitTopLevelCssBlocks(css);
+  if (!chunks) return (await processor.process(css, { from, map: false })).css;
+
+  const out = [];
+  let pending = "";
+  let pendingStartOffset = 0;
+  let offset = 0;
+  const flush = async () => {
+    const hasPreceding = pendingStartOffset > 0;
+    const key = blockCache ? `${hasPreceding ? "1" : "0"}\0${pending}` : undefined;
+    let processed = key !== undefined ? blockCache.get(key) : undefined;
+    if (processed === undefined) {
+      const input = hasPreceding ? BLOCK_SENTINEL + pending : pending;
+      const result = (await processor.process(input, { from, map: false })).css;
+      processed = hasPreceding ? result.slice(BLOCK_SENTINEL.length) : result;
+      if (key !== undefined) blockCache.set(key, processed);
+    }
+    out.push(processed);
+    pending = "";
+  };
+
+  for (const chunk of chunks) {
+    if (chunk.includes(":focus-visible")) {
+      if (!pending) pendingStartOffset = offset;
+      pending += chunk;
+    } else {
+      if (pending) await flush();
+      out.push(chunk);
+    }
+    offset += chunk.length;
+  }
+  if (pending) await flush();
+  return out.join("");
+}

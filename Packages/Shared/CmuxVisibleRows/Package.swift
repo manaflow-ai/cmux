@@ -18,12 +18,18 @@ let package = Package(
     targets: [
         .target(
             name: "CmuxVisibleRows",
-            swiftSettings: [.swiftLanguageMode(.v6)]
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+                .enableUpcomingFeature("InternalImportsByDefault"),
+            ]
         ),
         .target(
             name: "CmuxVisibleRowsTesting",
             dependencies: ["CmuxVisibleRows"],
-            swiftSettings: [.swiftLanguageMode(.v6)]
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+                .enableUpcomingFeature("InternalImportsByDefault"),
+            ]
         ),
         .testTarget(
             name: "CmuxVisibleRowsTests",

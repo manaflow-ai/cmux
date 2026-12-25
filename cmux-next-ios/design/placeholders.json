@@ -140,11 +140,6 @@
       "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
     },
     {
-      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChooser.swift",
-      "text": "CmuxSpinner(label: Text(\"Loading agents…\"))",
-      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
-    },
-    {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserTab.swift",
       "text": "Image(systemName: \"globe\")",
       "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"

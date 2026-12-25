@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 extension HarnessIconSpec {
     /// The `iconSpec` JSON object this spec reads from (``init(json:)``): `HarnessIconSpec(json: spec.json) == spec`.

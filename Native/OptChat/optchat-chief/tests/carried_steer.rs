@@ -7,7 +7,7 @@
 //! answer, and its real answer was never posted (burst2 probe, round 1:
 //! a correction 4 s after the ask got no reply).
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 
@@ -156,4 +156,142 @@ fn a_turn_with_no_carry_ends_at_its_turn_end_as_before() {
     let all = posts(&h).join("\n---\n");
     assert!(all.contains("answer 0"), "{all}");
     let _ = Duration::from_millis(0);
+}
+
+fn pending_carry(restart_first: bool) -> (Harness, Vec<serde_json::Value>) {
+    use std::sync::{Arc, Mutex, mpsc};
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = settings(dir.path());
+    let owner = Arc::new(Mutex::new(Owner {
+        summary: Some(summary()),
+        ..Owner::default()
+    }));
+    // Wait for the original answer to be processed, not merely queued.
+    let (tx, rx) = mpsc::channel();
+    let mut h = Harness::configured(
+        dir,
+        default_script(),
+        owner,
+        cfg,
+        Arc::new(move |s| {
+            if s.contains("following it") {
+                let _ = tx.send(());
+            }
+        }),
+    );
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "what is 19 times 21?");
+    while !h
+        .agents
+        .inner
+        .lock()
+        .unwrap()
+        .events
+        .get("s1")
+        .is_some_and(|v| v.iter().any(|e| e.kind == "turn_end"))
+    {
+        h.poll_step();
+    }
+    let mut events = carried_events();
+    let later = events.split_off(2);
+    if restart_first {
+        // acpmux settles a turn it could not restore with a turn_result
+        // alone. Its first prompt's successful receipt still exists.
+        events.push(json!({"dir":"mux","kind":"turn_result","msg":{"status":"failed","detail":"outcome_unknown","turnId":"t2"}}));
+        h.agents.inner.lock().unwrap().signals["s1"]
+            .send(optchat_chief::acpmux::TurnSignal::Handoff)
+            .unwrap();
+    }
+    h.agents.append_events("s1", events);
+    h.agents.hold(false);
+    while rx.try_recv().is_err() {
+        h.poll_step();
+        assert!(
+            !h.brain.is_idle(),
+            "the original receipt lost a pending carry"
+        );
+    }
+    (h, later)
+}
+
+/// A saved promptOutcome can omit the live answer's Claude metadata. The
+/// event log still proves there is a second reply in progress.
+#[test]
+fn a_saved_receipt_waits_for_an_already_started_carried_turn() {
+    use optchat_chief::acpmux::TurnSignal;
+    let (mut h, later) = pending_carry(false);
+    let tx = h.agents.inner.lock().unwrap().signals["s1"].clone();
+    tx.send(TurnSignal::Handoff).unwrap();
+    h.agents
+        .inner
+        .lock()
+        .unwrap()
+        .session_status
+        .insert("s1".into(), "running".into());
+    tx.send(TurnSignal::Noted).unwrap();
+    // A healthy stream outlives the missing-session grace period.
+    let end = std::time::Instant::now() + Duration::from_millis(2250);
+    while std::time::Instant::now() < end && !h.brain.is_idle() {
+        h.poll_step();
+    }
+    assert!(!h.brain.is_idle());
+    h.agents.push_events("s1", later);
+    h.settle_posts();
+    let all = posts(&h).join(" ");
+    assert!(all.contains("Corrected: 418."), "{all}");
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+}
+
+#[test]
+fn a_missing_carried_session_cannot_hold_stop_or_restart_the_work() {
+    for stop in [false, true] {
+        missing_carry(false, stop);
+    }
+}
+
+#[test]
+fn a_restart_before_the_first_receipt_cannot_leave_a_carry_open() {
+    for stop in [false, true] {
+        missing_carry(true, stop);
+    }
+}
+
+fn missing_carry(restart_first: bool, stop: bool) {
+    use optchat_chief::acpmux::TurnSignal;
+    use optchat_chief::brain::Input;
+    let (mut h, _) = pending_carry(restart_first);
+    let tx = h.agents.inner.lock().unwrap().signals["s1"].clone();
+    {
+        let mut agent = h.agents.inner.lock().unwrap();
+        agent.ignore_cancels = usize::MAX;
+        if !restart_first {
+            agent.events_error = Some("unknown session".into());
+        }
+    }
+    if !restart_first {
+        tx.send(TurnSignal::Handoff).unwrap();
+    }
+    if stop {
+        let (reply, rx) = std::sync::mpsc::channel();
+        h.brain.step(Input::Stop { reply });
+        assert_eq!(rx.try_recv().unwrap()["stopped"], true);
+    }
+    if !restart_first {
+        let _ = tx.send(TurnSignal::Noted);
+    }
+    let end = std::time::Instant::now() + Duration::from_secs(4);
+    while !h.brain.is_idle() && std::time::Instant::now() < end {
+        h.poll_step();
+    }
+    assert!(h.brain.is_idle(), "missing carried reply blocked Chief");
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    let all = posts(&h);
+    if stop {
+        assert!(all.is_empty(), "{all:?}");
+    } else {
+        assert_eq!(all.len(), 1);
+        assert!(all[0].contains("confirm"), "{all:?}");
+    }
 }

@@ -336,8 +336,9 @@ if ! awk '
   in_release && /key: xcode-compilation-release-/ { saw_key=1 }
   in_release && /restore-keys:/ { saw_restore=1 }
   in_release && /COMPILATION_CACHE_ENABLE_CACHING=YES/ { saw_cache_flag=1 }
-  in_release && /COMPILATION_CACHE_LIMIT_SIZE=3221225472/ { saw_runtime_limit=1 }
-  END { exit !(saw_path && !saw_deriveddata && saw_key && saw_restore && saw_cache_flag && saw_runtime_limit && !saw_save) }
+  in_release && /cas_limit_bytes=3221225472/ { saw_default_limit=1 }
+  in_release && /COMPILATION_CACHE_LIMIT_SIZE=(3221225472|"\$cas_limit_bytes")/ { saw_runtime_limit=1 }
+  END { exit !(saw_path && !saw_deriveddata && saw_key && saw_restore && saw_cache_flag && saw_runtime_limit && saw_default_limit && !saw_save) }
 ' "$CI_WORKFLOW_FILE"; then
   echo "FAIL: PR release builds must restore the cache warmed from main read-only and must not cache DerivedData"
   exit 1
@@ -871,7 +872,10 @@ if ! awk '
   step == "bound" && /cache_kib=\$\(du -sk "\$cache_path"/ { measure[job]=NR }
   step == "bound" && /echo "save=/ && /GITHUB_OUTPUT/ { verdict[job]=1 }
   step == "save" && /uses: (actions\/cache\/save@|\.\/\.github\/actions\/cache-save$)/ { save_action[job]=1 }
-  step == "save" && /steps\.compilation-cache-restore\.outputs\.cache-hit != '\''true'\'' && steps\.compilation-cache-bound\.outputs\.save == '\''true'\''$/ { save_gate[job]=1 }
+  step == "save" && /steps\.compilation-cache-bound\.outputs\.save == '\'true\''$/ {
+    if (job == "refresh" && /steps\.compilation-cache-restore\.outputs\.cache-hit !=/) save_gate[job]=1
+    if (job == "app" && /steps\.compilation-cache-restore\.outputs\.cache-matched-key ==/) save_gate[job]=1
+  }
   step == "save" && /hashFiles/ { rescan[job]=1 }
   END {
     n = split("refresh app", jobs, " ")

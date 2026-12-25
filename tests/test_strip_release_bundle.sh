@@ -20,6 +20,8 @@ for path in \
   "$APP/Contents/MacOS/cmux" \
   "$APP/Contents/Resources/bin/cmux" \
   "$APP/Contents/Resources/bin/cmux-diff-sidecar" \
+  "$APP/Contents/Resources/bin/cmux-holder" \
+  "$APP/Contents/Resources/bin/cmux-launch-preread" \
   "$APP/Contents/Resources/bin/ghostty" \
   "$APP/Contents/Resources/bin/cmux-app-host" \
   "$APP/Contents/Resources/bin/cmux-browser-host" \
@@ -32,6 +34,8 @@ for path in \
   "$APP/Contents/Helpers/cmux-remote-browser-host.app/Contents/Frameworks/cmux-remote-browser-host Helper.app/Contents/MacOS/cmux-remote-browser-host Helper" \
   "$APP/Contents/Helpers/cmux-remote-browser-host.app/Contents/Frameworks/cmux-remote-browser-host Helper (Renderer).app/Contents/MacOS/cmux-remote-browser-host Helper (Renderer)" \
   "$APP/Contents/PlugIns/CmuxDockTilePlugin.plugin/Contents/MacOS/CmuxDockTilePlugin" \
+  "$APP/Contents/Library/cmux Helper.app/Contents/MacOS/cmux-screen-sharing" \
+  "$APP/Contents/Library/RemoteLayerSample/cmux-remote-layer-sample" \
   "$APP/Contents/Library/SystemExtensions/cmuxTunnel.systemextension/Contents/MacOS/cmuxTunnel" \
   "$APP/Contents/Frameworks/libcmux_command_palette_nucleo_ffi.dylib" \
   "$APP/Contents/Frameworks/Sparkle.framework"
@@ -80,7 +84,7 @@ cp "$STRINGS_DIR/Broken.strings" "$TMP_DIR/Broken.before"
 cat > "$TMP_DIR/tools/file" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
-  *"/Contents/MacOS/cmux"|*"/Contents/Resources/bin/cmux"|*"/Contents/Resources/bin/cmux-tui"|*"/Contents/Resources/bin/acpmux"|*"/Contents/Resources/bin/cmux-diff-sidecar"|*"CmuxDockTilePlugin"|*"/Contents/MacOS/cmuxTunnel"|*"libcmux_"*|*"-apple-darwin"|*"/bin/ghostty"|*"/bin/cmux-app-host"|*"/bin/cmux-browser-host"|*"/bin/cmux-cloud"|*"/libexec/cmux-server-helper"|*"/Contents/MacOS/cmux Helper"*|*"/Contents/MacOS/cmux-remote-browser-host"*)
+  *"/Contents/MacOS/cmux"|*"/Contents/Resources/bin/cmux"|*"/Contents/Resources/bin/cmux-tui"|*"/Contents/Resources/bin/acpmux"|*"/Contents/Resources/bin/cmux-diff-sidecar"|*"/Contents/Resources/bin/cmux-holder"|*"/Contents/Resources/bin/cmux-launch-preread"|*"/Contents/MacOS/cmux-screen-sharing"|*"/RemoteLayerSample/cmux-remote-layer-sample"|*"CmuxDockTilePlugin"|*"/Contents/MacOS/cmuxTunnel"|*"libcmux_"*|*"-apple-darwin"|*"/bin/ghostty"|*"/bin/cmux-app-host"|*"/bin/cmux-browser-host"|*"/bin/cmux-cloud"|*"/libexec/cmux-server-helper"|*"/Contents/MacOS/cmux Helper"*|*"/Contents/MacOS/cmux-remote-browser-host"*)
     printf '%s: Mach-O universal binary\n' "$1"
     ;;
   *)
@@ -109,6 +113,11 @@ printf '%s\n' \
   "$APP/Contents/MacOS/cmux" \
   "$APP/Contents/Resources/bin/cmux" \
   "$APP/Contents/Resources/bin/cmux-diff-sidecar" \
+  "$APP/Contents/Resources/bin/cmux-holder" \
+  "$APP/Contents/Resources/bin/cmux-launch-preread" \
+  "$APP/Contents/Helpers/cmux-remote-browser-host.app/Contents/MacOS/cmux-remote-browser-host" \
+  "$APP/Contents/Library/cmux Helper.app/Contents/MacOS/cmux-screen-sharing" \
+  "$APP/Contents/Library/RemoteLayerSample/cmux-remote-layer-sample" \
   "-S -x $APP/Contents/Resources/bin/cmux-app-host" \
   "-S -x $APP/Contents/Resources/bin/cmux-browser-host" \
   "-S -x $APP/Contents/Resources/bin/cmux-cloud" \
@@ -120,7 +129,6 @@ printf '%s\n' \
   "-S -x $APP/Contents/Frameworks/libcmux_command_palette_nucleo_ffi.dylib" \
   "-S -x $APP/Contents/Frameworks/cmux Helper (GPU).app/Contents/MacOS/cmux Helper (GPU)" \
   "-S -x $APP/Contents/Frameworks/cmux Helper.app/Contents/MacOS/cmux Helper" \
-  "-S -x $APP/Contents/Helpers/cmux-remote-browser-host.app/Contents/MacOS/cmux-remote-browser-host" \
   "-S -x $APP/Contents/Helpers/cmux-remote-browser-host.app/Contents/Frameworks/cmux-remote-browser-host Helper.app/Contents/MacOS/cmux-remote-browser-host Helper" \
   "-S -x $APP/Contents/Helpers/cmux-remote-browser-host.app/Contents/Frameworks/cmux-remote-browser-host Helper (Renderer).app/Contents/MacOS/cmux-remote-browser-host Helper (Renderer)" \
   "-S -x $APP/Contents/Library/SystemExtensions/cmuxTunnel.systemextension/Contents/MacOS/cmuxTunnel" \

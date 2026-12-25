@@ -1,8 +1,7 @@
-public import AppKit
+import AppKit
 import CmuxNextCompat
 public import CmuxNextControl
-import CmuxNextDaemon
-public import CmuxNextDaemonService
+public import CmuxNextDaemon
 public import CmuxNextPages
 public import CmuxNextWakeups
 import Darwin
@@ -27,7 +26,7 @@ public import Foundation
 public final class AppHealthFeeds {
     /// The app's health (the Rust model's host), which every feed writes to.
     public let health: AppHealth
-    private let daemon: DaemonService
+    private let daemon: any DaemonHealthTarget
     private let stateDirectory: URL?
     private let work: BackgroundWork
     /// App health's page and renderer feed; the App hands it to the page host every page view is made with.
@@ -38,7 +37,7 @@ public final class AppHealthFeeds {
     /// - Parameters:
     ///   - stateDirectory: The session daemon's state directory, whose registry size is read once.
     ///   - work: The app's blocking-work lanes (the size read runs on `.files`).
-    public init(daemon: DaemonService, stateDirectory: URL?, work: BackgroundWork) {
+    public init(daemon: any DaemonHealthTarget, stateDirectory: URL?, work: BackgroundWork) {
         let health = AppHealth()
         self.health = health
         self.daemon = daemon
@@ -53,7 +52,7 @@ public final class AppHealthFeeds {
         guard connectionFeed == nil else { return }
         let health = health
         // A restore that still makes progress holds the watch's automatic replace.
-        daemon.recovery.holdsReplace = { health.holdsReplace }
+        daemon.setHoldsReplace { health.holdsReplace }
         // The session daemon: the launcher's facts, and once the registry's size.
         health.register(AppHealth.sessionDaemonID, kind: .sessionDaemon, label: AppHealthStrings.sessionDaemon)
         if let stateDirectory {
@@ -101,10 +100,10 @@ public final class AppHealthFeeds {
         }
     }
 
-    static func repairConnection(_ daemon: DaemonService?, _ action: AppHealth.Repair) async -> Bool {
+    static func repairConnection(_ daemon: (any DaemonHealthTarget)?, _ action: AppHealth.Repair) async -> Bool {
         guard let daemon else { return false }
         switch action {
-        case .reconnect: daemon.recovery.retryNow()
+        case .reconnect: daemon.retryRecoveryNow()
         case .restartConnection:
             // A connected daemon that stopped answering keeps its socket through a wake: drop it, so
             // the connection's own reconnect opens a fresh one (the daemon process is never touched).
@@ -113,7 +112,7 @@ public final class AppHealthFeeds {
             // not gone (cmux#73990: 5 drops in 3.5 h on Nightly, each failing a Cloud start or a move).
             // Then this step is a Retry Now, and the ladder's next step asks again.
             guard !daemon.health.answered() else {
-                daemon.recovery.retryNow()
+                daemon.retryRecoveryNow()
                 return true
             }
             if let connection = daemon.connection { await connection.dropTransport() }
@@ -123,14 +122,14 @@ public final class AppHealthFeeds {
         return true
     }
 
-    static func restartPageHost(_ daemon: DaemonService?) async -> Bool {
-        guard let daemon, let outcome = try? await daemon.ensurePageListener() else { return false }
-        return outcome != .unsupported
+    static func restartPageHost(_ daemon: (any DaemonHealthTarget)?) async -> Bool {
+        guard let daemon else { return false }
+        return await daemon.ensurePageListenerReady()
     }
 
     #if DEBUG
     /// Debug: drops the daemon connection for real; the service's own reconnect follows.
-    static func dropConnection(_ daemon: DaemonService?, fault: String) async -> Bool {
+    static func dropConnection(_ daemon: (any DaemonHealthTarget)?, fault: String) async -> Bool {
         guard fault == "hang", let daemon, let connection = daemon.connection else { return false }
         await connection.dropTransport()
         daemon.reconnectNow()
@@ -138,7 +137,7 @@ public final class AppHealthFeeds {
     }
 
     /// Debug: deletes the daemon's page listener credential file (`<socket>.websocket.json`).
-    static func removeListenerFile(_ daemon: DaemonService?, fault: String) async -> Bool {
+    static func removeListenerFile(_ daemon: (any DaemonHealthTarget)?, fault: String) async -> Bool {
         guard fault == "hang", let daemon, let endpoint = try? await daemon.endpoint() else { return false }
         let path = endpoint.socketPath + ".websocket.json"
         // task-owner: one file delete off the main actor; ends with it.
@@ -160,11 +159,11 @@ enum AppHealthConnectionFeed {
         case down
     }
 
-    static func follow(_ daemon: DaemonService, health: AppHealth) -> Task<Void, Never> {
+    static func follow(_ daemon: any DaemonHealthTarget, health: AppHealth) -> Task<Void, Never> {
         let links = ObservationStream { [weak daemon] () -> Link in
             guard let daemon else { return .starting }
             if case .connected = daemon.store.connectionState {
-                return daemon.recovery.daemonNotAnswering ? .down : .up(pid: daemon.store.identity?.pid)
+                return daemon.isDaemonNotAnswering ? .down : .up(pid: daemon.store.identity?.pid)
             }
             // Before the first connection of this launch the daemon is still starting.
             return daemon.store.connects > 0 ? .down : .starting
@@ -224,7 +223,7 @@ nonisolated struct AppHealthRegistrySize {
 final class AppHealthStoppedOwner {
     private var pid: Int32?
 
-    func inject(_ fault: String, daemon: DaemonService?) -> Bool {
+    func inject(_ fault: String, daemon: (any DaemonHealthTarget)?) -> Bool {
         switch fault {
         case "hang":
             guard let owner = daemon?.store.identity?.pid, owner > 0, Darwin.kill(owner, SIGSTOP) == 0 else { return false }

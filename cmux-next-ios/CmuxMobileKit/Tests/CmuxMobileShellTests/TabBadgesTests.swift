@@ -45,10 +45,15 @@ import Testing
             for waiter in done { waiter.resume() }
         }
 
-        func badges(_ store: AppStore, feed: FeedStore = FeedStore(items: [])) -> TabBadges {
-            TabBadges(store: store, feedStore: feed, interval: .seconds(1), now: { [unowned self] in self.now },
+        func badges(_ store: AppStore, feed: FeedStore = FeedStore(items: []), chief: ChiefCount = ChiefCount()) -> TabBadges {
+            TabBadges(store: store, feedStore: feed, chief: { chief.count }, interval: .seconds(1), now: { [unowned self] in self.now },
                       wait: { [unowned self] in await self.wait($0) })
         }
+    }
+
+    /// The main Chief's unread count, as ``ChiefSources/tabBadge`` gives it.
+    @MainActor @Observable final class ChiefCount {
+        var count = 0
     }
 
     /// Each value the Workspaces badge changed to.
@@ -122,6 +127,23 @@ import Testing
         clock.advance(.seconds(1))
         await Self.settle()
         #expect(badges.feed == 0)
+    }
+
+    /// Chief's tab counts the main Chief's unread messages, drawn and paced as Workspaces' count is.
+    @Test func theChiefBadgeFollowsItsUnreadCount() async {
+        let clock = ManualClock()
+        let chief = ChiefCount()
+        let badges = clock.badges(Self.store(), chief: chief)
+        #expect(badges.chief == 0)
+        chief.count = 1
+        await Self.settle()
+        #expect(badges.chief == 1, "a reply off screen shows at once")
+        chief.count = 0
+        await Self.settle()
+        #expect(badges.chief == 1, "within the interval it waits")
+        clock.advance(.seconds(1))
+        await Self.settle()
+        #expect(badges.chief == 0, "read, the badge clears")
     }
 }
 #endif

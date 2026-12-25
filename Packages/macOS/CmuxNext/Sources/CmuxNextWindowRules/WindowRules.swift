@@ -1,5 +1,6 @@
 import CCmuxLayoutReducerFFI
-public import Foundation
+import CmuxNextCompat
+import Foundation
 import os
 
 /// The window handlers' rules, asked of Rust (cmux-tui/crates/cmux-window-rules, with their tests)
@@ -12,8 +13,8 @@ public nonisolated struct WindowRules: Sendable {
 
     /// One JSON call of the app FFI; nil when it does not answer (a pinned FFI without the op).
     public func call<Request: Encodable, Reply: Decodable>(_ operation: String, _ request: Request, as: Reply.Type) -> Reply? {
-        guard let data = try? JSONEncoder().encode(request), let reply = callData(operation, data),
-              let decoded = try? JSONDecoder().decode(Reply.self, from: reply) else {
+        guard let data = try? JSONCoders.encode(request), let reply = callData(operation, data),
+              let decoded = try? JSONCoders.decode(Reply.self, from: reply) else {
             Self.log.fault("window rule \(operation, privacy: .public) did not answer")
             return nil
         }

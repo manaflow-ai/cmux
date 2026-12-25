@@ -35,7 +35,8 @@ import Testing
     @Test func theKeyboardNeverResizesAShell() {
         var settle = TerminalResizeSettle()
         var page = Page(restingStackTop: resting, chromeTop: top, columns: 53, stackTop: resting)
-        #expect(settle.measured(page.size(cell: cell)) == .sendNow(Size(columns: 53, rows: 37)))
+        #expect(settle.measured(page.size(cell: cell)) == .wait)
+        #expect(settle.settled() == Size(columns: 53, rows: 37))
         for _ in 0..<3 {
             for stackTop in Array(stride(from: resting, through: 340, by: -24)) + stride(from: 340, through: resting, by: 24) {
                 page.stackTop = stackTop
@@ -52,7 +53,8 @@ import Testing
     @Test func eachSettledKeyboardMoveResizesAFullScreenAppOnce() {
         var settle = TerminalResizeSettle()
         var page = Page(restingStackTop: resting, chromeTop: top, columns: 53, stackTop: resting, isTUI: true)
-        #expect(settle.measured(page.size(cell: cell)) == .sendNow(Size(columns: 53, rows: 37)))
+        #expect(settle.measured(page.size(cell: cell)) == .wait)
+        #expect(settle.settled() == Size(columns: 53, rows: 37))
         for _ in 0..<3 {
             page.stackTop = 340
             #expect(settle.measured(page.size(cell: cell)) == .wait)
@@ -69,6 +71,7 @@ import Testing
         var settle = TerminalResizeSettle()
         var page = Page(restingStackTop: resting, chromeTop: top, columns: 53, stackTop: resting, isTUI: true)
         _ = settle.measured(page.size(cell: cell))
+        _ = settle.settled()
         page.stackTop = 340
         #expect(settle.measured(page.size(cell: cell)) == .wait)
         page.stackTop = resting
@@ -87,6 +90,7 @@ import Testing
         var settle = TerminalResizeSettle()
         let portrait = Page(restingStackTop: resting, chromeTop: top, columns: 53, stackTop: resting)
         _ = settle.measured(portrait.size(cell: cell))
+        _ = settle.settled()
         // The rotation's layout passes: transient sizes, then the landscape
         // page held. Each measured change restarts the wait; nothing is sent.
         let passes = [
@@ -131,14 +135,19 @@ import Testing
 @Suite struct TerminalResizeSettleTests {
     typealias Size = TerminalResizeSettle.Size
 
-    @Test func theFirstSizeGoesAtOnce() {
+    /// A page's first layout is inside its chrome's first pass (33 rows, then 36, then the page's 40).
+    @Test func theFirstSizeSettlesLikeAnyOther() {
         var settle = TerminalResizeSettle()
-        #expect(settle.measured(Size(columns: 53, rows: 42)) == .sendNow(Size(columns: 53, rows: 42)))
+        #expect(settle.measured(Size(columns: 53, rows: 33)) == .wait)
+        #expect(settle.measured(Size(columns: 53, rows: 40)) == .wait)
+        #expect(settle.settled() == Size(columns: 53, rows: 40))
+        #expect(settle.applied == Size(columns: 53, rows: 40))
     }
 
     @Test func aSizeThatRevertsWithinTheSettleIsNeverSent() {
         var settle = TerminalResizeSettle()
         _ = settle.measured(Size(columns: 53, rows: 42))
+        _ = settle.settled()
         // Mid-change: 39 rows for one pass, then 42 again (seen live).
         #expect(settle.measured(Size(columns: 53, rows: 39)) == .wait)
         #expect(settle.measured(Size(columns: 53, rows: 42)) == .nothing)
@@ -148,6 +157,7 @@ import Testing
     @Test func aSizeThatHoldsIsSentOnce() {
         var settle = TerminalResizeSettle()
         _ = settle.measured(Size(columns: 53, rows: 42))
+        _ = settle.settled()
         #expect(settle.measured(Size(columns: 53, rows: 24)) == .wait)
         #expect(settle.measured(Size(columns: 53, rows: 24)) == .nothing)
         #expect(settle.settled() == Size(columns: 53, rows: 24))

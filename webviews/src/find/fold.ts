@@ -7,4 +7,5 @@
  * miss it; it folds to `i` instead. `toLowerCase` and not `toLocaleLowerCase`, whose result follows
  * the host's locale (Lithuanian expands more letters, Turkish folds `I` to `ı`): a query matches the
  * same text on every machine. */
-export const foldFind = (text: string): string => text.replace(/\u0130/g, "i").toLowerCase();
+export const foldFind = (text: string): string =>
+  text.indexOf("\u0130") >= 0 ? text.replace(/\u0130/g, "i").toLowerCase() : text.toLowerCase();

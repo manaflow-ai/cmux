@@ -1,6 +1,6 @@
 import CmuxNextActions
 import CmuxNextBrowser
-public import Foundation
+import Foundation
 import os
 
 /// One log line per browser tab the app asks the daemon for, naming who asked: the call site, and the action

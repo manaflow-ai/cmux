@@ -1,4 +1,5 @@
 // The Chief editor's Backend (ChiefPage.tsx): the acpmux harness the Chief thinks with, its model
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 // and effort ("Default (Chief's usual)": the owner's default), or one the person brings: an ACP
 // agent command, or an Anthropic- or OpenAI-compatible endpoint with its key. The key goes to the
 // host in the one add call (the Keychain from there) and leaves the page's state as the form is
@@ -681,14 +682,11 @@ function useIsDarkSurface(): boolean {
         ? window.matchMedia("(prefers-color-scheme: dark)")
         : null;
     media?.addEventListener?.("change", update);
-    const observer =
-      typeof MutationObserver === "function" && typeof document !== "undefined" ? new MutationObserver(update) : null;
-    if (observer && typeof document !== "undefined") {
-      observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
-    }
+    const stopRoot =
+      typeof document !== "undefined" ? observeRootAttributes(document, ["data-theme", "style"], update) : undefined;
     return () => {
       media?.removeEventListener?.("change", update);
-      observer?.disconnect();
+      stopRoot?.();
     };
   }, []);
   return dark;

@@ -1,3 +1,4 @@
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, useContext } from "react";
 import { useChatDisplay } from "../chatDisplay";
 import { useKept } from "./keptValue";
@@ -57,10 +58,7 @@ function useNarrowPane(shell: HTMLElement | null | undefined, live: boolean, bes
       if (width > 0) setNarrow(!sessionInfoFits(width));
     };
     measure();
-    if (typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(shell);
-    return () => observer.disconnect();
+    return observeElementResize(shell, measure);
   }, [shell, live, beside]);
   return narrow;
 }

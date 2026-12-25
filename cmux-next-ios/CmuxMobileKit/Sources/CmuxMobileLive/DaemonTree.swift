@@ -196,6 +196,8 @@ public struct DaemonTree: Sendable {
             workspaces[i].isPinned = old.isPinned
             workspaces[i].pinIndex = old.pinIndex
             workspaces[i].pinItemID = old.pinItemID
+            workspaces[i].isArchived = old.isArchived
+            workspaces[i].isPinnedInGroup = old.isPinnedInGroup
         }
         return true
     }
@@ -339,13 +341,7 @@ public struct DaemonTree: Sendable {
                 }
             }
             let source = activeTab ?? (ws["screens"] as? [[String: Any]])?.first.flatMap { ($0["panes"] as? [[String: Any]])?.first?["tabs"] as? [[String: Any]] }?.first
-            let name = ws["name"] as? String
-            // An unnamed workspace whose front tab is an agent chat reads as the chat, as the Mac's
-            // sidebar row does (`WorkspaceAutoNameReader`), never as the daemon's `workspace-N`
-            // (Leo, 2026-11-05: "this workspace didn't inherit the agent chat name").
-            let chatName = name.map(LiveWorkspaceCreationBackend.isDefaultWorkspaceName) ?? true
-                ? Self.chatTitle(of: source, agents: agents) : nil
-            let title = (ws["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? chatName ?? name ?? "Workspace"
+            let title = Self.workspaceTitle(ws, front: source, agents: agents)
             // `#RRGGBB[AA]` or a palette name (`blue`), as the Mac stores it.
             let color = (ws["color"] as? String).flatMap { $0.hasPrefix("#") ? String($0.prefix(7)) : WorkspaceColor(stored: $0)?.rawValue }
             let unread = (ws["unread_count"] as? Int ?? 0) > 0 || ws["marked_unread"] as? Bool == true
@@ -396,6 +392,23 @@ public struct DaemonTree: Sendable {
         self.paneSlots = paneSlots
         self.chatDockPanes = chatDockPanes
         notificationMarkers = markers
+    }
+
+    /// The name a workspace row shows: exactly what the Mac's sidebar row shows. The Mac publishes that name as the
+    /// workspace's `label` (`workspace-label-v1`): its title, else the name the person gave it, else, while it keeps
+    /// the daemon's `workspace-N`, its front tab's chat, page, terminal or CLI agent title, read with the Mac's own
+    /// tab selection and settings. The phone keeps no copy of that rule (Aziz, 2026-12-18: iOS showed
+    /// `workspace-83` where the sidebar showed the terminal's title). The daemon drops a label a rename or a title
+    /// change made stale, so a missing label (a Mac that has not published yet, an older Mac) falls back to the
+    /// title, then a front agent chat's title for a default name (Leo, 2026-11-05: "this workspace didn't inherit
+    /// the agent chat name"), then the name.
+    static func workspaceTitle(_ ws: [String: Any], front source: [String: Any]?, agents: AgentStates) -> String {
+        func nonEmpty(_ value: Any?) -> String? { (value as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        if let label = nonEmpty(ws["label"]) { return label }
+        let name = ws["name"] as? String
+        let chatName = name.map(LiveWorkspaceCreationBackend.isDefaultWorkspaceName) ?? true
+            ? Self.chatTitle(of: source, agents: agents) : nil
+        return nonEmpty(ws["title"]) ?? chatName ?? name ?? "Workspace"
     }
 
     /// One node of a screen's split tree (`layout`: `leaf`, `split`, `stack`), nil when unreadable.
@@ -529,6 +542,7 @@ public struct DaemonTree: Sendable {
             var terminal = WorkspaceTab(id: id, kind: .terminal, title: title.isEmpty ? "Terminal" : title, subtitle: subtitle,
                                         harness: agent?.agent, agentStatus: status)
             if shellEnded(tab) { terminal.shellEnded = true }
+            if startsOnShow(tab) { terminal.startsOnShow = true }
             // What the tab's session attaches by (`LiveCoordinator.terminalSession`): the same terminal
             // under another surface number is the same tab to the person.
             let resource = (tab["terminal_resource_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
@@ -569,6 +583,13 @@ public struct DaemonTree: Sendable {
     static func shellEnded(_ tab: [String: Any]) -> Bool {
         guard tab["kind"] as? String == "pty", tab["dead"] as? Bool == true else { return false }
         return (tab["relaunch"] as? [String: Any])?["on_show"] as? Bool != true
+    }
+
+    /// Whether the Mac parked `tab` (lazy start): listed `dead` with `relaunch.on_show`, no shell
+    /// yet. Reading its screen would start the shell (`WorkspaceTab.startsOnShow`).
+    static func startsOnShow(_ tab: [String: Any]) -> Bool {
+        guard tab["kind"] as? String == "pty", tab["dead"] as? Bool == true else { return false }
+        return (tab["relaunch"] as? [String: Any])?["on_show"] as? Bool == true
     }
 
     /// The title of the chat `tab` shows (its first line, at most 80 characters), when it is an

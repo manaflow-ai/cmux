@@ -3,7 +3,7 @@
 // Claude desktop's card (a status pill, the project and "now"): "the metadata.... ehh..".
 import { expect, test } from "bun:test";
 import { sessionEntry } from "../sessionList";
-import { SessionHoverStore, hoverInfo } from "./sessionHover";
+import { SessionHoverStore, hoverInfo, startedMentionsKey } from "./sessionHover";
 
 const AT = Date.UTC(2026, 10, 5, 8, 0);
 
@@ -158,4 +158,30 @@ test("removed chats drop cleanly in place and promote the next remaining owner o
   const replacedAndShrunk = [entry("s3", "unique-3", { title: "s3-updated" })];
   store.set(replacedAndShrunk);
   expect(store.get("s3")?.title).toBe("s3-updated");
+});
+
+test("startedMentionsKey stays stable when chip inputs are unchanged and changes when chip metadata or ids change", () => {
+  const child = {
+    sessionId: "child-123456789012",
+    title: "Refactor",
+    named: true,
+    state: "running" as const,
+  };
+  const other = [
+    { text: "other-123456789012", sessionId: "other-123456789012", title: "Other", state: "idle" as const },
+  ];
+  expect(startedMentionsKey(false, [child], other)).toBe("0");
+  const base = startedMentionsKey(true, [child], other);
+  expect(
+    startedMentionsKey(
+      true,
+      [{ ...child }],
+      [{ ...other[0]!, title: "Renamed in background", state: "running" as const }],
+    ),
+  ).toBe(base);
+  expect(startedMentionsKey(true, [{ ...child, state: "idle" as const }], other)).not.toBe(base);
+  expect(startedMentionsKey(true, [{ ...child, title: "Updated" }], other)).not.toBe(base);
+  expect(startedMentionsKey(true, [child], [...other, { ...other[0]!, sessionId: "third-123456789012" }])).not.toBe(
+    base,
+  );
 });

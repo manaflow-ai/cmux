@@ -15,6 +15,15 @@ export type KnownPermissionKind = "allow_once" | "allow_always" | "allow_chat" |
  * Options without a kind (older fixtures and agents) fall back to their id and name. Unknown
  * options retain their agent-provided name and id, since those may be a question rather than a
  * tool decision. */
+const DENY_REJECT_RE = /deny|reject/;
+const ALLOW_ALWAYS_RE = /allow[_ -]?(always|forever|permanent)|always/;
+const ALLOW_CHAT_RE = /allow[_ -]?(chat|session)/;
+const ALLOW_ONCE_RE = /allow[_ -]?(once|one)|single|approve/;
+const COMMAND_VERB_RE = /^(run|execute)\s+/i;
+const SINGLE_QUOTE_UNESC_RE = /'\\''/g;
+const DOUBLE_QUOTE_UNESC_RE = /\\([\\"$`])/g;
+const ALWAYS_NAME_RE = /^(always( allow)?|allow always|allow for this (chat|session))$/i;
+
 export function permissionOptionKind(option: PermissionOption): KnownPermissionKind | undefined {
   const kind = option.kind?.toLowerCase();
   if (kind === "allow_once") return "allow_once";
@@ -22,10 +31,10 @@ export function permissionOptionKind(option: PermissionOption): KnownPermissionK
   if (kind?.startsWith("reject")) return "deny";
   if (kind && !kind.startsWith("allow")) return undefined;
   const value = `${kind ?? ""} ${option.id} ${option.name}`.toLowerCase();
-  if (!kind && /deny|reject/.test(value)) return "deny";
-  if (/allow[_ -]?(always|forever|permanent)|always/.test(value)) return "allow_always";
-  if (/allow[_ -]?(chat|session)/.test(value)) return "allow_chat";
-  if (/allow[_ -]?(once|one)|single|approve/.test(value)) return "allow_once";
+  if (!kind && DENY_REJECT_RE.test(value)) return "deny";
+  if (ALLOW_ALWAYS_RE.test(value)) return "allow_always";
+  if (ALLOW_CHAT_RE.test(value)) return "allow_chat";
+  if (ALLOW_ONCE_RE.test(value)) return "allow_once";
   return undefined;
 }
 
@@ -36,17 +45,39 @@ export function permissionCommand(permission: AcpmuxPermission): string {
   const command = permission.command?.trim();
   if (command) return command;
   const title = permission.title?.trim() ?? "";
-  const verb = /^(run|execute)\s+/i;
-  if (permission.kind === "execute" || (!permission.kind && verb.test(title))) return title.replace(verb, "");
+  if (permission.kind === "execute") return title.replace(COMMAND_VERB_RE, "");
+  if (!permission.kind) {
+    const match = COMMAND_VERB_RE.exec(title);
+    if (match) return title.slice(match[0].length);
+  }
   return "";
 }
 
 /// The first line of `text` with words on it, trimmed, without the backticks Claude Code wraps a
 /// whole tool title in.
 function firstLine(text: string | undefined): string {
-  const line = ((text ?? "").split("\n").find((candidate) => candidate.trim()) ?? "").trim();
-  const quoted = /^`([^`]*)`$/.exec(line);
-  return (quoted ? quoted[1]! : line).trim();
+  if (!text) return "";
+  let start = 0;
+  const len = text.length;
+  while (start <= len) {
+    const nl = text.indexOf("\n", start);
+    const end = nl === -1 ? len : nl;
+    const line = text.slice(start, end).trim();
+    if (line) {
+      if (
+        line.length >= 2 &&
+        line.charCodeAt(0) === 96 &&
+        line.charCodeAt(line.length - 1) === 96 &&
+        line.indexOf("`", 1) === line.length - 1
+      ) {
+        return line.slice(1, -1).trim();
+      }
+      return line;
+    }
+    if (nl === -1) break;
+    start = nl + 1;
+  }
+  return "";
 }
 
 /// The card's title: what the call says it does (Claude Code's Bash `description`), else "Run
@@ -72,10 +103,13 @@ const SHELL_WRAPPER =
 
 /// The script a `bash -c '…'` wrapper runs, unquoted; any other command as it is.
 export function unwrapShell(command: string): string {
+  if (!command.includes("sh")) return command;
   const match = SHELL_WRAPPER.exec(command);
   if (!match) return command;
-  if (match[1] !== undefined) return match[1].replace(/'\\''/g, "'");
-  return match[2]!.replace(/\\([\\"$`])/g, "$1");
+  const single = match[1];
+  if (single !== undefined) return single.includes("'\\''") ? single.replace(SINGLE_QUOTE_UNESC_RE, "'") : single;
+  const dbl = match[2]!;
+  return dbl.includes("\\") ? dbl.replace(DOUBLE_QUOTE_UNESC_RE, "$1") : dbl;
 }
 
 /// A line that only sets shell options (`set -euo pipefail`): nothing else on it, so a line that
@@ -89,12 +123,24 @@ const SET_OPTIONS = /^set(?:\s+[-+][A-Za-z]+(?:\s+[A-Za-z]+)?)+$/;
 export function commandPreview(command: string): { line: string; more: boolean } {
   const full = command.trim();
   const script = unwrapShell(full).trim();
-  const lines = script.split("\n").map((line) => line.trim());
-  const line =
-    lines.find((candidate) => candidate && !candidate.startsWith("#") && !SET_OPTIONS.test(candidate)) ??
-    lines.find(Boolean) ??
-    "";
-  return { line, more: full !== line };
+  if (!script) return { line: "", more: full !== "" };
+  let fallback = "";
+  let start = 0;
+  const len = script.length;
+  while (start <= len) {
+    const nl = script.indexOf("\n", start);
+    const end = nl === -1 ? len : nl;
+    const candidate = script.slice(start, end).trim();
+    if (candidate) {
+      if (!fallback) fallback = candidate;
+      if (candidate.charCodeAt(0) !== 35 && !(candidate.startsWith("set") && SET_OPTIONS.test(candidate))) {
+        return { line: candidate, more: full !== candidate };
+      }
+    }
+    if (nl === -1) break;
+    start = nl + 1;
+  }
+  return { line: fallback, more: full !== fallback };
 }
 
 /// The card's three answers, each the first option the agent offered of its kind: Allow once, Always
@@ -109,13 +155,33 @@ export type PermissionAnswers = {
 };
 
 export function permissionAnswers(options: readonly PermissionOption[]): PermissionAnswers {
-  const first = (kind: KnownPermissionKind) => options.find((option) => permissionOptionKind(option) === kind);
-  const allowOnce = first("allow_once");
-  const allowAlways = first("allow_always") ?? first("allow_chat");
-  const denies = options.filter((option) => permissionOptionKind(option) === "deny");
-  const deny = denies.find((option) => option.kind?.toLowerCase() === "reject_once") ?? denies[0];
-  const taken = new Set([allowOnce, allowAlways, deny].filter(Boolean));
-  return { allowOnce, allowAlways, deny, others: options.filter((option) => !taken.has(option)) };
+  let allowOnce: PermissionOption | undefined;
+  let allowAlwaysDirect: PermissionOption | undefined;
+  let allowChat: PermissionOption | undefined;
+  let denyRejectOnce: PermissionOption | undefined;
+  let denyFirst: PermissionOption | undefined;
+  for (let i = 0; i < options.length; i += 1) {
+    const option = options[i]!;
+    const kind = permissionOptionKind(option);
+    if (kind === "allow_once") {
+      if (!allowOnce) allowOnce = option;
+    } else if (kind === "allow_always") {
+      if (!allowAlwaysDirect) allowAlwaysDirect = option;
+    } else if (kind === "allow_chat") {
+      if (!allowChat) allowChat = option;
+    } else if (kind === "deny") {
+      if (!denyFirst) denyFirst = option;
+      if (!denyRejectOnce && option.kind?.toLowerCase() === "reject_once") denyRejectOnce = option;
+    }
+  }
+  const allowAlways = allowAlwaysDirect ?? allowChat;
+  const deny = denyRejectOnce ?? denyFirst;
+  const others: PermissionOption[] = [];
+  for (let i = 0; i < options.length; i += 1) {
+    const option = options[i]!;
+    if (option !== allowOnce && option !== allowAlways && option !== deny) others.push(option);
+  }
+  return { allowOnce, allowAlways, deny, others };
 }
 
 /// What an Always allow grant covers, in the agent's words: its rule (Claude Code's suggested
@@ -126,7 +192,7 @@ export function alwaysAllowScope(permission: AcpmuxPermission, option: Permissio
   const rule = option.rule?.trim() || permission.rule?.trim();
   if (rule) return rule;
   const name = option.name.trim();
-  if (!name || /^(always( allow)?|allow always|allow for this (chat|session))$/i.test(name)) return undefined;
+  if (!name || ALWAYS_NAME_RE.test(name)) return undefined;
   return name;
 }
 

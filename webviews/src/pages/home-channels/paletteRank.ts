@@ -79,19 +79,32 @@ const HIGHLIGHT_LIMIT = 60;
 /** The ranker's TYPO_PASS_THRESHOLD: the typo pass runs below this many strict matches. */
 const TYPO_PASS_THRESHOLD = 3;
 
-const encoder = new TextEncoder();
-
 /** `text` cut to at most `max` UTF-8 bytes, on a character boundary (unchanged when it fits). */
 export function clipUtf8(text: string, max: number): string {
-  if (text.length * 3 <= max || encoder.encode(text).length <= max) return text;
+  if (text.length * 3 <= max) return text;
   let bytes = 0;
-  let end = 0;
-  for (const char of text) {
-    bytes += encoder.encode(char).length;
-    if (bytes > max) break;
-    end += char.length;
+  const len = text.length;
+  let i = 0;
+  while (i < len) {
+    const code = text.charCodeAt(i);
+    let step = 1;
+    let charBytes = 3;
+    if (code <= 0x7f) {
+      charBytes = 1;
+    } else if (code <= 0x7ff) {
+      charBytes = 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        charBytes = 4;
+        step = 2;
+      }
+    }
+    if (bytes + charBytes > max) return text.slice(0, i);
+    bytes += charBytes;
+    i += step;
   }
-  return text.slice(0, end);
+  return text;
 }
 
 /** The request's text clipped to the daemon's caps, so a long title never fails the rank. Every
@@ -177,14 +190,22 @@ export async function rankPalette(
   let replies = await ask(decides ? false : undefined);
   if (decides && replies.reduce((sum, reply) => sum + (reply.strictMatches ?? 0), 0) < TYPO_PASS_THRESHOLD)
     replies = await ask(true);
-  let rows: Array<{ section: number | null; row: Row }> = replies.flatMap((reply, at) =>
-    reply.sections.flatMap((section) =>
-      section.rows.map((row) => ({
-        section: section.sectionIndex,
-        row: { ...row, index: row.index + runs[at]!.start },
-      })),
-    ),
-  );
+  let rows: Array<{ section: number | null; row: Row }> = [];
+  for (let at = 0; at < replies.length; at += 1) {
+    const start = runs[at]!.start;
+    const sections = replies[at]!.sections;
+    for (let s = 0; s < sections.length; s += 1) {
+      const section = sections[s]!;
+      const sectionRows = section.rows;
+      for (let r = 0; r < sectionRows.length; r += 1) {
+        const row = sectionRows[r]!;
+        rows.push({
+          section: section.sectionIndex,
+          row: { ...row, index: row.index + start },
+        });
+      }
+    }
+  }
   if (typed) {
     rows.sort((a, b) => b.row.score - a.row.score || a.row.index - b.row.index);
     rows = rows.slice(0, ROW_LIMIT);
@@ -215,18 +236,36 @@ export async function rankPalette(
 export function fixtureRank(request: PaletteRankRequest): PaletteRankReply {
   const query = request.query.trim().toLowerCase();
   const bySection = new Map<number, PaletteRankedSection["rows"]>();
-  request.entries.forEach((entry, index) => {
-    const words = [entry.title, ...(entry.keywords ?? [])];
-    if (query ? !words.some((word) => word.toLowerCase().includes(query)) : entry.isVisibleWhenQueryEmpty === false)
-      return;
+  const entries = request.entries;
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]!;
+    if (query) {
+      let matched = entry.title.toLowerCase().includes(query);
+      if (!matched && entry.keywords) {
+        const keywords = entry.keywords;
+        for (let k = 0; k < keywords.length; k += 1) {
+          if (keywords[k]!.toLowerCase().includes(query)) {
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (!matched) continue;
+    } else if (entry.isVisibleWhenQueryEmpty === false) {
+      continue;
+    }
     const section = entry.sectionIndex ?? 0;
     let rows = bySection.get(section);
-    if (!rows) bySection.set(section, (rows = []));
+    if (!rows) {
+      rows = [];
+      bySection.set(section, rows);
+    }
     rows.push({ index, score: 0, highlights: [] });
-  });
-  return {
-    sections: [...bySection.entries()]
-      .sort(([a], [b]) => a - b)
-      .map(([sectionIndex, rows]) => ({ sectionIndex, rows })),
-  };
+  }
+  const sections: PaletteRankedSection[] = [];
+  for (const [sectionIndex, rows] of bySection) {
+    sections.push({ sectionIndex, rows });
+  }
+  if (sections.length > 1) sections.sort((a, b) => (a.sectionIndex ?? 0) - (b.sectionIndex ?? 0));
+  return { sections };
 }

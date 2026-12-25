@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Why Settings > Devices has no consent record it may change: each way the page ends up without
 /// one, with its own line on the page (``JoinConsentModel/pageData()``) and in the app's log.

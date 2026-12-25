@@ -228,6 +228,9 @@ fn git_worktree_create_makes_a_branch_worktree_and_leaves_the_checkout_alone() {
     assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), base);
     assert_eq!(fs::read_to_string(worktree.join("a.txt")).unwrap(), "one\n");
     assert_eq!(git(&repo, &["config", "--get", "branch.cmux/fix-login.cmuxBase"]), "main");
+    // Automatic cleanup knows it for one of cmux's by this.
+    let git_dir = git(&worktree, &["rev-parse", "--absolute-git-dir"]);
+    assert!(cmux_git::worktree_made::recorded(std::path::Path::new(&git_dir)));
     assert_eq!(git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
     assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "dirty\n");
 

@@ -18,6 +18,10 @@ public final class SubagentTabTitles {
     @ObservationIgnored private var names: [String: String] = [:]
     @ObservationIgnored private var tones: [String: Int] = [:]
     @ObservationIgnored private var marks: [String: String] = [:]
+    @ObservationIgnored private var metadataOrder: [String] = []
+    @ObservationIgnored private var metadataHead = 0
+    /// Maps each currently bound tab id to its `(session, agent)` metadata key so live tabs never lose their tone.
+    @ObservationIgnored private var tabKeys: [String: String] = [:]
     // Keyed by tab, observed one tab at a time (`ObservedMap`): every agent chat tab's title and every sidebar chat
     // row reads its own tab's entry, so a subagent pane's page sending `chat.subagentShown` re-runs that tab's
     // readers only, and a write of the same value none. As plain dictionaries each such write woke every chat
@@ -36,24 +40,56 @@ public final class SubagentTabTitles {
 
     /// The longest name a tab keeps.
     public static let limit = 200
+    /// Maximum remembered `(session, agent)` metadata entries before oldest entries evict.
+    public static let maxMetadataEntries = 2048
 
     /// Records subagent `agent` of session `session` as named `title` (trimmed, at most ``limit``
     /// characters; an empty one records nothing).
     public func name(_ agent: String, of session: String, title: String?, tone: Int? = nil, mark: String? = nil) {
-        tones[Self.key(session, agent)] = AgentIdentityTone.valid(tone)
-        marks[Self.key(session, agent)] = mark
+        let key = Self.key(session, agent)
+        let isNew = names[key] == nil && tones[key] == nil && marks[key] == nil
+        tones[key] = AgentIdentityTone.valid(tone)
+        marks[key] = mark
         let trimmed = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        names[Self.key(session, agent)] = String(trimmed.prefix(Self.limit))
+        if !trimmed.isEmpty { names[key] = String(trimmed.prefix(Self.limit)) }
+        if isNew, names[key] != nil || tones[key] != nil || marks[key] != nil {
+            metadataOrder.append(key)
+            evictMetadataIfNeeded()
+        }
+    }
+
+    private func evictMetadataIfNeeded() {
+        let count = metadataOrder.count - metadataHead
+        guard count > Self.maxMetadataEntries else { return }
+        let live = Set(tabKeys.values)
+        var scanned = 0
+        while metadataOrder.count - metadataHead > Self.maxMetadataEntries, scanned < count {
+            let old = metadataOrder[metadataHead]
+            metadataHead += 1
+            scanned += 1
+            if live.contains(old) {
+                metadataOrder.append(old)
+                continue
+            }
+            names[old] = nil
+            tones[old] = nil
+            marks[old] = nil
+        }
+        if metadataHead >= 512, metadataHead * 2 >= metadataOrder.count {
+            metadataOrder.removeFirst(metadataHead)
+            metadataHead = 0
+        }
     }
 
     /// Gives tab `tab`, a new pane on subagent `agent` of `session`, that subagent's name, when one
     /// was recorded. `isOpen` drops the names of tabs that closed.
     public func bind(_ agent: String, of session: String, toTab tab: String, isOpen: (String) -> Bool = { _ in true }) {
         compact(keeping: isOpen)
-        tabs[tab] = names[Self.key(session, agent)]
-        tabTones[tab] = tones[Self.key(session, agent)]
-        tabMarks[tab] = marks[Self.key(session, agent)]
+        let key = Self.key(session, agent)
+        tabKeys[tab] = key
+        tabs[tab] = names[key]
+        tabTones[tab] = tones[key]
+        tabMarks[tab] = marks[key]
     }
 
     /// Drops bound entries for closed tabs without overwriting live tab state.
@@ -62,6 +98,7 @@ public final class SubagentTabTitles {
         tabTones.compact(keeping: isOpen)
         tabFacts.compact(keeping: isOpen)
         tabMarks.compact(keeping: isOpen)
+        tabKeys = tabKeys.filter { isOpen($0.key) }
     }
 
     /// Binds a subagent reveal (`subagent:<id>`) on a provisional tab before `store.intend`, so frame 0
@@ -101,6 +138,7 @@ public final class SubagentTabTitles {
             tabFacts[key] = nil
             if tabFacts[real] == nil { tabFacts[real] = facts }
         }
+        if let meta = tabKeys.removeValue(forKey: key), tabKeys[real] == nil { tabKeys[real] = meta }
     }
 
     /// Drops any bound state for tab `tab` (a closed tab or a refused provisional tab).
@@ -109,6 +147,7 @@ public final class SubagentTabTitles {
         tabTones[tab] = nil
         tabMarks[tab] = nil
         tabFacts[tab] = nil
+        tabKeys[tab] = nil
     }
 
     /// The parent-assigned tone recorded for subagent `agent` of session `session`, if any.
@@ -120,7 +159,13 @@ public final class SubagentTabTitles {
     /// shows the chat's other subagents in place, and its "Subagent of" pill goes back to the chat.
     /// Review of #28497 at 995299ff: the name bound at open stayed on the tab through those.
     /// While a shown subagent's name is loading, `keepingTitle` updates only the identity ink.
-    public func show(_ title: String?, inTab tab: String, tone: Int? = nil, keepingTitle: Bool = false, mark: String? = nil) {
+    public func show(_ title: String?, inTab tab: String, tone: Int? = nil, keepingTitle: Bool = false, mark: String? = nil,
+                     shown: (session: String, agent: String)? = nil) {
+        if let shown {
+            tabKeys[tab] = Self.key(shown.session, shown.agent)
+        } else if !keepingTitle, (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            tabKeys[tab] = nil
+        }
         if !keepingTitle {
             let trimmed = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             tabs[tab] = trimmed.isEmpty ? nil : String(trimmed.prefix(Self.limit))

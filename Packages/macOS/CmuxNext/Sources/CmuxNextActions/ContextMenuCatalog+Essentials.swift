@@ -31,7 +31,10 @@ nonisolated enum ContextMenuEssentials {
     /// (`ActionTargetVisibility.showOne`). Mark Workspace as Read shows on a row with an unread dot,
     /// Mark Workspace as Unread on any other row (#44931, as classic's Mark as Read / Mark as Unread).
     /// A menu's row cap counts each set once (``shownRowCount(_:)``).
-    static let exclusiveRows: [Set<ActionID>] = [["palette.markWorkspaceRead", "palette.markWorkspaceUnread"]]
+    static let exclusiveRows: [Set<ActionID>] = [
+        ["palette.markWorkspaceRead", "palette.markWorkspaceUnread"],
+        ["sidebar.home.remove", "sidebar.home.add"],
+    ]
 
     /// Context menu rows that show another action's shortcut: the key runs that action, which does the
     /// row's job on the selected workspace. Toggle Unread is classic's Option-Command-U (#44931).
@@ -44,6 +47,12 @@ nonisolated enum ContextMenuEssentials {
     }
 
     static let menus: [ActionMenuContext: Rows] = [
+        // One Chief action sits between the workspace folders and Restore Archived Workspaces.
+        .sidebarBackground: Rows(top: [.folder(.group, []), .folder(.sort, [])],
+                                 close: [],
+                                 tail: ["workspace.restoreArchived"],
+                                 beforeMore: [.action("sidebar.home.remove"), .action("sidebar.home.add")],
+                                 more: []),
         // Menu Redesign: everyday workspace actions at the top, no Copy ▸ IDs, no Ask Chief / New
         // Workspace Below, and no More ▸ dumpster (`more: []`). `palette.resetWorkspaceColor` stays
         // in `top` so `MenuIdentityHeader.clearActions` still wires the No Color swatch and removes

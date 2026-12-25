@@ -31,6 +31,17 @@ fn queue_edits_are_transcript_records() {
     }
 }
 
+/// A restart can reject a correction while its pane is offline.
+#[test]
+fn an_incomplete_correction_reaches_transcript_pages_and_live_subscribers() {
+    let mut rec = mux("prompt_refused");
+    rec.msg = json!({"promptId":"again","errorCode":"correction_incomplete","steerSeq":8});
+    let transcript = EventFilter::parse(Some(&json!(["transcript"]))).unwrap();
+    assert!(transcript.matches_live(&rec));
+    assert!(!transcript.surely_skips(b"mux", b"prompt_refused"));
+    assert!(transcript.matches(&rec));
+}
+
 /// A chat client reads a subagent nothing will end any more as stopped
 /// when the agent process behind the chat went away or started again.
 #[test]

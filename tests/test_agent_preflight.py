@@ -191,6 +191,18 @@ class AgentPreflightDifferentialTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, repo, True)
         return ap.run_preflight(repo=repo, base=base_sha, head=head_sha, pr_number=999, **kwargs)
 
+    def test_a_file_that_is_not_utf8_does_not_crash_the_check(self) -> None:
+        # A Latin-1 test page (cmux#87493) crashed the check reading the diff as UTF-8.
+        repo, base_sha, _ = _make_repo({"README.md": "hello\n"}, {"README.md": "hello again\n"})
+        self.addCleanup(shutil.rmtree, repo, True)
+        (repo / "fixtures").mkdir()
+        (repo / "fixtures" / "latin1.html").write_bytes("<meta charset=iso-8859-1><p>caf\u00e9</p>\n".encode("latin-1"))
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "latin1")
+        head_sha = _git(repo, "rev-parse", "HEAD")
+        result = ap.run_preflight(repo=repo, base=base_sha, head=head_sha, pr_number=999)
+        self.assertEqual(result["verdict"], "PASS", result.get("diagnostics"))
+
     def test_differential_workflow_yaml_duplicate_key_and_syntax(self) -> None:
         bad = self._run_case(
             {"README.md": "hello\n"},

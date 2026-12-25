@@ -1,5 +1,6 @@
 public import CmuxNextDaemon
 public import Foundation
+import CmuxNextCompat
 
 /// The Cloud machine record's rules and the small Cloud API models' readers, asked of Rust
 /// (cmux-tui/crates/cmux-cloud-machine, with their tests) over the app FFI's JSON channel (ops
@@ -10,18 +11,15 @@ public nonisolated struct CloudMachineRules: Sendable {
 
     /// One call: `request` encoded, the reply decoded as `Reply`; nil when the FFI does not answer.
     public func call<Request: Encodable, Reply: Decodable>(_ operation: String, _ request: Request, as: Reply.Type) -> Reply? {
-        let encoder = JSONEncoder(), decoder = JSONDecoder()
-        encoder.dateEncodingStrategy = .millisecondsSince1970
-        decoder.dateDecodingStrategy = .millisecondsSince1970
-        guard let data = try? encoder.encode(request),
+        guard let data = try? JSONCoders.encodeMillisecondsSince1970(request),
               let reply = CloudStartCore().callData(operation, data, startingCapacity: 4096) else { return nil }
-        return try? decoder.decode(Reply.self, from: reply)
+        return try? JSONCoders.decodeMillisecondsSince1970(Reply.self, from: reply)
     }
 
     /// A server answer of `kind` (cmux-cloud-machine `models::KINDS`) read into `T`; throws
     /// ``CloudAPIError/decoding(_:)`` naming `context` when the answer is not one.
     public func read<T: Decodable>(_ kind: String, _ answer: Data, as: T.Type, context: String) throws -> T {
-        guard let value = try? JSONDecoder().decode(JSONValue.self, from: answer) else {
+        guard let value = try? JSONCoders.decode(JSONValue.self, from: answer) else {
             throw CloudAPIError.decoding("\(context): not JSON")
         }
         return try read(kind, value, as: T.self, context: context)
@@ -86,7 +84,7 @@ extension CloudMachineRules {
         if let model = T.self as? any CloudServerModel.Type {
             return try read(model.cloudModelKind, data, as: T.self, context: context)
         }
-        do { return try JSONDecoder().decode(T.self, from: data) } catch { throw CloudAPIError.decoding("\(context): \(error)") }
+        do { return try JSONCoders.decode(T.self, from: data) } catch { throw CloudAPIError.decoding("\(context): \(error)") }
     }
 }
 

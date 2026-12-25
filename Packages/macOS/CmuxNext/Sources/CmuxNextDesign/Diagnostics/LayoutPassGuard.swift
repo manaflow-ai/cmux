@@ -194,6 +194,7 @@ public final class LayoutPassGuard {
         let id = ObjectIdentifier(window)
         windowLayouts[id, default: WindowLayout()].depth += 1
         if windowLayouts[id]?.depth == 1 { windowLayouts[id]?.viewCallsAtStart = viewLayoutCalls }
+        timeOverrides(in: window)
     }
 
     fileprivate func windowLayoutDidEnd(_ window: NSWindow) {

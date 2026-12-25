@@ -113,6 +113,14 @@ impl HeadPrint {
         }
         Ok(Self { len, hash: fnv1a(&bytes) })
     }
+
+    /// The print of the first `min(len, MAX)` bytes already in `prefix`.
+    pub fn of_bytes(prefix: &[u8], len: u64) -> Option<Self> {
+        let len = len.min(Self::MAX);
+        let want = usize::try_from(len).ok()?;
+        let bytes = prefix.get(..want)?;
+        Some(Self { len, hash: fnv1a(bytes) })
+    }
 }
 
 /// FNV-1a 64: stable across builds (the print is saved in the cache).
@@ -158,6 +166,16 @@ impl FileState {
         Self { stamp, offset, tally, head: HeadPrint::of(path, offset).ok(), kept: None }
     }
 
+    /// State after folding up to `offset` when the head bytes are already in memory.
+    pub(crate) fn folded_with_prefix(
+        prefix: &[u8],
+        stamp: FileStamp,
+        offset: u64,
+        tally: Tally,
+    ) -> Self {
+        Self { stamp, offset, tally, head: HeadPrint::of_bytes(prefix, offset), kept: None }
+    }
+
     /// Where to continue reading `path` (now `now`): after `prev` when the
     /// file only grew and its folded head is unchanged, else from byte 0 with
     /// an empty tally.
@@ -168,6 +186,26 @@ impl FileState {
                     && Change::between(&prev.stamp, now) != Change::Rewritten
                     && prev.head.is_some_and(|head| {
                         HeadPrint::of(path, head.len).is_ok_and(|now| now == head)
+                    }) =>
+            {
+                (prev.offset, prev.tally.clone())
+            }
+            _ => (0, Tally::default()),
+        }
+    }
+
+    /// Same as [`Self::resume_point`], hashing the head directly from `prefix` in memory.
+    pub(crate) fn resume_point_with_prefix(
+        prev: Option<&Self>,
+        now: &FileStamp,
+        prefix: &[u8],
+    ) -> (u64, Tally) {
+        match prev {
+            Some(prev)
+                if prev.offset <= now.size
+                    && Change::between(&prev.stamp, now) != Change::Rewritten
+                    && prev.head.is_some_and(|head| {
+                        HeadPrint::of_bytes(prefix, head.len).is_some_and(|now| now == head)
                     }) =>
             {
                 (prev.offset, prev.tally.clone())

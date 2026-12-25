@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// One minted join line (`cmux machine add --json --no-wait`): the line to paste on the new machine,
 /// the non-secret id its joined row will carry, and when it stops working. The token itself is only
@@ -29,9 +30,8 @@ public nonisolated struct JoinLine: Equatable, Sendable {
 
     static func date(_ value: Any?) -> Date? {
         guard let text = value as? String else { return nil }
-        let full = ISO8601DateFormatter()
-        full.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return full.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
+            ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: false).parse(text))
     }
 }
 
@@ -95,7 +95,7 @@ public nonisolated struct MachineJoinService: Sendable {
     /// that is not a step are skipped).
     public static func steps(_ stdout: String) -> [HostStepResult] {
         stdout.split(whereSeparator: \.isNewline).compactMap { line in
-            try? JSONDecoder().decode(HostStepResult.self, from: Data(line.utf8))
+            try? JSONCoders.decode(HostStepResult.self, from: Data(line.utf8))
         }
     }
 }

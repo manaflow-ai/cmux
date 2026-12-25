@@ -189,12 +189,19 @@ export function ImmersiveSplashEntry({
       data-cta-hop={ctaHop}
       data-idle-shake={overlayIdleShake && !ctaHop}
       onPointerDown={(e) => {
-        if (state.isExpandingFromSplash) return;
+        if (e.button !== 0 || state.isExpandingFromSplash) return;
         const target = e.target as HTMLElement | null;
-        if (target?.closest("button, input, select, textarea, a, .imm-glass-card, .imm-top-chrome, .imm-step-dots")) {
+        if (
+          target?.closest(
+            "button, input, select, textarea, a, .imm-glass-card, .imm-theater-lights, .imm-step-dots, .imm-lang-btn",
+          )
+        ) {
           return;
         }
-        triggerOverlayCtaHop();
+        send("armTheaterDrag");
+        if (!target?.closest(".imm-top-chrome")) {
+          triggerOverlayCtaHop();
+        }
       }}
     >
       <div

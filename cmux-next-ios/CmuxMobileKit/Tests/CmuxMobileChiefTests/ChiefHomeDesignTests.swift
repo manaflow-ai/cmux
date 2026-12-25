@@ -14,6 +14,80 @@ import SwiftUI
         return try ChiefControl.decode(Data(line.utf8), mutation: false)
     }
 
+    @Test func theProviderListIncludesASeparateImageService() throws {
+        let known = try report(#"{"engine":{"harness":"codex","compactor_harness":"gemini","auxiliary_harness":"claude"}}"#)
+        #expect(ChiefAIProviders(known).named == [.openai, .google, .anthropic])
+
+        // A configurable service could send data elsewhere. Never name a partial list.
+        let custom = try report(#"{"engine":{"harness":"codex","compactor_harness":"pi","auxiliary_harness":"claude"}}"#)
+        #expect(ChiefAIProviders(custom).named.isEmpty)
+    }
+
+    @Test @MainActor func coldSummaryModelsArriveOnceAndNeverReplaceANewerChoice() async throws {
+        let cold = try report("""
+        {"engine":{"harness":"claude"},"choice":{"compactor_harness":"pi"},
+         "offered":{"compactors":[{"harness":"pi","name":"Pi","catalogPending":true},
+           {"harness":"pi","model":"direct:morph-ultra/morph-kimik31","name":"Direct"}]}}
+        """)
+        var ready = cold
+        ready.offered.compactors[0].catalogPending = nil
+        ready.offered.compactors.append(.init(harness: "pi", model: "provider/worker", name: "Worker"))
+        var reads = 0
+        let rows = await cold.refreshedSummaryOptions(clock: ImmediateClock()) {
+            reads += 1
+            // The daemon waits ten seconds before retrying a transient failure.
+            return reads <= 3 ? cold : ready
+        }
+        #expect(reads == 4)
+        #expect(rows == ready.offered.compactors)
+        var changed = ready
+        changed.choice.compactorModel = "direct:morph-ultra/morph-kimik31"
+        let stale = await cold.refreshedSummaryOptions(clock: ImmediateClock()) { changed }
+        #expect(stale == nil)
+        let direct = await changed.refreshedSummaryOptions(clock: ImmediateClock()) {
+            Issue.record("a direct profile must not start a model read")
+            return ready
+        }
+        #expect(direct == nil)
+        reads = 0
+        let empty = await cold.refreshedSummaryOptions(clock: ImmediateClock()) {
+            reads += 1
+            return cold
+        }
+        #expect(empty == nil)
+        #expect(reads == 4)
+    }
+
+    @Test func savedSummaryRouteCanBeClearedWhenItsProviderDisappears() throws {
+        let older = try report(#"{"engine":{"harness":"claude"}}"#)
+        #expect(!older.offered.canResetCompactor)
+        let unavailable = try report("""
+        {"engine":{"harness":"claude"},"choice":{"compactor_harness":"pi"},
+         "offered":{"compactors":[],"canResetCompactor":true}}
+        """)
+        #expect(unavailable.offered.compactors.isEmpty)
+        #expect(unavailable.offered.canResetCompactor)
+    }
+
+    @Test func memoryChoiceAndResetLeaveTheTurnModelAlone() throws {
+        let old = try report(#"{"engine":{"harness":"codex"}}"#)
+        #expect(old.offered.compactors.isEmpty)
+        #expect(old.summarySelection == .automatic)
+        let current = try report("""
+        {"engine":{"harness":"codex","model":"chat"},"choice":{"compactor_harness":"pi","compactor_model":"direct:morph-ultra/morph-kimik31"},
+         "offered":{"compactors":[{"harness":"pi","model":"direct:morph-ultra/morph-kimik31","name":"Kimi K3.1"},
+                    {"harness":"private","name":"Hidden","particle":true}]}}
+        """)
+        let options = current.offered.compactors
+        #expect(options.count == 1)
+        #expect(options.first?.selection == current.summarySelection)
+        #expect(current.summarySelection.fields == ["compactor_harness": "pi", "compactor_model": "direct:morph-ultra/morph-kimik31",
+                                                     "compactor_speed": "default"])
+        #expect(old.summarySelection.fields == ["compactor_harness": "default", "compactor_model": "default",
+                                                 "compactor_speed": "default"])
+        #expect(current.engine.model == "chat")
+    }
+
     /// SPEC 2: the Mac's avatar text when its reply has one; today's Macs
     /// send no `avatar` key, so the phone keeps "C" and offers no Avatar row.
     @Test func avatarComesFromTheMacWhenItSendsOne() throws {

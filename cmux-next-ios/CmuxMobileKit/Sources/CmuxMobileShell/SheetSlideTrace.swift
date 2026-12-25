@@ -31,6 +31,8 @@ import UIKit
 /// (`+[PHPhotoLibrary _sharedPhotoLibrary]`), so a test can check that a composer on screen has not
 /// built its picker before the first tap.
 ///
+/// Touches are traced too (``SheetTouchTrace``), one line as each begins and as it lifts.
+///
 /// `wall` is the wall clock (seconds since 1970) when the presentation began, so a recording of the
 /// simulator's screen can be cut to it.
 ///
@@ -83,6 +85,10 @@ public final class SheetSlideTrace: NSObject {
         handle = try? FileHandle(forWritingTo: url)
         super.init()
         _ = LibraryOpens.installed
+        SheetTouchTrace.install { [weak self] line in
+            guard let self else { return }
+            self.write(String(format: "t=%.4f ", CACurrentMediaTime() - self.start) + line)
+        }
         probe.isUserInteractionEnabled = false
         probe.alpha = 0.02
         probe.isAccessibilityElement = true
@@ -215,6 +221,58 @@ public final class SheetSlideTrace: NSObject {
             method_setImplementation(method, imp_implementationWithBlock(counting))
             return true
         }()
+    }
+}
+/// The trace's touch lines: each touch as it begins and as it lifts (or is called off), after the app dispatched it,
+/// with the views it hit (innermost first) and its gesture recognizers' states. PhotoLibraryOneTapUITests times a
+/// menu row's tap from these: on iOS 27.2 a styled glass menu's row took the touch and lifted with no recognizer
+/// left on it, and the menu stayed open (T121).
+///
+///     t=20.5200 touch began at=137,809 view=UIStackView<_UIContextMenuCellContentView<_UIContextMenuCell grs=[...]
+///     t=20.5772 touch ended at=137,809 view=_UIContextMenuView<_UIContextMenuPlatterTransitionView<... grs=[]
+@MainActor enum SheetTouchTrace {
+    static var sink: ((String) -> Void)?
+
+    static func install(_ sink: @escaping (String) -> Void) {
+        guard self.sink == nil else { return }
+        self.sink = sink
+        guard let original = class_getInstanceMethod(UIApplication.self, #selector(UIApplication.sendEvent(_:))),
+              let traced = class_getInstanceMethod(UIApplication.self, #selector(UIApplication.cmuxSheetTrace_sendEvent(_:)))
+        else { return }
+        method_exchangeImplementations(original, traced)
+    }
+
+    static func describe(_ event: UIEvent) {
+        guard let sink, event.type == .touches, let touches = event.allTouches else { return }
+        for touch in touches {
+            let phase: String
+            switch touch.phase {
+            case .began: phase = "began"
+            case .ended: phase = "ended"
+            case .cancelled: phase = "cancelled"
+            default: continue
+            }
+            var views: [String] = []
+            var view = touch.view
+            while let current = view, views.count < 6 {
+                views.append(String(String(describing: type(of: current)).prefix(60)))
+                view = current.superview
+            }
+            let recognizers = (touch.gestureRecognizers ?? []).map { recognizer in
+                let state = ["possible", "began", "changed", "ended", "cancelled", "failed"][min(recognizer.state.rawValue, 5)]
+                return "\(type(of: recognizer))(\(state))"
+            }
+            let at = touch.location(in: nil)
+            sink("touch \(phase) at=\(Int(at.x)),\(Int(at.y)) view=\(views.joined(separator: "<")) grs=[\(recognizers.joined(separator: " "))]")
+        }
+    }
+}
+
+extension UIApplication {
+    /// Swapped with `sendEvent(_:)` by ``SheetTouchTrace/install(_:)``: dispatches the event, then traces its touches.
+    @objc dynamic func cmuxSheetTrace_sendEvent(_ event: UIEvent) {
+        cmuxSheetTrace_sendEvent(event)
+        MainActor.assumeIsolated { SheetTouchTrace.describe(event) }
     }
 }
 #endif

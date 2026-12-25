@@ -59,6 +59,11 @@ fn tailnet_addresses_are_offered_first_and_opened_toward() {
     assert_eq!(offered.len(), MAX_CANDIDATES);
     assert_eq!(offered[0], "100.88.1.2:47791".parse().unwrap());
     assert_eq!(offered[1], "[fd7a:115c:a1e0::5]:47791".parse().unwrap());
+    assert_eq!(
+        offered[2],
+        "203.0.113.9:47791".parse().unwrap(),
+        "public/LAN IPv4 is offered ahead of non-tailnet ULA bridges"
+    );
     let toward = usable_toward_from(&offered, |_| false);
     assert_eq!(&toward[..2], &offered[..2], "the far side opens toward the tailnet first");
     let own: IpAddr = "100.88.1.2".parse().unwrap();
@@ -444,7 +449,20 @@ fn own_address_is_any_address_a_socket_binds_to() {
 
 #[test]
 fn container_and_vm_bridges_are_never_offered() {
-    for name in ["docker0", "br-3f2a9c1b", "veth12ab", "virbr0", "lxdbr0", "podman0", "cni0"] {
+    for name in [
+        "docker0",
+        "br-3f2a9c1b",
+        "veth12ab",
+        "virbr0",
+        "lxdbr0",
+        "podman0",
+        "cni0",
+        "vmdh0",
+        "vmdh20",
+        "vhdrillb-0",
+        "fc-tap0",
+        "tap0",
+    ] {
         assert!(host_bridge(name), "{name}");
     }
     for name in ["eth0", "ens3", "en0", "wlan0", "wlp2s0", "tailscale0", "bridge0"] {

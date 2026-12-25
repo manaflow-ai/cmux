@@ -147,6 +147,8 @@ fn an_agent_never_inherits_a_tool_calls_deadline() {
         assert!(removed.iter().any(|k| k == key), "{key} must be removed: {removed:?}");
     }
     for key in [
+        "CMUX_CHIEF_OWNER_SOCKET",
+        "CMUX_CHIEF_HOME",
         crate::agent_tools::AGENT_SESSION_ENV,
         crate::agent_tools::AGENT_SESSION_ID_ENV,
         crate::agent_tools::AGENT_HARNESS_ENV,
@@ -357,7 +359,6 @@ fn session_env(
     command_env(&cmd)
 }
 
-#[cfg(unix)]
 fn var(env: &[(String, String)], key: &str) -> Option<String> {
     env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
 }

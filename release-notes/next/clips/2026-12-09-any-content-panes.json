@@ -1,0 +1,11 @@
+{
+  "caption": "A helper app drawn in a pane: a click, typed text and a pinch reach it, and it follows cmux's theme.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "Open the sample helper in a pane", "rpc": {"method": "remoteLayer.open", "params": {"sample": true}}, "wait": 3},
+    {"title": "Press its button", "rpc": {"method": "debug.remote_layer", "params": {"op": "input", "event": "click", "x": 90, "y": 120}}, "wait": 1, "clip": true},
+    {"title": "Type into its field", "rpc": {"method": "debug.remote_layer", "params": {"op": "input", "event": "text", "text": "hello from cmux"}}, "wait": 1, "clip": true},
+    {"title": "Pinch its canvas", "rpc": {"method": "debug.remote_layer", "params": {"op": "input", "event": "magnify", "amount": 0.5, "x": 160, "y": 260}}, "wait": 1.5, "clip": true}
+  ]
+}

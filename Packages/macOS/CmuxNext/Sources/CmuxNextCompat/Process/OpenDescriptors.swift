@@ -1,5 +1,5 @@
 #if canImport(Darwin)
-package import Darwin
+import Darwin
 #else
 package import Glibc
 #endif

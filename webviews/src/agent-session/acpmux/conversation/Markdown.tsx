@@ -33,6 +33,7 @@ import { TaskCheckbox } from "../../../ui/TaskCheckbox";
 import { imageOnlyItems, proseImages, videoPair, type ThumbItem } from "./inlineMedia";
 import { acpmuxPerf } from "../perf";
 import { useStartedMentions } from "../started/startedSessionCardModel";
+import { useHelperLinks } from "./helperLinks";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { watchStalledEntrances } from "./entranceClock";
 
@@ -429,7 +430,7 @@ function Blocks({
 export type FreshTail = { steps: Reveal[]; text: string; now: number };
 
 /// The characters that can open or close inline Markdown (or break the line) in a fresh suffix.
-const FRESH_SYNTAX = /[*`_~[\]()$\\\n]/;
+const FRESH_SYNTAX = /[*`_~[\]()$\\\n<>]/;
 
 /// Whether plain text appended to `prefix` draws as `prefix`'s own drawing followed by that text:
 /// nothing in `prefix` is left open for the text to join (an unpaired `**`, `` ` ``, `$` or `[`, a
@@ -528,6 +529,8 @@ export type MarkdownProps = InlineOptions & {
   artifactRevision?: number;
   /** Epoch timestamp of the message, used to date bare UTC clock times. */
   messageAt?: number;
+  /** Whether a bare `#N` outside a transcript may fall back to `githubRepository` (default true). */
+  allowBareFallback?: boolean;
 };
 
 const EMPTY_KEYED_BLOCKS: readonly KeyedBlock[] = [];
@@ -547,6 +550,7 @@ export function Markdown({
   fresh,
   now = 0,
   githubRepository,
+  allowBareFallback,
   plainCode = false,
   artifactIdentity,
   artifactRevision,
@@ -619,15 +623,19 @@ export function Markdown({
   const notePrefix = useId();
   const startedContext = useStartedMentions();
   const started = startedContext.mentions.length ? startedContext : undefined;
+  const helpersContext = useHelperLinks();
+  const helpers = helpersContext.targets.length || helpersContext.resolveConversation ? helpersContext : undefined;
   const opts = useMemo<InlineOptions>(() => {
     const ids = noteIds ? noteIds.split(" ") : [];
     const numbers = new Map(ids.map((id, index) => [id, index + 1]));
     return {
       linkIcon,
       githubRepository,
+      ...(allowBareFallback === false ? { allowBareFallback } : {}),
       notes: { numbers, anchor: (id) => `${notePrefix}fn-${id}` },
       overBudget,
       ...(started ? { started } : {}),
+      ...(helpers ? { helpers } : {}),
       ...(commits ? { commits } : {}),
       ...(thumbnails === false ? { thumbnails } : {}),
       ...(skills?.size ? { skills } : {}),
@@ -636,8 +644,10 @@ export function Markdown({
       ...(claims?.length ? { claims } : {}),
     };
   }, [
+    allowBareFallback,
     commits,
     githubRepository,
+    helpers,
     linkIcon,
     noteIds,
     notePrefix,

@@ -1,6 +1,7 @@
 // Design C, Digest (cx-urd.61; Debug Settings `whatsNew.design = digest`, kept until the journal
 // has been dogfooded): no hero; each release a date heading and a dense, ruled list with a
 // category column and a small thumbnail where a change has media.
+import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
 import type { Strings } from "../shared/i18n";
 import { formatReleaseDate, releaseView, type ReleaseItem } from "./model";
 import { categoryLabel, ChangesFold, Media, NotesUnavailable, RowActions, type PartsContext } from "./ReleaseParts";
@@ -40,17 +41,16 @@ function DigestRelease({
   const notes = s.loaded[entry.build];
   const near = (el: HTMLElement | null) => {
     if (!el || notes || s.unavailable[entry.build]) return;
-    if (typeof IntersectionObserver === "undefined") return void store.ensure(entry.build);
-    const observer = new IntersectionObserver(
-      (records) => {
-        if (!records.some((r) => r.isIntersecting)) return;
-        observer.disconnect();
+    if (!hasIntersectionObserver(el)) return void store.ensure(entry.build);
+    return observeElementIntersection(
+      el,
+      (record, stop) => {
+        if (!record.isIntersecting) return;
+        stop();
         void store.ensure(entry.build);
       },
       { rootMargin: "800px 0px" },
     );
-    observer.observe(el);
-    return () => observer.disconnect();
   };
   const view = notes ? releaseView(notes, ctx.strings.language) : undefined;
   const items: ReleaseItem[] = view ? [...(view.hero ? [view.hero] : []), ...view.groups.flatMap((g) => g.items)] : [];

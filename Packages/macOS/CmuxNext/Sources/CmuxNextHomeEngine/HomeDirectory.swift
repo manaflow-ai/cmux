@@ -33,10 +33,11 @@ public final class HomeDirectory {
     public let chiefArchive: HomeChiefArchive
     /// This Mac's deleted Chiefs (the owner's `chief.profile.list` `deleted`), read with their engines.
     public var deletedLocalChiefs: Set<String> = []
-    /// Each of this Mac's Chiefs' own avatar for its list tile, by participant id, the one
-    /// its header shows: read by `HomeService.refreshChiefAvatars()` (again after the
-    /// header's avatar picker). A Chief not listed draws the bundled default.
+    /// Local Chief pictures and text shared by the Home list, conversation and settings.
     public var chiefAvatars: [String: HomeChiefAvatar] = [:]
+    var avatarRevision = UUID()
+    @ObservationIgnored var avatarWatch: Task<Void, Never>?
+    @ObservationIgnored var avatarRead: Task<Void, Never>?
     /// The engine each of this Mac's Chiefs runs on, by participant id (a Chief on the brain's
     /// own default is not listed), for the Home list's badges: read by `HomeService.refreshChiefHarnesses()`.
     public var chiefHarnesses: [String: String] = [:]
@@ -86,6 +87,12 @@ public final class HomeDirectory {
     }
 
     @ObservationIgnored private var sessionWatch: Task<Void, Never>?
+
+    nonisolated deinit {
+        avatarWatch?.cancel()
+        avatarRead?.cancel()
+        sessionWatch?.cancel()
+    }
 
     /// Reads the team members and the Chiefs again; a read that fails keeps
     /// the last list (signed out, offline). A read that lands after the active team changed is

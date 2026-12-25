@@ -198,6 +198,28 @@ describe("address rules: review findings", () => {
     expect(cidrRules()).toEqual([]);
   });
 
+  it("when recording a batch of tunnel and address rules fails, both kinds are deleted at the provider", async () => {
+    const mesh = await meshWithVms();
+    const install = await makeInstallKey();
+    const deviceId = await enroll(mesh.meshId, mesh.creator, install, KEY_1);
+    expect((await publish(install, deviceId, ADDRESS_1)).status).toBe(200);
+    const rulesBefore = h.mesh.rules.size;
+    expect(rulesBefore).toBe(2); // 1 tunnel + 1 cidr for mesh.allowed
+    const before = h.upstreamRequests.length;
+    h.mesh.failRuleRecords(1);
+    const acl = await call(`/v1/meshes/${mesh.meshId}/acl`, mesh.admin, "PUT", {
+      expectedVersion: 1,
+      rules: [{ src: ["device:*"], dst: [mesh.allowed.vmId, mesh.other.vmId], allow: ["icmp"] }],
+    });
+    expect(acl.status).toBe(503);
+    // Both newly created rules for mesh.other (tunnel + cidr) must have been discarded upstream.
+    const ruleCalls = h.upstreamRequests.slice(before).filter((request) => request.path.startsWith("/v5/firewall/rules"));
+    expect(ruleCalls.filter((request) => request.method === "POST")).toHaveLength(2);
+    expect(ruleCalls.filter((request) => request.method === "DELETE")).toHaveLength(2);
+    expect(h.mesh.rules.size).toBe(rulesBefore);
+    expect([...h.mesh.rules.values()].filter((rule) => rule.destination["vmId"] === mesh.other.upstreamId)).toEqual([]);
+  });
+
   it("publishing the same address again takes no lock and makes no provider call", async () => {
     const mesh = await meshWithVms();
     const install = await makeInstallKey();

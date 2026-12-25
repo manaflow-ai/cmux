@@ -26,8 +26,9 @@ const BILLING_KEY = [...settingsKeys.all, "billing"] as const;
 /** Reads on mount, on Refresh/Retry, and when the window regains focus after checkout/portal; never polls. */
 export function BillingCard() {
   const store = useStore();
-  const accounts = useSettingsSelector((state) => state.accounts);
-  const explicitlySignedOut = Boolean(accounts?.cmux?.buttons.some((button) => button.id === "cmux.signIn"));
+  const explicitlySignedOut = useSettingsSelector((state) =>
+    Boolean(state.accounts?.cmux?.buttons.some((button) => button.id === "cmux.signIn")),
+  );
   const [busy, setBusy] = useState(false);
   const [actionFailed, setActionFailed] = useState(false);
   const query = useQuery(

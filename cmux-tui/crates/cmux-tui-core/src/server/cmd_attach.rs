@@ -263,7 +263,29 @@ pub(super) fn attach_surface(
                 .ok_or_else(|| anyhow::anyhow!("attachment_terminal_mismatch"))?
         }
     };
-    let surface = get_surface(mux, surface_id)?;
+    // A workspace command can finish before its first viewer attaches. Only
+    // attach may read a placed terminal's final screen. The live lookup still
+    // wakes parked tabs first, and input and resize keep requiring a live PTY.
+    let (surface, initial_size) = match get_surface(mux, surface_id) {
+        Ok(live) => (live, initial_size),
+        Err(error) => {
+            let exited = mux
+                .with_state(|state| {
+                    state.pane_of(surface_id)?;
+                    state.surfaces.get(&surface_id).cloned()
+                })
+                .filter(|surface| {
+                    surface.is_dead()
+                        && matches!(
+                            surface.terminal_end(),
+                            Some(crate::terminal_end::TerminalEnd::ProcessEnded(_))
+                        )
+                })
+                .ok_or(error)?;
+            // Replay at the last grid. There is no process left to resize.
+            (exited, None)
+        }
+    };
     anyhow::ensure!(
         !mux.is_frontend_browser_surface(&surface),
         "surface {surface_id} is a frontend-rendered browser and has no daemon stream"

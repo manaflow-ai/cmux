@@ -1,4 +1,4 @@
-public import CmuxNextDaemon
+import CmuxNextDaemon
 
 extension DaemonService {
     /// The launch-time version check of the local owner `identity` against the bundled build

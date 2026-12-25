@@ -83,7 +83,7 @@ final class HomeMedia {
         guard local != nil || fetch != nil else { return }
         let maxPixel = Self.maxPixel(ref)
         let target = Self.directory.appendingPathComponent(hash.replacingOccurrences(of: "/", with: "_"))
-        let delays = retryDelays
+        let delays = local != nil ? [] : retryDelays
         jobs[hash] = Task { [weak self] in
             var file: URL?
             // No wait before the first try, then each of `delays`.
@@ -186,7 +186,10 @@ final class HomeMedia {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let type = (alpha ? UTType.png : UTType.jpeg).identifier as CFString
             guard let dest = CGImageDestinationCreateWithURL(url as CFURL, type, 1, nil) else { return nil }
-            CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+            let options: CFDictionary = alpha
+                ? [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGCompressionFilter: 0x08]] as CFDictionary
+                : [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary
+            CGImageDestinationAddImage(dest, image, options)
             return CGImageDestinationFinalize(dest) ? url : nil
         }.value
     }

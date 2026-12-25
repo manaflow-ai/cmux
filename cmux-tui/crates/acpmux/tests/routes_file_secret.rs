@@ -30,6 +30,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+const PERSON_KEY: &str = "5e1f0c2a9b8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f";
 
 fn scratch() -> PathBuf {
     let root = std::env::temp_dir().join(format!("acpmux-routes-file-{}", std::process::id()));
@@ -46,6 +47,23 @@ fn client(hub: &Arc<Hub>, origin: Origin) -> Client {
     let (out_tx, out_rx) = mpsc::channel(4096);
     tokio::spawn(serve_connection_with(hub.clone(), in_rx, out_tx, origin));
     Client(in_tx, out_rx, 0)
+}
+
+async fn person_client(hub: &Arc<Hub>) -> Client {
+    let _ = hub.person.install_spawn_key(PERSON_KEY);
+    let mut c = client(hub, Origin::Local);
+    let init = c.ok("initialize", json!({"protocolVersion": 1, "clientInfo": {"name": "t"}})).await;
+    let challenge = &init["_meta"]["acpmux"]["personChallenge"];
+    let proof = acpmux::hub::person::person_proof(
+        PERSON_KEY,
+        acpmux::hub::person::TRANSPORT_UNIX,
+        challenge["nonce"].as_str().unwrap(),
+        challenge["connection"].as_str().unwrap(),
+    )
+    .unwrap();
+    let proven = c.ok("_acpmux/person_prove", json!({"proof": proof})).await;
+    assert_eq!(proven["person"], true, "{proven}");
+    c
 }
 
 impl Client {
@@ -130,7 +148,7 @@ async fn a_chat_starts_on_a_file_secret_route_named_at_creation() {
         std::env::set_var("ANTHROPIC_AUTH_TOKEN", "zzinherited");
     }
     let hub = hub(&root);
-    let mut local = client(&hub, Origin::Local);
+    let mut local = person_client(&hub).await;
     let token = root.join("run.token");
     std::fs::write(&token, "zzruntoken.one\n").unwrap();
     std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600)).unwrap();

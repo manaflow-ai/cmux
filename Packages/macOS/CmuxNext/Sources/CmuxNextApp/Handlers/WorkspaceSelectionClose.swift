@@ -50,8 +50,8 @@ enum WorkspaceSelectionClose {
                                               cleanups: cleanups, undone: undone)
             },
             settled: {
-                // task-owner: one cleanup per group (a later settle of the batch may run a kept one again)
-                for cleanup in cleanups { Task { @MainActor in await cleanup.run() } }
+                // task-owner: one batch for this close's group cleanups (a later settle of the batch may run a kept one again)
+                if !cleanups.isEmpty { Task { await GroupCloseCleanup.runAll(cleanups) } }
             },
             window: state.id, toastWindow: controller?.window, running: services.selectionCloses)
         if let work = flow.start(members) { services.registry.track(work) }

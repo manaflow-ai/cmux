@@ -1,0 +1,9 @@
+{
+  "id": "feed-math-standin",
+  "title": "A Feed math row waiting for its web view reads as its drawing (dₙ = min(dₘₐₓ, d₀ · 2ⁿ)), never its TeX source, so the swap to the drawing does not flash",
+  "source": ["regression:ios-breaker-claude"],
+  "kit": ["CmuxMobileLiveTests/WebMarkdownSpeechTests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/WebMarkdownSpeech.swift"
+  ]
+}

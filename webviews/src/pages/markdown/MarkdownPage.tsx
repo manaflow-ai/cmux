@@ -2,6 +2,7 @@
 // file renders it: a toolbar (file, save status, rich text or source), the conflict banner, and the
 // editor or the source text. The editor mounts through a callback ref. Cmd/Ctrl chords (Cmd-S)
 // come from the app's key dispatcher as page commands, never from page key handlers.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import {
   lazy,
   Suspense,
@@ -21,6 +22,8 @@ import { MarkdownFindBar } from "./MarkdownFindBar";
 import type { Outline } from "./outline";
 import { OutlineRail } from "./OutlineRail";
 import type { LinkOverlays } from "./overlays";
+import type { DiagramLightboxStore } from "./diagramLightboxStore";
+import { DiagramLightboxHost } from "./DiagramLightbox";
 import { L } from "./strings";
 import type { MarkdownReadOnlyReason } from "./host";
 import type { MarkdownMode, MarkdownStore } from "./store";
@@ -52,9 +55,7 @@ function paneWidth(element: HTMLElement | null): (() => void) | void {
   if (!element) return;
   const write = (width: number) => element.style.setProperty("--md-pane-width", `${width}px`);
   write(element.clientWidth);
-  const observer = new ResizeObserver(([entry]) => entry && write(entry.contentRect.width));
-  observer.observe(element);
-  return () => observer.disconnect();
+  return observeElementResize(element, (entry) => entry && write(entry.contentRect.width));
 }
 
 export interface MarkdownPageProps {
@@ -79,6 +80,8 @@ export interface MarkdownPageProps {
   outline?: Outline;
   /** Print or Save as PDF: the rendered document through the system print panel (no button without it). */
   onPrint?(): void;
+  /** Zoom/pan lightbox for rendered Mermaid and Vega diagrams. */
+  diagramLightbox?: DiagramLightboxStore;
 }
 
 export function MarkdownPage({
@@ -94,6 +97,7 @@ export function MarkdownPage({
   find,
   outline,
   onPrint,
+  diagramLightbox,
 }: MarkdownPageProps) {
   const state = useSyncExternalStore(store.subscribe, store.getState);
   const [readingOpen, setReadingOpen] = useState(false);
@@ -296,6 +300,7 @@ export function MarkdownPage({
           <LinkOverlayHost overlays={overlays} />
         </Suspense>
       ) : null}
+      {diagramLightbox ? <DiagramLightboxHost store={diagramLightbox} strings={strings} /> : null}
     </div>
   );
 }

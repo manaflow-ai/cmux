@@ -40,6 +40,11 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
         hub.session_log(&s).await;
     }
     let mut detail = hub.session_detail(&s);
+    if conn.omit_time_breakdown.load(std::sync::atomic::Ordering::SeqCst)
+        || params.get("omitTimeBreakdown").and_then(Value::as_bool) == Some(true)
+    {
+        super::time_breakdown_gate::without(&mut detail);
+    }
     // The Labs pane asks only on opening/refreshing. Other info reads never touch the live tree.
     // Keep the file read on the host's trusted socket/app origins, as for other host-local data.
     if params.get("includeLiveTree") == Some(&Value::Bool(true))
@@ -109,9 +114,19 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
             obj.insert("manifestDerives".into(), derives);
         }
     }
-    // One message carries it whole, its largest fields trimmed if need be: a detail refused
-    // as too large is refused again on every read (`hub/reply_fit.rs`).
-    crate::hub::reply_fit::fit_reply_object(&mut detail);
+    // When `mesh_read::run_read` asks for a hub-bounded detail (`_meshFit`), trim before the
+    // internal JSON-RPC frame is serialized so dropped fields (e.g. a 95 KB `timeBreakdown`)
+    // never cross the relay channel or inflate `caller_stats`.
+    if conn.origin == Origin::Peer
+        && params.get(crate::server::mesh_relay::read::MESH_FIT_PARAM).and_then(Value::as_bool)
+            == Some(true)
+    {
+        crate::server::mesh_relay::read::fit_info(&mut detail);
+    } else {
+        // One message carries it whole, its largest fields trimmed if need be: a detail refused
+        // as too large is refused again on every read (`hub/reply_fit.rs`).
+        crate::hub::reply_fit::fit_reply_object(&mut detail);
+    }
     Ok(detail)
 }
 

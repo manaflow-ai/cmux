@@ -1,5 +1,7 @@
 [step.dev-live-agent-pane]
 job = "linux"
+# reads_diff = false: pure-tree Python unit tests for agent_pane_live_state.py; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 60
 title = "DEV live harness pane and daemon state"
 about = "the live harness waits for a usable terminal pane and measures readiness on its isolated daemon"

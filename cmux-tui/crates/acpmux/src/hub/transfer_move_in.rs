@@ -18,6 +18,20 @@ impl Drop for MoveIn {
 }
 
 impl Hub {
+    /// Whether `id`'s log holds a daemon-authored `transferred_in` receipt for `transfer_id`
+    /// (read from the kind index, not a parse of the whole log).
+    pub(in crate::hub) fn has_transferred_in(&self, id: &str, transfer_id: &str) -> bool {
+        let mut landed = false;
+        let _ = self.store.scan_kinds(id, &["transferred_in"], &mut |event: EventRecord| {
+            // The daemon's own records only: an agent's update may carry any kind.
+            landed |= event.dir == "mux"
+                && event.kind == "transferred_in"
+                && event.msg.get("transferId").and_then(Value::as_str) == Some(transfer_id);
+            !landed
+        });
+        landed
+    }
+
     /// What a daemon that died midway through taking a chat in left, put right at its start.
     pub(in crate::hub) fn recover_transfers_in(&self) {
         self.recover_unreceipted_moves();
@@ -82,20 +96,10 @@ impl Hub {
             if phase != "staged" && phase != "committed" {
                 continue;
             }
-            let landed = if let Some(transfer_id) = value.get("transferId").and_then(Value::as_str)
-            {
-                let mut landed = false;
-                let _ =
-                    self.store.scan_kinds(id, &["transferred_in"], &mut |event: EventRecord| {
-                        landed |= event.kind == "transferred_in"
-                            && event.msg.get("transferId").and_then(Value::as_str)
-                                == Some(transfer_id);
-                        !landed
-                    });
-                landed
-            } else {
-                false
-            };
+            let landed = value
+                .get("transferId")
+                .and_then(Value::as_str)
+                .is_some_and(|transfer_id| self.has_transferred_in(id, transfer_id));
             let committed = phase == "committed" || landed;
             if committed {
                 let _ = crate::home_fs::remove_dir_all(entry.path());
@@ -189,7 +193,9 @@ impl Hub {
                 .and_then(|v| v.get("transferId").and_then(Value::as_str).map(str::to_owned));
             let mut landed = false;
             let read = self.store.scan_kinds(id, &["transferred_in"], &mut |e: EventRecord| {
-                landed |= e.kind == "transferred_in"
+                // The daemon's own records only: an agent's update may carry any kind.
+                landed |= e.dir == "mux"
+                    && e.kind == "transferred_in"
                     && e.msg.get("transferId").and_then(Value::as_str) == transfer_id.as_deref();
                 !landed
             });

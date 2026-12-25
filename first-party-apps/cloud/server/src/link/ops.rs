@@ -126,7 +126,7 @@ pub(crate) fn run<C: ControlPlane>(
 /// authentication epoch, so a connect over an up carrier does not
 /// synchronously call Cloud. A sign-out, access loss, or identity change
 /// clears the cache and links as needed.
-fn owner_answer<C: ControlPlane>(
+pub(crate) fn owner_answer<C: ControlPlane>(
     server: &mut Server<C>,
     machine: &str,
     carrier: &Carrier,
@@ -181,6 +181,20 @@ fn owner_answer<C: ControlPlane>(
         Err(error) if transient_owner_error(&error) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// The cached/live owner classification used by operations that expose a
+/// machine's identity alongside an already-open carrier.
+pub(crate) fn vm_kind<C: ControlPlane>(
+    server: &mut Server<C>,
+    machine: &str,
+    carrier: &Carrier,
+) -> Result<&'static str, CloudError> {
+    Ok(match owner_answer(server, machine, carrier)? {
+        Some(true) => "owner",
+        Some(false) => "team",
+        None => VM_KIND_UNKNOWN,
+    })
 }
 
 /// Apply link events queued during a relay exchange before using its answer.

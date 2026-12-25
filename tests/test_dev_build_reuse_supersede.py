@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import fcntl
+import functools
 import importlib.util
 import json
+import multiprocessing
 import os
 import plistlib
 import shutil
@@ -12,6 +14,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -42,7 +45,7 @@ def _git(repo: Path, *args: str) -> str:
     }
     return subprocess.run(
         ["git", "-C", str(repo), *args],
-        env=env, capture_output=True, text=True, check=True,
+        env=env, capture_output=True, text=True, check=True, timeout=60,
     ).stdout.strip()
 
 
@@ -68,7 +71,7 @@ def _make_manifest_bundle(
     if compile_macho and sys.platform == "darwin":
         src = root / f".src-{name.replace(' ', '_')}.c"
         src.write_text("int main(void) { return 0; }\n")
-        subprocess.run(["cc", str(src), "-o", str(exe)], check=True)
+        subprocess.run(["cc", str(src), "-o", str(exe)], check=True, timeout=60)
         src.unlink(missing_ok=True)
     else:
         exe.write_bytes(b"#!/bin/sh\nexit 0\n")
@@ -95,12 +98,100 @@ def _make_manifest_bundle(
     mf.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
     if compile_macho and sys.platform == "darwin":
-        subprocess.run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", str(app)], check=True, capture_output=True)
+        subprocess.run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", str(app)], check=True, capture_output=True, timeout=60)
     return app
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+_FORK_RESULTS: dict[tuple[str, str], tuple[str, str] | None] = {}
+_FORK_CLASSES: dict[str, type[unittest.TestCase]] = {}
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(*classes: type[unittest.TestCase]) -> None:
+    if sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    items = []
+    for cls in classes:
+        _FORK_CLASSES[cls.__name__] = cls
+        for name, val in vars(cls).items():
+            if getattr(val, "_is_fork_case", False) and (cls.__name__, name) not in _FORK_RESULTS:
+                items.append((cls.__name__, name))
+    if len(items) < 2:
+        return
+    workers = min(len(items), _usable_cpus())
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    try:
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        return
+    try:
+        results = pool.map(_run_fork_case, items)
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class DevBuildReuseAndSupersedeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is DevBuildReuseAndSupersedeTests:
+            _run_cases_in_fork_pool(cls)
+
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = Path(tempfile.mkdtemp(prefix="cmux-reuse-supersede-test-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.repo = self.tmp / "repo"
@@ -118,6 +209,7 @@ class DevBuildReuseAndSupersedeTests(unittest.TestCase):
         self.feat_sha = _git(self.repo, "rev-parse", "HEAD")
         self.feat_tree = _git(self.repo, "rev-parse", "HEAD^{tree}")
 
+    @_fork_case
     def test_exact_tree_reuse_matches_clean_rejects_dirty_and_apfs_clones(self) -> None:
         apps = self.tmp / "home/Applications"
         info = R.compute_checkout_dedup_key(self.repo, configuration="Debug")
@@ -187,6 +279,7 @@ class DevBuildReuseAndSupersedeTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             R.clone_reusable_build(src_app, dest_app, tag="cloned", processes=live_procs, check_lsof=False)
 
+    @_fork_case
     def test_superseding_same_stream_and_merged_into_base_with_safety_guards(self) -> None:
         # Merge feature branch into feat-cmux-next so feat_sha is an ancestor of base_sha_2!
         _git(self.repo, "checkout", "feat-cmux-next")
@@ -273,6 +366,7 @@ class DevBuildReuseAndSupersedeTests(unittest.TestCase):
         self.assertFalse(app_feat_merged.exists(), "merged-into-base PR bundle must be reaped immediately")
 
     @unittest.skipUnless(sys.platform == "darwin", "APFS compress mode requires macOS")
+    @_fork_case
     def test_supersede_compress_mode_shrinks_idle_bundle_and_keeps_codesign(self) -> None:
         home = self.tmp / "cmp_home"
         apps = home / "Applications"

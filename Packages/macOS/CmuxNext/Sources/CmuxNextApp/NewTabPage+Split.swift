@@ -5,6 +5,7 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextTabs
+import CmuxNextWakeups
 import Foundation
 import enum CmuxNextLayout.NewChatPlacement
 
@@ -57,15 +58,12 @@ extension NewTabPage {
     static func split(_ source: PaneController, edge: PaneEdge, focusesPage: Bool = true, swapsBack: Bool = false,
                       insertion: DividerInsertion? = nil, placed: (@MainActor (String) -> Void)? = nil,
                       startAs: AgentChatStartPick? = nil) -> Bool {
-        let services = source.services
-        let machineID = source.daemon.machineID
-        var page = Self.page(services, selected: source.selectedTab, pane: source, paletteActions: false)
-        page.startAs = startAs
-        let cwd = page.cwd
+        let start = ContinuousClock.now, services = source.services, machineID = source.daemon.machineID
+        var page = Self.page(services, selected: source.selectedTab, window: source.view.window, pane: source, paletteActions: false)
+        page.startAs = startAs; let cwd = page.cwd
         // Keys typed after the split wait for the new page's field, in order (cx-kql5h): the page
         // is made, moved to the new pane and shown before it can take them.
-        let input = services.keyRouter.newTabInputCoordinator
-        let keys = focusesPage ? input.beginIncoming(in: source.view.window) : nil
+        let input = services.keyRouter.newTabInputCoordinator, keys = focusesPage ? input.beginIncoming(in: source.view.window) : nil
         page.inputToken = keys
         if let keys { input.attachIncoming(keys) }
         // The page moves to the new pane: its choices act in the pane that shows it now.
@@ -82,7 +80,8 @@ extension NewTabPage {
             : edge == .right ? .right : edge == .bottom ? .down : nil
         // Read the target before showing the split's ratio overrides. Its cached cover was rendered at this size.
         let targetSize = insertion.flatMap { NewTabSparePool.dividerContentSize(in: source, insertion: $0) } ?? split.flatMap { NewTabSparePool.splitContentSize(in: source, zone: $0 == .right ? .right : .bottom) }
-        let spare = split != nil && source.daemon.isLocal ? services.newTabSpares.take(for: source.view.window, size: targetSize)?.view : nil
+        let still: AgentPaneSpareRefiller.Still = { [weak layout = source.workspace?.layoutView, weak mainWork = services.mainWork] work in if let layout, let mainWork { layout.whenStill("newTab.split.refill", on: FrameBatchQueue(owner: "NewTabSplitRefill", budgeted: .background, on: mainWork), work) } else { work() } }
+        let taken = split != nil && source.daemon.isLocal ? BenchSpans.measure("newTab.take") { services.newTabSpares.take(for: source.view.window, size: targetSize, still: still) } : nil
         let layoutModel = source.workspace?.layoutModel, sizingPolicy = split != nil && insertion == nil ? LayoutSizingCoordinator.splitPolicy(daemon: source.daemon, layoutModel: layoutModel) : nil
         let sizing = sizingPolicy != nil ? [] : (split.flatMap { insertion?.sizing ?? layoutModel?.splitSizingChanges(splitting: source.layoutPaneID, axis: $0 == .right ? .horizontal : .vertical) } ?? [])
         let shownSizing = split == nil || sizing.isEmpty ? nil : layoutModel?.showSplitSizing(sizing)
@@ -91,7 +90,7 @@ extension NewTabPage {
             if let shownSizing { layoutModel?.cancelSplitSizing(shownSizing) }
             input?.endIncoming(keys, pageMade: false)
         }
-        let started = services.agentTabs.openTab(in: source, newTab: (page, handler), spare: spare, select: false, hidden: split == nil, split: split,
+        let started = services.agentTabs.openTab(in: source, newTab: (page, handler), spare: taken?.view, select: false, hidden: split == nil, split: split,
                                                  around: split == nil ? nil : insertion?.around, sizing: sizingPolicy, focuses: focusesPage) { [weak source] key in
             guard let source else { release(); return }
             if let placed {
@@ -113,9 +112,8 @@ extension NewTabPage {
             input.flushAll() // the page shows in its pane: a field that reported ready may take the keys now
         } failed: { release() }
         if !started { release() }
-        // The split's provisional pane is in the store: the window lays it out and mounts it in
-        // this turn, so the page's pane draws in the key's frame (instant-new-surfaces).
-        if started, split != nil { BenchSpans.measure("split.layout") { source.workspace?.applyCurrent() } }
+        // The split's provisional pane lays out in the key's turn; flush ready keys and record spare telemetry now.
+        if started, split != nil { BenchSpans.measure("split.layout") { source.workspace?.applyCurrent() }; input.flushAll(); services.newTabSpares.record(.init(spare: taken != nil, crossWindow: taken?.crossWindow == true, milliseconds: NewTabSparePool.milliseconds(since: start), refit: taken?.refit == true)) }
         if started { fillPaletteActions(services) }
         return started
     }

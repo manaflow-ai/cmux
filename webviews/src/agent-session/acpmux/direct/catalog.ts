@@ -52,6 +52,19 @@ export function catalogModel(model: any): AcpmuxSnapshot["catalog"][number]["mod
   if (Array.isArray(model?.efforts))
     entry.efforts = model.efforts.filter((value: unknown) => typeof value === "string");
   if (typeof model?.fast === "boolean") entry.fast = model.fast;
+  if (model?.isDefault === true) entry.isDefault = true;
+  if (Array.isArray(model?.serviceTiers)) {
+    entry.serviceTiers = [];
+    for (const tier of model.serviceTiers) {
+      if (typeof tier === "string" && tier.trim()) entry.serviceTiers.push(tier);
+      else if (typeof tier?.id === "string" && tier.id.trim())
+        entry.serviceTiers.push({
+          id: tier.id,
+          ...(typeof tier.name === "string" ? { name: tier.name } : {}),
+          ...(typeof tier.description === "string" ? { description: tier.description } : {}),
+        });
+    }
+  }
   if (Number.isInteger(model?.contextWindow) && model.contextWindow > 0) entry.contextWindow = model.contextWindow;
   return entry;
 }
@@ -72,13 +85,15 @@ function harnessStart(value: unknown): AcpmuxSnapshot["catalog"][number]["start"
   if (!value || typeof value !== "object") return undefined;
   const { model, effort, modelSource, effortSource, newTab, effortUnfit } = value as Record<string, unknown>;
   const source = (raw: unknown) =>
-    raw === "saved" || raw === "profile" || raw === "catalog" ? (raw as StartSource) : undefined;
+    raw === "saved" || raw === "profile" || raw === "harness" || raw === "catalog" ? (raw as StartSource) : undefined;
   const own = newTab && typeof newTab === "object" ? (newTab as Record<string, unknown>) : undefined;
   const start = {
     ...(own
       ? {
           newTab: {
             ...(typeof own.model === "string" && own.model ? { model: own.model } : {}),
+            ...(typeof own.effort === "string" && own.effort ? { effort: own.effort } : {}),
+            ...(unfitEffort(own.effortUnfit) ? { effortUnfit: unfitEffort(own.effortUnfit)! } : {}),
             ...(source(own.modelSource) ? { modelSource: source(own.modelSource) } : {}),
           },
         }

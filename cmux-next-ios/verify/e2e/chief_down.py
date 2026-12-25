@@ -35,24 +35,14 @@ from sim import Sim  # noqa: E402
 
 CLOSED = "http://127.0.0.1:9"
 LEAKS = re.compile(r"\d{1,3}(\.\d{1,3}){3}|:31415|inference|API Error|turn failed", re.I)
-# A failed Chief turn is the app's shared top toast (ChiefFailureToast): its title (ChiefTurnFailure.toastTitle),
-# its detail (`toast.detail`) and Try Again (`toast.action`). An action toast goes after 8 s; it is posted again
-# when the conversation shows again.
-TOAST_TITLES = ("Chief couldn't reach its model", "Chief's model was too busy", "Chief's model sign-in failed",
-                "Chief didn't finish")
-TOAST_DETAIL = "Send your last message again."
+# A failed Chief turn says so once, in its reply's row, with Try Again under it
+# (`conversation.message.action`); no toast repeats it (`toast.action` stays absent).
+TRY_AGAIN = "conversation.message.action"
 
 
-def failure_toast(sim, timeout=10):
-    """The shared toast's Try Again, title and detail while Chief's failure toast shows; None when it does not."""
-    action = sim.wait(timeout=timeout, ident="toast.action")
-    if action is None:
-        return None
-    elements = sim.tree()
-    titles = [str(e.label) for e in elements if e.label in TOAST_TITLES]
-    details = sim.find(ident="toast.detail", elements=elements)
-    return {"action": action, "action_label": action.label, "title": titles[0] if titles else None,
-            "detail": details[0].label if details else None}
+def reply_try_again(sim, timeout=10):
+    """Try Again under the failed reply; None when it is not there."""
+    return sim.wait(timeout=timeout, ident=TRY_AGAIN)
 
 
 def session_settings(mac):
@@ -179,14 +169,14 @@ def main():
         time.sleep(2)
         sim.shot("before-conversation")
         leaks = [t for t in visible_texts(sim) if LEAKS.search(t)]
-        toast = failure_toast(sim)
-        log(f"failure toast: {None if toast is None else {k: v for k, v in toast.items() if k != 'action'}}")
+        try_again = reply_try_again(sim)
+        no_toast = not sim.find(ident="toast.action")
+        log(f"Try Again under the reply: {try_again is not None}; no toast: {no_toast}")
         settings_shot, settings_texts = open_settings_shot(sim, "before-settings")
         sim.record_stop()
         result["checks"]["before"] = {
             "failure_text": failed, "seconds": round(waited, 1), "leaks": leaks,
-            "toast_title": toast and toast["title"], "toast_detail_ok": bool(toast) and toast["detail"] == TOAST_DETAIL,
-            "toast_try_again": bool(toast) and toast["action_label"] == "Try Again",
+            "reply_try_again": try_again is not None and try_again.label == "Try Again", "no_toast": no_toast,
             "settings": [t for t in settings_texts if re.search(r"model|Model|Opus|Sonnet|Default|reach|Chief", t)][:12],
         }
 
@@ -194,12 +184,12 @@ def main():
         restore(files, backup)
         log("Chief's session settings restored (the real model server)")
         sim.record_start(os.path.join(out, "after-model-back.mp4"))
-        # Back from Chief's info, the conversation posts its failure toast again: tap its Try Again.
-        toast = failure_toast(sim)
-        if toast is None:
-            raise SystemExit("no failure toast with Try Again (toast.action) after Chief's info closed")
-        sim.tap_el(toast["action"])
-        toast_gone = sim.wait(timeout=5, ident="toast.action") is None
+        # Back from Chief's info: tap Try Again under the failed reply.
+        try_again = reply_try_again(sim)
+        if try_again is None:
+            raise SystemExit(f"no Try Again ({TRY_AGAIN}) under the failed reply after Chief's info closed")
+        sim.tap_el(try_again)
+        try_again_gone = sim.wait(timeout=5, ident=TRY_AGAIN) is None
         ok, waited = wait_text(sim, r"^(ok|Ok|OK)\.?$", 240)
         log(f"Chief answered after Try Again in {waited:.0f} s: {ok!r}")
         time.sleep(2)
@@ -207,8 +197,8 @@ def main():
         after_shot, after_texts = open_settings_shot(sim, "after-settings")
         sim.record_stop()
         result["checks"]["after"] = {
-            "reply": ok, "seconds": round(waited, 1), "toast_gone_after_tap": toast_gone,
-            "toast_gone": not sim.find(ident="toast.action"),
+            "reply": ok, "seconds": round(waited, 1), "try_again_gone_after_tap": try_again_gone,
+            "no_toast": not sim.find(ident="toast.action"),
             "model_status_gone": not any("isn't reachable" in t for t in after_texts),
             "settings": [t for t in after_texts if re.search(r"model|Model|Opus|Sonnet|Default|reach|Chief", t)][:12],
         }

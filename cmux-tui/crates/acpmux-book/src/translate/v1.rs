@@ -37,6 +37,8 @@ struct Message<'a> {
     #[serde(borrow)]
     status: Cow<'a, str>,
     #[serde(borrow)]
+    error_code: Option<&'a RawValue>,
+    #[serde(borrow)]
     old_message_id: Cow<'a, str>,
     #[serde(borrow)]
     method: Cow<'a, str>,
@@ -200,6 +202,27 @@ fn mux(
         "queue_removed" | "queue_declined" | "prompt_refused" => {
             state.withdrawn(&msg.prompt_id, out);
             state.queue_remove(&msg.prompt_id, out);
+            if kind == "prompt_refused"
+                && let Some(code @ ("correction_incomplete" | "correction_unconfirmed")) =
+                    text(msg.error_code).as_deref()
+            {
+                let hash = super::prompt_hash(&msg.prompt_id);
+                if let Some(prompt) = state.prompts.get_mut(&hash) {
+                    prompt.row.fields.remove("steer");
+                }
+                state.settle_prompt(hash, false, out);
+                if code == "correction_incomplete" {
+                    // The refusal permits a new attempt with this prompt ID.
+                    state.settled_prompts.retain(|id| *id != hash);
+                }
+                let mut notice = state.row(RowKind::Notice, out)?;
+                notice.field("notice", code);
+                notice.open = false;
+                if notice.group.is_some() {
+                    state.fold.extra(notice.id);
+                }
+                out.row(&notice);
+            }
         }
         "steer_read" => state.steer_read(&msg.prompt_id, out)?,
         "user_message" => {

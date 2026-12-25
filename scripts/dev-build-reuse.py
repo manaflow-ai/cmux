@@ -407,14 +407,28 @@ def _sort_ts(manifest: Dict[str, Any], path: Path) -> str:
         return ""
 
 
+_DEFAULT_OS_LSTAT = os.lstat
+
+
 def _dir_allocated_bytes(path: Path) -> int:
+    use_entry_stat = os.lstat is _DEFAULT_OS_LSTAT
     total = 0
-    for root, _dirs, files in os.walk(path, followlinks=False):
-        for name in files:
-            try:
-                total += os.lstat(os.path.join(root, name)).st_blocks * 512
-            except OSError:
-                pass
+    stack = [os.fspath(path)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        else:
+                            st = entry.stat(follow_symlinks=False) if use_entry_stat else os.lstat(entry.path)
+                            total += st.st_blocks * 512
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return total
 
 

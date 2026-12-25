@@ -32,7 +32,7 @@ import Testing
         let with = AcpmuxSessionSource.chatKindsWithElevation.arrayValue ?? []
         #expect(with.contains(.string("elevation_request")))
         #expect(with.contains(.string("elevation_decision")))
-        #expect(with.count <= 9)
+        #expect(with.count <= 10)
         let plain = AcpmuxSessionSource.chatKinds.arrayValue ?? []
         #expect(plain.count <= 8)
         #expect(!plain.contains(.string("elevation_request")))

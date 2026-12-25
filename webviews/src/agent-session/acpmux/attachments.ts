@@ -346,6 +346,7 @@ export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 /** A text file this large is already a lot of prompt. */
 export const MAX_TEXT_BYTES = 256 * 1024;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
 /// Pictures models reject as-is (HEIC, TIFF, BMP, AVIF) but the engine can decode go as PNG or JPEG; undecodable ones go as files.
 const CONVERTIBLE_TYPES = new Set(["image/heic", "image/heif", "image/tiff", "image/bmp", "image/avif"]);
 const CONVERTIBLE_NAME = /\.(heic|heif|tiff?|bmp|avif)$/i;
@@ -353,7 +354,9 @@ const CONVERTIBLE_NAME = /\.(heic|heif|tiff?|bmp|avif)$/i;
 /// Whether `file` is attached as an image (as is or converted), by type or name alone: its chip before bytes are read.
 export function isImageFile(file: Pick<File, "name" | "type">): boolean {
   return (
-    IMAGE_TYPES.has(file.type) || CONVERTIBLE_TYPES.has(file.type) || (!file.type && CONVERTIBLE_NAME.test(file.name))
+    IMAGE_TYPES.has(file.type) ||
+    CONVERTIBLE_TYPES.has(file.type) ||
+    (!file.type && (IMAGE_NAME.test(file.name) || CONVERTIBLE_NAME.test(file.name)))
   );
 }
 
@@ -401,7 +404,7 @@ export async function readAttachment(
       pageCount: pdfPageCount(bytes),
     };
   }
-  if (IMAGE_TYPES.has(file.type)) {
+  if (IMAGE_TYPES.has(file.type) || (!file.type && IMAGE_NAME.test(name))) {
     if (!allowImages) return { name, reason: "imagesUnsupported" };
     // An undecodable picture goes as a file.
     return (await imageChip(file, id, name)) ?? { name, reason: "unsupported" };
@@ -759,7 +762,14 @@ function fenceLanguage(name: string): string {
 
 /// The files in a drop or paste.
 export function filesFrom(transfer: DataTransfer | null): File[] {
-  return transfer ? [...transfer.files] : [];
+  if (!transfer) return [];
+  const files = [...transfer.files];
+  if (files.length) return files;
+  return [...(transfer.items ?? [])].flatMap((item) => {
+    if (item.kind !== "file" || typeof item.getAsFile !== "function") return [];
+    const file = item.getAsFile();
+    return file ? [file] : [];
+  });
 }
 
 /// How long a gesture's chips wait for its twins' bytes (filesOnce): one frame.
@@ -773,23 +783,36 @@ const TWIN_READ_MS = 16;
 /// read past a frame keeps every file.
 export function filesOnce(files: File[], wait = TWIN_READ_MS): File[] | Promise<File[]> {
   const groups = new Map<string, number[]>();
-  files.forEach((file, index) => {
-    if (!file.type.startsWith("image/")) return;
+  for (let index = 0; index < files.length; index += 1) {
+    const file = files[index]!;
+    if (!file.type.startsWith("image/")) continue;
     const key = `${file.type}\n${file.size}`;
-    groups.set(key, [...(groups.get(key) ?? []), index]);
-  });
-  const twins = [...groups.values()].filter((group) => group.length > 1);
+    const list = groups.get(key);
+    if (list) list.push(index);
+    else groups.set(key, [index]);
+  }
+  const twins: number[][] = [];
+  for (const group of groups.values()) {
+    if (group.length > 1) twins.push(group);
+  }
   if (!twins.length) return files;
   const read = (index: number) => files[index]!.arrayBuffer().then((buffer) => new Uint8Array(buffer));
   const once = Promise.all(twins.map((group) => Promise.all(group.map(read)))).then(
     (bytes) => {
       const dropped = new Set<number>();
-      twins.forEach((group, at) =>
-        group.forEach((index, member) => {
-          if (bytes[at]!.slice(0, member).some((earlier) => sameBytes(earlier, bytes[at]![member]!)))
-            dropped.add(index);
-        }),
-      );
+      for (let at = 0; at < twins.length; at += 1) {
+        const group = twins[at]!;
+        const groupBytes = bytes[at]!;
+        for (let member = 1; member < group.length; member += 1) {
+          const current = groupBytes[member]!;
+          for (let earlier = 0; earlier < member; earlier += 1) {
+            if (sameBytes(groupBytes[earlier]!, current)) {
+              dropped.add(group[member]!);
+              break;
+            }
+          }
+        }
+      }
       return files.filter((_, index) => !dropped.has(index));
     },
     // An unreadable file is the reader's to refuse: none is dropped here.

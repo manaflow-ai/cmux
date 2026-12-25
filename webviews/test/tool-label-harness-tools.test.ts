@@ -30,6 +30,12 @@ test("the tools Leo named read as what they do", () => {
   expect(label("ScheduleWakeup", "completed")).toBe("Scheduled a wakeup");
   expect(label("SendMessage", "pending")).toBe("Sending a message");
   expect(label("SendMessage", "completed")).toBe("Sent a message");
+  expect(label("send_message", "in_progress")).toBe("Sending a message");
+  expect(label("send_message", "completed")).toBe("Sent a message");
+  expect(label("Run send_message", "in_progress")).toBe("Sending a message");
+  expect(label("Run send_message", "completed")).toBe("Sent a message");
+  expect(label("Run mcp__gmail__send_message", "completed")).not.toBe("Sent a message");
+  expect(label("Run other_tool", "completed")).toBe("Run other_tool");
   // A call with no title yet reads by its row's text.
   expect(label("TaskStop", "completed", "")).toBe("Stopped a task");
 });

@@ -11,6 +11,7 @@
 //! `[u32 stream id BE][u32 credit BE][payload]` ([`DataFrame`]).
 
 use bytes::Bytes;
+#[cfg(feature = "full")]
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// The largest message, text or binary: 16 MiB.
@@ -133,6 +134,7 @@ fn to_message(binary: bool, body: Vec<u8>) -> Result<Message, FrameError> {
 }
 
 /// Read one message; `Ok(None)` at a clean end of stream between messages.
+#[cfg(feature = "full")]
 pub async fn read_message<R: AsyncRead + Unpin>(
     reader: &mut R,
 ) -> Result<Option<Message>, FrameError> {
@@ -149,6 +151,7 @@ pub async fn read_message<R: AsyncRead + Unpin>(
 }
 
 /// Write one message without flushing. A close writes nothing.
+#[cfg(feature = "full")]
 pub async fn write_message<W: AsyncWrite + Unpin>(
     writer: &mut W,
     message: &Message,

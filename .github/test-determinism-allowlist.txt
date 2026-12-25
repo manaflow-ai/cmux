@@ -52,13 +52,13 @@ Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ImportHistorySyncTests.swift	slee
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MenuKeyRoutingTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/NewTabPrewarmStallTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/NowPlayingCardTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
-Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarFooterAlignmentTests.swift	yield-count-poll	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/SidebarFooterAlignmentTests.swift	yield-count-poll	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarInsertWhileDisplayAsleepTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
-Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarProfileChipTests.swift	yield-count-poll	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/SidebarProfileChipTests.swift	yield-count-poll	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarPullRequestCardTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarRowHoverGapTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarSameTurnTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
-Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarSearchButtonTests.swift	yield-count-poll	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/SidebarSearchButtonTests.swift	yield-count-poll	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SwitchToColdTabTypeAheadTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SystemNowPlayingTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TaskManagerSnapshotTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
@@ -183,8 +183,8 @@ Packages/Shared/CmuxHomeCore/Tests/CmuxHomeCoreTests/HomeAgentMessagesTests.swif
 Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentVideoFramesTests.swift	assert-on-duration	compares animation/media duration constants, not wall time (gate false positive); test added in #30921
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudGitHubSetupTests.swift	sleep-then-assert	fixed sleep before assert; needs a Mac/webview run to determinize safely (follow-up); test added in #23707
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/OnboardingAutomaticDetectionTests.swift	sleep-then-assert	fixed sleep before assert; needs a Mac/webview run to determinize safely (follow-up); test added in #24836
-Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/OutOfSightFramesTests.swift	assert-on-duration	compares animation/media duration constants, not wall time (gate false positive); test added in #29429
-Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/OutOfSightFramesTests.swift	sleep-then-assert	fixed sleep before assert; needs a Mac/webview run to determinize safely (follow-up); test added in #29429
+Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/OutOfSightFramesTests.swift	assert-on-duration	compares animation/media duration constants, not wall time (gate false positive); test added in #29429
+Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/OutOfSightFramesTests.swift	sleep-then-assert	fixed sleep before assert; needs a Mac/webview run to determinize safely (follow-up); test added in #29429
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/PeerStatePushTests.swift	yield-count-poll	yield-count poll needs a Mac run to convert to a deadline poll (follow-up); test added in #26786
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/RemoteSessionGoneLinkTests.swift	sleep-then-assert	fixed sleep before assert; needs a Mac/webview run to determinize safely (follow-up); test added in #30721
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SSHMachineSecretsTests.swift	sleep-then-assert	fixed sleep before assert; needs a Mac/webview run to determinize safely (follow-up); test added in #26771
@@ -248,7 +248,7 @@ Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChangelogReelTests.swift	assert-o
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudDaemonRunTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudCLITargetTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudCapRefusalRunTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
-Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudChildProcessInputTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
+Packages/macOS/CmuxNext/Tests/CmuxNextCloudTests/CloudChildProcessInputTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudCredentialTransferTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudDiffPlacementTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudGitHubSetupTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
@@ -402,7 +402,7 @@ webviews/test/cloud-files-visible-only.test.tsx	sleep-then-assert	a zero-delay m
 webviews/test/feed-diff-visible-only.test.tsx	sleep-then-assert	a zero-delay macrotask inside act() so the scroll handler's queued update commits; no real wait
 Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/NoBounceSpringsTests.swift	assert-on-duration	a.duration is the CAKeyframeAnimation's configured length, not a measured time; nothing here reads a clock
 Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeComposerSendPrepTests.swift	sleep-then-assert	debt (847a5968a00): the 400 ms wait proves a dropped render never happens (a negative check); a slow runner only lengthens the window; move to a drain signal
-Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefBrainWatchFilesHostTests.swift	sleep-then-assert	debt (03335b86d87): the 500 ms wait proves an unrelated host is never watched (a negative check); a slow runner only lengthens the window; move to a watch-tick signal
+Packages/macOS/CmuxNext/Tests/CmuxNextHomeEngineTests/ChiefBrainWatchFilesHostTests.swift	sleep-then-assert	debt (03335b86d87): the 500 ms wait proves an unrelated host is never watched (a negative check); a slow runner only lengthens the window; move to a watch-tick signal
 Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeStreamingPerfTests.swift	unbounded-wait-poll	index-driven token loop that ends when the tokens run out; the pause is the pacing, not a wait on a condition
 ios/CmuxiOS/Sources/CmuxiOSApp/Debug/NetLab.swift	unbounded-wait-poll	debug tool run loop ended by its own stop flag, not a test wait
 scripts/cmux-next/media/encode-clip.swift	unbounded-wait-poll	AVAssetWriterInput back-pressure in a media script, not a test wait

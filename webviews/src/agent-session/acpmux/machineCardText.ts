@@ -1,3 +1,4 @@
+import { intl } from "../../ui/intl";
 import type { Translate } from "./i18n";
 import type { CloudMachine } from "./cloudMachines";
 import type { MachineCardModel, MachineCardStatus } from "./machineCardModel";
@@ -17,7 +18,9 @@ export function machineStatusWord(status: MachineCardStatus, t: Translate): stri
 }
 
 export const formatNumber = (value: number) =>
-  value.toLocaleString(globalThis.document?.documentElement?.lang || undefined, { maximumFractionDigits: 1 });
+  intl
+    .NumberFormat(globalThis.document?.documentElement?.lang || undefined, { maximumFractionDigits: 1 })
+    .format(value);
 
 /// "4 vCPU · 16 GB · 64 GB disk", or as much of it as the record says.
 export function machineSpecsText(specs: MachineCardModel["specs"], t: Translate): string | undefined {

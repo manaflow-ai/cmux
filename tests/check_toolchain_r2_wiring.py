@@ -22,6 +22,12 @@ from unittest.mock import patch
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 pins = (ROOT / "scripts/ci/toolchain-archives.sha256").read_text()
 errors = []
@@ -33,7 +39,7 @@ for text in ('bash "$GITHUB_WORKSPACE/scripts/ci/ensure-setup-node.sh" 24.22.1',
     if not (m := ENSURE.search(text)) or m.group(1) != "24.22.1":
         errors.append(f"ENSURE does not read the version from {text!r}")
 for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    data = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
     for job, body in (data.get("jobs") or {}).items():
         steps = body.get("steps") or []
         for index, step in enumerate(steps):
@@ -78,10 +84,10 @@ if "toolchain-r2.sh seed all" not in (ROOT / ".github/workflows/cmux-next-fast-t
 # compiler archive per target. Test the actual restore shell with an offline
 # transport shim (including old overlays, native requests and unseeded targets).
 restore_step = next(
-    step for step in yaml.safe_load(rust)["runs"]["steps"]
+    step for step in _safe_load_yaml(rust)["runs"]["steps"]
     if step["name"] == "Restore the pinned Rust toolchain from the CI cache bucket"
 )
-seed_job = yaml.safe_load((ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml").read_text())["jobs"]["toolchains"]
+seed_job = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml").read_text())["jobs"]["toolchains"]
 seed_step = next(step for step in seed_job["steps"] if step.get("name") == "Save the complete Unix cross-target Rust bundle")
 bundle = restore_step["env"]["UNIX_RUST_BUNDLE_TARGETS"]
 assert seed_step["env"]["TOOLCHAIN_R2_RUST_TARGETS"] == bundle
@@ -141,7 +147,7 @@ with tempfile.TemporaryDirectory() as directory:
 WASM = "wasm32-unknown-unknown"
 INTEL = "x86_64-apple-darwin"
 install_step = next(
-    step for step in yaml.safe_load(rust)["runs"]["steps"] if step["name"] == "Install pinned Rust toolchain"
+    step for step in _safe_load_yaml(rust)["runs"]["steps"] if step["name"] == "Install pinned Rust toolchain"
 )
 installer = install_step["run"].split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
 
@@ -206,7 +212,7 @@ def check_extra_targets(split_volume, warm):
 for split, installed in ((True, False), (False, False), (True, True)):
     check_extra_targets(split, installed)
 
-package = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-build-package.yml").read_text())
+package = _safe_load_yaml((ROOT / ".github/workflows/cmux-tui-build-package.yml").read_text())
 steps = package["jobs"]["build"]["steps"]
 pane_index = next(
     index for index, step in enumerate(steps) if step.get("name") == "Build the production pane into the daemon package"
@@ -238,7 +244,7 @@ NIGHTLY_ENSURE = re.compile(r"""ensure-setup-node\.sh["']?\s+(?:"([^"]+)"|([^\s"
 
 def nightly_node_problems(text: str) -> list[str]:
     found = []
-    for job, body in ((yaml.safe_load(text) or {}).get("jobs") or {}).items():
+    for job, body in ((_safe_load_yaml(text) or {}).get("jobs") or {}).items():
         steps = body.get("steps") or []
         # The checkouts of this repository into the workspace root; only when every one is sparse can a script be missing.
         roots = [

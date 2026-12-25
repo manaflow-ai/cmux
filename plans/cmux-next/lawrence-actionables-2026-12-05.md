@@ -127,7 +127,7 @@ verb.
 ## 2. In the mega build
 
 All open into feat-cmux-next and listed in `mega-integration.prs`. SMALL
-PRs merge on green CI by themselves; BIG and HOLD wait for Lawrence's OK.
+PRs merge on green CI by themselves; BIG and HOLD merge pinned once they add no red (cmux-next landing rule).
 
 | Ask (his words) | Msg / date | Owner | PR(s), class | Status |
 |---|---|---|---|---|
@@ -345,7 +345,7 @@ ship in other products. Listed so nothing is lost; not counted above.
 
 - **#74284 (spaces per window) is in the build**, but on Dec 3 Lawrence said
   "stop working on spaces for now" (58755). Default picked here: leave it in
-  the build as BIG (it merges only on his OK); a1485 should say so in the
+  the build as BIG (it merges pinned once it adds no red); a1485 should say so in the
   #75077 checks.
 - **10 asks have an open PR outside the build** (1b): 6 of them get the 10 PR lines above; #75243 and #74865 are SMALL and merge on green; #74194 and #74830 need their owner to rebase or fold first.
 - **3 asks have no owner** (1a). Each has a one-line task.

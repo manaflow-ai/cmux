@@ -16,8 +16,11 @@ import os
 /// events into store events. A `rev` gap means events were missed: the store
 /// is told to refetch. The phone never creates Chief: the Mac does, with its
 /// own idempotent request, when Home opens.
-public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVideoBackend, ChiefFailureSource, @unchecked Sendable {
+public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVideoRangeBackend, ChiefFailureSource, @unchecked Sendable {
     let core: Core
+    /// The conversation this backend was opened on, when named (a Mac Home row's): a session swapping
+    /// to it keeps its store when it shows that conversation already (``ChiefSession/use(_:identity:)``).
+    public let openedConversationID: String?
 
     /// `movies`: reads the Mac's recordings a message names on lines of their own (``ChiefLocalVideo``); nil: they stay links.
     /// `keptScope`: the account and the Mac whose attachment bytes this phone keeps on disk for the
@@ -26,6 +29,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                 preferences: ChiefPreferences = ChiefPreferences(), movies: ChiefMacMovies? = nil,
                 keptBytes: ChiefAttachmentBytes = .shared, keptScope: String? = nil, bytesChannel: BytesChannel? = nil,
                 shown: ChiefShownChannel? = nil) {
+        openedConversationID = conversationID
         core = Core(client: client, identity: identity, conversationID: conversationID, preferences: preferences, movies: movies,
                     keptBytes: keptBytes, keptScope: keptScope, bytesChannel: bytesChannel, shownChannel: shown)
         control = ChiefControl(client: client)
@@ -207,6 +211,14 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             throw ConversationBackendError(code: -4, message: "the video could not be read")
         }
         return data
+    }
+
+    /// Part of a video's bytes (a streamed play, ``ConversationVideoRangeBackend``): the owner's
+    /// `conversation-attachment-read` from `offset`, in the chunks a whole read uses so a send's
+    /// answer never waits behind a large one.
+    public func videoBytes(for attachment: ConversationAttachment, offset: Int64, length: Int) async throws -> ConversationVideoRange {
+        guard attachment.id.hasPrefix("att:") else { throw ConversationVideoUnavailable() }
+        return try await core.readRange(hash: String(attachment.id.dropFirst(4)), offset: offset, length: length)
     }
 
     public func close() {
@@ -597,6 +609,33 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             // Bytes joined across two reads are shown only when they are the file the hash names.
             if resumed, Self.sha256(data) != hash.lowercased() { return nil }
             return data.isEmpty ? nil : data
+        }
+
+        /// `length` bytes of an original from `offset` (fewer at its end), read in ``readChunkBytes``
+        /// pieces, with the file's size. Each piece's answer must start where it was asked.
+        func readRange(hash: String, offset: Int64, length: Int) async throws -> ConversationVideoRange {
+            guard let id = conversationID else {
+                throw ConversationBackendError(code: -4, message: "the conversation is not open")
+            }
+            var data = Data()
+            var byteCount: Int64 = -1
+            while data.count < length {
+                let at = offset + Int64(data.count)
+                let piece = min(Self.readChunkBytes, length - data.count)
+                let chunk = try await bytesReceive("conversation-attachment-read", Self.readParams(
+                    conversation: id, hash: hash, offset: Int(at), variant: "original", length: piece
+                ))
+                guard let text = chunk["data"] as? String, let bytes = Data(base64Encoded: text) else {
+                    throw ConversationBackendError(code: -4, message: "the video could not be read")
+                }
+                if let answered = (chunk["offset"] as? NSNumber)?.int64Value, answered != at {
+                    throw ConversationBackendError(code: -4, message: "the video read started at another offset")
+                }
+                if let total = (chunk["byte_count"] as? NSNumber)?.int64Value { byteCount = total }
+                data.append(bytes)
+                if chunk["eof"] as? Bool ?? true || bytes.isEmpty { break }
+            }
+            return ConversationVideoRange(data: data, byteCount: byteCount)
         }
 
         /// `conversation-attachment-read`'s parameters for one chunk; `variant` only when it is not

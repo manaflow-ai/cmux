@@ -1,5 +1,6 @@
+import CmuxNextCompat
 public import CmuxNextDesign
-public import Foundation
+import Foundation
 public import Observation
 
 /// The state of one Memory Inspector tab: the Chief's view, the line a
@@ -203,7 +204,7 @@ public final class ChiefMemoryInspectorModel {
     private func get<T: Decodable>(_ path: String, _ query: [String: String] = [:], as type: T.Type) async throws -> T {
         let data = try await source.call(path, query: query)
         do {
-            return try JSONDecoder().decode(T.self, from: data)
+            return try JSONCoders.decode(T.self, from: data)
         } catch {
             throw ChiefMemoryError.malformed
         }

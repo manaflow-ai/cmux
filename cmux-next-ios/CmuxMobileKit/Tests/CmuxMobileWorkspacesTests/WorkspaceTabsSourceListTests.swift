@@ -221,6 +221,64 @@ import SwiftUI
         #expect(!source.showStaticCard(for: agents[1].id))
     }
 
+    /// A card touched on the grid is the start of its zoom: a browser tab's web view is not made
+    /// there (the first one of a launch held the main thread 280 ms before the zoom's first
+    /// frame, 2026-12-14). Off the grid (a toolbar swipe heading to the tab) it still is.
+    @Test func aBrowserCardTouchedOnTheGridMakesNoWebView() throws {
+        let store = AppStore.mock(tabMemory: .inMemory())
+        store.workspaces = store.workspaces.map { ws in
+            var ws = ws
+            if ws.id == "ws-cmux" {
+                ws.tabs.append(WorkspaceTab(id: "t-web", kind: .browser, title: "Docs", subtitle: "example.com", url: URL(string: "https://example.com/")))
+            }
+            return ws
+        }
+        let source = Self.source(store)
+        let agent = try #require(source.tabs.first { $0.kind == TabsKitTabKind("agent") })
+        source.activate(agent.id)
+        let web = try #require(source.workspaceTab("t-web"))
+        try #require(source.defersWebView(web), "the tab's page waits for its web view")
+        source.overviewWillAppear()
+        source.overviewVisibilityChanged(true)
+        source.warmAhead("t-web")
+        #expect(source.existingBrowser("t-web") == nil, "the card's touch made no web view")
+        source.overviewVisibilityChanged(false)
+        source.warmAhead("t-web")
+        #expect(source.existingBrowser("t-web") != nil, "off the grid, a touch heading to the tab warms it")
+    }
+
+    /// Safari's still tab frame for a web page of this iPhone's own (2026-12-14): held from the
+    /// page's first shrinking frame and on the grid, let go as a zoom heads back to the page,
+    /// held again when that zoom is turned back, and never left held off the grid.
+    @Test func theActiveWebPageIsHeldWhileTheGridShows() throws {
+        let store = AppStore.mock(tabMemory: .inMemory())
+        store.workspaces = store.workspaces.map { ws in
+            var ws = ws
+            if ws.id == "ws-cmux" {
+                ws.tabs.append(WorkspaceTab(id: "t-web", kind: .browser, title: "Docs", subtitle: "example.com", url: nil))
+            }
+            return ws
+        }
+        let source = Self.source(store)
+        source.activate("t-web")
+        let web = try #require(source.workspaceTab("t-web"))
+        let page = source.localBrowser(web)
+        #expect(source.ownWebPage(web) === page)
+        #expect(!page.holdsFrame)
+        source.overviewWillAppear()
+        #expect(page.holdsFrame, "held from the first shrinking frame")
+        source.overviewVisibilityChanged(true)
+        source.overviewLeavingChanged(true)
+        #expect(!page.holdsFrame, "live again as the zoom heads to the page")
+        source.overviewLeavingChanged(false)
+        #expect(page.holdsFrame, "turned back to the grid: held again")
+        source.overviewLeavingChanged(true)
+        source.overviewVisibilityChanged(false)
+        #expect(!page.holdsFrame)
+        source.overviewLeavingChanged(false)
+        #expect(!page.holdsFrame, "off the grid nothing is held")
+    }
+
     /// Round 2 (1): a card's copy changes only on `catchUp()` (the source's
     /// once-a-second follow while the grid rests), never per streamed change.
     @Test func cardFeedCopiesOnlyOnCatchUp() async throws {
@@ -301,6 +359,34 @@ import SwiftUI
         source.refreshTabs()
         #expect(notified.count == 1)
         #expect(source.listedWorkspace?.screenLabel(ofTab: ids[0]) == "logs")
+    }
+
+    /// A terminal whose card ends under its newest rows answers how far its page moves.
+    @MainActor final class AnchoredTerminal: TerminalTabContent {
+        var asked: [String] = []
+        func page(for tab: WorkspaceTab, in workspace: Workspace, context: TerminalTabContext) -> AnyView { AnyView(EmptyView()) }
+        func card(for tab: WorkspaceTab, in workspace: Workspace) -> AnyView { AnyView(EmptyView()) }
+        func cardContentOffset(for tab: WorkspaceTab, pageWidth: CGFloat, visibleHeight: CGFloat, insets: EdgeInsets) -> CGFloat {
+            asked.append(tab.id)
+            return 120
+        }
+    }
+
+    /// The grid asks every card for `cardContentOffset` each time it draws. A terminal's answer
+    /// reads its frame, so answered there it made the whole grid depend on every terminal's
+    /// frame and draw again when one arrived, also in mid-zoom (2026-12-15). Only the zooming
+    /// tab is asked for the terminal's anchor; the grid's question reads no terminal.
+    @Test func onlyTheZoomingTabIsAskedForATerminalsAnchor() throws {
+        let terminal = AnchoredTerminal()
+        let source = WorkspaceTabsSource(store: AppStore.mock(tabMemory: .inMemory()), workspaceID: "ws-cmux",
+                                         terminal: terminal, sessions: AgentSessionDirectory())
+        let tab = try #require(source.tabs.first { $0.kind == .terminal })
+        let other = try #require(source.tabs.first { $0.kind != .terminal })
+        for each in source.tabs { #expect(source.cardContentOffset(for: each.id, visibleHeight: 566) == 0) }
+        #expect(terminal.asked.isEmpty)
+        #expect(source.zoomContentOffset(for: tab.id, visibleHeight: 566) == 120)
+        #expect(source.zoomContentOffset(for: other.id, visibleHeight: 566) == 0)
+        #expect(terminal.asked == [tab.id])
     }
 }
 #endif

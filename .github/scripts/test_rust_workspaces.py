@@ -10,11 +10,14 @@ repository with a fake cargo that records its calls.
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 
@@ -68,71 +71,183 @@ run = true
 """
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class RustWorkspacesTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp())
-        self.repo = self.tmp / "repo"
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._template_tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._template_tmp.cleanup)
+        troot = Path(cls._template_tmp.name)
+        repo = troot / "repo"
+
+        def write(rel: str, text: str) -> None:
+            target = repo / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+
         # ws: a workspace whose members inherit path dependencies from it.
-        self.write("ws/Cargo.toml", '[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/own", "vendor/up"]\n\n'
+        write("ws/Cargo.toml", '[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/own", "vendor/up"]\n\n'
                    '[workspace.dependencies]\na = { path = "crates/a" }\nc = { path = "crates/c" }\n')
-        self.write("ws/crates/a/Cargo.toml", '[package]\nname = "a"\n')
-        self.write("ws/crates/a/src/lib.rs", "pub fn a() {}\n")
-        self.write("ws/crates/b/Cargo.toml", '[package]\nname = "b"\n\n[dependencies]\na = { workspace = true }\n\n'
+        write("ws/crates/a/Cargo.toml", '[package]\nname = "a"\n')
+        write("ws/crates/a/src/lib.rs", "pub fn a() {}\n")
+        write("ws/crates/b/Cargo.toml", '[package]\nname = "b"\n\n[dependencies]\na = { workspace = true }\n\n'
                    '[dev-dependencies]\nc = { workspace = true }\n')
-        self.write("ws/crates/b/src/lib.rs", "pub fn b() {}\n")
-        self.write("ws/crates/c/Cargo.toml", '[package]\nname = "c"\n')
-        self.write("ws/crates/c/src/lib.rs", "pub fn c() {}\n")
+        write("ws/crates/b/src/lib.rs", "pub fn b() {}\n")
+        write("ws/crates/c/Cargo.toml", '[package]\nname = "c"\n')
+        write("ws/crates/c/src/lib.rs", "pub fn c() {}\n")
         # own: a crate inside ws's tree with a workspace of its own, using a by path.
-        self.write("ws/crates/own/Cargo.toml", '[package]\nname = "own"\n\n[workspace]\n\n[dependencies]\na = { path = "../a" }\n')
-        self.write("ws/crates/own/src/lib.rs", "pub fn own() {}\n")
-        self.write("ws/crates/own/Cargo.lock", "# lock\n")
+        write("ws/crates/own/Cargo.toml", '[package]\nname = "own"\n\n[workspace]\n\n[dependencies]\na = { path = "../a" }\n')
+        write("ws/crates/own/src/lib.rs", "pub fn own() {}\n")
+        write("ws/crates/own/Cargo.lock", "# lock\n")
         # up: excluded from ws without a [workspace] of its own, so it is one.
-        self.write("ws/vendor/up/Cargo.toml", '[package]\nname = "up"\n')
+        write("ws/vendor/up/Cargo.toml", '[package]\nname = "up"\n')
         # solo: a package outside every workspace, using b (and through it a).
-        self.write("solo/Cargo.toml", '[package]\nname = "solo"\n\n[target.\'cfg(unix)\'.dependencies]\nb = { path = "../ws/crates/b" }\n')
+        write("solo/Cargo.toml", '[package]\nname = "solo"\n\n[target.\'cfg(unix)\'.dependencies]\nb = { path = "../ws/crates/b" }\n')
         # solo embeds a schema and a skill file, and a sibling's file through concat!.
-        self.write("solo/src/main.rs", 'const S: &str = include_str!("../../schemas/s.json");\n'
+        write("solo/src/main.rs", 'const S: &str = include_str!("../../schemas/s.json");\n'
                    'const K: &str = include_str!("../skills/k/SKILL.md");\n'
                    'const P: &str = include_str!(concat!("../../proto/v1_", "x.json"));\nfn main() {}\n')
-        self.write("solo/skills/k/SKILL.md", "---\nname: k\n---\n")
-        self.write("solo/README.md", "solo\n")
-        self.write("schemas/s.json", "{}\n")
-        self.write("proto/v1_x.json", "{}\n")
+        write("solo/skills/k/SKILL.md", "---\nname: k\n---\n")
+        write("solo/README.md", "solo\n")
+        write("schemas/s.json", "{}\n")
+        write("proto/v1_x.json", "{}\n")
         # own's tests read fixtures from the tree through CARGO_MANIFEST_DIR.
-        self.write("ws/crates/own/tests/t.rs", 'let dir = Path::new(env!("CARGO_MANIFEST_DIR"))\n    .join("../../../fixtures");\n')
-        self.write("fixtures/f.json", "{}\n")
+        write("ws/crates/own/tests/t.rs", 'let dir = Path::new(env!("CARGO_MANIFEST_DIR"))\n    .join("../../../fixtures");\n')
+        write("fixtures/f.json", "{}\n")
         # term's build script reads a token file through a const; its tests name a
         # "../" path that does not exist, which must not count.
-        self.write("term/build.rs", 'const TOKENS: &str = "../tokens/t.json";\nconst NOPE: &str = "../escape";\nfn main() {}\n')
-        self.write("tokens/t.json", "{}\n")
+        write("term/build.rs", 'const TOKENS: &str = "../tokens/t.json";\nconst NOPE: &str = "../escape";\nfn main() {}\n')
+        write("tokens/t.json", "{}\n")
         # vws: a virtual workspace (no [package] at its root) with a lockfile and toolchain pin.
-        self.write("vws/Cargo.toml", '[workspace]\nmembers = ["m"]\nexclude = ["side"]\n')
+        write("vws/Cargo.toml", '[workspace]\nmembers = ["m"]\nexclude = ["side"]\n')
         # Inside run entries' trees but workspaces of their own: solo/tool has a [workspace] (as
         # cmux-tui/crates/cmux-app-ffi does inside cmux-tui), vws/side is in vws's `exclude`.
-        self.write("solo/tool/Cargo.toml", '[package]\nname = "tool"\n\n[workspace]\n')
-        self.write("solo/tool/src/lib.rs", 'const T: &str = include_str!("../../../tokens/t.json");\n')
-        self.write("vws/side/Cargo.toml", '[package]\nname = "side"\n')
-        self.write("vws/side/src/lib.rs", "pub fn side() {}\n")
-        self.write("vws/Cargo.lock", "# lock\n")
-        self.write("vws/rust-toolchain.toml", '[toolchain]\nchannel = "1.91.0"\n')
-        self.write("vws/m/Cargo.toml", '[package]\nname = "m"\n')
-        self.write("docs/vws-protocol.json", "{}\n")
-        self.write("docs/other.md", "other\n")
+        write("solo/tool/Cargo.toml", '[package]\nname = "tool"\n\n[workspace]\n')
+        write("solo/tool/src/lib.rs", 'const T: &str = include_str!("../../../tokens/t.json");\n')
+        write("vws/side/Cargo.toml", '[package]\nname = "side"\n')
+        write("vws/side/src/lib.rs", "pub fn side() {}\n")
+        write("vws/Cargo.lock", "# lock\n")
+        write("vws/rust-toolchain.toml", '[toolchain]\nchannel = "1.91.0"\n')
+        write("vws/m/Cargo.toml", '[package]\nname = "m"\n')
+        write("docs/vws-protocol.json", "{}\n")
+        write("docs/other.md", "other\n")
         # term: uses the ghostty-vt-sys crate.
-        self.write("term/Cargo.toml", '[package]\nname = "term"\n\n[dependencies]\nghostty-vt-sys = { path = "../gvs" }\n')
-        self.write("gvs/Cargo.toml", '[package]\nname = "ghostty-vt-sys"\n\n[workspace]\n')
-        self.write(".github/workflows/ws.yml", "# lints ws\n")
-        self.write(".github/rust-workspaces.toml", LIST + '\n[[workspace]]\nroot = "gvs"\nskip = "test"\n')
-        self.git("init", "-q")
-        self.git("add", ".")
-        self.git("commit", "-qm", "base")
-        self.base = self.head()
-        bin_dir = self.tmp / "bin"
-        bin_dir.mkdir()
-        (bin_dir / "cargo").write_text(FAKE_CARGO)
-        (bin_dir / "cargo").chmod(0o755)
+        write("term/Cargo.toml", '[package]\nname = "term"\n\n[dependencies]\nghostty-vt-sys = { path = "../gvs" }\n')
+        write("gvs/Cargo.toml", '[package]\nname = "ghostty-vt-sys"\n\n[workspace]\n')
+        write(".github/workflows/ws.yml", "# lints ws\n")
+        write(".github/rust-workspaces.toml", LIST + '\n[[workspace]]\nroot = "gvs"\nskip = "test"\n')
+        def tgit(*args: str) -> str:
+            return subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+                 "-c", "commit.gpgsign=false", *args],
+                check=True, capture_output=True, text=True, timeout=60,
+            ).stdout
+
+        tgit("init", "-q")
+        hooks = repo / ".git" / "hooks"
+        if hooks.is_dir():
+            shutil.rmtree(hooks)
+        tgit("add", ".")
+        tgit("commit", "-qm", "base")
+        cls._base = tgit("rev-parse", "HEAD").strip()
+        cls._template_repo = repo
+        cls._bin_dir = troot / "bin"
+        cls._bin_dir.mkdir()
+        (cls._bin_dir / "cargo").write_text(FAKE_CARGO)
+        (cls._bin_dir / "cargo").chmod(0o755)
+        if cls is RustWorkspacesTests:
+            _ensure_fork_pool()
+
+    def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.repo = self.tmp / "repo"
+        shutil.copytree(self._template_repo, self.repo)
+        self.base = self._base
         self.log = self.tmp / "cargo.log"
-        self.env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CARGO_LOG": str(self.log)}
+        self.env = {**os.environ, "PATH": f"{self._bin_dir}:{os.environ['PATH']}", "CARGO_LOG": str(self.log)}
 
     def write(self, path: str, text: str) -> None:
         target = self.repo / path
@@ -165,10 +280,12 @@ class RustWorkspacesTests(unittest.TestCase):
 
     # check
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_list_naming_every_workspace_passes(self) -> None:
         result = self.script("check")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_workspace_listed_as_run_and_skip_fails_the_check(self) -> None:
         path = ".github/rust-workspaces.toml"
         original = (self.repo / path).read_text()
@@ -180,12 +297,14 @@ class RustWorkspacesTests(unittest.TestCase):
         result = self.script("check")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_new_workspace_without_an_entry_fails_the_check(self) -> None:
         self.change("tools/new/Cargo.toml", '[package]\nname = "new"\n')
         result = self.script("check")
         self.assertEqual(result.returncode, 1)
         self.assertIn("tools/new is a Cargo workspace with no entry", result.stdout)
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_cargo_fuzz_workspace_needs_no_entry(self) -> None:
         self.change("cmux-tui/crates/fast/fuzz/Cargo.toml", '[package]\nname = "fast-fuzz"\n\n[workspace]\n')
         result = self.script("check")
@@ -195,6 +314,7 @@ class RustWorkspacesTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("tools/fuzz is a Cargo workspace with no entry", result.stdout)
 
+    @_fork_case("RustWorkspacesTests")
     def test_an_entry_that_is_not_a_workspace_fails_the_check(self) -> None:
         self.change(".github/rust-workspaces.toml", LIST + '\n[[workspace]]\nroot = "gvs"\nskip = "t"\n'
                     '\n[[workspace]]\nroot = "ws/crates/a"\nrun = true\n')
@@ -202,12 +322,14 @@ class RustWorkspacesTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("'ws/crates/a' in .github/rust-workspaces.toml is not a Cargo workspace root", result.stdout)
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_covered_by_workflow_must_name_the_root(self) -> None:
         self.change(".github/workflows/ws.yml", "# lints something else\n")
         result = self.script("check")
         self.assertEqual(result.returncode, 1)
         self.assertIn("ws: .github/workflows/ws.yml does not exist or does not name ws", result.stdout)
 
+    @_fork_case("RustWorkspacesTests")
     def test_an_entry_needs_exactly_one_way_of_being_checked(self) -> None:
         self.change(".github/rust-workspaces.toml", LIST.replace('args = ["--features", "x"]', 'skip = "both"')
                     + '\n[[workspace]]\nroot = "gvs"\nskip = "t"\n')
@@ -215,6 +337,7 @@ class RustWorkspacesTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("solo needs exactly one of", result.stdout)
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_key_a_merge_left_twice_fails_check_and_plan_naming_file_and_line(self) -> None:
         # cmux#58656: a merge left `url.workspace = true` twice in one Cargo.toml; cargo said
         # "duplicate key" and these steps died in a traceback. Every bad manifest gets one line.
@@ -230,41 +353,49 @@ class RustWorkspacesTests(unittest.TestCase):
 
     # plan
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_change_plans_every_workspace_using_it_by_path(self) -> None:
         # own uses a directly; solo uses b, which uses a (inherited from ws's manifest).
         self.change("ws/crates/a/src/lib.rs")
         self.assertEqual(self.planned(), ["ws/crates/own", "solo"])
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_path_dependency_manifest_change_plans_its_consumers(self) -> None:
         # Cargo metadata changes can invalidate a consumer's standalone lockfile
         # even when the dependency source itself is untouched.
         self.change("ws/crates/a/Cargo.toml", '[package]\nname = "a"\n\n[dependencies]\nserde = "1"\n')
         self.assertEqual(self.planned(), ["ws/crates/own", "solo"])
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_dev_dependency_of_a_dependency_does_not_reach_further(self) -> None:
         # b's tests use c, but solo only builds b's library.
         self.change("ws/crates/c/src/lib.rs")
         self.assertEqual(self.planned(), [])
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_change_inside_a_workspace_plans_only_it(self) -> None:
         self.change("solo/src/main.rs")
         self.assertEqual(self.planned(), ["solo"])
 
+    @_fork_case("RustWorkspacesTests")
     def test_the_manifest_a_dependency_inherits_from_plans_its_users(self) -> None:
         self.change("ws/Cargo.toml", '[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/own", "vendor/up"]\n\n'
                     '[workspace.dependencies]\na = { path = "crates/a", features = ["f"] }\nc = { path = "crates/c" }\n')
         # Both reach ws's members (own through a, solo through b and a).
         self.assertEqual(self.planned(), ["ws/crates/own", "solo"])
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_file_outside_every_workspace_and_its_reads_plans_nothing(self) -> None:
         self.change("docs/other.md", "more\n")
         self.assertEqual(self.planned(), [])
 
+    @_fork_case("RustWorkspacesTests")
     def test_any_file_in_a_workspace_plans_it_markdown_too(self) -> None:
         # A skill file is code here (include_str!), so no suffix is ignored.
         self.change("solo/skills/k/SKILL.md", "---\nname: broken\n")
         self.assertEqual(self.planned(), ["solo"])
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_virtual_workspaces_lockfile_or_toolchain_pin_plans_it(self) -> None:
         for path in ("vws/Cargo.lock", "vws/rust-toolchain.toml"):
             with self.subTest(path=path):
@@ -272,6 +403,7 @@ class RustWorkspacesTests(unittest.TestCase):
                 self.change(path, "# bumped\n")
                 self.assertEqual(self.planned(), ["vws"])
 
+    @_fork_case("RustWorkspacesTests")
     def test_files_read_from_elsewhere_in_the_tree_plan_their_readers(self) -> None:
         cases = {
             "schemas/s.json": ["solo"],          # include_str! relative to the source file
@@ -286,6 +418,7 @@ class RustWorkspacesTests(unittest.TestCase):
                 self.change(path, "{\"v\": 2}\n")
                 self.assertEqual(self.planned(), planned)
 
+    @_fork_case("RustWorkspacesTests")
     def test_reads_only_plans_a_workspace_only_for_a_file_it_reads_from_elsewhere(self) -> None:
         # A pull request into feat-cmux-next skips this workflow's jobs (affected-jobs.json pull_request_skip), so
         # #53827 changed DaemonLanePolicy.swift, which a cmux-next-ios/rust test include_str!s, and landed with that
@@ -328,6 +461,7 @@ class RustWorkspacesTests(unittest.TestCase):
         self.change(".github/rust-workspaces.toml", listed.read_text() + '\n[[workspace]]\nroot = "mw"\nrun = true\n')
         self.base = self.head()
 
+    @_fork_case("RustWorkspacesTests")
     def test_reads_only_checks_only_the_packages_that_read_the_change_and_their_users(self) -> None:
         # CMUX-1165 (Leo: "Yes, we can go deeper into tests and such"): a pull request changing a file one
         # cmux-next-ios/rust member's test include_str!s ran clippy and the tests of all eight members.
@@ -346,6 +480,7 @@ class RustWorkspacesTests(unittest.TestCase):
                 self.assertEqual([(job["root"], job["packages"]) for job in json.loads(result.stdout)],
                                  [("mw", packages)])
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_full_plan_checks_the_whole_workspace(self) -> None:
         # The push and the post-merge batch plan without --reads-only: every package, as before.
         self.mw()
@@ -354,6 +489,7 @@ class RustWorkspacesTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([job["packages"] for job in json.loads(result.stdout) if job["root"] == "mw"], [""])
 
+    @_fork_case("RustWorkspacesTests")
     def test_run_with_packages_selects_them_instead_of_the_workspace(self) -> None:
         self.mw()
         result = self.script("run", "mw", "--packages", "p q", env={**self.env, "FAKE_NEXTEST": "1"})
@@ -364,6 +500,7 @@ class RustWorkspacesTests(unittest.TestCase):
             ("mw", "test -p p -p q --doc"),
         ])
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_dependencys_own_tests_reads_are_not_its_users_inputs(self) -> None:
         # cmux-action-catalog's tests join CARGO_MANIFEST_DIR with "../../.." (the repository root) and then a path:
         # read as a read of the whole tree, every change planned cmux-app-ffi, the cloud server and three more
@@ -388,6 +525,7 @@ class RustWorkspacesTests(unittest.TestCase):
         self.change("bench/data.json", "{\"v\": 3}\n")
         self.assertEqual(self.planned(), ["ws/crates/own", "solo"])
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_root_reference_reads_what_its_comment_lists(self) -> None:
         # CARGO_MANIFEST_DIR/../../.. is the repository root: unannotated, every path reaches its reader (five
         # workspaces ran on 325 of 327 merged PRs, 2026-11-17); `// affected-reads:` names what it reads.
@@ -404,6 +542,22 @@ class RustWorkspacesTests(unittest.TestCase):
                 self.change(path, f"changed {i}\n")
                 self.assertEqual(self.planned(), planned)
 
+    @_fork_case("RustWorkspacesTests")
+    def test_root_reads_resolves_tracked_paths_on_sparse_checkout(self) -> None:
+        # Sparse plan checkouts omit non-Rust files from the worktree; root_reads must resolve tracked
+        # affected-reads targets via git ls-files instead of falling back to ".".
+        root = 'let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");\n'
+        self.change("ws/crates/own/tests/t.rs", f"// sparse\n// affected-reads: fixtures/f.json\n{root}")
+        self.base = self.head()
+        self.change("README.md", "changed\n")
+        (self.repo / "fixtures/f.json").unlink()
+        self.assertEqual(self.planned(), [])
+        self.base = self.head()
+        self.change("fixtures/f.json", "changed\n")
+        (self.repo / "fixtures/f.json").unlink()
+        self.assertEqual(self.planned(), ["ws/crates/own"])
+
+    @_fork_case("RustWorkspacesTests")
     def test_no_usable_base_or_a_list_change_plans_every_run_entry(self) -> None:
         everything = ["ws/crates/own", "solo", "term", "vws", "solo/tool", "vws/side"]
         for base in ("", "0" * 40, "f" * 40):
@@ -412,6 +566,7 @@ class RustWorkspacesTests(unittest.TestCase):
         self.change(".github/rust-workspaces.toml", LIST + '\n[[workspace]]\nroot = "gvs"\nskip = "changed"\n')
         self.assertEqual(self.planned(), everything)
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_path_inherited_two_hops_away_plans_its_users(self) -> None:
         """solo uses b, b inherits a from ws, and a inherits `far` from ws's [workspace.dependencies], a path outside
         ws's tree: a change to far is solo's (the cmux#41767 review's class: `{ workspace = true }` resolved through
@@ -431,6 +586,7 @@ class RustWorkspacesTests(unittest.TestCase):
                 self.assertIn("solo", planned)
                 self.assertIn("ws/crates/own", planned)
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_patched_crates_own_paths_plan_the_workspace_that_patches_it(self) -> None:
         """vws patches pz by path (as cmux-next-ios/rust patches smoltcp), and pz inherits q from its own
         workspace's [workspace.dependencies]: a change to q is vws's, like one to pz."""
@@ -449,6 +605,7 @@ class RustWorkspacesTests(unittest.TestCase):
                                                                      else "// changed\n"))
                 self.assertIn("vws", self.planned())
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_file_read_from_inside_a_nested_workspace_plans_its_reader(self) -> None:
         """solo include_str!s a file inside solo/tool, a workspace of its own under solo's tree: a change to that file
         is solo's too, since an explicit file read crosses the nested boundary (cmux#41767 review F2: read_paths
@@ -464,6 +621,7 @@ class RustWorkspacesTests(unittest.TestCase):
         self.assertIn("solo", planned)
         self.assertIn("solo/tool", planned)
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_change_in_a_nested_workspace_plans_only_it(self) -> None:
         """A Cargo.toml below a workspace with a [workspace] of its own, or in its `exclude`, is another workspace:
         a change there is not the outer one's (the cmux#41742 review's F1 class)."""
@@ -480,6 +638,7 @@ class RustWorkspacesTests(unittest.TestCase):
                                                                      else "// changed\n"))
                 self.assertEqual(self.planned(), planned)
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_member_beside_the_root_plans_the_root(self) -> None:
         # As cmux-app-ffi's workspace takes in ../cmux-rd-ffi: a member named with "../" and no path dependency on it.
         self.write("sib/root/Cargo.toml", '[package]\nname = "root"\n\n[workspace]\nmembers = ["../mem"]\n')
@@ -494,6 +653,7 @@ class RustWorkspacesTests(unittest.TestCase):
         self.assertEqual(self.planned(), ["sib/root"])
         self.assertEqual(self.script("check").returncode, 0)
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_member_beside_the_root_inherits_its_path_dependencies(self) -> None:
         # cmux#42082 review F1: mem sits under ws's tree, but names sib/root as its workspace; its
         # `{ workspace = true }` dependency resolves from sib/root's [workspace.dependencies], not ws's.
@@ -511,11 +671,13 @@ class RustWorkspacesTests(unittest.TestCase):
         self.change("sib/lib/src/lib.rs")
         self.assertIn("sib/root", self.planned())
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_nested_workspaces_reads_are_not_the_outer_ones(self) -> None:
         # solo/tool's source reads tokens/t.json; solo does not.
         self.change("tokens/t.json", "{\"v\": 3}\n")
         self.assertNotIn("solo", self.planned())
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_workspace_using_ghostty_vt_sys_is_planned_with_ghostty(self) -> None:
         self.change("gvs/src/lib.rs")
         result = self.script("plan", "--base", self.base)
@@ -527,6 +689,7 @@ class RustWorkspacesTests(unittest.TestCase):
         lines = self.log.read_text().splitlines() if self.log.exists() else []
         return [(Path(cwd).name, args) for cwd, args in (line.split("|", 1) for line in lines)]
 
+    @_fork_case("RustWorkspacesTests")
     def test_run_lints_every_target_then_tests_in_the_workspace(self) -> None:
         result = self.script("run", "solo")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -535,6 +698,7 @@ class RustWorkspacesTests(unittest.TestCase):
             ("solo", "test --workspace --features x"),
         ])
 
+    @_fork_case("RustWorkspacesTests")
     def test_with_nextest_the_tests_run_side_by_side_then_the_doctests(self) -> None:
         result = self.script("run", "ws/crates/own", env={**self.env, "FAKE_NEXTEST": "1"})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -544,6 +708,7 @@ class RustWorkspacesTests(unittest.TestCase):
             ("own", "test --locked --workspace --doc"),
         ])
 
+    @_fork_case("RustWorkspacesTests")
     def test_with_nextest_a_test_jobs_entry_runs_nextest_as_is(self) -> None:
         # cmux-next-ios/rust (test_jobs = 4) asked nextest for --no-run --message-format=json-render-diagnostics,
         # which nextest refuses (post-merge batch run 46246862008, job 141296532519).
@@ -558,6 +723,7 @@ class RustWorkspacesTests(unittest.TestCase):
             ("own", "test --locked --workspace --doc"),
         ])
 
+    @_fork_case("RustWorkspacesTests")
     def test_run_is_locked_when_the_workspace_tracks_a_lockfile(self) -> None:
         result = self.script("run", "ws/crates/own")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -566,6 +732,7 @@ class RustWorkspacesTests(unittest.TestCase):
             ("own", "test --locked --workspace"),
         ])
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_clippy_red_still_runs_the_tests_and_fails(self) -> None:
         result = self.script("run", "solo", env={**self.env, "FAIL_SUBCOMMAND": "clippy"})
         self.assertEqual(result.returncode, 1)
@@ -573,6 +740,7 @@ class RustWorkspacesTests(unittest.TestCase):
         self.assertIn("::error title=solo clippy::", result.stdout)
         self.assertIn("solo: red (clippy)", result.stdout)
 
+    @_fork_case("RustWorkspacesTests")
     def test_a_stale_lock_is_named_as_the_cause_and_an_ordinary_red_is_not(self) -> None:
         stale = self.script("run", "ws/crates/own", env={**self.env, "FAIL_SUBCOMMAND": "clippy", "STALE_LOCK": "1"})
         self.assertEqual(stale.returncode, 1)
@@ -588,6 +756,7 @@ class RustWorkspacesTests(unittest.TestCase):
         self.assertIn("` failed in ws/crates/own", red.stdout)
         self.assertNotIn("stale Cargo.lock", red.stdout + red.stderr)
 
+    @_fork_case("RustWorkspacesTests")
     def test_run_refuses_a_root_that_is_not_a_run_entry(self) -> None:
         result = self.script("run", "ws")
         self.assertEqual(result.returncode, 2)
@@ -650,6 +819,9 @@ class LockCheckGateTests(unittest.TestCase):
 
     def test_a_change_to_this_workflow_runs_these_tests(self) -> None:
         self.assertIn(r"workflows/rust-workspaces\.yml", self.WORKFLOW.read_text())
+
+
+_FORK_CLASSES["RustWorkspacesTests"] = RustWorkspacesTests
 
 
 if __name__ == "__main__":

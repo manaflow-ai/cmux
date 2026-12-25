@@ -114,11 +114,6 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
             steps([{ openGrid(app) }, { tap(app.buttons["New"].firstMatch, "New") },
                    { tap(label(app, contains: "New Terminal"), "New Terminal") }])
         },
-        // AgentChooser.swift:50, New Agent Chat With… while the Mac's agents load.
-        Place(id: "agent-chooser-loading", args: list + ["-cmux-mobile-task-catalog", "slow"], hold: 4) { app in
-            steps([{ openGrid(app) }, { tap(app.buttons["New"].firstMatch, "New") },
-                   { tap(label(app, contains: "New Agent Chat With"), "New Agent Chat With…") }])
-        },
         // AgentChatsGallery.swift:32 (the Chats list's first page on its way, AgentChatsScreen.swift:447's state).
         Place(id: "chats-first-page", args: ["-cmux-mobile-paged-lab", "agentchats:hold"], settle: 1, hold: 4),
         // PagedList.swift:494 in the Chats list: the next page that never comes.

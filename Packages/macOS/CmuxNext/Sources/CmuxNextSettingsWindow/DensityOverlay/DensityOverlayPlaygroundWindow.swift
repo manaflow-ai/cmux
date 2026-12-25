@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 public import CmuxNextDesign
 
 /// The Density Overlay Playground (`debug.densityOverlayPlayground`, DEV and NIGHTLY; Lawrence 2026-11-13, density

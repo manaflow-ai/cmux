@@ -9,7 +9,7 @@
 // (GitHub's too: `gh auth login` in a terminal tab). The controller is useSettingsSignIn.ts over
 // shared/signIn/useAccountSignIn.ts, the same one onboarding runs.
 import { useEffect } from "react";
-import { useSettingsSelector, useStore } from "../context";
+import { deepEqual, useSettingsSelector, useStore } from "../context";
 import { rememberAccountEmails } from "../../shared/accountLabels";
 import { ACCOUNT_ACTIONS, parseAccountRow, type AccountFamily } from "../../shared/signIn/accountSignIn";
 import { AccountSwitcher } from "../../shared/signIn/AccountSwitcher";
@@ -17,8 +17,13 @@ import { terminalSignIn, type SettingsSignIn } from "./useSettingsSignIn";
 
 export function AccountSignInSection({ signIn }: { signIn: SettingsSignIn }) {
   const store = useStore();
-  const settingsAccounts = useSettingsSelector((state) => state.accounts);
-  const listed = settingsAccounts?.signInAccounts;
+  const { listed, hasGithub } = useSettingsSelector(
+    (state) => ({
+      listed: state.accounts?.signInAccounts,
+      hasGithub: Boolean(state.accounts?.github),
+    }),
+    deepEqual,
+  );
   const start = (family: AccountFamily, account: string | null) =>
     signIn.begin(family, account, () => void store.runHarnesses(terminalSignIn(family, account)));
 
@@ -38,7 +43,7 @@ export function AccountSignInSection({ signIn }: { signIn: SettingsSignIn }) {
         signIn={signIn.running}
         busy={signIn.busy}
         look="inline"
-        hideAddFamilies={settingsAccounts?.github ? ["github"] : undefined}
+        hideAddFamilies={hasGithub ? ["github"] : undefined}
         onAdd={(family) => start(family, null)}
         onSignIn={(account) => start(account.family, account.id)}
         onUse={(account) => signIn.gesture(ACCOUNT_ACTIONS.switch, account)}

@@ -35,9 +35,12 @@ Run it: python3 tests/test_outbound_hosts.py. List the hosts and where they are:
 
 from __future__ import annotations
 
+import multiprocessing
+import os
 import re
 import subprocess
 import sys
+import threading
 import unittest
 from pathlib import Path
 
@@ -85,6 +88,12 @@ ROW = re.compile(r"^\|\s*`([^`]+)`\s*\|\s*([\w-]+)\s*\|\s*(.*?)\s*\|\s*$")
 PREFILTER = ("://", *(f".{tld}" for tld in BARE_TLDS))
 
 
+_BARE_TLDS_SET = frozenset(BARE_TLDS)
+_HOLE_RUN = re.compile(f"{HOLE}+")
+_SCAN_ROOT: Path | None = None
+_SCAN_RELS: list[str] | None = None
+
+
 def hosts_in(text: str, rel: str) -> dict[str, list[int]]:
     """{host: [line, ...]} for one file's source, comments blanked."""
     code = clean(text, Path(rel).suffix)
@@ -95,16 +104,25 @@ def hosts_in(text: str, rel: str) -> dict[str, list[int]]:
         if not RESERVED.search(host):
             out.setdefault(host, []).append(text.count("\n", 0, at) + 1)
 
-    built = PLACEHOLDER.sub(HOLE, code)  # a placeholder is on one line, so each match keeps its line
-    for m in URL.finditer(built):  # with placeholders out, "https://\\(token)@api.cmux.dev" gives its host
-        add(m.group(1), m.start(), built)
-    for m in BARE.finditer(code):
-        if m.group(2).split(".", 1)[0] not in BARE_TLDS:  # a reverse-DNS bundle id or log subsystem: com.cmuxterm.app
-            add(m.group(2), m.start())
-    for pattern in (URL_BUILT, BARE_BUILT):
-        for m in pattern.finditer(built):
-            if HOLE in m.group(pattern.groups):
-                add(re.sub(f"{HOLE}+", "*", m.group(pattern.groups)), m.start(), built)
+    built = PLACEHOLDER.sub(HOLE, code) if ("\\(" in code or "{" in code) else code
+    has_scheme = "://" in built
+    if has_scheme:
+        for m in URL.finditer(built):  # with placeholders out, "https://\\(token)@api.cmux.dev" gives its host
+            add(m.group(1), m.start(), built)
+    has_quote = '"' in code or "'" in code or "`" in code
+    if has_quote:
+        for m in BARE.finditer(code):
+            if m.group(2).split(".", 1)[0] not in _BARE_TLDS_SET:  # a reverse-DNS bundle id or log subsystem: com.cmuxterm.app
+                add(m.group(2), m.start())
+    if HOLE in built:
+        if has_scheme:
+            for m in URL_BUILT.finditer(built):
+                if HOLE in m.group(1):
+                    add(_HOLE_RUN.sub("*", m.group(1)), m.start(), built)
+        if has_quote:
+            for m in BARE_BUILT.finditer(built):
+                if HOLE in m.group(2):
+                    add(_HOLE_RUN.sub("*", m.group(2)), m.start(), built)
     return out
 
 
@@ -112,16 +130,20 @@ def candidate_files(root: Path) -> list[str]:
     argv = ["git", "-C", str(root), "grep", "-I", "-l", "-z", "-F"]
     for word in PREFILTER:
         argv += ["-e", word]
-    p = subprocess.run([*argv, "--", *SCAN["include"]], capture_output=True)
+    p = subprocess.run([*argv, "--", *SCAN["include"]], capture_output=True, timeout=60)
     if p.returncode not in (0, 1):
         raise RuntimeError(p.stderr.decode(errors="replace"))
     return sorted(rel for rel in p.stdout.decode().split("\0") if rel and in_scope(rel, SCAN))
 
 
-def scan(root: Path = ROOT) -> dict[str, dict[str, list[int]]]:
-    """{host: {file: [line, ...]}} across NEXT's source."""
-    found: dict[str, dict[str, list[int]]] = {}
-    for rel in candidate_files(root):
+def _scan_slice(args: tuple[int, int]) -> list[tuple[int, str, dict[str, list[int]]]]:
+    assert _SCAN_ROOT is not None and _SCAN_RELS is not None
+    start, stride = args
+    root = _SCAN_ROOT
+    rels = _SCAN_RELS
+    out: list[tuple[int, str, dict[str, list[int]]]] = []
+    for pos in range(start, len(rels), stride):
+        rel = rels[pos]
         path = root / rel
         if path.is_symlink() or not path.is_file():
             continue
@@ -129,7 +151,48 @@ def scan(root: Path = ROOT) -> dict[str, dict[str, list[int]]]:
             text = path.read_text()
         except (UnicodeDecodeError, OSError):
             continue
-        for host, lines in hosts_in(text, rel).items():
+        hosts = hosts_in(text, rel)
+        if hosts:
+            out.append((pos, rel, hosts))
+    return out
+
+
+def scan(root: Path = ROOT) -> dict[str, dict[str, list[int]]]:
+    """{host: {file: [line, ...]}} across NEXT's source."""
+    rels = candidate_files(root)
+    global _SCAN_ROOT, _SCAN_RELS
+    prev_root, prev_rels = _SCAN_ROOT, _SCAN_RELS
+    _SCAN_ROOT, _SCAN_RELS = root, rels
+    try:
+        try:
+            cpus = len(os.sched_getaffinity(0))
+        except (AttributeError, OSError):
+            cpus = os.cpu_count() or 1
+        workers = min(cpus, 8)
+        if (
+            len(rels) >= 64
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_slice", None) is _scan_slice
+        ):
+            slices = [(w, workers) for w in range(workers)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_slice, slices)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_slice((0, 1))]
+        else:
+            parts = [_scan_slice((0, 1))]
+    finally:
+        _SCAN_ROOT, _SCAN_RELS = prev_root, prev_rels
+    rows = [item for part in parts for item in part]
+    rows.sort(key=lambda item: item[0])
+    found: dict[str, dict[str, list[int]]] = {}
+    for _, rel, hosts in rows:
+        for host, lines in hosts.items():
             found.setdefault(host, {})[rel] = lines
     return found
 

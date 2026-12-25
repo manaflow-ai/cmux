@@ -12,7 +12,7 @@ import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../u
 import { DeviceSignInCard, ProviderMark } from "../../shared/signIn/DeviceSignInCard";
 import { ACCOUNT_ACTIONS, parseAccountRow } from "../../shared/signIn/accountSignIn";
 import { useSignInStrings } from "../../shared/signIn/strings";
-import { useRowState, useSettingsRouter, useSettingsSelector, useStore } from "../context";
+import { deepEqual, useRowState, useSettingsRouter, useSettingsSelector, useStore } from "../context";
 import { Icon } from "../icons";
 import type { GitHubConnectionState, GitHubIdentity } from "../ops";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
@@ -102,8 +102,13 @@ export function GitHubAccountsCard({
   hideCli?: boolean;
   footer?: ReactNode;
 }) {
-  const accounts = useSettingsSelector((state) => state.accounts);
-  const github = accounts?.github;
+  const { github, signInAccounts } = useSettingsSelector(
+    (state) => ({
+      github: state.accounts?.github,
+      signInAccounts: hideCli ? undefined : state.accounts?.signInAccounts,
+    }),
+    deepEqual,
+  );
   const store = useStore();
   const router = useSettingsRouter();
   const strings = useSignInStrings();
@@ -113,7 +118,7 @@ export function GitHubAccountsCard({
 
   const cliRows = hideCli
     ? []
-    : (accounts?.signInAccounts ?? []).flatMap((raw) => parseAccountRow(raw) ?? []).filter((row) => row.family === "github");
+    : (signInAccounts ?? []).flatMap((raw) => parseAccountRow(raw) ?? []).filter((row) => row.family === "github");
   // One row per App installation even when the backend reports it twice (older hosts send the raw list).
   const deduped = github ? { ...github, connections: dedupeGitHubConnections(github.connections) } : github;
   const joined = githubIdentities(deduped, cliRows);
@@ -306,7 +311,8 @@ export function GitHubAccountsCard({
         })}
 
         {hideCli ? (
-          github && (signedOutOfCmux || canInstallApp) && (
+          github &&
+          (signedOutOfCmux || canInstallApp) && (
             <div className="row accounts-row accounts-row-action" data-github-app="">
               <div className="row-main">
                 <div className="row-label">
@@ -343,57 +349,57 @@ export function GitHubAccountsCard({
           )
         ) : (
           <>
-          <div className="row accounts-row accounts-row-action" data-sign-in-add="github">
-            <div className="row-main">
-              <div className="row-label">
-                {identities.length === 0 && (
-                  <div className="row-title" data-github-empty="">
-                    {t("settingsPage.github.empty")}
+            <div className="row accounts-row accounts-row-action" data-sign-in-add="github">
+              <div className="row-main">
+                <div className="row-label">
+                  {identities.length === 0 && (
+                    <div className="row-title" data-github-empty="">
+                      {t("settingsPage.github.empty")}
+                    </div>
+                  )}
+                  <div className="row-help">
+                    {signedOutOfCmux && github ? github.detail : t("settingsPage.github.add.detail")}
                   </div>
-                )}
-                <div className="row-help">
-                  {signedOutOfCmux && github ? github.detail : t("settingsPage.github.add.detail")}
+                </div>
+                <div className="row-control accounts-buttons">
+                  <Menu>
+                    <MenuButton
+                      className="ui-btn button accounts-connect-btn"
+                      variant="ghost"
+                      aria-haspopup="menu"
+                      data-menu="github-add"
+                      disabled={Boolean(signIn.running)}
+                    >
+                      {t("settingsPage.github.add")}
+                    </MenuButton>
+                    <MenuPopup align="end">
+                      <MenuItem
+                        data-value="cli"
+                        subtitle={t("settingsPage.github.add.cliDetail")}
+                        onSelect={() => startCliSignIn(null)}
+                      >
+                        {t("settingsPage.github.add.cli")}
+                      </MenuItem>
+                      {github && (
+                        <MenuItem
+                          data-value="app"
+                          disabled={!canInstallApp}
+                          subtitle={signedOutOfCmux ? github.detail : t("settingsPage.github.add.appDetail")}
+                          onSelect={installApp}
+                        >
+                          {t("settingsPage.github.add.app")}
+                        </MenuItem>
+                      )}
+                    </MenuPopup>
+                  </Menu>
                 </div>
               </div>
-              <div className="row-control accounts-buttons">
-                <Menu>
-                  <MenuButton
-                    className="ui-btn button accounts-connect-btn"
-                    variant="ghost"
-                    aria-haspopup="menu"
-                    data-menu="github-add"
-                    disabled={Boolean(signIn.running)}
-                  >
-                    {t("settingsPage.github.add")}
-                  </MenuButton>
-                  <MenuPopup align="end">
-                    <MenuItem
-                      data-value="cli"
-                      subtitle={t("settingsPage.github.add.cliDetail")}
-                      onSelect={() => startCliSignIn(null)}
-                    >
-                      {t("settingsPage.github.add.cli")}
-                    </MenuItem>
-                    {github && (
-                      <MenuItem
-                        data-value="app"
-                        disabled={!canInstallApp}
-                        subtitle={signedOutOfCmux ? github.detail : t("settingsPage.github.add.appDetail")}
-                        onSelect={installApp}
-                      >
-                        {t("settingsPage.github.add.app")}
-                      </MenuItem>
-                    )}
-                  </MenuPopup>
-                </Menu>
-              </div>
+              {showNewSignIn && running && (
+                <div className="accounts-body accounts-body-flush">
+                  <DeviceSignInCard family="github" view={running.view} look="inline" {...signIn.card} />
+                </div>
+              )}
             </div>
-            {showNewSignIn && running && (
-              <div className="accounts-body accounts-body-flush">
-                <DeviceSignInCard family="github" view={running.view} look="inline" {...signIn.card} />
-              </div>
-            )}
-          </div>
 
             <div className="row accounts-row accounts-row-action" data-github-cloud-summary="">
               <div className="row-main">

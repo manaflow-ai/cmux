@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Band edits (`SidebarLayoutOp`: the section and item actions of menus,
 /// the palette, the CLI and a section header drag) as document ops while

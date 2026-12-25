@@ -4,7 +4,7 @@
 //! answered only when some other call happened to wake it: carried_steer
 //! made none and timed out on every Linux run (3 of its 4 tests).
 
-mod common;
+use crate::common;
 
 use std::time::{Duration, Instant};
 

@@ -33,6 +33,7 @@ export type LayoutShiftEntrySample = {
   value: number;
   hadRecentInput: boolean;
   startTime: number;
+  sources?: string[];
 };
 
 export type AnchorRectDelta = {

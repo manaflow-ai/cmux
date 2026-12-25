@@ -164,7 +164,11 @@ pub fn repositories(roots: &[PathBuf], extra: &[PathBuf], guarded: &Guarded) -> 
     for root in roots {
         candidates.push(root.clone());
         if let Ok(entries) = std::fs::read_dir(root) {
-            let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+            let mut children: Vec<PathBuf> = entries
+                .flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir() || t.is_symlink()))
+                .map(|e| e.path())
+                .collect();
             children.sort();
             candidates.extend(children);
         }
@@ -1477,36 +1481,7 @@ fn populated_submodules(root: &Path, overrides: &[Override]) -> Result<Vec<Strin
         .collect())
 }
 
-/// The bytes of `entries` (relative files or folders under `root`), and
-/// the first nested repository among them.
-fn data_bytes<'a>(
-    root: &Path,
-    entries: impl Iterator<Item = &'a String>,
-    deadline: Instant,
-) -> (u64, Option<String>) {
-    let mut total = 0u64;
-    let mut nested = None;
-    let mut stack: Vec<PathBuf> =
-        entries.map(|entry| root.join(entry.trim_end_matches('/'))).collect();
-    while let Some(path) = stack.pop() {
-        if Instant::now() >= deadline {
-            // Unknown is too much: refuse rather than archive blind.
-            return (u64::MAX, nested);
-        }
-        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
-        if meta.is_dir() {
-            if path.join(".git").exists() && nested.is_none() {
-                nested = path.strip_prefix(root).ok().map(|p| p.display().to_string());
-            }
-            if let Ok(children) = std::fs::read_dir(&path) {
-                stack.extend(children.flatten().map(|child| child.path()));
-            }
-        } else {
-            total = total.saturating_add(meta.len());
-        }
-    }
-    (total, nested)
-}
+use crate::inventory_fs::data_bytes;
 
 /// The newest of HEAD's last reflog entry, the index, the top folder,
 /// anything in the private git folder and the changed files (`git gc`
@@ -1532,38 +1507,7 @@ fn last_activity<'a>(
     newest
 }
 
-/// The most entries of a private git folder whose times are read.
-const MAX_GIT_DIR_ENTRIES: usize = 2000;
-
-/// The newest file anywhere in a worktree's private git folder (`HEAD`,
-/// `index`, `ORIG_HEAD`, its own refs, the owner record). Files only:
-/// folder times move with lock files any git run makes and removes, gc's
-/// included. `logs/` is left out for the same reason (gc rewrites reflogs);
-/// `logs/HEAD`'s last entry counts by its own time.
-fn newest_file_under(git_dir: &Path) -> u64 {
-    let mut newest = 0;
-    let mut stack = vec![git_dir.to_path_buf()];
-    let mut read = 0;
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten() {
-            read += 1;
-            if read > MAX_GIT_DIR_ENTRIES {
-                return newest;
-            }
-            let path = entry.path();
-            let Ok(kind) = entry.file_type() else { continue };
-            if kind.is_dir() {
-                if path != git_dir.join("logs") {
-                    stack.push(path);
-                }
-            } else if kind.is_file() {
-                newest = newest.max(mtime_ms(&path));
-            }
-        }
-    }
-    newest
-}
+use crate::inventory_fs::newest_file_under;
 
 /// The newest change to `branch`'s refs in the common folder: the local
 /// branch and its remote-tracking refs of the same name, each by its loose
@@ -1592,16 +1536,7 @@ fn branch_activity(common_dir: &Path, branch: Option<&str>) -> u64 {
         .unwrap_or(0)
 }
 
-/// The time, in milliseconds, of the last entry of a reflog.
-pub(crate) fn reflog_time(path: &Path) -> Option<u64> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let line = text.lines().rev().find(|line| !line.trim().is_empty())?;
-    let (identity, _) = line.split_once('\t').unwrap_or((line, ""));
-    let mut parts = identity.rsplitn(3, ' ');
-    let _zone = parts.next()?;
-    let seconds: u64 = parts.next()?.parse().ok()?;
-    Some(seconds.saturating_mul(1000))
-}
+pub(crate) use crate::inventory_fs::reflog_time;
 
 pub(crate) fn mtime_ms(path: &Path) -> u64 {
     std::fs::symlink_metadata(path)

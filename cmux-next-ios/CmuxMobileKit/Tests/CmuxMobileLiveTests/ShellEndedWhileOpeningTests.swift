@@ -90,6 +90,17 @@ import Testing
         #expect(try tabs(.kept)?.hasEndedShell == true)
     }
 
+    /// A parked terminal says so (`isParked`): a grid card never reads its screen, which would
+    /// start its shell on the Mac for a preview. No other state reads parked.
+    @Test func onlyAParkedTerminalReadsParked() throws {
+        let tabs = { (t: Terminal) in try Self.workspaces(t).first { $0.id == "ws-a" }?.tabs.first }
+        #expect(try tabs(.parked)?.isParked == true)
+        #expect(try tabs(.starting)?.isParked == false)
+        #expect(try tabs(.running)?.isParked == false)
+        #expect(try tabs(.ended)?.isParked == false)
+        #expect(try tabs(.kept)?.isParked == false)
+    }
+
     /// Warm switch: the list is live (the phone shows `ws-b`), the person opens `ws-a`, whose
     /// focused terminal the Mac parked; the page's attach starts it.
     @Test func warmSwitchToAParkedTerminalNeverShowsTheOverlay() throws {

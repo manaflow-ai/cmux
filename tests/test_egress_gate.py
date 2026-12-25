@@ -34,9 +34,12 @@ Print the count: --json.
 from __future__ import annotations
 
 import json
+import multiprocessing
+import os
 import re
 import subprocess
 import sys
+import threading
 import unittest
 from pathlib import Path
 
@@ -82,12 +85,21 @@ FORMS = {
 }
 COMPILED = {ext: re.compile("|".join(f"(?P<{k.replace('-', '_')}>{v})" for k, v in forms.items()))
             for ext, forms in FORMS.items()}
+# Lossless ASCII prefilter substrings: every pattern in FORMS[ext] requires at least one,
+# and clean() only replaces comments/#[cfg(test)] with spaces (never joins tokens).
+_NEEDLES = {
+    ".rs": ("reqwest::", "Client::builder()", "connect_async", "ureq::"),
+    ".swift": ("URLSession", ".shared", "NWConnection(", ".webSocketTask("),
+}
+_NEEDLES_B = {ext: tuple(s.encode("ascii") for s in ns) for ext, ns in _NEEDLES.items()}
 
 
 def sites_in(text: str, rel: str) -> dict[str, int]:
     """{form: count} for one file's source, comments and test modules blanked."""
     ext = Path(rel).suffix
     if ext not in COMPILED:
+        return {}
+    if not any(n in text for n in _NEEDLES[ext]):
         return {}
     out: dict[str, int] = {}
     for m in COMPILED[ext].finditer(clean(text, ext)):
@@ -110,13 +122,72 @@ def found_in(texts: dict[str, str]) -> dict[str, dict[str, int]]:
     return found
 
 
+_SCAN_ROOT: Path | None = None
+_SCAN_RELS: list[str] | None = None
+
+
+def _scan_slice(args: tuple[int, int]) -> list[tuple[int, str, dict[str, int]]]:
+    assert _SCAN_ROOT is not None and _SCAN_RELS is not None
+    start, stride = args
+    root = _SCAN_ROOT
+    rels = _SCAN_RELS
+    out: list[tuple[int, str, dict[str, int]]] = []
+    for pos in range(start, len(rels), stride):
+        rel = rels[pos]
+        path = root / rel
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            continue
+        ext = Path(rel).suffix
+        if not any(n in raw for n in _NEEDLES_B[ext]):
+            continue
+        got = sites_in(raw.decode("utf-8", errors="replace"), rel)
+        if got:
+            out.append((pos, rel, dict(sorted(got.items()))))
+    return out
+
+
 def scan(root: Path = ROOT) -> dict[str, dict[str, int]]:
     """{file: {form: count}} for every ungated outbound site in NEXT's source."""
-    p = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *SCAN["include"]], capture_output=True)
+    p = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *SCAN["include"]],
+                       capture_output=True, timeout=60)
     if p.returncode != 0:
         raise RuntimeError(p.stderr.decode(errors="replace"))
-    rels = [r for r in p.stdout.decode().split("\0") if r and scanned(r)]
-    return found_in(guard_delta.text_at_head(rels, root, errors="replace"))
+    rels = sorted(r for r in p.stdout.decode().split("\0") if r and scanned(r))
+    global _SCAN_ROOT, _SCAN_RELS
+    prev_root, prev_rels = _SCAN_ROOT, _SCAN_RELS
+    _SCAN_ROOT, _SCAN_RELS = root, rels
+    try:
+        try:
+            cpus = len(os.sched_getaffinity(0))
+        except (AttributeError, OSError):
+            cpus = os.cpu_count() or 1
+        workers = min(cpus, 8)
+        if (
+            len(rels) >= 64
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_slice", None) is _scan_slice
+        ):
+            slices = [(w, workers) for w in range(workers)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_slice, slices)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_slice((0, 1))]
+        else:
+            parts = [_scan_slice((0, 1))]
+    finally:
+        _SCAN_ROOT, _SCAN_RELS = prev_root, prev_rels
+    rows = [item for part in parts for item in part]
+    rows.sort(key=lambda item: item[0])
+    return {rel: got for _, rel, got in rows}
 
 
 def change_problems(base: str, paths: list[str], listed: dict[str, dict[str, int]],

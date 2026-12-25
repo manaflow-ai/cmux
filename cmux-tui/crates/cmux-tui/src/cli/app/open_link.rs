@@ -11,6 +11,11 @@
 //! on its first line (`cmux`, `system`, `chrome@Work`), which this sends back
 //! as the request's `target`. A command that fails fails the open, so the
 //! bundled `cmux-open-url` falls back to the default browser.
+//!
+//! An agent's link refused under `browser.agents.openSignedOut` (its error's
+//! `data.setting` names the setting) exits [`NO_FALLBACK_EXIT`]: the shims then
+//! print the refusal and do not hand the link to the system browser, where the
+//! person is signed in.
 
 use std::io::Write;
 use std::os::unix::net::UnixStream;
@@ -21,6 +26,15 @@ use serde_json::{Value, json};
 use super::open::OpenRequest;
 use super::{GlobalArgs, failure, wait};
 use cmux_json::JsonSet as _;
+
+/// The exit status of an open the app refused with no fallback (an agent's
+/// link under `browser.agents.openSignedOut`); `cmux-open-url` reads it.
+pub(super) const NO_FALLBACK_EXIT: i32 = 4;
+
+/// Whether the app's `error` forbids the shims' system-browser fallback.
+fn forbids_fallback(error: &Value) -> bool {
+    error.pointer("/data/setting").and_then(Value::as_str) == Some("browser.agents.openSignedOut")
+}
 
 pub(super) fn run(global: &GlobalArgs, stream: &mut UnixStream, request: OpenRequest) -> i32 {
     let timeout = Some(request.timeout());
@@ -64,7 +78,10 @@ fn send(
 ) -> Result<Value, i32> {
     match wait::request(global, stream, "browser.open_link", params, timeout) {
         Ok(Ok(result)) => Ok(result),
-        Ok(Err(error)) => Err(super::super::wire::print_operation_error(&error, global.output)),
+        Ok(Err(error)) => {
+            let code = super::super::wire::print_operation_error(&error, global.output);
+            Err(if forbids_fallback(&error) { NO_FALLBACK_EXIT } else { code })
+        }
         Err(error) => Err(super::super::wire::print_local_error(&error, global.output, 3)),
     }
 }
@@ -106,3 +123,15 @@ pub(super) fn run_hook(command: &str, url: &str, callers: &str) -> Result<Option
 #[cfg(test)]
 #[path = "open_link_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod no_fallback_tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_signed_out_refusal_forbids_the_fallback() {
+        let refusal = json!({"code": "agent_signed_out", "data": {"setting": "browser.agents.openSignedOut"}});
+        assert!(forbids_fallback(&refusal));
+        assert!(!forbids_fallback(&json!({"code": "not_found"})));
+    }
+}

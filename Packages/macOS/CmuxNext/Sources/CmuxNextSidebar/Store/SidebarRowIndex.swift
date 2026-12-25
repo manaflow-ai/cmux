@@ -140,10 +140,21 @@ extension SidebarListView {
         return removal.section.id == id || removal.insertion?.section.id == id
     }
 
+    /// Lightweight options for in-place row patches: avoids structural-only work (`blockHeights`, `settledChats`,
+    /// `workspaceKeycaps`, full `parentTitles`) that `patchRowsNow` never reads.
+    func patchRowOptions(drawnTree: SidebarSessionTreeState?) -> SidebarLayoutOptions {
+        var o = SidebarRowPatchOptions.make(from: model)
+        o.pullRequests = SidebarSessionTree.shared.pullRequests
+        o.sessionTree = drawnTree
+        return o
+    }
+
     /// Patches each row in place; true when one row's height changed.
     func patchRowsNow(_ patched: [SidebarWorkspace]) -> Bool {
         spacePages.cachesTookChange(at: model.structureRevision)
+        let drawnTree = SidebarSessionTree.shared.drawn(keeping: model.keptStartedRows)
         var options: SidebarLayoutOptions?
+        var resolvedMetrics: SidebarLayoutMetrics?
         var heightChanged = false
         let shownCard = hoverCard.shownID
         let shownGroupCard = hoverCard.shownGroupID
@@ -185,25 +196,33 @@ extension SidebarListView {
             if cardChanged, shownCard == ws.id { hoverCards.contentChanged(WorkspaceHoverCardController.targetID(ws.id)) }
             // An agent-started session that began or stopped waiting on the person shows or hides again
             // (`SidebarSessionTreeState.hidesStarted`): the list lays out, whether it draws the row now or not.
-            if SidebarSessionTree.shared.drawn(keeping: model.keptStartedRows)?.patchChangesHidden(from: previous, to: ws) == true {
+            if drawnTree?.patchChangesHidden(from: previous, to: ws) == true {
                 heightChanged = true
                 continue
             }
             guard let row = displayed.row(for: .workspace(ws.id)), let section = sections[row.section] else {
                 // A session a folded parent hides: the parent's roll-up counts its state, so the list lays out
                 // again when that state moves, not on each step or title it reports.
-                if SidebarSessionTree.shared.drawn?.patchChangesRollUp(from: previous, to: ws, lists: model.listsHolding(ws.id)) == true {
+                if drawnTree?.patchChangesRollUp(from: previous, to: ws, lists: model.listsHolding(ws.id)) == true {
                     heightChanged = true
                     pendingHeights = (nil, [:]) // the parent's row changes: no height splice shows it
                 }
                 continue
             }
-            let o = options ?? self.options(includeGap: true)
-            options = o
+            if options == nil {
+                let built = patchRowOptions(drawnTree: drawnTree)
+                options = built
+                resolvedMetrics = metrics.resolved(for: built)
+            }
+            if let parentID = drawnTree?.parents[ws.id], options?.parentTitles[ws.id] == nil,
+               let title = model.workspace(parentID)?.title {
+                options?.parentTitles[ws.id] = title
+            }
+            guard let o = options, let m = resolvedMetrics else { continue }
             var content = o.rowContent(ws, machine: SidebarLayout.machineLabel(section, options: o))
+            content.keycap = row.content?.keycap // a patch moves no row: its Cmd-digit stays as laid out
             content.treeDepth = row.content?.treeDepth ?? 0 // a patch moves no row: it stays where the tree put it
             (content.treeFold, content.rollUp) = (row.content?.treeFold, row.content?.rollUp) // and keeps its chevron and roll-up
-            let m = metrics.resolved(for: o)
             guard m.height(for: content) == row.height else {
                 heightChanged = true
                 // The first height change since the last reload names the full layout it changes; a later one keeps it.

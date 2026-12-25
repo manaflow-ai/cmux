@@ -5,9 +5,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// This process's build id (git short hash and date, acpmux-build-id). The
 /// cmux-tui binary and the shipped standalone acpmux (acpmux-standalone)
 /// install it at start (`install_build`) and build this crate without the
-/// `build-id` feature, so a new stamp does not recompile it. With the feature
-/// (this package's own `acpmux` binary, this crate's tests)
-/// the stamped value is the default. Without either, `unstamped`.
+/// opt-in `build-id` feature, so a new commit stamp does not recompile this
+/// library or its unit tests. With `--features build-id`, the stamped value is
+/// the default. Without either, `unstamped`.
 pub fn build() -> &'static str {
     INSTALLED_BUILD.get().copied().unwrap_or_else(default_build)
 }

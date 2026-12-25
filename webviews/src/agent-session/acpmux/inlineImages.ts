@@ -19,9 +19,11 @@ const CODE = /(^|\n)(`{3,}(?!`)|~{3,}(?!~))[^\n]*\n[\s\S]*?(?:\n\2[^\n]*(?=\n|$)
 
 /// Applies `edit` to the parts of `text` outside code.
 function outsideCode(text: string, edit: (prose: string) => string): string {
+  if (!text.includes("`") && !text.includes("~~~")) return edit(text);
   let out = "";
   let at = 0;
-  for (const code of text.matchAll(CODE)) {
+  CODE.lastIndex = 0;
+  for (let code = CODE.exec(text); code !== null; code = CODE.exec(text)) {
     out += edit(text.slice(at, code.index)) + code[0];
     at = code.index + code[0].length;
   }
@@ -35,10 +37,11 @@ export function liftInlineImages(
   text: string,
   attachments: ComposerAttachment[] = [],
 ): { text: string; attachments: ComposerAttachment[] } {
-  if (!text.includes("data:")) return { text, attachments };
+  if (!text.includes("![") || !text.includes("data:")) return { text, attachments };
   const lifted: ComposerAttachment[] = [];
-  const rest = outsideCode(text, (prose) =>
-    prose.replace(MARKDOWN_DATA_IMAGE, (match, alt: string, type: string, _params: string, data: string) => {
+  const rest = outsideCode(text, (prose) => {
+    if (!prose.includes("![")) return prose;
+    return prose.replace(MARKDOWN_DATA_IMAGE, (match, alt: string, type: string, _params: string, data: string) => {
       const mimeType = type.toLowerCase();
       const clean = data.replace(/\s+/g, "");
       if (!LIFTED_TYPES.has(mimeType) || !clean) return match;
@@ -51,8 +54,8 @@ export function liftInlineImages(
         data: clean,
       });
       return "";
-    }),
-  );
+    });
+  });
   if (!lifted.length) return { text, attachments };
   return { text: rest.trim() ? rest : "", attachments: [...attachments, ...lifted] };
 }
@@ -61,9 +64,10 @@ export function liftInlineImages(
 /// brackets and any other URI as `[label]`, so the transcript never draws pages of base64.
 export function withoutDataUris(text: string, label: string): string {
   if (!text.includes("data:")) return text;
-  return text
-    .replace(MARKDOWN_DATA_IMAGE, (_match, alt: string) => `[${alt.trim() || label}]`)
-    .replace(BARE_DATA_URI, `[${label}]`);
+  const withoutMd = text.includes("![")
+    ? text.replace(MARKDOWN_DATA_IMAGE, (_match, alt: string) => `[${alt.trim() || label}]`)
+    : text;
+  return withoutMd.replace(BARE_DATA_URI, `[${label}]`);
 }
 
 /// Any markdown image (`![alt](src "title")`, whatever its source) outside code.
@@ -75,6 +79,6 @@ const MARKDOWN_IMAGE = /!\[[^\]\n]*\]\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)/g;
 /// (Leo 2026-10-21: "copying and pasting images straight puts weird things in composer").
 export function withoutMarkdownImages(text: string): string {
   if (!text.includes("![")) return text;
-  const rest = outsideCode(text, (prose) => prose.replace(MARKDOWN_IMAGE, ""));
+  const rest = outsideCode(text, (prose) => (prose.includes("![") ? prose.replace(MARKDOWN_IMAGE, "") : prose));
   return rest.trim() ? rest : "";
 }

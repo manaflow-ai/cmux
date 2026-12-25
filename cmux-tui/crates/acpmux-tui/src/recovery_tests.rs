@@ -83,9 +83,8 @@ async fn recovery_attach_stops_on_a_non_advancing_page() {
 }
 
 #[tokio::test]
-async fn a_removed_steer_row_keeps_folds_on_their_rows() {
-    // A steer re-run at turn end replaces its steer row (transcript.rs): the folds a
-    // person flipped below that row move up with their rows.
+async fn a_rerun_steer_keeps_its_row_and_folds() {
+    // The re-run updates the steer in place, so folds on and around it stay put.
     let (mut app, _) = super::interaction_tests::app().await;
     let id = "test-session";
     let mux = |seq: u64, kind: &str, msg: Value| json!({"sessionId": id, "seq": seq, "at": 1_000 + seq, "dir": "mux", "kind": kind, "msg": msg});
@@ -109,11 +108,12 @@ async fn a_removed_steer_row_keeps_folds_on_their_rows() {
     ] {
         app.on_notification(method::MUX_EVENT, e);
     }
-    assert!(matches!(app.transcripts[id].items[2], Item::Thought { .. }));
-    app.toggled.insert(
-        id.into(),
-        [Toggle::Turn(0), Toggle::Turn(1), Toggle::Item(2)].into_iter().collect(),
-    );
+    let items = &app.transcripts[id].items;
+    assert!(matches!(items.get(1), Some(Item::User { steer: true, .. })));
+    assert!(matches!(items.get(2), Some(Item::Thought { .. })));
+    let folds =
+        std::collections::HashSet::from([Toggle::Turn(0), Toggle::Turn(1), Toggle::Item(2)]);
+    app.toggled.insert(id.into(), folds.clone());
 
     app.on_notification(
         method::MUX_EVENT,
@@ -121,12 +121,18 @@ async fn a_removed_steer_row_keeps_folds_on_their_rows() {
     );
 
     let items = &app.transcripts[id].items;
-    assert!(matches!(items[1], Item::Thought { .. }), "{items:?}");
-    assert_eq!(
-        app.toggled[id],
-        [Toggle::Turn(0), Toggle::Item(1)].into_iter().collect(),
-        "the thought's fold moved with it; the removed row's fold is gone"
+    assert!(
+        matches!(
+            items.as_slice(),
+            [
+                Item::User { text: first, .. },
+                Item::User { text: second, steer: false, queued: false },
+                Item::Thought { text }
+            ] if first == "go" && second == "also" && text == "thinking"
+        ),
+        "{items:?}"
     );
+    assert_eq!(app.toggled.get(id), Some(&folds));
 }
 
 fn older_user(seq: u64, text: &str) -> Value {

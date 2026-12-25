@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import CmuxMobileSupport
 import UIKit
 
 /// Messages-style edit: the transcript blurs, the message becomes an editable
@@ -6,7 +7,8 @@ import UIKit
 /// left that reverts and a blue checkmark on the right that saves. The
 /// composer and its draft are left alone.
 final class MessageEditOverlay: UIView, UITextViewDelegate {
-    let textView = UITextView()
+    /// Grows to `maxFieldHeight`, then scrolls with no indicator (`ComposerScrollingTextView`).
+    let textView = ComposerScrollingTextView(frame: .zero, textContainer: nil)
     private let blur = UIVisualEffectView(effect: nil)
     private let field = UIView()
     private let cancelButton = UIButton(type: .system)

@@ -2151,6 +2151,8 @@ export type Workspace = {
   "key"?: string;
   /** What the workspace is. */
   "kind"?: "normal" | "home" | "app";
+  /** workspace-label-v1: the name the workspace's sidebar row shows, as the frontend drawing it published it (set-workspace-label). In memory only. */
+  "label"?: (string) | null;
   /** The person marked the workspace unread. */
   "marked_unread"?: boolean;
   "name": string;

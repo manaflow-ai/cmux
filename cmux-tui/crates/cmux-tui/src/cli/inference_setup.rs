@@ -320,6 +320,7 @@ impl Machine<'_> {
             local_only: false,
             max_bytes: None,
             answer_within_ms: None,
+            cloud_backend: None,
         };
         let (_, mut answer) = perform(&self.http, &request, now_ms).await;
         if answer.status == 401 && self.renew().await {

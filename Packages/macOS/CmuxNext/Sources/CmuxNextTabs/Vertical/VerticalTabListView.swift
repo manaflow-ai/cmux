@@ -66,6 +66,7 @@ public final class VerticalTabListView: NSView {
     let hoverTimer = DemandTimer(owner: "VerticalTabList.hoverExpand")
     private(set) lazy var selectionEscape = VerticalTabSelectionEscape(list: self)
     private var trackingArea: NSTrackingArea?
+    private var shadowPathCache = TabShadowPathCache()
     var lastSelectedID: TabID?
     var accessibilityRows: [TabID: TabAccessibilityElement] = [:]
     var accessibilityFramesDirty = false
@@ -169,12 +170,14 @@ public final class VerticalTabListView: NSView {
     public override func layout() {
         super.layout()
         if listLayout.width != bounds.width || listLayout.iconsOnly == showsTitles { relayout() }
+        updateExpandedShadowPath()
     }
 
     public override func setFrameSize(_ newSize: NSSize) {
         let changed = newSize.width != frame.width
         super.setFrameSize(newSize)
         if changed { relayout() } else { clampScroll() }
+        updateExpandedShadowPath()
     }
 
     /// Builds the rows for the current model, width and collapse state, then redraws.
@@ -262,6 +265,12 @@ public final class VerticalTabListView: NSView {
         layer.shadowOpacity = isHoverExpanded ? 0.25 : 0
         layer.shadowRadius = isHoverExpanded ? Metrics.space3 : 0
         layer.shadowOffset = .zero
+        updateExpandedShadowPath()
+    }
+
+    private func updateExpandedShadowPath() {
+        guard let layer else { return }
+        shadowPathCache.update(layer: layer, active: isHoverExpanded, cornerRadius: 0)
     }
 
     /// Ends the hover expansion once the pointer is no longer over the list (after a menu or drag).

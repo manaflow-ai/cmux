@@ -57,7 +57,7 @@ public struct BrowserPageService: Sendable {
     public func install(on router: ControlRouter) {
         let engine = engine
         let leases = leases
-        let register: ([ControlMethod]) -> Void = { router.register($0.map { Self.intending(self.leasing($0)) }) }
+        let register: ([ControlMethod]) -> Void = { router.register($0.map { Self.intending(BrowserAgentSignedOut.guarding(self.leasing($0))) }) }
         func page(_ name: String, _ operation: @escaping @Sendable (ControlCall) throws -> BrowserPageOperation) -> ControlMethod {
             .async("browser.page.\(name)") { call in
                 let tab = try Self.tab(call)

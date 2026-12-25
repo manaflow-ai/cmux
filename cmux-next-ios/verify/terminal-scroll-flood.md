@@ -138,6 +138,153 @@ What was wrong:
    Mac's screen for that rule). A top read there stayed, replay after replay; it is read again
    after every replay (`originScanDue`).
 
+### A fling up met the oldest row held and sprang back
+
+Aziz, 2026-12-15, a second recording of a phone (the build with the fixes above): "when I jump to
+top to show a new page the scroll hits back at me". Flick after flick up through a long streaming
+terminal, the page ran into the oldest row the phone held, sprang back and rested there, a row
+that is not the start of the history: 4 times in 12 s, once for every 2,000 rows.
+
+From the recording, frame by frame (the stream numbers its lines): the page moved 560 lines in
+0.54 s, 37,000 pt/s, and 20 to 45 lines a frame after a flick that caught the last one's fling
+(44,000 to 95,000 pt/s). The rows came 150 to 220 ms after the page stopped against the oldest
+row, once not within 560 ms. They were asked for 7,000 pt from that row (`olderRowsLead`, eight
+pages), which the reader crossed in 50 to 100 ms; a fetch is a channel, three round trips and a
+replay of every row held, about 300 ms on that link. The lead was a distance; what it has to
+cover is a time, at the reader's speed.
+
+Now the rows are asked for by where the gesture has the page when a fetch asked now can be in
+(`TerminalOlderRowsPlan`): where the fling comes to rest (its speed over 2.002), and where the
+pace of the last half second has the page after twice the last fetch's measured time. The fetch
+brings as many 2,000-row chunks as that takes (at most three). A fling that still runs into the
+oldest row held (the first hard flick on a link slower than assumed) goes on into the rows when
+they come while the page springs back, at the speed it has left (`carryFlingIntoOlderRows`);
+the spring is UIKit's own at the start of the history, as before.
+
+`TerminalOlderRowsWhileStreamingUITests`, iPhone 17 Pro simulator, iOS 27.2. XCUITest waits for
+an idle app before and after each drag, 3.5 s apart while output streams, so each fling was over
+before the next and the page never came near the oldest row. The cases skip those waits
+(`withoutIdleWaits`): flicks 0.4 to 0.7 s apart, the page at 12,000 to 15,000 pt/s after a
+flick and 8,500 to 10,500 pt/s over half a second, a quarter of the recording's speed. So the
+proving case has the fake Mac answer a quarter as fast (`-CmuxMobileFloodBenchLinkMs 450`,
+about 1 s to a fetch): the reader covers the same 10,000 pt while a fetch is out.
+
+| Case | Before | After |
+| --- | --- | --- |
+| flicks, a fetch of 1 s (`testAFlingUpNeverStopsAtARowThatIsNotTheStartOfTheHistory`) | asked 6,850 pt from the oldest row at 12,900 pt/s; the fling ran into that row 750 ms later at 14,700 pt/s, 230 ms before the rows; the next fetch was asked from the spring (offset -106). Fails | asked 22,700 to 27,000 pt from it, four fetches of 960 to 1,050 ms, each in with the reader 17,700 pt or more from the oldest row. Passes |
+| flicks, a fetch of 580 to 680 ms (250 ms answers) | rows in with the reader 1,050 to 2,950 pt from the oldest row | asked 14,700 to 27,100 pt from it, in at 11,400 to 21,200 pt |
+| flicks, a fetch of 250 ms (`...OverAFastLink`, the recording's link) | asked at 6,800 pt, rows in at 2,300 to 4,800 pt | asked at 11,100 to 13,100 pt, in at 8,300 to 9,700 pt |
+| the old rule and a fetch of 1 s (`testAFlingThatRanIntoTheOldestRowHeldGoesOnIntoTheRowsThatCome`, `-CmuxMobileOlderRowsByPlace`) | the page springs back and rests at the oldest row held | the rows land 240 ms after the fling ran out, the reader's rows stay where they are on screen, and the fling goes on at 5,300 pt/s |
+
+What the simulator did not give: synthesized touch records (`XCSynthesizedEventRecord`) moved
+this page on some runs and not on others and never left it a fling, and a faster XCUITest stroke
+(16,000 against 10,000 pt/s) left the page no faster. A reader at 37,000 pt/s is a phone's.
+
+### The page moved by its indicator, and rows rebuilt under a reader at rest
+
+Aziz, 2026-12-15, a recording with the fix above installed: "a blinking-ish effect". Frame by
+frame it is three things, and `TerminalRowsOnScreenWhileStreamingUITests` has a case for each
+(the fake Mac writes a build log whose lines wrap to three rows, `-CmuxMobileFloodBenchAgentStyle
+wide`; the indicator's thumb is found through `-CmuxMobileFloodBenchThumb 1` and held with a real
+touch):
+
+| What | Before (simulator, iPhone 17 Pro) | After |
+| --- | --- | --- |
+| the scroll indicator held and dragged through 4,000 rows | 37 frames with background where the terminal has rows (the page moved up to 313 rows a frame; the frame holds 53 beyond the page) | 0; the frame stood off its rows in 25 to 45 frames, with the page |
+| older rows arriving under a reader at rest | Jump to bottom hidden and shown again inside every rebuild | stays |
+| the line at the top of the page after a rebuild of wrapped lines | another line (48 pt) in 1 or 2 of 7 rebuilds | the same line after every rebuild (7 a run; iPhone 17 Pro and iPhone 16e) |
+
+1. **UIKit's own moves had no gate.** A move the screen makes waits for the frame that covers
+   it (`TerminalScrollGate`). The indicator's drag is UIKit's: it sets the offset, a hundred
+   rows or more per display frame, and the frame for the new viewport is presented a display
+   frame later, at rows the page has left. While a gesture moves the page past the rows the
+   frame holds, the frame now stands where it covers the page (`coveringTop`), and goes back to
+   its rows' place with the first frame that covers them. The reader sees the last rows drawn
+   under a moving thumb, never the background. The probe counts those frames
+   (`displacedFrames`) and counts one as blank unless the page outran the frame.
+2. **A reset under a reader at rest goes through following.** The scroll model is reset until
+   the reader's place is put back, and the page's still stands below the composer, so Jump to
+   bottom left and came back. It keeps its state while a reading place waits.
+3. **The whole-screen read did not number rows.** `TerminalScreenRows` took Ghostty's rectangle
+   read for one line per row; it comes back with soft-wrapped rows joined (1,652 lines for 4,657
+   rows). With wrapped lines the reader's rows were never found by their text, and the place
+   fell to the rows at the end, which are addressed through the scrollbar's last report: a line
+   that arrived since moved the place by its rows. A read with a row wider than the grid is cut
+   into rows, and a mark near the end is read from it.
+4. **The frame was moved over rows no frame had drawn.** At the newest rows of a page that
+   follows, UIKit's rubber band has the page past the last row drawn, and rows parsed since are
+   in the document a display frame before their frame. Rule 1 took them for rows the page had
+   outrun and moved the frame down over them: every row on screen went down by them for one
+   frame and back (2 to 5 frames a run). When the document grew after the page's tick instead,
+   the probe counted the band's gap as blank rows (2 frames, in 2 of 12 runs). The frame stays
+   at its rows there (`surfaceTop`), and the probe counts such a frame by itself
+   (`bandAtEndFrames`).
+5. **A page that follows stayed with UIKit's deceleration.** After the indicator was let go at
+   the newest rows the end passed the page within a few frames and the deceleration ran on
+   short of it: 1 to 4 pt a frame for two seconds, 113 to 120 rows behind, then a jump there
+   (every run, also before rules 1 to 3). The deceleration ends once the page is short of the
+   end and the frame on screen covers it (`didScroll`), and the page follows.
+
+Rows that land while the page is in UIKit's spring at the oldest row held (older rows are asked
+for by where a gesture takes the page, so at a fast link they do) are placed under it: the page
+moves by the rows put above the reader's, to the point, and the row above them takes the
+spring's gap. The at-rest case's link is 900 ms so its rows land after the page stands;
+`testOlderRowsArriveWhileThePageIsPastTheOldestRow` keeps the 400 ms link and checks that move.
+
+Open after these, both in the dark case's runs and bounded there (16 frames):
+
+- **A frame on screen before the screen is told of it.** As a finger leaves the newest rows the
+  first viewport is asked for, 25 rows up. In 3 of 5 dark runs (none of 5 light) the layer held
+  that frame while `presents` had not moved, so it stood at the rows of the viewport before it:
+  1 to 7 frames of rows 25 lines off, at the start of a fling. `TerminalSurfaceView` counts a
+  present only for `contents` set on the main thread.
+- **The end of an indicator drag at the first row** (iPhone 16e): the rows of the drag stayed
+  for 8 frames after the page reached the first row, 4 of them under the gap UIKit opens when
+  the finger is above the indicator's track.
+
+### Older rows were asked for past what the phone's copy holds
+
+Found while measuring rebuilds of a long history (2026-12-16,
+`testARebuildOfALongHistoryDoesNotHoldTheMainThread`): a reader who kept flinging up through
+a history longer than the phone's copy of the terminal can hold got a rebuild twice a second
+for as long as they kept flicking or pulling near the top (21 in 13 s in one run), each replay
+larger than the last.
+
+The copy is a Ghostty terminal with 8 MiB of scrollback, about 17,000 of the bench's rows
+(16,873 to 17,760: it drops a page of 886 at a time). Older rows come as a new attach that
+replays the newest N rows from the terminal's end, and each fetch asks for 2,000 more than the
+last (`DaemonTerminalSession.loadOlderHistory`). Once N is more than the copy holds, the
+replay's oldest rows are dropped as it is parsed: the copy ends with the rows it had and none
+older, the reader still stands near its oldest row, and nothing said so, so the screen asked
+again at once, for more rows still (`TerminalViewController.askForOlderRows`).
+
+Now the screen knows when the copy is full (`mirrorFull`) and asks for no older rows while it
+is: from a prune as output comes (`historyPruned`, or a prune of the rows under a reader at the
+top), or from a fetch whose replay it kept under three quarters of (`judgeOlderFetch`: the
+rows the attach asked for, `historyRowsAsked`, against the rows held before and after). The
+oldest row held is then the top of the page, as the start of the history is: the page rests
+there under the top bar, a pull springs back to the same row, Jump to bottom shows and works.
+It is known per column count and forgotten after a clear.
+
+`testOlderRowsAreNotAskedForOnceThePhonesCopyIsFull`, iPhone 17 Pro simulator, iOS 27.2: the
+Mac holds 120,000 rows, the agent writes 120 a second, and flicks take the reader up and go on
+at the top for 100 s.
+
+| | Before | After |
+| --- | --- | --- |
+| fetches that asked for more rows than the copy holds | 24: 19,472 to 65,472 rows, replays of 1.33 to 4.48 MB, 0.4 to 0.7 s apart | 1: 17,966 rows, 1.23 MB (the copy kept 1,135 of the 1,890 rows it brought), then none |
+| frames under a held still (a rebuild) | 633, 11.0 s | 45, 0.8 s |
+| the page at rest above the prompt | its rows moved in 34 frames (up to 251 pt); 1,088 of 1,803 frames counted as other rows than it was on (the rebuilds, and the probe's own count, below) | 0 moved; 0 of 2,632 counted as other rows |
+| the first row at the top, 6 s and one pull apart | 1,749 lines on (three rebuilds) | 888 lines on (one prune) |
+
+What a reader at the top of a full copy sees is what any terminal at its scrollback limit
+shows: the rows under them are dropped for newer ones, 886 rows on every 6.5 s here (a page
+of the copy's rows at 120 rows a second), every 15 s on a pair that was measured. The probe
+used to count every frame after such a prune as misplaced (1,662 of 2,187 frames at rest in
+a run with no fetch for 32 s of them): Ghostty reports no count for a prune of the rows the
+viewport stands in, so the probe's rows kept their old numbers. It is told now
+(`rows-renumbered`).
+
 ### Not found on the simulator
 
 - No scroll offset fighting auto-follow: a reader's rows never moved (0 of the 500 to 600
@@ -150,6 +297,28 @@ What was wrong:
 
 ## Open
 
+- **Older rows still come as one replay of everything held, and stop at what the copy holds.**
+  A fetch is a new attach that writes every row again, so it takes longer the more the phone
+  holds (240 ms at 3,300 rows, 420 ms at 8,100 on the fast fake link, 68 bytes a row: 1.2 MB
+  at 17,000), and a reader gets no further up than the 8 MiB copy holds (about 17,000 rows of
+  50 columns): the Mac's older rows are out of reach from the phone, and nothing on the page
+  says so. The daemon can replay a window (`replay_history_start` with
+  `attach-replay-history-window-v1`, PROTOCOL.md "Terminal history window": up to 10,000 rows
+  from any row, with the rows left out above and between it and the screen); the phone does
+  not ask for one. With it a fetch costs the same at any depth (a 4,000-row window is about
+  270 KB here) and the copy never fills: what it needs on the phone is a session that keeps a
+  window once the newest rows held pass a ceiling, and a page that holds a window and the
+  screen with a gap between them.
+- **A prune under a fast fling is not always counted.** One run of the case above had a prune
+  0.7 s after a rebuild, the page flinging at 10,000 pt/s 5,400 rows down the copy: the screen
+  counted none (`history-prune`), so its rows kept numbers 886 too high, and the probe saw
+  other rows than it knew in the next 4 frames. Read from the code, not measured: a prune is
+  counted only when the report before it was for the viewport the screen asked for
+  (`TerminalHistoryPrune`), which a fling's may not be. The case reports a fling's own frames
+  and does not assert them; the next run had none.
+- **A fling that outruns the rows still springs.** When a fetch is slower than the last one
+  said, the page shows the rubber band until the rows land (240 ms in the test), then goes on.
+  Rows that land later than 0.45 s find the page at rest at the oldest row held.
 - **120 Hz on a phone.** The simulator cannot show a ProMotion hitch. One thing to check
   there: Ghostty redraws and presents a frame for every output wake, also while the viewport
   is parked in the scrollback and nothing in it changed (`present-known.reading+flood` is one

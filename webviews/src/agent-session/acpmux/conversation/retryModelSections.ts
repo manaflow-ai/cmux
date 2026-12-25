@@ -22,17 +22,44 @@ const nameKey = (name: string) =>
     .trim()
     .toLowerCase();
 
-const sameModel = (a: RetryModel, b: RetryModel) =>
-  a.id === b.id || (a.release ?? a.id) === (b.release ?? b.id) || nameKey(a.name) === nameKey(b.name);
-
 /** Each model once, in list order. Of two rows for the same model the first stays, unless the second
  *  is `current`, so the model the chat runs is always the checked row. */
 export function uniqueRetryModels(models: readonly RetryModel[], current: string | undefined): RetryModel[] {
   const kept: RetryModel[] = [];
+  const byId = new Map<string, number>();
+  const byRelease = new Map<string, number>();
+  const byName = new Map<string, number>();
+  const keptKeys: Array<{ id: string; release: string; name: string }> = [];
+
   for (const model of models) {
-    const index = kept.findIndex((other) => sameModel(other, model));
-    if (index < 0) kept.push(model);
-    else if (model.id === current && kept[index]!.id !== current) kept[index] = model;
+    const release = model.release ?? model.id;
+    const name = nameKey(model.name);
+    let index = -1;
+    const i1 = byId.get(model.id);
+    if (i1 !== undefined) index = i1;
+    const i2 = byRelease.get(release);
+    if (i2 !== undefined && (index < 0 || i2 < index)) index = i2;
+    const i3 = byName.get(name);
+    if (i3 !== undefined && (index < 0 || i3 < index)) index = i3;
+
+    if (index < 0) {
+      const slot = kept.length;
+      kept.push(model);
+      keptKeys.push({ id: model.id, release, name });
+      byId.set(model.id, slot);
+      byRelease.set(release, slot);
+      byName.set(name, slot);
+    } else if (model.id === current && kept[index]!.id !== current) {
+      const prev = keptKeys[index]!;
+      if (byId.get(prev.id) === index) byId.delete(prev.id);
+      if (byRelease.get(prev.release) === index) byRelease.delete(prev.release);
+      if (byName.get(prev.name) === index) byName.delete(prev.name);
+      kept[index] = model;
+      keptKeys[index] = { id: model.id, release, name };
+      if (!byId.has(model.id) || byId.get(model.id)! > index) byId.set(model.id, index);
+      if (!byRelease.has(release) || byRelease.get(release)! > index) byRelease.set(release, index);
+      if (!byName.has(name) || byName.get(name)! > index) byName.set(name, index);
+    }
   }
   return kept;
 }
@@ -60,11 +87,40 @@ export function retryModelSections(
     isCurrent(model) && model.unavailable ? { ...model, unavailable: undefined } : model,
   );
   // A deduplicated row still represents each provider/alias identity the harness reported.
-  const mappedTop = top?.flatMap((id) => {
-    const reported = available.find((model) => model.id === id || model.release === id);
-    const kept = reported && unique.find((model) => sameModel(model, reported));
-    return kept ? [kept.id] : [];
-  });
+  let mappedTop: string[] | undefined;
+  if (top) {
+    const availByIdOrRelease = new Map<string, RetryModel>();
+    for (const model of available) {
+      if (!availByIdOrRelease.has(model.id)) availByIdOrRelease.set(model.id, model);
+      if (model.release !== undefined && !availByIdOrRelease.has(model.release)) {
+        availByIdOrRelease.set(model.release, model);
+      }
+    }
+    const uniqueById = new Map<string, number>();
+    const uniqueByRelease = new Map<string, number>();
+    const uniqueByName = new Map<string, number>();
+    for (let i = 0; i < unique.length; i += 1) {
+      const model = unique[i]!;
+      const rel = model.release ?? model.id;
+      const key = nameKey(model.name);
+      if (!uniqueById.has(model.id)) uniqueById.set(model.id, i);
+      if (!uniqueByRelease.has(rel)) uniqueByRelease.set(rel, i);
+      if (!uniqueByName.has(key)) uniqueByName.set(key, i);
+    }
+    mappedTop = [];
+    for (const id of top) {
+      const reported = availByIdOrRelease.get(id);
+      if (!reported) continue;
+      let best = -1;
+      const i1 = uniqueById.get(reported.id);
+      if (i1 !== undefined) best = i1;
+      const i2 = uniqueByRelease.get(reported.release ?? reported.id);
+      if (i2 !== undefined && (best < 0 || i2 < best)) best = i2;
+      const i3 = uniqueByName.get(nameKey(reported.name));
+      if (i3 !== undefined && (best < 0 || i3 < best)) best = i3;
+      if (best >= 0) mappedTop.push(unique[best]!.id);
+    }
+  }
   const { shown, more } = relevantModelSections(candidates, mappedTop, current);
   const original = new Map(unique.map((model) => [model.id, model]));
   return {

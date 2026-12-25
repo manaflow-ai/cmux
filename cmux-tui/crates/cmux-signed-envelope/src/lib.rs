@@ -16,6 +16,7 @@
 pub mod config_ring;
 pub mod hybrid;
 pub mod linux_release;
+#[cfg(feature = "patch-bundle")]
 pub mod patch_bundle;
 pub mod upgrade_ratchet;
 

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test as bunTest } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -25,7 +26,7 @@ import { runChild } from "./helpers/run-child";
 // have no guest writer, so the create writes it over the provider exec.
 
 const roots: string[] = [];
-afterEach(() => {
+afterAll(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -526,7 +527,7 @@ describe("an exec with cancelOnInterrupt", () => {
     providers.exec("freestyle", "vm-hanging", "true", { timeoutMs: 30_000, asRoot: true, cancelOnInterrupt }),
   ).pipe(Effect.timeout("200 millis"), Effect.exit, Effect.provide(VmProviderGatewayLive));
 
-  test("a timeout ends the Freestyle request itself, not only the wait", async () => {
+  bunTest("a timeout ends the Freestyle request itself, not only the wait", async () => {
     await withHangingFreestyle(async (aborted) => {
       const exit = await Effect.runPromise(exec(true));
       expect(exit._tag).toBe("Failure");
@@ -534,7 +535,7 @@ describe("an exec with cancelOnInterrupt", () => {
     });
   });
 
-  test("without it, a timed-out exec's request runs on", async () => {
+  bunTest("without it, a timed-out exec's request runs on", async () => {
     await withHangingFreestyle(async (aborted) => {
       const exit = await Effect.runPromise(exec(false));
       expect(exit._tag).toBe("Failure");

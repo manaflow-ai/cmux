@@ -9,6 +9,8 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
+from functools import lru_cache
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,8 +18,12 @@ WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
 POOL_TAIL = "vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}"
 
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@lru_cache(maxsize=1)
 def jobs() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    return yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=_YAML_SAFE_LOADER)["jobs"]
 
 
 class PrebuildTakesThePick(unittest.TestCase):

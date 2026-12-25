@@ -49,6 +49,10 @@ echo "CRR host macOS $(sw_vers -productVersion) dmg $dmg"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/chat-repo-readback.XXXXXX")"
 mkdir -p "$work/side"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
+# LaunchServices and the fleet shell can use different homes. Give the copy and its CLI the same state root.
+CMUX_NEXT_STATE_ROOT="$CMUX_SIDE_ROOT/state"
+mkdir -m 700 "$CMUX_NEXT_STATE_ROOT" || exit 3
+export CMUX_NEXT_STATE_ROOT
 side="$root/scripts/cmux-next/side-instance.sh"
 name="chatrepo"
 cleanup() {
@@ -66,7 +70,8 @@ mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
 hdiutil detach "$mnt" >/dev/null; mnt=""
-"$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux chat repo" --neutral-shell >&2 || exit 3
+"$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux chat repo" --neutral-shell \
+  --bundle-env "CMUX_NEXT_STATE_ROOT=$CMUX_NEXT_STATE_ROOT" >&2 || exit 3
 app="$("$side" path "$name")"
 config="$CMUX_SIDE_ROOT/$name/config"
 
@@ -79,7 +84,9 @@ python3 scripts/measure/cloud-mvp-nightly-readback.py prepare --app "$app" --con
 eval "$("$side" env "$name")"
 # The runner's acpmux names are not the copy's (run 46212427562: the CLI asked a daemon no one started).
 unset ACPMUX_HOME ACPMUX_SOCKET ACPMUX_SESSION_ID
-"$side" launch "$name" -- --skip-onboarding >&2 || exit 3
+# LaunchServices may omit a bundle environment entry on a copied NIGHTLY. Pass the root on the launch itself too,
+# so the app and its bundled CLI always resolve the same credential store.
+"$side" launch "$name" --env "CMUX_NEXT_STATE_ROOT=$CMUX_NEXT_STATE_ROOT" -- --skip-onboarding >&2 || exit 3
 python3 scripts/measure/chat-repo-nightly-readback.py --app "$app" --repo "$repo" --name "$cname" --dmg "$dmg" --out "$out" \
   --control-socket "$("$side" socket "$name")" 2>&1 | tee "$out/run.log"
 status=${PIPESTATUS[0]}

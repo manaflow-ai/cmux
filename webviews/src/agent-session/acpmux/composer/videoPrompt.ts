@@ -37,9 +37,17 @@ export function frameName(video: string, atMs: number): string {
 }
 
 const FRAME_NAME = /\.(mov|mp4|m4v) frame at \d+(:\d{2}){1,2}\.\d$/i;
+const VIDEO_HEAD_RE = /^Frames from the video .+ \((\d[\d:]*), (\d+)×(\d+)\), in order, at: /;
+const FRAME_AT_RE = / frame at (\d+(?::\d{2}){1,2}\.\d)$/;
+const VIDEO_NAME_STRIP_RE = / frame at [\d:.]+$/;
+const FRAMES_NOTE_PARSE_RE = /^Frames from the video (.+) \((\d[\d:]*), \d+×\d+\), in order, at: (.+)\.$/;
+const MULTI_NL_RE = /\n{3,}/g;
+const TRAIL_NL_RE = /\n+$/;
+const FRAMES_NOTE_PREFIX = "Frames from the video ";
+
 /// Whether `name` is a video frame's image block name (`frameName`).
 export function isVideoFrameName(name: string | undefined): boolean {
-  return typeof name === "string" && FRAME_NAME.test(name);
+  return typeof name === "string" && name.length >= 20 && name.includes(":") && FRAME_NAME.test(name);
 }
 
 /// The label that goes before a frame's image: its name, and where a scene starts, so.
@@ -50,9 +58,21 @@ export function frameLabel(video: string, atMs: number, scene: boolean): string 
 
 /// A `m:ss[.d]` or `h:mm:ss[.d]` time in milliseconds, or undefined.
 function timeMs(text: string): number | undefined {
-  const parts = text.split(":").map(Number);
-  if (parts.length < 2 || parts.length > 3 || parts.some((part) => !Number.isFinite(part))) return undefined;
-  return Math.round(parts.reduce((total, part) => total * 60 + part, 0) * 1000);
+  const c1 = text.indexOf(":");
+  if (c1 < 0) return undefined;
+  const c2 = text.indexOf(":", c1 + 1);
+  if (c2 < 0) {
+    const m = Number(text.slice(0, c1));
+    const s = Number(text.slice(c1 + 1));
+    if (!Number.isFinite(m) || !Number.isFinite(s)) return undefined;
+    return Math.round((m * 60 + s) * 1000);
+  }
+  if (text.indexOf(":", c2 + 1) >= 0) return undefined;
+  const h = Number(text.slice(0, c1));
+  const m = Number(text.slice(c1 + 1, c2));
+  const s = Number(text.slice(c2 + 1));
+  if (!Number.isFinite(h) || !Number.isFinite(m) || !Number.isFinite(s)) return undefined;
+  return Math.round(((h * 60 + m) * 60 + s) * 1000);
 }
 
 /// The video a sent prompt's saved frames make again (for Retry and Edit after a reload, whose file
@@ -63,15 +83,18 @@ export function videoFromFrames(
   note: string | undefined,
   frames: readonly { name: string; data: string; scene: boolean }[],
 ): VideoInfo | undefined {
-  const head = note?.match(/^Frames from the video .+ \((\d[\d:]*), (\d+)×(\d+)\), in order, at: /);
+  if (!note || !note.startsWith(FRAMES_NOTE_PREFIX)) return undefined;
+  const head = VIDEO_HEAD_RE.exec(note);
   const durationMs = head ? timeMs(head[1]!) : undefined;
   if (!head || durationMs === undefined) return undefined;
-  const kept = frames.flatMap((frame): VideoFrame[] => {
-    const at = frame.name.match(/ frame at (\d+(?::\d{2}){1,2}\.\d)$/);
+  const kept: VideoFrame[] = [];
+  for (let i = 0; i < frames.length; i += 1) {
+    const frame = frames[i]!;
+    const at = FRAME_AT_RE.exec(frame.name);
     const atMs = at ? timeMs(at[1]!) : undefined;
-    return atMs === undefined ? [] : [{ atMs, data: frame.data, ...(frame.scene ? { scene: true as const } : {}) }];
-  });
-  if (!kept.length) return undefined;
+    if (atMs !== undefined) kept.push({ atMs, data: frame.data, ...(frame.scene ? { scene: true as const } : {}) });
+  }
+  if (kept.length === 0) return undefined;
   return {
     durationMs,
     width: Number(head[2]),
@@ -81,28 +104,47 @@ export function videoFromFrames(
   };
 }
 
+const NO_FRAME_TEXT: FrameText = () => false;
+
 /// A matcher for the text a prompt carried for the agent only, given the names of the prompt's images:
 /// a frames note of a video whose frames it carries, and the label of each such frame (its image's
 /// name, with or without "(new scene)"). Text only like one, with no such frame image in the prompt,
 /// is the person's own and stays.
 export type FrameText = (text: string) => boolean;
 export function frameTextOf(names: Iterable<string | undefined>): FrameText {
-  const labels = new Set<string>();
-  const notes: string[] = [];
+  let labels: Set<string> | undefined;
+  let notes: string[] | undefined;
   for (const name of names) {
     if (!isVideoFrameName(name)) continue;
+    labels ??= new Set();
+    notes ??= [];
     labels.add(name!).add(`${name} (new scene)`);
-    const video = name!.replace(/ frame at [\d:.]+$/, "");
+    const video = name!.replace(VIDEO_NAME_STRIP_RE, "");
     // l10n-allow: matches framesNote's text for the agent, not UI.
-    notes.push(`Frames from the video ${video} (`);
+    const head = `${FRAMES_NOTE_PREFIX}${video} (`;
+    if (!notes.includes(head)) notes.push(head);
   }
-  if (!labels.size) return () => false;
-  return (text) => labels.has(text) || (isFramesNote(text) && notes.some((head) => text.startsWith(head)));
+  if (!labels) return NO_FRAME_TEXT;
+  const labelSet = labels;
+  const noteHeads = notes!;
+  return (text) => {
+    if (labelSet.has(text)) return true;
+    if (!isFramesNote(text)) return false;
+    for (let i = 0; i < noteHeads.length; i += 1) {
+      if (text.startsWith(noteHeads[i]!)) return true;
+    }
+    return false;
+  };
 }
 
 /// The names of the images in `blocks` (a prompt's), for `frameTextOf`.
 export function imageNames(blocks: readonly PromptBlock[]): (string | undefined)[] {
-  return blocks.flatMap((block) => (block.type === "image" ? [block.name] : []));
+  const out: (string | undefined)[] = [];
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i]!;
+    if (block.type === "image") out.push(block.name);
+  }
+  return out;
 }
 
 /// The names of a row's images and image parts, for `frameTextOf`.
@@ -110,10 +152,17 @@ export function rowImageNames(row: {
   images?: readonly { name?: string }[];
   inlineParts?: readonly PromptContentPart[];
 }): (string | undefined)[] {
-  return [
-    ...(row.images ?? []).map((image) => image.name),
-    ...(row.inlineParts ?? []).flatMap((part) => (part.kind === "image" ? [part.name] : [])),
-  ];
+  const out: (string | undefined)[] = [];
+  if (row.images) {
+    for (let i = 0; i < row.images.length; i += 1) out.push(row.images[i]!.name);
+  }
+  if (row.inlineParts) {
+    for (let i = 0; i < row.inlineParts.length; i += 1) {
+      const part = row.inlineParts[i]!;
+      if (part.kind === "image") out.push(part.name);
+    }
+  }
+  return out;
 }
 
 /// The note that comes before a video's frames: one line, so the bubble can leave it out whole.
@@ -127,16 +176,18 @@ const NOTE = /^Frames from the video .+ \(\d[\d:]*, \d+×\d+\), in order, at: \d
 /// What a video's frames note (`framesNote`) says of it: its name, its length and how many frames
 /// follow. Undefined for any other text.
 export function framesNoteVideo(text: string): { name: string; durationMs: number; frames: number } | undefined {
-  if (!NOTE.test(text)) return undefined;
-  const head = text.match(/^Frames from the video (.+) \((\d[\d:]*), \d+×\d+\), in order, at: (.+)\.$/);
+  if (!isFramesNote(text)) return undefined;
+  const head = FRAMES_NOTE_PARSE_RE.exec(text);
   const durationMs = head ? timeMs(head[2]!) : undefined;
-  return head && durationMs !== undefined
-    ? { name: head[1]!, durationMs, frames: head[3]!.split(", ").length }
-    : undefined;
+  if (!head || durationMs === undefined) return undefined;
+  const list = head[3]!;
+  let frames = 1;
+  for (let at = list.indexOf(", "); at >= 0; at = list.indexOf(", ", at + 2)) frames += 1;
+  return { name: head[1]!, durationMs, frames };
 }
 /// Whether `text` is a video's frames note (`framesNote`).
 export function isFramesNote(text: string): boolean {
-  return NOTE.test(text);
+  return text.startsWith(FRAMES_NOTE_PREFIX) && NOTE.test(text);
 }
 
 /// The blocks that go after a video link chip's resource_link: its frames note and its frames.
@@ -176,6 +227,26 @@ export function withoutFrames(chips: ComposerAttachment[]): ComposerAttachment[]
 export function withoutVideoFrames<
   Row extends { text?: string; images?: PromptImage[]; inlineParts?: PromptContentPart[]; pasted?: unknown[] },
 >(row: Row): Row {
+  let hasVideoFrame = false;
+  if (row.images) {
+    for (let i = 0; i < row.images.length; i += 1) {
+      if (isVideoFrameName(row.images[i]!.name)) {
+        hasVideoFrame = true;
+        break;
+      }
+    }
+  }
+  if (!hasVideoFrame && row.inlineParts) {
+    for (let i = 0; i < row.inlineParts.length; i += 1) {
+      const part = row.inlineParts[i]!;
+      if (part.kind === "image" && isVideoFrameName(part.name)) {
+        hasVideoFrame = true;
+        break;
+      }
+    }
+  }
+  if (!hasVideoFrame) return row;
+
   const isFrame = frameTextOf(rowImageNames(row));
   const images = row.images?.filter((image) => !isVideoFrameName(image.name));
   const parts = row.inlineParts?.filter((part) =>
@@ -195,17 +266,13 @@ export function withoutVideoFrames<
 /// `text` without the frames notes and frame labels (`isFrame`, from `frameTextOf`) on its last lines,
 /// or on any line (`anywhere`).
 export function withoutFramesNotes(text: string, isFrame: FrameText, anywhere = false): string {
+  if (isFrame === NO_FRAME_TEXT) return text;
   const lines = text.split("\n");
   if (anywhere) {
     const kept = lines.filter((line) => !isFrame(line));
-    return kept.length === lines.length
-      ? text
-      : kept
-          .join("\n")
-          .replace(/\n{3,}/g, "\n\n")
-          .replace(/\n+$/, "");
+    return kept.length === lines.length ? text : kept.join("\n").replace(MULTI_NL_RE, "\n\n").replace(TRAIL_NL_RE, "");
   }
   let end = lines.length;
   while (end > 0 && isFrame(lines[end - 1]!)) end -= 1;
-  return end === lines.length ? text : lines.slice(0, end).join("\n").replace(/\n+$/, "");
+  return end === lines.length ? text : lines.slice(0, end).join("\n").replace(TRAIL_NL_RE, "");
 }

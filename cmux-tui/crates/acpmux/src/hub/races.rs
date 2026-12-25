@@ -253,7 +253,7 @@ impl Hub {
         id: &str,
         recover: bool,
     ) -> Result<(), RpcError> {
-        let mut events = self.subscribe(); // Before any start or state read; no missed completion.
+        let mut events = self.subscribe_control(); // Before any start or state read; no missed completion.
         let race = self.race_get(parent, id)?;
         if race.state == "cancelled" {
             if race.cleanup_pending {

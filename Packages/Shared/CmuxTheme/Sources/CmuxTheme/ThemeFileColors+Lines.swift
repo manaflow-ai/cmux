@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 extension ThemeFileColors {
     /// The keys a theme file may set: colors only.

@@ -68,6 +68,11 @@ if ! command -v cc >/dev/null && command -v clang >/dev/null; then
   export CC=clang
   export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=clang
 fi
+if [[ -f "$root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+  # shellcheck source=lib/rust-cache-env.sh
+  source "$root/scripts/cmux-next/lib/rust-cache-env.sh"
+  cmux_next_rust_cache_env
+fi
 (cd "$work" && CARGO_TARGET_DIR="$out/target" cargo build --quiet --release --manifest-path "$work/Cargo.toml")
 mkdir -p "$out/lib" "$out/include"
 cp "$out/target/release/libcmux_action_catalog.a" "$out/lib/"

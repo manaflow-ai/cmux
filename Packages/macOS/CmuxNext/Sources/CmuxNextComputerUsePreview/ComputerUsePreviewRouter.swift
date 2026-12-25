@@ -1,5 +1,4 @@
-public import AppKit
-public import CmuxNextAgentPane
+import AppKit
 public import CmuxNextDaemon
 public import CmuxNextTerminal
 import os
@@ -19,8 +18,8 @@ private let logger = Logger(subsystem: "com.cmuxterm.next", category: "computer-
 /// person hid so a page that loads again does not bring their card back.
 @MainActor
 public final class ComputerUsePreviewRouter {
-    /// The agent chat view showing acpmux session `chat`, if any.
-    private let chat: @MainActor (_ chat: String) -> AgentPaneView?
+    /// Shows `card` on the agent chat view for acpmux session `chat`; returns false when no chat page exists yet.
+    private let showChat: @MainActor (_ chat: String, _ card: ComputerUseChatPreview?, _ onAction: @escaping @MainActor (String, ComputerUseChatPreview.Action) -> Void) -> Bool
     /// Sends the person's change to a session's card to the daemon (`computer_use.preview
     /// {session, x?, y?, size?, hidden?}`).
     private let place: @MainActor (_ session: String, _ update: [String: JSONValue]) -> Void
@@ -44,11 +43,11 @@ public final class ComputerUsePreviewRouter {
     /// What the last line of each session did, so the log says each change once.
     private var outcomes: [String: String] = [:]
 
-    public init(chat: @escaping @MainActor (String) -> AgentPaneView?,
+    public init(showChat: @escaping @MainActor (_ chat: String, _ card: ComputerUseChatPreview?, _ onAction: @escaping @MainActor (String, ComputerUseChatPreview.Action) -> Void) -> Bool,
                 terminal: @escaping @MainActor (String) -> (tab: String, host: TerminalHostView)?,
                 place: @escaping @MainActor (_ session: String, _ update: [String: JSONValue]) -> Void = { _, _ in },
                 controls: @escaping @MainActor () -> Bool = { true }) {
-        self.chat = chat
+        self.showChat = showChat
         self.terminal = terminal
         self.place = place
         self.controls = controls
@@ -79,8 +78,7 @@ public final class ComputerUsePreviewRouter {
             } else {
                 chatCards[id] = nil
             }
-            guard let view = chat(id) else { return note(session, "\(state), no chat page yet") }
-            showInChat(card, on: view)
+            guard showInChat(card, chat: id) else { return note(session, "\(state), no chat page yet") }
             note(session, "\(state) in its chat")
         } else if case .string(let id)? = surface["terminal"] {
             guard let (tab, host) = terminal(id) else { return note(session, "\(state), no terminal view") }
@@ -112,13 +110,12 @@ public final class ComputerUsePreviewRouter {
     /// whose card came before their page (or while their page held an older card) get it now.
     public func replayChats() {
         for (id, card) in chatCards {
-            guard let view = chat(id) else { continue }
-            showInChat(card, on: view)
+            _ = showInChat(card, chat: id)
         }
     }
 
-    private func showInChat(_ card: [String: JSONValue]?, on view: AgentPaneView) {
-        AgentPaneComputerUsePreview.show(Self.chatCard(card), on: view) { [weak self] session, action in
+    private func showInChat(_ card: [String: JSONValue]?, chat id: String) -> Bool {
+        showChat(id, Self.chatCard(card)) { [weak self] session, action in
             switch action {
             case .open: break
             case .close: self?.hide(session)
@@ -129,7 +126,7 @@ public final class ComputerUsePreviewRouter {
     }
 
     /// The daemon's update for a move from the page.
-    static func update(_ move: AgentPaneComputerUsePreview.Move) -> [String: JSONValue] {
+    static func update(_ move: ComputerUseChatPreview.Move) -> [String: JSONValue] {
         var update: [String: JSONValue] = [:]
         if let x = move.x { update["x"] = .number(x) }
         if let y = move.y { update["y"] = .number(y) }
@@ -168,23 +165,23 @@ public final class ComputerUsePreviewRouter {
     }
 
     /// The agent chat's card of a preview line's `card`.
-    static func chatCard(_ card: [String: JSONValue]?) -> AgentPaneComputerUsePreview? {
+    static func chatCard(_ card: [String: JSONValue]?) -> ComputerUseChatPreview? {
         guard let card, case .string(let session)? = card["session"], case .string(let frame)? = card["frame"] else { return nil }
         let app: String = if case .string(let app)? = card["app"] { app } else { "" }
-        var pointer: AgentPaneComputerUsePreview.Pointer?
+        var pointer: ComputerUseChatPreview.Pointer?
         if case .object(let p)? = card["pointer"], case .number(let x)? = p["x"], case .number(let y)? = p["y"] {
             let click: Double = if case .number(let c)? = p["click"] { c } else { 0 }
             let width: Double? = if case .number(let w)? = p["windowWidth"] { w } else { nil }
             pointer = .init(x: x, y: y, click: UInt64(max(0, click)), windowWidth: width)
         }
-        return AgentPaneComputerUsePreview(session: session, app: app, done: card["done"] == .bool(true), frame: frame, pointer: pointer,
+        return ComputerUseChatPreview(session: session, app: app, done: card["done"] == .bool(true), frame: frame, pointer: pointer,
                                            place: Self.place(card), hidden: card["hidden"] == .bool(true))
     }
 
     /// The card's `place {x, y, size}` as the daemon sends it; nil for none or a malformed one.
-    static func place(_ card: [String: JSONValue]) -> AgentPaneComputerUsePreview.Place? {
+    static func place(_ card: [String: JSONValue]) -> ComputerUseChatPreview.Place? {
         guard case .object(let place)? = card["place"], case .number(let x)? = place["x"], case .number(let y)? = place["y"] else { return nil }
-        let size: AgentPaneComputerUsePreview.Size = if case .string(let raw)? = place["size"] { .init(rawValue: raw) ?? .small } else { .small }
+        let size: ComputerUseChatPreview.Size = if case .string(let raw)? = place["size"] { .init(rawValue: raw) ?? .small } else { .small }
         return .init(x: x, y: y, size: size)
     }
 

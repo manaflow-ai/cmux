@@ -221,7 +221,7 @@ def load_bundle(
         row["barrelRatio"] = round(row["barrelReachableBytes"] / source_bytes, 4) if source_bytes else 0
     shipped = None
     if kind != "embedded" and bundle_dir and bundle_dir.is_dir():
-        shipped = sum(p.stat().st_size for p in bundle_dir.rglob("*") if p.is_file())
+        shipped = _scandir_dir_bytes(bundle_dir)
     rows.sort(key=lambda item: item["attributionValue"], reverse=True)
     metrics = {row["attributionMetric"] for row in rows if row["attributionMetric"] is not None}
     attribution_metric = next(iter(metrics)) if len(metrics) == 1 else ("mixed" if metrics else "unknown")
@@ -254,6 +254,26 @@ def load_bundle(
     }
 
 
+def _scandir_dir_bytes(root: Path) -> int:
+    total = 0
+    stack = [os.fspath(root)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=True):
+                            total += entry.stat(follow_symlinks=True).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return total
+
+
 def load_static_bundle(name: str, static_dir: Path, excluded_dirs: list[Path] | None = None) -> dict[str, Any]:
     """Inventory files shipped outside a bundler graph.
 
@@ -262,16 +282,39 @@ def load_static_bundle(name: str, static_dir: Path, excluded_dirs: list[Path] | 
     those directories to avoid counting their files twice.
     """
     excluded = [path.resolve() for path in (excluded_dirs or [])]
+    excluded_prefixes = [os.fspath(d).rstrip(os.sep) for d in excluded]
     assets = []
     excluded_files = []
     if not static_dir.is_dir():
         raise FileNotFoundError(f"static directory does not exist: {static_dir}")
     root = static_dir.resolve()
-    for path in sorted(path for path in root.rglob("*") if path.is_file()):
-        if any(path.is_relative_to(directory) for directory in excluded):
-            excluded_files.append(path.relative_to(root).as_posix())
+    found: list[tuple[str, str, int]] = []
+    stack: list[tuple[str, str]] = [(os.fspath(root), "")]
+    while stack:
+        cur, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    rel = f"{rel_prefix}{entry.name}"
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{rel}/"))
+                        elif entry.is_file(follow_symlinks=True):
+                            epath = entry.path
+                            if any(epath == d or epath.startswith(d + os.sep) for d in excluded_prefixes):
+                                found.append((rel, epath, -1))
+                            else:
+                                found.append((rel, epath, entry.stat(follow_symlinks=True).st_size))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    found.sort(key=lambda item: item[0].split("/"))
+    for rel, _epath, size in found:
+        if size < 0:
+            excluded_files.append(rel)
             continue
-        assets.append({"path": path.relative_to(root).as_posix(), "bytes": path.stat().st_size})
+        assets.append({"path": rel, "bytes": size})
     shipped = sum(asset["bytes"] for asset in assets)
     return {
         "kind": "static",

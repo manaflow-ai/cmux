@@ -1,5 +1,5 @@
 import CmuxUpdater
-public import Foundation
+import Foundation
 
 /// The device keys `UpdateChannel` and `MinimumVersion` (spec/enterprise.md
 /// 5.2, plans/cmux-next/enterprise.md P17-2). The App sets them from the

@@ -1,11 +1,11 @@
-//! Wire tests for the `linux` and `windows` device kinds and
+//! Wire tests for the `linux`, `windows` and `android` device kinds and
 //! `open-device-kinds-v1` (spec/commands.md `set-client-info`).
 
 use super::tests::{attach_test_view, captured_writer, drain_json, json_command, test_mux};
 use super::*;
 
-/// `linux` and `windows` reach clients that sent `open-device-kinds-v1`.
-/// Older clients decode a closed set of kinds, so they read both as
+/// `linux`, `windows` and `android` reach clients that sent `open-device-kinds-v1`.
+/// Older clients decode a closed set of kinds, so they read these as
 /// `unknown`; a kind no daemon knows is `unknown` for everyone.
 #[test]
 fn os_device_kinds_reach_open_clients_and_read_as_unknown_for_older_clients() {
@@ -32,6 +32,7 @@ fn os_device_kinds_reach_open_clients_and_read_as_unknown_for_older_clients() {
     let open = json!([SHARED_SIZING_CAPABILITY, "open-device-kinds-v1"]);
     let (linux, linux_writer, _) = join("linux", open.clone());
     let (windows, ..) = join("windows", open.clone());
+    let (android, ..) = join("android", open.clone());
     let (future, ..) = join("quantum", open);
     let (mac, mac_writer, mac_outbound) = join("mac", json!([SHARED_SIZING_CAPABILITY]));
 
@@ -64,6 +65,7 @@ fn os_device_kinds_reach_open_clients_and_read_as_unknown_for_older_clients() {
         [
             row(linux, "linux", "linux"),
             row(windows, "windows", "windows"),
+            row(android, "android", "android"),
             (format!("c{future}"), "unknown".into(), "u-quantum/unknown".into()),
             row(mac, "mac", "mac"),
         ]
@@ -75,6 +77,7 @@ fn os_device_kinds_reach_open_clients_and_read_as_unknown_for_older_clients() {
         [
             (format!("c{linux}"), "unknown".into(), "u-linux/linux".into()),
             (format!("c{windows}"), "unknown".into(), "u-windows/windows".into()),
+            (format!("c{android}"), "unknown".into(), "u-android/android".into()),
             (format!("c{future}"), "unknown".into(), "u-quantum/unknown".into()),
             row(mac, "mac", "mac"),
         ]

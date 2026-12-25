@@ -197,56 +197,14 @@ fn error_of(value: &Value) -> &Value {
 /// `serve` is code mode, which lists only `cmux_docs` and `cmux_exec`;
 /// `--all-tools` lists each tool with its schema and annotations.
 fn mcp(daemon: &Daemon, caller: &str, calls: &[(&str, Value)]) -> (Vec<Value>, Vec<Value>) {
-    let mut child = cmux(daemon, Some(caller))
-        // The person said yes to cmux's tools for the agents cmux starts (`agents.cmuxMcp` on), as
-        // acpmux tells a chat it starts; without it `serve` is the off server (mcp.rs `refusal`).
-        .env("CMUX_AGENT_TOOLS_ANSWER", "on")
-        .arg("--app-socket")
-        .arg(daemon.dir.join("no-app.sock"))
-        .args(["mcp", "serve", "--all-tools"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let mut lines = vec![
-        json!({"jsonrpc": "2.0", "id": "init", "method": "initialize",
-               "params": {"protocolVersion": "2025-06-18", "capabilities": {},
-                          "clientInfo": {"name": "test", "version": "1"}}}),
-        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-        json!({"jsonrpc": "2.0", "id": "list", "method": "tools/list"}),
-    ];
-    for (index, (name, arguments)) in calls.iter().enumerate() {
-        lines.push(json!({"jsonrpc": "2.0", "id": index, "method": "tools/call",
-                          "params": {"name": name, "arguments": arguments}}));
-    }
-    for line in lines {
-        writeln!(stdin, "{line}").unwrap();
-    }
-    drop(stdin);
-    let output = child.wait_with_output().unwrap();
-    let replies: Vec<Value> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect();
-    let tools = replies
-        .iter()
-        .find(|reply| reply["id"] == "list")
-        .and_then(|reply| reply["result"]["tools"].as_array().cloned())
-        .unwrap_or_default();
-    let results = (0..calls.len())
-        .map(|index| {
-            replies
-                .iter()
-                .find(|reply| reply["id"] == index)
-                .map(|reply| reply["result"].clone())
-                .unwrap_or_else(|| panic!("no answer to call {index}: {replies:?}"))
-        })
-        .collect();
-    (tools, results)
+    let mut command = cmux(daemon, Some(caller));
+    command.arg("--app-socket").arg(daemon.dir.join("no-app.sock"));
+    mcp_command(command, calls)
 }
 
+#[path = "agents_chat_tools_move.rs"]
+mod move_routing;
+use move_routing::mcp_command;
 /// Reads a chat over MCP as `caller`'s agent until `done` holds for its
 /// items, for up to twenty seconds.
 fn read_until(
@@ -1068,6 +1026,45 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
     assert_eq!(code, Some(0), "{state}");
     assert_eq!(state["result"]["chat"], owner_chat.as_str(), "{state}");
 
+    // The MCP launcher pins even an unpublished link so an older CLI
+    // cannot fall through to a different build. A real explicit socket
+    // must still win over a session's inherited owner daemon.
+    let home = shell.dir.join("chief");
+    for control in [
+        home.join("state/app.sock"),
+        home.join("optchat/no-app.sock"),
+        shell.dir.join("standalone-control.sock"),
+    ] {
+        for internal in [false, true] {
+            let mut cmd = cmux_with_home(&shell, Some(&owner_chat));
+            cmd.env("CMUX_CHIEF_HOME", &home)
+                .env("CMUX_CHIEF_OWNER_SOCKET", &shell.socket)
+                .env("CMUX_APP_DAEMON_SOCKET", home.join("state/app-daemon.sock"))
+                .env("CMUX_TUI_SOCKET", home.join("state/app-daemon.sock"))
+                .env("CMUX_SOCKET_PATH", &control)
+                .env_remove("CMUX_CHIEF_MCP_APP_PIN")
+                .arg("--app-socket")
+                .arg(&control);
+            if internal {
+                cmd.env("CMUX_CHIEF_MCP_APP_PIN", &control);
+            }
+            let (_, results) =
+                mcp_command(cmd, &[("agents_chat_state", json!({"target":owner_chat}))]);
+            let result = &results[0];
+            if internal {
+                assert_eq!(result["isError"], false, "{result}");
+                assert_eq!(
+                    result["structuredContent"]["result"]["chat"],
+                    owner_chat.as_str(),
+                    "{result}"
+                );
+            } else {
+                assert_eq!(result["isError"], true, "{result}");
+                assert!(result.to_string().contains("app.unreachable"), "{result}");
+            }
+        }
+    }
+
     // The GUI can accept new chats before Chief's daemon link is published.
     for args in [&["new"][..], &["new", "--workspace", &app_workspace][..]] {
         let (code, created) = chat_json(chief_restarting(), args);
@@ -1112,6 +1109,15 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
         }
     }
 
+    let mut unpaired = shell_command();
+    unpaired.arg("--socket").arg(&daemon.socket).arg("--app-socket").arg(&legacy_socket);
+    let (code, refused) = chat_json(
+        unpaired,
+        &["new", "--workspace", &app_workspace, "--", "must not cross session boundaries"],
+    );
+    assert_ne!(code, Some(0), "{refused}");
+    assert_eq!(error_of(&refused)["code"], "socket.no_daemon", "{refused}");
+
     let (code, created) = chat_json(
         from_shell(),
         &[
@@ -1152,9 +1158,14 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
     };
     let (code, sent) = chat_json(chief(), &["send", &started, "--", "and one more"]);
     assert_eq!(code, Some(0), "{sent}");
+    // The initial prompt was accepted, but may still be running when the send arrives.
+    // Only the two automatic queue paths are valid. Verify both deliveries below.
+    let result = &sent["result"];
+    assert_eq!(result["chat"], started, "{sent}");
     assert!(
-        sent["result"]["state"] == "delivered"
-            || (sent["result"]["state"] == "queued" && sent["result"]["waits_for"] == "queue"),
+        result["state"] == "delivered"
+            || (result["state"] == "queued"
+                && matches!(result["waits_for"].as_str(), Some("queue" | "turn_end"))),
         "{sent}"
     );
 
@@ -1170,6 +1181,7 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
         std::thread::sleep(Duration::from_millis(100));
     };
     let prompts = items_of(&items, "user");
+    assert_eq!(prompts.len(), 2, "{items:?}");
     assert_eq!(prompts[0]["text"], "hello from chief", "the chat's own prompt: {items:?}");
     assert_eq!(prompts[0]["origin"], Value::Null, "{items:?}");
     assert_eq!(prompts[1]["origin"], "agent_message", "a send is another agent's: {items:?}");

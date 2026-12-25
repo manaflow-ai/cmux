@@ -2,12 +2,13 @@
 // on first read, optionally refreshed on an interval while something is subscribed. No effects:
 // the subscription itself starts and stops the refresh timer.
 
+import { startVisibleInterval } from "../ui/visibleInterval";
 export type Entry<T> = { data?: T; error?: string; loading: boolean };
 
 type Slot = {
   entry: Entry<unknown>;
   listeners: Set<() => void>;
-  timer?: ReturnType<typeof setInterval>;
+  stopTimer?: () => void;
   every?: number;
   /** When the last listener left (0 while subscribed): idle slots are evicted oldest first. */
   idleSince: number;
@@ -93,17 +94,17 @@ export class ApiStore {
     const s = this.slot(url);
     s.listeners.add(listener);
     s.idleSince = 0;
-    if (every && !s.timer) {
+    if (every && !s.stopTimer) {
       s.every = every;
-      s.timer = setInterval(() => {
-        if (typeof document === "undefined" || document.visibilityState !== "hidden") void this.load(url);
+      s.stopTimer = startVisibleInterval(() => {
+        void this.load(url);
       }, every);
     }
     return () => {
       s.listeners.delete(listener);
       if (s.listeners.size === 0) {
-        if (s.timer) clearInterval(s.timer);
-        s.timer = undefined;
+        s.stopTimer?.();
+        s.stopTimer = undefined;
         s.idleSince = Date.now();
         this.evict();
       }

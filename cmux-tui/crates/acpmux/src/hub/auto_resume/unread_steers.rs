@@ -11,7 +11,7 @@
 //! (`steer_withdrawn`) or went back to the queue (`steer_returned`): none of those is quoted. Read
 //! newest first, back to the cut turn's start only, so a long chat costs only its last turn.
 
-use super::Hub;
+use super::{Hub, Session};
 use crate::store::EventRecord;
 use serde_json::Value;
 
@@ -20,16 +20,27 @@ use serde_json::Value;
 const MAX_QUOTE_CHARS: usize = 4_000;
 
 /// The record kinds the scan reads; every other line is passed without parsing.
-const KINDS: [&[u8]; 5] =
-    [b"user_message", b"turn_started", b"steer_read", b"steer_withdrawn", b"steer_returned"];
+const KINDS: [&[u8]; 9] = [
+    b"user_message",
+    b"turn_started",
+    b"steer_read",
+    b"steer_withdrawn",
+    b"steer_returned",
+    b"prompt_stop_requested",
+    b"queued",
+    b"queue_removed",
+    b"prompt_refused",
+];
 
 impl Hub {
     /// The texts of the steers into `turn_id` its agent never read, oldest first.
-    pub(super) fn unread_steers(&self, session_id: &str, turn_id: &str) -> Vec<String> {
+    pub(super) fn unread_steers(&self, session: &Session, turn_id: &str) -> Vec<String> {
         let mut settled = std::collections::HashSet::<String>::new();
-        let mut unread: Vec<String> = Vec::new();
+        let mut stopped = std::collections::HashSet::new();
+        let mut settled_seqs = std::collections::HashSet::new();
+        let mut unread: Vec<(String, String)> = Vec::new();
         let _ = self.store.scan_back(
-            session_id,
+            &session.id,
             0,
             u64::MAX,
             &|_, kind| !KINDS.contains(&kind),
@@ -38,14 +49,37 @@ impl Hub {
                 let prompt_id = field("promptId").map(str::to_owned);
                 match e.kind.as_str() {
                     "turn_started" => return field("turnId") != Some(turn_id),
-                    "steer_read" | "steer_withdrawn" | "steer_returned" => {
+                    "prompt_stop_requested" if e.dir == "mux" => {
+                        if let Some(id) = prompt_id {
+                            stopped.insert(super::split_attempt(&id).0.to_owned());
+                        }
+                    }
+                    // A returned steer is now a separate prompt. The
+                    // queue owns its delivery and any later withdrawal.
+                    "queued" | "queue_removed" | "steer_returned" if e.dir == "mux" => {
                         settled.extend(prompt_id);
+                    }
+                    // A queue wrapper can fail after admitting its steer.
+                    // Its refusal names the same prompt but a different turn.
+                    "steer_read" | "steer_withdrawn" | "prompt_refused" if e.dir == "mux" => {
+                        let target = field("steerTurnId").or_else(|| field("turnId"));
+                        if let Some(seq) = e.msg.get("steerSeq").and_then(Value::as_u64) {
+                            settled_seqs.insert(seq);
+                        } else if target == Some(turn_id)
+                            || (target.is_none() && e.kind != "prompt_refused")
+                        {
+                            settled.extend(prompt_id);
+                        }
                     }
                     "user_message"
                         if e.msg.get("steer").and_then(Value::as_bool) == Some(true)
-                            && field("turnId") == Some(turn_id)
-                            && prompt_id.as_deref().is_some_and(|id| !settled.contains(id)) =>
+                            && !settled_seqs.contains(&e.seq)
+                            && e.msg.get("hiddenContext").is_none()
+                            && field("turnId") == Some(turn_id) =>
                     {
+                        let Some(id) = prompt_id.filter(|id| !settled.contains(id)) else {
+                            return true;
+                        };
                         let images =
                             e.msg.get("images").and_then(Value::as_array).map_or(0, Vec::len);
                         let text = field("text").filter(|t| !t.trim().is_empty());
@@ -53,15 +87,59 @@ impl Hub {
                             Some(t) => Some(t.chars().take(MAX_QUOTE_CHARS).collect()),
                             None => (images > 0).then(|| format!("({images} image(s))")),
                         };
-                        unread.extend(quoted);
+                        if let Some(quote) = quoted {
+                            unread.push((id, quote));
+                        }
                     }
                     _ => {}
                 }
                 true
             },
         );
-        unread.reverse();
+        // Cancellation can win before the steer is recorded. Finish the
+        // reverse scan first. The durable root also covers an earlier turn.
         unread
+            .into_iter()
+            .rev()
+            .filter_map(|(id, quote)| {
+                (!stopped.contains(super::split_attempt(&id).0)
+                    && matches!(self.prompt_is_stopped(session, &id), Ok(false)))
+                .then_some(quote)
+            })
+            .collect()
+    }
+
+    /// Only the retry of an exited agent loses unread corrections. Take
+    /// the snapshot after admission, so a Stop during dispatch still wins.
+    pub(in crate::hub) fn quote_after_exit(
+        &self,
+        session: &Session,
+        cut: Option<&str>,
+        provenance: Option<&Value>,
+        blocks: &mut [Value],
+        text: &mut String,
+    ) -> bool {
+        let Some(turn) = cut else { return false };
+        if !provenance.is_some_and(|p| p["kind"] == "auto_resume" && p["reason"] == "agent_exited")
+        {
+            return false;
+        }
+        let unread = self.unread_steers(session, turn);
+        if unread.is_empty() {
+            return false;
+        }
+        let Some(block) = blocks
+            .iter_mut()
+            .find(|b| !crate::prompt_context::is_context(b) && b["text"].is_string())
+        else {
+            return false;
+        };
+        block["text"] = Value::String(with_unread(
+            block["text"].as_str().unwrap_or_default().to_owned(),
+            &unread,
+        ));
+        *text = super::super::session::prompt_text(blocks);
+        true
     }
 }
 

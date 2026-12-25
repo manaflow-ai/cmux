@@ -272,6 +272,9 @@ pub struct Gateway {
     /// Every task of the gateway and its servers' readers.
     scope: Arc<cmux_scope::Scope>,
     chats: Mutex<HashMap<String, Arc<Chat>>>,
+    // Only the daemon recovers real sessions. It binds before the hub
+    // is constructed, so an earlier port can receive requests first.
+    sessions: Option<tokio::sync::watch::Sender<Option<std::sync::Weak<crate::hub::Hub>>>>,
     /// Looks for idle servers made ([`reap`]); tests read it.
     reap_passes: AtomicUsize,
     /// A chat had a request: [`reap`] looks again while it may hold a server.
@@ -413,6 +416,8 @@ pub const NO_CLIENT_NOTICES_ENV: &str = "CMUX_MCP_NO_CLIENT_NOTICES";
 
 /// One running `cmux mcp serve`.
 struct Server {
+    /// Owner link and the browser pin given to a compatible Chief CLI.
+    browser_route: Option<(PathBuf, PathBuf)>,
     child: Mutex<Option<Child>>,
     stdin: tokio::sync::Mutex<Option<ChildStdin>>,
     waiting: Arc<Mutex<HashMap<String, Waiter>>>,
@@ -537,11 +542,21 @@ fn pooled_ended_on(gateway: Option<&Gateway>, home: &Path, session: &str, claime
     forget_on(gateway, home, session);
 }
 
+/// Allow a replacement daemon to recover registered chats only
+/// after their authoritative session store is available.
+pub(crate) fn attach_sessions(hub: &Arc<crate::hub::Hub>) {
+    if let Some(slot) = GATEWAY.get().and_then(|g| g.sessions.as_ref()) {
+        slot.send_replace(Some(Arc::downgrade(hub)));
+    }
+}
+
 /// Binds the daemon's gateway ([`bind`]) and makes it the one sessions get. The daemon calls it
 /// before any session starts, so each harness then gets the `cmux` server over HTTP. A gateway
 /// that does not bind is logged: each harness keeps its stdio server, as before.
 pub async fn start(home: &Path) {
-    match bind(home, IDLE_STOP, REAP_EVERY).await {
+    match bind_inner(home, crate::config::socket_path(), IDLE_STOP, REAP_EVERY, HANDOVER_WAIT, true)
+        .await
+    {
         Ok(gateway) => {
             let recovered = gateway.recovered_ports();
             match recovered.as_slice() {
@@ -574,6 +589,17 @@ pub async fn bind_at(
     idle: Duration,
     reap_every: Duration,
     handover: Duration,
+) -> Result<Arc<Gateway>> {
+    bind_inner(home, socket, idle, reap_every, handover, false).await
+}
+
+async fn bind_inner(
+    home: &Path,
+    socket: PathBuf,
+    idle: Duration,
+    reap_every: Duration,
+    handover: Duration,
+    daemon: bool,
 ) -> Result<Arc<Gateway>> {
     let path = home.join("run").join("mcp-gateway.json");
     let kept: Option<Listener> =
@@ -646,6 +672,7 @@ pub async fn bind_at(
         idle,
         scope: Arc::new(cmux_scope::Scope::new("mcp gateway")),
         chats: Mutex::new(HashMap::new()),
+        sessions: daemon.then(|| tokio::sync::watch::channel(None).0),
         reap_passes: AtomicUsize::new(0),
         used: Arc::new(tokio::sync::Notify::new()),
         shared: Arc::default(),
@@ -973,74 +1000,6 @@ impl Gateway {
         }
     }
 
-    /// Stops the chat's server and drops its tool servers, unless a request is in flight.
-    pub fn stop_chat(&self, session: &str) {
-        let chat = self.chats.lock().unwrap_or_else(PoisonError::into_inner).get(session).cloned();
-        let Some(chat) = chat.filter(|c| c.inflight.load(Ordering::SeqCst) == 0) else { return };
-        if tokio::runtime::Handle::try_current().is_err() {
-            return;
-        }
-        chat.release_tools();
-        let scope = chat.scope.clone();
-        scope.spawn_named("mcp gateway stop", async move { chat.stop().await });
-    }
-
-    /// How many chats have a server running now.
-    pub fn running(&self) -> usize {
-        let chats: Vec<_> =
-            self.chats.lock().unwrap_or_else(PoisonError::into_inner).values().cloned().collect();
-        chats
-            .iter()
-            .filter(|c| c.server.try_lock().map_or(true, |s| s.as_ref().is_some_and(|s| s.live())))
-            .count()
-    }
-
-    pub fn keep(&self, session: &str, launch: Launch) -> Result<()> {
-        if !valid_session(session) {
-            return Err(anyhow!("not a session id"));
-        }
-        let path = launch_path(&self.home, session);
-        let mut chats = self.chats.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = chats
-            .get(session)
-            .map(|c| c.kept.lock().unwrap_or_else(PoisonError::into_inner).clone());
-        // The harness starting again sends `initialize` again; until then a kept one replays.
-        let same = before.as_ref().filter(|k| k.launch == launch);
-        let initialize = same.and_then(|k| k.initialize.clone());
-        let answers = same.and_then(|k| k.answers.clone());
-        let kept = Kept { launch, initialize, answers };
-        crate::agent_tools::write_private(&path, &serde_json::to_vec(&kept)?)?;
-        match chats.get(session) {
-            Some(_) if before.as_ref().is_some_and(|k| k.launch == kept.launch) => {}
-            Some(chat) => {
-                *chat.kept.lock().unwrap_or_else(PoisonError::into_inner) = kept;
-                let chat = chat.clone();
-                if tokio::runtime::Handle::try_current().is_ok() {
-                    let scope = chat.scope.clone();
-                    scope.spawn_named("mcp gateway stop", async move { chat.stop().await });
-                }
-            }
-            None => {
-                let chat = Chat::new(session, path, kept, self);
-                chats.insert(session.to_owned(), Arc::new(chat));
-            }
-        }
-        Ok(())
-    }
-
-    /// The chat, from memory or from its kept launch (a chat an earlier daemon registered).
-    fn chat(&self, session: &str) -> Option<Arc<Chat>> {
-        let mut chats = self.chats.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(chat) = chats.get(session) {
-            return Some(chat.clone());
-        }
-        let file = launch_path(&self.home, session);
-        let kept: Kept = serde_json::from_slice(&std::fs::read(&file).ok()?).ok()?;
-        let chat = Arc::new(Chat::new(session, file, kept, self));
-        chats.insert(session.to_owned(), chat.clone());
-        Some(chat)
-    }
-
     fn authorized(&self, session: &str, header: Option<&str>) -> bool {
         let Some(given) = header.and_then(|h| h.strip_prefix("Bearer ")) else {
             return false;
@@ -1050,6 +1009,8 @@ impl Gateway {
             && given.bytes().zip(want.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
     }
 }
+
+mod session_launch;
 
 impl Chat {
     fn new(id: &str, file: PathBuf, kept: Kept, gateway: &Gateway) -> Self {
@@ -1273,7 +1234,11 @@ impl Chat {
     async fn server(self: &Arc<Self>, for_initialize: bool) -> Result<Arc<Server>> {
         let mut slot = self.server.lock().await;
         if let Some(server) = slot.as_ref().filter(|s| s.live()) {
-            return Ok(server.clone());
+            // A caller waiting for a reply owns its server through
+            // delivery. New calls take the republished route immediately.
+            if !server.browser_changed() {
+                return Ok(server.clone());
+            }
         }
         let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let chat = Arc::downgrade(self);
@@ -1332,6 +1297,14 @@ impl Server {
             .stdin(cmux_process::Stdio::piped())
             .stdout(cmux_process::Stdio::piped())
             .stderr(cmux_process::Stdio::null());
+        let browser_route = launch
+            .args
+            .first()
+            .filter(|arg| *arg == "--app-socket")
+            .and_then(|_| crate::agent_tools::chief_browser_route(&launch.env));
+        if let Some((_, socket)) = &browser_route {
+            command.env("CMUX_BROWSER_HOST_SOCKET", socket);
+        }
         // As the harness's own stdio launch: a chat folder that is gone fails the start, never
         // runs the tools in the daemon's folder.
         if let Some(cwd) = &launch.cwd {
@@ -1352,11 +1325,19 @@ impl Server {
             read_answers(stdout, waiting.clone(), alive.clone(), list_changed),
         );
         Ok(Server {
+            browser_route,
             child: Mutex::new(Some(child)),
             stdin: tokio::sync::Mutex::new(Some(stdin)),
             waiting,
             alive,
         })
+    }
+
+    fn browser_changed(&self) -> bool {
+        use cmux_tui_platform::browser_host_socket as host;
+        self.browser_route
+            .as_ref()
+            .is_some_and(|(daemon, pin)| host::for_daemon(&host::daemon_target(daemon)) != *pin)
     }
 
     fn live(&self) -> bool {
@@ -1578,7 +1559,7 @@ async fn connection(gateway: Arc<Gateway>, mut stream: TcpStream) {
         let _ = respond(&mut stream, "401 Unauthorized", "text/plain", b"unauthorized").await;
         return;
     }
-    let Some(chat) = gateway.chat(session) else {
+    let Some(chat) = gateway.for_request(session).await else {
         let _ = respond(&mut stream, "404 Not Found", "text/plain", b"no such chat").await;
         return;
     };
@@ -1812,11 +1793,14 @@ async fn relay(
     let mut seen = 0;
     let progress = streams.then_some(progress_tx);
     let mut tries = 0;
-    let reply = loop {
+    // A new route can replace the server in the chat while we wait.
+    // Keep the old child's owner alive until its JSON or SSE response
+    // arrives. Losing the reply could cause a second tool invocation.
+    let (_server, reply) = loop {
         tries += 1;
         let server = chat.server(method == "initialize").await?;
         match server.send(message, progress.clone()).await {
-            Ok((reply, ())) => break reply,
+            Ok((reply, ())) => break (server, reply),
             Err(_) if tries < 2 => continue,
             Err(e) => return Err(e),
         }

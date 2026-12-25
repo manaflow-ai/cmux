@@ -24,7 +24,7 @@ public nonisolated struct PinnedTLSTransport: RemoteFetchTransport {
         public let underlying: any Error
     }
 
-    public func send(_ request: RemoteFetchRequest, maximumBytes: Int) async throws -> RemoteFetchResponse {
+    @concurrent public func send(_ request: RemoteFetchRequest, maximumBytes: Int) async throws -> RemoteFetchResponse {
         let host: NWEndpoint.Host
         switch request.address {
         case .v4(let bytes):

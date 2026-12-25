@@ -22,6 +22,7 @@ condition.
 
 from __future__ import annotations
 
+import functools
 import re
 import sys
 import tempfile
@@ -29,6 +30,13 @@ import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -93,11 +101,22 @@ OPEN = {
 }
 
 
+@functools.lru_cache(maxsize=1)
+def _repo_failure_only_sites() -> tuple[tuple[str, str, str], ...]:
+    return tuple(_scan_failure_only_sites(WORKFLOWS))
+
+
 def failure_only_sites(workflows: Path) -> list[tuple[str, str, str]]:
     """Every (workflow, job, needed job) whose job `if:` reads the needed job's failure and not its cancel."""
+    if workflows == WORKFLOWS:
+        return list(_repo_failure_only_sites())
+    return _scan_failure_only_sites(workflows)
+
+
+def _scan_failure_only_sites(workflows: Path) -> list[tuple[str, str, str]]:
     found = []
     for path in sorted(workflows.glob("*.yml")):
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        document = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
         for name, job in (document.get("jobs") or {}).items():
             condition = str(job.get("if", "")) if isinstance(job, dict) else ""
             if ANY_NEED_CANCELLED.search(condition):
@@ -124,7 +143,7 @@ class RecoveryRunsAfterATimeout(unittest.TestCase):
         self.assertEqual(sorted(set(FAILURE_ONLY) & set(OPEN)), [])
 
     def test_the_tree_builds_fallback_runs_after_a_timeout_and_not_after_a_cancelled_run(self) -> None:
-        document = yaml.safe_load((WORKFLOWS / "cmux-tui-artifacts.yml").read_text(encoding="utf-8"))
+        document = _safe_load_yaml((WORKFLOWS / "cmux-tui-artifacts.yml").read_text(encoding="utf-8"))
         condition = document["jobs"]["darwin-fallback-plan"]["if"]
         self.assertIn("needs.build.result == 'failure' || needs.build.result == 'cancelled'", condition)
         self.assertIn("!cancelled()", condition)

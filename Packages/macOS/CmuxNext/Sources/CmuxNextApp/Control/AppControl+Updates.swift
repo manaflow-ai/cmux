@@ -184,6 +184,7 @@ extension AppControl {
             "automatic_checks": .bool(status.automaticChecks),
             "automatic_downloads": .bool(status.automaticDownloads),
             "phase": .string(status.phase.rawValue),
+            "install_state": status.installState.map { .string($0.rawValue) } ?? .null,
             "detected_version": status.detectedVersion.map(JSONValue.string) ?? .null,
             "probing": .bool(status.probing),
             "last_probe": status.lastProbe.map(json) ?? .null,
@@ -211,7 +212,7 @@ extension AppControl {
             "current_build": .string(probe.currentBuild),
             "system_version": .string(probe.system.description),
             "item_count": JSONValue(probe.itemCount),
-            "checked_at": .string(ISO8601DateFormatter().string(from: probe.checkedAt)),
+            "checked_at": .string(probe.checkedAt.formatted(.iso8601)),
         ]
         switch probe.outcome {
         case .updateAvailable(let item):

@@ -257,6 +257,22 @@ mark {
   color: var(--muted-text);
 }
 
+/* Settings > Helper Apps: a helper's badge, the neutral count pill its tabs show. */
+.helper-app-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.4em;
+  margin-inline-start: var(--ds-space-2);
+  padding: 0 var(--ds-space-2);
+  border-radius: 999px;
+  background: var(--badge-fill, color-mix(in srgb, currentColor 12%, transparent));
+  color: var(--muted-text);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
 .badge-warning {
   color: var(--warning);
 }

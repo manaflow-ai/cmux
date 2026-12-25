@@ -53,6 +53,7 @@ export type SignInStartWire = {
   needsCode: boolean;
   expiresAtMs: number;
   added: boolean;
+  opensItself?: boolean;
 };
 
 /** `account.sign_in.finish`'s answer. */

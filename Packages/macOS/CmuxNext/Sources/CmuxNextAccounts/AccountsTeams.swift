@@ -1,4 +1,4 @@
-public import CMUXAuthCore
+import CMUXAuthCore
 public import CmuxNextCloud
 import Foundation
 import Observation

@@ -91,7 +91,7 @@ impl ClientState {
         let mut event = None;
         let effect = match frame.kind {
             MessageKind::Snapshot => {
-                let snapshot = decode_host_snapshot_payload(&frame.payload)
+                let snapshot = decode_base_snapshot_payload(&frame.payload)
                     .map_err(|error| error.to_string())?;
                 let terminal = if self.raw_mode {
                     event = Some(RawEvent::Snapshot {

@@ -256,7 +256,9 @@ enum AttachmentMedia {
         guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, target.identifier as CFString, 1, nil) else {
             throw CocoaError(.fileWriteUnknown)
         }
-        let options: [CFString: Any] = hasAlpha ? [:] : [kCGImageDestinationLossyCompressionQuality: 0.9]
+        let options: [CFString: Any] = hasAlpha
+            ? [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGCompressionFilter: 0x08]]
+            : [kCGImageDestinationLossyCompressionQuality: 0.9]
         CGImageDestinationAddImageFromSource(destination, source, 0, options as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw HomeRejection.invalid("not_an_image") }
         return (data as Data, target, hasAlpha ? "png" : "jpg")
@@ -278,7 +280,9 @@ enum AttachmentMedia {
         guard let destination = CGImageDestinationCreateWithURL(output as CFURL, target.identifier as CFString, 1, nil) else {
             throw CocoaError(.fileWriteUnknown)
         }
-        let options: [CFString: Any] = hasAlpha ? [:] : [kCGImageDestinationLossyCompressionQuality: 0.9]
+        let options: [CFString: Any] = hasAlpha
+            ? [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGCompressionFilter: 0x08]]
+            : [kCGImageDestinationLossyCompressionQuality: 0.9]
         CGImageDestinationAddImageFromSource(destination, source, 0, options as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
             try? FileManager.default.removeItem(at: output)

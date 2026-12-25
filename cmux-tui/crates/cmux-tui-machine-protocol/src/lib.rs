@@ -26,8 +26,10 @@ mod machine_metadata;
 pub use machine_metadata::{
     MACHINE_METADATA_CLIENT_CAPABILITY, MachineDescriptor, MachinePlatform,
 };
+#[cfg(feature = "operations")]
 pub mod operations;
 mod version_range;
+#[cfg(feature = "operations")]
 pub use operations::{
     CreateMachineSpec, ExecOutput, ExecRequest, ExposedPort, ForkLatencyClass,
     InMemoryMachineProvider, MachineHandle, MachineOperation, MachineOperationCapabilities,

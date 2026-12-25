@@ -108,6 +108,23 @@ test("editing profile fields reveals Save and Cancel above Backend; Save writes 
   page.unmount();
 });
 
+test("the Chief picker rejects unsupported files and clears the input for a retry", async () => {
+  const page = await renderPage({ path: "/settings/chief" });
+  await settle();
+  const root = card(page.container);
+  const input = root.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const file = new window.File(["text"], "photo.txt", { type: "text/plain" });
+  Object.defineProperty(input, "files", { configurable: true, value: [file] });
+  Object.defineProperty(input, "value", { configurable: true, writable: true, value: file.name });
+  await act(async () => {
+    input.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+  expect(input.value).toBe("");
+  expect(root.querySelector(".ce-error")?.textContent).toBeTruthy();
+  expect(root.querySelector(".lg-picture-crop")).toBeNull();
+  page.unmount();
+});
+
 test("a Chief with its own picture draws it instead of the CH monogram", async () => {
   const page = await renderPage({
     path: "/settings/chief",

@@ -134,8 +134,51 @@ export const ENDPOINT_PRESETS: readonly EndpointPreset[] = [
   },
 ];
 
+function buildPresetIndex(): ReadonlyMap<EndpointPresetId, EndpointPreset> {
+  const map = new Map<EndpointPresetId, EndpointPreset>();
+  for (let i = 0; i < ENDPOINT_PRESETS.length; i += 1) {
+    const preset = ENDPOINT_PRESETS[i]!;
+    if (!map.has(preset.id)) map.set(preset.id, preset);
+  }
+  return map;
+}
+
+const PRESET_BY_ID = buildPresetIndex();
+const MODEL_SPLIT_RE = /[\s,]+/;
+const INVALID_MODEL_ID_RE = /[\s\p{Cc}{}$"'\\]/u;
+const BAD_URL_CHARS_RE = /[{}$"\\]/;
+const TRAILING_DOT_RE = /\.$/;
+const IPV4_RE = /^\d+\.\d+\.\d+\.\d+$/;
+
+function utf8Fits(text: string, max: number): boolean {
+  if (text.length * 3 <= max) return true;
+  if (text.length > max) return false;
+  let bytes = 0;
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+    if (bytes > max) return false;
+  }
+  return true;
+}
+
 export function endpointPreset(id: EndpointPresetId): EndpointPreset {
-  return ENDPOINT_PRESETS.find((preset) => preset.id === id) ?? ENDPOINT_PRESETS[0]!;
+  return PRESET_BY_ID.get(id) ?? ENDPOINT_PRESETS[0]!;
 }
 
 /** The form as the person fills it in. `models` is the typed list (commas, spaces or lines). */
@@ -159,14 +202,25 @@ export function patchDraft<T extends { baseUrl: string; apiKey: string }>(before
 
 /** The model ids of a typed list, in order, without repeats. */
 export function modelList(text: string): string[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  const words = trimmed.split(MODEL_SPLIT_RE);
+  if (words.length === 1) return words;
+  const seen = new Set<string>();
   const out: string[] = [];
-  for (const word of text.split(/[\s,]+/)) if (word && !out.includes(word)) out.push(word);
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i]!;
+    if (word && !seen.has(word)) {
+      seen.add(word);
+      out.push(word);
+    }
+  }
   return out;
 }
 
 /** acpmux's model id rule (byo_endpoint.rs `check_model`): one word, no quotes, braces or `$`. */
 export function validModel(id: string): boolean {
-  return id.length > 0 && new TextEncoder().encode(id).length <= 200 && !/[\s\p{Cc}{}$"'\\]/u.test(id);
+  return id.length > 0 && utf8Fits(id, 200) && !INVALID_MODEL_ID_RE.test(id);
 }
 
 /** acpmux's URL rule. An unchanged saved query still goes through the daemon's secret checks. */
@@ -182,23 +236,28 @@ export function endpointUrlProblem(
   } catch {
     return "invalid";
   }
-  if (parsed.username || parsed.password || parsed.hash || /[{}$"\\]/.test(text)) return "invalid";
+  if (parsed.username || parsed.password || parsed.hash || BAD_URL_CHARS_RE.test(text)) return "invalid";
   if (text.includes("?") && !allowSavedQuery) return "query";
-  const host = parsed.hostname.replace(/\.$/, "");
-  const ipv4 = /^\d+\.\d+\.\d+\.\d+$/.test(host);
-  const [a = 0, b = 0] = host.split(".").map(Number);
-  const local =
-    ["localhost", "[::1]"].includes(host) ||
-    host.endsWith(".local") ||
-    (ipv4 &&
-      (a === 127 ||
-        a === 10 ||
-        (a === 172 && b >= 16 && b <= 31) ||
-        (a === 192 && b === 168) ||
-        (a === 100 && b >= 64 && b <= 127)));
   if (parsed.protocol === "https:") return null;
-  if (parsed.protocol === "http:") return local ? null : "insecure";
-  return "invalid";
+  if (parsed.protocol !== "http:") return "invalid";
+  const host = parsed.hostname.endsWith(".") ? parsed.hostname.replace(TRAILING_DOT_RE, "") : parsed.hostname;
+  if (host === "localhost" || host === "[::1]" || host.endsWith(".local")) return null;
+  if (IPV4_RE.test(host)) {
+    const dot1 = host.indexOf(".");
+    const dot2 = host.indexOf(".", dot1 + 1);
+    const a = Number(host.slice(0, dot1));
+    const b = Number(host.slice(dot1 + 1, dot2));
+    if (
+      a === 127 ||
+      a === 10 ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    ) {
+      return null;
+    }
+  }
+  return "insecure";
 }
 
 /** What keeps the draft from being sent, first problem first; null when it can go. */

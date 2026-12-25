@@ -1,3 +1,4 @@
+import Foundation
 #if os(iOS)
 import SwiftUI
 import UIKit

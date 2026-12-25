@@ -13,13 +13,16 @@ The case-insensitive filesystem is simulated, so the test bites on Linux too.
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import io
 import json
+import multiprocessing
 import os
-import sys
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -637,8 +640,95 @@ class PartitionReportCase(unittest.TestCase):
 
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+_FORK_RESULTS: dict[tuple[str, str], tuple[str, str] | None] = {}
+_FORK_CLASSES: dict[str, type[unittest.TestCase]] = {}
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(*classes: type[unittest.TestCase]) -> None:
+    if sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    items = []
+    for cls in classes:
+        _FORK_CLASSES[cls.__name__] = cls
+        for name, val in vars(cls).items():
+            if getattr(val, "_is_fork_case", False) and (cls.__name__, name) not in _FORK_RESULTS:
+                items.append((cls.__name__, name))
+    if len(items) < 2:
+        return
+    workers = min(len(items), _usable_cpus())
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    try:
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        return
+    try:
+        results = pool.map(_run_fork_case, items)
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class HistoryEditSetsCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        _run_cases_in_fork_pool(cls)
+
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -658,7 +748,7 @@ class HistoryEditSetsCase(unittest.TestCase):
         self.base = self.git("rev-parse", "HEAD").strip()
 
     def git(self, *args):
-        return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout
+        return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True, timeout=60).stdout
 
     def write(self, path, content):
         p = self.root / path
@@ -669,6 +759,7 @@ class HistoryEditSetsCase(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-qm", message)
 
+    @_fork_case
     def test_actual_git_history_groups_edits_and_reports_omissions(self):
         self.write(self.a, "a1")
         self.write(self.b, "b1")
@@ -691,6 +782,7 @@ class HistoryEditSetsCase(unittest.TestCase):
         self.assertEqual(stats["omitted_swift_path_occurrences"], 2)
         self.assertEqual(stats["omitted_non_swift_path_occurrences"], 1)
 
+    @_fork_case
     def test_first_parent_merge_counts_landed_edit_once(self):
         main = self.git("branch", "--show-current").strip()
         self.git("checkout", "-qb", "side")
@@ -705,6 +797,7 @@ class HistoryEditSetsCase(unittest.TestCase):
         self.assertEqual(edits, [{"paths": [self.a], "weight": 1}, {"paths": [self.b], "weight": 1}])
         self.assertEqual(stats["retained_commits"], 2)
 
+    @_fork_case
     def test_empty_and_invalid_ranges(self):
         edits, stats = load_graph_module().history_edit_sets(self.graph, [self.a], self.base + "..HEAD", self.root, "Package")
         self.assertEqual(edits, [])

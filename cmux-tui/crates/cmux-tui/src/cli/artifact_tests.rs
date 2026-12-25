@@ -124,6 +124,18 @@ fn cli_round_trip_create_update_export_and_delete() {
     assert_eq!(code, Some(0));
     assert_eq!(std::fs::read_to_string(&out_file).unwrap(), "<h1>v2</h1>");
 
+    // A preview exported by an earlier CLI is a file, not a directory.
+    let old = store_dir.path().join("opened/demo_ui-vlatest");
+    std::fs::create_dir_all(store_dir.path().join("opened")).unwrap();
+    std::fs::write(&old, "<h1>v1</h1>").unwrap();
+    for _ in 0..2 {
+        let open = words(&["--json", "artifact", "open", "demo_ui", "--store-dir", &store_arg]);
+        assert_eq!(run_if_requested(&open), Some(0));
+        let preview = store_dir.path().join("previews/demo_ui-vlatest/demo_ui-v2.html");
+        assert_eq!(std::fs::read_to_string(preview).unwrap(), "<h1>v2</h1>");
+    }
+    assert_eq!(std::fs::read_to_string(old).unwrap(), "<h1>v1</h1>");
+
     let code =
         run_if_requested(&words(&["artifact", "delete", "demo_ui", "--store-dir", &store_arg]));
     assert_eq!(code, Some(0));

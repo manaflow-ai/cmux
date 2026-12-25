@@ -32,9 +32,14 @@
 //! turns per chat and [`KEEP_CHATS`] chats, as turn shots; a deleted chat's go with it.
 
 use super::Session;
+#[path = "turn_capture.rs"]
+pub(super) mod capture;
 use super::turn_frames_native;
 use super::turn_shots::{CapturedPage, capture_page, prune, segment};
 use base64::Engine as _;
+#[cfg(all(test, acpmux_tests_hub))]
+use capture::simulator_shot_with;
+use capture::{Source, simulator_shot, window_shot};
 use serde_json::{Value, json};
 use shape::Shape;
 use std::collections::HashMap;
@@ -100,6 +105,7 @@ pub(crate) struct Frame {
 /// The chat's running (or last) turn and its frames.
 #[derive(Default)]
 struct Turn {
+    source: Source,
     id: String,
     workspace: String,
     frames: Vec<Frame>,
@@ -283,40 +289,74 @@ fn bits(a: u64, b: u64) -> u32 {
 
 // ---- triggers ---------------------------------------------------------------------------------
 
+fn contains_ascii_icase(haystack: &str, needle: &[u8]) -> bool {
+    needle.is_empty()
+        || haystack.as_bytes().windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
+}
+
+fn starts_with_ascii_icase(s: &str, prefix: &[u8]) -> bool {
+    s.as_bytes().get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
+fn ends_with_ascii_icase(s: &str, suffix: &[u8]) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() >= suffix.len()
+        && bytes
+            .get(bytes.len().saturating_sub(suffix.len())..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
+}
+
 /// A path an agent edits that can change what the page shows.
 pub(crate) fn ui_path(path: &str) -> bool {
     const EXTENSIONS: [&str; 14] = [
         "tsx", "ts", "jsx", "js", "mjs", "css", "scss", "html", "htm", "svg", "swift", "vue",
         "svelte", "json",
     ];
-    let lower = path.to_ascii_lowercase();
-    let extension = lower.rsplit_once('.').map(|(_, e)| e).unwrap_or_default();
-    EXTENSIONS.contains(&extension)
-        || lower.contains("/webviews/")
-        || lower.contains("/sources/")
-        || lower.ends_with("cmux-next.json")
+    let extension = path.rsplit_once('.').map(|(_, e)| e).unwrap_or_default();
+    EXTENSIONS.iter().any(|ext| extension.eq_ignore_ascii_case(ext))
+        || contains_ascii_icase(path, b"/webviews/")
+        || contains_ascii_icase(path, b"/sources/")
+        || ends_with_ascii_icase(path, b"cmux-next.json")
 }
 
-/// The paths a tool call record names: its locations, its diffs, its input's `file_path`.
-fn named_paths(update: &Value) -> Vec<String> {
-    let mut paths = Vec::new();
+/// Visits every path a tool call record names (locations, diffs, rawInput file paths) without
+/// allocating a `Vec<String>`, stopping early as soon as `predicate` returns `true`.
+fn any_named_path(update: &Value, mut predicate: impl FnMut(&str) -> bool) -> bool {
     if let Some(locations) = update.get("locations").and_then(Value::as_array) {
-        paths.extend(locations.iter().filter_map(|l| l.get("path")?.as_str().map(str::to_owned)));
-    }
-    if let Some(content) = update.get("content").and_then(Value::as_array) {
-        paths.extend(
-            content
-                .iter()
-                .filter(|c| c["type"] == "diff")
-                .filter_map(|c| c.get("path")?.as_str().map(str::to_owned)),
-        );
-    }
-    for key in ["/rawInput/file_path", "/rawInput/path", "/rawInput/notebook_path"] {
-        if let Some(path) = update.pointer(key).and_then(Value::as_str) {
-            paths.push(path.to_owned());
+        for loc in locations {
+            if let Some(path) = loc.get("path").and_then(Value::as_str)
+                && predicate(path)
+            {
+                return true;
+            }
         }
     }
-    paths
+    if let Some(content) = update.get("content").and_then(Value::as_array) {
+        for item in content {
+            if item["type"] == "diff"
+                && let Some(path) = item.get("path").and_then(Value::as_str)
+                && predicate(path)
+            {
+                return true;
+            }
+        }
+    }
+    for key in ["/rawInput/file_path", "/rawInput/path", "/rawInput/notebook_path"] {
+        if let Some(path) = update.pointer(key).and_then(Value::as_str)
+            && predicate(path)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn command_text(update: &Value) -> std::borrow::Cow<'_, str> {
+    match update.pointer("/rawInput/command") {
+        Some(Value::String(s)) => std::borrow::Cow::Borrowed(s.as_str()),
+        Some(other) => std::borrow::Cow::Owned(other.to_string()),
+        None => std::borrow::Cow::Borrowed(""),
+    }
 }
 
 /// What a finished tool call asks for: `edit` for a UI file, `build` for a shell call, else none.
@@ -324,7 +364,7 @@ pub(crate) fn trigger_of(kind: Option<&str>, update: &Value) -> Option<&'static 
     if update.get("status").and_then(Value::as_str) != Some("completed") {
         return None;
     }
-    if named_paths(update).iter().any(|p| ui_path(p)) && kind != Some("read") {
+    if kind != Some("read") && any_named_path(update, ui_path) {
         return Some("edit");
     }
     (kind == Some("execute")).then_some("build")
@@ -333,35 +373,33 @@ pub(crate) fn trigger_of(kind: Option<&str>, update: &Value) -> Option<&'static 
 /// A tool call that changes the app's own look: an edit of its settings file, or a `cmux customize`,
 /// `cmux live`, `cmux app try` or `cmux settings` run.
 pub(crate) fn customizes_app(update: &Value) -> bool {
-    let settings = named_paths(update).iter().any(|p| {
-        let p = p.to_ascii_lowercase();
-        p.ends_with("cmux-next.json") || p.ends_with("cmux.json")
+    let settings = any_named_path(update, |p| {
+        ends_with_ascii_icase(p, b"cmux-next.json") || ends_with_ascii_icase(p, b"cmux.json")
     });
-    let command = update
-        .pointer("/rawInput/command")
-        .and_then(|c| c.as_str().map(str::to_owned).or_else(|| Some(c.to_string())))
-        .unwrap_or_default();
-    settings
-        || ["cmux customize", "cmux live", "cmux app try", "cmux settings", "cmux theme"]
-            .iter()
-            .any(|verb| command.contains(verb))
+    if settings {
+        return true;
+    }
+    let command = command_text(update);
+    ["cmux customize", "cmux live", "cmux app try", "cmux settings", "cmux theme"]
+        .iter()
+        .any(|verb| command.contains(verb))
 }
 
 /// A tool call that drives the iOS Simulator: a `simctl` run, a build or test for it
 /// (`xcodebuild ... -sdk iphonesimulator`, `-destination 'platform=iOS Simulator,...'`), or an
 /// edit of a Swift file under an iOS folder.
 pub(crate) fn drives_simulator(update: &Value) -> bool {
-    let command = update
-        .pointer("/rawInput/command")
-        .and_then(|c| c.as_str().map(str::to_owned).or_else(|| Some(c.to_string())))
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let runs = ["simctl", "iphonesimulator", "ios simulator"].iter().any(|v| command.contains(v));
-    runs || named_paths(update).iter().any(|p| {
-        let p = p.to_ascii_lowercase();
-        p.ends_with(".swift")
-            && p.split('/')
-                .any(|seg| seg == "ios" || seg.ends_with("-ios") || seg.starts_with("ios-"))
+    let command = command_text(update);
+    let runs = [b"simctl".as_slice(), b"iphonesimulator", b"ios simulator"]
+        .iter()
+        .any(|v| contains_ascii_icase(&command, v));
+    runs || any_named_path(update, |p| {
+        ends_with_ascii_icase(p, b".swift")
+            && p.split('/').any(|seg| {
+                seg.eq_ignore_ascii_case("ios")
+                    || ends_with_ascii_icase(seg, b"-ios")
+                    || starts_with_ascii_icase(seg, b"ios-")
+            })
     })
 }
 
@@ -375,9 +413,11 @@ pub(super) fn turn_began(session: &Session, turn: &str) {
     if turn_dir(&root(), &session.id, turn).is_none() {
         return;
     }
+    let source = Source::of(session);
     turns().insert(
         session.id.clone(),
         Turn {
+            source,
             id: turn.to_owned(),
             workspace,
             frames: Vec::new(),
@@ -410,24 +450,28 @@ pub(super) fn record(session: &str, kind: &str, msg: &Value) {
         if let Some(tool) = update.get("kind").and_then(Value::as_str)
             && !id.is_empty()
             && turn.kinds.len() < 4096
+            && turn.kinds.get(id).map(String::as_str) != Some(tool)
         {
             turn.kinds.insert(id.to_owned(), tool.to_owned());
         }
         let tool =
             update.get("kind").and_then(Value::as_str).or(turn.kinds.get(id).map(String::as_str));
-        if customizes_app(update) {
+        if !turn.chrome && customizes_app(update) {
             turn.chrome = true;
         }
-        if drives_simulator(update) {
+        if !turn.simulator && drives_simulator(update) {
             turn.simulator = true;
         }
-        if tool != Some("read") && update.get("status").and_then(Value::as_str) == Some("completed")
+        if tool != Some("read")
+            && turn.touched.len() < MAX_TOUCHED
+            && update.get("status").and_then(Value::as_str) == Some("completed")
         {
-            for path in named_paths(update) {
-                if turn.touched.len() < MAX_TOUCHED && !turn.touched.contains(&path) {
-                    turn.touched.push(path);
+            any_named_path(update, |path| {
+                if !turn.touched.iter().any(|existing| existing == path) {
+                    turn.touched.push(path.to_owned());
                 }
-            }
+                turn.touched.len() >= MAX_TOUCHED
+            });
         }
         let ran = turn_frames_native::runs_mac_app(update);
         let launched = ran.is_some() && ran != turn.mac_app;
@@ -616,16 +660,24 @@ fn take(session: &str, trigger: &'static str, repl: &str) -> Option<Frame> {
 /// in a turn that customizes the app, the app's window. The turn, captured tab metadata (`simulator`,
 /// `app` or `window` when no page), the turn's folder and the picture. Blocking.
 fn shoot(session: &str, repl: &str) -> Option<(String, CapturedPage, PathBuf, Rgb)> {
-    let (turn_id, workspace, chrome, simulator, mac_app) = {
+    let (turn_id, workspace, chrome, simulator, mac_app, source) = {
         let all = turns();
         let turn = all.get(session)?;
-        (turn.id.clone(), turn.workspace.clone(), turn.chrome, turn.simulator, turn.mac_app.clone())
+        (
+            turn.id.clone(),
+            turn.workspace.clone(),
+            turn.chrome,
+            turn.simulator,
+            turn.mac_app.clone(),
+            turn.source.clone(),
+        )
     };
     let base = root();
     let dir = turn_dir(&base, session, &turn_id)?;
     crate::home_fs::create_dirs(&dir).ok()?;
     let raw = dir.join(format!("{repl}.capture.png"));
-    let mut shown = capture_page(&base, &workspace, &raw, repl, "Turn frames");
+    let target = source.target()?;
+    let mut shown = capture_page(&target.socket, &base, &workspace, &raw, repl, "Turn frames");
     if shown.is_none() && simulator && simulator_shot(&raw) {
         shown = Some(CapturedPage { id: "simulator".to_owned(), url: None });
     }
@@ -635,7 +687,7 @@ fn shoot(session: &str, repl: &str) -> Option<(String, CapturedPage, PathBuf, Rg
     {
         shown = Some(CapturedPage { id: "app".to_owned(), url: None });
     }
-    if shown.is_none() && chrome && window_shot(&raw) {
+    if shown.is_none() && chrome && window_shot(&target, &raw) {
         shown = Some(CapturedPage { id: "window".to_owned(), url: None });
     }
     let bytes = shown.as_ref().and_then(|_| std::fs::read(&raw).ok());
@@ -656,56 +708,6 @@ pub(crate) fn live_socket(user_home: &Path) -> Option<PathBuf> {
     let named: Value = serde_json::from_slice(&bytes).ok()?;
     let socket = PathBuf::from(named.get("socket")?.as_str().filter(|s| !s.is_empty())?);
     socket.exists().then_some(socket)
-}
-
-/// `cmux window screenshot --out OUT`: the app's window, its private areas masked by the app
-/// (`ScreenshotHandlers.swift`); while Swift live mode runs, the live-code build's window
-/// ([`live_socket`]). Bounded by [`WINDOW_LIMIT`]; false when no app answered.
-fn window_shot(out: &Path) -> bool {
-    let binary = crate::login_env::cmux_cli();
-    bounded_shot(binary.as_ref(), &["window", "screenshot", "--out"], out)
-}
-
-/// `xcrun simctl io booted screenshot --type=png OUT`: the booted iOS Simulator's screen. Only on
-/// a Mac (or with `ACPMUX_XCRUN` naming a stand-in); false with no simulator booted, which simctl
-/// says at once. Bounded by [`WINDOW_LIMIT`].
-fn simulator_shot(out: &Path) -> bool {
-    let binary = std::env::var_os("ACPMUX_XCRUN").filter(|v| !v.is_empty());
-    let binary = match binary {
-        Some(b) => b,
-        None if cfg!(target_os = "macos") => "xcrun".into(),
-        None => return false,
-    };
-    simulator_shot_with(binary.as_ref(), out)
-}
-
-fn simulator_shot_with(xcrun: &std::ffi::OsStr, out: &Path) -> bool {
-    bounded_shot(xcrun, &["simctl", "io", "booted", "screenshot", "--type=png"], out)
-}
-
-/// Runs `binary ARGS OUT` to write a PNG at `out`, at most [`WINDOW_LIMIT`]; true when it exited 0
-/// and wrote a picture of a sane size.
-fn bounded_shot(binary: &std::ffi::OsStr, args: &[&str], out: &Path) -> bool {
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return false };
-    let mut command = tokio::process::Command::new(binary);
-    if let Some(socket) = std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .and_then(|home| live_socket(Path::new(&home)))
-    {
-        command.env("CMUX_SOCKET_PATH", socket);
-    }
-    command
-        .args(args)
-        .arg(out)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true);
-    let ran = runtime.block_on(async {
-        tokio::time::timeout(WINDOW_LIMIT, command.status()).await.ok().and_then(Result::ok)
-    });
-    ran.is_some_and(|status| status.success())
-        && std::fs::metadata(out).is_ok_and(|m| m.len() > 0 && m.len() <= MAX_CAPTURE_BYTES)
 }
 
 /// Keeps `picture` as the turn's next frame unless it matches the last kept one, in its picture and,

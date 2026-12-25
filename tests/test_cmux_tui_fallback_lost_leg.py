@@ -27,6 +27,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
 REPO = "manaflow-ai/cmux"
@@ -69,7 +76,7 @@ sys.exit(done.returncode)
 
 
 def plan_step() -> dict:
-    document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    document = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
     steps = [s for s in document["jobs"]["darwin-fallback-plan"]["steps"] if s.get("id") == "plan"]
     assert len(steps) == 1, "darwin-fallback-plan has one step with id plan"
     return steps[0]
@@ -340,7 +347,7 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
         self.assertEqual(values.get("builder"), "mac", out)
 
     def test_the_fallback_build_takes_the_plans_builder(self) -> None:
-        document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        document = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         call = document["jobs"]["build-darwin-fallback"]["with"]
         self.assertEqual(call["darwin_builder"], "${{ needs.darwin-fallback-plan.outputs.builder }}")
         self.assertEqual(call["linux_runner"], "cmux-linux")
@@ -351,7 +358,7 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
     def test_the_plan_reads_this_attempts_jobs(self) -> None:
         step = plan_step()
         self.assertEqual(step["env"].get("RUN_ATTEMPT"), "${{ github.run_attempt }}")
-        document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        document = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         self.assertEqual(document["jobs"]["darwin-fallback-plan"]["permissions"].get("actions"), "read")
 
     def test_rc_x86_64_only_plans_intel_fallback_without_linux_or_arm64_artifacts(self) -> None:

@@ -23,13 +23,13 @@ impl Hub {
     pub(super) fn rename_live_claude(&self, session: &Arc<Session>) {
         let claude = {
             let meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-            !meta.remote_origin && crate::claude_stdio::steers_by_info(meta.agent_info.as_ref())
+            !meta.remote_origin && crate::claude_stdio::steers_by_info(meta.agent_info.as_deref())
         };
         if !claude {
             return;
         }
         // Subscribed before the first ask: a turn that ends after a refusal is never missed.
-        let mut events = self.subscribe();
+        let mut events = self.subscribe_control();
         let session = session.clone();
         tokio::spawn(async move {
             for _ in 0..MAX_ASKS {

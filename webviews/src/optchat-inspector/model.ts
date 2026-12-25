@@ -1,4 +1,5 @@
 // Pure helpers for the inspector: sizes, node names, the zoom path, and where cache cuts fall.
+import { formatDate } from "../ui/intl";
 import type { Block, TurnRow, Usage, ViewLine } from "./types";
 
 export function formatBytes(n: number | null | undefined): string {
@@ -133,9 +134,8 @@ export function segments(blocks: Block[] | undefined): Segment[] {
 }
 
 export function turnLabel(t: TurnRow): string {
-  const when = new Date(t.ts);
-  const hh = when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  return `#${t.first} · ${when.toLocaleDateString([], { month: "short", day: "numeric" })} ${hh}`;
+  const hh = formatDate(t.ts, undefined, { hour: "2-digit", minute: "2-digit" });
+  return `#${t.first} · ${formatDate(t.ts, undefined, { month: "short", day: "numeric" })} ${hh}`;
 }
 
 export function topTools(names: Record<string, number> | undefined, k = 3): string {

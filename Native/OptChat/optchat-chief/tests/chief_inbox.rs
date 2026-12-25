@@ -4,7 +4,7 @@
 //! conversation, so another Chief (Chief, Codex Chief, Hybrid Chief) or a
 //! lane reaches it with #30082's `acpmux_send`.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// The Chief's agents that have a session now, and when each session began: what ``HomeSource/agentStarts()``
 /// yields.

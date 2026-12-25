@@ -38,6 +38,7 @@ import type { PageCommand } from "./keyboard";
 import {
   createSettingsQueryClient,
   optimistic,
+  optimisticAll,
   scopeData,
   shareScope,
   settingsKeys,
@@ -127,6 +128,8 @@ import {
   type Standup,
   type ArchivedRun,
   type ArchivedState,
+  type HelperAppsRun,
+  type HelperAppsState,
   type ConnectionsRun,
   type ConnectionsState,
   type TailnetVMReply,
@@ -136,6 +139,7 @@ import {
   type Checklist,
   type ChecklistFact,
   type PreviousBuild,
+  type ClassicSwitch,
   type CreatedToken,
   type DeveloperTokensRun,
   type DeveloperTokensState,
@@ -146,6 +150,7 @@ import {
   type VaultState,
   type CloudEnvironmentMethod,
 } from "./ops";
+import { sameJson } from "../../sameJson";
 
 /** Git repository metadata for a local project folder (matching the composer folder picker's `repos`). */
 export type WorktreeProjectRepo = { root: string; top?: string; name: string; branch?: string; github?: string };
@@ -278,11 +283,16 @@ export type NativeTarget = "cmuxJSON";
 const BACKGROUND = "appearance.background";
 
 const emptyDomains: Domains = { themes: [], font_families: [], ui_font_families: [], sounds: [], recent_fonts: [] };
+const emptyRows: ReadonlyMap<string, ListRow> = new Map();
+const emptyDiagnostics: ReadonlyMap<string, string[]> = new Map();
+const emptyNotes: ReadonlyMap<string, RowNoteData[]> = new Map();
+const emptyProblems: ReadonlyArray<{ path: string; message: string }> = [];
+const emptyManaged: ReadonlyMap<string, ManagedInfo> = new Map();
 
 /** The page state from cache and UI state (shared by hooks and getSnapshot). */
 export function composeState(ui: UiState, cache: CacheView): SettingsState {
   const scope = cache.scope;
-  let rows = scope?.rows ?? new Map<string, ListRow>();
+  let rows = scope?.rows ?? emptyRows;
   const placement = rows.get(HARNESS_PLACEMENT_KEY);
   if (placement) {
     const legacy = cache.host?.harness_placement;
@@ -300,10 +310,10 @@ export function composeState(ui: UiState, cache: CacheView): SettingsState {
     connected: ui.connected || ui.settling === true,
     revision: scope?.revision ?? 0,
     rows,
-    diagnostics: scope?.diagnostics ?? new Map(),
-    notes: scope?.notes ?? new Map(),
-    problems: scope?.problems ?? [],
-    managed: scope?.managed ?? new Map(),
+    diagnostics: scope?.diagnostics ?? emptyDiagnostics,
+    notes: scope?.notes ?? emptyNotes,
+    problems: scope?.problems ?? emptyProblems,
+    managed: scope?.managed ?? emptyManaged,
     errors: ui.errors,
     domains: scope?.domains ?? emptyDomains,
     host: cache.host ?? null,
@@ -447,6 +457,10 @@ export class SettingsStore {
         this.queryClient.setQueryData(settingsKeys.harnesses, harnesses);
         void this.queryClient.invalidateQueries({ queryKey: settingsKeys.modelHarnesses });
       }),
+      // A helper's badge changed: Helper Apps reads its rows again (the event has the counts by path).
+      this.listen("cmux.settings.helpers.changed", () =>
+        this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "helperApps"] }),
+      ),
       this.listen("cmux.settings.devices.changed", (devices) =>
         this.queryClient.setQueryData(settingsKeys.devices, devices),
       ),
@@ -901,6 +915,12 @@ export class SettingsStore {
     await this.request("cmux.settings.server.pair", {});
   }
 
+  /** Settings > Mobile: Allow (macOS's prompt) or Open System Settings for one grant the iPhone needs, then re-reads the lists. */
+  async grantPhoneAccess(kind: string): Promise<void> {
+    await this.request("cmux.settings.phone_access.grant", { kind });
+    await this.refreshHost();
+  }
+
   /** Settings > Mobile: this Mac was removed; allows iPhone connections again, then re-reads the lists. */
   async allowPhonesAgain(): Promise<void> {
     await this.request("cmux.settings.mobile.allow_again", {});
@@ -923,6 +943,18 @@ export class SettingsStore {
   /** That row's Go Back: the app restarts into the kept build; else the host's reason. */
   async goBackToPreviousBuild(build: string): Promise<string | null> {
     const reply = await this.request("cmux.settings.app_update.rollback", { build });
+    return reply.ok ? null : userMessage(reply.error, SETTINGS_SENTENCES);
+  }
+
+  /** Updates > App Update's Switch to cmux Classic row; null if this app did not replace Classic. */
+  async classicSwitch(): Promise<ClassicSwitch | null> {
+    const reply = await this.request("cmux.settings.app_update.classic", {});
+    return reply.ok ? reply.value : null;
+  }
+
+  /** That row's Switch to Classic: the host asks, then the app quits into Classic; else the host's reason (null: it ran or was cancelled). */
+  async switchToClassic(): Promise<string | null> {
+    const reply = await this.request("cmux.settings.app_update.switch_classic", {});
     return reply.ok ? null : userMessage(reply.error, SETTINGS_SENTENCES);
   }
 
@@ -1462,6 +1494,20 @@ export class SettingsStore {
     return reply.value?.error ?? null;
   }
 
+  /** Settings > Extensions > Helper Apps: the helpers a person can open; null when the host has no list or
+   * the read failed. */
+  async helperApps(): Promise<HelperAppsState | null> {
+    const reply = await this.request("cmux.settings.helpers.list", {});
+    return reply.ok ? reply.value : null;
+  }
+
+  /** Opens a helper in a pane, or removes an added one; the refusal's text, else null. */
+  async runHelperApp(run: HelperAppsRun): Promise<string | null> {
+    const reply = await this.request("cmux.settings.helpers.run", run);
+    if (!reply.ok) return userMessage(reply.error, SETTINGS_SENTENCES);
+    return reply.value?.error ?? null;
+  }
+
   /** Appearance > Customization Library: one `cmux customize library` verb. Answers the
    * library after it (null when the host has no CLI or did not answer) and the CLI's refusal in its
    * own words (a toggle while a preview is open), else null. */
@@ -1967,8 +2013,7 @@ export class SettingsStore {
     if (first !== null) {
       for (const was of kept) {
         const row = this.getSnapshot().rows.get(was.key);
-        if ((row?.customized ?? false) === was.customized && JSON.stringify(row?.value) === JSON.stringify(was.value))
-          continue;
+        if ((row?.customized ?? false) === was.customized && sameJson(row?.value, was.value)) continue;
         await (was.customized ? this.set(was.key, was.value) : this.reset(was.key));
       }
       current = await this.refreshDurableHistory();
@@ -2238,7 +2283,13 @@ export class SettingsStore {
   private headRead: Promise<number | null> | null = null;
   /** The staged list as of `stagedVersion`, laid over which read (`overlaid`). */
   private stagedVersion = 0;
-  private overlay: { base: ScopeData | undefined; version: number; scope: ScopeData | undefined } | null = null;
+  private overlay: {
+    base: ScopeData | undefined;
+    version: number;
+    count: number;
+    lastSeq: number;
+    scope: ScopeData | undefined;
+  } | null = null;
   /** Per key ("*" for Reset All): the tail of its writes to the owner, which go one at a time in
    * the order they were made, so the owner never applies an older value last. */
   private readonly lanes = new Map<string, Promise<void>>();
@@ -2275,8 +2326,27 @@ export class SettingsStore {
   private overlaid(base: ScopeData | undefined): ScopeData | undefined {
     const last = this.overlay;
     if (last && last.base === base && last.version === this.stagedVersion) return last.scope;
-    const scope = base && this.staged.reduce((data, staged) => optimistic(data, staged.write), base);
-    this.overlay = { base, version: this.stagedVersion, scope };
+    const count = this.staged.length;
+    const lastSeq = count > 0 ? this.staged[count - 1]!.seq : 0;
+    let scope: ScopeData | undefined;
+    if (!base || count === 0) {
+      scope = base;
+    } else if (
+      last &&
+      last.base === base &&
+      last.scope &&
+      this.stagedVersion === last.version + 1 &&
+      count === last.count + 1 &&
+      (last.count === 0 || this.staged[last.count - 1]!.seq === last.lastSeq)
+    ) {
+      scope = optimistic(last.scope, this.staged[count - 1]!.write);
+    } else {
+      scope = optimisticAll(
+        base,
+        this.staged.map((staged) => staged.write),
+      );
+    }
+    this.overlay = { base, version: this.stagedVersion, count, lastSeq, scope };
     return scope;
   }
 

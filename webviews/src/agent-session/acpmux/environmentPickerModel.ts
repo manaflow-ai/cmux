@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { startVisibleInterval } from "../../ui/visibleInterval";
 import { translate as t, type StringKey } from "./i18n";
 import { type Environment, type EnvironmentSection } from "./environments";
 import { type CloudMachine, isCloudMachineRow } from "./cloudMachines";
@@ -70,8 +71,7 @@ export function useMachineRefresh(open: boolean, refresh: (() => void) | undefin
   useEffect(() => {
     if (!open) return;
     latest.current?.();
-    const timer = setInterval(() => latest.current?.(), MACHINES_REFRESH_MS);
-    return () => clearInterval(timer);
+    return startVisibleInterval(() => latest.current?.(), MACHINES_REFRESH_MS);
   }, [open]);
 }
 

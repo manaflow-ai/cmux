@@ -1,13 +1,11 @@
 public import Foundation
 public import Observation
-import AppKit
-import CmuxNextWakeups
 
 /// Whether Home shows the Set Up cmux card (goal next-first-run-setup; Lawrence 2026-10-09: "i do not want new
 /// window ... just drop user into main screen asap"). A first run starts it in place of the first-run windows:
 /// the Agents window and the CLI toast at launch mark themselves shown, so their rows on the card are the one
-/// place they are offered. The launch's classic import asks on its cmux Classic row (``askClassic(_:)``) instead of a
-/// dialog beside it. Hide or every row done ends first-run setup, per channel (`defaults`), and marks this Mac's first
+/// place they are offered. The launch's classic import never asks: it brings every classic workspace over, and the
+/// card's cmux Classic row says what it brought (``classicMigration(seam:offer:imported:_:)``). Hide or every row done ends first-run setup, per channel (`defaults`), and marks this Mac's first
 /// launch finished (``OnboardingWindowPresenter/historyShownKey``). An explicit reopen keeps the card visible until Hide.
 @MainActor
 @Observable
@@ -19,27 +17,14 @@ public final class FirstRunSetup {
     @ObservationIgnored private let defaults: UserDefaults
 
     /// `skipsOnboarding` (`--skip-onboarding`, `CMUX_NEXT_SKIP_ONBOARDING=1`): the card stays away for this launch
-    /// and starts on none, and a card still pending returns on the next launch that does not skip. `cardWait`: how
-    /// long the launch's classic import waits for a card still being drawn (Home's chat starts after restore) before
-    /// its dialog asks instead. `cardHeld`: ``cardHeld``, Meet Chief holding the card back at launch.
-    public init(defaults: UserDefaults = .standard, skipsOnboarding: Bool = false, cardWait: Duration = .seconds(30),
-                cardHeld: @escaping @MainActor () -> Bool = { false }) {
-        self.cardHeld = cardHeld
+    /// and starts on none, and a card still pending returns on the next launch that does not skip.
+    public init(defaults: UserDefaults = .standard, skipsOnboarding: Bool = false) {
         self.defaults = defaults
         self.skipsOnboarding = skipsOnboarding
-        self.cardWait = cardWait
         shows = !skipsOnboarding && ["pending", "reopened"].contains(defaults.string(forKey: Self.stateKey) ?? "")
     }
 
     @ObservationIgnored private let skipsOnboarding: Bool
-    @ObservationIgnored private let cardWait: Duration
-    /// Hands an ask to the dialog when no card was drawn within ``cardWait``.
-    @ObservationIgnored private let cardDeadline = DemandTimer(owner: "onboarding.classic-card-wait")
-    /// Whether something on screen holds the card back for now, so it is drawn later, not never: Meet Chief, which
-    /// Home finishes before it draws the card (``ChiefOnboarding/holdsWelcome``). While it holds, ``cardWait`` starts
-    /// again instead of handing the ask to the dialog, so a person reading Meet Chief for longer than ``cardWait``
-    /// still answers the import on the card's cmux Classic row, not in a second dialog.
-    @ObservationIgnored public var cardHeld: @MainActor () -> Bool
     /// Observed (not ignored): ``needsChiefAgent`` reads it, so a model made after a reader subscribed wakes it.
     private var agentsModel: AgentsStepModel?
 
@@ -116,7 +101,7 @@ public final class FirstRunSetup {
 
     /// The launch's first-run route; starts the card when ``begin(isFirstRun:replacedKeys:screenReader:)`` does. Decided
     /// before the launch's classic migration: a card that shows waits for it (``awaitsClassic``) from here, before any
-    /// card is drawn, until ``classicMigration(seam:offer:dialog:screenReader:imported:_:)`` ends or ``classicSettled()`` says it does not run.
+    /// card is drawn, until ``classicMigration(seam:offer:imported:_:)`` ends or ``classicSettled()`` says it does not run.
     public func route(isFirstRun: Bool, replacedKeys: [String], screenReader: Bool = false) -> Route {
         let route: Route = begin(isFirstRun: isFirstRun, replacedKeys: replacedKeys, screenReader: screenReader) ? .startCard
             : defaults.string(forKey: Self.stateKey) == nil ? .windows : .cardOwns
@@ -129,7 +114,7 @@ public final class FirstRunSetup {
         awaitsClassic = false
     }
 
-    /// What the launch's classic import would bring, shown on the card's cmux Classic row until answered.
+    /// What the launch's classic import would bring, shown on the card's cmux Classic row while it comes over.
     public struct ClassicOffer: Equatable, Sendable {
         public var workspaces: Int
         /// The classic app that saved it, as its Dock names it (`ClassicImportPreviewStrings.appName`).
@@ -151,31 +136,25 @@ public final class FirstRunSetup {
         public var resumes: Bool { browserTabs + sshWorkspaces + agentChats > 0 }
     }
 
-    /// The cmux Classic row's offer while the launch's import asks, and after it was answered.
+    /// The cmux Classic row's offer once the launch's import started bringing it over.
     public private(set) var classic: ClassicOffer?
-    /// The row's answer: accepted or declined, nil while it asks (or before any ask).
+    /// The row's answer: always accepted once the launch's import starts (it never asks), nil before.
     public private(set) var classicAnswer: ClassicImportAnswer?
-    /// After Import: nil while the migration still runs, true once it brought the workspaces, false when it failed.
-    /// The row says Imported only from this, never from the click alone.
+    /// After the import started: nil while the migration still runs, true once it brought the workspaces, false when it failed.
+    /// The row says Imported only from this.
     public private(set) var classicImported: Bool?
-    /// The launch's classic migration has not decided yet whether it asks: the card does not end before it has,
-    /// so a migration that reads slowly cannot lose its row (as an agent row waits for acpmux's read).
+    /// The launch's classic migration has not decided yet whether it brings anything: the card does not end before it
+    /// has, so a migration that reads slowly cannot lose its row (as an agent row waits for acpmux's read).
     public private(set) var awaitsClassic = false
-    /// The answer to the ask on the row: nil when no card is left to ask on (the dialog asks then).
-    @ObservationIgnored private var classicReply: CheckedContinuation<ClassicImportAnswer?, Never>?
-    /// The cards drawn now (``SetupCardPageProvider``s not stopped): the row asks only while one is.
-    @ObservationIgnored private var cardsOpen = 0
 
-    /// Runs the launch's classic migration (`run`, given its confirmation): while the card shows, the card waits for
-    /// it and its cmux Classic row asks (``askClassic(_:)``, with `offer` of the daemon's preview); otherwise `dialog`
-    /// asks, as before. `seam` (a test's answer) wins over both. `imported` says whether an accepted import made anything (an import whose every
-    /// workspace failed returns without throwing): the row says Imported only then. With VoiceOver on when it asks (`screenReader`, read then: a card left pending by an
-    /// earlier launch still shows) the dialog asks, since VoiceOver cannot press the card's WebKit buttons
-    /// (manaflow-ai/cmux#37809).
+    /// Runs the launch's classic migration (`run`, given its confirmation). The launch never asks: every classic
+    /// workspace comes over by default (Aziz, 2026-12-16: "cmux next must migrate all workspaces from cmux classic by
+    /// default. dont ask the user."). The confirmation `run` gets accepts at once and, while the card shows, puts
+    /// `offer` of the daemon's preview on its cmux Classic row, which reads Importing then Imported. `seam` (a test's
+    /// answer) wins. `imported` says whether the import made anything (an import whose every workspace failed returns
+    /// without throwing): the row says Imported only then.
     public func classicMigration<Preview, T>(seam: (@MainActor (Preview) async -> ClassicImportAnswer)?,
                                     offer: @escaping @MainActor (Preview) -> ClassicOffer?,
-                                    dialog: @escaping @MainActor (Preview) async -> ClassicImportAnswer,
-                                    screenReader: @escaping @MainActor () -> Bool = FirstRunSetup.voiceOverOn,
                                     imported: (T) -> Bool = { _ in true },
                                     _ run: (@escaping @MainActor (Preview) async -> ClassicImportAnswer) async throws -> T) async rethrows -> T {
         defer { awaitsClassic = false }
@@ -183,8 +162,8 @@ public final class FirstRunSetup {
         if shows { awaitsClassic = true }
         do {
             let result = try await run { [weak self] plan in
-                if !screenReader(), let offer = offer(plan), let answer = await self?.askClassic(offer) { return answer }
-                return await dialog(plan)
+                self?.startClassic(offer(plan))
+                return .accepted
             }
             if classicAnswer == .accepted { classicImported = imported(result) }
             return result
@@ -194,70 +173,15 @@ public final class FirstRunSetup {
         }
     }
 
-    /// Whether VoiceOver runs now (``classicMigration(seam:offer:dialog:screenReader:imported:_:)``'s default).
-    public static func voiceOverOn() -> Bool { NSWorkspace.shared.isVoiceOverEnabled }
-
-    /// The launch's classic import asks on the cmux Classic row: the answer is the person's own click there (Import,
-    /// or Skip, a No the migration keeps), or unanswered when the card leaves first (Hide: the next launch asks
-    /// again). Nil when no card shows, when none is drawn within ``cardWait`` (a cold launch draws it once Home's
-    /// chat starts, which can be after the migration asks), or when the last one drawn closes before an answer (its
-    /// page could not be made, or its window closed): the caller asks with its dialog, as before, so the migration
-    /// never waits on nothing.
-    public func askClassic(_ offer: ClassicOffer) async -> ClassicImportAnswer? {
-        guard shows, classicReply == nil else { return nil }
-        classic = offer
-        (classicAnswer, classicImported) = (nil, nil)
-        let answer = await withCheckedContinuation { reply in
-            classicReply = reply
-            guard cardsOpen == 0 else { return }
-            scheduleCardDeadline()
-        }
-        if answer == nil { classic = nil }
-        return answer
-    }
-
-    /// After ``cardWait`` with no card drawn, the dialog asks, unless the card is held (``cardHeld``): then it waits
-    /// ``cardWait`` again.
-    private func scheduleCardDeadline() {
-        cardDeadline.schedule(after: cardWait) { @MainActor [weak self] in
-            guard let self, self.cardsOpen == 0, self.classicReply != nil else { return }
-            if self.cardHeld() { return self.scheduleCardDeadline() }
-            self.resolveClassic(nil)
-        }
-    }
-
-    /// Ends the ask on the row with `answer` (nil: the dialog asks instead).
-    private func resolveClassic(_ answer: ClassicImportAnswer?) {
-        guard let reply = classicReply else { return }
-        classicReply = nil
-        cardDeadline.cancel()
-        reply.resume(returning: answer)
-    }
-
-    /// A card's provider started (``SetupCardPageProvider``).
-    func cardOpened() {
-        cardsOpen += 1
-    }
-
-    /// A card's provider stopped; with none left, an ask on the row goes back to the dialog.
-    func cardClosed() {
-        cardsOpen = max(0, cardsOpen - 1)
-        guard cardsOpen == 0 else { return }
-        resolveClassic(nil)
-    }
-
-    /// The cmux Classic row's button (Import or Skip), on the person's click; nothing when no import asks.
-    public func answerClassic(_ answer: ClassicImportAnswer) {
-        guard classicReply != nil, answer != .unanswered else { return }
-        classicAnswer = answer
-        resolveClassic(answer)
+    /// The launch's import starts: the row shows what it brings, as Importing (no card: nothing to show).
+    private func startClassic(_ offer: ClassicOffer?) {
+        guard shows, let offer else { return }
+        (classic, classicAnswer, classicImported) = (offer, .accepted, nil)
     }
 
     /// Hide, or first-run completion: the card leaves until explicitly reopened, and this Mac's first launch is finished.
-    /// An import still asking on the cmux Classic row is left unanswered, so the next launch asks again with its dialog.
     public func end() {
         guard defaults.string(forKey: Self.stateKey) != "ended" else { return }
-        resolveClassic(.unanswered)
         defaults.set(true, forKey: OnboardingWindowPresenter.historyShownKey)
         defaults.set("ended", forKey: Self.stateKey)
         shows = false

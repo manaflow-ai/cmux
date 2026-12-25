@@ -59,6 +59,12 @@ export class OlderAsk {
     private readonly recheck: () => void,
   ) {}
 
+  /// Holds non-fill, non-reader older asks until the current jump frame has painted (`checkAfterPaint`),
+  /// the same way cold open avoids stalling frame 1 with an immediate older-page commit.
+  deferUntilPaint() {
+    this.painted = false;
+  }
+
   /// Another chat, or the list is gone: nothing asked or read for the last one applies.
   reset() {
     this.forget();

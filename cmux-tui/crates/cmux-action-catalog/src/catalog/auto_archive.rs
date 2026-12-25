@@ -41,7 +41,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "archivebox.circle",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "organize", 106)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "view", 109).label(t("WorkspaceActions", "action.autoArchive.restoreArchived.sidebar", "Restore Archived Workspaces"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::ITEM_2],
         cli_name: "workspace restore-archived",
         ..Action::DEFAULT

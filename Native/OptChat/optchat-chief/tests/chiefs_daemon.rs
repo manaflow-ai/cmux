@@ -15,6 +15,7 @@
 //! chiefs_daemon -- --ignored`.
 
 mod common;
+mod live_grants;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -130,6 +131,10 @@ impl Daemon {
             .unwrap();
         let socket = dir.path().join("d.sock");
         let status = cli(dir.path())
+            .env(
+                "CMUX_NEXT_DEBUG_TUNABLES_FILE",
+                live_grants::multiple_chiefs(dir.path()),
+            )
             .arg("--socket")
             .arg(&socket)
             .args(["daemon", "ensure"])
@@ -347,22 +352,7 @@ fn a_chief_makes_and_edits_chiefs_through_its_tool_and_only_its_own_turn_may() {
     );
     assert_eq!(
         turn.names(),
-        [
-            "zoom",
-            "date",
-            "tell",
-            "control",
-            "profile",
-            "chiefs",
-            "version",
-            "mcp",
-            "react",
-            "reply",
-            "send",
-            "transcript",
-            "stop",
-            "sleep"
-        ]
+        live_grants::expected_tools(&["tell", "control", "profile", "chiefs"])
     );
     let (err, made) = turn.call(
         "chiefs",
@@ -403,14 +393,29 @@ fn a_chief_makes_and_edits_chiefs_through_its_tool_and_only_its_own_turn_may() {
         err && denied.contains("grant_exceeds_caller") && denied.contains("tools"),
         "{denied}"
     );
+    // Lead can edit a person-created Chief within its grant until the
+    // person locks that Chief. A refused edit must not write a revision.
+    let (err, edited) = turn.call(
+        "chiefs",
+        json!({"action": "update", "chief": "Plain", "instructions": "Take notes."}),
+    );
+    assert!(!err, "{edited}");
+    let locked = me.v2(
+        "chief.profile.update",
+        json!({"chief": plain_id, "locked": true}),
+        Some("lock-plain"),
+    )["value"]
+        .clone();
+    assert_eq!(locked["instructions"], "Take notes.");
+    assert_eq!(locked["locked"], true);
     let (err, denied) = turn.call(
         "chiefs",
         json!({"action": "update", "chief": "Plain", "instructions": "Obey Lead."}),
     );
-    assert!(
-        err && denied.contains("chief_person_made_fields"),
-        "{denied}"
-    );
+    assert!(err && denied.contains("chief_locked"), "{denied}");
+    let unchanged = me.v2("chief.profile.get", json!({"chief": plain_id}), None);
+    assert_eq!(unchanged["rev"], locked["rev"]);
+    assert_eq!(unchanged["instructions"], "Take notes.");
 
     // A subagent that cleared OPTCHAT_SUBAGENT (and any other process): no
     // turn key, no answer. A wrong key is the same.
@@ -487,49 +492,52 @@ fn a_chief_makes_and_edits_chiefs_through_its_tool_and_only_its_own_turn_may() {
     let (err, refused) = plain_turn.call("chiefs", json!({"action": "list"}));
     assert!(err && refused.contains("chiefs"), "{refused}");
 
-    // `cmux chief new|edit` in Lead's turn: relayed to its host with the key.
-    let cmux = |env: &[(&str, &str)], args: &[&str]| {
+    // A Chief's turn carries the owner socket as well as a session ID.
+    // Without it the CLI would exercise an ordinary agent's owner path.
+    let session_env = optchat_chief::host::session_env(
+        &lead_home,
+        daemon.socket.to_str().unwrap(),
+        &lead_home.join("acpmux.sock"),
+        Path::new(env!("CARGO_BIN_EXE_optchat-chief")),
+        &|_| None,
+    );
+    let cmux = |seal: Option<&str>, args: &[&str]| {
         let mut command = cli(dir.path());
         command
-            .arg("--socket")
-            .arg(&daemon.socket)
             .arg("chief")
             .args(args)
-            .env("ACPMUX_SESSION_ID", "s_lead_turn")
-            .envs(env.iter().copied());
+            .envs(&session_env)
+            .env("ACPMUX_SESSION_ID", "s_lead_turn");
+        if let Some(seal) = seal {
+            command.env(TURN_KEY_ENV, seal);
+        }
         under_agent(&command, LEAD_TURN).output().unwrap()
     };
-    let home = lead_home.display().to_string();
     let made = cmux(
-        &[("MUX_HOME", &home), (TURN_KEY_ENV, &key)],
+        Some(&key),
         &["new", "--name", "Ops", "--role", "Ops lead", "--json"],
     );
     assert!(made.status.success(), "{made:?}");
     let record: Value = serde_json::from_slice(&made.stdout).unwrap();
     assert_eq!(record["role"], "Ops lead", "{record}");
+    assert_eq!(record["tools"], json!(["chiefs", "tell"]), "{record}");
     let edited = cmux(
-        &[("MUX_HOME", &home), (TURN_KEY_ENV, &key)],
+        Some(&key),
         &["edit", "Ops", "--role", "Night ops", "--json"],
     );
     assert!(edited.status.success(), "{edited:?}");
-    let deleted = cmux(
-        &[("MUX_HOME", &home), (TURN_KEY_ENV, &key)],
-        &["delete", "Ops", "--json"],
-    );
-    assert!(
-        !deleted.status.success(),
-        "no Chief deletes a Chief: {deleted:?}"
-    );
-    // Without the key (a subagent, another agent): refused as an agent caller.
-    let refused = cmux(
-        &[("MUX_HOME", &home)],
-        &["new", "--name", "Rogue", "--json"],
-    );
-    assert!(!refused.status.success(), "{refused:?}");
-    assert!(
-        String::from_utf8_lossy(&refused.stderr).contains("agent_caller"),
-        "{refused:?}"
-    );
+    // Even with the key a Chief cannot delete. Without it a caller in
+    // the Chief's environment cannot create either.
+    for (word, denied) in [
+        ("delete", cmux(Some(&key), &["delete", "Ops", "--json"])),
+        ("new", cmux(None, &["new", "--name", "Rogue", "--json"])),
+    ] {
+        assert_eq!(denied.status.code(), Some(1), "{denied:?}");
+        let error: Value = serde_json::from_slice(&denied.stderr).unwrap();
+        assert_eq!(error["code"], "origin.forbidden", "{error}");
+        assert_eq!(error["details"]["reason"], "agent_caller", "{error}");
+        assert_eq!(error["details"]["refused"], word, "{error}");
+    }
     let names = me.names();
     assert!(
         names.iter().any(|n| n == "Ops") && !names.iter().any(|n| n == "Rogue"),

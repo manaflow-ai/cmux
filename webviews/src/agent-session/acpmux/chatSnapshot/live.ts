@@ -177,6 +177,7 @@ export function removeChatSnapshot(doc: Document = document, held?: { ms: number
   if (root) root.style.removeProperty("opacity");
   if (!host) return false;
   if (host.shadowRoot && root && doc.defaultView) noteSwap(host.shadowRoot, root, doc.defaultView, held);
+  if (root) carryCopyScroll(host, root);
   host.remove();
   handOverSkeleton(doc);
   const value = shown();
@@ -608,6 +609,71 @@ export function swapChatSnapshot(doc: Document = document, final: () => boolean 
 /// blank until the chat came (Leo, 2026-11-09: "flickered in and out").
 const SNAPSHOT_HOLD_MS = 40_000;
 
+/// True when the live page under the cached copy is already rendered, aligned within a pixel, and
+/// has not stepped back: a keydown can bridge straight to interactive without being swallowed.
+function canBridgeLiveDirectly(doc: Document): boolean {
+  if (typeof window === "undefined" || !liveSide().drawn) return false;
+  const host = doc.querySelector(SNAPSHOT_HOST_TAG);
+  const root = doc.getElementById("root");
+  if (!host?.shadowRoot || !root) return false;
+  return liveMatchesCopy(host.shadowRoot, root) && !liveStepsBack(doc);
+}
+
+/// Copy hosts the reader wheeled while live stepped back; their reading position is carried to live on swap.
+const wheeledCopyHosts = new WeakSet<Element>();
+
+/// Transfers a wheel-scrolled reading position from the cached copy to the live transcript before
+/// the copy leaves, anchoring by topmost visible `data-row-id` when present and falling back to
+/// distance from the bottom so the reader never jumps back on takeover.
+function carryCopyScroll(host: Element, root: HTMLElement): void {
+  if (!wheeledCopyHosts.has(host) || !host.shadowRoot) return;
+  wheeledCopyHosts.delete(host);
+  const copyScroller =
+    host.shadowRoot.querySelector<HTMLElement>(SHOWN_SCROLLER_SELECTOR) ??
+    host.shadowRoot.querySelector<HTMLElement>(SCROLLER_SELECTOR);
+  const liveScroller =
+    root.querySelector<HTMLElement>(SHOWN_SCROLLER_SELECTOR) ?? root.querySelector<HTMLElement>(SCROLLER_SELECTOR);
+  if (!copyScroller || !liveScroller) return;
+  const copyView = copyScroller.getBoundingClientRect();
+  const liveView = liveScroller.getBoundingClientRect();
+  if (copyView.height > 0 && liveView.height > 0) {
+    let anchor: { id: string; offset: number; top: number } | undefined;
+    for (const row of Array.from(copyScroller.querySelectorAll<HTMLElement>(`${ROW_SELECTOR}[data-row-id]`))) {
+      const id = row.dataset.rowId;
+      if (!id) continue;
+      const box = row.getBoundingClientRect();
+      if (
+        box.height > 0 &&
+        box.bottom > copyView.top &&
+        box.top < copyView.bottom &&
+        (!anchor || box.top < anchor.top)
+      ) {
+        anchor = { id, offset: box.top - copyView.top, top: box.top };
+      }
+    }
+    if (anchor) {
+      const liveRow = Array.from(liveScroller.querySelectorAll<HTMLElement>(`${ROW_SELECTOR}[data-row-id]`)).find(
+        (row) => row.dataset.rowId === anchor.id,
+      );
+      const liveBox = liveRow?.getBoundingClientRect();
+      if (liveBox && liveBox.height > 0) {
+        const next = liveScroller.scrollTop + (liveBox.top - liveView.top - anchor.offset);
+        const max = Math.max(0, liveScroller.scrollHeight - liveScroller.clientHeight);
+        liveScroller.scrollTop = max > 0 ? Math.max(0, Math.min(max, next)) : Math.max(0, next);
+        return;
+      }
+    }
+  }
+  const copyMax = Math.max(0, copyScroller.scrollHeight - copyScroller.clientHeight);
+  const liveMax = Math.max(0, liveScroller.scrollHeight - liveScroller.clientHeight);
+  if (copyMax > 0 && liveMax > 0) {
+    const fromBottom = Math.max(0, copyMax - copyScroller.scrollTop);
+    liveScroller.scrollTop = Math.max(0, Math.min(liveMax, liveMax - fromBottom));
+  } else {
+    liveScroller.scrollTop = Math.max(0, copyScroller.scrollTop);
+  }
+}
+
 /// Ends the drawn copy's input watch (``reportChatSnapshot``) while one runs.
 let stopCopyInput: (() => void) | undefined;
 
@@ -687,6 +753,26 @@ export function reportChatSnapshot(
       // A press or key in the copy's prompt field (skeleton.ts) is the person typing: it keeps the copy.
       const field = skeletonField(document);
       if (event && field && event.target instanceof Node && field.contains(event.target)) return;
+      // A wheel while the live transcript has not laid out yet scrolls the cached copy directly
+      // instead of removing it into a blank pane; once live is ready it bridges straight over.
+      if (event && event.type === "wheel" && showsChatSnapshot() && liveStepsBack(document)) {
+        const wheel = event as WheelEvent;
+        const host = document.querySelector(SNAPSHOT_HOST_TAG);
+        const copyScroller =
+          host?.shadowRoot?.querySelector<HTMLElement>(SHOWN_SCROLLER_SELECTOR) ??
+          host?.shadowRoot?.querySelector<HTMLElement>(SCROLLER_SELECTOR);
+        if (host && copyScroller) {
+          copyScroller.scrollTop += wheel.deltaY;
+          wheeledCopyHosts.add(host);
+        }
+        return;
+      }
+      // When the live page underneath is already rendered and aligned with the cached copy, bridge
+      // straight to interactive on keydown without swallowing the person's first keystroke.
+      if (event && event.type === "keydown" && canBridgeLiveDirectly(document)) {
+        removeChatSnapshot();
+        return stop();
+      }
       // Only a press on the copy is consumed: once it is gone, input reaches the page as usual.
       if (event && event.type !== "wheel" && showsChatSnapshot()) {
         event.preventDefault();

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The Screen Sharing helper (`<app> Helper.app`, the process that runs Computer Use and Screen Sharing) as the
 /// browser uses it for pages' screen shares (plans/cmux-next/browser-permissions-shared-helper.md §7.1): Chromium

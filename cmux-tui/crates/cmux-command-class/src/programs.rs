@@ -2,6 +2,8 @@
 //! command or write a file, so it is read, and a program the classifier
 //! can't see (`-f file`) or can't parse fails closed.
 
+use std::borrow::Cow;
+
 use crate::rules::{is_flag, is_sink};
 use crate::{Classification, CommandClass, Verdict};
 
@@ -82,27 +84,46 @@ pub(crate) fn sed(tail: &[&str]) -> Classification {
 /// one that runs or writes, `None` for one that only reads and prints. A
 /// program it can't parse is [`Machine`].
 fn sed_program(script: &str) -> Option<(CommandClass, &'static str)> {
-    let mut parser = SedParser { chars: script.chars().collect(), pos: 0, best: None };
+    let mut parser = SedParser { src: script, bytes: script.as_bytes(), pos: 0, best: None };
     match parser.program() {
         Some(()) => parser.best,
         None => Some((Machine, "sed program")),
     }
 }
 
-struct SedParser {
-    chars: Vec<char>,
+struct SedParser<'a> {
+    src: &'a str,
+    bytes: &'a [u8],
     pos: usize,
     best: Option<(CommandClass, &'static str)>,
 }
 
-impl SedParser {
+impl<'a> SedParser<'a> {
+    #[inline]
     fn peek(&self) -> Option<char> {
-        self.chars.get(self.pos).copied()
+        let b = self.bytes.get(self.pos).copied()?;
+        if b < 0x80 { Some(char::from(b)) } else { self.src.get(self.pos..)?.chars().next() }
     }
 
     /// Moves `pos` on by `n` chars. It may pass the end, where `peek` sees nothing.
+    #[inline]
     fn advance(&mut self, n: usize) {
-        self.pos = self.pos.saturating_add(n);
+        for _ in 0..n {
+            let Some(&b) = self.bytes.get(self.pos) else {
+                self.pos = self.bytes.len();
+                return;
+            };
+            if b < 0x80 {
+                self.pos = self.pos.saturating_add(1);
+            } else {
+                let len = self
+                    .src
+                    .get(self.pos..)
+                    .and_then(|s| s.chars().next())
+                    .map_or(1, char::len_utf8);
+                self.pos = self.pos.saturating_add(len);
+            }
+        }
     }
 
     fn raise(&mut self, class: CommandClass, reason: &'static str) {
@@ -112,24 +133,20 @@ impl SedParser {
     }
 
     fn skip_blanks(&mut self) {
-        while self.peek().is_some_and(|c| c == ' ' || c == '\t') {
-            self.advance(1);
+        while self.bytes.get(self.pos).is_some_and(|&b| b == b' ' || b == b'\t') {
+            self.pos = self.pos.saturating_add(1);
         }
     }
 
     /// The rest of the line, as a file name or label.
-    fn rest_of_line(&mut self) -> String {
+    fn rest_of_line(&mut self) -> &'a str {
         let start = self.pos;
-        while self.peek().is_some_and(|c| c != '\n') {
-            self.advance(1);
-        }
-        self.chars
-            .get(start..self.pos)
-            .unwrap_or_default()
-            .iter()
-            .collect::<String>()
-            .trim()
-            .to_owned()
+        let rest = self.bytes.get(start..).unwrap_or_default();
+        self.pos = match rest.iter().position(|&b| b == b'\n') {
+            Some(rel) => start.saturating_add(rel),
+            None => self.bytes.len(),
+        };
+        self.src.get(start..self.pos).unwrap_or_default().trim()
     }
 
     fn program(&mut self) -> Option<()> {
@@ -254,7 +271,7 @@ impl SedParser {
 
     fn write_file(&mut self, reason: &'static str) {
         let file = self.rest_of_line();
-        if !is_sink(&file) {
+        if !is_sink(file) {
             self.raise(FileWrite, reason);
         }
     }
@@ -340,45 +357,78 @@ fn awk_program(program: &str) -> Option<(CommandClass, &'static str)> {
 /// The program with every string literal emptied to `""` (a string that is
 /// exactly a sink becomes `@`), and every regex literal emptied to `//`.
 /// `None` for an unterminated string or regex.
-fn awk_code(program: &str) -> Option<String> {
-    let chars: Vec<char> = program.chars().collect();
-    let mut code = String::new();
-    let mut i = 0;
-    while let Some(&c) = chars.get(i) {
-        i = i.saturating_add(1);
-        match c {
-            '"' => {
+fn awk_code(program: &str) -> Option<Cow<'_, str>> {
+    let bytes = program.as_bytes();
+    if !bytes.iter().any(|&b| b == b'"' || b == b'/') {
+        return Some(Cow::Borrowed(program));
+    }
+    let next_char_end = |at: usize| -> Option<usize> {
+        let &b = bytes.get(at)?;
+        if b < 0x80 {
+            Some(at.saturating_add(1))
+        } else {
+            let len = program.get(at..)?.chars().next()?.len_utf8();
+            Some(at.saturating_add(len))
+        }
+    };
+    let mut code = String::with_capacity(program.len());
+    let mut i = 0usize;
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            b'"' => {
+                i = i.saturating_add(1);
                 let start = i;
                 loop {
-                    match chars.get(i)? {
-                        '\\' => i = i.saturating_add(2),
-                        '"' => break,
+                    match *bytes.get(i)? {
+                        b'\\' => {
+                            i = i.saturating_add(1);
+                            i = next_char_end(i).unwrap_or(bytes.len());
+                        }
+                        b'"' => break,
                         _ => i = i.saturating_add(1),
                     }
                 }
-                let text: String = chars.get(start..i).unwrap_or_default().iter().collect();
+                let text = program.get(start..i).unwrap_or_default();
                 i = i.saturating_add(1);
-                code.push_str(if is_sink(&text) { "@" } else { "\"\"" });
+                code.push_str(if is_sink(text) { "@" } else { "\"\"" });
             }
-            '/' if starts_regex(&code) => {
+            b'/' if starts_regex(&code) => {
+                i = i.saturating_add(1);
                 let mut in_class = false;
                 loop {
-                    match chars.get(i)? {
-                        '\\' => i = i.saturating_add(1),
-                        '[' => in_class = true,
-                        ']' => in_class = false,
-                        '/' if !in_class => break,
-                        _ => {}
+                    match *bytes.get(i)? {
+                        b'\\' => {
+                            i = i.saturating_add(1);
+                            i = next_char_end(i).unwrap_or(bytes.len());
+                        }
+                        b'[' => {
+                            in_class = true;
+                            i = i.saturating_add(1);
+                        }
+                        b']' => {
+                            in_class = false;
+                            i = i.saturating_add(1);
+                        }
+                        b'/' if !in_class => {
+                            i = i.saturating_add(1);
+                            break;
+                        }
+                        _ => i = i.saturating_add(1),
                     }
-                    i = i.saturating_add(1);
                 }
-                i = i.saturating_add(1);
                 code.push_str("//");
             }
-            _ => code.push(c),
+            _ => {
+                let run_start = i;
+                i = i.saturating_add(1);
+                while bytes.get(i).is_some_and(|&next| next != b'"' && next != b'/') {
+                    i = i.saturating_add(1);
+                }
+                code.push_str(program.get(run_start..i).unwrap_or_default());
+            }
         }
     }
-    Some(code)
+    Some(Cow::Owned(code))
 }
 
 /// A `/` starts a regex where an operand can't end: at the start, or after

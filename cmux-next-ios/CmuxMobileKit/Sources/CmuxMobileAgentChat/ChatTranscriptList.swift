@@ -968,6 +968,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         if pace != nil { surface.onPageShown = { [weak self] in self?.showAfterOffScreen() } }
         edgeSpinners.onDelay = { [weak self] in self?.placeEdgeSpinners() }
+        edgeSpinners.onLoadEarlier = { [weak self] in self?.loadEarlierAsked() }
         // The transcript's text size changed (the person's own, or the chat's zoom): the line and
         // the room kept under the screen's top toast follow, at the sizes these traits say now.
         collectionView.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (view: ChatTranscriptCollectionView, _: UITraitCollection) in
@@ -1084,7 +1085,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         scrollDelegate?.scrollViewDidScroll?(scrollView)
         knob?.scrolled(byFinger: scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating)
         readAheadIfNear()
-        if edgeWaits { placeEdgeSpinners() }
+        if edgeWaits || offersLoadEarlier { placeEdgeSpinners() }
         steadyWarmNear()
         measureStreamIfNear()
     }
@@ -1155,6 +1156,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         scrollDelegate?.scrollViewDidEndDragging?(scrollView, willDecelerate: decelerate)
         if !decelerate {
+            placeEdgeSpinners()
             knob?.rested()
             spillIfResting()
             spillAroundReader()
@@ -1164,6 +1166,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         scrollDelegate?.scrollViewDidEndDecelerating?(scrollView)
+        placeEdgeSpinners()
         knob?.rested()
         spillIfResting()
         spillAroundReader()
@@ -1304,6 +1307,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             _ = store.isLoadingEarlier
             _ = store.isLoadingNewer
             _ = store.isSeeking
+            _ = store.hasEarlierHistory
             placeEdgeSpinners()
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.watchEdgeWaits() }
@@ -1488,6 +1492,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             edgeSpinners.set(.top, wait: .none, center: nil, in: list)
             edgeSpinners.set(.bottom, wait: .none, center: nil, in: list)
             edgeSpinners.setNote(nil, rowsTop: 0, in: list)
+            edgeSpinners.setLoadEarlier(center: nil, in: list)
             edgeWaits = false
             return
         }
@@ -1547,7 +1552,62 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             rowsTop = firstTop - first.gap
         }
         edgeSpinners.setNote(note, rowsTop: rowsTop, in: list)
+        // Older turns can come and nothing reads them: the block says so, and a tap reads them.
+        // Not while the list moves (a scroll up reads the page itself), and only once nothing has
+        // read for `loadOfferDelay`: between a page landing and the next one asked for, it never blinks.
+        var loadCenter: CGPoint?
+        if offersLoadEarlier, top == .none, note == nil, !overBefore, !list.isTracking, !list.isDecelerating,
+           let first = shownIDs.first, let firstTop = layout.top(of: first), firstTop - inner - side >= 0 {
+            let center = CGPoint(x: seen.midX, y: firstTop - inner - side / 2)
+            if near.contains(center) { loadCenter = center }
+        }
+        if loadCenter == nil {
+            loadOfferSince = nil
+            loadOfferDue?.cancel()
+            loadOfferDue = nil
+        } else {
+            let now = CACurrentMediaTime()
+            let since = loadOfferSince ?? now
+            loadOfferSince = since
+            if now - since < Self.loadOfferDelay {
+                loadCenter = nil
+                if loadOfferDue == nil {
+                    let left = Self.loadOfferDelay - (now - since)
+                    loadOfferDue = Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .seconds(left))
+                        guard !Task.isCancelled, let self else { return }
+                        self.loadOfferDue = nil
+                        self.placeEdgeSpinners()
+                    }
+                }
+            }
+        }
+        edgeSpinners.setLoadEarlier(center: loadCenter, in: list)
         edgeWaits = top != .none || bottom != .none
+    }
+
+    /// How long older turns wait unread before the edge offers to load them.
+    static let loadOfferDelay: Double = 0.4
+    /// Since when the edge could offer to load older turns (`placeEdgeSpinners`).
+    private var loadOfferSince: CFTimeInterval?
+    /// Places the edge again once `loadOfferDelay` has passed.
+    private var loadOfferDue: Task<Void, Never>?
+
+    /// Older turns can come above the first row and nothing is reading them: no page is on its way,
+    /// none waits for its heights, and the Mac (or this phone's disk) can be asked. At rest after
+    /// Jump to top (`topJumpRests`), or after a page that failed while the reader rested at the
+    /// top, the edge's block was empty space and nothing loaded until a drag (T113).
+    var offersLoadEarlier: Bool {
+        steady != nil && source.pagesHistory && loaded && !surface.holdsTranscript && store.hasEarlierHistory
+            && !store.isLoadingEarlier && !store.isSeeking && steadyWaitingTurns == 0 && olderNote == nil
+    }
+
+    /// The edge's "Load earlier messages" was tapped: the page before the first turn is read, as a
+    /// scroll up from there would read it.
+    func loadEarlierAsked() {
+        topJumpRests = false
+        readerMoved()
+        store.loadEarlier()
     }
 
     /// The rows at the top get their layouts now, so a jump there meets rows already drawn.
@@ -2240,7 +2300,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         scheduleWarmNewest()
         applies += 1
         lastReconfigured = changed.count
-        let anchor = steady != nil || surface.following || !loaded ? nil : layout.firstRow(below: collectionView.contentOffset.y + collectionView.adjustedContentInset.top)
+        let anchor = steady != nil || surface.following || !loaded ? nil : readerAnchor(below: collectionView.contentOffset.y + collectionView.adjustedContentInset.top)
         // Steady: the rows at the top of what the reader sees, held where they are whatever goes in or
         // changes above them, following or not (a following chat's newest row is the controller's).
         let steadyAnchors = steady != nil && loaded ? steadyAnchorRows() : []
@@ -2565,6 +2625,20 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         return (row, state)
     }
 
+    /// The row the reader's place is held by as rows change: the first in sight, past a turn's
+    /// missing-steps row (``ChatRow/Kind/missingSteps(_:)``). What its read brings goes in under
+    /// it and above the row after it, so the rows the reader reads stay where they are and the
+    /// loading row moves up out of the way, as an older page goes in above the chat's top.
+    private func readerAnchor(below top: CGFloat) -> (id: String, top: CGFloat)? {
+        var y = top
+        for _ in 0..<3 {
+            guard let row = layout.firstRow(below: y) else { return nil }
+            guard rows[row.id]?.isMissingSteps == true else { return row }
+            y = row.top + (layout.height(of: row.id) ?? 0) + 0.5
+        }
+        return nil
+    }
+
     /// The first rows under the top of what the reader sees, with their tops. Never the session
     /// line: it is the first turn's row, so when an older page goes in it moves to that page's top.
     private func steadyAnchorRows() -> [(id: String, top: CGFloat)] {
@@ -2572,7 +2646,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var y = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         for _ in 0..<6 {
             guard let row = layout.firstRow(below: y) else { break }
-            if row.id != "session-start" {
+            // Nor a turn's missing-steps row: what lands goes in under it, so it moves up with them.
+            if row.id != "session-start", rows[row.id]?.isMissingSteps != true {
                 out.append(row)
                 if out.count == 3 { break }
             }
@@ -3406,6 +3481,7 @@ extension ChatRow {
         case .block: "block"
         case .thought: "thought"
         case .worked: "worked"
+        case .missingSteps: "missingSteps"
         case .tool: "tool"
         case .toolGroup: "toolGroup"
         case .edit: "edit"
@@ -3488,6 +3564,7 @@ extension ChatRow {
             case .rule: return 9
             }
         case .thought, .tool, .toolGroup, .working: return 32
+        case .missingSteps: return MissingStepsRow.height
         // One tool-row line; a long host line wraps.
         case .notice(let notice): return max(32, lines(notice.text, chars: 7.8) * 20 + 12)
         case .backgroundLine(let line): return max(32, lines(line.end.text, chars: 7.8) * 20 + 12)

@@ -1,7 +1,8 @@
 //! Argument names read against each acpmux MCP tool's own schema (`mcp_args.rs`), with the
 //! calls agents made that bounced (`~/tool-call-bounces/mine.py`, 2026-11-21).
 
-use super::*;
+use crate::mcp_args::{Renamed, normalize, tell};
+use serde_json::{Map, Value, json};
 
 fn call(tools: &Value, name: &str, arguments: Value) -> (Value, Vec<Renamed>) {
     let mut params = json!({"name": name, "arguments": arguments});

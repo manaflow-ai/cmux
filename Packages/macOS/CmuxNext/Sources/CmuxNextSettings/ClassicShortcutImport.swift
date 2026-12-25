@@ -61,8 +61,11 @@ enum ClassicShortcutImport {
         let shortcut = SettingsApplier.shortcut(for: first)
         guard shortcut != LeaderLayer.prefix else { return false }
         return !registry.entries.contains { entry in
-            entry.descriptor.id != id && entry.descriptor.requires == descriptor?.requires
-                && registry.effectiveShortcut(for: entry.descriptor.id) == shortcut
+            guard entry.descriptor.id != id, entry.descriptor.requires == descriptor?.requires else { return false }
+            let configured = registry.configuredShortcuts(for: entry.descriptor.id) ?? []
+            let active = configured.compactMap { $0.count == 1 ? $0[0] : nil }
+                + [registry.effectiveShortcut(for: entry.descriptor.id)].compactMap { $0 }
+            return active.contains(shortcut)
         }
     }
 }

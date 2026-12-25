@@ -17,6 +17,12 @@ import unittest
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 ACTION = "actions/create-github-app-token"
@@ -83,7 +89,7 @@ class EveryStep(unittest.TestCase):
     def test_every_workflow_names_only_declared_inputs_and_some_permission(self):
         found, excused = [], set()
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
-            more, ok = problems(path.name, yaml.safe_load(path.read_text(encoding="utf-8")), WHOLE_INSTALLATION)
+            more, ok = problems(path.name, _safe_load_yaml(path.read_text(encoding="utf-8")), WHOLE_INSTALLATION)
             found += more
             excused |= ok
         self.assertEqual(found, [])
@@ -142,7 +148,7 @@ class GrantedOnly(unittest.TestCase):
     def test_no_mint_asks_an_app_for_more_than_it_is_granted(self):
         found = []
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
-            found += over_grant(path.name, yaml.safe_load(path.read_text(encoding="utf-8")))
+            found += over_grant(path.name, _safe_load_yaml(path.read_text(encoding="utf-8")))
         self.assertEqual(found, [])
 
     def test_the_detector_catches_the_ui_proof_status_shape(self):

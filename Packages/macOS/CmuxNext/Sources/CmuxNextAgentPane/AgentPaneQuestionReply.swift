@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Validity of a renderer's captured answer against one immutable native request. This value
 /// grants no person authority: private renderer redemption and a current-generation check must

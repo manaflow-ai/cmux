@@ -8,11 +8,15 @@ legal shape that must pass.
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
+import multiprocessing
+import os
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import unittest
 from pathlib import Path
 
@@ -34,7 +38,7 @@ class Repo:
 
     def git(self, *args: str) -> str:
         return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True,
-                              text=True).stdout.strip()
+                              text=True, timeout=60).stdout.strip()
 
     def write(self, files: dict[str, str | None]) -> None:
         for rel, text in files.items():
@@ -94,15 +98,100 @@ SWIFT_BASE = {
 }
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+_FORK_RESULTS: dict[tuple[str, str], tuple[str, str] | None] = {}
+_FORK_CLASSES: dict[str, type[unittest.TestCase]] = {}
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(*classes: type[unittest.TestCase]) -> None:
+    if sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    items = []
+    for cls in classes:
+        _FORK_CLASSES[cls.__name__] = cls
+        for name, val in vars(cls).items():
+            if getattr(val, "_is_fork_case", False) and (cls.__name__, name) not in _FORK_RESULTS:
+                items.append((cls.__name__, name))
+    if len(items) < 2:
+        return
+    workers = min(len(items), _usable_cpus())
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    try:
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        return
+    try:
+        results = pool.map(_run_fork_case, items)
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class RustTests(unittest.TestCase):
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = Repo(Path(self.tmp.name))
         self.base = self.repo.commit(RUST_BASE)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        if hasattr(self, "tmp"):
+            self.tmp.cleanup()
 
+    @_fork_case
     def test_a_path_to_an_item_outside_its_scope_is_named_E0603(self):
         # #71869: end_pooled was pub(super) in hub::pool::start, called through hub::pool from hub::lifecycle.
         head = self.repo.commit({"cmux-tui/crates/acp/src/hub/lifecycle.rs":
@@ -112,6 +201,7 @@ class RustTests(unittest.TestCase):
         self.assertIn("lifecycle.rs:2:", out)
         self.assertIn("E0603", out)
 
+    @_fork_case
     def test_a_reexport_wider_than_its_item_is_named_E0364(self):
         # #72035 / #67401: `pub(super) use start::end_pooled` for a pub(super) item one level down.
         head = self.repo.commit({"cmux-tui/crates/acp/src/hub/pool/start.rs":
@@ -120,6 +210,7 @@ class RustTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("re-export of end_pooled", out)
 
+    @_fork_case
     def test_narrowing_an_item_names_the_unchanged_file_that_calls_it(self):
         head = self.repo.commit({"cmux-tui/crates/acp/src/util.rs": "fn helper() {}\n",
                                  "cmux-tui/crates/acp/src/hub/lifecycle.rs":
@@ -134,6 +225,7 @@ class RustTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("lifecycle.rs:3:", out)
 
+    @_fork_case
     def test_legal_shapes_pass(self):
         head = self.repo.commit({
             # an inline test module's `super` is the file's module; a child sees its parent's private items
@@ -169,6 +261,7 @@ class RustTests(unittest.TestCase):
         code, out = run_check(self.repo, self.base, head)
         self.assertEqual(code, 0, out)
 
+    @_fork_case
     def test_another_crate_sees_only_pub(self):
         head = self.repo.commit({
             "cmux-tui/crates/user/Cargo.toml": CARGO.format(name="user"),
@@ -179,6 +272,7 @@ class RustTests(unittest.TestCase):
         self.assertIn("module `util`, which is private", out)
         self.assertNotIn("Session", out)
 
+    @_fork_case
     def test_a_break_the_base_already_has_is_a_note(self):
         broken = self.repo.commit({"cmux-tui/crates/acp/src/hub/lifecycle.rs":
                                    "pub(super) fn stop() {\n    super::pool::start::private_one();\n}\n"})
@@ -188,6 +282,7 @@ class RustTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("note (the base has it too)", out)
 
+    @_fork_case
     def test_git_objects_mode_matches_the_working_tree(self):
         head = self.repo.commit({"cmux-tui/crates/acp/src/hub/lifecycle.rs":
                                  "pub(super) fn stop() {\n    super::pool::start::private_one();\n}\n"})
@@ -199,13 +294,17 @@ class RustTests(unittest.TestCase):
 
 class SwiftTests(unittest.TestCase):
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = Repo(Path(self.tmp.name))
         self.base = self.repo.commit(SWIFT_BASE)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        if hasattr(self, "tmp"):
+            self.tmp.cleanup()
 
+    @_fork_case
     def test_an_internal_member_from_another_module_is_named(self):
         # #70826: a CmuxNextAppTests test (plain import) called AgentPaneLaunchImages.unchanged, internal.
         head = self.repo.commit({"Packages/macOS/App/Tests/AppTests/ReadTests.swift": """\
@@ -217,6 +316,7 @@ class SwiftTests(unittest.TestCase):
         self.assertIn("ReadTests.swift:2:", out)
         self.assertIn("'unchanged' is inaccessible due to 'internal' protection level", out)
 
+    @_fork_case
     def test_testable_import_same_module_and_public_pass(self):
         head = self.repo.commit({
             "Packages/macOS/App/Tests/AppTests/ReadTests.swift": """\
@@ -230,6 +330,7 @@ class SwiftTests(unittest.TestCase):
         code, out = run_check(self.repo, self.base, head)
         self.assertEqual(code, 0, out)
 
+    @_fork_case
     def test_a_private_member_from_another_file_is_named(self):
         head = self.repo.commit({"Packages/macOS/App/Sources/AgentPane/Other.swift": """\
             func other() { LaunchImages.secret() }
@@ -238,6 +339,7 @@ class SwiftTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("'secret' is inaccessible due to 'private'", out)
 
+    @_fork_case
     def test_an_internal_type_through_a_plain_import_is_named(self):
         head = self.repo.commit({
             "Packages/macOS/App/Sources/AgentPane/Hidden.swift": "enum Hidden { static let value = 1 }\n",
@@ -247,6 +349,7 @@ class SwiftTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("`Hidden` is internal in AgentPane", out)
 
+    @_fork_case
     def test_narrowing_a_member_names_the_unchanged_caller(self):
         head = self.repo.commit({"Packages/macOS/App/Sources/AgentPane/LaunchImages.swift": """\
             import Foundation
@@ -261,6 +364,7 @@ class SwiftTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("ReadTests.swift:2:", out)
 
+    @_fork_case
     def test_a_private_nested_observable_type_is_named(self):
         # #62417: the @Observable expansion cannot see a private nested class.
         head = self.repo.commit({"Packages/macOS/App/Sources/AppCore/Page.swift": """\
@@ -275,11 +379,17 @@ class SwiftTests(unittest.TestCase):
         self.assertIn("Page.swift:3:", out)
         self.assertNotIn("TopLevel", out)
 
+    @_fork_case
     def test_strings_and_comments_are_not_read(self):
         text = 'let a = "x \\(f("y")) \\"z" // LaunchImages.secret()\nlet b = #"raw " LaunchImages.secret()"#\n'
         stripped = al.strip_swift(text)
         self.assertNotIn("secret", stripped)
         self.assertEqual(stripped.count("\n"), 2)
+
+
+
+def setUpModule() -> None:
+    _run_cases_in_fork_pool(RustTests, SwiftTests)
 
 
 if __name__ == "__main__":

@@ -117,7 +117,7 @@ mod fork_through;
 mod forum;
 mod github_lane;
 mod github_prs;
-mod github_write;
+pub(crate) mod github_write;
 pub(crate) mod github_write_leaks;
 pub(crate) mod github_write_pr_target;
 mod goal;
@@ -1346,11 +1346,11 @@ pub async fn listen_unix(hub: Arc<Hub>, path: PathBuf) -> Result<()> {
 }
 
 #[cfg(unix)]
-pub(crate) use unix_bind::bind_daemon_unix;
-#[cfg(unix)]
 pub use unix_bind::bind_unix;
 #[cfg(all(test, unix))]
 use unix_bind::tighten_socket_dir;
+#[cfg(unix)]
+pub(crate) use unix_bind::{bind_daemon_unix, replace_daemon_unix};
 #[cfg(unix)]
 pub(crate) use unix_bind::{peer_uid_allowed, stream_peer_uid};
 

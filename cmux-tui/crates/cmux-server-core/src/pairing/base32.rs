@@ -1,4 +1,4 @@
-//! Crockford base32 (https://www.crockford.com/base32.html), no check symbol.
+//! Crockford base32 (<https://www.crockford.com/base32.html>), no check symbol.
 
 /// The 32 symbols: digits, then letters without I, L, O and U.
 pub const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";

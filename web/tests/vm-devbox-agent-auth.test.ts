@@ -1,4 +1,8 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test as bunTest } from "bun:test";
+
+// Every test allocates its own isolated temp machine root and passes an explicit env.
+type ConcurrentTest = typeof bunTest & { concurrent?: typeof bunTest };
+const test: typeof bunTest = (bunTest as ConcurrentTest).concurrent ?? bunTest;
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -33,7 +37,7 @@ const OPENCODE_CATALOG = JSON.stringify({
 setDefaultTimeout(30_000);
 
 const roots: string[] = [];
-afterEach(() => {
+afterAll(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 

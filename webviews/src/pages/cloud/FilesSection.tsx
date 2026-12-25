@@ -5,6 +5,7 @@
 // is running until its `file.transfer.changed` event; a busy refusal shows a message with Retry
 // (retry-prompt-ok: it runs the push or pull again, which opens the host's file panel again). A
 // machine whose daemon has no file ops yet (`fs-v1`) shows "Not available yet" for that machine.
+import { observeElementsResize } from "../../ui/sharedResizeObserver";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
@@ -226,16 +227,16 @@ function FileRows({
   useLayoutEffect(() => {
     measureMargin();
     const scroller = findViewport();
-    if (!scroller || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measureMargin);
+    if (!scroller) return;
+    const targets: Element[] = [];
     for (let node: HTMLElement | null = list.current; node; node = node.parentElement) {
-      observer.observe(node);
+      targets.push(node);
       // Its siblings above it in each box move it too (the sections above, the account rail's wrap).
       for (let sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling)
-        observer.observe(sibling);
+        targets.push(sibling);
       if (node === scroller) break;
     }
-    return () => observer.disconnect();
+    return observeElementsResize(targets, measureMargin);
   }, [findViewport, measureMargin]);
 
   const pathOf = useCallback((entry: FsEntry) => entry.path ?? joinPath(folder, entry.name ?? ""), [folder]);

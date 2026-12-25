@@ -23,8 +23,8 @@ cmux-terminal-sizing = { path = "../../cmux-tui/crates/cmux-terminal-sizing" }
 # The build space value and its fail-closed rule, shared with the Mac's other Rust cloud clients.
 cmux-build-space = { path = "../../cmux-tui/crates/cmux-build-space" }
 cmux-wg = { path = "../../cmux-tui/crates/cmux-wg" }
-cmux-vnc = { path = "../../cmux-tui/crates/cmux-vnc" }
-cmux-transport = { path = "../../cmux-tui/crates/cmux-transport" }
+cmux-vnc = { path = "../../cmux-tui/crates/cmux-vnc", default-features = false }
+cmux-transport = { path = "../../cmux-tui/crates/cmux-transport", default-features = false, features = ["local-networks"] }
 # cmux.rd/1 + cmux.rb/1 (streamed browser tabs, verify/browser-stream.md).
 cmux-rd-proto = { path = "../../cmux-tui/crates/cmux-rd-proto", features = ["serde"] }
 cmux-rd-core = { path = "../../cmux-tui/crates/cmux-rd-core" }
@@ -56,17 +56,19 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time", "fs", "signal"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
 tokio-util = { version = "0.7", features = ["codec"] }
-tracing = "0.1"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
-uuid = { version = "1", features = ["v4", "serde"] }
+uuid = { version = "1", default-features = false, features = ["v4"] }
 # Web link addresses (the phone decides which device opens a link, link_side).
 url = "2"
 webrtc = "0.17"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
-zeroize = "1"
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
+# The acpmux channel's zstd stream (cmux-mobile-link stream_zstd.rs); the phone decodes, the Mac encodes.
+zstd = { version = "0.13", default-features = false }
 
 [patch.crates-io]
 # The phone link's tunnel TCP gets the same RFC 6928 initial window as cmux-tui
@@ -84,3 +86,16 @@ lto = "off"
 # is unchanged.
 [profile.release.build-override]
 strip = false
+
+# Unify external dependency flags across local dev, fill-kache, PR, nightly, RC, and Release:
+# external crates carry no DWARF line tables (keeping workspace symbolication intact) and pin
+# dev codegen-units = 16 so CARGO_INCREMENTAL=0 vs 1 never splits kache/sccache keys.
+[profile.release.package."*"]
+debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
+strip = false
+
+[profile.dev.package."*"]
+codegen-units = 16

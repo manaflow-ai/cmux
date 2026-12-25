@@ -126,8 +126,8 @@ pub struct SessionMeta {
     /// and bounded (`RETIRED_AGENT_SESSION_IDS`). Not transcript authority: a Codex chat's
     /// earlier native roots, which its older records still name, so a client folding them
     /// (and the tap's `SubagentTree`) never reads an earlier root as one of its subagents.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub retired_agent_session_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::collections::VecDeque::is_empty")]
+    pub retired_agent_session_ids: std::collections::VecDeque<String>,
     /// Proven family of the current native id. Older/imported metadata is unknown and cannot
     /// authorize historical Claude reads when that id is retired.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,9 +176,9 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork_parent_verified: Option<bool>,
     #[serde(default)]
-    pub agent_info: Option<Value>,
+    pub agent_info: Option<SharedValue>,
     #[serde(default)]
-    pub agent_capabilities: Option<Value>,
+    pub agent_capabilities: Option<SharedValue>,
     /// The agent took prompts mid-turn at its last start (`_meta.steering.supported`). Kept so a
     /// session the daemon adopts after a restart (`hub/hosts.rs`), which never initializes its
     /// agent again, still steers instead of stopping the turn for every prompt sent now.
@@ -189,7 +189,7 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub html_previews: bool,
     #[serde(default)]
-    pub modes: Option<Value>,
+    pub modes: Option<SharedValue>,
     /// The mode cmux itself last asked the harness for (its start default, the person's pick, a
     /// policy's mode), never one the harness reported on its own: a chat in full access lends its
     /// folder's trust only by this (`hub/trust_wait.rs`), so a harness that claims a mode gets none.
@@ -205,7 +205,7 @@ pub struct SessionMeta {
     #[serde(default)]
     pub config_options: Option<SharedValue>,
     #[serde(default)]
-    pub models: Option<Value>,
+    pub models: Option<SharedValue>,
     #[serde(default)]
     pub permission_policy: Option<String>,
     /// Who set `permission_policy` (`hub/policy_source.rs`); None from an older daemon.
@@ -264,7 +264,7 @@ pub struct SessionMeta {
     /// Claude Code's newest /context breakdown (`claude_stdio::context_breakdown`),
     /// sent after each turn; none from any other harness.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context_breakdown: Option<SharedValue>,
+    pub context_breakdown: Option<CompactJson>,
     /// Cmux-owned additions captured when this chat was created. Older chats have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cmux_context: Option<Vec<crate::context_inventory::ContextPart>>,
@@ -545,8 +545,8 @@ pub struct SessionMeta {
     /// by URL (`hub/pull_requests.rs`), whoever's session opened them: none
     /// waits on the person any more (`hub/review_queue.rs`). At most
     /// `pull_requests::MAX_PULL_REQUESTS`, the oldest dropped first. A fork starts with none.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub closed_pull_requests: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::collections::VecDeque::is_empty")]
+    pub closed_pull_requests: std::collections::VecDeque<String>,
     /// The files this session's tool calls read and edited, by repository and path there
     /// (`touched_files.rs`, `hub/touched.rs`): at most `touched_files::MAX_FILES`, the least
     /// recently touched dropped first. A fork starts with none.
@@ -952,9 +952,9 @@ impl SessionMeta {
             return;
         }
         if self.retired_agent_session_ids.len() >= RETIRED_AGENT_SESSION_IDS {
-            self.retired_agent_session_ids.remove(0);
+            self.retired_agent_session_ids.pop_front();
         }
-        self.retired_agent_session_ids.push(previous);
+        self.retired_agent_session_ids.push_back(previous);
     }
 
     /// Claude ids recorded for this chat: current first, then history from newest to oldest.

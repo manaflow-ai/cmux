@@ -1,6 +1,6 @@
 import Foundation
 #if canImport(AppKit)
-public import AppKit
+import AppKit
 #endif
 
 /// Default entries that are not an action's own catalog key (plans/cmux-next/keybindings.md

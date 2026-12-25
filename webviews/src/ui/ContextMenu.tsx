@@ -70,6 +70,14 @@ export interface ContextMenuItem {
   onSelect(): void;
 }
 
+/** Details of the right-click (or Shift-F10) event that opened a context menu. */
+export interface ContextMenuOpening {
+  target: EventTarget | null;
+  clientX: number;
+  clientY: number;
+  buttons: number;
+}
+
 export interface ContextMenuProps {
   items: readonly ContextMenuItem[];
   children: ReactNode;
@@ -81,7 +89,7 @@ export interface ContextMenuProps {
    */
   selection?: "menu";
   /** Called as the menu opens, before it renders, so items can read what was under the pointer. */
-  onOpen?(): void;
+  onOpen?(opening?: ContextMenuOpening): void;
   /** Targets (a CSS selector) that keep the host's own menu, such as a text field's Cut, Copy and Paste. */
   ignore?: string;
   /**
@@ -272,6 +280,7 @@ function ContextMenuEngine({
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
   const [nativeAnchor, setNativeAnchor] = useState<AnchorBox | null>(null);
   const [nativeOpen, setNativeOpen] = useState(false);
+  const [pendingLegacy, setPendingLegacy] = useState<{ at: { x: number; y: number }; requestId: number } | null>(null);
   // Which side of the pointer the host's panel opens on: up when the page has no room below it.
   const [nativeSide, setNativeSide] = useState<"top" | "bottom">("bottom");
   const [active, setActive] = useState(0);
@@ -381,6 +390,7 @@ function ContextMenuEngine({
     setInSub(false);
     setPoint(null);
     setNativeOpen(false);
+    setPendingLegacy(null);
     popupTarget.close();
     const target = returnFocus.current;
     returnFocus.current = null;
@@ -478,7 +488,7 @@ function ContextMenuEngine({
     const nativeTarget = nativeAnchor instanceof HTMLElement ? nativeAnchor : null;
     if (native && nativePopup.available && !nativeTarget) return;
     event.preventDefault();
-    onOpen?.();
+    onOpen?.({ target: event.target, clientX: event.clientX, clientY: event.clientY, buttons: event.buttons });
     popupTarget.close();
     setPoint(null);
     const requestId = nativeRequest.current + 1;
@@ -512,15 +522,32 @@ function ContextMenuEngine({
       setNativeOpen(true);
       return;
     }
+    if (nativeMenu()) {
+      setPendingLegacy({ at, requestId });
+      return;
+    }
+    setNativeOpen(false);
+    setPoint(at);
+  };
+  const latestLegacy = useRef({ items, run, close });
+  useLayoutEffect(() => {
+    latestLegacy.current = { items, run, close };
+  });
+  useLayoutEffect(() => {
+    if (!pendingLegacy) return;
+    const { at, requestId } = pendingLegacy;
+    setPendingLegacy(null);
+    if (nativeRequest.current !== requestId) return;
     const legacyMenu = nativeMenu();
-    const rows = legacyMenu && nativeRows(items);
+    const { items: currentItems, run: runItem, close: closeMenu } = latestLegacy.current;
+    const rows = legacyMenu && nativeRows(currentItems);
     if (!legacyMenu || !rows) {
       setNativeOpen(false);
       setPoint(at);
       return;
     }
-    // The rows as they were at the right-click: the menu runs the one chosen from them.
-    const shown = items;
+    // The rows after onOpen's state committed: the menu runs the one chosen from them.
+    const shown = currentItems;
     legacyMenu({ items: rows, point: at }).then(
       (reply) => {
         if (nativeRequest.current !== requestId) return;
@@ -533,8 +560,8 @@ function ContextMenuEngine({
           return;
         }
         const chosen = shown.find((item) => item.id === pickedId(reply));
-        if (chosen) run(chosen);
-        else close(true);
+        if (chosen) runItem(chosen);
+        else closeMenu(true);
       },
       // A host without the native menu (an older app): the page draws it.
       () => {
@@ -543,7 +570,7 @@ function ContextMenuEngine({
         setPoint(at);
       },
     );
-  };
+  }, [pendingLegacy]);
   // The open menu's mark where this menu sits (the hidden span below), for its row.
   const menuOpen = point !== null || nativeOpen;
   useLayoutEffect(() => (menuOpen ? markPopupWithin(openMark.current) : undefined), [menuOpen]);

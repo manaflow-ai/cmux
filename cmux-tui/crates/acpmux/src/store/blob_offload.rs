@@ -393,15 +393,29 @@ pub(super) fn read_blob_str(
     blake3_hex: &str,
     expected_raw_bytes: Option<u64>,
 ) -> Result<String> {
+    check_claimed_size(blake3_hex, expected_raw_bytes)?;
+    let path = blob_path(session_dir, blake3_hex)?;
+    let file = crate::home_fs::private_state_file(&path)
+        .with_context(|| format!("open blob {} ({blake3_hex})", path.display()))?;
+    decode_blob(file, blake3_hex, expected_raw_bytes)
+}
+
+fn check_claimed_size(blake3_hex: &str, expected_raw_bytes: Option<u64>) -> Result<()> {
     if let Some(want) = expected_raw_bytes {
         anyhow::ensure!(
             want <= MAX_BLOB_BYTES,
             "blob {blake3_hex} claims {want} bytes, exceeding limit {MAX_BLOB_BYTES}"
         );
     }
-    let path = blob_path(session_dir, blake3_hex)?;
-    let file = crate::home_fs::private_state_file(&path)
-        .with_context(|| format!("open blob {} ({blake3_hex})", path.display()))?;
+    Ok(())
+}
+
+/// The blob in `file`, decompressed and checked against its digest and its claimed size.
+fn decode_blob(
+    file: std::fs::File,
+    blake3_hex: &str,
+    expected_raw_bytes: Option<u64>,
+) -> Result<String> {
     let decoder = zstd::stream::read::Decoder::new(file)
         .with_context(|| format!("decode zstd header of blob {blake3_hex}"))?;
     let cap =
@@ -438,6 +452,48 @@ pub(super) struct BlobReadCache {
     map: HashMap<String, Arc<str>>,
     order: VecDeque<String>,
     bytes: usize,
+    dirs: BlobDirs,
+}
+
+/// A scan's blob folders, held once and each blob opened from its bucket's descriptor
+/// (`home_fs::PrivateDir`): opened by path, every blob walked the whole path from the held home,
+/// one `openat` a component, and a long Codex chat read back whole spent a third of its page
+/// reads in those walks (2026-12-18, 01a2874e: 433 of 3,206 samples in `home_fs::unix::open`).
+/// The same checks hold: no symlink is followed, each file is checked as the user's own.
+#[derive(Default)]
+struct BlobDirs {
+    /// `<session_dir>/blobs`, once opened; an error opening it is not kept (each read says it).
+    root: Option<crate::home_fs::PrivateDir>,
+    buckets: HashMap<String, crate::home_fs::PrivateDir>,
+}
+
+impl BlobDirs {
+    fn read(
+        &mut self,
+        session_dir: &Path,
+        blake3_hex: &str,
+        expected_raw_bytes: Option<u64>,
+    ) -> Result<String> {
+        check_claimed_size(blake3_hex, expected_raw_bytes)?;
+        let path = blob_path(session_dir, blake3_hex)?;
+        // A digest's first byte names its bucket: at most 256 are held.
+        let bucket = blake3_hex.get(..2).unwrap_or("00");
+        let root = match &mut self.root {
+            Some(root) => root,
+            empty => empty.insert(crate::home_fs::PrivateDir::open(&session_dir.join(BLOBS_DIR))?),
+        };
+        let dir = match self.buckets.entry(bucket.to_owned()) {
+            std::collections::hash_map::Entry::Occupied(held) => held.into_mut(),
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(root.child(std::ffi::OsStr::new(bucket))?)
+            }
+        };
+        let name = format!("{blake3_hex}.zst");
+        let file = dir
+            .private_file(std::ffi::OsStr::new(&name))
+            .with_context(|| format!("open blob {} ({blake3_hex})", path.display()))?;
+        decode_blob(file, blake3_hex, expected_raw_bytes)
+    }
 }
 
 impl BlobReadCache {
@@ -450,7 +506,7 @@ impl BlobReadCache {
         if let Some(hit) = self.map.get(blake3_hex) {
             return Ok(Arc::clone(hit));
         }
-        let text = read_blob_str(session_dir, blake3_hex, expected_raw_bytes)?;
+        let text = self.dirs.read(session_dir, blake3_hex, expected_raw_bytes)?;
         let len = text.len();
         let arc: Arc<str> = Arc::from(text);
         if len <= READ_CACHE_MAX_BYTES {

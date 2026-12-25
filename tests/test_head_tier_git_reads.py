@@ -8,12 +8,17 @@ is the same key), and a cached fact decides the tier exactly as a fresh read doe
 """
 from __future__ import annotations
 
+import functools
 import inspect
+import multiprocessing
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import traceback
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -28,7 +33,7 @@ GIT_ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.
 
 
 def git(cwd: str, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=cwd, env=GIT_ENV, check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["git", *args], cwd=cwd, env=GIT_ENV, check=True, capture_output=True, text=True, timeout=60).stdout.strip()
 
 
 def commit(cwd: str, message: str, **files: str) -> str:
@@ -41,35 +46,132 @@ def commit(cwd: str, message: str, **files: str) -> str:
     return git(cwd, "rev-parse", "HEAD")
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        outcome = self._case_results[fn.__name__]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+_FORK_CLS = None
+
+
+def _run_fork_case(name: str):
+    assert _FORK_CLS is not None
+    inst = _FORK_CLS(methodName=name)
+    inst._running_in_pool = True
+    try:
+        try:
+            inst.setUp()
+            try:
+                getattr(inst, name)()
+            finally:
+                inst.tearDown()
+        finally:
+            inst.doCleanups()
+        return name, None
+    except unittest.SkipTest as exc:
+        return name, ("skip", str(exc))
+    except BaseException:
+        return name, ("fail", traceback.format_exc())
+
+
+def _run_cases_in_fork_pool(cls, case_names, max_workers: int):
+    global _FORK_CLS
+    prev = _FORK_CLS
+    _FORK_CLS = cls
+    try:
+        workers = min(_usable_cpus(), len(case_names), max_workers)
+        if (
+            workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_run_fork_case", None) is _run_fork_case
+        ):
+            try:
+                ctx = multiprocessing.get_context("fork")
+                pool = ctx.Pool(processes=workers)
+                try:
+                    items = pool.map(_run_fork_case, case_names)
+                    pool.close()
+                    pool.join()
+                except BaseException:
+                    pool.terminate()
+                    pool.join()
+                    raise
+                return dict(items)
+            except (OSError, ValueError):
+                pass
+        return dict(_run_fork_case(name) for name in case_names)
+    finally:
+        _FORK_CLS = prev
+
+
 class LocalPatchKeyTests(unittest.TestCase):
-    def setUp(self) -> None:
-        head_tier.FETCHED.clear()
-        head_tier.BASE_TIPS.clear()
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        o = self.origin = os.path.join(self.tmp.name, "origin")
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._template_tmp = tempfile.mkdtemp(prefix="head-tier-git-template-")
+        cls.addClassCleanup(shutil.rmtree, cls._template_tmp, True)
+        o = cls._template_origin = os.path.join(cls._template_tmp, "origin")
         os.makedirs(o)
         git(o, "init", "-q", "-b", "main")
         git(o, "config", "uploadpack.allowAnySHA1InWant", "true")
         git(o, "config", "uploadpack.allowFilter", "true")
         base0 = commit(o, "base0", **{"a.py": "one\ntwo\nthree\n", "b.py": "x\n"})
         git(o, "checkout", "-q", "-b", "pr", base0)
-        self.first = commit(o, "own change", **{"a.py": "one\nTWO\nthree\n"})
+        cls._first = commit(o, "own change", **{"a.py": "one\nTWO\nthree\n"})
         git(o, "checkout", "-q", "main")
-        self.base1 = commit(o, "base moves", **{"b.py": "x\ny\n", "late.txt": "late", "a.py": "one\ntwo\nthree\nfour\n"})
+        cls._base1 = commit(o, "base moves", **{"b.py": "x\ny\n", "late.txt": "late", "a.py": "one\ntwo\nthree\nfour\n"})
         # the same own change rebased onto the newer base
-        git(o, "checkout", "-q", "-b", "pr-rebased", self.base1)
-        self.rebased = commit(o, "own change", **{"a.py": "one\nTWO\nthree\nfour\n"})
-        git(o, "checkout", "-q", "-b", "pr-other", self.base1)
-        self.other = commit(o, "other change", **{"a.py": "one\nTHREE\nthree\nfour\n"})
+        git(o, "checkout", "-q", "-b", "pr-rebased", cls._base1)
+        cls._rebased = commit(o, "own change", **{"a.py": "one\nTWO\nthree\nfour\n"})
+        git(o, "checkout", "-q", "-b", "pr-other", cls._base1)
+        cls._other = commit(o, "other change", **{"a.py": "one\nTHREE\nthree\nfour\n"})
         git(o, "checkout", "-q", "main")
+        shutil.rmtree(os.path.join(o, ".git", "hooks"), ignore_errors=True)
         # CI's checkout: shallow, commits only
+        clone = cls._template_clone = os.path.join(cls._template_tmp, "clone")
+        os.makedirs(clone)
+        git(clone, "init", "-q", "-b", "main")
+        git(clone, "remote", "add", "origin", f"file://{o}")
+        git(clone, "fetch", "-q", "--depth=1", "--no-tags", "--filter=blob:none", "origin", "main")
+        git(clone, "update-ref", "refs/heads/main", "FETCH_HEAD")
+        shutil.rmtree(os.path.join(clone, ".git", "hooks"), ignore_errors=True)
+        case_names = sorted(
+            name for name, val in cls.__dict__.items()
+            if getattr(val, "_is_fork_case", False)
+        )
+        cls._case_results = _run_cases_in_fork_pool(cls, case_names, max_workers=6)
+
+    def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False):
+            return
+        head_tier.FETCHED.clear()
+        head_tier.BASE_TIPS.clear()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.origin = self._template_origin
+        self.first = self._first
+        self.base1 = self._base1
+        self.rebased = self._rebased
+        self.other = self._other
         self.clone = os.path.join(self.tmp.name, "clone")
-        os.makedirs(self.clone)
-        git(self.clone, "init", "-q", "-b", "main")
-        git(self.clone, "remote", "add", "origin", f"file://{o}")
-        git(self.clone, "fetch", "-q", "--depth=1", "--no-tags", "--filter=blob:none", "origin", "main")
-        git(self.clone, "update-ref", "refs/heads/main", "FETCH_HEAD")
+        shutil.copytree(self._template_clone, self.clone)
         self.cwd = os.getcwd()
         os.chdir(self.clone)
         self.addCleanup(os.chdir, self.cwd)
@@ -77,12 +179,14 @@ class LocalPatchKeyTests(unittest.TestCase):
     def key(self, sha: str, base: str = "main", blobs: bool = False) -> str | None:
         return head_tier.own_patch_key("manaflow-ai/cmux", base, sha, "", blobs=blobs)
 
+    @_fork_case
     def test_a_rebase_of_the_same_change_has_the_same_key_and_another_change_does_not(self) -> None:
         first, rebased, other = self.key(self.first), self.key(self.rebased), self.key(self.other)
         self.assertIsNotNone(first)
         self.assertEqual(first, rebased)
         self.assertNotEqual(first, other)
 
+    @_fork_case
     def test_the_key_needs_no_api_call(self) -> None:
         with mock.patch("urllib.request.urlopen", side_effect=AssertionError("api call")), \
                 mock.patch.object(head_tier, "read_with_spares", side_effect=AssertionError("api call")):
@@ -90,15 +194,20 @@ class LocalPatchKeyTests(unittest.TestCase):
         source = "".join(inspect.getsource(f) for f in (head_tier.own_patch_key, head_tier.local_compare))
         self.assertIsNone(re.search(r"urlopen|api\.github|deadline_http|gh_http|read_with_spares|\bGH_TOKEN\b", source))
 
+    @_fork_case
     def test_blobs_tell_a_base_change_merged_into_the_same_file(self) -> None:
         self.assertEqual(self.key(self.first, blobs=True), self.key(self.first, blobs=True))
         self.assertNotEqual(self.key(self.first, blobs=True), self.key(self.rebased, blobs=True))
 
+    @_fork_case
     def test_a_commit_base_is_read_too(self) -> None:
         self.assertEqual(self.key(self.rebased, base=self.base1), self.key(self.rebased, base="main"))
 
+    @_fork_case
     def test_a_diff_that_is_not_whole_has_no_key(self) -> None:
-        o = self.origin
+        o = self.origin = os.path.join(self.tmp.name, "origin")
+        shutil.copytree(self._template_origin, o)
+        git(self.clone, "remote", "set-url", "origin", f"file://{o}")
         git(o, "checkout", "-q", "-b", "binary", self.base1)
         Path(o, "x.bin").write_bytes(bytes(range(256)) * 4)
         git(o, "add", "-A")
@@ -111,6 +220,7 @@ class LocalPatchKeyTests(unittest.TestCase):
         self.assertIsNone(self.key(many))
         self.assertIsNone(self.key("a" * 40))
 
+    @_fork_case
     def test_same_patch_facts_decide_a_rebase_from_git_and_the_cached_runs(self) -> None:
         event = {"before": self.first, "pull_request": {"head": {"sha": self.rebased}, "base": {"ref": "main"}}}
         runs = [{"id": 1, "name": "CI", "path": ".github/workflows/ci.yml", "status": "completed",

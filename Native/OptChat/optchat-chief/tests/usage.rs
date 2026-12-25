@@ -930,6 +930,66 @@ fn compactor_probe_and_description_exports_are_unique_per_unit() {
 }
 
 #[test]
+fn summary_counts_exclude_auxiliary_work_while_preserving_its_cost_and_unit_key() {
+    let mut events = vec![node(T0, 0.01)];
+    for name in ["probe", "describe", "memory_review", "reaction"] {
+        let mut item = node(T0 + 1, 0.02);
+        item["node"] = json!(name);
+        item["usage_key"] = json!(format!("{name}:session"));
+        item["prompts"] = json!(1);
+        item["ok"] = json!(name != "reaction");
+        events.push(item);
+    }
+    let report = optchat_chief::report::stats(&events);
+    assert_eq!(report["nodes"]["count"], 1);
+    assert_eq!(report["nodes"]["failed"], 0);
+    assert_eq!(report["nodes"]["totals"]["usage"]["output"], 50);
+    assert_eq!(report["auxiliary"]["reaction"]["failed"], 1);
+    assert_eq!(report["auxiliary"]["memory_review"]["prompts"], 1);
+    let lines = fold_all(&events);
+    let mut daily = optchat_chief::analytics::catalog::Usage::default();
+    for line in &lines {
+        daily.add(line);
+    }
+    assert_eq!(daily.properties("today")["compactor_nodes"], 1);
+    assert_eq!(daily.properties("today")["auxiliary_calls"], 4);
+    assert_eq!(daily.properties("today")["auxiliary_cost_usd"], 0.08);
+    assert_eq!(daily.properties("today")["compactor_cost_usd"], 0.01);
+    assert_eq!(daily.properties("today")["cost_usd"], 0.09);
+    assert_eq!(daily.properties("today")["output_tokens"], 250);
+    assert_eq!(lines[3].kind, "compactor");
+    assert_eq!(lines[3].key, "memory_review:session");
+    let mut legacy = lines[3].clone();
+    legacy.purpose = None;
+    let source = chief(Vec::new()).remove(0).0;
+    assert_eq!(
+        usage::export_row(&source, &legacy)["request_id"],
+        usage::export_row(&source, &lines[3])["request_id"]
+    );
+    assert_eq!(
+        serde_json::to_value(&lines[3]).unwrap()["purpose"],
+        "memory_review"
+    );
+    let query = Query {
+        since_ms: T0,
+        until_ms: T0 + DAY,
+        bucket: Bucket::Day,
+        by: By::Agent,
+        top: 8,
+        offset_s: 0,
+    };
+    let report = usage::summarize(&chief(lines), &query);
+    assert_eq!(report["by"].as_array().unwrap().len(), 5);
+    assert!(
+        report["by"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["key"] == "memory_review")
+    );
+}
+
+#[test]
 fn concurrent_compactor_units_keep_their_trace_unit_keys() {
     let rows = fold_all(&[
         json!({"ev":"node","ts":T0,"node":"describe","usage_key":"node1:session1","usage":{"input":1}}),

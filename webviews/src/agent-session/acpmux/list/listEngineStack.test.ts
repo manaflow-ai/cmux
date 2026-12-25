@@ -193,15 +193,20 @@ describe("the composer's card that a send clears", () => {
   };
   const cleared = { dockSpace: 88, dockCard: 88 };
 
-  test("gives its lines back to the room under the rows: no row comes down, and no wait ends it", () => {
+  test("gives its lines back to the room under the rows during the send window, then drains once idle past quiet wait", () => {
     const { rig, row } = drafted();
     rig.update({ sends: 1 });
     rig.update(cleared);
     expect(rig.screenY("row-99")).toBe(row);
     expect(rig.frame.stack.cleared).toBe(113);
-    rig.advance(TAIL_ROOM_QUIET_MS);
-    rig.advance(SEND_WINDOW_MS * 5);
+    // Inside the send window no row drops.
+    rig.advance(SEND_WINDOW_MS - 50);
     expect(rig.screenY("row-99")).toBe(row);
+    // Once idle past sendUntil + TAIL_ROOM_QUIET_MS with no prompt/reply, leftover cleared room drains smoothly.
+    rig.advance(50);
+    rig.advance(TAIL_ROOM_QUIET_MS);
+    rig.render();
+    expect(rig.frame.stack.cleared).toBe(0);
   });
 
   test("the prompt's row then moves the rows once, up by its height less the lines", () => {
@@ -210,10 +215,11 @@ describe("the composer's card that a send clears", () => {
     rig.update(cleared);
     rig.setHeight("row-100", 150);
     rig.update({ rows: [...rows, ...makeRows(1, 100)] });
-    expect(rig.frame.stack.cleared).toBe(0);
-    // The row is 150 px under an 8 px gap.
+    // The row is 150 px under an 8 px gap; adopt() measures it and drains the cleared room.
     expect(rig.screenY("row-99")).toBe(row - (158 - 113));
     expect(under(rig)).toBe(0);
+    rig.render();
+    expect(rig.frame.stack.cleared).toBe(0);
   });
 
   test("the prompt's row first, the cleared card after: nothing moves a second time", () => {

@@ -6,12 +6,20 @@ the real ratchet would print for the head and for the base. Its baseline judgmen
 (--baseline-against) prints <repo>/baseline.out and exits with <repo>/baseline.rc (default: the
 `baseline ok` line, exit 0).
 """
+import contextlib
+import io
 import json
+import multiprocessing
+import multiprocessing.util
 import os
+import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
+import time
 import unittest
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -134,6 +142,142 @@ TEST_MODULES = os.path.join(HERE, "..", "scripts", "cmux-next", "rust_test_modul
 GRANDFATHERED = "Packages/macOS/CmuxNext/Sources/M/A.swift"
 
 
+_REAL_RATCHET_TEMPLATE = None
+_WAIVED_HITS_TEMPLATE = None
+_FIXTURE_REPO_TEMPLATE = None
+_BASELINE_ONLY_GOES_DOWN_TEMPLATE = None
+
+
+def _register_template_cleanup(path: str) -> None:
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None,
+        lambda p=path, pid=owner_pid: shutil.rmtree(p, ignore_errors=True) if os.getpid() == pid else None,
+        exitpriority=0,
+    )
+
+
+def _tpl_write(root: str, rel: str, text: str) -> None:
+    path = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def _tpl_git(repo: str, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    ).stdout.strip()
+
+
+def _get_real_ratchet_template() -> str:
+    global _REAL_RATCHET_TEMPLATE
+    if _REAL_RATCHET_TEMPLATE is not None:
+        return _REAL_RATCHET_TEMPLATE
+    tmp = tempfile.mkdtemp(prefix="cmux-crash-real-tpl-")
+    _register_template_cleanup(tmp)
+    head = os.path.join(tmp, "head")
+    base = os.path.join(tmp, "base")
+    scripts = os.path.join(head, "scripts", "cmux-next")
+    os.makedirs(scripts)
+    os.makedirs(os.path.join(head, "cmux-tui", "crates", "x", "src"))
+    _tpl_write(head, "cmux-tui/crates/x/src/lib.rs", "pub fn f() {}\n")
+    with open(RATCHET) as s, open(os.path.join(scripts, "crash_ratchet.py"), "w") as dst:
+        dst.write(s.read())
+    _tpl_write(head, GRANDFATHERED, "final class A {\n    unowned let owner: Owner\n"
+                                    "    let s = NSSelectorFromString(\"run\")\n}\n")
+    _tpl_write(head, "scripts/cmux-next/crash-allowlist.json", json.dumps({
+        "banned": ["swift.unowned"],
+        "allow": [{"path": GRANDFATHERED, "class": "swift.unowned", "count": 1,
+                   "reason": "grandfathered", "reviewer": "fixture"}]}))
+    _tpl_git(head, "init", "-q")
+    _tpl_git(head, "add", ".")
+    subprocess.run([sys.executable, os.path.join(scripts, "crash_ratchet.py"), "--repo", head,
+                    "--update-baseline"], check=True, capture_output=True, timeout=60)
+    _tpl_git(head, "add", ".")
+    _tpl_git(head, "commit", "-qm", "base")
+    archive = subprocess.run(["git", "-C", head, "archive", "--format=tar", "HEAD"],
+                             check=True, capture_output=True, timeout=60).stdout
+    os.makedirs(base)
+    subprocess.run(["tar", "-x", "-C", base], input=archive, check=True, timeout=60)
+    _REAL_RATCHET_TEMPLATE = tmp
+    return tmp
+
+
+def _get_waived_hits_template() -> str:
+    global _WAIVED_HITS_TEMPLATE
+    if _WAIVED_HITS_TEMPLATE is not None:
+        return _WAIVED_HITS_TEMPLATE
+    tmp = tempfile.mkdtemp(prefix="cmux-crash-waived-tpl-")
+    _register_template_cleanup(tmp)
+    head = os.path.join(tmp, "head")
+    base = os.path.join(tmp, "base")
+    ratchet = os.path.join(head, "scripts", "cmux-next", "crash_ratchet.py")
+    with open(RATCHET) as s:
+        _tpl_write(head, "scripts/cmux-next/crash_ratchet.py", s.read())
+    _tpl_write(head, "cmux-tui/crates/x/src/lib.rs", "pub fn f() {}\n")
+    _tpl_write(head, WaivedHitsCount.OLD, WaivedHitsCount.WRAPPER)
+    _tpl_write(head, "Packages/macOS/CmuxNext/Sources/FilesUI/Search.swift", "let limit = 500\n")
+    _tpl_git(head, "init", "-q")
+    _tpl_git(head, "add", ".")
+    subprocess.run([sys.executable, ratchet, "--repo", head, "--update-baseline"],
+                   check=True, capture_output=True, timeout=60)
+    _tpl_git(head, "add", ".")
+    _tpl_git(head, "commit", "-qm", "base")
+    archive = subprocess.run(["git", "-C", head, "archive", "--format=tar", "HEAD"],
+                             check=True, capture_output=True, timeout=60).stdout
+    os.makedirs(base)
+    subprocess.run(["tar", "-x", "-C", base], input=archive, check=True, timeout=60)
+    _tpl_git(head, "mv", WaivedHitsCount.OLD, WaivedHitsCount.NEW)
+    _tpl_write(head, WaivedHitsCount.NEW, WaivedHitsCount.WRAPPER.replace(
+        "@unchecked Sendable {", "@unchecked Sendable { // crash-allow: moved with its owner"))
+    _tpl_git(head, "add", ".")
+    _WAIVED_HITS_TEMPLATE = tmp
+    return tmp
+
+
+def _get_fixture_repo_template() -> str:
+    global _FIXTURE_REPO_TEMPLATE
+    if _FIXTURE_REPO_TEMPLATE is not None:
+        return _FIXTURE_REPO_TEMPLATE
+    tmp = tempfile.mkdtemp(prefix="cmux-crash-fixture-tpl-")
+    _register_template_cleanup(tmp)
+    repo = os.path.join(tmp, "repo")
+    for rel, s_path in (("scripts/cmux-next/crash_ratchet.py", RATCHET),
+                        ("scripts/ci/crash_ratchet_compare.py", COMPARE),
+                        ("scripts/cmux-next/rust_test_modules.py", TEST_MODULES)):
+        with open(s_path) as f:
+            _tpl_write(repo, rel, f.read())
+    _tpl_write(repo, "cmux-tui/crates/x/src/lib.rs", "pub fn f() {}\n")
+    _tpl_git(repo, "init", "-q")
+    _FIXTURE_REPO_TEMPLATE = repo
+    return repo
+
+
+def _get_baseline_only_goes_down_template():
+    global _BASELINE_ONLY_GOES_DOWN_TEMPLATE
+    if _BASELINE_ONLY_GOES_DOWN_TEMPLATE is not None:
+        return _BASELINE_ONLY_GOES_DOWN_TEMPLATE
+    tmp = tempfile.mkdtemp(prefix="cmux-crash-baseline-tpl-")
+    _register_template_cleanup(tmp)
+    repo = os.path.join(tmp, "repo")
+    shutil.copytree(_get_fixture_repo_template(), repo, symlinks=True)
+    _tpl_write(repo, BaselineOnlyGoesDown.M, SELECTOR.format(name="run"))
+    _tpl_write(repo, BaselineOnlyGoesDown.K, SELECTOR.format(name="go") + SELECTOR.format(name="stop"))
+    _tpl_git(repo, "add", "-A")
+    subprocess.run([sys.executable, os.path.join(repo, "scripts", "cmux-next", "crash_ratchet.py"),
+                    "--repo", repo, "--update-baseline"], check=True, capture_output=True, timeout=60)
+    _tpl_git(repo, "add", "-A")
+    _tpl_git(repo, "commit", "-qm", "base")
+    base_sha = _tpl_git(repo, "rev-parse", "HEAD")
+    _BASELINE_ONLY_GOES_DOWN_TEMPLATE = (repo, base_sha)
+    return _BASELINE_ONLY_GOES_DOWN_TEMPLATE
+
+
 class RealRatchetAgainstBase(unittest.TestCase):
     """The real crash_ratchet.py on a fixture, compared the way the PR job compares it.
 
@@ -144,34 +288,15 @@ class RealRatchetAgainstBase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
-        self.addCleanup(lambda: subprocess.run(["rm", "-rf", self.tmp]))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        tpl = _get_real_ratchet_template()
         self.head = os.path.join(self.tmp, "head")
         self.base = os.path.join(self.tmp, "base")
+        shutil.copytree(os.path.join(tpl, "head"), self.head, symlinks=True)
+        shutil.copytree(os.path.join(tpl, "base"), self.base, symlinks=True)
         scripts = os.path.join(self.head, "scripts", "cmux-next")
-        os.makedirs(scripts)
-        os.makedirs(os.path.join(self.head, "cmux-tui", "crates", "x", "src"))
-        self.write("cmux-tui/crates/x/src/lib.rs", "pub fn f() {}\n")
-        with open(RATCHET) as src, open(os.path.join(scripts, "crash_ratchet.py"), "w") as dst:
-            dst.write(src.read())
-        self.write(GRANDFATHERED, "final class A {\n    unowned let owner: Owner\n"
-                                  "    let s = NSSelectorFromString(\"run\")\n}\n")
-        self.write("scripts/cmux-next/crash-allowlist.json", json.dumps({
-            "banned": ["swift.unowned"],
-            "allow": [{"path": GRANDFATHERED, "class": "swift.unowned", "count": 1,
-                       "reason": "grandfathered", "reviewer": "fixture"}]}))
-        self.git("init", "-q")
-        self.git("add", ".")
-        subprocess.run([sys.executable, os.path.join(scripts, "crash_ratchet.py"), "--repo", self.head,
-                        "--update-baseline"], check=True, capture_output=True)
         with open(os.path.join(scripts, "crash-safety-baseline.json")) as f:
             self.assertEqual(json.load(f)["swift"]["dynamic_dispatch"], {"M": 1})
-        self.git("add", ".")
-        self.git("commit", "-qm", "base")
-        # The base as the job builds it: an exported tree of tracked files (git archive).
-        archive = subprocess.run(["git", "-C", self.head, "archive", "--format=tar", "HEAD"],
-                                 check=True, capture_output=True).stdout
-        os.makedirs(self.base)
-        subprocess.run(["tar", "-x", "-C", self.base], input=archive, check=True)
 
     def write(self, rel, text):
         path = os.path.join(self.head, rel)
@@ -229,30 +354,14 @@ class WaivedHitsCount(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
-        self.addCleanup(lambda: subprocess.run(["rm", "-rf", self.tmp]))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        tpl = _get_waived_hits_template()
         self.head = os.path.join(self.tmp, "head")
         self.base = os.path.join(self.tmp, "base")
+        shutil.copytree(os.path.join(tpl, "head"), self.head, symlinks=True)
+        shutil.copytree(os.path.join(tpl, "base"), self.base, symlinks=True)
         self.ratchet = os.path.join(self.head, "scripts", "cmux-next", "crash_ratchet.py")
-        with open(RATCHET) as src:
-            self.write("scripts/cmux-next/crash_ratchet.py", src.read())
-        self.write("cmux-tui/crates/x/src/lib.rs", "pub fn f() {}\n")
-        self.write(self.OLD, self.WRAPPER)
-        self.write("Packages/macOS/CmuxNext/Sources/FilesUI/Search.swift", "let limit = 500\n")
-        self.git("init", "-q")
-        self.git("add", ".")
-        self.update_baseline()
         self.assertEqual(self.baseline()["swift"]["unchecked"], {"App": 1})
-        self.git("add", ".")
-        self.git("commit", "-qm", "base")
-        archive = subprocess.run(["git", "-C", self.head, "archive", "--format=tar", "HEAD"],
-                                 check=True, capture_output=True).stdout
-        os.makedirs(self.base)
-        subprocess.run(["tar", "-x", "-C", self.base], input=archive, check=True)
-        # The move, with a waiver added on the way.
-        self.git("mv", self.OLD, self.NEW)
-        self.write(self.NEW, self.WRAPPER.replace(
-            "@unchecked Sendable {", "@unchecked Sendable { // crash-allow: moved with its owner"))
-        self.git("add", ".")
 
     def write(self, rel, text):
         path = os.path.join(self.head, rel)
@@ -305,14 +414,9 @@ class FixtureRepo:
 
     def make_repo(self):
         self.tmp = tempfile.mkdtemp()
-        self.addCleanup(lambda: subprocess.run(["rm", "-rf", self.tmp]))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.repo = os.path.join(self.tmp, "repo")
-        for rel, src in (("scripts/cmux-next/crash_ratchet.py", RATCHET), ("scripts/ci/crash_ratchet_compare.py", COMPARE),
-                         ("scripts/cmux-next/rust_test_modules.py", TEST_MODULES)):
-            with open(src) as f:
-                self.write(rel, f.read())
-        self.write("cmux-tui/crates/x/src/lib.rs", "pub fn f() {}\n")
-        self.git("init", "-q")
+        shutil.copytree(_get_fixture_repo_template(), self.repo, symlinks=True)
         self.ratchet = os.path.join(self.repo, "scripts", "cmux-next", "crash_ratchet.py")
         self.baseline_path = os.path.join(self.repo, "scripts", "cmux-next", "crash-safety-baseline.json")
 
@@ -378,10 +482,13 @@ class BaselineOnlyGoesDown(FixtureRepo, unittest.TestCase):
     K = "Packages/macOS/CmuxNext/Sources/K/A.swift"
 
     def setUp(self):
-        self.make_repo()
-        self.write(self.M, SELECTOR.format(name="run"))
-        self.write(self.K, SELECTOR.format(name="go") + SELECTOR.format(name="stop"))
-        self.base = self.commit("base", update_baseline=True)
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        tpl_repo, self.base = _get_baseline_only_goes_down_template()
+        self.repo = os.path.join(self.tmp, "repo")
+        shutil.copytree(tpl_repo, self.repo, symlinks=True)
+        self.ratchet = os.path.join(self.repo, "scripts", "cmux-next", "crash_ratchet.py")
+        self.baseline_path = os.path.join(self.repo, "scripts", "cmux-next", "crash-safety-baseline.json")
         self.assertEqual(self.baseline()["swift"]["dynamic_dispatch"], {"M": 1, "K": 2})
 
     def test_it_lowers_a_fixed_row_and_refuses_to_raise_a_red_one(self):
@@ -661,5 +768,126 @@ class CrashRatchetCIStepTests(FixtureRepo, unittest.TestCase):
         self.assertIn("swift N: dynamic_dispatch base 0, head 2 (1 after the move)", out)
 
 
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = pathlib.Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, quota // period))
+    except (OSError, ValueError):
+        try:
+            q = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            p = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if q > 0 and p > 0:
+                cpus = min(cpus, max(1, q // p))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: reaps terminated fork workers
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: reaps finished fork workers
+
+
+def _run_case_worker(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=1)
+    result = runner.run(suite)
+    failures = [(str(t), tb) for t, tb in result.failures]
+    errors = [(str(t), tb) for t, tb in result.errors]
+    return (result.testsRun, len(result.skipped), failures, errors)
+
+
+def _run_parallel_or_main() -> None:
+    if (
+        len(sys.argv) != 1
+        or os.environ.get('TEST_CRASH_RATCHET_COMPARE_SERIAL') == "1"
+        or _available_cpus() <= 1
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or not hasattr(os, "fork")
+    ):
+        unittest.main()
+        return
+
+    loader = unittest.defaultTestLoader
+    work = []
+    for name, obj in list(globals().items()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method_name in loader.getTestCaseNames(obj):
+                work.append((name, method_name))
+
+    if len(work) <= 1:
+        unittest.main()
+        return
+
+    _get_real_ratchet_template()
+    _get_waived_hits_template()
+    _get_fixture_repo_template()
+    _get_baseline_only_goes_down_template()
+    workers = min(len(work), min(_available_cpus(), 8))
+    t0 = time.monotonic()
+    total_run = 0
+    total_skipped = 0
+    all_failures = []
+    all_errors = []
+    with _managed_fork_pool(workers) as pool:
+        for tests_run, skipped, failures, errors in pool.imap_unordered(_run_case_worker, work, chunksize=1):
+            total_run += tests_run
+            total_skipped += skipped
+            all_failures.extend(failures)
+            all_errors.extend(errors)
+
+    elapsed = time.monotonic() - t0
+    for kind, items in (("ERROR", all_errors), ("FAIL", all_failures)):
+        for test_id, tb in items:
+            sys.stderr.write("=" * 70 + "\n")
+            sys.stderr.write(f"{kind}: {test_id}\n")
+            sys.stderr.write("-" * 70 + "\n")
+            sys.stderr.write(tb + "\n")
+    sys.stderr.write("-" * 70 + "\n")
+    sys.stderr.write(f"Ran {total_run} tests in {elapsed:.3f}s\n\n")
+    if all_failures or all_errors:
+        parts = []
+        if all_failures:
+            parts.append(f"failures={len(all_failures)}")
+        if all_errors:
+            parts.append(f"errors={len(all_errors)}")
+        if total_skipped:
+            parts.append(f"skipped={total_skipped}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+        sys.exit(1)
+    if total_skipped:
+        sys.stderr.write(f"OK (skipped={total_skipped})\n")
+    else:
+        sys.stderr.write("OK\n")
+    sys.exit(0)
+
+
 if __name__ == "__main__":
-    unittest.main()
+    _run_parallel_or_main()

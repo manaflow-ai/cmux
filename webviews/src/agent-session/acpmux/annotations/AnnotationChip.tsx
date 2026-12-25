@@ -225,6 +225,8 @@ export function AnnotationList({
                     <Button
                       bare
                       className="cv-annotation-list__action"
+                      data-action="edit"
+                      data-annotation-id={annotation.id}
                       aria-label={t("annotation.editNumber", { number })}
                       title={t("annotation.editNumber", { number })}
                       onClick={() => onEdit(annotation)}
@@ -234,6 +236,8 @@ export function AnnotationList({
                     <Button
                       bare
                       className="cv-annotation-list__action"
+                      data-action="delete"
+                      data-annotation-id={annotation.id}
                       aria-label={t("annotation.deleteNumber", { number })}
                       title={t("annotation.deleteNumber", { number })}
                       onClick={() => onDelete(annotation)}

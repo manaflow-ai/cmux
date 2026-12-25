@@ -7,7 +7,7 @@ import { defineExperiment } from "../../experiments/experiment";
  * saturate 1.6; desktop.css). desktop.ts puts the arm on `<html>` as data-floating-material, and
  * desktop.css's FLOATING MATERIAL B1 block retunes the floating levels (popover, menu, chip and the
  * transient web tint) to B1 under `b1`; chrome, content, the lens and the fisheye stay. Off by default:
- * making B1 the default needs Leo's word. Compare in the gallery: `ui.glass-system`, variants `glass`
+ * making B1 the default is a design proposal (design-propose) in its own PR. Compare in the gallery: `ui.glass-system`, variants `glass`
  * and `floating-b1`; to try it in a pane, set `cmux.experiments` to `{"floating-material":"b1"}` in its
  * web inspector and reload.
  * @status experimental

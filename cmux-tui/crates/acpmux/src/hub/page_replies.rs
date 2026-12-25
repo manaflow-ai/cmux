@@ -46,6 +46,10 @@ struct Entry {
     key: String,
     last_seq: u64,
     stamp: u64,
+    /// True when the cached reply was read strictly before a sealed seq bound (`beforeSeq <= last_seq`
+    /// or `cursor <= last_seq`), so new appends at the tail cannot alter its records as long as
+    /// `stamp` is unchanged.
+    sealed: bool,
     bytes: usize,
     reply: Arc<Value>,
 }
@@ -101,26 +105,60 @@ impl PageReplies {
         Some(self.reads.get(slot)?.lock().await)
     }
 
-    /// The reply kept for this ask of chat `session`, when its log is still at `last_seq` and
-    /// `stamp`.
+    /// The reply kept for this ask of chat `session`, when its log is still at `stamp` and either
+    /// at the same `last_seq` or (for sealed historical pages) at any newer `last_seq >= entry.last_seq`.
     pub(crate) fn get(&self, session: &str, key: &str, last_seq: u64, stamp: u64) -> Option<Value> {
-        let reply = {
+        let (reply, refresh_last) = {
             let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             let at = entries.iter().position(|e| e.session == session && e.key == key)?;
             let entry = entries.remove(at)?;
-            // Read under an older log: it never answers again.
-            if entry.last_seq != last_seq || entry.stamp != stamp {
+            let valid = entry.stamp == stamp
+                && (entry.last_seq == last_seq || (entry.sealed && last_seq >= entry.last_seq));
+            if !valid {
                 return None;
             }
+            let refresh_last = entry.last_seq != last_seq;
             let reply = Arc::clone(&entry.reply);
             entries.push_front(entry);
-            reply
+            (reply, refresh_last)
         };
-        Some((*reply).clone())
+        let mut reply = (*reply).clone();
+        if refresh_last
+            && let Some(obj) = reply.as_object_mut()
+            && obj.contains_key("lastSeq")
+        {
+            obj.insert("lastSeq".into(), Value::from(last_seq));
+        }
+        Some(reply)
     }
 
-    /// Keeps `reply` for this ask, read under `last_seq` and `stamp`.
+    /// Keeps `reply` for this ask, read under `last_seq` and `stamp` (invalidates on any tail growth).
     pub(crate) fn put(&self, session: &str, key: String, last_seq: u64, stamp: u64, reply: Value) {
+        self.put_with_sealed(session, key, last_seq, stamp, false, reply);
+    }
+
+    /// Keeps `reply` for a sealed historical page whose exclusive seq bound was `<= last_seq`
+    /// when read: tail appends do not invalidate it while `stamp` stays unchanged.
+    pub(crate) fn put_sealed(
+        &self,
+        session: &str,
+        key: String,
+        last_seq: u64,
+        stamp: u64,
+        reply: Value,
+    ) {
+        self.put_with_sealed(session, key, last_seq, stamp, true, reply);
+    }
+
+    fn put_with_sealed(
+        &self,
+        session: &str,
+        key: String,
+        last_seq: u64,
+        stamp: u64,
+        sealed: bool,
+        reply: Value,
+    ) {
         let bytes = value_approx_bytes(&reply).saturating_add(key.len());
         if bytes > MAX_TOTAL_BYTES / 2 {
             return;
@@ -132,6 +170,7 @@ impl PageReplies {
             key,
             last_seq,
             stamp,
+            sealed,
             bytes,
             reply: Arc::new(reply),
         });

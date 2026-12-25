@@ -567,3 +567,6 @@ fn wake_runs_of_the_first_layout_move_to_the_spec_names_when_the_store_opens() {
     assert_eq!(by("t5").reason, "superseded");
     assert_eq!(again.wake_runs(10).unwrap().len(), 5);
 }
+
+#[path = "eval_memory_files/citations.rs"]
+mod citations;

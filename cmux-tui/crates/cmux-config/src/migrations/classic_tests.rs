@@ -86,7 +86,6 @@ fn classic_settings_come_over_on_the_update() {
         ("notifications.attention.flashOnTyping", json!(false)),
         ("workspaces.newPlacement", json!("bottom")),
         ("layout.splitSizing", json!("even")),
-        ("window.titlebar", json!("standard")),
         ("navigation.history.scope", json!("everything")),
         ("notifications.desktop", json!("whenInactive")),
         ("diff.layout", json!("split")),
@@ -103,7 +102,7 @@ fn classic_settings_come_over_on_the_update() {
     for (path, value) in expected {
         assert_eq!(at(&root, path), Some(&value), "{path}");
     }
-    // Moved keys are gone; one next can't express (the ring on: next's default) stays.
+    // Moved keys are gone; the unread ring is not carried, so it stays.
     assert_eq!(at(&root, "app.newWorkspacePlacement"), None);
     assert_eq!(at(&root, "app.globalFontMagnification"), Some(&json!(120)));
     assert_eq!(at(&root, "diffViewer.defaultLayout"), None);
@@ -129,7 +128,9 @@ fn approximate_classic_values_stay() {
         Some(&json!("https://search.example/?q=%s"))
     );
     assert_eq!(at(&root, "browser.defaultSearchEngine"), None);
-    assert_eq!(at(&root, "notifications.attention.persist"), Some(&json!(false)));
+    // The unread ring is left to next's default.
+    assert_eq!(at(&root, "notifications.attention.persist"), None);
+    assert_eq!(at(&root, "notifications.unreadPaneRing"), Some(&json!(false)));
     assert_eq!(at(&root, "notifications.attention.style"), None);
     assert_eq!(at(&root, "sidebar.workspaceRow.branch"), Some(&json!(true)));
     assert_eq!(at(&root, "sidebar.workspaceRow.directory"), Some(&json!(true)));
@@ -308,6 +309,7 @@ fn classic_settings_window_choices_come_over() {
     // One entry each: a single `json!` object this big passes serde_json's macro recursion limit.
     let own: Value = Value::Object(
         [
+            ("appIconMode", json!("dark")),
             ("appearanceMode", json!("light")),
             ("newWorkspacePlacement", json!("end")),
             ("workspacePresentationMode", json!("minimal")),
@@ -342,6 +344,7 @@ fn classic_settings_window_choices_come_over() {
             ("paneBorderColor", json!("#112233")),
             ("activePaneBorderColor", json!("#445566")),
             ("sidebarShowPorts", json!(true)),
+            ("sidebarShowPullRequest", json!(true)),
             ("sidebarShowBranchDirectory", json!(true)),
             ("sidebarShowAgentActivity", json!(false)),
             ("sidebarActiveTabIndicatorStyle", json!("rail")),
@@ -362,14 +365,13 @@ fn classic_settings_window_choices_come_over() {
         root = crate::value::with_value(&root, value.clone(), path);
     }
     let expected = [
+        ("app.appIcon", json!("dark")),
         ("appearance.mode", json!("light")),
         ("workspaces.newPlacement", json!("bottom")),
         ("navigation.history.scope", json!("everything")),
         ("layout.splitSizing", json!("halve")),
         ("notifications.attention.moveToTop", json!(false)),
-        ("app.confirmQuit", json!(false)),
         ("app.warnBeforeQuitShortcut", json!(false)),
-        ("app.warnBeforeClosingTab", json!(false)),
         ("app.warnBeforeClosingAgentSession", json!(false)),
         ("app.globalHotKey", json!(true)),
         ("app.showMenuBarIcon", json!(false)),
@@ -382,16 +384,12 @@ fn classic_settings_window_choices_come_over() {
         ("browser.omnibar.remoteSuggestions", json!(false)),
         ("browser.hibernation", json!("off")),
         ("notifications.dockBadge", json!(false)),
-        ("notifications.attention.persist", json!(false)),
         ("notifications.attention.flash", json!(false)),
         ("notifications.attention.flashOnTyping", json!(false)),
         ("notifications.attention.color", json!("#FF0000")),
         ("notifications.desktop", json!("whenInactive")),
         ("layout.paneBorderColor", json!("#112233")),
         ("focusRing.color", json!("#445566")),
-        ("sidebar.workspaceRow.ports", json!(true)),
-        ("sidebar.workspaceRow.directory", json!(true)),
-        ("sidebar.workspaceRow.branch", json!(true)),
         ("workspaceColors.indicatorStyle", json!("leftRail")),
         ("terminal.predictiveLocalEcho", json!(false)),
         ("markdown.font.size", json!(20)),
@@ -403,18 +401,31 @@ fn classic_settings_window_choices_come_over() {
         assert_eq!(at(&root, path), Some(&value), "{path}");
     }
     assert_eq!(at(&root, "sidebar.workspaceRow.working"), Some(&json!(false)));
-    // Next's defaults are not written: the titlebar is minimal already.
+    // Rows stay minimal after the update: a detail Classic had on is not carried, one it had off is.
+    for detail in ["ports", "pullRequest", "directory", "branch"] {
+        assert_eq!(at(&root, &format!("sidebar.workspaceRow.{detail}")), None, "{detail}");
+    }
+    // Classic's titlebar preference is intentionally not carried. cmux v2 keeps
+    // its own default for every upgrade.
     assert_eq!(at(&root, "window.titlebar"), None);
     // Consent is never carried: telemetry stays off until the person turns it on here.
     assert_eq!(at(&root, "app.sendAnonymousTelemetry"), None);
     // Different in effect: not read.
     assert_eq!(at(&root, "files.textEditor"), None);
     assert_eq!(at(&root, "workspaces.autoName"), None);
+    // Left to next's defaults by decision.
+    for path in ["app.confirmQuit", "app.warnBeforeClosingTab", "notifications.attention.persist"] {
+        assert_eq!(at(&root, path), None, "{path}");
+    }
     let unread = [
+        "confirmQuit",
+        "warnBeforeClosingTabShortcut",
+        "notificationPaneRingEnabled",
         "sendAnonymousTelemetry",
         "preferredEditorCommand",
         "workspaceAutoNamingEnabled",
         "agentAutoResumeEnabled",
+        "workspacePresentationMode",
     ];
     // Every key the table reads is one the app is told to read.
     let keys = preference_keys();
@@ -483,4 +494,77 @@ fn reorder_reads_classics_bool_and_string() {
     // On is next's default: nothing to write.
     assert!(read(json!(true)).is_empty());
     assert!(read(json!("agentActivity")).is_empty());
+}
+
+/// Classic choices that turned an alert, a sound or a link route away from
+/// classic's default come over, from the Settings window and from cmux.json;
+/// classic's defaults leave next's defaults alone.
+#[test]
+fn notification_and_link_opener_choices_come_over() {
+    let own = json!({
+        "notificationSoundWhenFocused": true,
+        "notificationAgentPermissionPromptEnabled": false,
+        "notificationAgentTurnComplete": "never",
+        "browserInterceptTerminalOpenCommandInCmuxBrowser": false,
+    });
+    let import = preference_edits(&BTreeSet::new(), &json!({}), &[own]);
+    let root = applied(
+        &json!({}),
+        &import
+            .edits
+            .iter()
+            .map(|(path, value)| (path.clone(), Some(value.clone())))
+            .collect::<Vec<_>>(),
+    );
+    let expected = [
+        ("notifications.sounds.when", json!("always")),
+        ("notifications.delivery.permissionRequest", json!("off")),
+        ("notifications.delivery.taskComplete", json!("off")),
+        ("terminal.linkOpener.default", json!("system")),
+    ];
+    for (path, value) in &expected {
+        assert_eq!(at(&root, path), Some(value), "{path}");
+    }
+
+    let file = json!({
+        "notifications": { "soundWhenFocused": true, "agentPermissionPrompt": false,
+                           "agentTurnComplete": "never" },
+        "browser": { "interceptTerminalOpenCommandInCmuxBrowser": false },
+    });
+    let root = applied(&file, &rename_edits(&file));
+    for (path, value) in &expected {
+        assert_eq!(at(&root, path), Some(value), "{path}");
+    }
+
+    // Classic's defaults: nothing written, next's defaults apply.
+    let defaults = json!({
+        "notificationSoundWhenFocused": false,
+        "notificationAgentPermissionPromptEnabled": true,
+        "notificationAgentTurnComplete": "whenIdle",
+        "browserInterceptTerminalOpenCommandInCmuxBrowser": true,
+    });
+    let import = preference_edits(&BTreeSet::new(), &json!({}), &[defaults]);
+    assert!(import.edits.is_empty(), "{:?}", import.edits);
+}
+
+/// Off is next's default for these row details, so a Classic off needs no edit, and a file that has one on keeps it.
+#[test]
+fn a_row_detail_classic_had_off_stays_off() {
+    let own = json!({
+        "sidebarShowPorts": false,
+        "sidebarShowPullRequest": false,
+        "sidebarShowBranchDirectory": false,
+    });
+    let schema = Schema::embedded();
+    for detail in ["ports", "pullRequest", "directory", "branch"] {
+        let row = schema.row_at(&owned(&["sidebar", "workspaceRow", detail])).unwrap();
+        assert_eq!(row.default, Some(json!(false)), "{detail}");
+    }
+    let file = json!({"sidebar": {"workspaceRow": {"ports": true}}});
+    for file in [json!({}), file] {
+        assert_eq!(
+            preference_edits(&BTreeSet::new(), &file, std::slice::from_ref(&own)).edits,
+            vec![]
+        );
+    }
 }

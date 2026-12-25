@@ -102,11 +102,7 @@ final class TabBarPlaygroundNewTabControl: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        guard style == .chevronOnHover else { return }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeInKeyWindow], enabled: style == .chevronOnHover)
     }
 
     override func mouseEntered(with event: NSEvent) { chevron?.alphaValue = 1 }

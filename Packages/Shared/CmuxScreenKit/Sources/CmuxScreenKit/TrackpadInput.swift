@@ -1,6 +1,6 @@
 import CCmuxScreenKit
 import CoreGraphics
-import Foundation
+package import Foundation
 
 /// One finger on the screen in trackpad mode, as a laptop trackpad reads
 /// it: moving moves the cursor, a tap clicks, tap then touch again and drag

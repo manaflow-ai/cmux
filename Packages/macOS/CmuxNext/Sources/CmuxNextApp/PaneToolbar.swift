@@ -39,7 +39,7 @@ final class PaneToolbar: PaneControlsRefreshing {
         var behind = false
         var nativeOwnerID: ObjectIdentifier?
         var nativeItems: [PaneTabRowTool] = []
-        var nativeEnabled = false, isFocused = true
+        var nativeEnabled = false, isFocused = true, awaitingNativeTools = false
     }
 
     let view: PaneToolbarView
@@ -112,7 +112,7 @@ final class PaneToolbar: PaneControlsRefreshing {
             model.onTabRowToolInvoked?(id, menuItemID)
         }
         view.isPaneFocused = state.isFocused; update(target: state.behind ? target : state.target, kind: state.behind ? kind : state.kind,
-               zoomed: state.zoomed, pinned: state.pinned, paneKinds: state.paneKinds, nativeItems: state.nativeItems, nativeEnabled: state.nativeEnabled)
+               zoomed: state.zoomed, pinned: state.pinned, paneKinds: state.paneKinds, nativeItems: state.nativeItems, nativeEnabled: state.nativeEnabled, awaitingNativeTools: state.awaitingNativeTools)
     }
 
     private static func state(_ pane: PaneController) -> State {
@@ -124,7 +124,8 @@ final class PaneToolbar: PaneControlsRefreshing {
         guard let tab = pane.pane.tabs.first(where: { $0.id == key }) else {
             return State(zoomed: pane.stripModel.zoomsSelected, pinned: pinned, paneKinds: paneKinds, behind: !(key.hasPrefix(LocalPageTab.prefix) || key.hasPrefix(LocalBrowserTab.prefix)), nativeOwnerID: displayedModel.map(ObjectIdentifier.init), nativeItems: displayedModel?.tabRowTools ?? [], nativeEnabled: nativeEnabled, isFocused: isFocused)
         }
-        return State(target: key, kind: kind(tab, isNewTabPage: resolver.isNewTabPage(tab)), zoomed: pane.stripModel.zoomsSelected, pinned: pinned, paneKinds: paneKinds, nativeOwnerID: displayedModel.map(ObjectIdentifier.init), nativeItems: displayedModel?.tabRowTools ?? [], nativeEnabled: nativeEnabled, isFocused: isFocused)
+        let tabKind = kind(tab, isNewTabPage: resolver.isNewTabPage(tab))
+        return State(target: key, kind: tabKind, zoomed: pane.stripModel.zoomsSelected, pinned: pinned, paneKinds: paneKinds, nativeOwnerID: displayedModel.map(ObjectIdentifier.init), nativeItems: displayedModel?.tabRowTools ?? [], nativeEnabled: nativeEnabled, isFocused: isFocused, awaitingNativeTools: nativeEnabled && tabKind == nil && displayedModel?.hasPublishedTabRowTools == false)
     }
 
     static func kind(_ tab: TabModel, isNewTabPage: Bool) -> Kind? {
@@ -152,7 +153,7 @@ final class PaneToolbar: PaneControlsRefreshing {
 
     /// Shows the `pinned` actions tab `target` of `kind` can run (nil kind: none), and the Exit Zoom button while the pane
     /// is zoomed. `paneKinds`: the kinds of every tab in the pane, whichever is selected.
-    func update(target: String?, kind: Kind?, zoomed: Bool = false, pinned: [String] = [], paneKinds: Set<Kind> = [], nativeItems: [PaneTabRowTool] = [], nativeEnabled: Bool = ChromeTunables.nativeRowTools.value) {
+    func update(target: String?, kind: Kind?, zoomed: Bool = false, pinned: [String] = [], paneKinds: Set<Kind> = [], nativeItems: [PaneTabRowTool] = [], nativeEnabled: Bool = ChromeTunables.nativeRowTools.value, awaitingNativeTools: Bool = false) {
         self.target = target
         self.kind = kind
         self.zoomed = zoomed
@@ -166,9 +167,8 @@ final class PaneToolbar: PaneControlsRefreshing {
         }.max() ?? 0
         let buttons = shownButtons()
         // The new-terminal and new-browser buttons are not shown: the + offers them (Lawrence 2026-10-27: too many buttons).
-        let nativeTools = nativeEnabled ? nativeItems : []
         view.show(buttons.compactMap(item), zoomed: zoomed, reserving: max(reservedPins, buttons.count) + (zoomed ? 1 : 0),
-                  nativeItems: nativeTools)
+                  nativeItems: nativeEnabled ? nativeItems : [], awaitingNativeTools: nativeEnabled && awaitingNativeTools)
     }
 
     /// The pinned actions the tab can run, in the user's order, as buttons.

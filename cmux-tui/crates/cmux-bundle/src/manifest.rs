@@ -4,8 +4,10 @@
 //! `[32-byte id][u32 BE length]`. The bundle's root id is the pair's keyed hash of those bytes, so two
 //! ends name the same bundle the same way and nobody else can.
 
+#[cfg(feature = "seal")]
+use crate::seal;
 use crate::store::Store;
-use crate::{ChunkId, Error, PairKey, Result, cdc, seal};
+use crate::{ChunkId, Error, PairKey, Result, cdc};
 
 /// The manifest's version byte.
 pub const VERSION: u8 = 1;
@@ -74,8 +76,9 @@ pub struct Manifest {
 impl Manifest {
     /// Cuts `data` into chunks, seals each one into `store` (skipping those it already holds), and returns
     /// the manifest.
+    #[cfg(feature = "seal")]
     pub fn build(key: &PairKey, kind: Kind, data: &[u8], store: &mut dyn Store) -> Result<Self> {
-        let mut chunks = Vec::new();
+        let mut chunks = Vec::with_capacity((data.len() / cdc::AVG).saturating_add(2));
         for piece in cdc::chunks(data) {
             let id = key.chunk_id(piece);
             if !store.has(&id) {
@@ -138,30 +141,45 @@ impl Manifest {
     pub fn root(&self, key: &PairKey) -> ChunkId {
         let mut h = key.id_hasher();
         h.update(b"manifest");
-        h.update(&self.encode());
+        h.update(&[VERSION, self.kind.byte()]);
+        h.update(&self.total.to_be_bytes());
+        h.update(&(self.chunks.len() as u32).to_be_bytes());
+        let mut buf = [0u8; ENTRY * 28];
+        for batch in self.chunks.chunks(28) {
+            let mut pos = 0usize;
+            for c in batch {
+                if let Some(dst) = buf.get_mut(pos..pos + 32) {
+                    dst.copy_from_slice(&c.id);
+                }
+                if let Some(dst) = buf.get_mut(pos + 32..pos + ENTRY) {
+                    dst.copy_from_slice(&c.len.to_be_bytes());
+                }
+                pos += ENTRY;
+            }
+            if let Some(slice) = buf.get(..pos) {
+                h.update(slice);
+            }
+        }
         *h.finalize().as_bytes()
     }
 
     /// The chunks `store` lacks, in manifest order, each once.
     pub fn lacking(&self, store: &dyn Store) -> Vec<ChunkId> {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = std::collections::HashSet::with_capacity(self.chunks.len());
         self.chunks
             .iter()
-            .filter(|c| !store.has(&c.id) && seen.insert(c.id))
+            .filter(|c| seen.insert(c.id) && !store.has(&c.id))
             .map(|c| c.id)
             .collect()
     }
 
     /// The bundle's bytes, opened from `store`; every chunk is checked against its id.
+    #[cfg(feature = "seal")]
     pub fn assemble(&self, key: &PairKey, store: &dyn Store) -> Result<Vec<u8>> {
         let mut out = Vec::with_capacity(usize::try_from(self.total).unwrap_or(0));
         for c in &self.chunks {
             let sealed = store.get(&c.id)?.ok_or(Error::Missing(c.id))?;
-            let content = seal::open(key, &c.id, &sealed)?;
-            if content.len() != c.len as usize {
-                return Err(Error::Seal);
-            }
-            out.extend_from_slice(&content);
+            seal::open_into(key, &c.id, &sealed, c.len as usize, &mut out)?;
         }
         Ok(out)
     }
@@ -174,6 +192,6 @@ fn field<const N: usize>(bytes: &[u8], at: usize) -> Result<[u8; N]> {
         .and_then(|s| s.try_into().ok())
         .ok_or(Error::Malformed("manifest"))
 }
-#[cfg(test)]
+#[cfg(all(test, feature = "seal"))]
 #[path = "manifest_tests.rs"]
 mod tests;

@@ -351,6 +351,21 @@ fn a_claude_code_profile_of_its_own_family_reads_the_claude_store() {
     assert_eq!(store_family("pi", &pi), "pi");
 }
 
+#[test]
+fn numbered_antigravity_profiles_select_the_store_by_declared_family_only() {
+    let mut profile = prof(HarnessKind::Acp, &["launcher", "acp"]);
+    profile.family = Some("antigravity-3".into());
+    assert_eq!(derive_family("work", &profile), "antigravity-3");
+    assert_eq!(store_family("work", &profile), "antigravity");
+
+    let mut other = prof(HarnessKind::Acp, &["codex-acp", "--data", "/tmp/antigravity"]);
+    assert_eq!(derive_family("work", &other), "codex");
+    other.family = Some("other".into());
+    assert_eq!(store_family("work", &other), "other");
+    other.family = Some("antigravity-preview".into());
+    assert_eq!(store_family("work", &other), "antigravity-preview");
+}
+
 /// A permission policy this build does not know (one a newer build added and saved, read again
 /// after a rollback) never stops the daemon: `Config::load` failed on it, so no chat could be
 /// reached until someone edited config.json by hand. It loads as `ask`, the default: a person
@@ -605,4 +620,40 @@ fn config_set_refuses_what_any_start_check_refuses() {
         base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
     cfg.peers.insert("workstation".into(), peer);
     cfg.set("session.memory_mb", "8192").unwrap();
+}
+
+#[test]
+fn cli_default_machine_setting_round_trips_and_validates() {
+    let empty = serde_json::to_value(Config::default()).unwrap();
+    assert!(empty.get("defaultMachine").is_none(), "unset defaultMachine is omitted");
+
+    let mut config = Config::default();
+    config.set("defaultMachine", "home-vm").unwrap();
+    assert_eq!(config.default_machine.as_deref(), Some("home-vm"));
+    let saved = serde_json::to_value(&config).unwrap();
+    assert_eq!(saved["defaultMachine"], serde_json::json!("home-vm"));
+    let parsed: Config = serde_json::from_value(saved).unwrap();
+    assert_eq!(parsed.default_machine.as_deref(), Some("home-vm"));
+
+    config.set("default_machine", "Auto").unwrap();
+    assert_eq!(config.default_machine.as_deref(), Some("auto"));
+    config.set("defaultMachine", "AUTO-BUILD").unwrap();
+    assert_eq!(config.default_machine.as_deref(), Some("auto-build"));
+    config.set("default-machine", "LOCAL").unwrap();
+    assert_eq!(config.default_machine.as_deref(), Some("local"));
+    config.set("defaultMachine", "Home-VM").unwrap();
+    assert_eq!(config.default_machine.as_deref(), Some("Home-VM"));
+    config.set("default-machine", "local").unwrap();
+    assert_eq!(config.default_machine.as_deref(), Some("local"));
+
+    for bad in ["bad name", "bad/name", "bad\\name", "bad\nname"] {
+        assert!(config.set("defaultMachine", bad).is_err(), "reject {bad:?}");
+    }
+    assert_eq!(config.default_machine.as_deref(), Some("local"), "failed set keeps previous value");
+
+    for clear in ["none", "clear", "default", ""] {
+        config.set("defaultMachine", "home-vm").unwrap();
+        config.set("defaultMachine", clear).unwrap();
+        assert_eq!(config.default_machine, None, "clear with {clear:?}");
+    }
 }

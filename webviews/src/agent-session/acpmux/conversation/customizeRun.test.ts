@@ -1,17 +1,28 @@
 // l10n-allow-file: test fixture prompts, not shipped UI.
 import { afterEach, expect, test } from "bun:test";
+import { webSwapHold } from "../../../pages/shared/webSwap";
 import {
+  customizeFailureKey,
+  customizeRunState,
+  dispatchCustomizeRun,
+  executeCustomizeRun,
   hasCustomizeRunner,
   idleRun,
   readRun,
+  resetCustomizeRunsForTest,
   runCustomize,
   runReducer,
+  sameCustomizeRun,
   setCustomizeRunner,
   shareLine,
   shareTarget,
+  subscribeCustomizeRun,
 } from "./customizeRun";
 
-afterEach(() => setCustomizeRunner(undefined));
+afterEach(() => {
+  setCustomizeRunner(undefined);
+  resetCustomizeRunsForTest();
+});
 
 test("readRun mirrors the daemon allowlist", () => {
   expect(readRun({ customize: "keep" })).toEqual({ customize: "keep" });
@@ -128,4 +139,142 @@ test("Share asks the daemon: a profile's setup repo, a folder's branch, else the
   ]);
   // An agent's wrap-up action can never be a share.
   expect(readRun({ customize: "share", target: "pr:1" })).toBeUndefined();
+});
+
+test("runReducer tracks the active action and maps failures to safe product keys", () => {
+  const tryRun = { customize: "try", target: "pr:86737", minutes: 15 } as const;
+  let s = runReducer(idleRun, { type: "start", run: tryRun });
+  expect(s.phase).toBe("running");
+  expect(s.running).toEqual(tryRun);
+  expect(sameCustomizeRun(s.running, tryRun)).toBe(true);
+  expect(sameCustomizeRun(s.running, { customize: "revert" })).toBe(false);
+
+  s = runReducer(s, {
+    type: "done",
+    run: tryRun,
+    ok: false,
+    output: "https://internal.example/manifest.json: pr:86737 has no published layer yet",
+  });
+  expect(s).toMatchObject({
+    phase: "idle",
+    failed: true,
+    failure: "liveCustomize.failedUnpublished",
+  });
+  expect(s.running).toBeUndefined();
+
+  // Raw internal URLs / unknown HTTP errors fall back to the generic safe message.
+  expect(customizeFailureKey("https://cdn.example/web-bundles.tar.gz: HTTP 500")).toBe("liveCustomize.failed");
+  expect(customizeFailureKey("customize took too long")).toBe("liveCustomize.failedTimeout");
+  expect(customizeFailureKey("not connected")).toBe("liveCustomize.failedDisconnected");
+  expect(customizeFailureKey("pr-86737 has nothing a running cmux can take")).toBe("liveCustomize.failedNeedsBuild");
+
+  // Starting again clears the old failure state.
+  s = runReducer(s, { type: "start", run: tryRun });
+  expect(s.failure).toBeUndefined();
+  expect(s.failed).toBe(false);
+});
+
+test("executeCustomizeRun holds webSwap reloads until the result is dispatched", async () => {
+  let resolve!: (result: { ok: boolean; output: string }) => void;
+  setCustomizeRunner({
+    available: () => true,
+    run: () =>
+      new Promise((res) => {
+        resolve = res;
+      }),
+  });
+  const events: string[] = [];
+  const doc = {
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    activeElement: null,
+    defaultView: null,
+  } as unknown as Document;
+
+  const running = executeCustomizeRun({ customize: "try", target: "pr:86737", minutes: 15 }, (event) => {
+    events.push(`${event.type}:${webSwapHold(doc) ?? "open"}`);
+  });
+  expect(webSwapHold(doc)).toBe("customize.running");
+  resolve({ ok: true, output: "" });
+  await running;
+  expect(webSwapHold(doc)).toBeNull();
+  // Both start and done ran while the swap hold was active, so state is persisted before reload.
+  expect(events).toEqual(["start:customize.running", "done:customize.running"]);
+});
+
+test("runCustomize preserves thrown error messages", async () => {
+  setCustomizeRunner({
+    available: () => true,
+    run: async () => {
+      throw new Error("customize took too long");
+    },
+  });
+  expect(await runCustomize({ customize: "try", target: "pr:86737" })).toEqual({
+    ok: false,
+    output: "customize took too long",
+  });
+});
+
+test("keyed customize store shares live state and persists only settled phases across reload", () => {
+  const backing = new Map<string, string>();
+  const scope = globalThis as { localStorage?: Storage };
+  const prevStorage = scope.localStorage;
+  scope.localStorage = {
+    get length() {
+      return backing.size;
+    },
+    clear: () => backing.clear(),
+    getItem: (key: string) => backing.get(key) ?? null,
+    key: (index: number) => [...backing.keys()][index] ?? null,
+    removeItem: (key: string) => {
+      backing.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      backing.set(key, value);
+    },
+  };
+  try {
+    const key = "1000\u0000Try PR #86737?";
+    const tryRun = { customize: "try", target: "pr:86737", minutes: 15 } as const;
+    let wakes = 0;
+    const unsub = subscribeCustomizeRun(() => {
+      wakes += 1;
+    }, key);
+
+    // Running is shared in memory, never written to localStorage.
+    dispatchCustomizeRun(key, { type: "start", run: tryRun });
+    expect(wakes).toBe(1);
+    expect(customizeRunState(key)).toMatchObject({ phase: "running", running: tryRun });
+    expect(backing.size).toBe(0);
+
+    // Settling to tried persists across reload.
+    dispatchCustomizeRun(key, { type: "done", run: tryRun, ok: true });
+    expect(wakes).toBe(2);
+    expect(customizeRunState(key)).toMatchObject({ phase: "tried", target: "pr:86737", pr: "pr:86737" });
+    expect(backing.size).toBe(1);
+    unsub();
+
+    // Simulate a fresh page reload: preserve localStorage, clear memory cache.
+    const raw = backing.get("cmux.agentPane.customizeRuns.v1")!;
+    resetCustomizeRunsForTest();
+    backing.set("cmux.agentPane.customizeRuns.v1", raw);
+    expect(customizeRunState(key)).toMatchObject({ phase: "tried", target: "pr:86737", pr: "pr:86737" });
+
+    // A failed revert does not overwrite the persisted tried state with failed/running.
+    dispatchCustomizeRun(key, { type: "start", run: { customize: "revert" } });
+    dispatchCustomizeRun(key, { type: "done", run: { customize: "revert" }, ok: false, output: "busy" });
+    expect(customizeRunState(key)).toMatchObject({ phase: "tried", failed: true, failure: "liveCustomize.failed" });
+
+    // Successful revert persists reverted across reload.
+    dispatchCustomizeRun(key, { type: "start", run: { customize: "revert" } });
+    dispatchCustomizeRun(key, { type: "done", run: { customize: "revert" }, ok: true });
+    const afterRevert = backing.get("cmux.agentPane.customizeRuns.v1")!;
+    resetCustomizeRunsForTest();
+    backing.set("cmux.agentPane.customizeRuns.v1", afterRevert);
+    expect(customizeRunState(key)).toMatchObject({ phase: "reverted", target: "pr:86737", pr: "pr:86737" });
+  } finally {
+    resetCustomizeRunsForTest();
+    if (prevStorage === undefined) delete scope.localStorage;
+    else scope.localStorage = prevStorage;
+  }
 });

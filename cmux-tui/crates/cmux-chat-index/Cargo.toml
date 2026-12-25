@@ -6,15 +6,39 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Device-wide chat index for cmux: read-only adapters that turn each harness's session store into chat metadata (no transcript text beyond titles)"
+autotests = false
+
+[features]
+# Default enables the full multi-harness session-store index and SQLite readers.
+# Callers that only need pure RFC 3339 timestamp parsing (`time::parse_rfc3339_ms`)
+# can opt out of `index` to avoid pulling `rusqlite` (`libsqlite3-sys`), `serde`,
+# `serde_json`, `memchr`, and the 25 harness adapters.
+default = ["index"]
+index = ["dep:memchr", "dep:rusqlite", "dep:serde", "dep:serde_json"]
 
 [dependencies]
-memchr = { workspace = true }
-rusqlite = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
+memchr = { workspace = true, optional = true }
+rusqlite = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = "3"
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+required-features = ["index"]
+
+[[test]]
+name = "degenerate_transcripts"
+path = "tests/degenerate_transcripts.rs"
+required-features = ["index"]
+
+[[test]]
+name = "scale_stress"
+path = "tests/scale_stress.rs"
+required-features = ["index"]

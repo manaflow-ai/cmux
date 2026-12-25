@@ -341,7 +341,7 @@ export class MockCloudProvider implements PageClient {
   /** The owner changed a machine (or added one) and notifies: one change, one revision. */
   emitUpsert(machine: CloudMachine): void {
     const index = this.machines.findIndex((m) => m.id === machine.id);
-    if (index >= 0 && JSON.stringify(this.machines[index]) === JSON.stringify(machine)) return;
+    if (index >= 0 && sameCloudMachineJson(this.machines[index], machine)) return;
     if (index < 0) this.machines.push(machine);
     else this.machines[index] = machine;
     this.emit({ type: "upsert", revision: ++this.revision, machine });
@@ -827,4 +827,72 @@ function hostFields(action: string, args: Params): Params {
     default:
       return args;
   }
+}
+
+function isOmittedJsonProp(value: unknown): boolean {
+  return value === undefined || typeof value === "function" || typeof value === "symbol";
+}
+
+function normalizeJsonValue(value: unknown, key: string): unknown {
+  let current = value;
+  if (current !== null && (typeof current === "object" || typeof current === "function")) {
+    const toJson = (current as { toJSON?: unknown }).toJSON;
+    if (typeof toJson === "function") current = (toJson as (k: string) => unknown).call(current, key);
+  }
+  if (current instanceof Number) return current.valueOf();
+  if (current instanceof String) return current.valueOf();
+  if (current instanceof Boolean) return current.valueOf();
+  return current;
+}
+
+function sameNormalizedJson(a: unknown, b: unknown, inArray: boolean): boolean {
+  if (typeof a === "bigint" || typeof b === "bigint") {
+    throw new TypeError("Do not know how to serialize a BigInt");
+  }
+  if (a === b) return true;
+  if (!inArray) {
+    const aOmitted = isOmittedJsonProp(a);
+    const bOmitted = isOmittedJsonProp(b);
+    if (aOmitted || bOmitted) return aOmitted && bOmitted;
+  }
+  const aNull = a === null || (typeof a === "number" && !Number.isFinite(a)) || (inArray && isOmittedJsonProp(a));
+  const bNull = b === null || (typeof b === "number" && !Number.isFinite(b)) || (inArray && isOmittedJsonProp(b));
+  if (aNull || bNull) return aNull && bNull;
+  if (typeof a !== "object" || typeof b !== "object") return false;
+  const aArr = Array.isArray(a);
+  if (aArr !== Array.isArray(b)) return false;
+  if (aArr) {
+    const left = a as readonly unknown[];
+    const right = b as readonly unknown[];
+    if (left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) {
+      if (!sameCloudMachineJson(left[i], right[i], String(i), true)) return false;
+    }
+    return true;
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  let leftCount = 0;
+  for (const k in left) {
+    if (!Object.hasOwn(left, k)) continue;
+    const lv = normalizeJsonValue(left[k], k);
+    if (isOmittedJsonProp(lv)) continue;
+    leftCount += 1;
+    if (!Object.hasOwn(right, k)) return false;
+    const rv = normalizeJsonValue(right[k], k);
+    if (isOmittedJsonProp(rv)) return false;
+    if (!sameNormalizedJson(lv, rv, false)) return false;
+  }
+  let rightCount = 0;
+  for (const k in right) {
+    if (!Object.hasOwn(right, k)) continue;
+    if (isOmittedJsonProp(normalizeJsonValue(right[k], k))) continue;
+    rightCount += 1;
+  }
+  return leftCount === rightCount;
+}
+
+function sameCloudMachineJson(a: unknown, b: unknown, key = "", inArray = false): boolean {
+  if (a === b && (a === null || (typeof a !== "object" && typeof a !== "bigint"))) return true;
+  return sameNormalizedJson(normalizeJsonValue(a, key), normalizeJsonValue(b, key), inArray);
 }

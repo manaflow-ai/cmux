@@ -73,31 +73,60 @@ const WORDS =
     " ",
   );
 
+const DIGITS = "0123456789";
+const WORD_TOKEN_RE = /[\p{L}\p{N}_]+/gu;
+const ID_KEY_RE = /id$/i;
+const ID_UNSAFE_RE = /[/\\\s~]/;
+const ID_TOKEN_RE = /[\p{L}\p{N}]+/gu;
+const HAS_DIGIT_RE = /\d/;
+const SAFE_KEY_RE = /^[A-Za-z_$][A-Za-z0-9_$]{0,40}$/;
+
 function hash(value: string): number {
-  let h = 0x811c9dc5;
+  let h = 0x811c9dc5 | 0;
   for (let index = 0; index < value.length; index += 1) {
-    h ^= value.charCodeAt(index);
-    h = Math.imul(h, 0x01000193) >>> 0;
+    h = Math.imul(h ^ value.charCodeAt(index), 0x01000193);
   }
-  return h;
+  return h >>> 0;
 }
+
+function isAsciiDigits(token: string): boolean {
+  const len = token.length;
+  if (len === 0) return false;
+  for (let i = 0; i < len; i += 1) {
+    const c = token.charCodeAt(i);
+    if (c < 48 || c > 57) return false;
+  }
+  return true;
+}
+
+const STAND_IN_CACHE_MAX = 4_096;
+const standInCache = new Map<string, string>();
 
 /** A stand-in for one word or number: same length, same kind of characters, picked by its hash. */
 function standIn(token: string): string {
+  const cached = standInCache.get(token);
+  if (cached !== undefined) return cached;
   const h = hash(token);
-  if (/^\d+$/.test(token)) {
+  const len = token.length;
+  let result: string;
+  if (isAsciiDigits(token)) {
     let out = "";
-    for (let index = 0; index < token.length; index += 1) out += String((h >>> (index % 28)) % 10);
-    return out;
+    for (let index = 0; index < len; index += 1) out += DIGITS[(h >>> (index % 28)) % 10]!;
+    result = out;
+  } else {
+    let out = "";
+    let pick = h | 0;
+    while (out.length < len) {
+      out += WORDS[(pick >>> 0) % WORDS.length];
+      pick = Math.imul(pick ^ out.length, 0x01000193);
+    }
+    if (out.length > len) out = out.slice(0, len);
+    const first = token.charCodeAt(0);
+    result = first >= 65 && first <= 90 ? out[0]!.toUpperCase() + out.slice(1) : out;
   }
-  let out = "";
-  let pick = h;
-  while (out.length < token.length) {
-    out += WORDS[pick % WORDS.length];
-    pick = Math.imul(pick ^ out.length, 0x01000193) >>> 0;
-  }
-  out = out.slice(0, token.length);
-  return /^[A-Z]/.test(token) ? out[0]!.toUpperCase() + out.slice(1) : out;
+  if (standInCache.size >= STAND_IN_CACHE_MAX) standInCache.clear();
+  standInCache.set(token, result);
+  return result;
 }
 
 /** Markup the pane reads in a prompt's text to tell what it is (conversation/incomingMessage.ts: another
@@ -118,15 +147,31 @@ const STRUCTURE = new RegExp(
 
 /** Every run of letters or digits replaced; spaces, line breaks, punctuation (Markdown) and the markup the
  *  pane parses kept. */
+function scrubIdToken(token: string): string {
+  return HAS_DIGIT_RE.test(token) ? standIn(token) : token;
+}
+
 export function scrubText(value: string): string {
+  if (!value) return "";
+  STRUCTURE.lastIndex = 0;
+  let match = STRUCTURE.exec(value);
+  if (!match) return value.replace(WORD_TOKEN_RE, standIn);
   let out = "";
   let at = 0;
-  for (const match of value.matchAll(STRUCTURE)) {
-    if (match[0].length === 0) continue;
-    out += value.slice(at, match.index).replace(/[\p{L}\p{N}_]+/gu, (token) => standIn(token)) + match[0];
-    at = match.index! + match[0].length;
+  while (match !== null) {
+    const raw = match[0];
+    if (raw.length === 0) {
+      STRUCTURE.lastIndex += 1;
+    } else {
+      if (match.index > at) out += value.slice(at, match.index).replace(WORD_TOKEN_RE, standIn);
+      out += raw;
+      at = match.index + raw.length;
+    }
+    match = STRUCTURE.exec(value);
   }
-  return out + value.slice(at).replace(/[\p{L}\p{N}_]+/gu, (token) => standIn(token));
+  if (at === 0) return value.replace(WORD_TOKEN_RE, standIn);
+  if (at < value.length) out += value.slice(at).replace(WORD_TOKEN_RE, standIn);
+  return out;
 }
 
 /** Strings longer than this keep their first part only (a tool's output: the pane draws its first lines). */
@@ -142,15 +187,19 @@ function scrub(value: unknown, key: string | undefined): unknown {
     // unique part) are replaced. An id holding a path or spaces (a hook's `/home/…/hooks.json:exec-…`)
     // is text: every word of it is replaced.
     if (key === "sessionId") return SIM_SESSION;
-    if (key && /id$/i.test(key) && value.length <= 120 && !/[/\\\s~]/.test(value))
-      return value.replace(/[\p{L}\p{N}]+/gu, (token) => (/\d/.test(token) ? standIn(token) : token));
+    if (key && ID_KEY_RE.test(key) && value.length <= 120 && !ID_UNSAFE_RE.test(value))
+      return value.replace(ID_TOKEN_RE, scrubIdToken);
     return scrubText(value.length > MAX_TEXT && key !== "text" ? value.slice(0, MAX_TEXT) : value);
   }
-  if (Array.isArray(value)) return value.map((item) => scrub(item, key));
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    for (let i = 0; i < value.length; i += 1) out.push(scrub(value[i], key));
+    return out;
+  }
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [name, item] of Object.entries(value)) {
-      const safeName = /^[A-Za-z_$][A-Za-z0-9_$]{0,40}$/.test(name) ? name : scrubText(name);
+      const safeName = SAFE_KEY_RE.test(name) ? name : scrubText(name);
       out[safeName] = scrub(item, name);
     }
     return out;
@@ -168,33 +217,53 @@ export type SanitizeOptions = {
 
 /// A real session's records, made safe to commit: see the file header.
 export function sanitizeRecords(records: readonly EventRecord[], options: SanitizeOptions = {}): EventRecord[] {
-  const kept = [...records]
-    .filter((record) => record.dir !== "out" && !DROP_KINDS.has(record.kind))
-    .filter((record) => record.seq >= (options.from ?? 0) && record.seq <= (options.to ?? Number.POSITIVE_INFINITY))
-    .sort((a, b) => a.seq - b.seq)
-    .slice(0, options.limit ?? Number.POSITIVE_INFINITY);
-  const first = kept[0]?.at ?? 0;
-  return kept.map((record, index) => ({
-    sessionId: SIM_SESSION,
-    seq: index + 1,
-    at: SIM_START + (record.at - first),
-    dir: record.dir,
-    kind: record.kind,
-    msg: scrub(record.msg, undefined) as Record<string, any>,
-  }));
+  const from = options.from ?? 0;
+  const to = options.to ?? Number.POSITIVE_INFINITY;
+  const kept: EventRecord[] = [];
+  for (let i = 0; i < records.length; i += 1) {
+    const record = records[i]!;
+    if (record.dir !== "out" && !DROP_KINDS.has(record.kind) && record.seq >= from && record.seq <= to) {
+      kept.push(record);
+    }
+  }
+  if (kept.length > 1) kept.sort((a, b) => a.seq - b.seq);
+  const limit = options.limit ?? Number.POSITIVE_INFINITY;
+  const count = kept.length > limit ? limit : kept.length;
+  const first = count > 0 ? kept[0]!.at : 0;
+  const out: EventRecord[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const record = kept[index]!;
+    out.push({
+      sessionId: SIM_SESSION,
+      seq: index + 1,
+      at: SIM_START + (record.at - first),
+      dir: record.dir,
+      kind: record.kind,
+      msg: scrub(record.msg, undefined) as Record<string, any>,
+    });
+  }
+  return out;
 }
 
 /// Reads NDJSON records (one per line; blank and broken lines skipped).
 export function parseRecords(text: string): EventRecord[] {
   const out: EventRecord[] = [];
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const record = JSON.parse(line) as EventRecord;
-      if (typeof record.seq === "number" && typeof record.kind === "string") out.push(record);
-    } catch {
-      // A torn last line of a live chunk: skip it.
+  let start = 0;
+  const len = text.length;
+  while (start <= len) {
+    const nl = text.indexOf("\n", start);
+    const end = nl === -1 ? len : nl;
+    const line = text.slice(start, end);
+    if (line.trim()) {
+      try {
+        const record = JSON.parse(line) as EventRecord;
+        if (typeof record.seq === "number" && typeof record.kind === "string") out.push(record);
+      } catch {
+        // A torn last line of a live chunk: skip it.
+      }
     }
+    if (nl === -1) break;
+    start = nl + 1;
   }
   return out;
 }

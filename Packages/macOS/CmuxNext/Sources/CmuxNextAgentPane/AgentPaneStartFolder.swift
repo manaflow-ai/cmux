@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Where a new chat of this pane starts: the store's answer (`workspace.agent_start.get`,
 /// cx-9aps), which the pane only shows and sends. One value for the handshake's folder, the

@@ -8282,6 +8282,138 @@
         }
       }
     },
+    "classicImport.toast.importedBelow": {
+      "comment": "A toast after the launch brought classic cmux's saved workspaces into a sidebar that already held the person's own: they were added below them.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspaces from classic cmux were added at the bottom of the sidebar."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Arbeitsbereiche aus dem klassischen cmux wurden unten in der Seitenleiste hinzugefügt."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les espaces de travail de cmux classique ont été ajoutés en bas de la barre latérale."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أُضيفت مساحات العمل من cmux الكلاسيكي في أسفل الشريط الجانبي."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los espacios de trabajo de cmux clásico se añadieron al final de la barra lateral."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "經典版 cmux 的工作區已加入側邊欄底部。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "经典版 cmux 的工作区已添加到侧边栏底部。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "클래식 cmux의 작업 공간을 사이드바 맨 아래에 추가했습니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クラシック版 cmux のワークスペースをサイドバーの一番下に追加しました。"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Radni prostori iz klasičnog cmux-a dodani su na dno bočne trake."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Arbejdsområderne fra klassisk cmux blev tilføjet nederst i sidepanelet."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Gli spazi di lavoro di cmux classico sono stati aggiunti in fondo alla barra laterale."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "កន្លែងធ្វើការពី cmux បុរាណត្រូវបានបន្ថែមនៅខាងក្រោមរបារចំហៀង។"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Arbeidsområdene fra klassisk cmux ble lagt til nederst i sidefeltet."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Obszary robocze z klasycznego cmux dodano na dole paska bocznego."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Os espaços de trabalho do cmux clássico foram adicionados ao final da barra lateral."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Рабочие пространства из классического cmux добавлены в конец боковой панели."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เพิ่มพื้นที่ทำงานจาก cmux แบบคลาสสิกไว้ที่ด้านล่างของแถบด้านข้างแล้ว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Klasik cmux'taki çalışma alanları kenar çubuğunun en altına eklendi."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Робочі простори з класичного cmux додано внизу бічної панелі."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Các không gian làm việc từ cmux cổ điển đã được thêm vào cuối thanh bên."
+          }
+        }
+      }
+    },
     "classicImport.toast.imported": {
       "comment": "A toast after Import Workspaces from Classic cmux opened the workspaces classic cmux (the older app) had saved.",
       "extractionState": "manual",

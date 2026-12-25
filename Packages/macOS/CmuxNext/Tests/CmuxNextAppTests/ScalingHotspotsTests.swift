@@ -9,6 +9,7 @@ import CmuxNextDaemonService
 import CmuxNextLayout
 import CmuxNextPalette
 import CmuxNextSidebar
+import CmuxNextTestSupport
 import Foundation
 import ObjectiveC
 import Observation
@@ -21,7 +22,7 @@ import Testing
 /// - `AgentPaneLinkPlaces` applies single-workspace updates via `ObservedItems`'s `changedItem:` without full-list scans.
 /// - `ChromiumPageWindowVisibility` caches each parent `NSWindow`'s visibility state per parent window and refreshes it
 ///   once per occlusion or active-Space transition instead of once per embedded child page.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct ScalingHotspotsTests {
     private static let workspaceCount: UInt64 = 1_200
     private static let sessionID = "sess-local-scaling"
@@ -439,10 +440,11 @@ struct ScalingHotspotsTests {
         #expect(ChromiumPageWindowVisibility.followParentWindow(cls))
         let childCount = 100
         let pages = try (0..<childCount).map { _ in try Self.makePageWindow(of: cls) }
+        defer { pages.forEach { $0.closeAfterTest() } }
 
         let parent = CountingParentWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300),
                                           styleMask: [.titled], backing: .buffered, defer: true)
-        parent.isReleasedWhenClosed = false
+        defer { parent.closeAfterTest() }
         parent.children = pages
         for page in pages { page.standInParent = parent }
 
@@ -541,6 +543,7 @@ struct ScalingHotspotsTests {
         // Separate parent proves the associated object does not retain parent windows past deallocation
         // and invalidates its run-loop observer when the parent deallocates.
         let probePage = try Self.makePageWindow(of: cls)
+        defer { probePage.closeAfterTest() }
         weak var weakParent: CountingParentWindow?
         var ephemeralObserver: CFRunLoopObserver?
         autoreleasepool {

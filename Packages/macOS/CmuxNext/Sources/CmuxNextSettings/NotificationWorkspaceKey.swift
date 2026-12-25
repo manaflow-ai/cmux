@@ -11,6 +11,21 @@ public nonisolated struct NotificationWorkspaceKey {
         machine == localMachine ? workspace : qualified(machine: machine, workspace: workspace)
     }
 
+    /// The workspace id on `machine` that settings key `key` names: bare for `localMachine`, or for a
+    /// remote machine the decoded workspace id of its qualified key (else a legacy bare key). Returns
+    /// `nil` for a key qualified for another machine or malformed under `machine`'s prefix.
+    public static func workspaceID(forSettingsKey key: String, machine: String, localMachine: String) -> String? {
+        guard machine != localMachine else { return key }
+        let prefix = "machine:\(Data(machine.utf8).base64EncodedString()):workspace:"
+        if key.hasPrefix(prefix) {
+            guard let bytes = Data(base64Encoded: String(key.dropFirst(prefix.count))),
+                  let decoded = String(data: bytes, encoding: .utf8),
+                  qualified(machine: machine, workspace: decoded) == key else { return nil }
+            return decoded
+        }
+        return key.hasPrefix(qualifiedPrefix) ? nil : key
+    }
+
     /// Converts settings keys into the workspace ids expected by a single machine's sidebar.
     /// `localHolds` says whether a workspace on this Mac has an id (``legacyRemoteKey``).
     public static func workspaceIDs(_ keys: Set<String>, machine: String, localMachine: String,

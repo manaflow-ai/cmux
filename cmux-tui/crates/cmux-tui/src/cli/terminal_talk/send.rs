@@ -188,7 +188,7 @@ impl From<CallFailure> for SendFailure {
 }
 
 /// A daemon request from CLI words with plain ids (no name lookup).
-fn plan(words: &[&str]) -> Result<RequestPlan, SendFailure> {
+pub(super) fn plan(words: &[&str]) -> Result<RequestPlan, SendFailure> {
     let words: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
     match command::parse(&words, Surface::CmuxTui) {
         Ok(CommandPlan::Protocol(plan)) => Ok(*plan),
@@ -593,7 +593,7 @@ pub(in crate::cli) fn run_on<B: Daemon + ?Sized>(
         None => None,
     };
     let snapshot = snapshot(backend, session)?;
-    let terminal = find_terminal(&snapshot, &request.target)?;
+    let terminal = super::closed_target::find(backend, session, &snapshot, &request.target)?;
     let id = terminal["id"].as_str().unwrap_or_default().to_owned();
     let before = last_command(terminal).cloned();
     // A send's durable child keys include this resolved terminal identity.

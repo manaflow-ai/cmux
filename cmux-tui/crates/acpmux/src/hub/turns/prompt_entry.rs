@@ -254,6 +254,10 @@ impl Hub {
                 f(duplicate(value));
             }
             let mut ledger = session.prompts.lock().unwrap();
+            // Preserve the detailed failure or eventual receipt for outcome readers.
+            if logged.as_ref().is_ok_and(prompt_ledger::incomplete_snapshot) {
+                ledger.retain(|(id, _)| *id != prompt_id);
+            }
             outcome.send_replace(Some(logged.clone()));
             release_acceptance(session, &prompt_id, &outcome);
             prompt_ledger::prune(&mut ledger);

@@ -3,6 +3,8 @@
 [step.overflow-memory-floor]
 job = "linux"
 timeout = 120
+# reads_diff = false: checks workflow overflow memory bounds against job-size-classes/runner-vocabulary on the tree, never the diff.
+reads_diff = false
 title = "A job's measured memory fits the smallest runner its CI_OVERFLOW_LINUX variable can name"
 about = "scripts/ci/overflow_memory_floor.py: job-size-classes.json mem_gib x runner-vocabulary.json headroom against the shape memory of the overflow variable the job's runs-on reads"
 inputs = [

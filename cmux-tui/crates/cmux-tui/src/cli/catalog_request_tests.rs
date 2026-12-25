@@ -33,6 +33,82 @@ fn cases() -> Vec<Case> {
             argv: &["room", "unpin", "--workspace", "ws_00000000000000000000000000000004"],
             values: vec![("target:workspace", json!("ws_00000000000000000000000000000004"))],
         },
+        // Helper apps in panes (`cmux helper`, cli/app/helper.rs).
+        Case {
+            id: "helper.open",
+            argv: &[
+                "helper",
+                "open",
+                "/Applications/Helper.app",
+                "--pane",
+                "pane_1",
+                "--focus",
+                "--",
+                "--theme",
+                "auto",
+            ],
+            values: vec![
+                ("argument:path", json!("/Applications/Helper.app")),
+                ("argument:args", json!(["--theme", "auto"])),
+                ("argument:pane", json!("pane_1")),
+                ("argument:focus", json!(true)),
+            ],
+        },
+        Case {
+            id: "helper.openNamed",
+            argv: &["helper", "open-named", "cmux.sample", "--pane", "pane_1", "--focus"],
+            values: vec![
+                ("argument:helper", json!("cmux.sample")),
+                ("argument:pane", json!("pane_1")),
+                ("argument:focus", json!(true)),
+            ],
+        },
+        Case {
+            id: "helper.add",
+            argv: &["helper", "add", "/Applications/Helper.app"],
+            values: vec![("argument:path", json!("/Applications/Helper.app"))],
+        },
+        Case { id: "helper.list", argv: &["helper", "list"], values: vec![] },
+        Case {
+            id: "helper.remove",
+            argv: &["helper", "remove", "hlp_1"],
+            values: vec![("argument:helper", json!("hlp_1"))],
+        },
+        Case {
+            id: "helper.reload",
+            argv: &["helper", "reload", "hlp_1"],
+            values: vec![("argument:helper", json!("hlp_1"))],
+        },
+        Case {
+            id: "helper.access",
+            argv: &["helper", "access", "hlp_1", "see"],
+            values: vec![("argument:helper", json!("hlp_1")), ("argument:access", json!("see"))],
+        },
+        Case {
+            id: "helper.check",
+            argv: &["helper", "check", "--socket", "/tmp/helper.sock"],
+            values: vec![("argument:socket", json!("/tmp/helper.sock"))],
+        },
+        Case {
+            id: "helper.state",
+            argv: &["helper", "state", "rl_1"],
+            values: vec![("argument:tab", json!("rl_1"))],
+        },
+        Case {
+            id: "helper.tree",
+            argv: &["helper", "tree", "rl_1"],
+            values: vec![("argument:tab", json!("rl_1"))],
+        },
+        Case {
+            id: "helper.restart",
+            argv: &["helper", "restart", "rl_1"],
+            values: vec![("argument:tab", json!("rl_1"))],
+        },
+        Case {
+            id: "helper.quit",
+            argv: &["helper", "quit", "rl_1"],
+            values: vec![("argument:tab", json!("rl_1"))],
+        },
     ]
 }
 

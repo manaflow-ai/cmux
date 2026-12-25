@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// `status.*` in cmux.json: when cmux shows work it was not told about, and
 /// when a finished `cmux status run` notifies.

@@ -22,7 +22,7 @@ import Testing
         guard titles.standingModel != nil else {
             // A pinned FFI from before the standing rows: Default heads the lists, as before.
             #expect(view.model.selectedItem?.representedObject == nil)
-            #expect(view.model.selectedItem?.title == titles.defaultModel)
+            #expect(view.model.selectedItem?.title == HomeEngineStrings.automaticModel)
             return
         }
         #expect(titles.standingModel == "claude-opus-5-5")
@@ -38,6 +38,46 @@ import Testing
         // Speed has no Default either: Standard (the brain's "default" speed) and Fast.
         #expect(view.speed.itemArray.map(\.title) == [HomeEngineStrings.speedStandard, HomeEngineStrings.speedFast])
         #expect(view.speed.selectedItem?.representedObject == nil)
+    }
+
+    @Test func theLiveModelWinsOverTheCatalogAndAnUnresolvedModelIsNotOpus() async {
+        let (_, continuation) = AsyncStream.makeStream(of: [String: String?].self)
+        let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: UnsetChief(writes: continuation))
+        await view.refresh().value
+        var snapshot = UnsetChief.start
+        snapshot.effective?.model = "claude-sonnet-5-5"
+        view.show(snapshot)
+        #expect(view.model.selectedItem?.title == "Sonnet 5.5")
+        snapshot.effective?.model = "default"
+        snapshot.models[0].resolvedModel = "claude-sonnet-5-5"
+        view.show(snapshot)
+        #expect(view.model.selectedItem?.title == "Sonnet 5.5")
+        snapshot.effective?.model = nil
+        snapshot.models.removeAll { $0.id == "default" }
+        view.show(snapshot)
+        #expect(view.model.selectedItem?.title == HomeEngineStrings.automaticModel)
+        #expect(view.model.itemArray.contains { $0.title == "Opus 5.5" })
+    }
+
+    @Test func aReportedDefaultSelectsTheReleaseAlias() {
+        var snapshot = HomeChiefModelMenuTests.snapshot()
+        snapshot.effective?.model = "default"
+        snapshot.models[0].resolvedModel = "claude-sonnet-5-5"
+        let titles = HomeChiefEngineTitles(snapshot)
+        #expect(titles.standingModel == "sonnet")
+        #expect(!titles.models.contains { $0.value == "claude-sonnet-5-5" })
+    }
+
+    @Test func aLiveAutomaticChoiceClearsAnOlderExplicitModel() throws {
+        var snapshot = UnsetChief.start
+        snapshot.model = "claude-opus-5-5"
+        let report = try JSONDecoder().decode(ChiefEngineReport.self, from: Data(#"""
+        {"engine":{"harness":"claude","model":"claude-sonnet-5-5"},"choice":{"harness":"claude"}}
+        """#.utf8))
+        let current = snapshot.offering(report)
+        #expect(current.model == nil)
+        #expect(current.effective?.model == "claude-sonnet-5-5")
+        #expect(HomeChiefEngineTitles(current).standingModel == "claude-sonnet-5-5")
     }
 
     @Test func pickingTheRowThatRunsWritesNothingAndAnotherWritesIt() async throws {
@@ -63,21 +103,52 @@ import Testing
         #expect(await received.next() == expected)
     }
 
+    @Test func aQuickReturnToTheOriginalModelIsSaved() async throws {
+        let (writes, continuation) = AsyncStream.makeStream(of: [String: String?].self)
+        let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: UnsetChief(writes: continuation))
+        await view.refresh().value
+        for model in ["claude-sonnet-5-5", "claude-opus-5-5"] {
+            let index = try #require(view.model.itemArray.firstIndex { $0.representedObject as? String == model })
+            view.model.selectItem(at: index)
+            view.picked(view.model)
+        }
+        await view.engineWrite?.value
+        continuation.finish()
+        var models: [String] = []
+        for await fields in writes {
+            if let model = fields["model"] ?? nil { models.append(model) }
+        }
+        #expect(models == ["claude-sonnet-5-5", "claude-opus-5-5"])
+    }
+
+    @Test func aRefusedSecondPickRestoresTheFirstAcceptedModel() async {
+        let (_, continuation) = AsyncStream.makeStream(of: [String: String?].self)
+        let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: UnsetChief(writes: continuation))
+        await view.refresh().value
+        var changes = 0
+        view.onEngineChanged = { changes += 1 }
+        view.pickModel("claude-sonnet-5-5")
+        await view.pickModel("refused").value
+        #expect(changes == 1)
+        #expect(view.model.selectedItem?.representedObject as? String == "claude-sonnet-5-5")
+        #expect(view.changeFailed)
+    }
+
     @Test func onlyTheRowThatRunsOfAnUnchosenFieldIsStanding() {
         var shown = UnsetChief.start
         let titles = HomeChiefEngineTitles(shown)
         guard let model = titles.standingModel, let effort = titles.standingEffort else { return }
-        #expect(HomeChiefSettingsView.isStanding(model, of: "model", shown: shown, titles: titles))
-        #expect(HomeChiefSettingsView.isStanding(effort, of: "effort", shown: shown, titles: titles))
-        #expect(!HomeChiefSettingsView.isStanding("claude-sonnet-5-5", of: "model", shown: shown, titles: titles))
-        #expect(!HomeChiefSettingsView.isStanding(nil, of: "model", shown: shown, titles: titles))
-        #expect(!HomeChiefSettingsView.isStanding(model, of: nil, shown: shown, titles: titles), "the harness has no standing row")
+        #expect(titles.isStanding(model, of: "model", shown: shown))
+        #expect(titles.isStanding(effort, of: "effort", shown: shown))
+        #expect(!titles.isStanding("claude-sonnet-5-5", of: "model", shown: shown))
+        #expect(!titles.isStanding(nil, of: "model", shown: shown))
+        #expect(!titles.isStanding(model, of: nil, shown: shown), "the harness has no standing row")
         // A chosen field has none: picking Opus 5.5 over a chosen Sonnet writes Opus 5.5.
         shown.model = "claude-sonnet-5-5"
         shown.effort = "high"
         let chosen = HomeChiefEngineTitles(shown)
         #expect(chosen.standingModel == nil && chosen.standingEffort == nil)
-        #expect(!HomeChiefSettingsView.isStanding("claude-opus-5-5", of: "model", shown: shown, titles: chosen))
+        #expect(!chosen.isStanding("claude-opus-5-5", of: "model", shown: shown))
     }
 
     /// A chosen model shows as chosen, and the list still has no Default item to go back with: the
@@ -105,15 +176,15 @@ import Testing
         ]}]}
         """#.utf8))
         let starting = HomeChiefSnapshot(harness: "claude", model: nil, effort: nil, avatar: nil, turns: [])
-        let listed = HomeChiefSettingsView.listing(starting, catalog: catalog)
+        let listed = HomeChiefEngineTitles.listing(starting, catalog: catalog)
         #expect(listed.models.map(\.id) == ["default", "claude-fable-5-2", "claude-opus-5-5"])
         #expect(listed.efforts == ["low", "medium", "high"])
         // The brain's own lists win once it answers.
-        #expect(HomeChiefSettingsView.listing(UnsetChief.start, catalog: catalog).models.map(\.id) == UnsetChief.start.models.map(\.id))
-        #expect(HomeChiefSettingsView.listing(starting, catalog: nil).models.isEmpty)
+        #expect(HomeChiefEngineTitles.listing(UnsetChief.start, catalog: catalog).models.map(\.id) == UnsetChief.start.models.map(\.id))
+        #expect(HomeChiefEngineTitles.listing(starting, catalog: nil).models.isEmpty)
         // The app's catalog comes as the settings JSON type: the same value, case by case.
         let settings: CmuxNextSettings.JSONValue = ["a": [1, "b", true, nil]]
-        #expect(HomeChiefSettingsView.daemonJSON(settings) == .object(["a": .array([.number(1), .string("b"), .bool(true), .null])]))
+        #expect(HomeChiefEngineTitles.daemonJSON(settings) == .object(["a": .array([.number(1), .string("b"), .bool(true), .null])]))
         let titles = HomeChiefEngineTitles(listed)
         guard titles.standingModel != nil else { return }
         #expect(titles.standingModel == "claude-opus-5-5", "the default's resolved model, not the first row")
@@ -147,6 +218,11 @@ private struct UnsetChief: HomeChiefEngineSource {
 
     func set(_ fields: [String: String?]) async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
         writes.yield(fields)
-        return start
+        var accepted = start
+        if let model = fields["model"] {
+            if model == "refused" { throw .refused(reason: "invalid_model", message: "refused") }
+            accepted.model = model
+        }
+        return accepted
     }
 }

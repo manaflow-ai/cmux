@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_scripts_syscall_fork_wave6.py"
+lane = "manual"
+reason = "Verifies Scripts Syscall, fork+exec & CoW Wave 6 optimizations and functional parity."

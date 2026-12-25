@@ -24,6 +24,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 import sys as _step_sys  # noqa: E402
 from pathlib import Path as _StepPath  # noqa: E402
 _step_sys.path.insert(0, str(_StepPath(__file__).resolve().parent))  # tests/cmux_next_step_text.py
@@ -43,7 +50,7 @@ LOST = "The self-hosted runner lost communication with the server. Verify the ma
 
 
 def jobs() -> dict:
-    return yaml.safe_load(inline_steps(CMUX_NEXT.read_text()))["jobs"]
+    return _safe_load_yaml(inline_steps(CMUX_NEXT.read_text()))["jobs"]
 
 
 class FakeApi:
@@ -89,7 +96,7 @@ class StatusFromOutside(unittest.TestCase):
     def test_no_status_is_posted_from_inside_the_job_it_reports(self):
         found = []
         for path in sorted(WORKFLOWS.glob("*.yml")):
-            for job_id, job in (yaml.safe_load(path.read_text()).get("jobs") or {}).items():
+            for job_id, job in (_safe_load_yaml(path.read_text()).get("jobs") or {}).items():
                 for step in job.get("steps") or []:
                     text = (step.get("run") or "") + json.dumps(step.get("env") or {})
                     if STATUS_POST.search(text) and OWN_RESULT.search(text):
@@ -610,7 +617,7 @@ class DeferredTreeHasAFiller(unittest.TestCase):
         limited = pin.split("    rate-limited)\n", 1)[1].split(";;", 1)[0]
         self.assertIn("refill=1", limited)
         self.assertIn('echo "tree_refill=1"', pin)
-        artifacts = yaml.safe_load((WORKFLOWS / "cmux-tui-artifacts.yml").read_text())["jobs"]
+        artifacts = _safe_load_yaml((WORKFLOWS / "cmux-tui-artifacts.yml").read_text())["jobs"]
         steps = artifacts["notify-unpublished-tree"]["steps"]
         names = [step.get("name") for step in steps]
         report = steps[names.index("Report the unpublished tree to the cmux-next runs that wait for it")]

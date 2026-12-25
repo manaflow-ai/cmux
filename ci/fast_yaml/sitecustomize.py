@@ -1,4 +1,4 @@
-"""Use PyYAML's libyaml-backed CSafeLoader for yaml.safe_load / safe_load_all in CI.
+"""Use PyYAML's libyaml-backed CSafeLoader / CBaseLoader for yaml loads in CI.
 
 On PYTHONPATH while ci/run executes steps (opt out with CMUX_FAST_YAML=0). Pure-Python
 yaml.SafeLoader takes ~4.3 s to parse the workflow tree whereas yaml.CSafeLoader takes
@@ -20,19 +20,38 @@ def _patch_yaml(module) -> None:
     if getattr(module, "_cmux_fast_yaml_installed", False):
         return
     c_safe_loader = getattr(module, "CSafeLoader", None)
-    load = getattr(module, "load", None)
-    load_all = getattr(module, "load_all", None)
-    if c_safe_loader is None or load is None or load_all is None:
+    c_base_loader = getattr(module, "CBaseLoader", None)
+    py_safe_loader = getattr(module, "SafeLoader", None)
+    py_base_loader = getattr(module, "BaseLoader", None)
+    orig_load = getattr(module, "load", None)
+    orig_load_all = getattr(module, "load_all", None)
+    if (c_safe_loader is None and c_base_loader is None) or orig_load is None or orig_load_all is None:
         return
 
-    def safe_load(stream):
-        return load(stream, Loader=c_safe_loader)
+    def _upgrade_loader(loader):
+        if c_safe_loader is not None and loader is py_safe_loader:
+            return c_safe_loader
+        if c_base_loader is not None and loader is py_base_loader:
+            return c_base_loader
+        return loader
 
-    def safe_load_all(stream):
-        return load_all(stream, Loader=c_safe_loader)
+    def fast_load(stream, Loader=None):
+        return orig_load(stream, Loader=_upgrade_loader(Loader))
 
-    module.safe_load = safe_load
-    module.safe_load_all = safe_load_all
+    def fast_load_all(stream, Loader=None):
+        return orig_load_all(stream, Loader=_upgrade_loader(Loader))
+
+    module.load = fast_load
+    module.load_all = fast_load_all
+    if c_safe_loader is not None:
+        def safe_load(stream):
+            return orig_load(stream, Loader=c_safe_loader)
+
+        def safe_load_all(stream):
+            return orig_load_all(stream, Loader=c_safe_loader)
+
+        module.safe_load = safe_load
+        module.safe_load_all = safe_load_all
     module._cmux_fast_yaml_installed = True
 
 

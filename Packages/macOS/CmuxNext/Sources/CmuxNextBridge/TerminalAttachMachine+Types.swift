@@ -62,6 +62,10 @@ extension TerminalAttachMachine {
         case openRefused(attempt: Int)
         /// `link`'s replay reached the consumer.
         case replayDelivered(Link)
+        /// `link` proved it holds after its replay: the view took ``TerminalAttachMachine/sustainedOutputBytes``
+        /// of output, or the daemon's idle screen digest reached it. Drops of earlier links no longer
+        /// slow a re-attach or use up the overflow budget.
+        case sustained(Link)
         /// Encoded user input from the surface.
         case input(Data)
         /// The view's settled grid.
@@ -130,10 +134,35 @@ extension TerminalAttachMachine.Event {
     }
 }
 
+// Reads of the machine's phase.
+extension TerminalAttachMachine {
+    /// The link input goes to right now, if any.
+    public nonisolated var liveLink: Link? {
+        if case .live(let link) = phase { return link }
+        return nil
+    }
+
+    public nonisolated var isClosed: Bool { phase == .closed }
+
+    /// The attach in flight, if any.
+    nonisolated var pendingAttach: Pending? {
+        switch phase {
+        case .attaching(let pending), .reattaching(let pending): pending
+        default: nil
+        }
+    }
+}
+
 // The machine's limits.
 nonisolated extension TerminalAttachMachine {
-    /// Consecutive attaches that may fail to reach `live` before giving up.
+    /// Consecutive attaches that may fail to reach `live`, or live links that may fall behind
+    /// before they prove healthy, before giving up.
     public static var maxAttempts: Int { 8 }
+    /// Output a live link carries past its replay before it counts as holding (``Event/sustained(_:)``):
+    /// twice the daemon's 8 MiB mailbox for a lagging view, so a view that falls behind and
+    /// re-attaches over and over never proves healthy on the output it reads between overflows.
+    /// Bytes, not time: no timer decides it.
+    public static var sustainedOutputBytes: Int { 16 << 20 }
     /// Input held while attaching. Beyond it new input is dropped and counted.
     public static var maxQueuedInputBytes: Int { 4 << 20 }
     /// Self-started re-attaches in a row (about 90 s with the App's backoff)

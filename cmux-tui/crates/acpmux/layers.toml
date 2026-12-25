@@ -18,7 +18,6 @@ cli = [
     "run_ask",
     "test_stack",
     "tui_entry",
-    "mcp_args",
     "pr_poller",
 ]
 

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The offer to turn on an agent CLI's hooks, so the agent resumes after a crash or restart: the
 /// daemon's `agent-resume-offer` (cmux-tui-core mux/agent_resume_offer.rs) names an agent CLI that

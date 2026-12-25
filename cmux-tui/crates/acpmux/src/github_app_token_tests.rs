@@ -285,12 +285,14 @@ fn each_action_asks_the_app_for_its_own_permissions_only() {
     assert_eq!(permissions(GithubAction::Issue)["issues"], "write");
     assert_eq!(permissions(GithubAction::DraftPr)["contents"], "read");
     assert_eq!(permissions(GithubAction::PrCreate)["pull_requests"], "write");
+    assert_eq!(permissions(GithubAction::Land)["pull_requests"], "write");
     for a in [
         GithubAction::Read,
         GithubAction::Issue,
         GithubAction::Comment,
         GithubAction::DraftPr,
         GithubAction::PrCreate,
+        GithubAction::Land,
         GithubAction::Token,
     ] {
         let p = permissions(a);

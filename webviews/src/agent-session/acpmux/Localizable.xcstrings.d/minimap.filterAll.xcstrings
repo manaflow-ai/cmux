@@ -8,127 +8,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "إظهار كل الرسائل"
+            "value" : "كل الطلبات"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Prikaži sve poruke"
+            "value" : "Svi upiti"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Vis alle beskeder"
+            "value" : "Alle prompts"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Alle Nachrichten anzeigen"
+            "value" : "Alle Prompts"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show All Messages"
+            "value" : "All Prompts"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostrar todos los mensajes"
+            "value" : "Todos los prompts"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Afficher tous les messages"
+            "value" : "Tous les prompts"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostra tutti i messaggi"
+            "value" : "Tutti i prompt"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "すべてのメッセージを表示"
+            "value" : "すべてのプロンプト"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "បង្ហាញសារទាំងអស់"
+            "value" : "ការបញ្ចូលទាំងអស់"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "모든 메시지 표시"
+            "value" : "모든 프롬프트"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Vis alle meldinger"
+            "value" : "Alle prompter"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Pokaż wszystkie wiadomości"
+            "value" : "Wszystkie prompty"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostrar todas as mensagens"
+            "value" : "Todos os prompts"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Показать все сообщения"
+            "value" : "Все запросы"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "แสดงข้อความทั้งหมด"
+            "value" : "พรอมต์ทั้งหมด"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Tüm mesajları göster"
+            "value" : "Tüm istemler"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Показати всі повідомлення"
+            "value" : "Усі запити"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Hiện tất cả tin nhắn"
+            "value" : "Tất cả câu lệnh"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "显示所有消息"
+            "value" : "所有提示词"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "顯示所有訊息"
+            "value" : "所有提示詞"
           }
         }
       }

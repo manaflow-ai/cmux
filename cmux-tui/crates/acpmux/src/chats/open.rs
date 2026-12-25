@@ -38,9 +38,9 @@ pub struct StoreProfile {
     pub codex: Option<PathBuf>,
 }
 
-/// The Claude, Codex and OpenCode profiles that can adopt, with the stores their
-/// spawn env names: the profile's env, then its own defaults entry, then its
-/// family's defaults, then the daemon's homes.
+/// The Claude, Codex, OpenCode and Antigravity profiles that can adopt, with
+/// the stores their spawn env names: the profile's env, then its own defaults
+/// entry, then its family's defaults, then the daemon's homes.
 pub fn store_profiles(config: &Config, homes: &HarnessHomes) -> Vec<StoreProfile> {
     let none = BTreeMap::new();
     config
@@ -50,7 +50,7 @@ pub fn store_profiles(config: &Config, homes: &HarnessHomes) -> Vec<StoreProfile
         .filter_map(|(name, profile)| {
             // Any Claude Code profile (`claude-sr2`) reads Claude's store and can adopt from it.
             let family = store_family(name, profile);
-            if family != "claude" && family != "codex" && family != "opencode" {
+            if !matches!(family.as_str(), "claude" | "codex" | "opencode" | "antigravity") {
                 return None;
             }
             // Its spawn env: the defaults of its own family (`config::defaults_for`).
@@ -111,10 +111,14 @@ pub fn plan_open(
                         }),
                     );
                 }
-            } else {
-                let (argv, env) = terminal_resume(entry.harness, &entry.session_id, &stores, home);
+            } else if let Some((argv, env)) =
+                terminal_resume(entry.harness, &entry.session_id, &stores, home)
+            {
                 plan.set("kind", json!("terminal"));
                 plan.set("terminal", json!({"argv": argv, "env": env}));
+            } else {
+                plan.set("kind", json!("readOnly"));
+                plan.set("readOnly", json!({"path": entry.source_path}));
             }
         }
         (Resume::Argv { argv, .. }, true) => {
@@ -174,12 +178,13 @@ pub(crate) fn store_dirs(chat: &IndexedChat) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The acpmux family of a chat that adopts: `claude`, `codex` or `opencode`.
+/// The acpmux family of a chat that adopts: `claude`, `codex`, `opencode` or `antigravity`.
 fn adapter_family(harness: AdapterKind) -> Option<&'static str> {
     match harness {
         AdapterKind::ClaudeCode => Some("claude"),
         AdapterKind::Codex => Some("codex"),
         AdapterKind::OpenCode => Some("opencode"),
+        AdapterKind::Antigravity => Some("antigravity"),
         _ => None,
     }
 }
@@ -230,10 +235,13 @@ fn terminal_resume(
     id: &str,
     stores: &[PathBuf],
     home: &Path,
-) -> (Vec<String>, BTreeMap<String, PathBuf>) {
+) -> Option<(Vec<String>, BTreeMap<String, PathBuf>)> {
     let (argv, var, default) = match harness {
+        AdapterKind::ClaudeCode => {
+            (["claude", "--resume"], "CLAUDE_CONFIG_DIR", home.join(".claude"))
+        }
         AdapterKind::Codex => (["codex", "resume"], "CODEX_HOME", home.join(".codex")),
-        _ => (["claude", "--resume"], "CLAUDE_CONFIG_DIR", home.join(".claude")),
+        _ => return None,
     };
     let mut argv: Vec<String> = argv.iter().map(|s| (*s).to_owned()).collect();
     argv.push(id.to_owned());
@@ -244,5 +252,5 @@ fn terminal_resume(
     {
         env.insert(var.to_owned(), store.clone());
     }
-    (argv, env)
+    Some((argv, env))
 }

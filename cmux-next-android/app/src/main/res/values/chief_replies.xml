@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="chief_reply_count">
+        <item quantity="one">%1$d Reply</item>
+        <item quantity="other">%1$d Replies</item>
+    </plurals>
+</resources>

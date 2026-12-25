@@ -23,6 +23,8 @@ import importlib.util
 import unittest
 from pathlib import Path
 
+from functools import lru_cache
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,8 +38,16 @@ def planner():
     return module
 
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@lru_cache(maxsize=1)
+def _workflow_jobs() -> dict:
+    return yaml.load(WORKFLOW.read_text(), Loader=_YAML_SAFE_LOADER)["jobs"]
+
+
 def step(job: str, step_id: str) -> dict:
-    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    jobs = _workflow_jobs()
     return next(s for s in jobs[job]["steps"] if s.get("id") == step_id)
 
 

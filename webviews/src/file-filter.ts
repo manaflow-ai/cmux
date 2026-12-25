@@ -40,17 +40,30 @@ export function diffFileStatus(fileDiff: any): DiffFileStatus {
   }
 }
 
+const WHITESPACE_RE = /\s+/;
+
+function parseQueryTerms(query: string): string[] {
+  const trimmed = query.trim();
+  if (trimmed === "") return [];
+  return trimmed.toLowerCase().split(WHITESPACE_RE);
+}
+
+function matchesParsedTerms(path: string, terms: readonly string[]): boolean {
+  const haystack = path.toLowerCase();
+  if (terms.length === 1) return haystack.includes(terms[0]!);
+  for (let i = 0; i < terms.length; i += 1) {
+    if (!haystack.includes(terms[i]!)) return false;
+  }
+  return true;
+}
+
 /** Every whitespace-separated term must appear in the path, case-insensitively. */
 export function matchesPathQuery(path: string, query: string): boolean {
-  const terms = query
-    .toLowerCase()
-    .split(/\s+/)
-    .filter((term) => term !== "");
+  const terms = parseQueryTerms(query);
   if (terms.length === 0) {
     return true;
   }
-  const haystack = path.toLowerCase();
-  return terms.every((term) => haystack.includes(term));
+  return matchesParsedTerms(path, terms);
 }
 
 export function filterDiffItems<T extends FilterableItem>(
@@ -61,19 +74,29 @@ export function filterDiffItems<T extends FilterableItem>(
   if (!isDiffFileFilterActive(filter)) {
     return [...items];
   }
-  const statuses = new Set(filter.statuses);
-  return items.filter((item) => {
+  const statuses = filter.statuses === allDiffFileStatuses ? null : new Set(filter.statuses);
+  const terms = parseQueryTerms(filter.query);
+  const hasTerms = terms.length > 0;
+  const out: T[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
     const diff = item.fileDiff ?? {};
-    if (!statuses.has(diffFileStatus(diff))) {
-      return false;
+    if (statuses !== null && !statuses.has(diffFileStatus(diff))) {
+      continue;
     }
     if (filter.hideViewed && viewedStateOf(item) === "viewed") {
-      return false;
+      continue;
     }
-    const path = fileName(diff, "");
-    const previousPath = typeof diff.prevName === "string" ? diff.prevName : "";
-    return (
-      matchesPathQuery(path, filter.query) || (previousPath !== "" && matchesPathQuery(previousPath, filter.query))
-    );
-  });
+    if (hasTerms) {
+      const path = fileName(diff, "");
+      if (!matchesParsedTerms(path, terms)) {
+        const previousPath = typeof diff.prevName === "string" ? diff.prevName : "";
+        if (previousPath === "" || !matchesParsedTerms(previousPath, terms)) {
+          continue;
+        }
+      }
+    }
+    out.push(item);
+  }
+  return out;
 }

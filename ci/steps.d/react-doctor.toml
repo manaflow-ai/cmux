@@ -1,0 +1,41 @@
+# React Doctor ratchet gate (migrated from cmux-next-react-doctor.yml's react-doctor job).
+# Runs the gate's own unit tests and scans cmux-next's React projects against react-doctor-baseline.json.
+[step.react-doctor]
+job = "linux"
+tier = "push"
+land_gate = false
+pr_scope = false
+alone = false
+reads_diff = false
+timeout = 900
+title = "React Doctor ratchet (all React projects)"
+about = "run test_react_doctor_gate.py and scan cmux-next React projects against react-doctor-baseline.json"
+needs = []
+inputs = [
+  "ci/steps.d/react-doctor.toml",
+  "scripts/ci/react_doctor_gate.py",
+  "scripts/ci/react-doctor-baseline.json",
+  "scripts/react-doctor/**",
+  "tests/test_react_doctor_gate.py",
+  "webviews/**",
+  "agent-chat/**",
+  "backend/apps/dashboard/**",
+  "web/**",
+  "cmux-tui/frontends/web/**",
+  "scripts/ci/ensure-bun.sh",
+  ".github/workflows/cmux-next-react-doctor.yml",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+if [ ! -x "$CI_TOOLS/bin/bun" ]; then
+  flock "$CI_TOOLS/bun-setup.lock" bash -c '[ -x "$1/bin/bun" ] || scripts/ci/ensure-bun.sh 1.4.4 "$1/bin"' _ "$CI_TOOLS"
+fi
+case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;; esac
+python3 tests/test_react_doctor_gate.py
+out_dir="$(mktemp -d)"
+trap 'rm -rf "$out_dir"' EXIT
+python3 scripts/ci/react_doctor_gate.py --out-dir "$out_dir"
+'''

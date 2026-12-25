@@ -12,7 +12,7 @@
 //! `[untold]` and `[no text]` notes wait. The person's next message ends the
 //! hold, and its turn carries what is owed, so the answer tells it.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

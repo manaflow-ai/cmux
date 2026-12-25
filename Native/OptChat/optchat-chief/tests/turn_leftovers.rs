@@ -4,7 +4,7 @@
 //! against the host's session cap). It never ends a busy or closed one, the
 //! kept one, another Chief's or a compactor's.
 
-mod common;
+use crate::common;
 
 use common::*;
 use optchat_chief::acpmux::AgentEvent;

@@ -13,7 +13,8 @@ trap 'rm -rf "$TMP"' EXIT
 fail() { printf 'FAIL: %s\n' "$@" >&2; exit 1; }
 
 fake="$TMP/root"
-mkdir -p "$fake/scripts/cmux-next" "$fake/scripts/lib" "$fake/webviews/scripts/pages" "$TMP/bin"
+mkdir -p "$fake/scripts/cmux-next" "$fake/scripts/lib" "$fake/webviews/scripts/pages" "$fake/Native/OptChat/optchat-chief/inspector" "$TMP/bin"
+printf '<html>stub</html>\n' > "$fake/Native/OptChat/optchat-chief/inspector/index.html"
 cp "$ROOT/scripts/cmux-next/build-web-bundles.sh" "$fake/scripts/cmux-next/"
 # The script sources it (an inherited BUN_OPTIONS --preload join, #56054).
 cp "$ROOT/scripts/lib/bun-options.sh" "$fake/scripts/lib/"
@@ -39,6 +40,13 @@ record "$fake/scripts/cmux-next/build-pages-web.sh" pages
 record "$fake/scripts/cmux-next/build-agent-activity-web.sh" activity
 record "$fake/scripts/build-webviews-app.sh" app
 record "$fake/scripts/cmux-next/build-optchat-inspector-web.sh" inspector
+# --out-root builds compare the emitted inspector page against the committed one (build-web-bundles.sh).
+cat >> "$fake/scripts/cmux-next/build-optchat-inspector-web.sh" <<'EOF'
+if [ "${1:-}" = "--out" ] && [ -n "${2:-}" ]; then
+  mkdir -p "$2"
+  printf '<html>stub</html>\n' > "$2/index.html"
+fi
+EOF
 chmod +x "$fake"/scripts/*.sh "$fake"/scripts/cmux-next/*.sh "$TMP"/bin/*
 
 report="$TMP/report"

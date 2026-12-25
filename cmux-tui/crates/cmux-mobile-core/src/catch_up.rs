@@ -16,6 +16,7 @@
 
 use std::collections::BTreeMap;
 
+#[cfg(feature = "relay-snapshot")]
 pub mod relay;
 pub mod service;
 

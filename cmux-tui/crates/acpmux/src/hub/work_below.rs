@@ -134,7 +134,11 @@ impl Hub {
     /// executor (`hosts.rs` `read_whole_log`) by [`Hub::subagents_from_log`], from the adoption
     /// checkpoint of the host's incarnation when there is one (`hosts/checkpoint.rs`); this
     /// applies what it found.
-    pub(super) fn seed_subagents(&self, session: &Session, tree: crate::subagents::SubagentTree) {
+    pub(super) fn seed_subagents(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        tree: crate::subagents::SubagentTree,
+    ) {
         let (running_before, running_after) = {
             let mut live = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
             let before = live.running_count();
@@ -187,7 +191,8 @@ pub(super) fn names_subagents(head: &crate::store::RecordHead<'_>) -> bool {
     matches!(kind, "subagent_spawned" | "subagent_state_update" | "subagent_progress")
         || (matches!(kind, "tool_call" | "tool_call_update")
             && (head.may_contain(&crate::store::SPAWN_AGENT)
-                || head.may_contain(&crate::store::SUBAGENT_OBJECT)))
+                || head.may_contain(&crate::store::SUBAGENT_OBJECT)
+                || head.may_contain(&crate::store::SUBAGENTS_ARRAY)))
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

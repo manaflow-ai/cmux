@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 import { runChild } from "./helpers/run-child";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -7,7 +8,7 @@ import path from "node:path";
 import { guestPromptInstallCommand, vmPromptIdentity } from "../services/vms/guestPrompt";
 
 const directories: string[] = [];
-afterEach(() => {
+afterAll(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 

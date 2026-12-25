@@ -56,13 +56,22 @@ export function createTextMeasure(fontFamily: string): MeasureText {
   return (text) => canvas.measureText(text).width;
 }
 
-function symbolWidth(stats: DiffFileStats, measure: MeasureText): number {
-  const parts = diffStatParts(stats);
-  // The counts draw in tabular figures, every digit as wide as the widest; the canvas measures the
-  // font's proportional ones, where a "1" is narrow. Measured with zeros, "+14 -14" gets the width
-  // its tabular text takes, so the right-aligned text never loses its "+" off the symbol's left.
-  const text = [parts?.added, parts?.deleted].filter(Boolean).join(" ").replace(/[0-9]/g, "0");
+const DIGIT_RE = /[0-9]/g;
+
+function symbolWidthFromParts(parts: { added?: string; deleted?: string } | null, measure: MeasureText): number {
+  let text: string;
+  if (parts == null) {
+    text = "";
+  } else if (parts.added && parts.deleted) {
+    text = `${parts.added} ${parts.deleted}`.replace(DIGIT_RE, "0");
+  } else {
+    text = (parts.added ?? parts.deleted ?? "").replace(DIGIT_RE, "0");
+  }
   return Math.ceil(measure(text) * 1.04) + 2;
+}
+
+function symbolWidth(stats: DiffFileStats, measure: MeasureText): number {
+  return symbolWidthFromParts(diffStatParts(stats), measure);
 }
 
 /** The row decoration for a file's counts, or null when it has none. */
@@ -75,13 +84,13 @@ export function fileTreeStatsDecoration(
   if (stats == null || parts == null) {
     return null;
   }
-  const width = symbolWidth(stats, measure);
-  const title = [
-    parts.added ? `${titles.additions} ${stats.added}` : null,
-    parts.deleted ? `${titles.deletions} ${stats.deleted}` : null,
-  ]
-    .filter(Boolean)
-    .join(", ");
+  const width = symbolWidthFromParts(parts, measure);
+  const title =
+    parts.added && parts.deleted
+      ? `${titles.additions} ${stats.added}, ${titles.deletions} ${stats.deleted}`
+      : parts.added
+        ? `${titles.additions} ${stats.added}`
+        : `${titles.deletions} ${stats.deleted}`;
   return {
     icon: { name: diffStatSymbolId(stats), width, height: SYMBOL_HEIGHT, viewBox: `0 0 ${width} ${SYMBOL_HEIGHT}` },
     title,
@@ -89,6 +98,7 @@ export function fileTreeStatsDecoration(
 }
 
 function escapeXML(text: string): string {
+  if (!text.includes("&") && !text.includes("<") && !text.includes(">")) return text;
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
@@ -144,15 +154,22 @@ export function nameColoredGitStatus(
   entries: readonly { path: string; status: string }[],
   paths: readonly string[] = [],
 ): { path: string; status: "added" | "deleted" | "modified" | "renamed" }[] {
-  const listed = new Set(entries.map((entry) => entry.path));
-  return [
-    ...entries.flatMap((entry) =>
-      NAME_COLORED.has(entry.status)
-        ? [{ path: entry.path, status: entry.status as "added" | "deleted" | "modified" | "renamed" }]
-        : [],
-    ),
-    ...paths.filter((path) => !listed.has(path)).map((path) => ({ path, status: "modified" as const })),
-  ];
+  const listed = paths.length > 0 ? new Set<string>() : null;
+  const out: { path: string; status: "added" | "deleted" | "modified" | "renamed" }[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (listed !== null) listed.add(entry.path);
+    if (NAME_COLORED.has(entry.status)) {
+      out.push({ path: entry.path, status: entry.status as "added" | "deleted" | "modified" | "renamed" });
+    }
+  }
+  for (let i = 0; i < paths.length; i += 1) {
+    const path = paths[i]!;
+    if (!listed!.has(path)) {
+      out.push({ path, status: "modified" });
+    }
+  }
+  return out;
 }
 
 /** The change of a tree git status (diff-stream.ts `gitStatusType`); anything else is an edit. */

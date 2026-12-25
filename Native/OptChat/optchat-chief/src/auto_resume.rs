@@ -143,9 +143,12 @@ const USAGE_LIMIT: &[&str] = &[
     "hit your usage limit",
     "hit your limit",
     "usage limit reached",
+    "usage_limit_reached",
     "weekly limit reached",
     "out of extra usage",
     "credit balance is too low",
+    "insufficient_quota",
+    "exceeded your current quota",
 ];
 
 /// Error texts of a model or harness failure a retry may clear.

@@ -5,7 +5,7 @@
 //! hook Claude Code's `/goal` adds). `chief.subagentGoal: false` turns the
 //! goal off.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

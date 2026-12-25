@@ -105,7 +105,7 @@ public final class CloudVmHostStore {
     public func forget(_ machineID: String) {
         generation[machineID, default: 0] += 1
         reading.removeValue(forKey: machineID)?.task.cancel()
-        entries[machineID] = nil
+        if entries[machineID] != nil { entries[machineID] = nil }
     }
 
     private struct Failure: Error {

@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// A per-site permission or content setting Page Info can show
 /// (Chromium `ContentSettingsType`s listed in `PageInfo::kPermissionType`,

@@ -108,7 +108,11 @@ async fn queue_once(
     deadline: Option<tokio::time::Instant>,
 ) -> Result<()> {
     let key = orchestrate::expand_session_key(session)?;
-    let request = prompt_id.params(&key, text, steer, None);
+    let request = crate::cli::output::with_daemon_sender_token(
+        client,
+        prompt_id,
+        prompt_id.params(&key, text, steer, None),
+    );
     let queued = match before_deadline(
         deadline,
         session,

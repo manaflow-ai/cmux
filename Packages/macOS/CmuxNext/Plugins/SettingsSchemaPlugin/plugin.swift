@@ -11,11 +11,12 @@ struct SettingsSchemaPlugin: BuildToolPlugin {
         let repo = context.package.directoryURL.appending(path: "../../..").standardized
         let script = repo.appending(path: "scripts/cmux-next/gen-settings-sources.py")
         let out = context.pluginWorkDirectoryURL.appending(path: "Schema")
+        let stamp = context.pluginWorkDirectoryURL.appending(path: "prebuild.stamp")
         return [
             .prebuildCommand(
                 displayName: "Generate the settings Swift from schemas/settings",
                 executable: URL(filePath: "/usr/bin/env"),
-                arguments: ["python3", "-I", script.path(percentEncoded: false), "--swift-out", out.path(percentEncoded: false)],
+                arguments: ["python3", "-I", script.path(percentEncoded: false), "--swift-out", out.path(percentEncoded: false), "--stamp", stamp.path(percentEncoded: false)],
                 outputFilesDirectory: out
             ),
         ]

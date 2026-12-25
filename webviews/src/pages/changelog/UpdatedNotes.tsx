@@ -27,6 +27,7 @@
 // scroller, each group's rows a TanStack list of its own (WindowedRows), and redraws a row only when
 // its own change does; the count of rows below reads the lists' sizes, not every row's box. The row
 // holding the keyboard focus stays drawn wherever the card is scrolled, so the focus stays on it.
+import { observeElementResize, observeElementsResize } from "../../ui/sharedResizeObserver";
 import {
   memo,
   useCallback,
@@ -361,9 +362,7 @@ function WindowedRows({
       setPlace((was) => (was.top === top && was.gap === gap ? was : { top, gap }));
     };
     read();
-    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(read) : undefined;
-    resize?.observe(element.closest(".wn-notes-list") ?? element);
-    return () => resize?.disconnect();
+    return observeElementResize(element.closest(".wn-notes-list") ?? element, read);
   }, [scroller]);
   // The row holding the keyboard focus, kept drawn: scrolled away, it would unmount and drop the
   // focus to the page.
@@ -531,13 +530,10 @@ function useRowsBelow(
     if (counters.size === 0) rows = [...element.querySelectorAll<HTMLElement>(".wn-notes-row")];
     recount();
     element.addEventListener("scroll", schedule, { passive: true });
-    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(resized) : undefined;
-    resize?.observe(element);
-    const list = element.querySelector(".wn-notes-list");
-    if (list) resize?.observe(list);
+    const stopResize = observeElementsResize([element, element.querySelector(".wn-notes-list")], resized);
     return () => {
       element.removeEventListener("scroll", schedule);
-      resize?.disconnect();
+      stopResize();
       if (frame) view?.cancelAnimationFrame(frame);
     };
   }, [scroller, counters, count, look]);

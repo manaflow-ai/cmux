@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The user-facing text of the Automations page, in Resources/Cloud.xcstrings with every app locale.
 public nonisolated struct AutomationStrings: Sendable {
@@ -115,11 +115,18 @@ public nonisolated struct AutomationStrings: Sendable {
 
     /// A run's reason (`exit_7`, `machine_asleep`, `needs_permission`) in words; an unknown one as it is.
     public func reason(_ reason: String) -> String {
-        if let code = reason.wholeMatch(of: #/exit_(-?\d+)/#)?.1 {
-            return String(format: String(localized: "automations.reason.exit", defaultValue: "Exited with code %@", table: "Cloud", bundle: .localizedModule), String(code))
+        if reason.hasPrefix("exit_") {
+            let code = reason.dropFirst(5)
+            let digits = code.first == "-" ? code.dropFirst() : code
+            if !digits.isEmpty && digits.allSatisfy({ $0.isASCII && $0.isNumber }) {
+                return String(format: String(localized: "automations.reason.exit", defaultValue: "Exited with code %@", table: "Cloud", bundle: .localizedModule), String(code))
+            }
         }
-        if let signal = reason.wholeMatch(of: #/signal_(\d+)/#)?.1 {
-            return String(format: String(localized: "automations.reason.signal", defaultValue: "Stopped by signal %@", table: "Cloud", bundle: .localizedModule), String(signal))
+        if reason.hasPrefix("signal_") {
+            let signal = reason.dropFirst(7)
+            if !signal.isEmpty && signal.allSatisfy({ $0.isASCII && $0.isNumber }) {
+                return String(format: String(localized: "automations.reason.signal", defaultValue: "Stopped by signal %@", table: "Cloud", bundle: .localizedModule), String(signal))
+            }
         }
         if reason.hasPrefix("start_failed") || reason.hasPrefix("error:") {
             return String(localized: "automations.reason.startFailed", defaultValue: "Could not start", table: "Cloud", bundle: .localizedModule)

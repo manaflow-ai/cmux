@@ -4,7 +4,7 @@
 //! for the owner's stop: "the owner stopped the running turn", nothing
 //! posted, and (before 2026-10-20) every subagent stopped "by the user".
 
-mod common;
+use crate::common;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;

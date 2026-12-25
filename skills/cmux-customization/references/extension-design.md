@@ -2,7 +2,8 @@
 
 Read this page before you write a widget, a sidebar section or a pane. Every view an
 extension draws goes through the design check. It checks type sizes, spacing, colors,
-contrast and line limits. `cmux ext dev` and `cmux ext shot` print each warning with its fix
+contrast and line limits. Native panes also get [layout checks](local-app-views.md#pane-sizing-and-layered-layouts).
+`cmux ext dev` and `cmux ext shot` print each warning with its fix
 and still load the view. Registry review refuses a listing that has any warning. The
 cmux-extension-sdk helpers below already pass the check, so build from them and leave raw
 sizes, raw gaps and hex colors out.
@@ -160,6 +161,12 @@ export const renderWidget = widget((ctx) => {
 
 | `check` | What it means | Fix |
 |---|---|---|
+| `frame` | An unknown dimension, an invalid value or conflicting bounds | Use numeric dimensions within the minimum and maximum. Use `"infinity"` only for fill or a maximum. |
+| `shape-size` | A shape has no usable size | Give it a positive `size` or a frame height. |
+| `position` | A misplaced layer or an invalid center | Position a direct child of `ZStack` in points or fractions from 0 to 1. |
+| `layer-size` | A stack relies on positioned layers or a backdrop for its size | Leave one sizing child unpositioned or give the stack both dimensions. |
+| `layer-order` | The particle backdrop draws over content | Put the unframed `Particles` first. |
+| `layer-alignment` | A stack requests an alignment it ignores | `ZStack` centers children. Position individual layers to move them. |
 | `type-size` | A font size that is not a type role | Use the role helper the fix names (`Caption` for 12, `Headline` for 15, ...) |
 | `type-style` | A font name (`title`, `largeTitle`, ...) that the web and macOS draw at different sizes | `BigNumber`, `Heading` or `Headline` |
 | `type-roles` | More than four text styles in one widget | One value, one title, `Body` and `Caption`; drop the rest |

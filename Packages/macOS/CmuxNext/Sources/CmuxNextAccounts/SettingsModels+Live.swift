@@ -1,8 +1,8 @@
 public import CmuxNextAgentPane
 import CmuxNextPages
-public import CmuxNextSettings
+import CmuxNextSettings
 import CmuxNextWakeups
-public import Foundation
+import Foundation
 
 /// Where a pasted model API key goes on this Mac: the Keychain, before acpmux hears of it. acpmux gets
 /// only the returned reference (`keychain:SERVICE/ACCOUNT`) and resolves it itself at each request.
@@ -104,7 +104,7 @@ extension SettingsModels {
         if let target { params["id"] = target }
         let reply: JSONValue
         do {
-            reply = try JSONValue.parse(try await daemon(environment, .chatgptBegin, params))
+            reply = try await SettingsModelsPersonDaemon.call(self, environment, .chatgptBegin, params, deadline: .seconds(35))
         } catch {
             setChatGPT(attempt: nil, error: Self.daemonRefusal(error) ?? "unreachable", target: target)
             throw error
@@ -142,7 +142,7 @@ extension SettingsModels {
             guard !Task.isCancelled, chatgptAttempt == attempt else { return }
             let reply: JSONValue
             do {
-                reply = try JSONValue.parse(try await daemon(environment, .chatgptWait, ["attempt": attempt]))
+                reply = try await SettingsModelsPersonDaemon.call(self, environment, .chatgptWait, ["attempt": attempt], deadline: .seconds(40))
                 failures = 0
             } catch {
                 let refusal = Self.daemonRefusal(error)
@@ -192,7 +192,7 @@ extension SettingsModels {
     }
 
     private func endAttempt(_ attempt: String, _ environment: AcpmuxEnvironment) async {
-        _ = try? await daemon(environment, .chatgptCancel, ["attempt": attempt])
+        _ = try? await SettingsModelsPersonDaemon.call(self, environment, .chatgptCancel, ["attempt": attempt], deadline: .seconds(15))
     }
 
     private func finish(
@@ -219,7 +219,7 @@ extension SettingsModels {
         var params: [String: any Sendable] = [:]
         if let label = label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty { params["label"] = label }
         let reply: JSONValue
-        do { reply = try JSONValue.parse(try await daemon(environment, .claudeTokenBegin, params)) } catch {
+        do { reply = try await SettingsModelsPersonDaemon.call(self, environment, .claudeTokenBegin, params, deadline: .seconds(40)) } catch {
             setClaudeToken(attempt: nil, phase: nil, error: Self.daemonRefusal(error) ?? "unreachable")
             throw error
         }
@@ -282,7 +282,7 @@ extension SettingsModels {
             guard !Task.isCancelled, claudeTokenAttempt == attempt else { return }
             let reply: JSONValue
             do {
-                reply = try JSONValue.parse(try await daemon(environment, .claudeTokenWait, ["attempt": attempt]))
+                reply = try await SettingsModelsPersonDaemon.call(self, environment, .claudeTokenWait, ["attempt": attempt], deadline: .seconds(40))
                 failures = 0
             } catch {
                 let refusal = Self.daemonRefusal(error)
@@ -315,7 +315,7 @@ extension SettingsModels {
         let code = Self.withoutWhitespace(code)
         guard let attempt = claudeTokenAttempt else { throw PageError.invalidParams("claudeTokenCode needs a Claude sign-in in progress") }
         guard !code.isEmpty, code.utf8.count <= 4096 else { throw PageError.invalidParams("claudeTokenCode needs the code Claude showed") }
-        _ = try await daemon(try await requireDaemonEnvironment(), .claudeTokenCode, ["attempt": attempt, "code": code])
+        _ = try await SettingsModelsPersonDaemon.call(self, try await requireDaemonEnvironment(), .claudeTokenCode, ["attempt": attempt, "code": code], deadline: .seconds(15))
     }
 
     func cancelClaudeToken() async {
@@ -326,7 +326,7 @@ extension SettingsModels {
     }
 
     private func endClaudeToken(_ attempt: String, _ environment: AcpmuxEnvironment) async {
-        _ = try? await daemon(environment, .claudeTokenCancel, ["attempt": attempt])
+        _ = try? await SettingsModelsPersonDaemon.call(self, environment, .claudeTokenCancel, ["attempt": attempt], deadline: .seconds(15))
     }
 
     private func finishClaudeToken(_ attempt: String, error: String?, saved: Bool = false) {

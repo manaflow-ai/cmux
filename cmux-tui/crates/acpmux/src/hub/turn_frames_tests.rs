@@ -174,6 +174,7 @@ fn customizing_the_app_is_told_from_paths_and_commands() {
 
 fn live_turn(id: &str) -> Turn {
     Turn {
+        source: Source::default(),
         id: id.to_owned(),
         workspace: "w".to_owned(),
         frames: Vec::new(),
@@ -370,4 +371,21 @@ fn simulator_frame_cost() {
     }
     let each = started.elapsed() / rounds;
     println!("simulator frame: {} KB in, {each:?} of daemon CPU each", bytes.len() / 1024);
+}
+
+#[test]
+fn mixed_case_paths_and_commands_match_without_allocating() {
+    assert!(ui_path("/repo/Webviews/App/Main.TSX"));
+    assert!(ui_path("/repo/Sources/Foo/Bar.BIN"));
+    assert!(ui_path("/Users/me/.config/CMUX-NEXT.JSON"));
+    assert!(!ui_path("/repo/crates/acpmux/src/lib.rs"));
+
+    assert!(customizes_app(&json!({"rawInput": {"file_path": "/tmp/CMUX.JSON"}})));
+    assert!(drives_simulator(&json!({"rawInput": {"command": "xcrun SIMCTL list"}})));
+    assert!(drives_simulator(&json!({
+        "rawInput": {"file_path": "/repo/CMUX-IOS/App/Main.SWIFT"}
+    })));
+    assert!(!drives_simulator(&json!({
+        "rawInput": {"file_path": "/repo/macOS/App/Main.SWIFT"}
+    })));
 }

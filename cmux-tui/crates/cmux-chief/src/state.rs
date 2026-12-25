@@ -37,7 +37,7 @@ pub struct HostState {
     pub answered: Vec<String>,
     /// Conversation ops not yet confirmed by the owner, in order.
     #[serde(default)]
-    pub outbox: Vec<OutboxEntry>,
+    pub outbox: std::collections::VecDeque<OutboxEntry>,
     /// Child agents: acpmux session id -> its work card.
     #[serde(default)]
     pub children: BTreeMap<String, ChildRecord>,

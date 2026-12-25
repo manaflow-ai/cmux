@@ -39,3 +39,60 @@ test("the live line names the recipient of a SendMessage in flight", () => {
   const items = view.flatMap((row) => (row.kind === "activity" ? (row.items ?? []) : []));
   expect(items.map((item) => item.tool?.id)).toEqual([]);
 });
+
+test("Antigravity Run send_message in flight uses the resolved subagent name or carries recipient id", () => {
+  const childId = "f8219bfa-f2ca-4086-905d-beb38536b04a";
+  const namedRow: AcpmuxRow[] = [
+    { id: "p1", version: 1, at: 1_000, kind: "user", text: "Message the auditor" },
+    {
+      id: "a1",
+      version: 1,
+      at: 2_000,
+      kind: "activity",
+      items: [
+        {
+          kind: "tool",
+          text: "Run send_message",
+          tool: {
+            id: "agy-m1",
+            title: "Run send_message",
+            kind: "other",
+            status: "in_progress",
+            recipient: "UI Auditor",
+            inputSummary: JSON.stringify({ Recipient: childId, Message: "Check preview" }),
+          },
+        },
+      ],
+    } as AcpmuxRow,
+  ];
+  const namedView = turnView(namedRow, new Set(), { now: 10_000, working: true });
+  const namedLine = namedView.find((row) => row.doingSendTo !== undefined);
+  expect(namedLine?.doingSendTo).toBe("UI Auditor");
+
+  const unnamedRow: AcpmuxRow[] = [
+    { id: "p2", version: 1, at: 1_000, kind: "user", text: "Message the auditor" },
+    {
+      id: "a2",
+      version: 1,
+      at: 2_000,
+      kind: "activity",
+      items: [
+        {
+          kind: "tool",
+          text: "Run send_message",
+          tool: {
+            id: "agy-m2",
+            title: "Run send_message",
+            kind: "other",
+            status: "in_progress",
+            inputSummary: JSON.stringify({ Recipient: childId, Message: "Check preview" }),
+          },
+        },
+      ],
+    } as AcpmuxRow,
+  ];
+  const unnamedView = turnView(unnamedRow, new Set(), { now: 10_000, working: true });
+  const unnamedLine = unnamedView.find((row) => row.doingSendTo !== undefined);
+  expect(unnamedLine?.doingSendTo).toBe("f8219bfa…");
+  expect(unnamedLine?.doingSendSession).toBe(childId);
+});

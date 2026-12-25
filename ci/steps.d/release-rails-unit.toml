@@ -1,0 +1,55 @@
+# release-rails.yml's pure-Bun unit & typecheck slice for scripts/cmux-next/release: runs TypeScript
+# typechecking and the 12 non-Postgres unit suites directly in the step-table linux job and land gates
+# (the scratch-Postgres integration tests stay in .github/workflows/release-rails.yml).
+[step.release-rails-unit]
+job = "linux"
+# reads_diff = false: pure-tree typecheck and hermetic unit tests over scripts/cmux-next/release; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 600
+title = "Release rails unit & typecheck"
+about = "scripts/cmux-next/release bun run typecheck and non-Postgres unit tests (release-rails.yml)"
+inputs = [
+  "ci/steps.d/release-rails-unit.toml",
+  "scripts/cmux-next/release/**",
+  "workers/cmux-vm/migrations/**",
+  "workers/cmux-vm/src/db/schema-*.ts",
+  "workers/cmux-vm/release-smoke.json",
+  "workers/cmux-vm/wrangler*.jsonc",
+  "backend/db/migrations/**",
+  "backend/apps/api/release-smoke.json",
+  "backend/apps/api/wrangler.jsonc",
+  "images/cmux-vm/channels/**",
+  "images/cmux-vm/promote.ts",
+  "scripts/ci/ensure-bun.sh",
+  ".github/workflows/release-rails.yml",
+  ".github/workflows/backend.yml",
+]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+export CI_TOOLS="${CI_TOOLS:-${RUNNER_TEMP:-/tmp}/ci-tools}"
+mkdir -p "$CI_TOOLS/bin"
+if [ ! -x "$CI_TOOLS/bin/bun" ]; then
+  flock "$CI_TOOLS/bun-setup.lock" bash -c '[ -x "$1/bin/bun" ] || scripts/ci/ensure-bun.sh 1.4.4 "$1/bin"' _ "$CI_TOOLS"
+fi
+case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;; esac
+cd scripts/cmux-next/release
+flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
+bun --bun run typecheck
+env -u BUN_OPTIONS -u NODE_OPTIONS bun test --timeout 60000 \
+  test/compat.test.ts \
+  test/connect-busy-retry.test.ts \
+  test/hardening2.test.ts \
+  test/image-staleness.test.ts \
+  test/owners.test.ts \
+  test/pin-host.test.ts \
+  test/prod-promote-do-tags.test.ts \
+  test/prod-promote.test.ts \
+  test/promote.test.ts \
+  test/worker-release.test.ts \
+  test/worker-route-expect.test.ts \
+  test/worker-vars.test.ts
+'''

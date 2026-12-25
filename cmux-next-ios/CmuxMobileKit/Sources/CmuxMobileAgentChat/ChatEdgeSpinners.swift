@@ -144,6 +144,50 @@ final class ChatEdgeSpinners {
     /// Called when a wait on this phone reaches ``diskDelay``: the list places the spinners again.
     var onDelay: (() -> Void)?
 
+    /// The top edge's "Load earlier messages" control: older turns can come and nothing is reading
+    /// them (after Jump to top, which reads nothing above the reader, or after a page that failed
+    /// while the reader rested at the top). Without it the block above the rows stayed empty and
+    /// nothing loaded until the reader dragged (T113). In the spinner's place, never with it.
+    private lazy var loadEarlier: UIButton = {
+        var config = UIButton.Configuration.plain()
+        config.title = String(localized: "mobile.agentChat.loadEarlier", bundle: .module)
+        config.baseForegroundColor = .secondaryLabel
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = UIFont.preferredFont(forTextStyle: .footnote)
+            return outgoing
+        }
+        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onLoadEarlier?() })
+        button.accessibilityIdentifier = "agentChat.loadEarlier"
+        button.layer.zPosition = 1
+        button.isHidden = true
+        return button
+    }()
+    /// The control was tapped: the list asks the store for the page before its first turn.
+    var onLoadEarlier: (() -> Void)?
+
+    /// The control's frame in the list's content, when drawn (tests).
+    var loadEarlierFrame: CGRect? { loadEarlier.isHidden || loadEarlier.superview == nil ? nil : loadEarlier.frame }
+
+    /// Draws the control centred on `center` (the list's content coordinates), or nothing (nil).
+    func setLoadEarlier(center: CGPoint?, in list: UIScrollView) {
+        guard let center else {
+            if !loadEarlier.isHidden { loadEarlier.isHidden = true }
+            return
+        }
+        if loadEarlier.superview !== list { list.addSubview(loadEarlier) }
+        let width = max(0, list.bounds.width - 2 * Self.noteMargin)
+        let height = max(44, loadEarlier.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height.rounded(.up))
+        let frame = CGRect(x: Self.noteMargin, y: (center.y - height / 2).rounded(), width: width, height: height)
+        UIView.performWithoutAnimation {
+            if loadEarlier.frame != frame { loadEarlier.frame = frame }
+            if loadEarlier.isHidden { loadEarlier.isHidden = false }
+        }
+    }
+
+    /// Lets the list's owner tap the control as a finger would (tests).
+    func tapLoadEarlier() { onLoadEarlier?() }
+
     init() {
         for state in [top, bottom] {
             state.view.isUserInteractionEnabled = false

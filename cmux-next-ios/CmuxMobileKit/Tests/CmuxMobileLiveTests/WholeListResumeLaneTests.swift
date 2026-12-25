@@ -156,7 +156,12 @@ import Testing
         private var seen: [[String: Any]] = []
         private var running = 0
         private var most = 0
-        var holdsSnapshot = true
+        private var holds = true
+        /// Set from a request's closure while the window's other requests read it in `answer`.
+        var holdsSnapshot: Bool {
+            get { lock.withLock { holds } }
+            set { lock.withLock { holds = newValue } }
+        }
 
         init(total: Int, cap: @escaping @Sendable (Int) -> Int) {
             self.total = total
@@ -172,7 +177,7 @@ import Testing
                 seen.append(params)
                 running += 1
                 most = max(most, running)
-                return holdsSnapshot
+                return holds
             }
             // Long enough that the requests of one window overlap.
             try? await Task.sleep(for: .milliseconds(20)) // test: the fake Mac's answer time, so a window's requests overlap; load only lengthens it

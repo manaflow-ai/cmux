@@ -79,6 +79,7 @@ impl Hub {
         // So does a restart that waited for its agent to be quiet (`idle.rs` `quiet_respawn`).
         let quiet_was = session.respawn_when_quiet.swap(false, Ordering::SeqCst);
         session.respawn_required.store(false, Ordering::SeqCst);
+        self.clear_rss_recycle(session);
         // Clear both marks independently: a quiet restart can be set alongside the profile mark,
         // and short-circuiting the second swap leaves `profile_respawn` stuck until a later spawn.
         let profile_was = session.profile_respawn.swap(false, Ordering::SeqCst);

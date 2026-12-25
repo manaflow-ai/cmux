@@ -1,0 +1,29 @@
+# cmux-next-web-bundles.yml pure-shell report-env unit suite: runs build-web-bundles.sh
+# against stubbed builders and toolchains in a scratch directory to verify metafile env
+# propagation, parallel execution, and failure attribution directly in the step-table
+# linux job and land gates.
+[step.web-bundles-report-env-unit]
+job = "linux"
+# reads_diff = false: pure-tree shell unittest with stubbed builders in a temp directory; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 120
+title = "Web bundles report-env shell unit test"
+about = "run scripts/cmux-next/tests/web-bundles-report-env.test.sh from cmux-next-web-bundles.yml"
+needs = []
+inputs = [
+  "ci/steps.d/web-bundles-report-env-unit.toml",
+  "scripts/cmux-next/build-web-bundles.sh",
+  "scripts/lib/bun-options.sh",
+  "scripts/cmux-next/tests/web-bundles-report-env.test.sh",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+bash scripts/cmux-next/tests/web-bundles-report-env.test.sh
+'''

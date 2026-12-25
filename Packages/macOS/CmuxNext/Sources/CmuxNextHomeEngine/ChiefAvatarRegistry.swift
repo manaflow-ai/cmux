@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The one store of each Chief's picture: the daemon's Chief registry, which the `profile` and
 /// `chiefs` tools, the CLI and the app all write. ``DaemonChiefAvatarRegistry`` is the app's;

@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 public import CmuxNextDesign
 
 /// The Sidebar States Playground's window (`debug.sidebarStatesPlayground`, Debug menu > Sidebar States Playground,

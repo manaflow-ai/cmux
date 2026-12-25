@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 public extension SurfaceLatencyReporter {
     /// A push the person opened: its delivery to this phone (`UNNotification.date`, which the

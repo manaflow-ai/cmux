@@ -18,6 +18,8 @@ This test verifies:
 """
 from __future__ import annotations
 
+import copy
+import functools
 import os
 import re
 import subprocess
@@ -27,6 +29,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 NIGHTLY = ROOT / ".github/workflows/nightly.yml"
 PR_CANCEL = ROOT / ".github/workflows/ci-pr-superseded-cancel.yml"
@@ -34,15 +43,20 @@ SHA_A = "a" * 40
 INFRA_SHA = "d" * 40
 
 
+@functools.lru_cache(maxsize=None)
+def _load_repo_yaml(path: Path) -> dict:
+    return _safe_load_yaml(path.read_text(encoding="utf-8"))
+
+
 def load_nightly() -> dict:
-    return yaml.safe_load(NIGHTLY.read_text(encoding="utf-8"))
+    return copy.deepcopy(_load_repo_yaml(NIGHTLY))
 
 
 def handoff_job(doc: dict) -> dict:
     caller = doc["jobs"]["nightly-handoff-gate"]
     assert caller["uses"] == "./.github/workflows/nightly-classic-handoff.yml", caller
     assert caller["permissions"] == {} and "secrets" not in caller, caller
-    callee = yaml.safe_load((ROOT / caller["uses"][2:]).read_text(encoding="utf-8"))
+    callee = _load_repo_yaml(ROOT / caller["uses"][2:])
     trigger = callee.get("on", callee.get(True))
     assert set(trigger) == {"workflow_call"}, trigger
     inputs = trigger["workflow_call"]["inputs"]
@@ -256,7 +270,7 @@ class RcNoCancelAndPublicationEvidence(unittest.TestCase):
         self.assertNotIn("scripts/nightly/rc-redundant-run.sh", NIGHTLY.read_text(encoding="utf-8"))
 
     def test_pr_superseded_cancel_skips_rc_branches(self) -> None:
-        doc = yaml.safe_load(PR_CANCEL.read_text(encoding="utf-8"))
+        doc = _load_repo_yaml(PR_CANCEL)
         cond = doc["jobs"]["cancel"]["if"]
         self.assertIn("!startsWith(github.event.pull_request.head.ref, 'rc/')", cond)
         self.assertIn("!startsWith(github.event.pull_request.head.ref, 'rc-dry/')", cond)

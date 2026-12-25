@@ -165,10 +165,12 @@ impl Brain {
     /// and every pending check moves to the same batching window.
     pub(super) fn schedule_outcome_checks(&mut self) {
         // Under the loop guard no check is due: the person's next turn
-        // carries the outcomes (budget_hold.rs).
+        // carries the outcomes (budget_hold.rs). Under a usage-limit pause,
+        // only zero-LLM host-posted outcomes (`!requires_chief`) schedule.
         if self.state.untold.is_empty() || self.budget_held() {
             return;
         }
+        let paused = self.usage_limit_held();
         let now = now_ms();
         let seen: Vec<bool> = self
             .state
@@ -177,6 +179,10 @@ impl Brain {
             .map(|u| !self.report_queued(&u.id))
             .collect();
         for (u, seen) in self.state.untold.iter_mut().zip(seen) {
+            if paused && u.requires_chief {
+                u.due_ms = None;
+                continue;
+            }
             if seen || u.due_ms.is_some() {
                 u.due_ms = Some(batched_due(u.since_ms, now));
             }
@@ -186,7 +192,14 @@ impl Brain {
 
     /// When the next outcome check is due, on the brain's clock.
     pub(super) fn next_outcome_due(&self) -> Option<Instant> {
-        let at = self.state.untold.iter().filter_map(|u| u.due_ms).min()?;
+        let paused = self.usage_limit_held();
+        let at = self
+            .state
+            .untold
+            .iter()
+            .filter(|u| !(paused && u.requires_chief))
+            .filter_map(|u| u.due_ms)
+            .min()?;
         Some(Instant::now() + Duration::from_millis(at.saturating_sub(now_ms())))
     }
 
@@ -225,6 +238,7 @@ impl Brain {
             self.save();
             return;
         }
+        let paused = self.usage_limit_held();
         let mut retry: Vec<String> = Vec::new();
         let mut post: Vec<String> = Vec::new();
         let mut dropped: Vec<String> = Vec::new();
@@ -238,6 +252,11 @@ impl Brain {
             if !u.requires_chief {
                 u.due_ms = None;
                 post.push(u.id.clone());
+                continue;
+            }
+            if paused {
+                // Model-turn retries stay disarmed while paused on a usage limit.
+                u.due_ms = None;
                 continue;
             }
             if u.tries >= MAX_UNTOLD_TRIES {
@@ -336,9 +355,9 @@ impl Brain {
             return false;
         };
         let named: Vec<&str> = named.split(',').map(report_id).collect();
-        // Under the loop guard a retry turn could post nothing: the outcome
-        // waits for the person's next message (budget_hold.rs).
-        let held = self.state.budget_hold;
+        // Under the loop guard or a usage-limit pause a retry turn could post
+        // nothing or hit the limit again: the outcome waits until Chief resumes.
+        let held = self.state.budget_hold || self.usage_limit_held();
         let mut ids = Vec::new();
         for u in self.state.untold.iter_mut() {
             if !named.contains(&u.id.as_str()) {

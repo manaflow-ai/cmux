@@ -48,6 +48,13 @@ OPT_OUT_FILE="RemoteBrowserHostOptOut.txt"
 app="${TARGET_BUILD_DIR:?}/${WRAPPER_NAME:?}"
 dest="$app/Contents/Helpers/$RBH_NAME.app"
 stamp="${TARGET_TEMP_DIR:-$TARGET_BUILD_DIR}/embed-remote-browser-host.stamp"
+# Read any prior stamp before removing it: removing upfront guarantees a failed
+# run never leaves a stale Xcode output stamp, while keeping the prior value
+# lets an unchanged incremental build hit the reuse fast-path below.
+prior_stamp=""
+if [[ -f "$stamp" ]]; then
+  prior_stamp="$(cat "$stamp")"
+fi
 rm -f "$stamp"
 opt_out="$app/Contents/Resources/$OPT_OUT_FILE"
 rm -f "$opt_out"
@@ -83,19 +90,33 @@ fi
 pin="${CMUX_NEXT_RB_HOST_PIN:-$SCRIPT_DIR/remote-browser-host.pin.json}"
 manifest="${CMUX_CEF_MANIFEST:-$SCRIPT_DIR/cef-manifest.json}"
 [[ -f "$pin" ]] || fail "no remote browser host pin file $pin"
-json_field() { # <file> <key>
-  /usr/bin/python3 -c 'import json,sys; v=json.load(open(sys.argv[1])).get(sys.argv[2]); print("" if v is None else v)' "$1" "$2"
-}
-host_cef="$(json_field "$pin" cef_sha256)"
-app_cef="$(json_field "$manifest" sha256)"
+[[ -n "${CMUX_CEF_PATH:-}" || -f "$manifest" ]] || fail "no CEF manifest $manifest"
+json_lines="$(/usr/bin/python3 -I - "$pin" "$manifest" <<'PYJSON'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    pin = json.load(f)
+manifest = {}
+try:
+    with open(sys.argv[2], encoding="utf-8") as f:
+        manifest = json.load(f)
+except OSError:
+    pass
+for d, k in ((pin, "cef_sha256"), (pin, "sha256"), (pin, "asset"), (manifest, "sha256")):
+    v = d.get(k)
+    print("" if v is None else str(v).replace(chr(10), " "))
+PYJSON
+)"
+{
+  IFS= read -r host_cef || true
+  IFS= read -r host_sha || true
+  IFS= read -r host_asset || true
+  IFS= read -r app_cef || true
+} < <(printf '%s\n' "$json_lines")
 if [[ -n "${CMUX_CEF_PATH:-}" ]]; then
   echo "warning: CMUX_CEF_PATH is set; the app's CEF is a local dist, so the host's CEF pin is not checked"
 elif [[ "$host_cef" != "$app_cef" ]]; then
   fail "CEF pin mismatch: the remote browser host ($pin) was built against CEF sha256 ${host_cef:-?}, the app embeds CEF sha256 $app_cef; publish a host for the app's CEF (scripts/cmux-next/publish-remote-browser-host.sh)"
 fi
-
-host_sha="$(json_field "$pin" sha256)"
-host_asset="$(json_field "$pin" asset)"
 # ensure-remote-browser-host.sh fails on an unavailable binary and on a sha256 mismatch.
 bin="$("$SCRIPT_DIR/ensure-remote-browser-host.sh")" ||
   fail "the pinned remote browser host $host_asset sha256:$host_sha could not be fetched and verified (see above)"
@@ -114,7 +135,7 @@ if [[ -z "$helper_bin" ]]; then
   fi
 fi
 if [[ -n "$helper_bin" && -x "$helper_bin" ]] && lipo -archs "$helper_bin" | tr ' ' '\n' | grep -qx arm64; then
-  helper_sha="$(shasum -a 256 "$helper_bin" | cut -c1-16)"
+  if command -v shasum >/dev/null 2>&1; then helper_sha="$(shasum -a 256 "$helper_bin" | cut -c1-16)"; else helper_sha="$(sha256sum "$helper_bin" | cut -c1-16)"; fi
 else
   echo "warning: no arm64 cmux-rb-host-helper (${helper_bin:-none built}); the remote browser host's helpers are copies of the 3.6 MB host binary (cmux#42190)"
   helper_bin=""
@@ -123,9 +144,25 @@ fi
 
 identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
 [[ -z "$identity" ]] && identity="-"
-want="$LAYOUT $(json_field "$pin" sha256) $helper_sha $identity"
-if [[ -f "$stamp" && "$(cat "$stamp")" == "$want" && -L "$dest/Contents/Frameworks/$FW_NAME" ]] &&
+ts_mode=""
+if [[ "$identity" != "-" ]]; then
+  ts_mode=" ts=${CMUX_TIMESTAMP:-default}"
+fi
+want="$LAYOUT $host_sha $helper_sha $identity$ts_mode"
+helpers_present=1
+for suffix in "${RBH_HELPER_SUFFIXES[@]}"; do
+  helper_name="$RBH_NAME Helper$suffix"
+  if [[ ! -x "$dest/Contents/Frameworks/$helper_name.app/Contents/MacOS/$helper_name" ]]; then
+    helpers_present=0
+    break
+  fi
+done
+if [[ -n "$prior_stamp" && "$prior_stamp" == "$want" \
+      && -L "$dest/Contents/Frameworks/$FW_NAME" \
+      && "$helpers_present" == "1" ]] &&
   codesign --verify "$dest/Contents/MacOS/$RBH_NAME" 2>/dev/null; then
+  mkdir -p "$(dirname "$stamp")"
+  printf '%s' "$want" > "$stamp"
   echo "note: remote browser host already embedded ($want)"
   exit 0
 fi
@@ -139,5 +176,6 @@ ln -s "../../../../Frameworks/$FW_NAME" "$staged/Contents/Frameworks/$FW_NAME"
 rbh_sign "$staged" "$identity"
 rm -rf "$dest"
 mv "$staged" "$dest"
+mkdir -p "$(dirname "$stamp")"
 printf '%s' "$want" > "$stamp"
-echo "note: embedded the remote browser host ($(json_field "$pin" sha256 | cut -c1-12), signed by $identity)"
+echo "note: embedded the remote browser host (${host_sha:0:12}, signed by $identity)"

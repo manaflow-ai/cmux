@@ -7,6 +7,10 @@ public import Foundation
 /// (`BrowserSharedStores`) and passes it to both engines.
 public final class SiteSettingsRegistry {
 
+    /// Set by the App's managed-policy bridge. This is deliberately a small
+    /// engine-neutral switch so WebKit and Chromium share the same decision.
+    public var managedBlockAllDownloads = false
+
     private let makePersistence: (BrowserProfileID) -> any SitePermissionPersistence
     private let offTheRecord: OffTheRecordProfiles
     private var stores: [BrowserProfileID: SitePermissionStore] = [:]

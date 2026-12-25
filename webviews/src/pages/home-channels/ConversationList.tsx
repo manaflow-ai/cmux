@@ -69,6 +69,8 @@ export interface ConversationListProps {
   /** Why the last Cloud inbox read failed: the Cloud rows stay (the last good list) and this says
    * so in the list's own note line while the page reads again. */
   cloudError?: string;
+  /** True before the initial inbox read settles: avoids flashing the empty note and shifting rows. */
+  loading?: boolean;
 }
 
 export function ConversationList({
@@ -88,6 +90,7 @@ export function ConversationList({
   actions,
   chiefs,
   cloudError,
+  loading = false,
 }: ConversationListProps) {
   const { t, format } = strings;
   // The store reads the Cloud inbox again on its own (store.ts `retryCloud`); a failure says nothing
@@ -299,7 +302,7 @@ export function ConversationList({
           {format("cloud.unreachable", cloudError)}
         </output>
       )}
-      {pinned.length + rest.length === 0 && <p className="lg-list-empty">{t("rail.empty")}</p>}
+      {!loading && pinned.length + rest.length === 0 && <p className="lg-list-empty">{t("rail.empty")}</p>}
       <div ref={scroller} className="lg-list-rows" onFocus={onFocus}>
         <div className="lg-list-space" style={{ height: virtualizer.getTotalSize() }}>
           {section}

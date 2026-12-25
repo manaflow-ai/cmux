@@ -25,6 +25,7 @@
 //   it back. A quiet mark has none.
 //
 // Every shape, colour and motion is a token (unread.css; check-design-tokens.ts TOKEN_ONLY_FILES).
+import { observeElementIntersection } from "../../../ui/sharedIntersectionObserver";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
@@ -65,9 +66,9 @@ function useSinceObserver(mark: string, inPlace: boolean) {
       const root = node.closest(".acpmux-scroll");
       const target = node.querySelector(".cv-since__line") ?? node;
       noteUnreadMounted(mark);
-      const observer = new IntersectionObserver(
-        ([entry]) => {
-          if (!entry) return;
+      return observeElementIntersection(
+        target,
+        (entry) => {
           const box = entry.rootBounds;
           noteUnreadSide(
             mark,
@@ -77,8 +78,6 @@ function useSinceObserver(mark: string, inPlace: boolean) {
         },
         { root: root instanceof HTMLElement ? root : null },
       );
-      observer.observe(target);
-      return () => observer.disconnect();
     },
     [mark, inPlace],
   );

@@ -18,7 +18,7 @@ export function cloudChatState(identity: CloudChatIdentity, reply: unknown): Clo
     value?.signedIn !== true ||
     value.loaded !== true ||
     !Array.isArray(value.machines) ||
-    JSON.stringify(value.account) !== JSON.stringify(identity.account)
+    !sameAccount(value.account, identity.account)
   )
     return undefined;
   if (!identity.account[0]) return undefined;
@@ -58,4 +58,24 @@ export function cloudChatRecoveryActive(
   freshView = false,
 ): boolean {
   return unavailable || (!freshView && !!session && rowCount === 0 && !connected);
+}
+
+function sameAccount(a: unknown, b: readonly (string | null)[]): boolean {
+  if (!Array.isArray(a) || a.length !== b.length) return false;
+  for (let i = 0; i < b.length; i += 1) {
+    const av = a[i];
+    const bv = b[i];
+    if (av === bv) continue;
+    if (
+      bv === null &&
+      (av === undefined ||
+        typeof av === "function" ||
+        typeof av === "symbol" ||
+        (typeof av === "number" && !Number.isFinite(av)))
+    ) {
+      continue;
+    }
+    return false;
+  }
+  return true;
 }

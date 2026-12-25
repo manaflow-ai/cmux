@@ -22,19 +22,36 @@ export const diffAnnotations = createViewerAnnotationStore<DiffAnnotation, strin
   return raw as DiffAnnotation;
 });
 
-// Each repository's annotations, for the page's life, and the one shown now.
+// Each repository's unsent annotations (empty roots are deleted immediately so completed reviews
+// never retain map entries), and the repository shown now.
 const kept = new Map<string, DiffAnnotation[]>();
 let shown: string | undefined;
 const publish = () => diffAnnotations.receive({ annotations: shown ? (kept.get(shown) ?? []) : [] }, shown);
 const edit = (next: (list: DiffAnnotation[]) => DiffAnnotation[], root = shown) => {
   if (!root) return;
-  kept.set(root, next(kept.get(root) ?? []));
+  const updated = next(kept.get(root) ?? []);
+  if (updated.length === 0) kept.delete(root);
+  else kept.set(root, updated);
   queueMicrotask(publish);
 };
 
 /** Shows repository `root`'s annotations (null: none). */
 export function showDiffAnnotations(root: string | null) {
   shown = root ?? undefined;
+  publish();
+}
+
+/** Current occupancy of the diff annotation store, for tests. */
+export function diffAnnotationStoreStats(): { roots: number; annotations: number } {
+  let annotations = 0;
+  for (const list of kept.values()) annotations += list.length;
+  return { roots: kept.size, annotations };
+}
+
+/** Clears retained diff annotations across all repositories (tests). */
+export function resetDiffAnnotationsForTest(): void {
+  kept.clear();
+  shown = undefined;
   publish();
 }
 

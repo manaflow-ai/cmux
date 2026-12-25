@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextFocus
 import CmuxNextFocusUI
+import CmuxNextPages
 
 // cmux shortcuts win over a web page unless browser focus mode is on (Lawrence 2026-11-11: "we should only
 // direct keyboard shortcuts into the website itself if focus mode for website is on, else all keyboard shortcuts
@@ -54,5 +55,16 @@ extension KeyRouter {
         guard let held = pageFirstOffer.take(event, from: tab) else { return false }
         run(held.candidate, context: held.context, window: held.window)
         return true
+    }
+}
+
+/// The keys the helper app of a focused any-content pane takes instead of cmux running their action.
+enum HelperPaneKeys {
+    /// One of ``KeyRouter/pageOwnableActions`` (Find and its neighbors), as a web page may own them. cmux's Find has nothing
+    /// to search in a helper's pane (it refused, "not a terminal"), and an app's own search takes Cmd-F as in any Mac app.
+    nonisolated static func takes(_ candidate: KeyRouter.Candidate, focus: FocusState, facts: KeyRouter.Facts) -> Bool {
+        guard case .page(_, let tab) = focus.resolved, case .registry = candidate.source,
+              KeyRouter.internalPageKind(tab, page: facts.internalPage) == InternalPageID.remoteLayer.rawValue else { return false }
+        return candidate.tier != .system && KeyRouter.pageOwnableActions.contains(candidate.id)
     }
 }

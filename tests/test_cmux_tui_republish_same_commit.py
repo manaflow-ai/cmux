@@ -12,14 +12,21 @@ against a fake R2 to check the rebuild reuses the earlier publication.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
+import multiprocessing
+import multiprocessing.util
 import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import textwrap
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -144,8 +151,22 @@ shutil.copyfile(a.file, dest)
 '''
 
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_WORKFLOW_DOC_CACHE: dict | None = None
+_PYTHON_NO_SITE_SHEBANG = (
+    f"#!{sys.executable} -S\n" if " " not in sys.executable else "#!/usr/bin/env python3\n"
+)
+
+
+def _workflow_doc() -> dict:
+    global _WORKFLOW_DOC_CACHE
+    if _WORKFLOW_DOC_CACHE is None:
+        _WORKFLOW_DOC_CACHE = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=_YAML_SAFE_LOADER)
+    return _WORKFLOW_DOC_CACHE
+
+
 def step_script(job: str, name: str) -> str:
-    doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    doc = _workflow_doc()
     for step in doc["jobs"][job]["steps"]:
         if step.get("name") == name:
             return step["run"]
@@ -156,30 +177,62 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _fast_py_body(body: str) -> str:
+    if body.startswith("#!/usr/bin/env python3\n"):
+        return _PYTHON_NO_SITE_SHEBANG + body[len("#!/usr/bin/env python3\n"):]
+    return body
+
+
 class Sandbox:
     """A checkout of one commit, a fake R2 and the stubs the steps call."""
+
+    _TEMPLATE: tuple[Path, Path, Path, str] | None = None
+    _TEMPLATE_FINALIZER: object = None
+
+    @classmethod
+    def _ensure_template(cls) -> tuple[Path, Path, Path, str]:
+        if cls._TEMPLATE is not None:
+            return cls._TEMPLATE
+        tpl_root = Path(tempfile.mkdtemp(prefix="cmux-tui-repub-tpl-"))
+        owner_pid = os.getpid()
+        cls._TEMPLATE_FINALIZER = multiprocessing.util.Finalize(
+            None,
+            lambda p=tpl_root, pid=owner_pid: shutil.rmtree(p, True) if os.getpid() == pid else None,
+            exitpriority=0,
+        )
+        tpl_repo = tpl_root / "repo"
+        tpl_bin = tpl_root / "bin"
+        tpl_repo.mkdir()
+        tpl_bin.mkdir()
+        for d in ("cmux-tui", "ghostty", "ghostty-next"):
+            (tpl_repo / d).mkdir()
+            (tpl_repo / d / "README").write_text(d)
+        git = ["git", "-C", str(tpl_repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "init", "-q", str(tpl_repo)], check=True, timeout=60)
+        subprocess.run([*git, "add", "."], check=True, timeout=60)
+        subprocess.run([*git, "commit", "-qm", "c"], check=True, timeout=60)
+        sha = subprocess.check_output(["git", "-C", str(tpl_repo), "rev-parse", "HEAD"], text=True, timeout=60).strip()
+        cls._exe(tpl_bin / "curl", _fast_py_body(FAKE_CURL))
+        cls._exe(tpl_bin / "sleep", _fast_py_body(FAKE_SLEEP))
+        cls._exe(tpl_repo / "scripts/ci/upload-r2-object.py", _fast_py_body(FAKE_UPLOADER))
+        shutil.copy(ROOT / "scripts/ci/publish-cmux-tui-tree.py", tpl_repo / "scripts/ci/publish-cmux-tui-tree.py")
+        (tpl_repo / "scripts/cmux-next").mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "scripts/cmux-next/machine_manifest.py", tpl_repo / "scripts/cmux-next/machine_manifest.py")
+        cls._exe(tpl_repo / "scripts/cmux-next/pin-cmux-tui.sh", '#!/bin/sh\necho "$FAKE_TREE_KEY"\n')
+        subprocess.run(["git", "-C", str(tpl_repo), "update-index", "--refresh"], capture_output=True, timeout=60)
+        cls._TEMPLATE = (tpl_root, tpl_repo, tpl_bin, sha)
+        return cls._TEMPLATE
 
     def __init__(self, root: Path) -> None:
         self.root = root
         self.repo = root / "repo"
         self.r2 = root / "r2"
         self.bin = root / "bin"
-        for d in (self.repo, self.r2, self.bin):
-            d.mkdir()
-        for d in ("cmux-tui", "ghostty", "ghostty-next"):
-            (self.repo / d).mkdir()
-            (self.repo / d / "README").write_text(d)
-        git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
-        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
-        subprocess.run([*git, "add", "."], check=True)
-        subprocess.run([*git, "commit", "-qm", "c"], check=True)
-        self.sha = subprocess.check_output(["git", "-C", str(self.repo), "rev-parse", "HEAD"], text=True).strip()
-        self._exe(self.bin / "curl", FAKE_CURL)
-        self._exe(self.bin / "sleep", FAKE_SLEEP)
-        self._exe(self.repo / "scripts/ci/upload-r2-object.py", FAKE_UPLOADER)
-        shutil.copy(ROOT / "scripts/ci/publish-cmux-tui-tree.py", self.repo / "scripts/ci/publish-cmux-tui-tree.py")
-        self._exe(self.repo / "scripts/cmux-next/pin-cmux-tui.sh", '#!/bin/sh\necho "$FAKE_TREE_KEY"\n')
-        subprocess.run(["git", "-C", str(self.repo), "update-index", "--refresh"], capture_output=True)
+        self.r2.mkdir()
+        _, tpl_repo, tpl_bin, sha = self._ensure_template()
+        shutil.copytree(tpl_repo, self.repo)
+        shutil.copytree(tpl_bin, self.bin)
+        self.sha = sha
 
     @staticmethod
     def _exe(path: Path, body: str) -> None:
@@ -188,6 +241,8 @@ class Sandbox:
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
     def run(self, script: str, **env: str) -> subprocess.CompletedProcess[str]:
+        out_fd, out_path = tempfile.mkstemp(prefix="github-output-", dir=self.root)
+        os.close(out_fd)
         full = {
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "HOME": str(self.root),
@@ -203,10 +258,12 @@ class Sandbox:
             # Each run is its own job, as on a runner: a fresh RUNNER_TEMP.
             "RUNNER_TEMP": tempfile.mkdtemp(prefix="runner-temp-", dir=self.root),
             # The publish step writes its outputs (#76940), as every step may on a runner.
-            "GITHUB_OUTPUT": tempfile.mkstemp(prefix="github-output-", dir=self.root)[1],
+            "GITHUB_OUTPUT": out_path,
             **env,
         }
-        return subprocess.run(["bash", "-e", "-c", script], cwd=self.repo, env=full, text=True, capture_output=True)
+        return subprocess.run(
+            ["bash", "-e", "-c", script], cwd=self.repo, env=full, text=True, capture_output=True, timeout=120
+        )
 
     def build(self, generation: str, *optional: str, real_checksums: bool = False) -> None:
         """This run's build outputs for the publish job, as the build job leaves them.
@@ -868,5 +925,143 @@ class TwoRunsOfOneCommitAtOnce(unittest.TestCase):
         self.assertEqual(damaged.read_text(), "other bytes\n")
 
 
+
+def _available_cpus_republish():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool_republish(workers):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated above
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: pool closed after all tests finished
+
+
+def _run_one_republish_test(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_republish():
+    t0 = time.perf_counter()
+    loader = unittest.defaultTestLoader
+    work = []
+    for obj in list(globals().values()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+    work.sort()
+    if not work:
+        return 0
+    # Pre-warm immutable workflow YAML and sandbox git template before fork().
+    _workflow_doc()
+    Sandbox._ensure_template()
+
+    workers = min(len(work), min(_available_cpus_republish(), 8))
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+    with _managed_fork_pool_republish(workers) as pool:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_republish_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_CMUX_TUI_REPUBLISH_SAME_COMMIT_SERIAL") != "1"
+        and _available_cpus_republish() > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_republish())
     unittest.main()

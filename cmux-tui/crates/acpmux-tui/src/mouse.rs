@@ -39,8 +39,6 @@ pub enum ButtonAction {
     ConfirmNo,
     CreateFromForm,
     PermissionOption(usize),
-    PermissionAllow,
-    PermissionDeny,
     /// The composer's send glyph.
     Send,
     /// "Show more" under a sidebar group.
@@ -99,8 +97,6 @@ impl App {
                 self.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
             }
             ButtonAction::PermissionOption(i) => self.answer_permission(PermChoice::Index(*i)),
-            ButtonAction::PermissionAllow => self.answer_permission(PermChoice::Allow),
-            ButtonAction::PermissionDeny => self.answer_permission(PermChoice::Deny),
         }
     }
 }
@@ -381,7 +377,7 @@ impl App {
                     .and_then(|s| s.get("cwd").and_then(Value::as_str))
                     .unwrap_or("")
                     .to_owned();
-                self.status = crate::links::open(&link.target, &cwd);
+                self.status = crate::links::open(&self.scope, &link.target, &cwd);
                 self.selection = None;
                 return;
             }

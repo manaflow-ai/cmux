@@ -31,20 +31,159 @@ SCRIPT = SOURCE / "scripts/cmux-next/cargo-locks.py"
 # tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _process_gone_importlib  # noqa: E402
 from os import path as _process_gone_path  # noqa: E402
+import functools
+import multiprocessing
 _process_gone_spec = _process_gone_importlib.spec_from_file_location(
     "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "process_gone.py"))
 process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
 _process_gone_spec.loader.exec_module(process_gone)
 
 
+
+
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        with open("/sys/fs/cgroup/cpu.max") as fh:
+            quota, period = fh.read().split()[:2]
+        if quota != "max":
+            cpus = min(cpus, max(1, int(quota) // max(1, int(period))))
+    except (OSError, ValueError):
+        pass
+    return max(1, cpus)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        @functools.wraps(fn)
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        return wrapper
+
+    return decorator
+
+
+def _replay_fork_result(self, result):
+    key = (type(self).__name__, self._testMethodName)
+    if getattr(self, "_running_in_pool", False) or key not in _FORK_RESULTS:
+        return None
+    orig_result = result
+    if result is None:
+        result = self.defaultTestResult()
+        start_run = getattr(result, "startTestRun", None)
+        if start_run is not None:
+            start_run()
+    result.startTest(self)
+    try:
+        outcome = _FORK_RESULTS[key]
+        if outcome is None:
+            result.addSuccess(self)
+        elif outcome[0] == "skip":
+            result.addSkip(self, outcome[1])
+        else:
+            try:
+                self.fail(outcome[1])
+            except self.failureException:
+                result.addFailure(self, sys.exc_info())
+    finally:
+        result.stopTest(self)
+        if orig_result is None:
+            stop_run = getattr(result, "stopTestRun", None)
+            if stop_run is not None:
+                stop_run()
+    return result
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if res.unexpectedSuccesses:
+        problems.extend(f"unexpected success: {test}" for test in res.unexpectedSuccesses)
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    work = [item for item in _FORK_METHODS if not getattr(_FORK_CLASSES.get(item[0]), "__unittest_skip__", False)]
+    workers = min(len(work), _usable_cpus(), 6)
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, work, chunksize=1)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 @unittest.skipIf(shutil.which("cargo") is None, "no cargo on this host")
 class CargoLocksTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is CargoLocksTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="cmux-cargo-locks-")
         self.addCleanup(temporary.cleanup)
         self.repo = Path(temporary.name)
+        cargo_home = tempfile.TemporaryDirectory(prefix="cmux-cargo-home-")
+        self.addCleanup(cargo_home.cleanup)
         self.env = git_fixture_env.fixture_env({
-            **os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "F", "GIT_AUTHOR_EMAIL": "f@e",
+            **os.environ, "CARGO_HOME": cargo_home.name, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "F", "GIT_AUTHOR_EMAIL": "f@e",
             "GIT_COMMITTER_NAME": "F", "GIT_COMMITTER_EMAIL": "f@e"})
         git_fixture_env.init_repo(self.repo, env=self.env)
         # Two workspaces: core (crates a and b) and ffi, its own workspace, which builds a by path.
@@ -85,11 +224,13 @@ class CargoLocksTests(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-qm", "a uses b")
 
+    @_fork_case("CargoLocksTests")
     def test_matching_locks_pass(self):
         result = self.locks("check")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("2 workspaces, 0 stale", result.stderr)
 
+    @_fork_case("CargoLocksTests")
     def test_optional_dependency_is_not_an_orphan(self):
         self.write("ffi/Cargo.toml", '[package]\nname = "ffi"\nversion = "0.1.0"\nedition = "2021"\n\n'
                    '[dependencies]\na = { path = "../core/a" }\n'
@@ -101,6 +242,7 @@ class CargoLocksTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("2 workspaces, 0 stale", result.stderr)
 
+    @_fork_case("CargoLocksTests")
     def test_a_manifest_change_in_one_workspace_fails_the_other_workspaces_lock(self):
         self.break_ffi()
 
@@ -110,6 +252,7 @@ class CargoLocksTests(unittest.TestCase):
         self.assertIn("stale: ffi/Cargo.lock: does not match its manifests", result.stdout)
         self.assertNotIn("core/Cargo.lock", result.stdout)
 
+    @_fork_case("CargoLocksTests")
     def test_fix_rewrites_only_the_stale_lock_and_then_the_check_passes(self):
         self.break_ffi()
 
@@ -128,6 +271,7 @@ class CargoLocksTests(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-qm", "drop b")
 
+    @_fork_case("CargoLocksTests")
     def test_a_lock_entry_for_a_crate_no_manifest_names_is_stale(self):
         self.drop_crate_b()
         self.assertIn('name = "b"', (self.repo / "core/Cargo.lock").read_text())
@@ -139,6 +283,7 @@ class CargoLocksTests(unittest.TestCase):
                       "longer resolve: b 0.1.0)", result.stdout)
         self.assertNotIn("ffi/Cargo.lock", result.stdout)
 
+    @_fork_case("CargoLocksTests")
     def test_a_lock_entry_for_an_optional_dependency_behind_a_feature_is_not_stale(self):
         """2026-11-27: cmux-tui's lock lists wasmtime and dhat, cmux-rd-host's rav1e, all optional dependencies behind
         features no default turns on; `cargo metadata` without --all-features left them out of the resolve and every
@@ -156,6 +301,7 @@ class CargoLocksTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("2 workspaces, 0 stale", result.stderr)
 
+    @_fork_case("CargoLocksTests")
     def test_fix_drops_the_orphaned_entry(self):
         self.drop_crate_b()
 
@@ -166,6 +312,7 @@ class CargoLocksTests(unittest.TestCase):
         self.assertNotIn('name = "b"', (self.repo / "core/Cargo.lock").read_text())
         self.assertEqual(self.locks("check").returncode, 0)
 
+    @_fork_case("CargoLocksTests")
     def test_an_optional_dependency_the_lock_lists_is_not_an_orphan(self):
         """ffi takes a only behind a feature; the lock lists a (cargo locks every feature's dependencies), and
         cargo metadata's default-feature resolve leaves it out. cmux#57506 called it an orphan and refused every push
@@ -183,6 +330,7 @@ class CargoLocksTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("stale", result.stdout)
 
+    @_fork_case("CargoLocksTests")
     def test_a_deleted_crate_a_stale_lock_edge_still_lists_is_an_orphan(self):
         """The lock from before cmux#57348's fix still had acpmux list cmux-coderouter; a walk through that edge
         called the deleted crate reachable. b is gone from every manifest, a's lock entry still names it."""
@@ -200,6 +348,7 @@ class CargoLocksTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("lists packages its manifests no longer resolve: b 0.1.0", result.stdout)
 
+    @_fork_case("CargoLocksTests")
     def test_fix_with_nothing_stale_changes_nothing(self):
         fixed = self.locks("fix")
 
@@ -212,6 +361,19 @@ class CargoLocksTests(unittest.TestCase):
 class StaleSpellingTests(unittest.TestCase):
     """Both of cargo's stale-lock spellings under --locked are stale, never unchecked (router review F1 on #40921)."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is StaleSpellingTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+
+    @_fork_case("StaleSpellingTests")
     def test_judge_reads_both_spellings(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("cargo_locks", SCRIPT)
@@ -234,6 +396,19 @@ class CiIsStrictTests(unittest.TestCase):
     """CI is the backstop: its lock check runs with --strict, so an unchecked workspace is red (router review F1 on
     #41009: a pinned toolchain or a registry error left a workspace unchecked and the step passed)."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is CiIsStrictTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+
+    @_fork_case("CiIsStrictTests")
     def test_rust_workspaces_runs_the_check_strict(self):
         workflow = (SOURCE / ".github/workflows/rust-workspaces.yml").read_text()
         runs = [line for line in workflow.splitlines() if "cargo-locks.py check" in line]
@@ -386,6 +561,19 @@ class BusyFixture(unittest.TestCase):
 class BusyRunnerTests(BusyFixture):
     """The busy-runner cases (BusyFixture's docstring)."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is BusyRunnerTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+
+    @_fork_case("BusyRunnerTests")
     def test_a_cold_cache_metadata_miss_is_judged_with_the_network(self):
         """Mango on cmux#60140, 2026-11-27: orphans() returned [] when `cargo metadata` failed, so on a host without
         the crates cached the check passed without checking anything. The offline miss now leaves the workspace to
@@ -398,6 +586,7 @@ class BusyRunnerTests(BusyFixture):
         self.assertIn("0 unchecked", output)
         self.assertEqual(self.metadata_calls["other"], [True, False])
 
+    @_fork_case("BusyRunnerTests")
     def test_a_workspace_cargo_metadata_cannot_resolve_is_unchecked_never_ok(self):
         self.behaviour["other"] = "metadata-broken"
 
@@ -407,6 +596,7 @@ class BusyRunnerTests(BusyFixture):
         self.assertIn("unchecked: other (cargo metadata --format-version 1 --all-features --locked failed: "
                       "error: failed to download", output)
 
+    @_fork_case("BusyRunnerTests")
     def test_a_stale_lock_still_fails(self):
         self.behaviour["ffi"] = "stale"
         self.behaviour["other"] = "hang"
@@ -416,6 +606,7 @@ class BusyRunnerTests(BusyFixture):
         self.assertEqual(code, 1, output)
         self.assertIn("stale: ffi/Cargo.lock", output)
 
+    @_fork_case("BusyRunnerTests")
     def test_a_timed_out_workspace_the_change_does_not_touch_warns(self):
         self.commit("README.md", "docs only\n")
         self.behaviour["other"] = "hang"
@@ -430,6 +621,7 @@ class BusyRunnerTests(BusyFixture):
         self.assertEqual(len(limits), 2, self.calls)
         self.assertGreater(limits[1], limits[0])
 
+    @_fork_case("BusyRunnerTests")
     def test_a_timed_out_workspace_the_change_touches_fails(self):
         self.commit("core/a/Cargo.toml", '[package]\nname = "a"\nversion = "0.2.0"\nedition = "2021"\n')
         self.behaviour["ffi"] = "hang"  # ffi reaches core/a by path
@@ -440,6 +632,7 @@ class BusyRunnerTests(BusyFixture):
         self.assertIn("unchecked: ffi", output)
         self.assertEqual(len(self.network_limits("ffi")), 2, self.calls)
 
+    @_fork_case("BusyRunnerTests")
     def test_a_slow_workspace_the_change_touches_is_retried_to_completion(self):
         self.commit("other/Cargo.toml",
                     '[package]\nname = "other"\nversion = "0.2.0"\nedition = "2021"\n\n[workspace]\n')
@@ -451,6 +644,7 @@ class BusyRunnerTests(BusyFixture):
         self.assertNotIn("unchecked:", output)
         self.assertEqual(len(self.network_limits("other")), 2, self.calls)
 
+    @_fork_case("BusyRunnerTests")
     def test_with_no_base_every_timed_out_workspace_still_fails(self):
         self.behaviour["other"] = "hang"
 
@@ -458,6 +652,7 @@ class BusyRunnerTests(BusyFixture):
 
         self.assertEqual(code, 2, output)
 
+    @_fork_case("BusyRunnerTests")
     def test_network_resolves_run_one_at_a_time(self):
         """cargo's package cache lock serializes resolves anyway; run in parallel, the queue eats each limit."""
         self.behaviour = dict.fromkeys(ROOTS, "slow")
@@ -473,6 +668,19 @@ class NestedWorkspaceTests(BusyFixture):
     `exclude`, is another workspace (cmux#41742 review F1: a change only in cmux-tui/crates/cmux-app-ffi counted as
     touching cmux-tui, so cmux-tui's timeout failed CI instead of warning)."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is NestedWorkspaceTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+
+    @_fork_case("NestedWorkspaceTests")
     def test_a_change_in_a_nested_workspace_does_not_touch_the_outer_one(self):
         self.commit("core/inner/Cargo.toml",
                     '[package]\nname = "inner"\nversion = "0.2.0"\nedition = "2021"\n\n[workspace]\n')
@@ -483,6 +691,7 @@ class NestedWorkspaceTests(BusyFixture):
         self.assertEqual(code, 0, output)
         self.assertRegex(output, r"warning:.*cargo-locks: core timed out")
 
+    @_fork_case("NestedWorkspaceTests")
     def test_a_change_in_an_excluded_package_does_not_touch_the_workspace_that_excludes_it(self):
         self.commit("core/vendored/Cargo.toml",
                     '[package]\nname = "vendored"\nversion = "0.2.0"\nedition = "2021"\n')
@@ -493,6 +702,7 @@ class NestedWorkspaceTests(BusyFixture):
         self.assertEqual(code, 0, output)
         self.assertRegex(output, r"warning:.*cargo-locks: core timed out")
 
+    @_fork_case("NestedWorkspaceTests")
     def test_the_nested_workspace_itself_is_still_touched(self):
         self.commit("core/inner/Cargo.toml",
                     '[package]\nname = "inner"\nversion = "0.2.0"\nedition = "2021"\n\n[workspace]\n')
@@ -503,6 +713,7 @@ class NestedWorkspaceTests(BusyFixture):
         self.assertEqual(code, 2, output)
         self.assertIn("unchecked: core/inner", output)
 
+    @_fork_case("NestedWorkspaceTests")
     def test_a_change_in_the_outer_workspace_still_touches_it(self):
         self.commit("core/a/Cargo.toml", '[package]\nname = "a"\nversion = "0.2.0"\nedition = "2021"\n')
         self.behaviour["core"] = "hang"
@@ -512,6 +723,7 @@ class NestedWorkspaceTests(BusyFixture):
         self.assertEqual(code, 2, output)
         self.assertIn("unchecked: core", output)
 
+    @_fork_case("NestedWorkspaceTests")
     def test_a_change_in_a_member_beside_the_root_touches_it(self):
         """A member outside the root's tree with no path dependency on it (cmux-app-ffi's workspace takes in
         ../cmux-rd-ffi and its siblings) shares the root's lock."""
@@ -532,6 +744,7 @@ class NestedWorkspaceTests(BusyFixture):
         self.assertEqual(code, 2, output)
         self.assertIn("unchecked: ffi", output)
 
+    @_fork_case("NestedWorkspaceTests")
     def test_a_nested_workspace_reached_by_path_is_still_followed(self):
         """Another workspace that uses a package inside the nested one by path is touched by a change there."""
         self.commit("other/Cargo.toml", '[package]\nname = "other"\nversion = "0.1.0"\nedition = "2021"\n\n'
@@ -552,6 +765,18 @@ class InheritedPathTests(BusyFixture):
     touches every workspace that reaches it (cmux#41767 review: cmux-next-ios/rust reaches cmux-tui crates that way,
     so a change to a shared crate left it "untouched" and its timeout warned instead of failing). Here `other` plays
     cmux-next-ios/rust and `core` cmux-tui; `other` hangs, and every row must fail."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is InheritedPathTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
 
     CORE = '[workspace]\nmembers = ["a", "b"]\nexclude = ["vendored"]\nresolver = "2"\n\n[workspace.dependencies]\n'
 
@@ -577,12 +802,14 @@ class InheritedPathTests(BusyFixture):
         self.assertEqual(code, 2, output)
         self.assertIn("unchecked: other", output)
 
+    @_fork_case("InheritedPathTests")
     def test_a_change_to_a_shared_crate_it_inherits_touches_it(self):
         """The review's row: a cmux-tui crate changes and cmux-next-ios/rust, which names it in its
         [workspace.dependencies], times out."""
         self.reaches('a = { path = "../core/a" }\n')
         self.assert_fails("core/a/Cargo.toml", '[package]\nname = "a"\nversion = "0.2.0"\nedition = "2021"\n')
 
+    @_fork_case("InheritedPathTests")
     def test_a_path_the_shared_crate_inherits_from_its_own_workspace_touches_it(self):
         """Two hops: a inherits `shared` from core's [workspace.dependencies], a path outside core's tree."""
         self.reaches('a = { path = "../core/a" }\n', core_dependencies='shared = { path = "../shared" }\n',
@@ -590,6 +817,7 @@ class InheritedPathTests(BusyFixture):
                      extra={"shared/Cargo.toml": '[package]\nname = "shared"\nversion = "0.1.0"\nedition = "2021"\n'})
         self.assert_fails("shared/Cargo.toml", '[package]\nname = "shared"\nversion = "0.2.0"\nedition = "2021"\n')
 
+    @_fork_case("InheritedPathTests")
     def test_an_inherited_path_into_a_nested_workspace_touches_it(self):
         """a inherits `inner` from core, and inner has a [workspace] of its own inside core's tree."""
         self.reaches('a = { path = "../core/a" }\n', core_dependencies='inner = { path = "inner" }\n',
@@ -597,6 +825,7 @@ class InheritedPathTests(BusyFixture):
         self.assert_fails("core/inner/Cargo.toml",
                           '[package]\nname = "inner"\nversion = "0.2.0"\nedition = "2021"\n\n[workspace]\n')
 
+    @_fork_case("InheritedPathTests")
     def test_a_sibling_member_the_shared_crate_uses_is_followed_out_of_the_tree(self):
         """a uses its sibling b by path, and b uses ext outside core's tree: b is in core's tree but still read."""
         self.reaches('a = { path = "../core/a" }\n', a_dependencies='b = { path = "../b" }\n',
@@ -605,6 +834,7 @@ class InheritedPathTests(BusyFixture):
                             "ext/Cargo.toml": '[package]\nname = "ext"\nversion = "0.1.0"\nedition = "2021"\n'})
         self.assert_fails("ext/Cargo.toml", '[package]\nname = "ext"\nversion = "0.2.0"\nedition = "2021"\n')
 
+    @_fork_case("InheritedPathTests")
     def test_a_patched_crates_inherited_path_touches_the_workspace_that_patches_it(self):
         """other patches pz by path (as cmux-next-ios/rust patches smoltcp), and pz inherits q from its own
         [workspace.dependencies]."""
@@ -614,6 +844,7 @@ class InheritedPathTests(BusyFixture):
             "q/Cargo.toml": '[package]\nname = "q"\nversion = "0.1.0"\nedition = "2021"\n'})
         self.assert_fails("q/Cargo.toml", '[package]\nname = "q"\nversion = "0.2.0"\nedition = "2021"\n')
 
+    @_fork_case("InheritedPathTests")
     def test_an_inherited_dependency_with_no_path_reaches_nothing(self):
         """A registry dependency inherited from core is not a path: a change elsewhere still only warns."""
         self.reaches('a = { path = "../core/a" }\n', core_dependencies='serde = "1"\n',
@@ -629,12 +860,25 @@ class FixSharesTheDeadlineTests(BusyFixture):
     """--deadline bounds the whole run, `fix`'s rewrites and their re-checks included (cmux#41767 review F3: the
     deadline stopped at check(), and `fix --deadline 1.1` ran 1.44 s)."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is FixSharesTheDeadlineTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+
     def run_fix(self, *extra):
         out, err = io.StringIO(), io.StringIO()
         with unittest.mock.patch.object(sys, "stdout", out), unittest.mock.patch.object(sys, "stderr", err):
             code = self.module.main(["fix", "--repo", str(self.repo), *extra])
         return code, out.getvalue() + err.getvalue()
 
+    @_fork_case("FixSharesTheDeadlineTests")
     def test_a_hanging_rewrite_stops_at_the_deadline(self):
         self.behaviour["core"] = "stale-hang"
 
@@ -644,6 +888,7 @@ class FixSharesTheDeadlineTests(BusyFixture):
         self.assertLessEqual(self.now, 150, f"fix ran {self.now:g}s past a 150s deadline: {self.calls}")
         self.assertIn("left: core/Cargo.lock", output)
 
+    @_fork_case("FixSharesTheDeadlineTests")
     def test_no_base_fix_keeps_the_default_deadline(self):
         """The base autofix runs `fix` with no base and no --deadline: NO_BASE_DEADLINE bounds it too."""
         self.behaviour["core"] = "stale-hang"
@@ -659,6 +904,18 @@ class CargoStopsItsWholeGroupTests(unittest.TestCase):
     """cargo() on a timeout leaves nothing of cargo's process group running (cmux#41767 review F1: after SIGTERM the
     cleanup stopped once cargo exited, so a child that ignored SIGTERM and closed stderr survived). Real processes:
     a fake `cargo` on PATH whose child does exactly that."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is CargoStopsItsWholeGroupTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
 
     STUBBORN = (
         "import os, signal, sys, time\n"
@@ -700,6 +957,7 @@ class CargoStopsItsWholeGroupTests(unittest.TestCase):
             except (ProcessLookupError, PermissionError):
                 pass
 
+    @_fork_case("CargoStopsItsWholeGroupTests")
     def test_a_child_that_ignores_sigterm_and_closes_stderr_is_killed(self):
         env = {**os.environ, "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "STUBBORN_PID": str(self.pid_file)}
 
@@ -732,12 +990,25 @@ class NoBaseBudgetTests(BusyFixture):
     off with no base, so serial network resolves could run past the pre-push gate's own limit on the check, and the
     gate then skipped the lock check entirely)."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is NoBaseBudgetTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+
     def lenient(self, *extra):
         out, err = io.StringIO(), io.StringIO()
         with unittest.mock.patch.object(sys, "stdout", out), unittest.mock.patch.object(sys, "stderr", err):
             code = self.module.main(["check", "--repo", str(self.repo), *extra])
         return code, out.getvalue() + err.getvalue()
 
+    @_fork_case("NoBaseBudgetTests")
     def test_slow_resolves_with_no_base_finish_inside_the_gates_limit(self):
         """As the gate runs it: no --base, no --strict, and every workspace's network resolve hangs."""
         self.behaviour = dict.fromkeys(ROOTS, "hang")
@@ -748,6 +1019,7 @@ class NoBaseBudgetTests(BusyFixture):
         self.assertLess(self.now, gate_lock_check_timeout(), (output, self.calls))
         self.assertIn("unchecked: other", output)
 
+    @_fork_case("NoBaseBudgetTests")
     def test_the_deadline_the_gate_passes_is_kept(self):
         self.behaviour = dict.fromkeys(ROOTS, "hang")
 
@@ -756,6 +1028,7 @@ class NoBaseBudgetTests(BusyFixture):
         self.assertEqual(code, 0, output)
         self.assertLessEqual(self.now, 150, (output, self.calls))
 
+    @_fork_case("NoBaseBudgetTests")
     def test_strict_with_no_base_stays_inside_the_budget_and_fails(self):
         self.behaviour = dict.fromkeys(ROOTS, "hang")
 
@@ -764,6 +1037,7 @@ class NoBaseBudgetTests(BusyFixture):
         self.assertEqual(code, 2, output)
         self.assertLess(self.now, gate_lock_check_timeout(), (output, self.calls))
 
+    @_fork_case("NoBaseBudgetTests")
     def test_quick_resolves_with_no_base_are_all_judged(self):
         self.behaviour["ffi"] = "stale"
 
@@ -773,6 +1047,7 @@ class NoBaseBudgetTests(BusyFixture):
         self.assertIn("stale: ffi/Cargo.lock", output)
         self.assertNotIn("unchecked:", output)
 
+    @_fork_case("NoBaseBudgetTests")
     def test_the_gate_passes_a_deadline_below_its_own_limit(self):
         import ast
         tree = ast.parse((SOURCE / "scripts/cmux-next/prepush-gate.py").read_text())
@@ -783,6 +1058,19 @@ class NoBaseBudgetTests(BusyFixture):
 
 
 class SharedDeadlineTests(BusyFixture):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is SharedDeadlineTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+    @_fork_case("SharedDeadlineTests")
     def test_update_and_metadata_share_the_absolute_deadline(self):
         calls = []
 
@@ -801,6 +1089,7 @@ class SharedDeadlineTests(BusyFixture):
         self.assertTrue(all(verdict == "timeout" for verdict, _ in results.values()))
         self.assertEqual(set(results), set(ROOTS))
 
+    @_fork_case("SharedDeadlineTests")
     def test_touched_workspace_runs_first_without_dropping_other_locks(self):
         results = self.module.check(self.repo, jobs=1, touched={"other"}, deadline=100)
         self.assertEqual(self.calls[0][0], "other")
@@ -809,6 +1098,18 @@ class SharedDeadlineTests(BusyFixture):
 
 
 class ManifestScanTests(BusyFixture):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is ManifestScanTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
     def setUp(self):
         super().setUp()
         for root in ROOTS:
@@ -821,6 +1122,7 @@ class ManifestScanTests(BusyFixture):
 
         self.module.cargo = cargo
 
+    @_fork_case("ManifestScanTests")
     def test_manifest_scan_is_once_per_run_including_concurrent_workspaces(self):
         with unittest.mock.patch.object(self.module, "manifest_names", return_value={"a"}) as names:
             for invocation in range(1, 3):
@@ -828,11 +1130,13 @@ class ManifestScanTests(BusyFixture):
                 self.assertTrue(all(verdict == "ok" for verdict, _ in results.values()))
                 self.assertEqual(names.call_count, invocation)
 
+    @_fork_case("ManifestScanTests")
     def test_failed_manifest_scan_is_not_repeated_for_every_workspace(self):
         with unittest.mock.patch.object(self.module, "manifest_names", return_value=None) as names:
             self.module.check(self.repo, jobs=len(ROOTS), deadline=100)
             self.assertEqual(names.call_count, 1)
 
+    @_fork_case("ManifestScanTests")
     def test_manifest_scan_uses_remaining_deadline(self):
         limits = []
 
@@ -851,6 +1155,19 @@ class ManifestScanTests(BusyFixture):
 class CiPassesTheBaseTests(unittest.TestCase):
     """The CI step names the change's base, so a timeout in a workspace the change does not touch only warns."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is CiPassesTheBaseTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+
+    @_fork_case("CiPassesTheBaseTests")
     def test_rust_workspaces_passes_the_base_to_the_lock_check(self):
         workflow = (SOURCE / ".github/workflows/rust-workspaces.yml").read_text()
         runs = [line for line in workflow.splitlines() if "cargo-locks.py check" in line]
@@ -858,6 +1175,9 @@ class CiPassesTheBaseTests(unittest.TestCase):
         for line in runs:
             self.assertIn("--base", line)
         self.assertLess(workflow.index("id: base"), workflow.index("cargo-locks.py check"))
+
+
+_FORK_CLASSES.update({"CargoLocksTests": CargoLocksTests, "StaleSpellingTests": StaleSpellingTests, "CiIsStrictTests": CiIsStrictTests, "BusyRunnerTests": BusyRunnerTests, "NestedWorkspaceTests": NestedWorkspaceTests, "InheritedPathTests": InheritedPathTests, "FixSharesTheDeadlineTests": FixSharesTheDeadlineTests, "CargoStopsItsWholeGroupTests": CargoStopsItsWholeGroupTests, "NoBaseBudgetTests": NoBaseBudgetTests, "SharedDeadlineTests": SharedDeadlineTests, "ManifestScanTests": ManifestScanTests, "CiPassesTheBaseTests": CiPassesTheBaseTests})
 
 
 if __name__ == "__main__":

@@ -211,3 +211,7 @@ fn layout_bulk_reports_the_group_its_cascade_joined() {
     assert_eq!(replay["replayed"], true, "{replay}");
     assert_eq!(replay["value"], bulk["value"]);
 }
+
+// The closed terminal: refused input, a marked screen read and its reopen.
+#[path = "closed_terminal.rs"]
+mod closed_terminal;

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Pairing code rules: 8 Crockford base32 symbols (40 bits), shown as
 /// `XXXX-XXXX`, case insensitive, `O` reads as `0` and `I`/`L` as `1`.

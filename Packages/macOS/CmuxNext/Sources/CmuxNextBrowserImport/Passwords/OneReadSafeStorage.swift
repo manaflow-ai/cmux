@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import CmuxNextCompat
 
 /// One import run's Keychain reads: each "<Name> Safe Storage" item is read

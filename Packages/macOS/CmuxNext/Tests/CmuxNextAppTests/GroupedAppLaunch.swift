@@ -38,8 +38,9 @@ struct GroupedAppLaunch {
         let window = try #require(services.windows.active)
         let workspace = try #require(services.windows.registry.members(of: window.state.id).compactMap(services.workspace(id:))
             .first { !HomeRules.isHome($0) })
-        // Group Workspace from the palette: the launch workspace, in a new group.
-        _ = services.registry.perform("newWorkspaceGroup", invocation: ActionInvocation(arguments: ["name": .string("solo-group")]))
+        // Group Workspace on its row: the launch workspace, in a new group.
+        _ = services.registry.perform("newWorkspaceGroup", invocation: ActionInvocation(
+            target: ActionTargetRef(kind: .workspace, id: workspace.id), arguments: ["name": .string("solo-group")]))
         let personal = services.machines.local.store.personal
         let sidebar = window.sidebar.model
         try await PinnedPageTests.until({

@@ -285,14 +285,7 @@ impl SubagentTree {
     /// ``annotate``; a replayed update (`live` false: a `session/load` replays history) never
     /// changes which background subagents run, since the replay may hold a start without its end.
     pub fn annotate_live(&mut self, params: &mut Value, live: bool) -> Option<String> {
-        let owner = params
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .filter(|sid| {
-                self.owns(sid)
-                    || self.chat.as_deref().is_some_and(|chat| is_child_session(chat, sid))
-            })
-            .map(str::to_owned);
+        let owner = self.update_owner(params);
         if let (Some(child), Some(update)) = (owner.as_deref(), params.get("update")) {
             let preview = self.previews.entry(child.to_owned()).or_default();
             match update.get("sessionUpdate").and_then(Value::as_str) {
@@ -669,12 +662,9 @@ impl SubagentTree {
                 let state = s(update, "state").unwrap_or_else(|| "completed".into());
                 let Some(mut event) = self.spawn(&id, owner) else { return vec![] };
                 event.insert("state".into(), json!(state));
-                // Why it ended, when the harness says (`paused`: a Claude workflow
-                // whose run a resume can pick up again by its `runId`).
                 if let Some(reason) = s(update, "reason") {
                     event.insert("reason".into(), json!(reason));
                 }
-                // A failed Claude agent's error, and the agent id SendMessage resumes it by.
                 for key in ["agentId", "error", "model", "effort", "lastMessage"] {
                     if let Some(v) = s(update, key) {
                         event.insert(
@@ -692,8 +682,9 @@ impl SubagentTree {
                 if let Some(tokens) = update.get("tokens").and_then(Value::as_u64) {
                     event.insert("tokens".into(), json!(tokens));
                 }
-                // An end acpmux wrote after the fact (`expiry.rs`): when it really ended and
-                // started, and that it was recovered, so a client draws it where it ended.
+                if let Some(msgs) = update.get("parentMessages").filter(|v| v.is_array()) {
+                    event.insert("parentMessages".into(), msgs.clone());
+                }
                 for key in ["endedAt", "startedAt"] {
                     if let Some(at) = update.get(key).and_then(Value::as_u64) {
                         event.insert(key.into(), json!(at));
@@ -736,6 +727,7 @@ impl SubagentTree {
                     "lastMessage",
                     "last_message",
                     "agentId",
+                    "parentMessages",
                 ] {
                     if let Some(v) = update.get(key).filter(|v| !v.is_null()) {
                         let key = if key == "reasoningEffort" {
@@ -1167,7 +1159,7 @@ fn truncate_last_message(text: &str) -> String {
 }
 
 #[path = "subagents_antigravity.rs"]
-mod antigravity;
+pub(crate) mod antigravity;
 #[path = "subagents_antigravity_workflow.rs"]
 mod antigravity_workflow;
 #[cfg(all(test, acpmux_tests_rest))]

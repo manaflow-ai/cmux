@@ -38,6 +38,16 @@ pub(super) fn already_on_start_effort(
     !model_changed && current_effort(meta).as_deref() == Some(effort)
 }
 
+/// A new session may already know levels that the cached catalog lacks. Only trust the
+/// option for the model now running, after any model change has completed.
+fn session_offers(meta: &SessionMeta, model: &str, level: &str) -> bool {
+    meta.config_options
+        .as_deref()
+        .and_then(Value::as_array)
+        .and_then(|options| crate::model_catalog::option_efforts(options, meta.models.as_deref()))
+        .is_some_and(|(id, choices)| id == model && choices.iter().any(|e| e == level))
+}
+
 pub(super) struct StartConfig<'a> {
     pub agent: &'a str,
     pub head: &'a str,
@@ -48,16 +58,18 @@ pub(super) struct StartConfig<'a> {
     pub model_soft: bool,
     pub effort: Option<&'a str>,
     pub effort_soft: bool,
+    pub retry_effort: Option<&'a str>,
 }
 
 impl Hub {
     /// Applies the requested start `model` and `effort` to a newly created session, skipping any
     /// RPC whose target value already matches what the harness reported at `session/new`.
+    /// Returns whether the session confirmed a preference the catalog had ruled out.
     pub(super) async fn apply_start_model_and_effort(
         self: &Arc<Self>,
         session: &Arc<Session>,
         cfg: StartConfig<'_>,
-    ) -> Result<(), RpcError> {
+    ) -> Result<bool, RpcError> {
         let mut model_changed = false;
         if let Some(m) = cfg.model
             && !cfg.spawn_model
@@ -123,19 +135,23 @@ impl Hub {
                 }
             }
         }
+        let confirmed = cfg.retry_effort.filter(|level| {
+            cfg.model.is_some_and(|id| session.read_meta(|meta| session_offers(meta, id, level)))
+        });
+        let effort = confirmed.or(cfg.effort);
         // A fresh session whose harness already reported this effort — whether spawned on it
         // (`--effort`), claimed from the warm pool, or started on a matching default — skips
         // a redundant `session/set_config_option` round trip unless `session/set_model` just
         // ran (switching models can reset the harness's effort).
         if let Some(e) =
-            cfg.effort.filter(|e| already_on_start_effort(&session.meta(), e, model_changed))
+            effort.filter(|e| already_on_start_effort(&session.meta(), e, model_changed))
         {
             session.applied.lock().unwrap_or_else(std::sync::PoisonError::into_inner).effort =
                 Some(e.to_owned());
-        } else if let Some(e) = cfg.effort {
+        } else if let Some(e) = effort {
             match self.set_config(session, "effort", json!(e)).await {
                 Ok(_) => {}
-                Err(err) if cfg.effort_soft => {
+                Err(err) if cfg.effort_soft || confirmed.is_some() => {
                     tracing::warn!(harness = cfg.agent, effort = %e, "start effort skipped: {}", err.message);
                     self.append(
                         session,
@@ -152,7 +168,7 @@ impl Hub {
                 }
             }
         }
-        Ok(())
+        Ok(confirmed.is_some())
     }
 }
 

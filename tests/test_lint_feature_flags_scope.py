@@ -6,9 +6,11 @@ scripts/lint-feature-flags.py, which silently exempted that flag from every
 rule -- including the zombie reviewBy check the flag was relying on.
 """
 
-import importlib.util
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
+import importlib.util
 import io
+import os
 from pathlib import Path
 import tempfile
 from unittest import mock
@@ -25,18 +27,45 @@ def load_linter():
     return module
 
 
+def _scan_swift_flag_root(root_name: str):
+    base = REPO_ROOT / root_name
+    if not base.exists():
+        return set()
+    repo_str = str(REPO_ROOT)
+    found = set()
+    for dirpath, _dirnames, filenames in os.walk(base):
+        for name in filenames:
+            if not name.endswith(".swift"):
+                continue
+            full = os.path.join(dirpath, name)
+            with open(full, "rb") as fh:
+                raw = fh.read()
+            if b"FLAG(key:" in raw or (
+                not raw.isascii() and "FLAG(key:" in raw.decode("utf-8", errors="ignore")
+            ):
+                found.add(os.path.relpath(full, repo_str))
+    return found
+
+
 class FlagLinterScopeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._linter = load_linter()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            f_swift = pool.submit(cls._linter.swift_registry_files)
+            f_roots = [pool.submit(_scan_swift_flag_root, r) for r in ("Packages", "CLI", "ios")]
+            cls._swift_files = tuple(f_swift.result())
+            cls._declared_swift_files = frozenset().union(*(f.result() for f in f_roots))
+        with mock.patch.object(cls._linter, "swift_registry_files", return_value=list(cls._swift_files)):
+            cls._collected_flags, cls._collected_registries = cls._linter.collect_flags()
+
     def setUp(self):
-        self.linter = load_linter()
+        self.linter = self._linter
+        self.linter.errors.clear()
 
     def test_discovers_every_file_declaring_a_flag(self):
-        discovered = set(self.linter.swift_registry_files())
-        declared = {
-            str(path.relative_to(REPO_ROOT))
-            for root in ("Packages", "CLI", "ios")
-            for path in (REPO_ROOT / root).rglob("*.swift")
-            if (REPO_ROOT / root).exists() and "FLAG(key:" in path.read_text(errors="ignore")
-        }
+        discovered = set(self._swift_files)
+        declared = set(self._declared_swift_files)
         self.assertEqual(
             sorted(declared - discovered),
             [],
@@ -44,7 +73,7 @@ class FlagLinterScopeTests(unittest.TestCase):
         )
 
     def test_every_discovered_flag_is_linted(self):
-        flags, _ = self.linter.collect_flags()
+        flags = self._collected_flags
         keys = {flag["key"] for flag in flags}
         self.assertNotIn(
             "cloud-machines-enabled-release",
@@ -58,12 +87,12 @@ class FlagLinterScopeTests(unittest.TestCase):
         # cmux-next declares no Swift flag registry yet (the legacy app's were
         # deleted), so only the web registry is required here; the
         # non-UTF-8 test below covers Swift discovery.
-        flags, registries = self.linter.collect_flags()
+        flags, registries = self._collected_flags, self._collected_registries
         sources = {flag["source"] for flag in flags}
         self.assertIn(self.linter.WEB_REGISTRY_REL, sources)
         self.assertEqual(
             sorted(sources - {self.linter.WEB_REGISTRY_REL}),
-            sorted(set(self.linter.swift_registry_files()) & sources),
+            sorted(set(self._swift_files) & sources),
         )
         self.assertIn(self.linter.WEB_REGISTRY_REL, registries)
 
@@ -114,7 +143,7 @@ class FlagLinterScopeTests(unittest.TestCase):
         malformed declaration in a real file -- a failure nobody can act on,
         because the file is fine and the parser is wrong.
         """
-        for rel in self.linter.swift_registry_files():
+        for rel in self._swift_files:
             for flag in self.linter.parse_swift_registry(
                 (REPO_ROOT / rel).read_text(), rel
             ):

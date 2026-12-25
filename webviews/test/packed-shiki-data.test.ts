@@ -3,7 +3,12 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { packShikiModule, packWasmModule, packMonacoMessages } from "../scripts/packed-shiki-data.mjs";
+import {
+  matchShikiDocument,
+  packShikiModule,
+  packWasmModule,
+  packMonacoMessages,
+} from "../scripts/packed-shiki-data.mjs";
 import { unpackBytes, unpackJson } from "../src/shiki-packed/unpackJson";
 
 // Every Shiki grammar and theme the app ships is stored deflated by scripts/packed-shiki-data.mjs
@@ -11,7 +16,6 @@ import { unpackBytes, unpackJson } from "../src/shiki-packed/unpackJson";
 // Shiki's own module exports, or a language would highlight differently or not at all.
 const dist = (name: string) => resolve(import.meta.dir, `../node_modules/@shikijs/${name}/dist`);
 const PACKED_CALL = /Object\.freeze\(unpackJson\(("[A-Za-z0-9+/=]*")\)\)/;
-const DOCUMENT = /Object\.freeze\(JSON\.parse\(("(?:[^"\\\n]|\\.)*")\)\)/;
 
 for (const name of ["langs", "themes"]) {
   test(`every @shikijs/${name} document survives packing`, () => {
@@ -20,17 +24,20 @@ for (const name of ["langs", "themes"]) {
       const path = `${dist(name)}/${file}`;
       const source = readFileSync(path, "utf8");
       const out: string | null = packShikiModule(source, path);
+      const doc = matchShikiDocument(source);
       if (out == null) {
         // An alias, an index, or a document too small for packing to pay (kept as Shiki wrote it).
-        if (DOCUMENT.test(source)) expect(source.length).toBeLessThan(2_000);
+        if (doc) expect(source.length).toBeLessThan(2_000);
         continue;
       }
-      const original = JSON.parse(JSON.parse(source.match(DOCUMENT)![1]));
+      expect(doc).not.toBeNull();
+      const original = JSON.parse(JSON.parse(doc!.literal));
       const call = out.match(PACKED_CALL);
       expect(call).not.toBeNull();
       expect(unpackJson(JSON.parse(call![1]))).toEqual(original);
       // Imports of embedded languages and the export stay as Shiki wrote them.
-      expect(out.replace(PACKED_CALL, "").split("\n").slice(1).join("\n")).toBe(source.replace(DOCUMENT, ""));
+      const expectedWrapper = `${source.slice(0, doc!.callStart)}${source.slice(doc!.end)}`;
+      expect(out.replace(PACKED_CALL, "").split("\n").slice(1).join("\n")).toBe(expectedWrapper);
       expect(out.length).toBeLessThan(source.length);
       packed += 1;
     }

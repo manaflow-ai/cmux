@@ -96,10 +96,25 @@ function slotMap(value: unknown): SlotMap | undefined {
   return map;
 }
 
+function sameSlotMap(a: SlotMap | undefined, b: SlotMap | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  let count = 0;
+  for (const key in a) {
+    if (!Object.prototype.hasOwnProperty.call(a, key)) continue;
+    count += 1;
+    if (!Object.prototype.hasOwnProperty.call(b, key) || a[key] !== b[key]) return false;
+  }
+  for (const key in b) {
+    if (Object.prototype.hasOwnProperty.call(b, key)) count -= 1;
+  }
+  return count === 0;
+}
+
 /** The theme look carried a `slots` map (or none): every slot follows at once. Absent clears it. */
 export function configureThemeSlots(value: unknown): void {
   const next = slotMap(value);
-  if (JSON.stringify(next) === JSON.stringify(themeSlots)) return;
+  if (sameSlotMap(next, themeSlots)) return;
   themeSlots = next;
   changed();
 }
@@ -121,9 +136,11 @@ function readStoredSlots(): SlotMap {
   }
 }
 
-function hostThemeSlots(): SlotMap | undefined {
-  const host = (globalThis as { cmuxTheme?: { current?: { slots?: unknown } | null } }).cmuxTheme;
-  return slotMap(host?.current?.slots);
+function hostThemeSlot(slotId: string): string | undefined {
+  const raw = (globalThis as { cmuxTheme?: { current?: { slots?: unknown } | null } }).cmuxTheme?.current?.slots;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const variant = (raw as Record<string, unknown>)[slotId];
+  return typeof variant === "string" ? variant : undefined;
 }
 
 export type SlotSources = { overrides?: SlotMap; stored?: SlotMap; theme?: SlotMap };
@@ -131,12 +148,13 @@ export type SlotSources = { overrides?: SlotMap; stored?: SlotMap; theme?: SlotM
 /** The variant id `slot` draws: the first source naming a registered variant, else the default. */
 export function selectedSlotVariant(slot: SlotDefinition<unknown>, sources: SlotSources = {}): string {
   const registered = variants.get(slot.id);
-  const candidates = [
-    (sources.overrides ?? globalThis.cmuxSlots)?.[slot.id],
-    (sources.stored ?? storedSlots())[slot.id],
-    (sources.theme ?? themeSlots ?? hostThemeSlots())?.[slot.id],
-  ];
-  for (const id of candidates) if (id !== undefined && registered?.has(id)) return id;
+  if (!registered) return slot.defaultVariant;
+  const overrideId = (sources.overrides ?? globalThis.cmuxSlots)?.[slot.id];
+  if (overrideId !== undefined && registered.has(overrideId)) return overrideId;
+  const storedId = (sources.stored ?? storedSlots())[slot.id];
+  if (storedId !== undefined && registered.has(storedId)) return storedId;
+  const themeId = sources.theme ? sources.theme[slot.id] : themeSlots ? themeSlots[slot.id] : hostThemeSlot(slot.id);
+  if (themeId !== undefined && registered.has(themeId)) return themeId;
   return slot.defaultVariant;
 }
 

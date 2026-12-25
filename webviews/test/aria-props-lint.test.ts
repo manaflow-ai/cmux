@@ -35,6 +35,8 @@ const cases: Array<[string, string, number]> = [
   ["aria-checked under a computed role is not judged", `<button role={pick ? "checkbox" : "radio"} aria-checked />`, 0],
   ["no role: the global set", `<div aria-checked="true" />`, 0],
   ["a component's props are its own", `<Row aria-checked="true" />`, 0],
+  ["file with no aria attributes fast-skips cleanly", `<div><button type="button">ok</button></div>`, 0],
+  ["uppercase ARIA attribute is still caught", `<button ARIA-CHECKED="true" />`, 1],
 ];
 
 test.each(cases)("%s", (name, jsx, findings) => {

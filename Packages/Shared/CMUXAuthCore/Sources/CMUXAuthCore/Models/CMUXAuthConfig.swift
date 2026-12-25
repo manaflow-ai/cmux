@@ -44,8 +44,11 @@ public struct CMUXAuthConfig: Equatable, Sendable {
             )
         case .production:
             self.init(
-                projectId: overrides["STACK_PROJECT_ID_PROD"] ?? productionProjectId,
-                publishableClientKey: overrides["STACK_PUBLISHABLE_CLIENT_KEY_PROD"] ?? productionPublishableClientKey
+                // Production credentials are part of the signed app's
+                // authority. Never let LocalConfig.plist redirect a shipped
+                // build to another Stack project.
+                projectId: productionProjectId,
+                publishableClientKey: productionPublishableClientKey
             )
         }
     }

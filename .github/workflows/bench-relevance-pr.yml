@@ -33,6 +33,8 @@ env:
 jobs:
   bench:
     name: Benches against nightly baselines (not required)
+    # A pull request into feat-cmux-next runs ci/steps.d/bench-relevance-pr.toml in the step-table linux job instead.
+    if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next' }}
     # Uses no secrets (read-only contents, persist-credentials: false, public R2 baselines) and compares
     # against HEAD^1 on the same runner when no baseline exists for its machine class, so it runs on the
     # standard non-secret Linux PR pool instead of queuing behind secret jobs on cmux-need-secret.

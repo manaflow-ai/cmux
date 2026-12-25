@@ -96,7 +96,7 @@ fn is_todo_call(update: &Value) -> bool {
 #[derive(Default)]
 struct Held {
     tick: u64,
-    chats: HashMap<String, (u64, Vec<String>)>,
+    chats: HashMap<String, (u64, std::collections::VecDeque<String>)>,
 }
 
 /// Holds to-do call `id` for chat `session`: at most [`MAX_HELD`] ids a chat, [`MAX_CHATS`] chats.
@@ -113,9 +113,9 @@ fn hold(held: &mut Held, session: &str, id: &str) {
     *at = held.tick;
     if !ids.iter().any(|held| held == id) {
         if ids.len() >= MAX_HELD {
-            ids.remove(0);
+            ids.pop_front();
         }
-        ids.push(id.to_owned());
+        ids.push_back(id.to_owned());
     }
 }
 

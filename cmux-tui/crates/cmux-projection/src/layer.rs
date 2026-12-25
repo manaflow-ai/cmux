@@ -3,6 +3,7 @@
 //! ([`Layer`], no bytes), then only the files the Mac asks for ([`send_files`]), so build output
 //! the Mac's rules keep out never crosses the link.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
@@ -52,18 +53,15 @@ pub struct Pruned {
     pub bytes: u64,
 }
 
-/// Whether the upper folder `path` named `name` is one [`KEPT_ON_MACHINE`] names or one marked a
-/// cache by its `CACHEDIR.TAG` (<https://bford.info/cachedir/>).
-fn kept_on_machine(name: &str, path: &Path) -> bool {
-    if KEPT_ON_MACHINE.contains(&name) {
-        return true;
-    }
+/// Whether `tag_path` is a regular file (never a link or pipe) carrying the `CACHEDIR.TAG`
+/// signature (<https://bford.info/cachedir/>).
+fn has_cachedir_tag(tag_path: &Path) -> bool {
     // The agent wrote the tag: a link or a named pipe there is not one, and never blocks the read.
     let mut head = [0u8; 43];
     fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path.join("CACHEDIR.TAG"))
+        .open(tag_path)
         .and_then(|mut file| {
             if !file.metadata()?.is_file() {
                 return Err(std::io::ErrorKind::InvalidInput.into());
@@ -73,23 +71,43 @@ fn kept_on_machine(name: &str, path: &Path) -> bool {
         .is_ok_and(|()| head == *b"Signature: 8a477f597d28d172789f06886806bc55")
 }
 
-/// The files and bytes below `folder`, following no symlink (what cannot be read is not counted).
-fn holds(folder: &Path) -> (u64, u64) {
-    let (mut files, mut bytes) = (0u64, 0u64);
-    let mut stack = vec![folder.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else { continue };
-        for entry in entries.filter_map(Result::ok) {
-            let Ok(kind) = entry.file_type() else { continue };
-            if kind.is_dir() {
-                stack.push(entry.path());
-            } else {
-                files += 1;
-                if kind.is_file() {
-                    bytes += entry.metadata().map_or(0, |meta| meta.len());
-                }
+/// Counts `entries` into `(files, bytes)`, queueing subdirectories onto `stack`.
+fn tally_entries(
+    entries: impl IntoIterator<Item = fs::DirEntry>,
+    files: &mut u64,
+    bytes: &mut u64,
+    stack: &mut Vec<PathBuf>,
+) {
+    for entry in entries {
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            stack.push(entry.path());
+        } else {
+            *files += 1;
+            if kind.is_file() {
+                *bytes += entry.metadata().map_or(0, |meta| meta.len());
             }
         }
+    }
+}
+
+/// The files and bytes below `folder`, following no symlink (what cannot be read is not counted).
+fn holds(folder: &Path) -> (u64, u64) {
+    holds_with_stack(0, 0, vec![folder.to_path_buf()])
+}
+
+/// Counts a directory whose immediate `entries` were already read, avoiding a second `read_dir`.
+fn holds_entries(entries: Vec<fs::DirEntry>) -> (u64, u64) {
+    let (mut files, mut bytes) = (0u64, 0u64);
+    let mut stack = Vec::new();
+    tally_entries(entries, &mut files, &mut bytes, &mut stack);
+    holds_with_stack(files, bytes, stack)
+}
+
+fn holds_with_stack(mut files: u64, mut bytes: u64, mut stack: Vec<PathBuf>) -> (u64, u64) {
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        tally_entries(entries.filter_map(Result::ok), &mut files, &mut bytes, &mut stack);
     }
     (files, bytes)
 }
@@ -106,9 +124,17 @@ fn mtime_of(meta: &fs::Metadata) -> i64 {
     meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec())
 }
 
-/// The last name of a `/`-separated path.
-fn name_of(path: &str) -> String {
-    path.rsplit('/').next().unwrap_or(path).to_owned()
+/// Joins `relative` and `name` with `/`, or returns `name` when `relative` is empty.
+fn join_relative(relative: &str, name: String) -> String {
+    if relative.is_empty() {
+        name
+    } else {
+        let mut out = String::with_capacity(relative.len() + 1 + name.len());
+        out.push_str(relative);
+        out.push('/');
+        out.push_str(&name);
+        out
+    }
 }
 
 /// Whether `path` is relative, `/`-separated plain names.
@@ -139,25 +165,50 @@ impl Layer {
         let root = state.join("upper");
         let swapped_git = crate::git_swap::swapped_repository(state)?;
         let mut upper = Vec::new();
-        let mut stack: Vec<(PathBuf, String)> = Vec::new();
+        let mut stack: Vec<(PathBuf, String, Option<Upper>)> = Vec::new();
         if fs::symlink_metadata(&root).is_ok_and(|meta| meta.is_dir()) {
-            stack.push((root, String::new()));
+            stack.push((root, String::new(), None));
         }
-        while let Some((dir, relative)) = stack.pop() {
-            let mut names: Vec<_> = fs::read_dir(&dir)?
-                .filter_map(Result::ok)
-                .filter_map(|entry| entry.file_name().into_string().ok())
-                .collect();
-            names.sort();
-            let mut below = Vec::new();
-            for name in names {
-                let path = if relative.is_empty() && name == ".git" {
-                    swapped_git.clone().unwrap_or_else(|| dir.join(&name))
+        while let Some((dir, relative, pending_upper)) = stack.pop() {
+            let entries = fs::read_dir(&dir)?;
+            let dir_entries: Vec<fs::DirEntry> = if prune && pending_upper.is_some() {
+                let collected: Vec<fs::DirEntry> = entries.filter_map(Result::ok).collect();
+                let tagged = collected.iter().any(|entry| {
+                    entry.file_name() == "CACHEDIR.TAG"
+                        && entry.file_type().ok().is_none_or(|ft| ft.is_file())
+                        && has_cachedir_tag(&entry.path())
+                });
+                if tagged {
+                    let (files, bytes) = holds_entries(collected);
+                    pruned.push(Pruned { path: relative, files, bytes });
+                    continue;
+                }
+                collected
+            } else {
+                entries.filter_map(Result::ok).collect()
+            };
+            if let Some(entry) = pending_upper {
+                upper.push(entry);
+            }
+            for entry in dir_entries {
+                let Ok(name) = entry.file_name().into_string() else { continue };
+                let is_swapped_git = relative.is_empty() && name == ".git" && swapped_git.is_some();
+                if !is_swapped_git && let Ok(ft) = entry.file_type() {
+                    if !ft.is_dir() && !ft.is_file() && !ft.is_symlink() {
+                        continue;
+                    }
+                    if prune && ft.is_dir() && KEPT_ON_MACHINE.contains(&name.as_str()) {
+                        let (files, bytes) = holds(&entry.path());
+                        pruned.push(Pruned { path: join_relative(&relative, name), files, bytes });
+                        continue;
+                    }
+                }
+                let path = if is_swapped_git {
+                    swapped_git.clone().unwrap_or_else(|| entry.path())
                 } else {
-                    dir.join(&name)
+                    entry.path()
                 };
                 let Ok(meta) = fs::symlink_metadata(&path) else { continue };
-                let child = if relative.is_empty() { name } else { format!("{relative}/{name}") };
                 let kind = if meta.is_dir() {
                     Kind::Dir
                 } else if meta.file_type().is_symlink() {
@@ -167,6 +218,11 @@ impl Layer {
                 } else {
                     continue;
                 };
+                if kind == Kind::Dir && prune && KEPT_ON_MACHINE.contains(&name.as_str()) {
+                    let (files, bytes) = holds(&path);
+                    pruned.push(Pruned { path: join_relative(&relative, name), files, bytes });
+                    continue;
+                }
                 let link = match kind {
                     Kind::Link => match fs::read_link(&path)?.into_os_string().into_string() {
                         Ok(text) => Some(text),
@@ -174,27 +230,28 @@ impl Layer {
                     },
                     _ => None,
                 };
-                if kind == Kind::Dir && prune && kept_on_machine(&name_of(&child), &path) {
-                    let (files, bytes) = holds(&path);
-                    pruned.push(Pruned { path: child, files, bytes });
-                    continue;
-                }
-                upper.push(Upper {
+                let child = join_relative(&relative, name);
+                let upper_entry = Upper {
                     path: child.clone(),
                     kind,
                     size: if kind == Kind::Dir { 0 } else { meta.len() },
                     mode: meta.mode() & 0o7777,
                     mtime_ns: mtime_of(&meta),
                     link,
-                });
+                };
                 if kind == Kind::Dir {
-                    below.push((path, child));
+                    if prune {
+                        stack.push((path, child, Some(upper_entry)));
+                    } else {
+                        upper.push(upper_entry);
+                        stack.push((path, child, None));
+                    }
+                } else {
+                    upper.push(upper_entry);
                 }
             }
-            // Depth first, in name order.
-            stack.extend(below.into_iter().rev());
         }
-        upper.sort_by(|a, b| a.path.cmp(&b.path));
+        upper.sort_unstable_by(|a, b| a.path.cmp(&b.path));
         // The overlay's log, replayed (its tombstones undo earlier whiteouts; a torn tail is no
         // entry); an older file of lines still reads.
         let whiteouts = fs::read(state.join("whiteouts"))
@@ -203,7 +260,7 @@ impl Layer {
                 live.into_iter().filter(|path| plain(path)).collect()
             })
             .unwrap_or_default();
-        pruned.sort_by(|a, b| a.path.cmp(&b.path));
+        pruned.sort_unstable_by(|a, b| a.path.cmp(&b.path));
         Ok((Self { upper, whiteouts }, pruned))
     }
 
@@ -258,12 +315,14 @@ pub fn send_files(state: &Path, paths: &[String], out: &mut impl Write) -> anyho
             .custom_flags(libc::O_NOFOLLOW)
             .open(root.join(path))
             .ok()
-            .filter(|file| file.metadata().is_ok_and(|meta| meta.is_file()));
-        let Some(mut file) = opened else {
+            .and_then(|file| {
+                let meta = file.metadata().ok()?;
+                meta.is_file().then_some((file, meta.len()))
+            });
+        let Some((mut file, len)) = opened else {
             out.write_all(&MISSING.to_le_bytes())?;
             continue;
         };
-        let len = file.metadata()?.len();
         out.write_all(&len.to_le_bytes())?;
         let copied = std::io::copy(&mut (&mut file).take(len), out)?;
         anyhow::ensure!(copied == len, "{path} shrank while it was sent");
@@ -282,6 +341,7 @@ pub fn receive_files(
     limit: u64,
 ) -> anyhow::Result<Vec<bool>> {
     let mut arrived = Vec::with_capacity(paths.len());
+    let mut created_dirs: HashSet<PathBuf> = HashSet::new();
     for path in paths {
         anyhow::ensure!(plain(path), "bad path {path:?}");
         let mut len = [0u8; 8];
@@ -293,7 +353,9 @@ pub fn receive_files(
         }
         anyhow::ensure!(len <= limit, "{path} is larger than {limit} bytes");
         let target = into.join(path);
-        if let Some(parent) = target.parent() {
+        if let Some(parent) = target.parent()
+            && created_dirs.insert(parent.to_path_buf())
+        {
             fs::create_dir_all(parent)?;
         }
         let mut file = fs::OpenOptions::new()

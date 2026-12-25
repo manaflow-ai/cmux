@@ -175,7 +175,7 @@ async fn context_inventory_fresh_fork_of_a_legacy_chat_captures_local_guidance()
         meta.cmux_context_delivered = true;
         meta.status = SessionStatus::Running;
         // A working adapter without native forking reconstructs from the mux log.
-        meta.agent_capabilities = Some(json!({}));
+        meta.agent_capabilities = Some(json!({}).into());
     }
     let fork = hub.fork(&parent, None, None, Default::default(), None, None, true).await.unwrap();
     let meta = fork.meta();
@@ -214,7 +214,7 @@ async fn context_inventory_a_fork_into_another_folder_sends_that_folders_instruc
         let mut meta = parent.meta.lock().unwrap();
         assert!(meta.cmux_context_delivered);
         meta.status = SessionStatus::Running;
-        meta.agent_capabilities = Some(json!({}));
+        meta.agent_capabilities = Some(json!({}).into());
     }
     let fork = hub
         .fork(&parent, None, Some(child_dir.path().into()), Default::default(), None, None, true)

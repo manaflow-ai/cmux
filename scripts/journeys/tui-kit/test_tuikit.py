@@ -10,9 +10,13 @@ flood lines verify and a torn one is caught; vim-scroll scrolls and quits by its
 vim); the scenario and the heavy profile plan are seeded and have the asked counts; the heavy profile
 builds against a stand-in app and CLI and tears down; the ACP stand-in streams the same text twice.
 """
+from __future__ import annotations
+
 import ast
 import fcntl
+import functools
 import json
+import multiprocessing
 import os
 import pty
 import select
@@ -132,6 +136,87 @@ def run_frames(args, count, cols=90, rows=30, timeout=30):
     return data, code
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+_FORK_RESULTS: dict[tuple[str, str], tuple[str, str] | None] = {}
+_FORK_CLASSES: dict[str, type[unittest.TestCase]] = {}
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(*classes: type[unittest.TestCase]) -> None:
+    if sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    items = []
+    for cls in classes:
+        _FORK_CLASSES[cls.__name__] = cls
+        for name, val in vars(cls).items():
+            if getattr(val, "_is_fork_case", False) and (cls.__name__, name) not in _FORK_RESULTS:
+                items.append((cls.__name__, name))
+    if len(items) < 2:
+        return
+    workers = min(len(items), _usable_cpus())
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    try:
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        return
+    try:
+        results = pool.map(_run_fork_case, items)
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class Grammar(unittest.TestCase):
     def test_python_3_9(self):
         """The minis run /usr/bin/python3 3.9.6: no newer syntax."""
@@ -144,6 +229,7 @@ class Grammar(unittest.TestCase):
 class Gradient(unittest.TestCase):
     ARGS = ["gradient", "--frames", "40", "--fake-clock", "--duration", "0"]
 
+    @_fork_case
     def test_same_seed_same_frames(self):
         a, code_a = run_frames(self.ARGS + ["--seed", "7"], 40)
         b, code_b = run_frames(self.ARGS + ["--seed", "7"], 40)
@@ -155,6 +241,7 @@ class Gradient(unittest.TestCase):
         self.assertNotEqual(fa[:5], fc[:5])
         self.assertNotEqual(fa[0], fa[1], "the gradient moves every frame")
 
+    @_fork_case
     def test_counter_barcode_and_clean_exit(self):
         data, code = run_frames(self.ARGS + ["--seed", "3"], 40)
         self.assertEqual(code, 0)
@@ -181,6 +268,7 @@ class Gradient(unittest.TestCase):
             self.assertIn(seq.encode(), tail)
         self.assertTrue(data.startswith(tuikit.ALT_ON.encode()))
 
+    @_fork_case
     def test_wide_cells_at_described_columns(self):
         style = tuikit.gradient_style(5)
         lay = tuikit.gradient_layout(90, 30, style)
@@ -193,6 +281,7 @@ class Gradient(unittest.TestCase):
         row = "\x1b[12;3H" + "".join(e["char"] for e in lay["wide"])
         self.assertIn(row, text)
 
+    @_fork_case
     def test_pace_modes_keep_the_frames_and_seed(self):
         """Every pace mode draws the same frames."""
         base = ["gradient", "--frames", "12", "--fake-clock", "--seed", "4", "--duration", "0"]
@@ -243,6 +332,7 @@ class Gradient(unittest.TestCase):
         self.assertEqual((pacer.base, fake.sleeps), (0, []))
         self.assertAlmostEqual(pacer.start, fake.now, delta=0.0002)
 
+    @_fork_case
     def test_python_run_below_the_floor_is_not_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = os.path.join(tmp, "g.jsonl")
@@ -253,6 +343,7 @@ class Gradient(unittest.TestCase):
         self.assertEqual(end["engine"], "python")
         self.assertEqual(end["verdict"], "NOT RUN", end)
 
+    @_fork_case
     def test_pace_probe_reports_each_variant(self):
         with tempfile.TemporaryDirectory() as tmp:
             done = subprocess.run([PY, os.path.join(HERE, "pace_probe.py"), "--seconds", "0.5", "--out", tmp,
@@ -268,12 +359,14 @@ class Gradient(unittest.TestCase):
             for key in ("p50", "p95", "p99", "max", "late_hist", "nvcsw", "nivcsw", "draw_max", "darwin_bg"):
                 self.assertIn(key, r)
 
+    @_fork_case
     def test_fps_must_be_positive(self):
         done = subprocess.run([PY, KIT, "gradient", "--fps", "0", "--frames", "1", "--size", "10x5"],
                               capture_output=True, text=True, timeout=20)
         self.assertEqual(done.returncode, 2)
         self.assertIn("must be above 0", done.stderr)
 
+    @_fork_case
     def test_sigterm_ends_cleanly(self):
         run = PtyRun([PY, KIT, "gradient", "--seed", "1", "--duration", "0"], 60, 20)
         self.assertTrue(run.read_until(tuikit.ESU.encode(), 10))
@@ -449,6 +542,7 @@ class BeaconStall(unittest.TestCase):
 
 
 class Sigwinch(unittest.TestCase):
+    @_fork_case
     def test_logs_each_sigwinch_and_reflows_per_size(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = os.path.join(tmp, "w.jsonl")
@@ -480,6 +574,7 @@ class Sigwinch(unittest.TestCase):
         self.assertIn(b"bottom row 40 of 40", data)
         self.assertEqual(events[-1]["ev"], "end")
 
+    @_fork_case
     def test_same_seed_same_first_frame(self):
         def first(seed):
             run = PtyRun([PY, KIT, "sigwinch", "--seed", str(seed), "--frames", "3", "--tick", "50",
@@ -494,6 +589,7 @@ class Sigwinch(unittest.TestCase):
 
 
 class Mouse(unittest.TestCase):
+    @_fork_case
     def test_press_lands_and_is_logged(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = os.path.join(tmp, "m.jsonl")
@@ -515,6 +611,7 @@ class Mouse(unittest.TestCase):
         self.assertIn("release", kinds)
         self.assertIn(tuikit.MOUSE_OFF.encode(), data)
 
+    @_fork_case
     def test_same_seed_same_first_frame(self):
         def first(seed):
             run = PtyRun([PY, KIT, "mouse", "--seed", str(seed), "--frames", "2", "--tick", "20", "--fake-clock",
@@ -532,6 +629,7 @@ class Flood(unittest.TestCase):
     def out(self, *args):
         return subprocess.run([PY, KIT, "flood"] + list(args), capture_output=True, text=True, timeout=30).stdout
 
+    @_fork_case
     def test_same_seed_same_lines_and_verify(self):
         a = self.out("--seed", "3", "--lines", "20000")
         self.assertEqual(a, self.out("--seed", "3", "--lines", "20000"))
@@ -554,6 +652,7 @@ class Flood(unittest.TestCase):
         report = tuikit.verify_lines(stale)
         self.assertEqual(report["jumps"], [{"after": 19, "next": 15}])
 
+    @_fork_case
     def test_sigterm_never_cuts_a_line(self):
         proc = subprocess.Popen([PY, KIT, "flood", "--seed", "5", "--duration", "0"], stdout=subprocess.PIPE)
         # The first line out means the flood set its stop handlers (they come before its first write). Read from
@@ -575,12 +674,14 @@ class Flood(unittest.TestCase):
         self.assertTrue(report["ok"], report["torn"][:2])
         self.assertEqual(report["valid"], int(lines[-1].rsplit("=", 1)[1]))
 
+    @_fork_case
     def test_width_fits_the_seed(self):
         done = subprocess.run([PY, KIT, "flood", "--seed", "123456789012", "--width", "32", "--lines", "3"],
                               capture_output=True, text=True, timeout=20)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("--width is at least", done.stderr)
 
+    @_fork_case
     def test_rate_and_duration(self):
         start = time.monotonic()
         out = self.out("--seed", "1", "--rate", "1000", "--duration", "1")
@@ -591,6 +692,7 @@ class Flood(unittest.TestCase):
 
 
 class VimScroll(unittest.TestCase):
+    @_fork_case
     def test_file_is_seeded(self):
         a = tuikit.vim_file_lines(11, 5000)
         self.assertEqual(a, tuikit.vim_file_lines(11, 5000))
@@ -599,6 +701,7 @@ class VimScroll(unittest.TestCase):
         self.assertIn("/* L005000 */", a[-1])
 
     @unittest.skipUnless(shutil.which("vim"), "no vim on this host")
+    @_fork_case
     def test_vim_scrolls_and_quits(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = os.path.join(tmp, "v.jsonl")
@@ -613,6 +716,7 @@ class VimScroll(unittest.TestCase):
 
 
 class Top(unittest.TestCase):
+    @_fork_case
     def test_same_seed_same_frames(self):
         args = ["top", "--frames", "10", "--fake-clock", "--duration", "0", "--fps", "60"]
         a, code = run_frames(args + ["--seed", "2"], 10)
@@ -626,6 +730,7 @@ class Top(unittest.TestCase):
 
 
 class AgentStream(unittest.TestCase):
+    @_fork_case
     def test_same_seed_same_text(self):
         def text(seed):
             return subprocess.run([PY, KIT, "agent-stream", "--seed", str(seed), "--chars", "4000", "--fake-clock"],
@@ -636,6 +741,7 @@ class AgentStream(unittest.TestCase):
         self.assertIn("[p0001]", a.decode())
         self.assertGreaterEqual(len(a.decode()), 4000)
 
+    @_fork_case
     def test_paced(self):
         start = time.monotonic()
         subprocess.run([PY, KIT, "agent-stream", "--seed", "1", "--cps", "2000", "--chars", "1000"],
@@ -644,6 +750,7 @@ class AgentStream(unittest.TestCase):
 
 
 class Page(unittest.TestCase):
+    @_fork_case
     def test_seeded_page(self):
         a = tuikit.page_html(4)
         self.assertEqual(a, tuikit.page_html(4))
@@ -651,6 +758,7 @@ class Page(unittest.TestCase):
         for needle in ("@keyframes slide", "requestAnimationFrame", "window.tuikit", "tuikit seed=4"):
             self.assertIn(needle, a)
 
+    @_fork_case
     def test_serve(self):
         with tempfile.TemporaryDirectory() as tmp:
             proc = subprocess.Popen([PY, KIT, "serve", "--seed", "4", "--dir", tmp, "--duration", "5"],
@@ -673,6 +781,7 @@ class Scenario(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
+    @_fork_case
     def test_counts_and_seed(self):
         parser = tuikit.build_parser()
         for n in range(4, 13):
@@ -700,6 +809,7 @@ class HeavyPlan(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
+    @_fork_case
     def test_counts_and_seed(self):
         p = self.plan()
         self.assertEqual(p, self.plan())
@@ -869,6 +979,7 @@ class HeavyBuild(unittest.TestCase):
         manifest = os.path.join(out, "heavy.json")
         return done, load_json(manifest), manifest, argv, env, app
 
+    @_fork_case
     def test_build_records_and_tears_down(self):
         done, data, manifest, argv, env, app = self.build(agent_ok=False)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -894,6 +1005,7 @@ class HeavyBuild(unittest.TestCase):
         self.assertEqual(report["page_server"], "stopped")
         self.assertEqual(load_json(env["FAKE_STATE"])["workspaces"], [])
 
+    @_fork_case
     def test_agent_chat_when_the_app_opens_it(self):
         done, data, *_ = self.build(agent_ok=True)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -904,6 +1016,7 @@ class HeavyBuild(unittest.TestCase):
                         os.path.join(data["plan"]["out"], "heavy.json")], capture_output=True, timeout=60,
                        env=dict(os.environ, FAKE_STATE=os.path.join(os.path.dirname(data["plan"]["out"]), "state.json")))
 
+    @_fork_case
     def test_columns_and_rows_split_even(self):
         done, data, manifest, argv, env, app = self.build(agent_ok=False)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -925,6 +1038,7 @@ class HeavyBuild(unittest.TestCase):
         subprocess.run([PY, os.path.join(HERE, "heavy_profile.py"), "teardown", "--manifest", manifest],
                        capture_output=True, timeout=60, env=env)
 
+    @_fork_case
     def test_teardown_spares_a_reused_pid(self):
         self.assertTrue(heavy_profile.stop_page_server(os.getpid(), "/nowhere").startswith("not running"))
 
@@ -971,6 +1085,7 @@ class AcpStream(unittest.TestCase):
                          if m.get("method") == "session/update" and m["params"]["update"]["sessionUpdate"] == "agent_message_chunk")
         return done["result"]["stopReason"], chunks, took
 
+    @_fork_case
     def test_streams_seeded_text_for_its_time(self):
         reason, a, took = self.converse(4)
         self.assertEqual(reason, "end_turn")
@@ -1019,6 +1134,24 @@ class CargoPath(unittest.TestCase):
                 if saved_env is not None:
                     os.environ["CMUX_TUIKIT_NO_BUILD"] = saved_env
         self.assertEqual(seen["path"].split(os.pathsep)[0], d)
+
+
+
+def setUpModule() -> None:
+    _run_cases_in_fork_pool(
+        Gradient,
+        Sigwinch,
+        Mouse,
+        Flood,
+        VimScroll,
+        Top,
+        AgentStream,
+        Page,
+        Scenario,
+        HeavyPlan,
+        HeavyBuild,
+        AcpStream,
+    )
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Which theme applies each item (a terminal surface) has taken, so an apply reaches only what is
 /// shown and a parked item catches up when it shows (I5, cx-8w027.12).

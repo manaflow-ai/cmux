@@ -9,6 +9,7 @@
 pub mod access;
 pub mod host;
 pub mod ops;
+pub mod phone;
 pub mod reason;
 pub mod sharing;
 pub mod viewer;

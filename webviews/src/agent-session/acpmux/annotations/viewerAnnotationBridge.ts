@@ -12,6 +12,7 @@ import {
   viewerAnnotations,
   type AnnotationDraft,
 } from "./annotationModel";
+import { sameJson } from "../../../sameJson";
 
 let shownSession: string | undefined;
 
@@ -41,16 +42,15 @@ export function useViewerAnnotationBridge(session: string | undefined, draft: An
     };
   }, [session]);
   // What this layer last reported, per session: a layer that moves to another chat starts again.
-  const reported = useRef<{ session: string; key: string }>(undefined);
+  const reported = useRef<{ session: string; list: ReturnType<typeof viewerAnnotations> }>(undefined);
   useEffect(() => {
     if (!session) return;
     const list = viewerAnnotations(draft, session);
-    const key = JSON.stringify(list);
-    const last = reported.current?.session === session ? reported.current.key : undefined;
-    if (key === last) return;
+    const last = reported.current?.session === session ? reported.current.list : undefined;
+    if (last !== undefined && ((list.length === 0 && last.length === 0) || sameJson(list, last))) return;
     // A chat with none never had any to report: it says nothing until it has one.
     if (last === undefined && !list.length) return;
-    reported.current = { session, key };
+    reported.current = { session, list };
     report(session, list);
   }, [session, draft]);
 }

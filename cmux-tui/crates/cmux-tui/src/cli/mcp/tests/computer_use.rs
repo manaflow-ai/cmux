@@ -308,7 +308,7 @@ fn codex_keeps_its_own_computer_use_first_through_the_cmux_server() {
             server.handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).unwrap();
         let exec = listed["result"]["tools"][0]["description"].as_str().unwrap();
         assert_eq!(exec.contains("a second option"), defer, "{client}: {exec}");
-        assert_eq!(exec.contains("prefer it over any other computer-use driver"), !defer);
+        assert!(exec.contains("cmux.docs(\"cu\")"), "{client}: {exec}");
         let all = server.list();
         let click = all.iter().find(|t| t["name"] == "cu_click").unwrap();
         let text = click["description"].as_str().unwrap();

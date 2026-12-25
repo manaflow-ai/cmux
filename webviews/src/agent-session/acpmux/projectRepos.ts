@@ -45,30 +45,68 @@ export function parseProjectRepos(value: unknown): Record<string, ProjectRepo> {
   return repos;
 }
 
-const trim = (path: string) => path.replace(/(.)\/+$/, "$1");
-const baseName = (path: string) => trim(path).split("/").pop() ?? path;
+function trim(path: string): string {
+  let end = path.length;
+  while (end > 1 && path.charCodeAt(end - 1) === 47) end -= 1;
+  return end === path.length ? path : path.slice(0, end);
+}
+
+function baseName(path: string): string {
+  const trimmed = trim(path);
+  const slash = trimmed.lastIndexOf("/");
+  return slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+}
+
+const GUESS_CMUX_RE = /\/\.cmux\/worktrees(?:\.noindex)?\/([^/]+)\/([^/]+)$/;
+const GUESS_CONDUCTOR_RE = /\/conductor\/workspaces\/([^/]+)\/([^/]+)$/;
+const GUESS_CODEX_RE = /\/\.codex\/worktrees\/[^/]+\/([^/]+)$/;
+const GUESS_DOT_WT_RE = /\/([^/]+)\/(?:\.worktrees|\.claude\/worktrees)\/([^/]+)$/;
+const GUESS_CHECKOUTS_RE = /\/checkouts\/([^/]+)\/([^/]+)$/;
+const GUESS_DASH_WT_RE = /\/([^/]+)-worktrees\/([^/]+)$/;
+const GUESS_WT_LANES_RE = /\/wt\/lanes\/([^/]+)\/([^/]+)$/;
+const HOME_FOLDER_RE = /^\/(?:Users|home)\/[^/]+$/;
+const SCRATCH_FOLDER_RE =
+  /\/[^/]+\.noindex(?:\/|$)|\/\.wt-mirrors\/|\/\.cache\/|^\/(?:private\/)?tmp\/|^\/(?:private\/)?var\/folders\//;
+const QUERY_WS_RE = /\s+/;
+
+function makeGuessed(name: string, branch?: string): ProjectRepo {
+  return { root: GUESSED + name.toLowerCase(), name, ...(branch ? { branch } : {}) };
+}
 
 /// The repository a worktree's path names, for a folder the host said nothing about. `root` is a
 /// stand-in key (the repository's folder is not known), shared by every worktree of that name.
 export function guessProjectRepo(cwd: string): ProjectRepo | undefined {
   const path = trim(cwd);
-  const patterns: [RegExp, (match: RegExpMatchArray) => { name: string; branch?: string }][] = [
-    [/\/\.cmux\/worktrees(?:\.noindex)?\/([^/]+)\/([^/]+)$/, (m) => ({ name: m[1]!, branch: m[2]! })],
-    [/\/conductor\/workspaces\/([^/]+)\/([^/]+)$/, (m) => ({ name: m[1]!, branch: m[2]! })],
-    [/\/\.codex\/worktrees\/[^/]+\/([^/]+)$/, (m) => ({ name: m[1]! })],
-    [/\/([^/]+)\/(?:\.worktrees|\.claude\/worktrees)\/([^/]+)$/, (m) => ({ name: m[1]!, branch: m[2]! })],
-    // Lane checkouts: `checkouts/<repo>/<branch>` (a branch's `/` written `--`) and `<repo>-worktrees/<lane>`.
-    [/\/checkouts\/([^/]+)\/([^/]+)$/, (m) => ({ name: m[1]!, branch: m[2]!.replaceAll("--", "/") })],
-    [/\/([^/]+)-worktrees\/([^/]+)$/, (m) => ({ name: m[1]!, branch: m[2]! })],
-    // A lane's own worktree, `wt/lanes/<lane>/<repo>`: named for its repository, told apart by its lane.
-    [/\/wt\/lanes\/([^/]+)\/([^/]+)$/, (m) => ({ name: m[2]!, branch: m[1]! })],
-  ];
-  for (const [pattern, read] of patterns) {
-    const match = path.match(pattern);
-    if (match) {
-      const { name, branch } = read(match);
-      return { root: GUESSED + name.toLowerCase(), name, ...(branch ? { branch } : {}) };
+  const hasWorktrees = path.includes("worktrees");
+  if (hasWorktrees && path.includes("/.cmux/worktrees")) {
+    const m = GUESS_CMUX_RE.exec(path);
+    if (m) return makeGuessed(m[1]!, m[2]!);
+  }
+  if (path.includes("/conductor/workspaces/")) {
+    const m = GUESS_CONDUCTOR_RE.exec(path);
+    if (m) return makeGuessed(m[1]!, m[2]!);
+  }
+  if (hasWorktrees) {
+    if (path.includes("/.codex/worktrees/")) {
+      const m = GUESS_CODEX_RE.exec(path);
+      if (m) return makeGuessed(m[1]!);
     }
+    if (path.includes("/.worktrees/") || path.includes("/.claude/worktrees/")) {
+      const m = GUESS_DOT_WT_RE.exec(path);
+      if (m) return makeGuessed(m[1]!, m[2]!);
+    }
+  }
+  if (path.includes("/checkouts/")) {
+    const m = GUESS_CHECKOUTS_RE.exec(path);
+    if (m) return makeGuessed(m[1]!, m[2]!.replaceAll("--", "/"));
+  }
+  if (hasWorktrees && path.includes("-worktrees/")) {
+    const m = GUESS_DASH_WT_RE.exec(path);
+    if (m) return makeGuessed(m[1]!, m[2]!);
+  }
+  if (path.includes("/wt/lanes/")) {
+    const m = GUESS_WT_LANES_RE.exec(path);
+    if (m) return makeGuessed(m[2]!, m[1]!);
   }
   return undefined;
 }
@@ -96,7 +134,7 @@ export function folderRepo(folder: RepoFolder): ProjectRepo | undefined {
 
 /// The home folder itself (`/Users/me`, `/home/me`): where a shell starts, not a project.
 export function isHomeFolder(path: string): boolean {
-  return /^\/(?:Users|home)\/[^/]+$/.test(trim(path));
+  return HOME_FOLDER_RE.test(trim(path));
 }
 
 /// A lane's or agent's scratch folder: Spotlight-hidden `.noindex` checkouts, caches, temp folders
@@ -105,9 +143,7 @@ export function isHomeFolder(path: string): boolean {
 /// name alone: `~/leo--feature` is an ordinary folder, and a lane checkout under `checkouts/<repo>/`
 /// is placed under its repository by `guessProjectRepo`.
 export function isScratchFolder(path: string): boolean {
-  return /\/[^/]+\.noindex(?:\/|$)|\/\.wt-mirrors\/|\/\.cache\/|^\/(?:private\/)?tmp\/|^\/(?:private\/)?var\/folders\//.test(
-    trim(path),
-  );
+  return SCRATCH_FOLDER_RE.test(trim(path));
 }
 
 /// One repository however many clones hold it: its GitHub `owner/name`, else its main checkout.
@@ -126,87 +162,120 @@ export function groupByRepo<T extends RepoFolder>(
   current?: string,
   leadPreference: "current" | "main" = "current",
 ): RepoGroup<T>[] {
-  const known = folders.flatMap((folder) => (folder.repo ? [folder.repo] : []));
   // Each name's repository, or null when two repositories share it: a guess can't tell which.
   const byName = new Map<string, ProjectRepo | null>();
-  for (const repo of known) {
+  // The checkouts the host named: a worktree's own top with its branch, and its main checkout.
+  const checkouts = new Map<string, ProjectRepo>();
+  for (let i = 0; i < folders.length; i += 1) {
+    const repo = folders[i]!.repo;
+    if (!repo) continue;
     const name = repo.name.toLowerCase();
     const seen = byName.get(name);
     byName.set(name, seen === undefined || (seen && repoKey(seen) === repoKey(repo)) ? repo : null);
-  }
-  // The checkouts the host named: a worktree's own top with its branch, and its main checkout.
-  // By folder, the first named wins as before; a folder's holder is its nearest such ancestor, found
-  // by walking up its path (a lookup per level, not a scan of every checkout: thousands of projects
-  // made opening the picker lag).
-  const checkouts = new Map<string, ProjectRepo>();
-  for (const repo of known) {
-    const { branch: _branch, ...main } = repo;
     const top = trim(repo.top ?? repo.root);
     if (!checkouts.has(top)) checkouts.set(top, repo);
     const root = trim(repo.root);
-    if (!checkouts.has(root)) checkouts.set(root, { ...main, top: repo.root });
-  }
-  const holderOf = (id: string): ProjectRepo | undefined => {
-    for (let path = id; path;) {
-      const repo = checkouts.get(path);
-      if (repo) return repo;
-      const cut = path.lastIndexOf("/");
-      if (cut <= 0) return undefined;
-      path = path.slice(0, cut);
+    if (!checkouts.has(root)) {
+      const { branch: _branch, ...main } = repo;
+      checkouts.set(root, { ...main, top: repo.root });
     }
-    return undefined;
-  };
-  const resolve = (folder: T): ProjectRepo | undefined => {
-    if (folder.repo) return folder.repo;
-    const holder = holderOf(trim(folder.id));
-    if (holder) return holder;
-    const guess = guessProjectRepo(folder.id);
-    const named = guess && byName.get(guess.name.toLowerCase());
-    if (!guess || !named) return guess;
-    const { top: _top, branch: _branch, ...repo } = named;
-    return { ...repo, ...(guess.branch ? { branch: guess.branch } : {}) };
-  };
-  const resolved = folders.flatMap((folder): T[] => {
-    const repo = resolve(folder);
-    if (folder.id !== current && (isHomeFolder(folder.id) || (!repo && isScratchFolder(folder.id)))) return [];
-    return [repo && repo !== folder.repo ? { ...folder, repo } : folder];
-  });
-  const guessed = new Set(
-    resolved.flatMap((folder) => (folder.repo?.root.startsWith(GUESSED) ? [folder.repo.root] : [])),
-  );
-  const keyOf = (folder: T): string => {
-    if (folder.repo) return repoKey(folder.repo);
-    // Only a guessed repository takes a folder by its name: a folder the host said nothing about
-    // is no checkout of a repository it knows (`~/Projects/site/web` is not acme/web).
-    const label = folder.label.toLowerCase();
-    return guessed.has(GUESSED + label) ? GUESSED + label : folder.id;
-  };
+  }
+  const hasCheckouts = checkouts.size > 0;
+  const resolved: T[] = [];
+  let guessed: Set<string> | undefined;
+  for (let i = 0; i < folders.length; i += 1) {
+    const folder = folders[i]!;
+    let repo = folder.repo;
+    if (!repo) {
+      if (hasCheckouts) {
+        for (let path = trim(folder.id); path;) {
+          const hit = checkouts.get(path);
+          if (hit) {
+            repo = hit;
+            break;
+          }
+          const cut = path.lastIndexOf("/");
+          if (cut <= 0) break;
+          path = path.slice(0, cut);
+        }
+      }
+      if (!repo) {
+        const guess = guessProjectRepo(folder.id);
+        if (guess) {
+          const named = byName.get(guess.name.toLowerCase());
+          if (named) {
+            const { top: _top, branch: _branch, ...baseRepo } = named;
+            repo = { ...baseRepo, ...(guess.branch ? { branch: guess.branch } : {}) };
+          } else {
+            repo = guess;
+          }
+        }
+      }
+    }
+    if (folder.id !== current && (isHomeFolder(folder.id) || (!repo && isScratchFolder(folder.id)))) continue;
+    const entry = repo && repo !== folder.repo ? { ...folder, repo } : folder;
+    resolved.push(entry);
+    if (entry.repo?.root.startsWith(GUESSED)) {
+      guessed ??= new Set();
+      guessed.add(entry.repo.root);
+    }
+  }
   const groups = new Map<string, T[]>();
-  for (const folder of resolved) {
-    const key = keyOf(folder);
+  for (let i = 0; i < resolved.length; i += 1) {
+    const folder = resolved[i]!;
+    let key: string;
+    if (folder.repo) {
+      key = repoKey(folder.repo);
+    } else if (guessed) {
+      const candidate = GUESSED + folder.label.toLowerCase();
+      key = guessed.has(candidate) ? candidate : folder.id;
+    } else {
+      key = folder.id;
+    }
     const members = groups.get(key);
     if (members) members.push(folder);
     else groups.set(key, [folder]);
   }
-  return [...groups].map(([key, members]) => {
-    const repo = members.map((member) => member.repo).find(Boolean);
-    const selected = members.find((member) => member.id === current);
+  const out: RepoGroup<T>[] = [];
+  for (const [key, members] of groups) {
+    let repo: ProjectRepo | undefined;
+    let selected: T | undefined;
+    let firstMain: T | undefined;
+    let firstNoRepo: T | undefined;
+    for (let i = 0; i < members.length; i += 1) {
+      const member = members[i]!;
+      if (!repo && member.repo) repo = member.repo;
+      if (!selected && member.id === current) selected = member;
+      if (!firstMain && isMainCheckout(member)) firstMain = member;
+      if (!firstNoRepo && !member.repo) firstNoRepo = member;
+    }
+    let selectedRootMain: T | undefined;
     const selectedRoot = selected?.repo?.root;
+    if (selectedRoot) {
+      for (let i = 0; i < members.length; i += 1) {
+        const member = members[i]!;
+        if (member.id === selectedRoot && isMainCheckout(member)) {
+          selectedRootMain = member;
+          break;
+        }
+      }
+    }
     const lead =
       (leadPreference === "current" ? selected : undefined) ??
-      (selectedRoot ? members.find((member) => member.id === selectedRoot && isMainCheckout(member)) : undefined) ??
-      members.find(isMainCheckout) ??
-      members.find((member) => !member.repo) ??
+      selectedRootMain ??
+      firstMain ??
+      firstNoRepo ??
       selected ??
       members[0]!;
-    return {
+    out.push({
       key,
       name: repo?.name ?? lead.label,
       ...(repo?.github ? { github: repo.github } : {}),
       lead,
       members,
-    };
-  });
+    });
+  }
+  return out;
 }
 
 /// One project per repository for a picker that lists no worktrees (the New Tab hero and
@@ -349,7 +418,8 @@ export function withPlaces(rows: readonly { cwd: string }[], placed: readonly st
 
 /// `rows` sorted by their place in `places` (each row's `cwd` is in it: withPlaces).
 export function inPlaces<T extends { cwd: string }>(rows: readonly T[], places: readonly string[]): T[] {
-  const place = new Map(places.map((cwd, index) => [cwd, index] as const));
+  const place = new Map<string, number>();
+  for (let i = 0; i < places.length; i += 1) place.set(places[i]!, i);
   return [...rows].sort((a, b) => place.get(a.cwd)! - place.get(b.cwd)!);
 }
 
@@ -396,34 +466,126 @@ export function isMainCheckout(folder: RepoFolder): boolean {
 /// lead gets a row of its own only when the words name it, not just its repository (typing "cmux"
 /// lists cmux once, not each of its fifty worktrees). With no words, the `expanded` groups list
 /// all their worktrees.
+type ShownRepoQueryEntry = {
+  lower: string;
+  words: string[];
+  rows: { group: RepoGroup<RepoFolder>; worktrees: RepoFolder[] }[];
+};
+const SHOWN_REPO_HISTORY = 8;
+const shownRepoQueryCache = new WeakMap<readonly RepoGroup<RepoFolder>[], ShownRepoQueryEntry[]>();
+
+function wordsNarrow(prevWords: readonly string[], nextWords: readonly string[]): boolean {
+  for (let p = 0; p < prevWords.length; p += 1) {
+    const prev = prevWords[p]!;
+    let covered = false;
+    for (let n = 0; n < nextWords.length; n += 1) {
+      if (nextWords[n]!.includes(prev)) {
+        covered = true;
+        break;
+      }
+    }
+    if (!covered) return false;
+  }
+  return true;
+}
+
 export function shownRepoRows<T extends RepoFolder>(
   groups: readonly RepoGroup<T>[],
   query: string,
   expanded: ReadonlySet<string>,
 ): { group: RepoGroup<T>; worktrees: T[] }[] {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0)
-    return groups.map((group) => ({
-      group,
-      worktrees: expanded.has(group.key) ? group.members.filter((member) => member !== group.lead) : [],
-    }));
+  const trimmed = query.trim();
+  if (!trimmed) {
+    const out: { group: RepoGroup<T>; worktrees: T[] }[] = [];
+    const hasExpanded = expanded.size > 0;
+    for (let i = 0; i < groups.length; i += 1) {
+      const group = groups[i]!;
+      if (!hasExpanded || !expanded.has(group.key)) {
+        out.push({ group, worktrees: [] });
+      } else {
+        const worktrees: T[] = [];
+        for (let m = 0; m < group.members.length; m += 1) {
+          const member = group.members[m]!;
+          if (member !== group.lead) worktrees.push(member);
+        }
+        out.push({ group, worktrees });
+      }
+    }
+    return out;
+  }
+  const lower = trimmed.toLowerCase();
+  let history = shownRepoQueryCache.get(groups);
+  let words: string[] | undefined;
+  let narrowed: ShownRepoQueryEntry | undefined;
+  if (history) {
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      const entry = history[i]!;
+      if (entry.lower === lower) {
+        if (i !== history.length - 1) {
+          history.splice(i, 1);
+          history.push(entry);
+        }
+        return entry.rows as { group: RepoGroup<T>; worktrees: T[] }[];
+      }
+    }
+    words = lower.split(QUERY_WS_RE);
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      const entry = history[i]!;
+      if ((!narrowed || entry.rows.length < narrowed.rows.length) && wordsNarrow(entry.words, words)) {
+        narrowed = entry;
+      }
+    }
+  } else {
+    words = lower.split(QUERY_WS_RE);
+  }
   const rows: { group: RepoGroup<T>; worktrees: T[] }[] = [];
-  for (const group of groups) {
+  const unshared: string[] = [];
+  const sourceLen = narrowed ? narrowed.rows.length : groups.length;
+  for (let g = 0; g < sourceLen; g += 1) {
+    const group = (narrowed ? narrowed.rows[g]!.group : groups[g]!) as RepoGroup<T>;
     const { shared, own, worktree } = groupTexts(group);
     const members = group.members;
-    // Which words the repository's name covers is the same for every member: read once per group.
-    const unshared = words.filter((word) => !shared.includes(word));
-    const matches = (index: number) => unshared.every((word) => own[index]!.includes(word));
-    // Named by its own text: a word the repository's name alone does not cover.
-    const named = (index: number) => unshared.some((word) => worktree(index).includes(word));
+    unshared.length = 0;
+    for (let w = 0; w < words.length; w += 1) {
+      const word = words[w]!;
+      if (!shared.includes(word)) unshared.push(word);
+    }
+    if (unshared.length === 0) {
+      // Every word matched the repository's shared name: group matches, no worktree is named beyond it.
+      if (members.length > 0) rows.push({ group, worktrees: [] });
+      continue;
+    }
     let any = false;
-    for (let index = 0; index < members.length && !any; index++) any = matches(index);
-    if (!any) continue;
     const worktrees: T[] = [];
-    for (let index = 0; index < members.length; index++)
-      if (members[index] !== group.lead && matches(index) && named(index)) worktrees.push(members[index]!);
-    rows.push({ group, worktrees });
+    for (let index = 0; index < members.length; index += 1) {
+      const ownText = own[index]!;
+      let matched = true;
+      for (let w = 0; w < unshared.length; w += 1) {
+        if (!ownText.includes(unshared[w]!)) {
+          matched = false;
+          break;
+        }
+      }
+      if (!matched) continue;
+      any = true;
+      const member = members[index]!;
+      if (member === group.lead) continue;
+      const wtText = worktree(index);
+      for (let w = 0; w < unshared.length; w += 1) {
+        if (wtText.includes(unshared[w]!)) {
+          worktrees.push(member);
+          break;
+        }
+      }
+    }
+    if (any) rows.push({ group, worktrees });
   }
+  if (!history) {
+    history = [];
+    shownRepoQueryCache.set(groups, history);
+  }
+  history.push({ lower, words, rows });
+  if (history.length > SHOWN_REPO_HISTORY) history.shift();
   return rows;
 }
 

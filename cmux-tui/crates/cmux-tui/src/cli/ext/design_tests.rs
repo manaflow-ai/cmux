@@ -244,3 +244,147 @@ fn the_design_check_gallery_fixture_records_this_check() {
         Value::Object(current)
     );
 }
+
+#[test]
+fn native_frames_and_shapes_need_usable_dimensions() {
+    for frame in [
+        json!("full"),
+        json!({"w": 16}),
+        json!({"width": -1}),
+        json!({"height": "100%"}),
+        json!({"minWidth": "infinity"}),
+        json!({"minHeight": 80, "maxHeight": 20}),
+        json!({"width": 42, "maxWidth": 32}),
+        json!({"height": 42, "minHeight": 48}),
+    ] {
+        let ops = scene(&[("Text", json!({"text": "Pin", "frame": frame}))]);
+        assert_eq!(checks(&ops, Surface::Other), ["frame"], "{frame}");
+    }
+    let shapes = scene(&[
+        ("Rectangle", json!({"frame": {"width": 44}})),
+        ("Circle", json!({"size": -1})),
+        ("Capsule", json!({"size": "wide"})),
+    ]);
+    assert_eq!(checks(&shapes, Surface::Other), ["shape-size"; 3]);
+    let good = scene(&[
+        ("Circle", json!({"size": 24})),
+        ("Line", json!({})),
+        ("Rectangle", json!({"frame": {"minHeight": 12, "maxWidth": "infinity"}})),
+        ("Text", json!({"frame": {"width": 28, "alignment": "trailing"}, "position": null})),
+    ]);
+    assert!(checks(&good, Surface::Other).is_empty());
+}
+
+fn layered(frame: Value, position: Value) -> Value {
+    json!([
+        {"op":"create","id":"z","type":"ZStack","props":{"frame":frame}},
+        {"op":"create","id":"g","type":"Group"},
+        {"op":"create","id":"list","type":"ForEach"},
+        {"op":"create","id":"pin","type":"Text","props":{"text":"Pin","position":position}},
+        {"op":"children","id":"z","children":["g"]},
+        {"op":"children","id":"g","children":["list"]},
+        {"op":"children","id":"list","children":["pin"]},
+        {"op":"root","id":"z"}
+    ])
+}
+
+#[test]
+fn positioned_children_need_a_sizing_layer_or_both_axes() {
+    let center = json!({"x": 0.5, "unit": "fraction"});
+    for frame in [
+        Value::Null,
+        json!({}),
+        json!({"width": 240}),
+        json!({"height": 160}),
+        json!({"width": 0, "height": 10}),
+        json!({"maxWidth": "infinity", "maxHeight": 80}),
+    ] {
+        let ops = layered(frame, center.clone());
+        assert_eq!(checks(&ops, Surface::Other), ["layer-size"]);
+    }
+    for frame in [json!({"width": 240, "height": 160}), json!({"minWidth": 120, "minHeight": 80})] {
+        assert!(checks(&layered(frame, center.clone()), Surface::Other).is_empty());
+    }
+    let ops = layered(Value::Null, Value::Null);
+    assert!(checks(&ops, Surface::Other).is_empty());
+    let place = json!([{"op":"update","id":"pin","props":{"position":center}}]);
+    let clear = json!([{"op":"update","id":"pin","props":{"position":null}}]);
+    let remove = json!([{"op":"remove","id":"pin"}]);
+    let findings = check(&[&ops, &place], Surface::Other);
+    assert!(findings.iter().any(|f| f.check == "layer-size" && f.fix.contains("unpositioned")));
+    assert!(check(&[&ops, &place, &clear], Surface::Other).is_empty());
+    assert!(check(&[&ops, &place, &remove], Surface::Other).is_empty());
+}
+
+#[test]
+fn position_checks_parent_units_and_center_coordinates() {
+    let ops = scene(&[("Text", json!({"text":"Pin"}))]);
+    let later = json!([{"op":"update","id":"n0","props":{"position":{"x":1}}}]);
+    let findings = check(&[&ops, &later], Surface::Other);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.check == "position" && f.node.as_deref() == Some("Text text=\"Pin\""))
+    );
+    let frame = json!({"width": 240, "height": 160});
+    for pos in [
+        json!({}),
+        json!(true),
+        json!({"x":"50%"}),
+        json!({"top":4}),
+        json!({"y":2, "unit":"pixels"}),
+        json!({"x":-0.1,"unit":"fraction"}),
+        json!({"y":1.1,"unit":"fraction"}),
+    ] {
+        assert_eq!(checks(&layered(frame.clone(), pos), Surface::Other), ["position"]);
+    }
+    for pos in
+        [json!({"x":-8}), json!({"y":10,"unit":"points"}), json!({"x":0,"y":1,"unit":"fraction"})]
+    {
+        assert!(checks(&layered(frame.clone(), pos), Surface::Other).is_empty());
+    }
+}
+
+#[test]
+fn layer_order_follows_the_final_inline_children_once() {
+    let ops = layered(Value::Null, Value::Null);
+    let background = json!([
+        {"op":"create","id":"b","type":"Particles","props":{"frame":null}},
+        {"op":"children","id":"z","children":["b","g"]}
+    ]);
+    assert!(check(&[&ops, &background], Surface::Other).is_empty());
+    let change = json!([
+        {"op":"children","id":"g","children":["list","g"]},
+        {"op":"children","id":"z","children":["g","b"]},
+        {"op":"update","id":"b","props":{"position":{"y":0}}},
+        {"op":"update","id":"z","props":{"alignment":"leading"}}
+    ]);
+    let findings = check(&[&ops, &background, &change], Surface::Other);
+    assert_eq!(
+        findings.iter().map(|f| f.check).collect::<Vec<_>>(),
+        ["layer-alignment", "position", "layer-order"]
+    );
+    let fix = json!([
+        {"op":"update","id":"z","props":{"alignment":"center"}},
+        {"op":"update","id":"b","props":{"frame":{"width":8,"height":8}}}
+    ]);
+    assert!(check(&[&ops, &background, &change, &fix], Surface::Other).is_empty());
+}
+
+#[test]
+fn native_pane_sizing_rules_do_not_reject_widget_tile_layouts() {
+    let ops = layered(Value::Null, json!({"x": 8}));
+    assert!(!checks(&ops, Surface::Widget).contains(&"layer-size"));
+    let widget = scene(&[
+        ("VStack", json!({"frame":{"minHeight":"infinity","maxHeight":"infinity"}})),
+        ("Capsule", json!({"frame":{"width":4,"maxHeight":"infinity"}})),
+    ]);
+    assert!(checks(&widget, Surface::Widget).is_empty());
+    assert_eq!(checks(&widget, Surface::Other), ["frame", "shape-size"]);
+    let nested = json!([
+        {"op":"create","id":"outer","type":"VStack"},
+        {"op":"children","id":"outer","children":["z"]},
+        {"op":"root","id":"outer"}
+    ]);
+    assert!(check(&[&ops, &nested], Surface::Other).iter().any(|f| f.check == "layer-size"));
+}

@@ -27,7 +27,7 @@ import cmux_tui_linux_retry_plan as retry_plan  # noqa: E402
 
 
 def build_steps() -> list[dict]:
-    jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+    jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"]
     return jobs["build"]["steps"]
 
 

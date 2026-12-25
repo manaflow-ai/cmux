@@ -77,12 +77,15 @@ public nonisolated struct ClassicImportPreviewStrings: Equatable, Sendable {
     }
 
     /// "today at 1:47 PM", "yesterday at 9:05 AM", else "Nov 3, 2026 at 1:47 PM", inside a sentence.
+    private static let makeSavedWhenFormatter: @Sendable () -> DateFormatter = {
+        let f = DateFormatter(); f.locale = .autoupdatingCurrent; f.timeZone = .autoupdatingCurrent
+        f.dateStyle = .medium; f.timeStyle = .short; f.doesRelativeDateFormatting = true
+        f.formattingContext = .middleOfSentence; return f
+    }
+
     public static func savedWhen(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        formatter.doesRelativeDateFormatting = true
-        formatter.formattingContext = .middleOfSentence
+        let dict = Thread.current.threadDictionary, key = "cmux.ClassicImportPreviewStrings.savedWhen"
+        let formatter = (dict[key] as? DateFormatter) ?? { let f = makeSavedWhenFormatter(); dict[key] = f; return f }()
         return formatter.string(from: date)
     }
 

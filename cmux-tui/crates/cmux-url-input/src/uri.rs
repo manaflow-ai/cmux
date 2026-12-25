@@ -34,47 +34,53 @@ pub(crate) struct Parts<'a> {
     pub query: Option<&'a str>,
 }
 
-fn is_unreserved(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '~')
+#[inline]
+fn is_unreserved_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~')
 }
 
-fn is_sub_delim(c: char) -> bool {
-    matches!(c, '!' | '$' | '&' | '\'' | '(' | ')' | '*' | '+' | ',' | ';' | '=')
+#[inline]
+fn is_sub_delim_byte(b: u8) -> bool {
+    matches!(b, b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*' | b'+' | b',' | b';' | b'=')
 }
 
-fn is_gen_delim(c: char) -> bool {
-    matches!(c, ':' | '/' | '?' | '#' | '[' | ']' | '@')
+#[inline]
+fn is_gen_delim_byte(b: u8) -> bool {
+    matches!(b, b':' | b'/' | b'?' | b'#' | b'[' | b']' | b'@')
 }
 
-/// Every character in `text` is `allowed` or starts a `%HH` escape.
-fn valid_component(text: &str, allowed: impl Fn(char) -> bool) -> bool {
+#[inline]
+fn is_pchar_byte(b: u8) -> bool {
+    is_unreserved_byte(b) || is_sub_delim_byte(b) || matches!(b, b':' | b'@')
+}
+
+/// Every byte in `text` is `allowed` (ASCII) or starts a `%HH` escape.
+#[inline]
+fn valid_component(text: &str, allowed: impl Fn(u8) -> bool) -> bool {
     let bytes = text.as_bytes();
-    let mut index = 0;
-    for (offset, c) in text.char_indices() {
-        if offset < index {
-            continue;
-        }
-        if c == '%' {
-            let hex = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_hexdigit);
-            if !(hex(offset + 1) && hex(offset + 2)) {
+    let mut i = 0usize;
+    while let Some(&b) = bytes.get(i) {
+        if b == b'%' {
+            let ok = bytes.get(i.saturating_add(1)).is_some_and(u8::is_ascii_hexdigit)
+                && bytes.get(i.saturating_add(2)).is_some_and(u8::is_ascii_hexdigit);
+            if !ok {
                 return false;
             }
-            index = offset + 3;
-        } else if !allowed(c) {
+            i = i.saturating_add(3);
+        } else if allowed(b) {
+            i = i.saturating_add(1);
+        } else {
             return false;
         }
     }
     true
 }
 
-fn is_pchar(c: char) -> bool {
-    is_unreserved(c) || is_sub_delim(c) || matches!(c, ':' | '@')
-}
-
+#[inline]
 fn valid_scheme(scheme: &str) -> bool {
-    let mut chars = scheme.chars();
-    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    let mut bytes = scheme.bytes();
+    bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
 }
 
 fn valid_ip_literal(literal: &str) -> bool {
@@ -85,7 +91,7 @@ fn valid_ip_literal(literal: &str) -> bool {
         return !version.is_empty()
             && version.bytes().all(|b| b.is_ascii_hexdigit())
             && !rest.is_empty()
-            && rest.chars().all(|c| is_unreserved(c) || is_sub_delim(c) || c == ':');
+            && rest.bytes().all(|b| is_unreserved_byte(b) || is_sub_delim_byte(b) || b == b':');
     }
     literal.parse::<std::net::Ipv6Addr>().is_ok()
 }
@@ -106,7 +112,7 @@ fn valid_host_port(host_port: &str) -> Option<(&str, &str)> {
         (host_port.strip_suffix(rest)?, port)
     } else {
         let (host, port) = host_port.split_once(':').unwrap_or((host_port, ""));
-        if !valid_component(host, |c| is_unreserved(c) || is_sub_delim(c)) {
+        if !valid_component(host, |b| is_unreserved_byte(b) || is_sub_delim_byte(b)) {
             return None;
         }
         (host, port)
@@ -125,7 +131,9 @@ pub(crate) fn parse_strict(text: &str) -> Option<Parts<'_>> {
         let (authority, rest) = split_before(authority_and_rest, |c| matches!(c, '/' | '?' | '#'));
         let host_port = match authority.rsplit_once('@') {
             Some((userinfo, host_port)) => {
-                if !valid_component(userinfo, |c| is_unreserved(c) || is_sub_delim(c) || c == ':') {
+                if !valid_component(userinfo, |b| {
+                    is_unreserved_byte(b) || is_sub_delim_byte(b) || b == b':'
+                }) {
                     return None;
                 }
                 host_port
@@ -139,18 +147,54 @@ pub(crate) fn parse_strict(text: &str) -> Option<Parts<'_>> {
     };
     let (before_fragment, fragment) = split_before(rest, |c| c == '#');
     let (path, query) = split_before(before_fragment, |c| c == '?');
-    let query_or_fragment = |c: char| is_pchar(c) || matches!(c, '/' | '?');
-    let valid = valid_component(path, |c| is_pchar(c) || c == '/')
+    let query_or_fragment = |b: u8| is_pchar_byte(b) || matches!(b, b'/' | b'?');
+    let valid = valid_component(path, |b| is_pchar_byte(b) || b == b'/')
         && valid_component(query.strip_prefix('?').unwrap_or(""), query_or_fragment)
         && valid_component(fragment.strip_prefix('#').unwrap_or(""), query_or_fragment);
     valid.then_some(Parts { scheme, host, path, port, query: query.strip_prefix('?') })
 }
 
-fn push_percent_encoded(out: &mut String, c: char) {
-    let mut buffer = [0u8; 4];
-    for byte in c.encode_utf8(&mut buffer).bytes() {
-        push_percent_byte(out, byte);
+fn encode_lenient_bytes(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut encoded = String::with_capacity(text.len().saturating_add(8));
+    let mut i = 0usize;
+    while let Some(&b) = bytes.get(i) {
+        let keep = if b == b'%' {
+            bytes.get(i.saturating_add(1)).is_some_and(u8::is_ascii_hexdigit)
+                && bytes.get(i.saturating_add(2)).is_some_and(u8::is_ascii_hexdigit)
+        } else {
+            is_unreserved_byte(b) || is_sub_delim_byte(b) || is_gen_delim_byte(b)
+        };
+        if keep {
+            let start = i;
+            i = i.saturating_add(if b == b'%' { 3 } else { 1 });
+            while let Some(&next) = bytes.get(i) {
+                if next == b'%' {
+                    if bytes.get(i.saturating_add(1)).is_some_and(u8::is_ascii_hexdigit)
+                        && bytes.get(i.saturating_add(2)).is_some_and(u8::is_ascii_hexdigit)
+                    {
+                        i = i.saturating_add(3);
+                    } else {
+                        break;
+                    }
+                } else if is_unreserved_byte(next)
+                    || is_sub_delim_byte(next)
+                    || is_gen_delim_byte(next)
+                {
+                    i = i.saturating_add(1);
+                } else {
+                    break;
+                }
+            }
+            if let Some(slice) = text.get(start..i) {
+                encoded.push_str(slice);
+            }
+        } else {
+            push_percent_byte(&mut encoded, b);
+            i = i.saturating_add(1);
+        }
     }
+    encoded
 }
 
 /// `URL(string:)`: the text when it is valid, else the text with every
@@ -160,57 +204,54 @@ pub(crate) fn parse_lenient(text: &str) -> Option<String> {
     if parse_strict(text).is_some() {
         return Some(text.to_string());
     }
-    let bytes = text.as_bytes();
-    let mut encoded = String::with_capacity(text.len() + 8);
-    for (offset, c) in text.char_indices() {
-        let hex = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_hexdigit);
-        let keep = if c == '%' {
-            hex(offset + 1) && hex(offset + 2)
-        } else {
-            is_unreserved(c) || is_sub_delim(c) || is_gen_delim(c)
-        };
-        if keep {
-            encoded.push(c);
-        } else {
-            push_percent_encoded(&mut encoded, c);
-        }
-    }
+    let encoded = encode_lenient_bytes(text);
     parse_strict(&encoded).is_some().then_some(encoded)
 }
 
 /// `CharacterSet.urlPathAllowed`: no `;`, `?`, `#` or `%`.
-fn is_path_allowed(c: char) -> bool {
-    c.is_ascii_alphanumeric()
+#[inline]
+fn is_path_allowed_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
         || matches!(
-            c,
-            '!' | '$'
-                | '&'
-                | '\''
-                | '('
-                | ')'
-                | '*'
-                | '+'
-                | ','
-                | '-'
-                | '.'
-                | '/'
-                | ':'
-                | '='
-                | '@'
-                | '_'
-                | '~'
+            b,
+            b'!' | b'$'
+                | b'&'
+                | b'\''
+                | b'('
+                | b')'
+                | b'*'
+                | b'+'
+                | b','
+                | b'-'
+                | b'.'
+                | b'/'
+                | b':'
+                | b'='
+                | b'@'
+                | b'_'
+                | b'~'
         )
 }
 
 /// `URL(filePath: path).absoluteString` for an absolute path.
 pub(crate) fn file_url(path: &str) -> String {
-    let mut out = String::with_capacity(path.len() + 8);
+    let mut out = String::with_capacity(path.len().saturating_add(8));
     out.push_str("file://");
-    for c in path.chars() {
-        if is_path_allowed(c) {
-            out.push(c);
+    let bytes = path.as_bytes();
+    let mut i = 0usize;
+    while let Some(&b) = bytes.get(i) {
+        if is_path_allowed_byte(b) {
+            let start = i;
+            i = i.saturating_add(1);
+            while bytes.get(i).is_some_and(|&next| is_path_allowed_byte(next)) {
+                i = i.saturating_add(1);
+            }
+            if let Some(slice) = path.get(start..i) {
+                out.push_str(slice);
+            }
         } else {
-            push_percent_encoded(&mut out, c);
+            push_percent_byte(&mut out, b);
+            i = i.saturating_add(1);
         }
     }
     out
@@ -236,14 +277,20 @@ pub struct UrlParts {
 
 /// The parts of `text` read the way `URL(string:)` reads it (characters the grammar never allows
 /// are percent-encoded first); `None` when `URL(string:)` gives nil or the URL has no scheme.
-pub fn url_parts(text: &str) -> Option<UrlParts> {
-    let url = parse_lenient(text)?;
-    let parts = parse_strict(&url)?;
-    Some(UrlParts {
+fn owned_parts(parts: Parts<'_>) -> UrlParts {
+    UrlParts {
         scheme: parts.scheme.to_string(),
         host: parts.host.map(str::to_string),
         port: if parts.port.is_empty() { None } else { parts.port.parse().ok() },
         path: parts.path.to_string(),
         query: parts.query.map(str::to_string),
-    })
+    }
+}
+
+pub fn url_parts(text: &str) -> Option<UrlParts> {
+    if let Some(parts) = parse_strict(text) {
+        return Some(owned_parts(parts));
+    }
+    let encoded = encode_lenient_bytes(text);
+    parse_strict(&encoded).map(owned_parts)
 }

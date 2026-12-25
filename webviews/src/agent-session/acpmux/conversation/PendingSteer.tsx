@@ -41,7 +41,7 @@ export function PendingSteer({
   children?: ReactNode;
 }) {
   const t = useT();
-  const { unsteer } = useContext(TurnActionsContext);
+  const { unsteer, canStepNow } = useContext(TurnActionsContext);
   const newest = useContext(NewestSteerContext);
   const chat = useContext(SteerChatContext);
   const [sending, setSending] = useState(false);
@@ -68,9 +68,15 @@ export function PendingSteer({
   const covered = newest !== undefined && !isNewest && row.at <= (sent.coveredAt.get(chat) ?? Number.NEGATIVE_INFINITY);
   // The transcript virtualizes rows: a remount must not offer an accepted send again.
   const queuedNow = waiting && !ownSent && !covered;
+  const sendingNow = Boolean(promptId && sent.sending.has(promptId));
+  // Harnesses without Claude Code's steer controls (`backgroundsWork === false`: Antigravity,
+  // Codex, OpenCode) cannot withdraw a steer or interrupt the current step via `_acpmux/step_now`.
+  // Draw the normal sent-message footer instead of a no-op Send now with no Edit/Delete controls,
+  // while still showing "Sending…" if a queue-to-steer handoff is in flight.
+  const hasSteerControls = Boolean(unsteer) || canStepNow !== false;
+  if (queuedNow && !sendingNow && !hasSteerControls) return children ?? null;
   if (!queuedNow && !onItsWay) return children ?? null;
   if (queuedNow && !promptId) return null;
-  const sendingNow = Boolean(promptId && sent.sending.has(promptId));
   const busy = sending || sendingNow;
   const offersSendNow = !queuedNow || newest === undefined || newest === row.id;
   const act = (name: string) => window.cmuxAcpmuxActions?.[name]?.({ rowId: row.id, rowIds: [row.id] });

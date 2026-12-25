@@ -1,0 +1,21 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>css/index.html</title>
+<script>
+window.__expected = 9; window.__checks = []; window.__checksExpected = 2;
+</script>
+<link rel="stylesheet" href="../assets/css/main.css">
+<style>
+@import url("../assets/css/extra.css");
+.extra { background: url(../assets/img/green.png); }
+</style></head>
+<body>
+<p class="boxfont">BOX FONT woff</p>
+<p class="boxttf">BOX FONT ttf</p>
+<div class="striped" style="height:16px"></div>
+<div class="extra" style="height:16px"></div>
+<div style="height:16px;background-image:url(&quot;../assets/img/yellow.png&quot;)"></div>
+<script>document.fonts.ready.then(function () {
+  if (document.fonts.check('16px CmuxFixtureBox')) __checks.push('font-woff');
+  if (document.fonts.check('16px CmuxFixtureBoxTTF')) __checks.push('font-ttf'); });</script>
+</body></html>

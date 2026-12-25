@@ -554,3 +554,21 @@ tests/test_ci_workflow_file_size.py (480,000 bytes):
 - pack-nightly-dmg-kit's "Restore pinned Node 22 from the CI cache bucket" (`&restore-pinned-node-22`): setup-node on a Mac with no copy in its tool cache reads GitHub's version manifest; when that request is dropped the action exits 0 with nothing on PATH (run 49626987645: "Attempting to download 22.23.4..." and nothing more, then the pack step's `command -v node` ended the job with a bare exit 1). The restore puts the pinned Node in the tool cache first, so setup-node reads nothing; the check after it installs Node itself (nodejs.org, sha256 checked) or fails the step by name.
 
 - nightly-next-one's "Package unsigned app for signer shadow": The shadow signs what x64 signs: the app after the channel identity (x58) and the SSH manifest (x59), so its bundle id, helper names and server helper match the live app's. Inline (sync), so no process remains when the cert enters at x61.
+
+## note-57
+
+Comments moved out of `.github/workflows/nightly.yml` to keep it under its size budget
+(tests/test_ci_workflow_file_size.py), each with the line it sat above:
+
+- Only the no-checkout signer must admit this run's scripts before cleanup. (above `if: &admitted-keychain-cleanup always() && (github.job == 'nightly-next-one' || env.CMUX_SIGNER_INPUTS_ADMITTED == 'true')`)
+- Requires a verified app; the standalone runner has no builder job. (above `- name: Stop when no prebuilt app arrived (the signer does not compile)`)
+- Restore only, no save: docs/ci/nightly-workflow-notes.md#note-15 (above `- &one-zig-cache`)
+- The verified app supplies the arm64 helper and license trees. (above `- name: Install Zig`)
+- The standalone runner brings its own client; only the companion is needed here. (above `- name: Fetch the resolved cmux-tui tree companions`)
+- Only a failed-job retry retains the first attempt's resolved build. (above `- name: Download the encrypted Nightly checkpoint`)
+- A newer feed under the publish lease retires this push. Keep equal builds and recovery artifacts. (above `if: >-`)
+- The builder has a Mac; a slow optional lookup yields to its local build. (above `- &inline-helper-reuse`)
+- Prepare can read an exact tree or build it locally. Zero keeps one bounded probe per lookup. (above `CMUX_TUI_TREE_SELF_REQUEST_WAIT_SECONDS: &prepare-no-wait ${{ needs.decide.outputs.rc_prepare && '0' || '' }}`)
+- No checkout cleans a reused workspace. Even a failed download must leave no old keychain script. (above `# A runner's _work can point to a mounted volume. Compare directory identities and stay in cwd.`)
+- A runner's _work can point to a mounted volume. Compare directory identities and stay in cwd. (above `ws="${GITHUB_WORKSPACE:?}"`)
+- The pinned overlay replaces both scripts in .publish-tooling while Bash is reading them. (above `stage=$(mktemp -d "$RUNNER_TEMP/warm-checkout.XXXXXXXX")`)

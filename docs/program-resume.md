@@ -211,8 +211,10 @@ Running it without building shell source:
    no shell parsing. It runs as the shell's foreground job, so ^Z, job control
    and direnv-style prompt hooks behave as for a typed command.
 
-The shell must be POSIX (sh, bash, zsh, dash, ksh); otherwise nothing is
-typed and the marker line shows the command, escaped. The tab is the same
+The shell must read the command as written: a POSIX shell (sh, bash, zsh,
+dash, ksh) or fish; otherwise nothing is typed and the marker line shows the
+command, escaped. A new shell that marks no prompt (macOS's /bin/bash) is
+typed to once its line editor reads the terminal and nobody typed there. The tab is the same
 tab: the L2 respawn keeps the terminal id, tab id, name, pane and position
 (behavior test `a_crash_resumes_the_program_in_its_original_tab_and_adds_no_tab`),
 and it is the one in-place mechanism the lost-session recovery uses too.

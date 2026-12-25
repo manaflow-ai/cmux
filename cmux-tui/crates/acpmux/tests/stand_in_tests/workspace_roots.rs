@@ -141,7 +141,7 @@ async fn a_web_session_may_start_in_a_workspace_folder_the_person_set() {
 
 /// The agent and model the person's app picked last for a new chat reach a
 /// remote device through `_acpmux/harnesses` (`lastPicks`), so the phone's
-/// New Agent Chat starts where the Mac's does. Only the person sets them;
+/// New Agent Chat starts where the Mac's does (agent, model, folder, mode). Only the person sets them;
 /// a malformed set changes nothing.
 #[tokio::test]
 async fn the_apps_last_new_chat_picks_reach_a_remote_device() {
@@ -154,6 +154,10 @@ async fn the_apps_last_new_chat_picks_reach_a_remote_device() {
         "lastAgent": "codex",
         "global": {"harness": "codex", "model": "gpt-5.5"},
         "folders": [{"folder": "/Users/p/proj", "harness": "claude", "model": "claude-opus-5-5"}],
+        // The folder the app last started a chat in, and its mode per agent: a phone's New Agent
+        // Chat opens with both, as the Mac's New Tab does.
+        "startedFolder": "/Users/p/proj",
+        "modes": [{"harness": "claude", "mode": "bypassPermissions"}],
     });
     let r = web.call("_acpmux/new_chat_picks_set", picks.clone()).await;
     assert_eq!(r["error"]["data"]["reason"], "permission.person_required", "{r}");
@@ -167,8 +171,20 @@ async fn the_apps_last_new_chat_picks_reach_a_remote_device() {
     assert!(app.call("_acpmux/new_chat_picks_set", bad).await.get("error").is_some());
     let bad = json!({"folders": [{"folder": "proj", "harness": "claude", "model": "m"}]});
     assert!(app.call("_acpmux/new_chat_picks_set", bad).await.get("error").is_some());
+
     let kept = web.call("_acpmux/harnesses", json!({})).await;
     assert_eq!(kept["result"]["lastPicks"], picks, "{kept}");
+    // A relative started folder or a mode naming no mode is dropped alone; the picks stay.
+    let mut partly = picks.clone();
+    partly["startedFolder"] = json!("proj");
+    partly["modes"] = json!([{"harness": "claude"}, {"harness": "codex", "mode": "agent"}]);
+    let r = app.call("_acpmux/new_chat_picks_set", partly).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let after = web.call("_acpmux/harnesses", json!({})).await;
+    let shown = &after["result"]["lastPicks"];
+    assert!(shown.get("startedFolder").is_none(), "{shown}");
+    assert_eq!(shown["modes"], json!([{"harness": "codex", "mode": "agent"}]), "{shown}");
+    assert_eq!(shown["global"], picks["global"], "{shown}");
 }
 
 /// Saved prompts are the person's library: a Web client or an agent on the unix socket may list

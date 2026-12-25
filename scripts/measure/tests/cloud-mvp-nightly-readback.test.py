@@ -12,9 +12,12 @@ Run: python3 -I scripts/measure/tests/cloud-mvp-nightly-readback.test.py
 """
 import importlib.util
 import json
+import multiprocessing
+import os
 import plistlib
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -45,7 +48,94 @@ class FakeCua:
         return self.state
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class CloudFirstSendTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is CloudFirstSendTest:
+            _ensure_fork_pool()
+
+    @_fork_case("CloudFirstSendTest")
     def test_prepare_stages_credentials_under_the_copy_state_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp).resolve()
@@ -82,6 +172,7 @@ class CloudFirstSendTest(unittest.TestCase):
             e2e.write_mac_session.assert_called_with(store, "fixture")
             self.assertEqual((folder / "token-store-path").read_text().strip(), store)
 
+    @_fork_case("CloudFirstSendTest")
     def test_the_published_build_and_its_source_both_have_to_match(self):
         source = "5357e4a7e8d4c65ba9d919fd6254a32bd464ff5c"
         build = "4848082832201"
@@ -91,18 +182,22 @@ class CloudFirstSendTest(unittest.TestCase):
         self.assertIsNone(rb.nightly_commit(info, "4848082832202", source))
         self.assertIsNone(rb.nightly_commit(info, build, source[:12]))
 
+    @_fork_case("CloudFirstSendTest")
     def test_the_folder_picker_and_single_send_after_the_isolated_daemon_exits(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.check_first_send(Path(tmp).resolve(), "first-send-reconnect")
 
+    @_fork_case("CloudFirstSendTest")
     def test_the_timing_proof_measures_setup_and_reply_without_disconnecting(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.check_first_send(Path(tmp).resolve(), "cloud-start-timing")
 
+    @_fork_case("CloudFirstSendTest")
     def test_managed_first_uses_cloud_default_without_opening_a_picker(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.check_first_send(Path(tmp).resolve(), "managed-first-send")
 
+    @_fork_case("CloudFirstSendTest")
     def test_folder_selection_requires_a_complete_cloud_composer_before_send(self):
         for case, status, reason in [
             ("wrong parent", 1, "folder=False"),
@@ -352,6 +447,12 @@ class CloudFirstSendTest(unittest.TestCase):
 
 
 class ReadTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is ReadTest:
+            _ensure_fork_pool()
+
+    @_fork_case("ReadTest")
     def test_refused_action_stops_without_exposing_the_driver_payload(self):
         def refused(tool, args):
             return {"status": "refused", "refusal": {"message": "private account"}}
@@ -362,6 +463,7 @@ class ReadTest(unittest.TestCase):
         self.assertIn("refused click", str(failure.exception))
         self.assertNotIn("private account", str(failure.exception))
 
+    @_fork_case("ReadTest")
     def test_unindexed_structured_row_keeps_the_markdown_click_target(self):
         fake = FakeCua({"elements": [{"role": "AXRow", "label": "Cloud"}],
                         "tree_markdown": '- [4] AXRow "Cloud"', "snapshot_id": "latest"})
@@ -370,6 +472,7 @@ class ReadTest(unittest.TestCase):
             rb.click_control(1, 7, "Cloud")
         self.assertEqual(fake.calls[-1], ("click", {"pid": 1, "window_id": 7, "element_token": "latest:4"}))
 
+    @_fork_case("ReadTest")
     def test_markdown_value_and_description_keep_their_own_click_target(self):
         for row in ('- [4] AXRow "Location" = "Cloud"', '- [4] AXRow (Cloud)'):
             fake = FakeCua({"elements_complete": False, "truncated": False, "snapshot_id": "current",
@@ -379,6 +482,7 @@ class ReadTest(unittest.TestCase):
                 rb.click_control(1, 7, "Cloud")
                 self.assertEqual(fake.calls[-1], ("click", {"pid": 1, "window_id": 7, "element_token": "current:4"}))
 
+    @_fork_case("ReadTest")
     def test_missing_control_uses_the_walk_not_the_structured_element_subset(self):
         for metadata, error in [({"truncated": False, "nodes_pending": 0}, rb.ProductFailure),
                                 ({"truncated": True}, rb.RigFailure), ({"nodes_pending": 2}, rb.RigFailure),
@@ -392,6 +496,7 @@ class ReadTest(unittest.TestCase):
                 self.assertNotIn("private account", str(failure.exception))
                 self.assertEqual([tool for tool, _ in fake.calls], ["get_window_state"])
 
+    @_fork_case("ReadTest")
     def test_missing_control_requires_a_complete_read_and_no_visible_match(self):
         for label, cut, error in [("Cloud", False, rb.RigFailure), ("This Mac", True, rb.RigFailure),
                                   ("This Mac", False, rb.ProductFailure)]:
@@ -412,12 +517,14 @@ class ReadTest(unittest.TestCase):
         finally:
             rb.lkr.cua = old
 
+    @_fork_case("ReadTest")
     def test_every_tree_read_asks_for_the_walk_budget_and_the_tree(self):
         _, calls = self.read({"elements": []})
         args = [a for tool, a in calls if tool == "get_window_state"][0]
         self.assertEqual(args["timeout_ms"], 8000)
         self.assertTrue(args["include_accessibility_tree"])
 
+    @_fork_case("ReadTest")
     def test_structured_content_and_unindexed_markdown_rows_are_read(self):
         seen, _ = self.read({"structuredContent": {
             "elements": [{"role": "AXTextArea", "label": "Type a question", "element_index": 3}],
@@ -427,6 +534,7 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(sum(1 for e in seen if e.get("label") == "Type a question"), 1)  # indexed once, not twice
         self.assertGreater(rb.LAST_READ["markdown"], 0)
 
+    @_fork_case("ReadTest")
     def test_markdown_only_rows_keep_their_index_so_the_composer_is_clickable(self):
         # Run 46164486946: `elements` empty, every row from tree_markdown, composer on screen yet "no composer field".
         fake = FakeCua({"elements": [], "tree_markdown": MARKDOWN, "snapshot_id": "latest"})
@@ -441,12 +549,14 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(fake.calls[-1][1], {"pid": 1, "window_id": 7, "element_token": "latest:3"})
         self.assertFalse(rb.clickable(next(e for e in seen if e["role"] == "AXGroup")))  # no [N]: not clickable
 
+    @_fork_case("ReadTest")
     def test_an_error_is_kept_and_an_empty_tree_is_the_rigs(self):
         seen, _ = self.read({"error": "exit 1: AX API disabled"})
         self.assertIn("AX API disabled", rb.read_note())
         with self.assertRaises(rb.RigFailure):
             rb.require_tree(seen, "launch")
 
+    @_fork_case("ReadTest")
     def test_a_page_without_its_composer_is_the_rigs_and_a_read_page_without_runs_on_the_products(self):
         def chat(state):
             fake = FakeCua(state)
@@ -465,6 +575,7 @@ class ReadTest(unittest.TestCase):
                                {"role": "AXButton", "label": "This Mac", "element_index": 4}]})
 
 
+    @_fork_case("ReadTest")
     def test_the_plan_is_read_from_the_server_and_named_in_the_failure(self):
         """Run 46205074618 failed "no Runs On" with no plan value, so the account and the app could not be told apart."""
         import io
@@ -496,6 +607,7 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(rb.plan_text(plan), "none (plan_id None, max_size None)")
         self.assertTrue(rb.plan_text({"error": "no backend"}).startswith("unread (no backend"))
 
+    @_fork_case("ReadTest")
     def test_a_refusal_with_the_apps_team_is_named_not_dropped(self):
         """Run 46247726750: the plan read active only without the team header (team None) while the app, which sends
         x-cmux-team, hid Runs On; the team read's refusal was dropped, so the line could not say why."""
@@ -528,6 +640,7 @@ class ReadTest(unittest.TestCase):
                                              'answered HTTP 403: {"error":"not a member"}')
         self.assertNotIn("tok", json.dumps(plan))
 
+    @_fork_case("ReadTest")
     def test_a_stack_team_is_sent_as_the_apps_backend_team_id(self):
         """Run 46256755950: auth.status's team_id is the Stack team UUID; the read sent it raw and met "x-cmux-team must
         name a team id", a 403 the app (identity.rs team_header) never meets. The read sends the backend id the app does."""
@@ -587,6 +700,7 @@ class ReadTest(unittest.TestCase):
         finally:
             rb.nodes, rb.press, rb.dump, rb.lkr.cua, rb.time.sleep = old
 
+    @_fork_case("ReadTest")
     def test_the_running_chat_turns_autocloud_off_and_back_on(self):
         step = self.toggle(["Local", "Auto"])
         self.assertNotIn("failure", step)
@@ -596,27 +710,32 @@ class ReadTest(unittest.TestCase):
         self.assertIsNotNone(step["off"]["face_s"])
         self.assertIsNotNone(step["on"]["face_s"])
 
+    @_fork_case("ReadTest")
     def test_a_menu_without_local_is_a_failure_the_step_keeps(self):
         step = self.toggle(["Auto"])
         self.assertIn("no 'Local' row", step["failure"])
         self.assertNotIn("off", step)
 
+    @_fork_case("ReadTest")
     def test_the_copy_launches_with_the_accessibility_switch(self):
         script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
         self.assertIn('CMUX_NEXT_ACCESSIBILITY=1 "$side" launch', script)
         side = (ROOT / "scripts/cmux-next/side-instance.sh").read_text()
         self.assertIn("--env CMUX_NEXT_ACCESSIBILITY=1", side)
 
+    @_fork_case("ReadTest")
     def test_the_copy_and_cli_share_an_isolated_state_root(self):
         script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
         self.assertIn('CMUX_NEXT_STATE_ROOT="$CMUX_SIDE_ROOT/state"', script)
         self.assertIn('mkdir -m 700 "$CMUX_NEXT_STATE_ROOT"', script)
         self.assertIn('--bundle-env "CMUX_NEXT_STATE_ROOT=$CMUX_NEXT_STATE_ROOT"', script)
 
+    @_fork_case("ReadTest")
     def test_the_copy_bundles_the_cloud_release_flag(self):
         script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
         self.assertIn("--bundle-env CMUX_FEATURE_FLAGS=cloud-environments-release=true", script)
 
+    @_fork_case("ReadTest")
     def test_sentinel_only_models_stop_the_rig_before_the_ui_flow(self):
         script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
         self.assertIn("grep -c 'models\\.empty'", script)
@@ -630,6 +749,12 @@ class CleanupTest(unittest.TestCase):
     daemon kept writing under side/state/.../cmux-next/builds after `side stop`, so one rm -rf answered "Directory not
     empty" and every signed run exited 3, the rig's, over whatever the product step said."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is CleanupTest:
+            _ensure_fork_pool()
+
+
     def remove_work(self):
         import re
         script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
@@ -637,11 +762,13 @@ class CleanupTest(unittest.TestCase):
         self.assertIsNotNone(match, "the readback has no remove_work() for its own work folder")
         return match.group(0)
 
+    @_fork_case("CleanupTest")
     def test_cleanup_removes_the_work_folder_through_remove_work(self):
         script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
         self.assertIn('remove_work "$work" || cleanup_status=1', script)
         self.assertNotIn('rm -rf "$work" || cleanup_status=1', script)
 
+    @_fork_case("CleanupTest")
     def test_a_writer_still_running_from_the_folder_does_not_fail_the_removal(self):
         import subprocess
         import time
@@ -666,6 +793,7 @@ class CleanupTest(unittest.TestCase):
                 if writer.poll() is None:
                     writer.kill()
 
+    @_fork_case("CleanupTest")
     def test_the_report_keeps_the_folder_miss_outline(self):
         script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
         self.assertIn('"$out"/outline-*.txt', script)
@@ -675,26 +803,42 @@ class KeychainLocked(unittest.TestCase):
     """Run 46226940184 (cmux11s): the install token mint answered keychain(-25308) and the missing Runs On control was
     called a product failure. A locked Keychain is the rig's; any other gate cause stays the product's."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is KeychainLocked:
+            _ensure_fork_pool()
+
+
     RUN_46226940184 = {"auth": {"signed_in": True, "error": None}, "machines": {"loaded": False, "count": 0,
         "last_error": "cloud.machine.list answered credential.mint_failed, which it does not declare: this Mac could "
                       "not mint its cmux install token: keychain(-25308: User interaction is not allowed.)", "error": None}}
 
+    @_fork_case("KeychainLocked")
     def test_a_locked_keychain_is_the_rigs(self):
         self.assertIn("-25308", rb.keychain_locked(self.RUN_46226940184))
 
+    @_fork_case("KeychainLocked")
     def test_another_gate_cause_is_not(self):
         gate = {"auth": {"signed_in": True}, "machines": {"loaded": True, "last_error": None}}
         self.assertEqual("", rb.keychain_locked(gate))
         gate = {"auth": {"signed_in": True}, "machines": {"loaded": False, "last_error": "owner.unreachable"}}
         self.assertEqual("", rb.keychain_locked(gate))
 
+    @_fork_case("KeychainLocked")
     def test_the_step_makes_its_own_keychain_before_launch_scoped_to_its_home(self):
         script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
         self.assertLess(script.index("step_keychain ||"), script.index('"$side" launch'))
         self.assertIn('CFFIXED_USER_HOME="${CFFIXED_USER_HOME:-$home}"', script)
         self.assertIn("not replacing it", script)
 
+
 class AppTrustTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is AppTrustTest:
+            _ensure_fork_pool()
+
+    @_fork_case("AppTrustTest")
     def test_a_missing_provider_names_the_app_and_daemon_signatures_and_the_relay_log(self):
         """Run 46228594848 failed "needs the cmux Mac app connected" with no word on which side's proof was refused."""
         import tempfile
@@ -730,6 +874,7 @@ class AppTrustTest(unittest.TestCase):
         self.assertIn("not the verified app connection", gate["cause"])
         self.assertTrue(any(a[0] == "log" and "processID == 9" in " ".join(a) for a in calls))
 
+    @_fork_case("AppTrustTest")
     def test_a_loaded_list_reads_no_trust(self):
         old = rb.lkr.rpc
         rb.lkr.rpc = lambda sock, method, timeout=0: {"signed_in": True} if method == "auth.status" else {"loaded": True, "machines": []}
@@ -748,6 +893,7 @@ class AppTrustTest(unittest.TestCase):
         finally:
             rb.lkr.rpc, rb.plan_answer = old_rpc, old_answer
 
+    @_fork_case("AppTrustTest")
     def test_the_plan_answer_is_the_apps_last_log_line(self):
         log = ("t0 plan read failed: offline\n"
                "t1 [app.cloud] plan: unreadable state=none pays=false\n")
@@ -755,12 +901,14 @@ class AppTrustTest(unittest.TestCase):
         self.assertEqual(rb.plan_answer(None, "t2 plan: pro state=active pays=true\nt3 plan read failed: offline")["read_error"], "offline")
         self.assertIsNone(rb.plan_answer(None, "t4 plan: pro pays=true"))  # a build before state= in the line
 
+    @_fork_case("AppTrustTest")
     def test_a_team_with_no_plan_is_the_rigs(self):
         # Run 46240302232: signed in, list loaded, no Runs On; the page's gate wants plan_state active (autoCloud.ts).
         gate = self.gate_with_plan({"state": "none", "id": None, "read_error": None})
         self.assertTrue(gate.get("rig"))
         self.assertIn("plan_state none", gate["cause"])
 
+    @_fork_case("AppTrustTest")
     def test_an_active_plan_or_an_unread_one_is_not_the_rigs(self):
         for plan in ({"state": "active", "id": "pro", "read_error": None},
                      {"state": "unknown", "id": None, "read_error": "offline"}, None):
@@ -768,9 +916,16 @@ class AppTrustTest(unittest.TestCase):
             self.assertFalse(gate.get("rig"), plan)
         self.assertIn("assumed, not read", self.gate_with_plan(None)["cause"])
 
+
 class WindowPickTest(unittest.TestCase):
     """Run 46245369027: Cmd-N and the window shot went to a window that was not the one on screen (an all-white shot,
     the person's window still on its terminal). The pick takes an on-screen window first, then the key one."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is WindowPickTest:
+            _ensure_fork_pool()
+
 
     def pick(self, windows):
         old = rb.lkr.cua
@@ -780,27 +935,34 @@ class WindowPickTest(unittest.TestCase):
         finally:
             rb.lkr.cua = old
 
+    @_fork_case("WindowPickTest")
     def test_a_larger_off_screen_window_loses_to_the_one_on_screen(self):
         self.assertEqual(self.pick([
             {"window_id": 83, "is_on_screen": False, "bounds": {"width": 1200, "height": 800}},
             {"window_id": 72, "is_on_screen": True, "bounds": {"width": 1100, "height": 720}}]), 72)
 
+    @_fork_case("WindowPickTest")
     def test_the_key_window_wins_among_those_on_screen(self):
         self.assertEqual(self.pick([
             {"window_id": 5, "is_on_screen": True, "bounds": {"width": 1400, "height": 900}},
             {"window_id": 6, "is_on_screen": True, "is_key": True, "bounds": {"width": 1100, "height": 720}}]), 6)
 
+    @_fork_case("WindowPickTest")
     def test_no_on_screen_field_keeps_the_largest(self):
         self.assertEqual(self.pick([
             {"window_id": 1, "bounds": {"width": 300, "height": 200}},
             {"window_id": 2, "bounds": {"width": 1100, "height": 720}}]), 2)
 
+    @_fork_case("WindowPickTest")
     def test_the_composer_miss_names_where_cmd_n_went(self):
         step = {"cmd_n_window": 83, "windows": [rb.window_brief(
             {"window_id": 83, "title": "", "is_on_screen": False, "bounds": {"width": 1100, "height": 720}})]}
         note = rb.windows_note(step)
         self.assertIn("window 83", note)
         self.assertIn("'on_screen': False", note)
+
+
+_FORK_CLASSES.update({"CloudFirstSendTest": CloudFirstSendTest, "ReadTest": ReadTest, "CleanupTest": CleanupTest, "KeychainLocked": KeychainLocked, "AppTrustTest": AppTrustTest, "WindowPickTest": WindowPickTest})
 
 
 if __name__ == "__main__":

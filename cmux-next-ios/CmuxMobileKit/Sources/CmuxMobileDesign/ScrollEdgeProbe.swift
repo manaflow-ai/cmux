@@ -18,6 +18,7 @@ import UIKit
 /// - `bar`: each navigation bar or toolbar on screen.
 ///
 /// A tap on it hides every top and bottom edge effect on screen; the next tap shows them again.
+@available(iOS 26, *)
 public final class ScrollEdgeProbe: UIView {
     public static let enabled = CommandLine.arguments.contains("-cmux-scroll-edge-probe")
 
@@ -135,6 +136,7 @@ public final class ScrollEdgeProbe: UIView {
 }
 
 /// Installs ``ScrollEdgeProbe`` in the window that shows it (a `.background` of the root view).
+@available(iOS 26, *)
 public struct ScrollEdgeProbeAnchor: UIViewRepresentable {
     public init() {}
 

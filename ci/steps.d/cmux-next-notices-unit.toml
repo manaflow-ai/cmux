@@ -1,0 +1,44 @@
+# Pure-Python third-party notices tool unit suites (from .github/workflows/cmux-next-notices.yml;
+# complements ci/steps.d/ghostty-vt-notices-data.toml).
+[step.cmux-next-notices-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suites over notice tooling; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 240
+title = "cmux-next third-party notices tool unit suites"
+about = "run pure-Python notices tool unittests (cmux-next-notices.yml)"
+needs = []
+inputs = [
+  "ci/steps.d/cmux-next-notices-unit.toml",
+  "cmux-tui/build-support/notices/**",
+  "cmux-tui/dist/scripts/package_notices.py",
+  "cmux-tui/dist/scripts/test_package_notices.py",
+  "scripts/cmux-next/notices/**",
+  "scripts/install-zig-ci.sh",
+  "tests/test_install_zig_ci_reviewed_version.py",
+  ".github/workflows/cmux-next-notices.yml",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+python3 cmux-tui/build-support/notices/test_rust_notices.py
+python3 cmux-tui/build-support/notices/test_license_match.py
+python3 scripts/cmux-next/notices/test_compose_notices.py
+python3 cmux-tui/build-support/notices/ghostty/test_ghostty_vendored.py
+python3 cmux-tui/build-support/notices/ghostty/test_shell_integration_notices.py
+python3 cmux-tui/build-support/notices/browser-host/test_browser_host_js_notices.py
+python3 cmux-tui/build-support/notices/browser-host/test_linux_release_notices.py
+python3 scripts/cmux-next/notices/test_ghostty_themes_notice.py
+python3 scripts/cmux-next/notices/test_ghostty_source_archive.py
+python3 scripts/cmux-next/notices/test_vt_link_graph.py
+python3 cmux-tui/dist/scripts/test_package_notices.py
+python3 tests/test_install_zig_ci_reviewed_version.py
+python3 cmux-tui/build-support/notices/toolchains/test_toolchain_notices.py
+python3 scripts/cmux-next/notices/test_ios_source_archive.py
+'''

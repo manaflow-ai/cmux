@@ -299,10 +299,29 @@ async fn chat(hub: &Arc<Hub>, key: &str) -> Result<Value, RpcError> {
     }))
 }
 
+/// Cap on cached per-account model lists kept in memory.
+const MAX_KEPT_ACCOUNTS: usize = 128;
+
 /// An account's own model list, by account id: when read and the ids it listed.
 fn kept() -> &'static Mutex<HashMap<String, (Instant, Vec<String>)>> {
     static KEPT: OnceLock<Mutex<HashMap<String, (Instant, Vec<String>)>>> = OnceLock::new();
     KEPT.get_or_init(Default::default)
+}
+
+fn record_kept_models(
+    map: &mut HashMap<String, (Instant, Vec<String>)>,
+    id: String,
+    now: Instant,
+    ids: Vec<String>,
+) {
+    map.retain(|_, (at, _)| now.saturating_duration_since(*at) < MODELS_KEPT);
+    if !map.contains_key(&id)
+        && map.len() >= MAX_KEPT_ACCOUNTS
+        && let Some(oldest) = map.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone())
+    {
+        map.remove(&oldest);
+    }
+    map.insert(id, (now, ids));
 }
 
 /// `entry`'s models marked for an account whose own list is `listed`: a model it does not list
@@ -394,10 +413,8 @@ pub(super) async fn models(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
                     }
                 }
                 if let Some(ids) = &read {
-                    kept()
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(id.to_owned(), (Instant::now(), ids.clone()));
+                    let mut map = kept().lock().unwrap_or_else(|e| e.into_inner());
+                    record_kept_models(&mut map, id.to_owned(), Instant::now(), ids.clone());
                 }
                 read
             }

@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 import CmuxNextWakeups
 
 /// The window's display frames (``FrameClient`` on its ``FrameScheduler``).

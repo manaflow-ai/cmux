@@ -333,6 +333,18 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     await done();
   });
 
+  test("the window controls minimize or skip the tour", async () => {
+    const { root, sent, done } = await mount(payload({ stageIndex: 0, stage: "splash" }));
+    try {
+      await expectSends(sent, root.querySelector<HTMLButtonElement>(".imm-theater-light-min")!, "minimizeTheater");
+      await expectSends(sent, root.querySelector<HTMLButtonElement>(".imm-theater-light-close")!, "finish", {
+        completed: false,
+      });
+    } finally {
+      await done();
+    }
+  });
+
   test("splash: Get Started renders without any scrubber or Dev controls", async () => {
     const { root, sent, done } = await mount(payload({ stageIndex: 0, stage: "splash" }));
     const start = button(root, "imm-bb-hero-cta", "Get Started↵");

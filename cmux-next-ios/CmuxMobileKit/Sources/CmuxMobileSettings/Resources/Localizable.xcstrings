@@ -15,6 +15,20 @@
         "ja": {"stringUnit": {"state": "translated", "value": "診断情報を共有"}}
       }
     },
+    "mobile.diagnostics.onByDefault": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "On by default for cmux team accounts and cmux INTERNAL until you turn it off. Reports from cmux team accounts include the account ID."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Für cmux-Teamkonten und cmux INTERNAL standardmäßig aktiviert, bis du es ausschaltest. Berichte von cmux-Teamkonten enthalten die Konto-ID."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Activé par défaut pour les comptes de l’équipe cmux et cmux INTERNAL jusqu’à ce que vous le désactiviez. Les rapports des comptes de l’équipe cmux incluent l’identifiant du compte."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مُفعّل افتراضيًا لحسابات فريق cmux وcmux INTERNAL حتى توقفه. تتضمن التقارير من حسابات فريق cmux معرّف الحساب."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Activado de forma predeterminada en las cuentas del equipo de cmux y en cmux INTERNAL hasta que lo desactives. Los informes de las cuentas del equipo de cmux incluyen el ID de la cuenta."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "cmux 團隊帳號和 cmux INTERNAL 預設開啟，直到你將其關閉。來自 cmux 團隊帳號的報告包含帳號 ID。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "cmux 团队账号和 cmux INTERNAL 默认开启，直到你将其关闭。来自 cmux 团队账号的报告包含账号 ID。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux 팀 계정과 cmux INTERNAL에서는 끌 때까지 기본적으로 켜져 있습니다. cmux 팀 계정의 보고서에는 계정 ID가 포함됩니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux チームのアカウントと cmux INTERNAL では、オフにするまでデフォルトでオンです。cmux チームのアカウントからのレポートにはアカウント ID が含まれます。"}}
+      }
+    },
     "mobile.diagnostics.policy": {
       "extractionState": "manual",
       "localizations": {
@@ -713,6 +727,48 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "取消"}},
         "ko": {"stringUnit": {"state": "translated", "value": "취소"}},
         "ja": {"stringUnit": {"state": "translated", "value": "キャンセル"}}
+      }
+    },
+    "mobile.settings.browser.openDefaultFooter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Every browser tab follows this, open ones too. A tab you move with Open on %@ or Mirror from Mac stays put."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gilt für jeden Browser-Tab, auch offene. Ein Tab, den du mit „Open on %@“ oder „Mirror from Mac“ verschiebst, bleibt dort."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chaque onglet suit ce réglage, même ceux déjà ouverts. Un onglet déplacé avec « Open on %@ » ou « Mirror from Mac » reste en place."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تتبع كل علامات التبويب هذا الإعداد، حتى المفتوحة. علامة تنقلها بـ«Open on %@» أو «Mirror from Mac» تبقى مكانها."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cada pestaña sigue este ajuste, también las abiertas. Una pestaña que muevas con «Open on %@» o «Mirror from Mac» se queda ahí."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "每個瀏覽器分頁都依此設定，包括已開啟的。用「Open on %@」或「Mirror from Mac」移動的分頁會留在原處。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "每个浏览器标签页都按此设置，包括已打开的。用“Open on %@”或“Mirror from Mac”移动的标签页会留在原处。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "열린 탭을 포함해 모든 브라우저 탭에 적용됩니다. \"Open on %@\" 또는 \"Mirror from Mac\"으로 옮긴 탭은 그대로 유지됩니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "開いているタブを含め、すべてのブラウザタブに適用されます。「Open on %@」または「Mirror from Mac」で移したタブはそのままです。"}}
+      }
+    },
+    "mobile.settings.appIcon.header": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "App Icon"}},
+        "de": {"stringUnit": {"state": "translated", "value": "App-Symbol"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Icône de l’app"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أيقونة التطبيق"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Icono de la app"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "App 圖像"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "App 图标"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "앱 아이콘"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Appアイコン"}}
+      }
+    },
+    "mobile.settings.appIcon.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Automatic follows your Home Screen: light, dark, tinted or clear. The others keep their look; a tinted or clear Home Screen still restyles every icon."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Automatisch folgt deinem Home-Bildschirm: hell, dunkel, getönt oder klar. Die anderen behalten ihr Aussehen; ein getönter oder klarer Home-Bildschirm gestaltet trotzdem jedes Symbol um."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Automatique suit votre écran d’accueil : clair, sombre, teinté ou transparent. Les autres gardent leur apparence ; un écran d’accueil teinté ou transparent modifie quand même chaque icône."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "«تلقائي» يتبع شاشتك الرئيسية: فاتحة أو داكنة أو ملوّنة أو شفافة. تحتفظ الأيقونات الأخرى بمظهرها، لكن الشاشة الرئيسية الملوّنة أو الشفافة تعيد تنسيق كل أيقونة."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Automático sigue tu pantalla de inicio: clara, oscura, tintada o transparente. Los demás mantienen su aspecto; una pantalla de inicio tintada o transparente cambia igualmente el estilo de todos los iconos."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "「自動」會跟隨主畫面：淺色、深色、著色或透明。其他圖像保持原樣；著色或透明的主畫面仍會改變每個圖像的樣式。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "“自动”跟随主屏幕：浅色、深色、着色或透明。其他图标保持原样；着色或透明的主屏幕仍会改变每个图标的样式。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "자동은 홈 화면을 따릅니다: 라이트, 다크, 색조 또는 투명. 나머지는 모양을 유지하지만, 색조 또는 투명 홈 화면에서는 모든 아이콘의 스타일이 바뀝니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "「自動」はホーム画面に合わせます：ライト、ダーク、色合い、クリア。ほかのアイコンは見た目を保ちますが、色合いまたはクリアのホーム画面ではすべてのアイコンのスタイルが変わります。"}}
       }
     }
   },

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Keeps cards away while it lasts.
 public nonisolated enum HoverSuppression: String, Hashable, Sendable, CaseIterable {

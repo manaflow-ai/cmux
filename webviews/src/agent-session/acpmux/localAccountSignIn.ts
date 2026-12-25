@@ -61,6 +61,7 @@ function methodMissing(error: unknown): boolean {
 export function pageToOpen(reply: unknown): string | undefined {
   const started = parseSignInStart(reply);
   if (!started) return undefined;
+  if ((reply as SignInStartWire).opensItself === true) return undefined;
   if (started.way.kind === "approve") return autoSignIn((reply as SignInStartWire).autoUrl)?.url ?? started.url;
   return started.url;
 }

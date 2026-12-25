@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '90e9d2639bff46393e8e2ce482f98068ed4487a932290509b25b8363356451a2'
+IR_SHA256 = '075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8'
 
 
 @dataclass(frozen=True)
@@ -3744,6 +3744,19 @@ COMMANDS = {
         None,
         {
             'title': CommandFieldMetadata(None, None),
+        },
+    ),
+    'set-workspace-label': CommandMetadata(
+        'set-workspace-label',
+        'control',
+        12,
+        'workspace-label-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'key': CommandFieldMetadata(None, None),
+            'label': CommandFieldMetadata(None, None),
+            'workspace': CommandFieldMetadata(None, None),
         },
     ),
     'set-workspace-metadata': CommandMetadata(

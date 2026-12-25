@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Browser profiles that keep nothing on disk: the store of an incognito
 /// window (plans/cmux-next/data-model.md, section 5). One profile id names

@@ -6,6 +6,12 @@ use std::time::{Duration, Instant};
 pub trait Clock: Send + Sync {
     /// Blocks the calling worker thread for `d`.
     fn sleep(&self, d: Duration);
+
+    /// Wall-clock waits can use the chat's interruptible condition variable.
+    /// Virtual clocks advance on their own schedule.
+    fn uses_wall_time(&self) -> bool {
+        false
+    }
 }
 
 /// Real time.
@@ -13,6 +19,10 @@ pub trait Clock: Send + Sync {
 pub struct SystemClock;
 
 impl Clock for SystemClock {
+    fn uses_wall_time(&self) -> bool {
+        true
+    }
+
     fn sleep(&self, d: Duration) {
         std::thread::sleep(d);
     }

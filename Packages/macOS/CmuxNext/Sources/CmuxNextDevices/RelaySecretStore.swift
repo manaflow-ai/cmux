@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 public import CmuxNextCompat
 import Security
 
@@ -38,9 +38,9 @@ public struct KeychainRelaySecretStore: RelaySecretStore {
         do { data = try keychain.read(account) } catch let failure as DeviceIdentity.Failure where Self.missingEntitlement(failure) {
             data = try? legacy?.read(account)
         } catch { data = nil }
-        if let data { return try? JSONDecoder().decode(RelaySecret.self, from: data) }
+        if let data { return try? JSONCoders.decode(RelaySecret.self, from: data) }
         // An earlier build's file keychain item: move it over.
-        guard let legacy, let old = try? legacy.read(account), let secret = try? JSONDecoder().decode(RelaySecret.self, from: old) else {
+        guard let legacy, let old = try? legacy.read(account), let secret = try? JSONCoders.decode(RelaySecret.self, from: old) else {
             return nil
         }
         if (try? keychain.write(old, account: account)) != nil { try? legacy.delete(account) }
@@ -48,7 +48,7 @@ public struct KeychainRelaySecretStore: RelaySecretStore {
     }
 
     public func save(_ secret: RelaySecret, relayID: String) {
-        guard let data = try? JSONEncoder().encode(secret) else { return }
+        guard let data = try? JSONCoders.encode(secret) else { return }
         let account = "relay-\(relayID)"
         do {
             try keychain.write(data, account: account)

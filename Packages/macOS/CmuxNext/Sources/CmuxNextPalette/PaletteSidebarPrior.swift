@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// How much a Go to Workspace row's place in the sidebar lifts it: the top row most, halving every
 /// ``halfRank`` rows down (Lawrence 2026-11-05: "account for how far up the sidebar something is").

@@ -74,6 +74,10 @@ use std::sync::atomic::AtomicU64;
 /// person's (`server/requests/person_stop.rs`).
 pub(crate) const PERSON_STOP_FEATURE: &str = "personStop";
 
+#[path = "cancel_text.rs"]
+mod text;
+pub(crate) use text::{PROMPT_FEATURE, STEER_FEATURE, TEXT_FEATURE, conditional};
+
 /// How long a cancelled turn waits for its agent's answer before acpmux ends it.
 const CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -159,16 +163,24 @@ pub(super) fn forced_answer(restarted: bool) -> Value {
     json!({"stopReason": "cancelled", "_meta": {"acpmux": mux}})
 }
 
+pub(super) use text::CancelScopes;
+
 /// Whether a Stop is ending turn `turn_id` (it reads `stopping`, or acpmux ended it already):
 /// another agent's message does not go into it (`steer_end.rs` `steer_turn`, `inbox.rs`).
 pub(super) fn is_stopping(session: &Session, turn_id: &str) -> bool {
-    session.stopping.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(turn_id)
-        || forced_turn(session, turn_id)
+    session.marked_stopping(turn_id) || forced_turn(session, turn_id)
 }
 
 /// Whether acpmux ended turn `turn_id` itself, its agent never answering the Stop.
 pub(super) fn forced_turn(session: &Session, turn_id: &str) -> bool {
     session.cancel_forced_turn.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(turn_id)
+}
+
+/// A queued interrupt can be withdrawn before its stop. The continuation
+/// logged by a chat move belongs to the destination and never queues here.
+enum Replacement<'a> {
+    Queued(&'a str),
+    Move(&'a str),
 }
 
 impl Hub {
@@ -228,7 +240,13 @@ impl Hub {
             .filter(|q| q.goes_in_by_itself())
             .map(|q| {
                 // One sent now waits too: the Stop came after it.
-                (q.held, q.sent_now) = (true, false);
+                (q.held, q.sent_now, q.steer) = (true, false, false);
+                session
+                    .steer_now
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .step
+                    .remove(&q.prompt_id);
                 q.prompt_id.clone()
             })
             .collect();
@@ -401,7 +419,9 @@ impl Hub {
         // `CancelCascadeInvocation` a second time (agy refuses with "executor is already
         // canceling"), do not fall back to `session/cancel` (`ForceStopCascadeTree`, which
         // kills its subagents), and never restart its process. End only acpmux's turn.
-        if delivered.as_ref().is_some_and(|d| d.kind == CancelKind::MainOnly) {
+        if session.main_only_stop(&current.turn_id)
+            || delivered.as_ref().is_some_and(|d| d.kind == CancelKind::MainOnly)
+        {
             self.spare_stopped_agent(&session, &turn, &current, "main_only");
             return;
         }
@@ -421,7 +441,7 @@ impl Hub {
         let sid = session.read_meta(|m| m.agent_session_id.clone());
         if delivered.is_none()
             && let Some(sid) = sid.as_deref()
-            && Self::cancel_main_only(&session, &child, sid).await
+            && self.cancel_main_only(&session, &child, sid).await
         {
             Self::record_cancel_delivered(&session, &current, CancelKind::MainOnly);
             self.spare_stopped_agent(&session, &turn, &current, "main_only");
@@ -620,7 +640,7 @@ impl Hub {
         if let Some(stopped) = self.stop_in_terminal(session).await {
             return stopped;
         }
-        self.cancel_preserving_queued(session, None).await
+        self.cancel_matching(session, None, None).await
     }
 
     /// Cancel exactly a workflow's accepted prompt. A completed prompt never retargets the
@@ -653,6 +673,10 @@ impl Hub {
                 "a cancelled prompt's stop: {}",
                 e.message
             );
+        } else {
+            // Queue admission may have won between the first removal and
+            // the durable prompt fence. No new fallback can join after it.
+            self.remove_queued(session, prompt);
         }
     }
 
@@ -660,31 +684,72 @@ impl Hub {
     /// prompts, a prompt promoted with Send now included, except `replacement` (an interrupt's
     /// own prompt); other agents' messages are held, never dropped (`hold_agent_messages`).
     /// Any other Stop withdraws nothing: the queue runs on once the turn ends.
-    pub(super) async fn cancel_preserving_queued(
+    pub(super) async fn cancel_turn_for_replacement(
         self: &Arc<Self>,
         session: &Arc<Session>,
-        replacement: Option<&str>,
-    ) -> Result<(), RpcError> {
-        self.cancel_matching(session, replacement, None).await
+        turn_id: &str,
+        prompt_id: &str,
+    ) {
+        let replacement = Replacement::Queued(prompt_id);
+        if let Err(e) = self.cancel_matching(session, Some((turn_id, replacement)), None).await {
+            tracing::warn!(session = %session.id, "interrupt for a queued prompt: {}", e.message);
+        }
+    }
+
+    pub(super) async fn cancel_turn_for_move(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        turn_id: &str,
+        prompt_id: &str,
+    ) {
+        let replacement = Replacement::Move(prompt_id);
+        if let Err(e) = self.cancel_matching(session, Some((turn_id, replacement)), None).await {
+            tracing::warn!(session = %session.id, "interrupt for a chat move: {}", e.message);
+        }
     }
 
     async fn cancel_matching(
         self: &Arc<Self>,
         session: &Arc<Session>,
-        replacement: Option<&str>,
+        target: Option<(&str, Replacement<'_>)>,
         expected_prompt: Option<&str>,
     ) -> Result<(), RpcError> {
+        let replacement = match &target {
+            Some((_, Replacement::Queued(id))) => {
+                // Load a cold stop index outside both critical sections.
+                self.prompt_is_stopped(session, id)?;
+                Some(*id)
+            }
+            Some((_, Replacement::Move(id))) => Some(*id),
+            None => None,
+        };
         // Match and fence while holding the turn identity lock. A workflow's stale
         // child record must not cancel a queued/person turn that replaced its prompt.
         let turn = {
+            // Queue edits and Stop-index hydration can wait for the journal,
+            // and a journal writer can wait for turn. Always take turn last.
+            let _queue = if let Some((_, Replacement::Queued(id))) = &target {
+                let queue = session.queue.lock().unwrap_or_else(|e| e.into_inner());
+                if !queue.iter().any(|q| q.prompt_id == *id && q.sent_now)
+                    || self.prompt_is_stopped(session, id)?
+                {
+                    return Ok(());
+                }
+                Some(queue)
+            } else {
+                None
+            };
             let turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
             if expected_prompt
                 .is_some_and(|expected| turn.as_ref().is_none_or(|turn| turn.prompt_id != expected))
+                || target.is_some_and(|(expected, _)| {
+                    turn.as_ref().is_none_or(|t| t.turn_id != expected)
+                })
             {
                 return Ok(());
             }
             // First: a prompt about to be written sees it (`turns.rs`).
-            session.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            session.record_cancel(turn.as_ref().map(|t| t.turn_id.as_str()));
             // Asked for: the newest stop is this one, not one acpmux made (`cut_cause.rs`).
             super::cut_cause::clear(session);
             // A start that waits to be tried again ends its wait (`start_retry.rs`).
@@ -848,12 +913,13 @@ impl Hub {
         // re-probe `cancel_main_only` or risk falling back to `session/cancel` (`ForceStopCascadeTree`).
         let already_main_only = !compacting
             && turn.as_ref().is_some_and(|turn| {
-                Self::cancel_delivered_for(session, turn)
-                    .is_some_and(|d| d.kind == CancelKind::MainOnly)
+                session.main_only_stop(&turn.turn_id)
+                    || Self::cancel_delivered_for(session, turn)
+                        .is_some_and(|d| d.kind == CancelKind::MainOnly)
             });
         let sent = if unwritten || already_main_only {
             Ok(())
-        } else if !compacting && Self::cancel_main_only(session, &child, &sid).await {
+        } else if !compacting && self.cancel_main_only(session, &child, &sid).await {
             // Antigravity: its main agent stops, its subagents run on (`antigravity_stop.rs`).
             if let Some(turn) = turn.as_ref() {
                 Self::record_cancel_delivered(session, turn, CancelKind::MainOnly);

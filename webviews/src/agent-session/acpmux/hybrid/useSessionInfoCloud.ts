@@ -10,8 +10,28 @@ import { placeActions } from "../place/usePlace";
 import { useCloudToggleOn } from "./useCloudToggleOn";
 import type { SessionInfoCloudControl } from "./SessionInfoCloud";
 
+/** Most cloud hybrid keep-count replies retained in LRU order. */
+export const MAX_KEEP_COUNT_CACHE = 64;
+
 const keepCountCache = new Map<string, KeepCount>();
 const keepCountInFlight = new Map<string, Promise<KeepCount | undefined>>();
+
+function rememberKeepCount(key: string, count: KeepCount): void {
+  keepCountCache.delete(key);
+  keepCountCache.set(key, count);
+  while (keepCountCache.size > MAX_KEEP_COUNT_CACHE) {
+    keepCountCache.delete(keepCountCache.keys().next().value!);
+  }
+}
+
+export function keepCountCacheStats(): { entries: number } {
+  return { entries: keepCountCache.size };
+}
+
+export function resetKeepCountCacheForTest(): void {
+  keepCountCache.clear();
+  keepCountInFlight.clear();
+}
 
 function keepCountKey(plan: string | null, kept: number, on: boolean): string {
   return JSON.stringify([plan, kept, on]);
@@ -19,14 +39,18 @@ function keepCountKey(plan: string | null, kept: number, on: boolean): string {
 
 function readKeepCount(key: string, params: Record<string, unknown>): Promise<KeepCount | undefined> {
   const cached = keepCountCache.get(key);
-  if (cached) return Promise.resolve(cached);
+  if (cached) {
+    keepCountCache.delete(key);
+    keepCountCache.set(key, cached);
+    return Promise.resolve(cached);
+  }
   const existing = keepCountInFlight.get(key);
   if (existing) return existing;
   const request = callNative<unknown>("cloud.hybrid.keepCount", params)
     .then(keepCountOf)
     .catch(() => undefined)
     .then((count) => {
-      if (count) keepCountCache.set(key, count);
+      if (count) rememberKeepCount(key, count);
       return count;
     })
     .finally(() => keepCountInFlight.delete(key));
@@ -81,6 +105,8 @@ export function useSessionInfoCloud(
     };
     const cached = keepCountCache.get(countKey);
     if (cached) {
+      keepCountCache.delete(countKey);
+      keepCountCache.set(countKey, cached);
       setLoadedKeepCount({ key: countKey, value: cached });
       return;
     }

@@ -161,6 +161,14 @@ public nonisolated enum AcpmuxHarnessMethod: String, Sendable, CaseIterable {
     case claudeLoginStatus = "_acpmux/agent_login/status"
     case claudeLoginLogout = "_acpmux/agent_login/logout"
 
+    /// Whether acpmux requires a proved-person socket connection for this method.
+    var requiresPersonProof: Bool {
+        switch self {
+        case .routeAdd, .routeRemove, .routeTest: true
+        default: false
+        }
+    }
+
     /// Doctor starts the harness and sends one prompt; a registry refresh fetches over HTTPS; a
     /// health check runs each harness's `--version` and may ask npm and Homebrew for the newest.
     var deadline: Duration {
@@ -202,7 +210,10 @@ public nonisolated enum AcpmuxHarnessMethod: String, Sendable, CaseIterable {
 extension AcpmuxEnvironment {
     /// One harness operation. Throws ``AcpmuxRPCError``: a daemon refusal (an older daemon
     /// answers `isMethodMissing`), or `isUnreachable` when no daemon runs.
-    public nonisolated func harness(_ method: AcpmuxHarnessMethod, params: [String: any Sendable] = [:]) async throws -> Data {
+    @concurrent public nonisolated func harness(_ method: AcpmuxHarnessMethod, params: [String: any Sendable] = [:]) async throws -> Data {
+        if method.requiresPersonProof {
+            return try await personHarness(method, params: params)
+        }
         do {
             let result = try await AcpmuxStatusClient.call(socketPath: socketPath, method: method.rawValue, params: params,
                                                            deadline: method.deadline, detailed: true)
@@ -216,7 +227,7 @@ extension AcpmuxEnvironment {
     /// `text`, empty when the reply has none. When the named harness cannot answer here (no profile
     /// by that id, no headless mode, its CLI not installed), `fallback` is asked instead: a profile id
     /// differs per machine (`claude-cr`, a wrapper), so a caller names its preference and a fallback.
-    public nonisolated func completionText(params: [String: any Sendable],
+    @concurrent public nonisolated func completionText(params: [String: any Sendable],
                                            fallback: [String: any Sendable]? = nil) async throws -> String {
         let data: Data
         do {

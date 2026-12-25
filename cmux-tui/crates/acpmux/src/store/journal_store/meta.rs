@@ -58,10 +58,10 @@ pub(super) const KIND_META_PATCH: u16 = 7;
 const SAW_FILE: u8 = 1;
 /// The key `session.json` keeps the LSN of the image it holds under (absent without the journal):
 /// the replay never writes an older image over a newer one.
-const JOURNAL_LSN_KEY: &str = "journalLsn";
+pub(super) const JOURNAL_LSN_KEY: &str = "journalLsn";
 /// The key beside it with the id of the journal that gave the LSN, as 16 hex digits (a string: a
 /// JSON reader may keep a number only to 2^53).
-const JOURNAL_ID_KEY: &str = "journalId";
+pub(super) const JOURNAL_ID_KEY: &str = "journalId";
 
 #[cfg(test)]
 type SettleHold = (String, std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
@@ -166,7 +166,7 @@ pub(super) struct FileStamp {
 }
 
 impl FileStamp {
-    fn of(meta: &std::fs::Metadata) -> Self {
+    pub(super) fn of(meta: &std::fs::Metadata) -> Self {
         Self { ino: file_id(meta), modified_ns: nanos(meta.modified()), len: meta.len() }
     }
 }
@@ -183,7 +183,7 @@ enum SessionFile {
 }
 
 /// A journal id as `session.json` keeps it.
-fn journal_id_text(id: u64) -> String {
+pub(super) fn journal_id_text(id: u64) -> String {
     format!("{id:016x}")
 }
 
@@ -224,24 +224,14 @@ fn session_file(dir: &Path, journal: u64) -> std::io::Result<SessionFile> {
     })
 }
 
-/// The image `dir`'s `session.json` holds when this journal (`journal`) wrote it: its LSN and the
-/// image as compact JSON, without the journal's keys. `None` for any other file, or none.
-fn journaled_image(dir: &Path, journal: u64) -> Option<(Lsn, Vec<u8>)> {
-    let path = dir.join("session.json");
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut crate::config::private_state_file(&path).ok()?, &mut bytes)
-        .ok()?;
-    let mut object: serde_json::Map<String, Value> = serde_json::from_slice(&bytes).ok()?;
-    let lsn = object.remove(JOURNAL_LSN_KEY)?.as_u64().filter(|lsn| *lsn > 0)?;
-    let id = object.remove(JOURNAL_ID_KEY)?;
-    (id.as_str() == Some(journal_id_text(journal).as_str())).then_some(())?;
-    Some((lsn, serde_json::to_vec(&object).ok()?))
-}
-
-/// The stamp of `dir`'s `session.json` for a save's record: one `lstat`, no read. `None` when
-/// there is none, or when it does not stat (a file there at the replay then counts as moved on).
-fn saw_file(dir: &Path) -> Option<FileStamp> {
-    crate::home_fs::symlink_metadata(dir.join("session.json")).ok().map(|meta| FileStamp::of(&meta))
+#[derive(Clone)]
+pub(super) enum PendingParts {
+    /// Already written to `session.parts.json` with this fingerprint.
+    Written(String),
+    /// New-folder parts write failed or raced; preserve any newer file on disk.
+    RetryWrite,
+    /// Replayed inline parts from an older build; must replace any stale pre-downgrade file.
+    UnsplitReplay,
 }
 
 /// The newest image of a chat that its `session.json` does not hold yet.
@@ -251,6 +241,9 @@ pub(super) struct Pending {
     pub(super) meta: SessionMeta,
     /// The folder this image belongs to.
     folder: FolderId,
+    pub(super) parts: PendingParts,
+    /// Chat was evicted while this checkpoint was pending; drop `order.images` on finish.
+    pub(super) evicted: bool,
 }
 
 /// The newest replayed image of a chat, after its last `forget`.
@@ -264,7 +257,7 @@ pub(super) struct Replayed {
 }
 
 /// A replayed chat's image through its newest record.
-enum Image {
+pub(super) enum Image {
     /// Whole: a whole image, with the patches after it applied.
     Whole(Vec<u8>),
     /// Patches over the image of `base`, a record the checkpoint retired: its `session.json`
@@ -277,7 +270,7 @@ enum Image {
 
 impl Image {
     /// What goes aside for it: the image, or the patches (one JSON body per line).
-    fn aside(&self) -> Vec<u8> {
+    pub(super) fn aside(&self) -> Vec<u8> {
         match self {
             Self::Whole(image) => image.clone(),
             Self::Chain { patches, .. } => {
@@ -584,20 +577,6 @@ fn decode_meta(payload: &[u8]) -> Option<Decoded<'_>> {
     Some(Decoded { chat, folder, saw, image })
 }
 
-/// `session.json` for `meta`, written as `LocalStore::save` writes it (its large fields in the
-/// parts file, `parts` their fingerprint: `store/meta_parts.rs`), with the image's LSN and its
-/// journal's id.
-fn session_json(meta: &SessionMeta, parts: &str, lsn: Lsn, journal: u64) -> Result<Vec<u8>> {
-    let mut text = meta_parts::to_string_pretty(meta, parts)?;
-    // The struct's field order kept: the keys go before the closing brace of a non-empty object.
-    let Some(close) = text.rfind('}') else { anyhow::bail!("a chat's metadata is not an object") };
-    let body = text.get(..close).unwrap_or_default().trim_end().to_owned();
-    let id = journal_id_text(journal);
-    text =
-        format!("{body},\n  \"{JOURNAL_LSN_KEY}\": {lsn},\n  \"{JOURNAL_ID_KEY}\": \"{id}\"\n}}");
-    Ok(text.into_bytes())
-}
-
 /// Writes `meta` (the image of LSN `lsn`) to `dir`'s `session.json`: whole under a temporary
 /// name (owner-only, never through a symlink), synced in write order, renamed into place, the
 /// folder synced in write order. The checkpoint that writes it (or recovery's, which ends the
@@ -631,7 +610,7 @@ fn write_session_json(
             .custom_flags(libc::O_NOFOLLOW)
             .open(&tmp)
             .with_context(|| format!("write {}", tmp.display()))?;
-        file.write_all(&session_json(meta, parts, lsn, journal)?)
+        file.write_all(&super::open_helpers::session_json(meta, parts, lsn, journal)?)
             .with_context(|| format!("write {}", tmp.display()))?;
         log_sync::sync_segment_ordered(&file)
             .map_err(SyncFailed)
@@ -661,7 +640,7 @@ fn write_session_json(
 ) -> Result<()> {
     crate::config::write_atomic(
         &dir.join("session.json"),
-        &session_json(meta, parts, lsn, journal)?,
+        &super::open_helpers::session_json(meta, parts, lsn, journal)?,
     )
 }
 
@@ -750,7 +729,7 @@ impl Inner {
         // The file there now, stamped before the appends' lock: only the store's own writes
         // change it meanwhile, and a stamp of a file the store wrote is harmless (the replay
         // compares such a file's `journalLsn`, never its stamp).
-        let saw = saw_file(&dir);
+        let saw = super::open_helpers::saw_file(&dir);
         let fields = raw_fields(&image)?;
         let hashes = field_hashes(&fields);
         let digest = image_digest(&fields, &hashes);
@@ -820,7 +799,11 @@ impl Inner {
         shown.fetch_max(lsn, std::sync::atomic::Ordering::SeqCst);
         order.applied = order.applied.max(lsn);
         order.bytes = order.bytes.saturating_add(u64::try_from(payload.len()).unwrap_or(u64::MAX));
-        order.metas.insert(meta.id.clone(), Pending { lsn, meta: meta.clone(), folder });
+        let pending_parts = parts.clone().map_or(PendingParts::RetryWrite, PendingParts::Written);
+        order.metas.insert(
+            meta.id.clone(),
+            Pending { lsn, meta: meta.clone(), folder, parts: pending_parts, evicted: false },
+        );
         let (names, hashes) = shape(&fields, &hashes, order.images.get(&meta.id));
         order.images.insert(
             meta.id.clone(),
@@ -828,13 +811,22 @@ impl Inner {
         );
         let full = order.bytes > CHECKPOINT_BYTES && !order.frozen;
         drop(order);
-        if parts.is_none()
-            && let Err(error) = self.local.parts.write(&dir, meta)
-        {
-            // Its record holds no parts: the next save, or the checkpoint's write of this image
-            // (`ensure`), writes them.
-            self.local.parts.forget(&meta.id);
-            tracing::warn!(session = %meta.id, "write the chat's metadata parts: {error}");
+        if parts.is_none() {
+            match self.local.parts.write(&dir, meta) {
+                Ok(fp) => {
+                    if let Some(pending) = self.order.lock_or_recover().metas.get_mut(&meta.id)
+                        && pending.lsn == lsn
+                    {
+                        pending.parts = PendingParts::Written(fp);
+                    }
+                }
+                Err(error) => {
+                    // Its record holds no parts: the next save, or the checkpoint's write of this
+                    // image (`ensure`), writes them.
+                    self.local.parts.forget(&meta.id);
+                    tracing::warn!(session = %meta.id, "write the chat's metadata parts: {error}");
+                }
+            }
         }
         if full {
             self.want_checkpoint();
@@ -953,13 +945,29 @@ impl Inner {
                 Ok(SessionFile::Journaled(lsn)) if lsn >= pending.lsn
             );
             if !held {
-                // An image no save of this run split (replayed from an older build's journal)
-                // writes its parts first (`store/meta_parts.rs`).
-                let parts = self
-                    .local
-                    .parts
-                    .ensure(&dir, &pending.meta)
-                    .with_context(|| format!("write the metadata parts of {id}"))?;
+                let parts = match &pending.parts {
+                    PendingParts::Written(fp) => fp.clone(),
+                    PendingParts::RetryWrite => self
+                        .local
+                        .parts
+                        .ensure_if_missing(&dir, &pending.meta)
+                        .with_context(|| format!("write the metadata parts of {id}"))?,
+                    PendingParts::UnsplitReplay => {
+                        if self
+                            .order
+                            .lock_or_recover()
+                            .metas
+                            .get(id)
+                            .is_some_and(|now| now.lsn != pending.lsn)
+                        {
+                            return Ok(());
+                        }
+                        self.local
+                            .parts
+                            .ensure(&dir, &pending.meta)
+                            .with_context(|| format!("write the metadata parts of {id}"))?
+                    }
+                };
                 // Counted, the checkpoint's own write too: a failed sync freezes the store (F3),
                 // and a checkpoint under way never writes an LSN past it.
                 self.counted_sync("a chat's metadata failed to sync", || {
@@ -975,7 +983,7 @@ impl Inner {
                 // A save that sees this file and changes nothing journals nothing (the file
                 // holds this chain's image); one that changes something journals a whole image,
                 // so no patch's base is this file ([module docs](self)).
-                let stamp = saw_file(&dir);
+                let stamp = super::open_helpers::saw_file(&dir);
                 let mut order = self.order.lock_or_recover();
                 if let Some(last) = order.images.get_mut(id)
                     && last.folder == pending.folder
@@ -1003,7 +1011,11 @@ impl Inner {
         }
         let mut order = self.order.lock_or_recover();
         if order.metas.get(id).is_some_and(|now| now.lsn == pending.lsn) {
-            order.metas.remove(id);
+            if order.metas.remove(id).is_some_and(|p| p.evicted) {
+                order.images.remove(id);
+                drop(order);
+                self.local.parts.forget(id);
+            }
         }
         Ok(())
     }
@@ -1036,7 +1048,9 @@ impl Inner {
                 Image::Chain { base, patches } => {
                     let here = folder_id(&dir).ok().flatten();
                     let held = (here == Some(replayed.folder))
-                        .then(|| journaled_image(&dir, self.journal.journal_id()))
+                        .then(|| {
+                            super::open_helpers::journaled_image(&dir, self.journal.journal_id())
+                        })
                         .flatten();
                     match held {
                         // The file holds the newest image already.
@@ -1075,11 +1089,13 @@ impl Inner {
                     continue;
                 }
             };
-            let meta: SessionMeta = match serde_json::from_slice(&image) {
+            let (meta, merged_parts): (SessionMeta, Option<String>) = match serde_json::from_slice(
+                &image,
+            ) {
                 Ok(mut meta) => {
                     // A split image's large fields are in its folder's parts file.
-                    self.local.parts.merge(&dir, &image, &mut meta);
-                    meta
+                    let merged = self.local.parts.merge(&dir, &image, &mut meta);
+                    (meta, merged)
                 }
                 Err(error) => {
                     let kept = self.keep_aside_meta(&chat, replayed.lsn, &image)?;
@@ -1108,37 +1124,13 @@ impl Inner {
                 tracing::error!(session = %chat, kept = %kept.display(), "journaled metadata of a chat not written again: {why}");
                 continue;
             }
-            self.order
-                .lock_or_recover()
-                .metas
-                .insert(chat, Pending { lsn: replayed.lsn, meta, folder: replayed.folder });
+            let parts = merged_parts.map_or(PendingParts::UnsplitReplay, PendingParts::Written);
+            self.order.lock_or_recover().metas.insert(
+                chat,
+                Pending { lsn: replayed.lsn, meta, folder: replayed.folder, parts, evicted: false },
+            );
         }
         Ok(())
-    }
-
-    /// Keeps a chat's metadata image beside the logs:
-    /// `<home>/journal-unapplied/<id>.<lsn>.session.json`, owner-only, written whole under a
-    /// temporary name, synced, renamed into place, the folder synced (`Inner::write_kept`; an
-    /// error at any step is returned, as for kept lines). A new file each time, so a restart that
-    /// keeps the image aside again after a failed folder sync makes its entry again (review of
-    /// #35963, finding 1): the folder's next sync covers that new entry.
-    fn keep_aside_meta(&self, id: &str, lsn: Lsn, image: &[u8]) -> Result<PathBuf> {
-        self.write_kept(id, &format!("{lsn}.session.json"), None, &[image.to_vec()])
-    }
-
-    /// Keeps a replayed image aside: a whole one as [`Self::keep_aside_meta`] does, the changes
-    /// of one that does not rebuild as `<id>.<lsn>.session-changes.ndjson`, one JSON body per
-    /// line, oldest first.
-    fn keep_aside_image(&self, id: &str, lsn: Lsn, image: &Image) -> Result<PathBuf> {
-        match image {
-            Image::Whole(image) => self.keep_aside_meta(id, lsn, image),
-            _ => self.write_kept(
-                id,
-                &format!("{lsn}.session-changes.ndjson"),
-                None,
-                &[image.aside()],
-            ),
-        }
     }
 }
 

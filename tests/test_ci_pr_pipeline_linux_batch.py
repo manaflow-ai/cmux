@@ -10,6 +10,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from functools import lru_cache
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,8 +24,16 @@ POST_MERGE = ROOT / ".github/workflows/cmux-next-post-merge.yml"
 MANIFEST = ROOT / ".github/post-merge-batch.json"
 
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@lru_cache(maxsize=8)
+def _load_yaml(path: Path) -> dict:
+    return yaml.load(path.read_text(), Loader=_YAML_SAFE_LOADER)
+
+
 def job_of(path: Path) -> dict:
-    return yaml.safe_load(path.read_text())["jobs"]["linux"]
+    return _load_yaml(path)["jobs"]["linux"]
 
 
 def table(steps: dict) -> ci_steps.Table:
@@ -130,7 +140,7 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         suite = json.loads(MANIFEST.read_text())["suites"]["pr-pipeline-linux"]
         self.assertEqual(suite["workflow"], BATCH.name)
         self.assertEqual(suite["paths"], [])
-        jobs = yaml.safe_load(POST_MERGE.read_text())["jobs"]
+        jobs = _load_yaml(POST_MERGE)["jobs"]
         self.assertEqual(jobs["pr-pipeline-linux"]["uses"], f"./.github/workflows/{BATCH.name}")
         self.assertEqual(jobs["pr-pipeline-linux"]["permissions"], job_of(PIPELINE)["permissions"])
         self.assertIn("pr-pipeline-linux", jobs["judge"]["needs"])

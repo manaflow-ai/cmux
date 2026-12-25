@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 public import CmuxNextDesignTokens
 
 /// The new tab design prototypes (Debug Settings `newTab.layout`, DEV and

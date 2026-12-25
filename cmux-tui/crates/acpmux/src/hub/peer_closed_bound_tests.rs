@@ -341,7 +341,7 @@ fn a_closed_row_the_bound_would_drop_is_neither_taken_nor_announced() {
     let mut heard = Vec::new();
     while let Ok(ev) = events.try_recv() {
         if ev.remote.is_some() {
-            heard.push((ev.session_id.clone(), ev.record.kind.clone()));
+            heard.push((ev.session_id.as_str().to_owned(), ev.record.kind.clone()));
         }
     }
     assert!(heard.is_empty(), "no row and no purge for a chat no list holds: {heard:?}");
@@ -361,7 +361,7 @@ fn a_closed_row_the_bound_would_drop_is_neither_taken_nor_announced() {
     let mut heard = Vec::new();
     while let Ok(ev) = events.try_recv() {
         if ev.remote.is_some() {
-            heard.push((ev.session_id.clone(), ev.record.kind.clone()));
+            heard.push((ev.session_id.as_str().to_owned(), ev.record.kind.clone()));
         }
     }
     assert_eq!(

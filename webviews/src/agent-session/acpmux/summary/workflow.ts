@@ -48,6 +48,10 @@ export type WorkflowSummary = {
   counts?: { done: number; started: number; failed?: number; queued?: number };
   projectedTokens?: number;
   action?: string;
+  /// Final output preview when a workflow reports no individual sub-agents (e.g. Antigravity `run_workflow`).
+  lastMessage?: string;
+  /// Failure text when the workflow failed.
+  error?: string;
   phase?: string;
   phases: WorkflowPhase[];
   agents: WorkflowAgent[];

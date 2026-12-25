@@ -303,7 +303,8 @@ struct AcpmuxRecords {
         guard let toolCall = request["toolCall"], let call = try? Self.decode(ACPToolCall.self, toolCall) else { return nil }
         let options = (try? Self.decode([ACPPermissionOption].self, request["options"] ?? .array([]))) ?? []
         return .permissionRequest(ACPPermissionRequest(id: permissionID, toolCall: call, options: options, cwd: request["cwd"]?.stringValue,
-                                                       plan: ACPPermissionRequest.plan(toolCall: toolCall)))
+                                                       plan: ACPPermissionRequest.plan(toolCall: toolCall),
+                                                       externalAccess: ACPExternalAccess(toolCall: toolCall)))
     }
 
     /// `value` as `T`, walked straight from the parsed record (`JSONValue.decoded(as:)`), not

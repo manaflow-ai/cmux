@@ -26,6 +26,12 @@ import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -266,7 +272,7 @@ exec "{real}" "$@"
 
 class Wiring(unittest.TestCase):
     def test_every_build_ref_checkout_follows_the_unpack(self) -> None:
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = _safe_load_yaml(WORKFLOW.read_text())["jobs"]
         consumers = 0
         for job_id, job in jobs.items():
             steps = job.get("steps") or []
@@ -320,7 +326,7 @@ class Wiring(unittest.TestCase):
     def test_download_and_upload_share_one_name(self) -> None:
         # Nightly 48296630961: the pack was skipped (already published) but every consumer asked for
         # nightly-source-<build_sha> anyway: "Artifact not found for name: nightly-source-c2dc35d7...".
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = _safe_load_yaml(WORKFLOW.read_text())["jobs"]
         resolve = jobs["resolve-nightly-cmux-tui-client"]
         steps = {s.get("id"): s for s in resolve["steps"] if s.get("id")}
         self.assertEqual(steps["source-upload"]["with"]["name"], "${{ steps.source-name.outputs.name }}")
@@ -342,7 +348,7 @@ class Wiring(unittest.TestCase):
     def test_scripts_jobs_read_this_runs_scripts_before_any_checkout(self) -> None:
         # Run 46142021653: retry-nightly-next and report-nightly-failure fetched scripts/ci from github.com
         # (the mirror lacked the head 43 min after its push); runner-preflight fetched its three files.
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = _safe_load_yaml(WORKFLOW.read_text())["jobs"]
         resolve = jobs["resolve-nightly-cmux-tui-client"]["steps"]
         upload = next(s for s in resolve if s.get("name") == "Upload this workflow commit's scripts")
         self.assertEqual(upload["with"]["name"], "nightly-scripts-${{ github.sha }}")
@@ -368,7 +374,7 @@ class Wiring(unittest.TestCase):
         # commit), and that switched the mirror step off, though the build SHA can differ (RC, resume).
         text = WORKFLOW.read_text()
         self.assertNotIn("CMUX_SRC_LOCAL", text)
-        steps = [s for job in yaml.safe_load(text)["jobs"].values() for s in job.get("steps") or []]
+        steps = [s for job in _safe_load_yaml(text)["jobs"].values() for s in job.get("steps") or []]
         gates = [str(s.get("if")) for s in steps if s.get("id") in ("nightly-source-mirror", "nightly-source-get-first")]
         self.assertTrue(gates)
         for gate in gates:
@@ -382,7 +388,7 @@ class Wiring(unittest.TestCase):
 
 
     def test_mirror_step_falls_back_to_branch_tips_to_read_script(self) -> None:
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = _safe_load_yaml(WORKFLOW.read_text())["jobs"]
         steps = [s for job in jobs.values() for s in job.get("steps") or [] if s.get("id") == "nightly-source-mirror"]
         self.assertTrue(steps)
         run = str(steps[0].get("run") or "")

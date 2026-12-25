@@ -22,7 +22,8 @@ concurrency:
 
 jobs:
   read:
-    if: github.repository == 'manaflow-ai/cmux'
+    # Native-timer cutover switch: set repo variable APP_QUOTA_READING_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.APP_QUOTA_READING_GHA_OFF != 'true') && (github.repository == 'manaflow-ai/cmux') }}
     # The pool tokens in a dispatchable job sit behind the ci-bot environment, as in stale-agent-prs.yml.
     environment:
       name: ci-bot

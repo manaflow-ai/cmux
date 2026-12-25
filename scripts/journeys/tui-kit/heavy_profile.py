@@ -179,7 +179,10 @@ class App:
 
     @staticmethod
     def bundle_of(pid):
-        exe = subprocess.run(["ps", "-ww", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+            exe = _linux_pid_comm(int(pid))
+        else:
+            exe = subprocess.run(["ps", "-ww", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout.strip()
         m = re.match(r"(.*?\.app)/", exe)
         return m.group(1) if m else None
 
@@ -191,9 +194,17 @@ class App:
         pid = self.daemon_state.get("pid") if isinstance(self.daemon_state, dict) else None
         lines = []
         if pid:
-            lines = subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(int(pid))], capture_output=True, text=True).stdout.splitlines()
+            if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+                arg = _linux_pid_args(int(pid))
+                lines = [arg] if arg else []
+            else:
+                lines = subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(int(pid))], capture_output=True, text=True, timeout=10).stdout.splitlines()
         if self.app_path and not any("--socket" in line for line in lines):
-            lines = [line for line in subprocess.run(["ps", "-ww", "-ax", "-o", "args="], capture_output=True, text=True).stdout.splitlines()
+            if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+                all_lines = _linux_all_args()
+            else:
+                all_lines = subprocess.run(["ps", "-ww", "-ax", "-o", "args="], capture_output=True, text=True, timeout=10).stdout.splitlines()
+            lines = [line for line in all_lines
                      if line.startswith(self.app_path + "/") and "--headless" in line]
         for line in lines:
             m = re.search(r"--socket[ =](\S+)", line)
@@ -539,10 +550,56 @@ def cmd_build(a):
     return 0 if ok else 1
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _linux_pid_comm(pid: int, proc: str = "/proc") -> str:
+    try:
+        return os.readlink(f"{proc}/{pid}/exe").removesuffix(" (deleted)")
+    except OSError:
+        pass
+    try:
+        with open(f"{proc}/{pid}/comm", "r", encoding="utf-8", errors="replace") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def _linux_pid_args(pid: int, proc: str = "/proc") -> str:
+    try:
+        with open(f"{proc}/{pid}/cmdline", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return ""
+    return raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+
+
+def _linux_all_args(proc: str = "/proc") -> list[str]:
+    out: list[str] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    with open(f"{proc}/{entry.name}/cmdline", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                if raw:
+                    out.append(raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace"))
+    except OSError:
+        return []
+    return out
+
+
 def stop_page_server(pid, out):
     """SIGTERM to the page server build started (its own session), only while that pid still runs
     `tuikit.py serve --dir OUT`: a reused pid is never signalled."""
-    args = subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        args = _linux_pid_args(int(pid))
+    else:
+        args = subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout
     if "tuikit.py serve" not in args or ("--dir %s " % out) not in args + " ":
         return "not running (pid %d now runs %r)" % (pid, args.strip()[:120])
     try:

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use cmux_server_core::layout::{SYSTEMD_UNIT, ServiceKind};
 use cmux_server_core::pg::SOCKET_GROUP;
 use cmux_server_core::units::{
-    SERVICE_USER, UnitError, systemd_app_server_template, systemd_session_unit,
+    DEFAULT_SESSION, SERVICE_USER, UnitError, systemd_app_server_template, systemd_session_unit,
     systemd_system_unit, systemd_update_path_unit, systemd_update_service_unit, systemd_user_unit,
 };
 
@@ -77,9 +77,11 @@ fn systemctl(s: &Services<'_>) -> Cmd {
 /// (a package's, `/etc`, a mask), a transient or generated unit, or no
 /// answer, since cmux cannot tell then whose unit it would stop or replace.
 /// Templates (`@.service`) cannot be asked and are checked as files only.
-pub fn check_sources(s: &Services<'_>) -> Result<()> {
+pub fn check_sources(s: &Services<'_>, installing: bool) -> Result<()> {
+    let install_session = (installing && !system(s))
+        .then(|| s.session.as_ref().map_or(DEFAULT_SESSION, |host| host.session.as_str()));
     for (path, _) in files(s)? {
-        check_unit(s, &path)?;
+        check_unit(s, &path, install_session)?;
     }
     if system(s) {
         app_instances(s)?;
@@ -88,7 +90,7 @@ pub fn check_sources(s: &Services<'_>) -> Result<()> {
 }
 
 /// [`check_sources`] for the one unit file `path`.
-fn check_unit(s: &Services<'_>, path: &Path) -> Result<()> {
+fn check_unit(s: &Services<'_>, path: &Path, install_session: Option<&str>) -> Result<()> {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return Ok(()) };
     if name.contains("@.") {
         return Ok(());
@@ -105,9 +107,20 @@ fn check_unit(s: &Services<'_>, path: &Path) -> Result<()> {
             s.uid
         ))
     };
-    let out = s.runner.run(&cmd).map_err(|e| cannot(e.to_string()))?;
+    // A failed query does not prove the unit is absent. Offer a manual
+    // session only for user installs, never on a stop or an ownership refusal.
+    let query_failed = |why: String| {
+        if let Some(session) = install_session {
+            let hint = super::startup::install_hint(session);
+            return Error::rejected(format!(
+                "Cannot query {name} with `systemctl --user show` ({why}). {hint}"
+            ));
+        }
+        cannot(why)
+    };
+    let out = s.runner.run(&cmd).map_err(|e| query_failed(e.to_string()))?;
     if !out.ok() {
-        return Err(cannot(format!(
+        return Err(query_failed(format!(
             "it exited {}",
             out.code.map_or("by a signal".to_owned(), |c| c.to_string())
         )));
@@ -516,7 +529,7 @@ pub fn uninstall(s: &Services<'_>, sweep: Option<&super::Sweep>) -> Result<Vec<P
     let dir = unit_dir(s)?;
     let unit_check = |unit: &'static str| {
         let path = dir.join(unit);
-        move || check_unit(s, &path)
+        move || check_unit(s, &path, None)
     };
     // KillMode=process leaves terminal hosts after a stop by design;
     // uninstall ends every process of the unit first.

@@ -805,8 +805,8 @@
   --surface-menu-title-font: var(--weight-emphasis) var(--text-body)/var(--text-body--line-height) var(--font-ui);
   --surface-menu-body-font: var(--weight-regular) var(--text-body)/var(--text-body--line-height) var(--font-ui);
   --surface-menu-enter: var(--cmux-motion-micro) var(--cmux-ease-out);
-  --surface-card-radius: 10px; /* the sidebar's cards (Update Ready, the Updated card, notices and tips) over the sidebar's own glass */
-  --surface-card-veil: light-dark(color-mix(in srgb, var(--ds-material-neutral-light) 45%, transparent), color-mix(in srgb, var(--ds-material-neutral-dark) 42%, transparent));
+  --surface-card-radius: 10px; /* the sidebar's cards (Update Ready, the Updated card, Now Playing, notices and tips) over the sidebar's own glass */
+  --surface-card-veil: light-dark(color-mix(in srgb, var(--glass-surface) 45%, transparent), color-mix(in srgb, var(--glass-surface) 42%, transparent));
   --surface-card-rim-top: light-dark(color-mix(in srgb, var(--ds-material-rim-lit) 80%, transparent), color-mix(in srgb, var(--ds-material-rim-lit) 22%, transparent));
   --surface-card-rim-bottom: light-dark(color-mix(in srgb, var(--ds-material-rim-shade) 8%, transparent), color-mix(in srgb, var(--ds-material-rim-lit) 4%, transparent));
   --surface-card-material: content;

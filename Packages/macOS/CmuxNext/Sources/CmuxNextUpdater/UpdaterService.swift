@@ -4,7 +4,6 @@ import CmuxNextSettings
 import Network
 public import Foundation
 import Observation
-
 /// cmux-next's updater. Release builds (stable, NIGHTLY, RC) run the shared
 /// Sparkle driver (`CmuxUpdater.UpdateController`: automatic checks from
 /// the existing `SU*` defaults, launch probe, install watchdog, re-resolve
@@ -123,6 +122,7 @@ public final class UpdaterService {
     public let whatsNew: WhatsNewCenter
     /// The one-time ask to star cmux on GitHub, in the tip card's slot (``StarPromptCenter``).
     public let starPrompt: StarPromptCenter
+    public let classicSidebar: ClassicSidebarOffer
     /// Where a staged update is recorded for the next build's What's New (nil: not recorded).
     @ObservationIgnored let lastUpdates: WhatsNewLastUpdateStore?
     /// The record last written, so an unchanged one is not written again.
@@ -303,11 +303,12 @@ public final class UpdaterService {
     /// The card kind last written to the update harness's timeline.
     @ObservationIgnored var markedCardKind: String?
     #endif
-
     /// Asks the App to show the update sheet (set by the App): a failure's details only.
     @ObservationIgnored public var presentUpdateUI: (() -> Void)?
     /// Sparkle is about to relaunch into the update (set by the App: the quit keeps every terminal).
     @ObservationIgnored public var willRelaunch: (() -> Void)?
+    /// The quit ``willRelaunch`` announces is Switch to cmux Classic's: it ends sessions (Classic never reconnects).
+    @ObservationIgnored public var relaunchEndsSessions = false
     /// Quits and reopens the app behind once it exits (``UpdateRelaunchBehind``): the first closure
     /// runs just before the quit (false: the user came into the app, so no quit), the second when
     /// the app did not quit, the third when the first said no. Nil (tests, hosts without it) lets
@@ -412,6 +413,7 @@ public final class UpdaterService {
         let lastUpdates = recordsUpdates ? (lastUpdateStore ?? WhatsNewLastUpdateStore.app(bundleIdentifier: identity.bundleIdentifier)) : nil
         self.lastUpdates = lastUpdates
         starPrompt = StarPromptCenter(defaults: defaults, now: now)
+        classicSidebar = ClassicSidebarOffer(identity: identity, defaults: defaults)
         whatsNew = WhatsNewCenter(currentVersion: identity.shortVersion, currentBuild: identity.build, defaults: defaults,
                                   sources: Self.whatsNewSources(identity: identity), lastUpdates: lastUpdates)
         // On disk too (``UpdateLogFile``): unified logging kept none of a nightly's updater lines.
@@ -758,7 +760,7 @@ public final class UpdaterService {
             // included), not Sparkle's `SUAutomaticallyUpdate`: cmux NEXT stages through its own driver
             // and leaves that shared key untouched so the classic NIGHTLY app keeps its migration.
             automaticDownloads: reason == nil && downloadsFoundUpdates,
-            phase: UpdatePhase(state),
+            phase: UpdatePhase(state), installState: UpdateInstallStatus.State(indicatorPhase, install: installStatus),
             detectedVersion: controller?.model.detectedUpdateVersion,
             probing: isProbing,
             lastProbe: lastProbe,
@@ -775,34 +777,5 @@ public final class UpdaterService {
 
     private func bool(_ key: String, fallback: Bool) -> Bool {
         (defaults.object(forKey: key) as? Bool) ?? (Bundle.main.object(forInfoDictionaryKey: key) as? Bool) ?? fallback
-    }
-}
-
-extension UpdaterService {
-    /// ``switchChannel(to:)`` by name (`stable`, `nightly`, `dev`); nil means the counterpart of
-    /// the running app. On the DEV app `nightly` names cmux NEXT's NIGHTLY, its counterpart.
-    @discardableResult
-    public func switchChannel(named name: String?) throws -> Task<String?, Never> {
-        let counterpart = identity.channelSwitchTarget
-        let requested = name.flatMap { name in
-            counterpart.flatMap { $0.isNamed(name) ? $0 : nil } ?? AppChannelSwitchTarget(rawValue: name.lowercased())
-        }
-        guard let target = requested ?? identity.channelSwitchTarget, name == nil || requested != nil else {
-            throw UpdaterUnavailable.cannotSwitch(to: name ?? "?", from: identity.track)
-        }
-        return try switchChannel(to: target)
-    }
-
-    /// Why switching channels is impossible here (DEV/RC builds have no counterpart), or nil.
-    public var channelSwitchUnavailableReason: String? {
-        guard let target = identity.channelSwitchTarget else {
-            return UpdaterUnavailable.cannotSwitch(to: "stable/nightly", from: identity.track).description
-        }
-        return managedChannelRefusal(target)?.description
-    }
-
-    /// Why installing is impossible here, or nil.
-    public var installUnavailableReason: String? {
-        controller != nil && disabledReason == nil ? nil : UpdaterUnavailable(reason: disabledReason).description
     }
 }

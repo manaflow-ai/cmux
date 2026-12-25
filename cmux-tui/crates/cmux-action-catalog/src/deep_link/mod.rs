@@ -13,11 +13,13 @@
 //! The macOS app asks through [`call`] (`cmux_deep_link_call`): a JSON request in, a JSON value
 //! out, in the shapes Swift's synthesized `Codable` gives its `DeepLink` types.
 
+mod artifact;
 mod export;
 mod json;
 pub mod url;
 mod web;
 
+pub use artifact::*;
 pub use export::{ExportScheme, export_json};
 pub use json::call;
 pub use web::*;

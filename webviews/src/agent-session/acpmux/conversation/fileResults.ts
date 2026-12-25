@@ -64,23 +64,55 @@ export function fileCard(tool: Tool, text: string | undefined, cwd?: string): Fi
 /// A read's lines: numbered lines lose their numbers and start where they say; plain lines start at
 /// the line the call asked for (Claude's `offset`, Codex's `sed -n A,Bp`), else 1.
 export function readPeek(path: string, text: string, from = 1, tabs = true): ReadPeek | undefined {
-  const lines = text.replace(/\n+$/, "").split("\n");
-  const numbered = lines.map((line) => line.match(NUMBERED) ?? (tabs ? line.match(TAB_NUMBERED) : null));
-  if (numbered.every(Boolean)) {
-    const start = Number(numbered[0]![1]);
-    // Numbers that skip or repeat are not a file's lines but text that happens to start with digits.
-    if (numbered.every((match, index) => Number(match![1]) === start + index))
-      return {
-        path,
-        start,
-        end: start + lines.length - 1,
-        code: numbered.map((match) => match![2]).join("\n"),
-      };
+  let end = text.length;
+  while (end > 0 && text.charCodeAt(end - 1) === 10) end -= 1;
+  const trimmed = end === text.length ? text : text.slice(0, end);
+  const hasArrow = trimmed.includes("→");
+  const hasTab = tabs && trimmed.includes("\t");
+  if (!hasArrow && !hasTab) {
+    let count = 1;
+    for (let at = trimmed.indexOf("\n"); at >= 0; at = trimmed.indexOf("\n", at + 1)) count += 1;
+    return { path, start: from, end: from + count - 1, code: trimmed };
+  }
+  const codeLines: string[] = [];
+  let lineCount = 0;
+  let counted = 0;
+  let startNum = -1;
+  let allConsecutive = true;
+  let pos = 0;
+  while (pos <= end) {
+    const nl = trimmed.indexOf("\n", pos);
+    const lineEnd = nl < 0 ? end : nl;
+    const line = trimmed.slice(pos, lineEnd);
+    let match: RegExpExecArray | null = null;
+    if (hasArrow && line.includes("→")) match = NUMBERED.exec(line);
+    if (!match && hasTab && line.includes("\t")) match = TAB_NUMBERED.exec(line);
+    if (match) {
+      counted += 1;
+      const num = Number(match[1]);
+      if (allConsecutive) {
+        if (lineCount === 0) startNum = num;
+        else if (num !== startNum + lineCount) allConsecutive = false;
+        if (allConsecutive) codeLines.push(match[2]!);
+      }
+    } else {
+      allConsecutive = false;
+    }
+    lineCount += 1;
+    if (nl < 0) break;
+    pos = nl + 1;
+  }
+  if (allConsecutive && counted === lineCount && lineCount > 0) {
+    return {
+      path,
+      start: startNum,
+      end: startNum + lineCount - 1,
+      code: codeLines.join("\n"),
+    };
   }
   // Mostly numbered lines that do not count up are a listing, not a file's lines: no card.
-  const counted = numbered.filter(Boolean).length;
-  if (counted > 0 && counted >= lines.length - 1) return undefined;
-  return { path, start: from, end: from + lines.length - 1, code: lines.join("\n") };
+  if (counted > 0 && counted >= lineCount - 1) return undefined;
+  return { path, start: from, end: from + lineCount - 1, code: trimmed };
 }
 
 /// Lines of a search's result that say something about it rather than name a match.
@@ -100,34 +132,74 @@ const TEXT_MATCH = /^([^:\s]+\.[A-Za-z0-9]{1,12}):(.*)$/;
 /// A search's files and matches, or undefined when any line is neither a match, a path nor a summary
 /// line it knows, or names no file. `filesOnly` (a Glob or a listing, which print only paths) also
 /// takes a bare name with no extension (`LICENSE`, `Makefile`).
+const TRAILING_WS_RE = /\s+$/;
+const ANY_WS_RE = /\s/;
+const DIGITS_ONLY_RE = /^\d+$/;
+const SIMPLE_FILE_EXT_RE = /^[^\s/]+\.[A-Za-z0-9]{1,12}$/;
+
+function trimLineEnd(text: string, start: number, end: number): string {
+  let stop = end;
+  while (stop > start) {
+    const c = text.charCodeAt(stop - 1);
+    if (c === 32 || c === 9 || c === 13 || c === 11 || c === 12) {
+      stop -= 1;
+      continue;
+    }
+    if (c >= 160) return text.slice(start, stop).replace(TRAILING_WS_RE, "");
+    break;
+  }
+  return text.slice(start, stop);
+}
+
 export function searchResult(text: string, cwd?: string, filesOnly = false): SearchResult | undefined {
   const files = new Map<string, SearchFile>();
   let truncated = false;
   let heading: SearchFile | undefined;
+  let cwdBase: string | undefined;
+  if (cwd) {
+    let end = cwd.length;
+    while (end > 0 && cwd.charCodeAt(end - 1) === 47) end -= 1;
+    cwdBase = end === cwd.length ? cwd : cwd.slice(0, end);
+  }
   const file = (path: string) => {
     let entry = files.get(path);
-    if (!entry) files.set(path, (entry = { path, shown: path, open: resolve(path, cwd), matches: [] }));
+    if (!entry) files.set(path, (entry = { path, shown: path, open: resolve(path, cwdBase), matches: [] }));
     return entry;
   };
-  for (const raw of text.split("\n")) {
-    const line = raw.replace(/\s+$/, "");
-    if (!line || line === "--" || FOUND_FILES.test(line) || FOUND_TOTAL.test(line) || NONE.test(line)) {
-      if (!line) heading = undefined;
+  let pos = 0;
+  const len = text.length;
+  while (pos <= len) {
+    const nl = text.indexOf("\n", pos);
+    const lineEnd = nl < 0 ? len : nl;
+    const line = trimLineEnd(text, pos, lineEnd);
+    pos = nl < 0 ? len + 1 : nl + 1;
+    if (!line) {
+      heading = undefined;
       continue;
     }
-    if (TRUNCATED.test(line)) {
+    const c0 = line.charCodeAt(0);
+    if (
+      line === "--" ||
+      (c0 === 70 && (FOUND_FILES.test(line) || FOUND_TOTAL.test(line))) ||
+      (c0 === 78 && NONE.test(line))
+    ) {
+      continue;
+    }
+    if (c0 === 40 && TRUNCATED.test(line)) {
       truncated = true;
       continue;
     }
-    let match: RegExpMatchArray | null;
-    if ((match = line.match(LINE_MATCH)) && isPath(match[1]!)) {
+    let match: RegExpExecArray | null;
+    const hasColon = line.includes(":");
+    if (hasColon && (match = LINE_MATCH.exec(line)) && isPath(match[1]!)) {
       file(match[1]!).matches.push({ line: Number(match[2]), text: match[3]!.trim() });
-    } else if ((match = line.match(COUNT)) && isPath(match[1]!)) {
+    } else if (hasColon && (match = COUNT.exec(line)) && isPath(match[1]!)) {
       file(match[1]!).count = Number(match[2]);
-    } else if (heading && (match = line.match(HEADING_MATCH))) {
+    } else if (heading && c0 >= 48 && c0 <= 57 && (match = HEADING_MATCH.exec(line))) {
       // A context line (`12-text`) under its heading is not a match.
-      if (line[match[1]!.length] === ":") heading.matches.push({ line: Number(match[1]), text: match[2]!.trim() });
-    } else if ((match = line.match(TEXT_MATCH))) {
+      if (line.charCodeAt(match[1]!.length) === 58)
+        heading.matches.push({ line: Number(match[1]), text: match[2]!.trim() });
+    } else if (hasColon && (match = TEXT_MATCH.exec(line))) {
       file(match[1]!).matches.push({ text: match[2]!.trim() });
     } else if (isPath(line) || (filesOnly && NAME.test(line))) {
       heading = file(line);
@@ -135,26 +207,31 @@ export function searchResult(text: string, cwd?: string, filesOnly = false): Sea
       return undefined;
     }
   }
+  if (files.size === 0) return undefined;
   const list = [...files.values()];
-  // An empty search keeps its own words ("No files found") in the generic body.
-  if (!list.length) return undefined;
-  const shared = sharedFolder(list.map((entry) => entry.path));
-  for (const entry of list) entry.shown = entry.path.slice(shared.length);
-  const matches = list.reduce((sum, entry) => sum + (entry.count ?? entry.matches.length), 0);
+  const shared = sharedFolder(list);
+  let matches = 0;
+  for (let i = 0; i < list.length; i += 1) {
+    const entry = list[i]!;
+    entry.shown = shared.length > 0 ? entry.path.slice(shared.length) : entry.path;
+    matches += entry.count ?? entry.matches.length;
+  }
   return { files: list, matches, truncated };
 }
 
 /// One path on its own: no white space, and a folder or an extension in it. A path with a space in
 /// it leaves the result to the generic body rather than be read as a match's text.
 function isPath(text: string): boolean {
-  if (!text || /\s/.test(text) || /^\d+$/.test(text)) return false;
-  return /\//.test(text) || /^[^\s/]+\.[A-Za-z0-9]{1,12}$/.test(text);
+  if (!text || ANY_WS_RE.test(text) || DIGITS_ONLY_RE.test(text)) return false;
+  return text.includes("/") || SIMPLE_FILE_EXT_RE.test(text);
 }
 
 /// The path to open: as given when absolute or from home, else under the session's folder.
-function resolve(path: string, cwd: string | undefined): string {
-  if (path.startsWith("/") || path.startsWith("~") || !cwd) return path;
-  return `${cwd.replace(/\/+$/, "")}/${path.replace(/^\.\//, "")}`;
+function resolve(path: string, cwdBase: string | undefined): string {
+  const c0 = path.charCodeAt(0);
+  if (c0 === 47 || c0 === 126 || cwdBase === undefined) return path;
+  const rel = c0 === 46 && path.charCodeAt(1) === 47 ? path.slice(2) : path;
+  return `${cwdBase}/${rel}`;
 }
 
 /// The folder a call ran in, when its input says (Codex's `cwd`).
@@ -183,10 +260,20 @@ function startOf(tool: Tool, command: string | undefined): number {
 
 /// The folder every path starts with, through its last `/` ("" when they share none): a result's
 /// paths drop it, so `/home/me/app/src/a.ts` and `…/src/b.ts` read `a.ts` and `b.ts`.
-function sharedFolder(paths: string[]): string {
-  let prefix = paths[0] ?? "";
-  for (const path of paths) while (prefix && !path.startsWith(prefix)) prefix = prefix.slice(0, -1);
-  return prefix.slice(0, prefix.lastIndexOf("/") + 1);
+function sharedFolder(files: readonly SearchFile[]): string {
+  if (files.length === 0) return "";
+  const first = files[0]!.path;
+  let end = first.length;
+  for (let i = 1; i < files.length && end > 0; i += 1) {
+    const path = files[i]!.path;
+    const limit = Math.min(end, path.length);
+    let j = 0;
+    while (j < limit && first.charCodeAt(j) === path.charCodeAt(j)) j += 1;
+    end = j;
+  }
+  if (end === 0) return "";
+  const slash = first.lastIndexOf("/", end - 1);
+  return slash >= 0 ? first.slice(0, slash + 1) : "";
 }
 
 /// What Find reads of a card: a read's lines (its numbers are a gutter it skips); a search's paths as
@@ -194,5 +281,12 @@ function sharedFolder(paths: string[]): string {
 /// search are labels it skips.
 export function fileCardText(card: FileCard): string {
   if (card.kind === "read") return card.read.code;
-  return card.result.files.flatMap((entry) => [entry.shown, ...entry.matches.map((match) => match.text)]).join("\n");
+  const out: string[] = [];
+  const files = card.result.files;
+  for (let i = 0; i < files.length; i += 1) {
+    const entry = files[i]!;
+    out.push(entry.shown);
+    for (let j = 0; j < entry.matches.length; j += 1) out.push(entry.matches[j]!.text);
+  }
+  return out.join("\n");
 }

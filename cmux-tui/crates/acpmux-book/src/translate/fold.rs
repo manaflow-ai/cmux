@@ -106,7 +106,7 @@ pub(super) struct Fold {
     takeaway: Vec<Run>,
     since_work: Vec<Run>,
     last_reply: Vec<Run>,
-    steers: Vec<Vec<Run>>,
+    steers: std::collections::VecDeque<Vec<Run>>,
     extras: Vec<Run>,
     pub dropped_steers: u64,
 }
@@ -127,10 +127,10 @@ impl Fold {
     pub fn steer(&mut self) {
         if !self.last_reply.is_empty() {
             if self.steers.len() == 64 {
-                self.steers.remove(0);
+                self.steers.pop_front();
                 self.dropped_steers = self.dropped_steers.saturating_add(1);
             }
-            self.steers.push(std::mem::take(&mut self.last_reply));
+            self.steers.push_back(std::mem::take(&mut self.last_reply));
         }
         self.takeaway.clear();
         self.since_work.clear();

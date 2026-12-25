@@ -6,54 +6,17 @@ fn skill(root: &Path, dir: &str, text: &str) {
 }
 
 #[test]
-fn families_get_their_own_guidance() {
+fn builtin_behavioral_guidance_is_empty_for_all_families() {
+    assert!(CLAUDE_GUIDANCE.is_empty());
+    assert!(AGENT_GUIDANCE.is_empty());
     let on = Switches { claude: true, codex: true, other: true, user_skills: true };
-    // Claude Code: the rules a cut skill listing would hide, then the skill for the rest.
-    let claude = first_turn_text(Family::Claude, &on, &[]).unwrap();
-    assert!(claude.contains("cmux:cmux-chat") && claude.contains("first reads"), "{claude}");
-    for rule in ["background", "HOST/NAME", "recap", "acpmux_wrap_up", "cmux:cmux-ui-preview"] {
-        assert!(claude.contains(rule), "{rule} missing: {claude}");
+    for family in [Family::Claude, Family::Codex, Family::Other] {
+        assert_eq!(first_turn_text(family, &on, &[]), None);
     }
-    assert!(claude.len() < AGENT_GUIDANCE.len(), "stays under Codex's: {} bytes", claude.len());
-    let codex = first_turn_text(Family::Codex, &on, &[]).unwrap();
-    for tool in [
-        "cmux.subsessions_start_session",
-        "cmux.sessions_offer_session",
-        "cmux.sessions_suggest_tasks",
-        "recap",
-        "inline code",
-    ] {
-        assert!(codex.contains(tool), "{tool} missing: {codex}");
-    }
-    // A quick lookup may run a command even when the answer is just a branch name.
-    for text in [&claude, &codex] {
-        assert!(text.contains("Skip the recap for short answers"), "{text}");
-        assert!(text.contains("After changes or multi-step work"), "{text}");
-    }
-    // cmux shows no agent to-do list, so no guidance asks for one.
-    for text in [&claude, &codex] {
-        for tool in ["TaskCreate", "TaskUpdate", "TodoWrite", "update_plan", "checklist"] {
-            assert!(!text.contains(tool), "{tool} named: {text}");
-        }
-    }
-    assert!(codex.contains("skip this when they are not"), "{codex}");
-    // How to wait on CI, kill processes or ride out a rate limit is the person's (or their
-    // own instructions') call, not cmux's (Leo, 2026-11-26: "identify all the weird
-    // opinoinated fleet things we shipped into the app and remove them").
-    for text in [&claude, &codex] {
-        for rule in ["gh pr checks", "gh run view", "rate limit", "by PID"] {
-            assert!(!text.contains(rule), "{rule} named: {text}");
-        }
-    }
-    // Every chat pays these bytes on every request (Leo, 2026-11-25: "Well we obviously need to
-    // really compress this and other docs and instructions"). A new rule replaces
-    // words, it does not add a paragraph: 1,215 -> 846 and 1,939 -> 1,462 bytes on 11-25.
-    assert!(CLAUDE_GUIDANCE.len() <= 900, "CLAUDE_GUIDANCE is {} bytes", CLAUDE_GUIDANCE.len());
-    assert!(AGENT_GUIDANCE.len() <= 1_500, "AGENT_GUIDANCE is {} bytes", AGENT_GUIDANCE.len());
 }
 
 #[test]
-fn switches_default_off_for_builtin_guidance_and_on_for_user_skills() {
+fn switches_preserve_backward_compatible_parsing_and_user_skills_default() {
     let defaults = Switches::default();
     assert!(!defaults.claude && !defaults.codex && !defaults.other && defaults.user_skills);
     assert_eq!(Switches::from_settings_text(None), defaults);
@@ -65,7 +28,7 @@ fn switches_default_off_for_builtin_guidance_and_on_for_user_skills() {
         r#"{"agents": {"guidance": {"codex": true}}, "agents.guidance.userSkills": false}"#,
     ));
     assert!(!sw.claude && sw.codex && !sw.other && !sw.user_skills);
-    assert!(first_turn_text(Family::Codex, &sw, &[]).is_some());
+    assert_eq!(first_turn_text(Family::Codex, &sw, &[]), None);
     assert_eq!(first_turn_text(Family::Other, &sw, &[]), None);
 }
 
@@ -88,8 +51,11 @@ fn user_skills_are_read_validated_and_indexed_for_codex_only() {
     let codex = first_turn_text(Family::Codex, &on, &skills).unwrap();
     assert!(codex.contains("- deploy: Ship the app to staging. ("), "{codex}");
     assert!(codex.contains("deploy/SKILL.md"), "{codex}");
-    let claude = first_turn_text(Family::Claude, &on, &skills).unwrap();
-    assert!(!claude.contains("Ship the app"), "Claude gets them as a plugin: {claude}");
+    assert_eq!(
+        first_turn_text(Family::Claude, &on, &skills),
+        None,
+        "Claude gets user skills as a plugin"
+    );
     let off = Switches::default();
     let only_index = first_turn_text(Family::Codex, &off, &skills).unwrap();
     assert!(only_index.starts_with("The person's own skills"), "{only_index}");
@@ -192,4 +158,26 @@ fn antigravity_receives_no_cmux_guidance_or_skill_index() -> Result<(), serde_js
         .insert("antigravity".into(), serde_json::from_value(json!({"argv": ["agy", "acp"]}))?);
     assert_eq!(for_session(&cfg, "antigravity", false), None);
     Ok(())
+}
+
+/// Aziz, 2026-12-22: a Codex chat told "use my iPhone 16 Plus" reached for `devicectl` because
+/// its first turn had no cmux skill index: the index went off with `agents.guidance.codex`
+/// (default off since #85422). The switches turn off cmux's chat guidance only; the skills for
+/// the chat's own tools are always listed.
+#[test]
+fn cmux_skills_reach_codex_and_other_agents_with_every_switch_off() {
+    let off = Switches { claude: false, codex: false, other: false, user_skills: false };
+    assert_eq!(off, Switches { user_skills: false, ..Switches::default() }, "the defaults");
+    let root = Path::new("/plugin/skills");
+    let index = [UserSkill {
+        name: "cmux-iphone-use".into(),
+        description: "cmux iPhone Use, for a real iPhone connected to this Mac.".into(),
+        dir: root.join("cmux-iphone-use"),
+    }];
+    for family in [Family::Codex, Family::Other] {
+        let text = session_text(family, &off, &[], &index).expect("the index alone");
+        assert!(text.contains("- cmux-iphone-use: cmux iPhone Use"), "{family:?}: {text}");
+        assert!(text.contains("/plugin/skills/<name>/SKILL.md"), "{text}");
+    }
+    assert_eq!(session_text(Family::Codex, &off, &[], &[]), None);
 }

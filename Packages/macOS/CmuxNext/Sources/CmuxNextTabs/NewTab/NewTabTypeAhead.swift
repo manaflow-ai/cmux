@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// `!` on the new tab screen (plans/cmux-next/new-tab.md section 3.2): the
 /// page sends the command typed so far, whole each time, while the terminal

@@ -1,0 +1,22 @@
+{
+  "id": "chat-long-turn-older-page",
+  "title": "The older page above a turn longer than one page shows after one read and the turn's prompt (not after reading the whole turn back), within 10 s at 300 ms a read, in light and dark, and still lands when the link drops under the ask and comes back",
+  "source": [
+    "regression:chat-long-turn-older-page"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/ChatLongTurnOlderPageLiveTests",
+    "CmuxMobileLiveTests/ChatOlderPageReconnectLiveTests"
+  ],
+  "ui": [
+    "ChatLongTurnOlderPageUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxSessionSource+TurnStart.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/ChatPagePrefetcher.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/StressCodexMac.swift",
+    "cmux-next-ios/UITests/ChatLongTurnOlderPageUITests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/ChatOlderPageReconnectLiveTests.swift"
+  ]
+}

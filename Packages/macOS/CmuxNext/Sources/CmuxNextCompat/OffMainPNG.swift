@@ -19,7 +19,9 @@ nonisolated extension CGImage {
     public func pngData() -> Data? {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, self, nil)
+        // IMAGEIO_PNG_FILTER_NONE: skip per-row filter search (~3x faster PNG encode, matching PastedImagePNG).
+        let options = [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGCompressionFilter: 0x08]] as CFDictionary
+        CGImageDestinationAddImage(destination, self, options)
         return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 

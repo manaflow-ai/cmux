@@ -3,6 +3,7 @@
 //! prompt into the kernel changes no byte, and the Cloud Chief can drop its
 //! own copy (`chief-brain/prompts.ts`).
 
+use chief_kernel::prompt::Tools;
 use chief_kernel::{prompt::compactor_system_text, render_system};
 use serde_json::json;
 
@@ -266,6 +267,24 @@ fn flat(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+#[test]
+fn local_shell_instructions_use_the_builds_cli_despite_login_path_changes() {
+    use chief_kernel::prompt::{subagent_system_text, system_text};
+    let bundled = r#""${CMUX_BUNDLED_CLI_PATH:-cmux}""#;
+    for tools in [Tools::Mcp, Tools::Cli("/app/bin/chief".into())] {
+        let text = flat(&system_text(
+            Some("Keep my `cmux` examples intact."),
+            &tools,
+        ));
+        assert!(text.contains(&format!("{bundled} --json workspace create --name")));
+        assert!(text.contains(&format!("{bundled} terminal <term_…> keys enter")));
+        assert!(!text.contains("`cmux --json workspace create "));
+        assert!(text.ends_with("Keep my `cmux` examples intact."));
+        assert!(subagent_system_text(None, &tools).contains(bundled));
+    }
+    assert!(!system_text(None, &Tools::Cloud(vec![])).contains("CMUX_BUNDLED_CLI_PATH"));
+}
+
 /// Both local engines (MCP and CLI) carry the agent-chat and workspace rules
 /// (https://github.com/manaflow-ai/cmux/issues/52990): "send Claude" is an agent chat in its
 /// own workspace at the top, titled with what it does (https://github.com/manaflow-ai/cmux/issues/57789:
@@ -288,6 +307,11 @@ fn every_local_chief_knows_how_to_send_agents_and_drive_workspaces() {
             "cmux --json agents chat new --top --harness claude --cwd <repo> --name",
             "only as the user chose them, for the task or in notes/agents.md; else the agent's own defaults apply",
             "never through a helper chat or workspace",
+            "Write the request as you would in the composer",
+            "Hand off the task once.",
+            "let the agent work without status checks",
+            "Ask for one result when done. Any progress belongs in the agent's own chat.",
+            "contact you earlier only if it needs help to continue",
             "File no GitHub issue unless the user asks for one or names one, and then only in their repository.",
             "when you do not know it, ask which repository or folder in one line before you start, never guess one and never use cmux's own source",
             "titled with 3-5 words of what it does (`<N>: <3-5 words>` when the user named issue N",
@@ -318,7 +342,7 @@ fn every_local_chief_knows_how_to_send_agents_and_drive_workspaces() {
             "When its pull request merges, close the workspace you made for it.",
             "- Workspaces: make, rename, reorder, split and close them yourself",
             "never by a title alone or the `current` and `focused` selectors",
-            "cmux workspace <ws_…> move --index 0",
+            r#""${CMUX_BUNDLED_CLI_PATH:-cmux}" workspace <ws_…> move --index 0"#,
             "split --right --ratio 0.5` makes a 50/50 split",
             "cmux browser open URL --pane <new pane_…>",
             "Never pass --focus.",

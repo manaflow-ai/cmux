@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The host's idle drift check of a snapshot attach: `digest {generation, offset, version, sha256, screen}`
 /// (cmux-tui `server/terminal_snapshot.rs`), sent two seconds after output goes idle, at the viewer's position in

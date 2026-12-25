@@ -1,6 +1,7 @@
 public import Foundation
 public import Observation
 import CmuxNextWakeups
+import CmuxNextCompat
 
 /// Every device that can reach this computer, for Settings > Devices and the Add Device card
 /// (plans/cmux-next/add-device-DESIGN.md 2.4-2.6): `cmux device list` (acpmux peers and pairings,
@@ -71,8 +72,17 @@ public final class DeviceDirectory {
 
     /// Phone `phoneID`'s own acpmux record in the listing (a `phone` row named for it), if any.
     private func phoneRecord(_ phoneID: String) -> DeviceListing.Device? {
-        let name = Self.phoneRecordName(phoneID)
-        return listing?.devices.first { $0.kind == "phone" && $0.name == name && $0.id.hasPrefix(Self.pairedPrefix) }
+        listing.flatMap { Self.phoneRecord(phoneID, in: $0) }
+    }
+
+    private static func phoneRecord(_ phoneID: String, in listing: DeviceListing) -> DeviceListing.Device? {
+        let name = phoneRecordName(phoneID)
+        return listing.devices.first { $0.kind == "phone" && $0.name == name && $0.id.hasPrefix(pairedPrefix) }
+    }
+
+    /// Phone `phoneID`'s Full access switch in `listing`; nil when it has no record of it.
+    public static func phoneFullAccess(_ phoneID: String, in listing: DeviceListing) -> Bool? {
+        phoneRecord(phoneID, in: listing)?.fullAccess
     }
 
     /// Reads the list and the activity again; a read already running makes this a no-op.
@@ -114,6 +124,14 @@ public final class DeviceDirectory {
         if let data = await run(["device", "list", "--json"]), let listing = try? DeviceListing.parse(data) {
             self.listing = listing
         }
+        return listing
+    }
+
+    /// Reads `cmux device list` alone and returns this read's listing, nil when this read failed (never the last
+    /// one): SECURITY: Screen Sharing reads a phone's Full access here, and an older listing could still say on.
+    public func readDevicesNow() async -> DeviceListing? {
+        guard let data = await run(["device", "list", "--json"]), let listing = try? DeviceListing.parse(data) else { return nil }
+        self.listing = listing
         return listing
     }
 
@@ -234,9 +252,7 @@ public final class DeviceDirectory {
                                 fullAccess: $0.fullAccess, fullAccessHelp: $0.fullAccessHelp)
             },
             activity: activityRows.map { DevicesPage.Activity(time: $0.time, what: $0.what, subject: $0.subject) })
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        return (try? encoder.encode(page)) ?? Data("null".utf8)
+        return (try? JSONCoders.encodeSnakeCase(page)) ?? Data("null".utf8)
     }
 }
 

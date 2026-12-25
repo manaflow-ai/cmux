@@ -151,6 +151,16 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/
+            /scripts/ci/
+            /web/
+            /CHANGELOG.md
+            /config/iroh/managed-relay-catalog.json
+            /workers/presence/src/generated/managedRelayCatalog.ts
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -264,6 +274,15 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/
+            /scripts/ci/
+            /web/
+            /schemas/
+            /clients/ts/
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -303,6 +322,12 @@ jobs:
         if: github.event_name != 'pull_request'
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/
+            /scripts/ci/
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name != 'pull_request'"

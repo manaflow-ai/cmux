@@ -14,6 +14,7 @@ struct DaemonWireTypesPlugin: BuildToolPlugin {
         let script = repo.appending(path: "cmux-tui/bindings/codegen/swift_app/generate.py")
         let pick = repo.appending(path: "cmux-tui/bindings/codegen/swift_app/pick-python.sh")
         let out = context.pluginWorkDirectoryURL.appending(path: "Requests")
+        let stamp = context.pluginWorkDirectoryURL.appending(path: "prebuild.stamp")
         return [
             .prebuildCommand(
                 displayName: "Generate the CmuxNextDaemon request types from cmux-tui/spec/sdk-schema.json",
@@ -23,7 +24,7 @@ struct DaemonWireTypesPlugin: BuildToolPlugin {
                 // pick-python.sh says how it finds a 3.10+ Python with Xcode's PATH=/usr/bin:/bin.
                 executable: URL(filePath: "/bin/sh"),
                 arguments: [pick.path(percentEncoded: false), script.path(percentEncoded: false),
-                            out.path(percentEncoded: false)],
+                            out.path(percentEncoded: false), stamp.path(percentEncoded: false)],
                 outputFilesDirectory: out
             ),
         ]

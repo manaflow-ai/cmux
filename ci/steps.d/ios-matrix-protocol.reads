@@ -10,6 +10,7 @@ Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/**
 Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json
 ci/steps.d/ios-matrix-protocol.reads
 cmux-next-ios/backend/src/placement.ts
+cmux-next-ios/contract/telemetry/timeline_event.json
 cmux-next-ios/rust/**
 cmux-tui/.cargo/**
 cmux-tui/Cargo.lock
@@ -17,6 +18,7 @@ cmux-tui/Cargo.toml
 cmux-tui/clippy.toml
 cmux-tui/crates/acpmux/data/protected-folders.json
 cmux-tui/crates/acpmux/src/share_approval_vectors.json
+cmux-tui/crates/acpmux/tests/fixtures/phone-chat-presence.json
 cmux-tui/crates/cmux-action-catalog/Cargo.toml
 cmux-tui/crates/cmux-action-catalog/build.rs
 cmux-tui/crates/cmux-action-catalog/include/**
@@ -74,6 +76,8 @@ cmux-tui/crates/cmux-terminal-prediction/Cargo.toml
 cmux-tui/crates/cmux-terminal-prediction/cbindgen.toml
 cmux-tui/crates/cmux-terminal-prediction/include/**
 cmux-tui/crates/cmux-terminal-prediction/src/**
+cmux-tui/crates/cmux-terminal-sizing/Cargo.toml
+cmux-tui/crates/cmux-terminal-sizing/src/**
 cmux-tui/crates/cmux-transport/Cargo.toml
 cmux-tui/crates/cmux-transport/proptest-regressions/**
 cmux-tui/crates/cmux-transport/src/**
@@ -123,5 +127,6 @@ schemas/sidebar-region-layout/vectors.json
 schemas/sidebar-row-rules/vectors.json
 schemas/tab-group-rules/vectors.json
 schemas/tab-layout-rules/vectors.json
+schemas/terminal-sizing/fixtures.json
 schemas/window-registry-store/vectors.json
 schemas/window-registry/vectors.json

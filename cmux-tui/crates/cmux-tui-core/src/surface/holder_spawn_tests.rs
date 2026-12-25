@@ -150,6 +150,82 @@ fn holder_replay_suppresses_terminal_query_replies_and_bells() {
     assert!(!saw_bell, "replayed BEL must not emit a bell event");
 }
 
+/// A respawned shell's seed (the old screen) can end inside a sequence: the
+/// old program's last bytes were `ESC [`. The new shell's first live byte must
+/// not finish it: `ESC [` + a live `c` is DA1, answered into the new shell as
+/// typed input (https://github.com/manaflow-ai/cmux/issues/86067). A live
+/// query of the shell's own is still answered.
+#[test]
+fn a_seed_cut_inside_a_query_is_not_finished_by_the_new_shell() {
+    use cmux_holder::link::TerminalSink;
+
+    #[derive(Clone, Default)]
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+    impl Write for Capture {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mux = Mux::new_for_test("holder-seed-cut-query", SurfaceOptions::default());
+    let surface = Surface::spawn_for_test(
+        1,
+        SurfaceOptions { cols: 80, rows: 10, ..SurfaceOptions::default() },
+        Arc::downgrade(&mux),
+    )
+    .unwrap();
+    let pty = surface.as_pty().unwrap();
+    let pending_responses: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+    let callbacks = Callbacks {
+        on_pty_write: Some(Box::new({
+            let pending = pending_responses.clone();
+            move |bytes| pending.lock().unwrap().extend_from_slice(bytes)
+        })),
+        ..Default::default()
+    };
+    **pty.term.lock().unwrap() = Terminal::new(80, 10, 1000, callbacks).unwrap();
+    let writer = Capture::default();
+    surface.replace_input_writer_for_test(Box::new(writer.clone()));
+
+    // What `HolderService::spawn` hands a new shell's sink.
+    let sink = crate::holder_runtime::HolderSink::new(0);
+    sink.seed(b"old screen\r\n\x1b[");
+    sink.data(0, b"c$ ");
+
+    let mut parser = local_output::LocalOutput::new(
+        Arc::default(),
+        pending_responses,
+        PendingBells::default(),
+        None,
+        None,
+        Some(sink.clone()),
+    );
+    let mut publish_read = || {
+        let count = parser.read(pty, |buf| Ok(sink.read_for_test(buf))).unwrap();
+        let pending = parser.take_pending();
+        parser.publisher().publish(&surface, pending);
+        count
+    };
+    while sink.confirmed() < 3 {
+        assert!(publish_read() > 0, "the seed and the live bytes are read");
+    }
+    let written = writer.0.lock().unwrap().clone();
+    assert!(
+        written.is_empty(),
+        "the live byte finished the seed's open query: {:?}",
+        String::from_utf8_lossy(&written)
+    );
+
+    // Control: the shell's own query is answered.
+    sink.data(3, b"\x1b[c");
+    assert_eq!(publish_read(), 3);
+    assert_eq!(writer.0.lock().unwrap().as_slice(), b"\x1b[?62;22c");
+}
+
 /// Closing journal capture during a read revokes it. The reader must
 /// stop before consuming more bytes, including any buffered live tail.
 #[test]

@@ -15,7 +15,7 @@ public import QuartzCore
 ///
 /// ```swift
 /// // The composition root:
-/// let mainWork = MainWorkScheduler.app(budget: MainFrameBudget(input: SessionInputPending(), signposts: true))
+/// let mainWork = MainWorkScheduler.app(budget: MainFrameBudget(input: SessionInputPending(), signposts: hooks))
 /// let requests = FrameBatchQueue(owner: "Control.frames", budgeted: .automation, on: mainWork)
 ///
 /// // A test drives the frames by hand:

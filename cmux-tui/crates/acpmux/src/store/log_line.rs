@@ -26,6 +26,13 @@ pub(crate) static HOST_SEQ_KEY: LazyLock<Needle> = LazyLock::new(|| Needle::new(
 pub(crate) static SPAWN_AGENT: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"spawnAgent\""));
 pub(crate) static SUBAGENT_OBJECT: LazyLock<Needle> =
     LazyLock::new(|| Needle::new(b"\"subagent\":{"));
+pub(crate) static SUBAGENTS_ARRAY: LazyLock<Needle> =
+    LazyLock::new(|| Needle::new(b"\"subagents\":["));
+
+/// Whether a tool-call log line may name a subagent (`kind_index::names_subagent`).
+pub(crate) fn line_names_subagent(line: &[u8]) -> bool {
+    SPAWN_AGENT.in_line(line) || SUBAGENT_OBJECT.in_line(line) || SUBAGENTS_ARRAY.in_line(line)
+}
 
 /// One record as [`Store::scan_heads`] passes it: the fields a log line holds before its `msg`,
 /// and the whole record on demand.

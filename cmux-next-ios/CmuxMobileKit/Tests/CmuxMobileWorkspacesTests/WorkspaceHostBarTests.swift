@@ -18,19 +18,22 @@ import UIKit
         }
     }
 
-    @Test func selectingTabsReplacesTheIPadGridTitleUntilDone() throws {
+    /// Select Tabs draws the whole row (its controls and the count), so the bar shows no title of
+    /// its own then, on iPhone as on iPad: left in on iPhone, the workspace's Mac line ran under
+    /// the mode's Close and More.
+    @Test func selectingTabsReplacesTheGridTitleUntilDone() throws {
         let store = AppStore.mock()
         let workspace = try #require(store.workspaces.first)
         let source = WorkspaceTabsSource(store: store, workspaceID: workspace.id)
-        let grid = WorkspaceHostBar(source: source, shown: true, showsGrid: .constant(true), requestsCloseAll: .constant(false))
-        let page = WorkspaceHostBar(source: source, shown: true, showsGrid: .constant(false), requestsCloseAll: .constant(false))
-        #expect(!page.showsGridTitle(idiom: .pad))
-        #expect(grid.showsGridTitle(idiom: .pad))
+        let grid = WorkspaceHostBar(source: source, shown: true, showsGrid: .constant(true))
+        let page = WorkspaceHostBar(source: source, shown: true, showsGrid: .constant(false))
+        #expect(!page.showsGridTitle)
+        #expect(grid.showsGridTitle)
         source.overviewSelectingChanged(true)
-        #expect(!grid.showsGridTitle(idiom: .pad))
-        #expect(grid.showsGridTitle(idiom: .phone))
+        #expect(!grid.showsGridTitle)
+        #expect(!page.showsGridTitle)
         source.overviewSelectingChanged(false)
-        #expect(grid.showsGridTitle(idiom: .pad))
+        #expect(grid.showsGridTitle)
     }
 }
 #endif

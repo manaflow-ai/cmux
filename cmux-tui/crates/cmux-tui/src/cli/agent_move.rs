@@ -278,11 +278,39 @@ fn chat_move_words(words: &[String], own: Option<String>) -> Vec<String> {
 
 /// Handles the verb before the noun-first parser sees it.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (global, command) = super::parse_globals(args).ok()?;
+    let (mut global, command) = super::parse_globals(args).ok()?;
     let (verb, skip) = verb_of(&command)?;
+    // A shell launched by Chief has no MCP argv carrier. Its verified
+    // home link still selects the API, account and app daemon together.
+    // For this verb --machine names the destination, never the source.
+    let mut machine_mux = None;
+    if global.app_socket.is_none()
+        && global.socket.is_none()
+        && global.session.is_none()
+        && let Some(app) =
+            acpmux::config::chief_builtins::cloud::App::from_env(|k| std::env::var(k).ok())
+    {
+        if app.machine_only(|key| std::env::var(key).ok()) {
+            machine_mux = std::env::var_os("ACPMUX_SOCKET")
+                .map(std::path::PathBuf::from)
+                .filter(|socket| socket.is_absolute());
+        }
+        global.app_socket = Some(app.control);
+    }
     let own = own_session_from_env();
     let chat_move;
     let mut words = command.get(skip..).unwrap_or_default();
+    // A pinned Chief launch needs a CLI that also scopes the bridge
+    // credential. Older parsers reject this trailing option.
+    if let Some((flag, rest)) = words.split_last()
+        && flag == "--require-app-socket"
+    {
+        if global.app_socket.as_ref().is_none_or(|socket| socket.as_os_str().is_empty()) {
+            return Some(usage(verb, &global, "--require-app-socket requires --app-socket"));
+        }
+        machine_mux = None;
+        words = rest;
+    }
     if command.first().is_some_and(|scope| scope == "chat") {
         if words.iter().any(|word| word == "--help" || word == "-h" || word == "help") {
             print!("{CHAT_MOVE_HELP}");
@@ -314,6 +342,19 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     if let Some(code) = super::agent_move_v2::run_if_routed(&global, &ask) {
         return Some(code);
     }
+    // Pin the app before reading its chat list. The owner control link
+    // can switch while the snapshot or a confirmation is outstanding.
+    let selected =
+        global.app_socket.is_some() || global.socket.is_some() || global.session.is_some();
+    // A headless Chief has no app to query. Only moves that use
+    // acpmux alone can keep that machine's already-bound socket.
+    let bound = machine_mux.filter(|_| !ask.needs_app_facts());
+    if selected && bound.is_none() {
+        global = match super::agent_move_v2::pin_source(&global) {
+            Ok(source) => source,
+            Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
+        };
+    }
     if let Some(code) = super::agent_move_cloud::run_if_routed(&global, &ask) {
         return Some(code);
     }
@@ -333,7 +374,16 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let mut command = Command::new(executable);
     command.arg0("cmux");
-    let socket = super::agents::chat::app_acpmux(&global);
+    let socket = if bound.is_some() {
+        bound
+    } else if selected {
+        match super::agents::chat::required_app_acpmux(&global) {
+            Ok(path) => Some(path),
+            Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
+        }
+    } else {
+        super::agents::chat::app_acpmux(&global)
+    };
     let command = joined::acp_command(command, &refs, socket.as_deref());
     match joined::run_acp(command, &refs, None, MOVE_DEADLINE) {
         Ok(mut value) => {

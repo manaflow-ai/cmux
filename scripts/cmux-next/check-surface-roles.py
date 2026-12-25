@@ -29,6 +29,7 @@ TRANSIENT_FILE = "Packages/Shared/CmuxTheme/Sources/CmuxTheme/TransientMaterial.
 # code blocks and chips draw them (CmuxMobileDesign/ContentSurface.swift).
 LEVELS_FILE = "Packages/Shared/CmuxTheme/Sources/CmuxTheme/ContentSurfaceLevel.swift"
 # What this check reads. scripts/web_lint_prepush.py runs it alone when a push touches one (declared_inputs()).
+# guard-inputs: schemas/surface-roles/surface-roles.json schemas/design-scale/design-scale.json webviews/src/ui/glass/glass.css Packages/macOS/CmuxNext/Sources/CmuxNextDesign/FloatingGlass/SurfaceRole.swift Packages/Shared/CmuxTheme/Sources/CmuxTheme/TransientMaterial.swift Packages/Shared/CmuxTheme/Sources/CmuxTheme/ContentSurfaceLevel.swift
 INPUTS = (SOURCE, DESIGN_SCALE, CSS_FILE, SWIFT_FILE, TRANSIENT_FILE, LEVELS_FILE)
 BEGIN = "/* surface-roles:begin. Follows " + SOURCE + " (scripts/cmux-next/check-surface-roles.py checks it). */"
 END = "/* surface-roles:end */"
@@ -46,6 +47,10 @@ LITERAL = re.compile(r"#[0-9a-fA-F]{3,8}\b|(?<![\w-])\d*\.?\d+(?:px|rem|em|ms|s)
 NEUTRAL_FIELDS = FIELDS | {"style", "veil", "rim"}
 # A neutral role may tint its veil with the theme's surface ("theme") instead of the gray ("gray", the default).
 VEIL_TINTS = ("gray", "theme")
+# Shrink-only baseline of neutral roles that do not yet take the theme's veil tint (`veilTint: "theme"`):
+# `group` tints with the group's own color; `sheet` is pre-existing neutral dialog glass. Every other
+# neutral role (including `card`, `toast`, `prompt`, and any new role) must set `"veilTint": "theme"`.
+UNTHEMED_NEUTRAL_ROLES = {"group", "sheet"}
 
 
 def load():
@@ -68,6 +73,16 @@ def load():
         if role["tone"] == "neutral":
             assert set(role) - {"veilTint"} == NEUTRAL_FIELDS, role
             assert role.get("veilTint", "gray") in VEIL_TINTS, role
+            if role["name"] in UNTHEMED_NEUTRAL_ROLES:
+                assert not takes_theme_tint(role), (
+                    "%s now takes the theme tint; remove it from UNTHEMED_NEUTRAL_ROLES in check-surface-roles.py"
+                    % role["name"]
+                )
+            else:
+                assert takes_theme_tint(role), (
+                    "%s is a neutral glass role without veilTint \"theme\": add \"veilTint\": \"theme\" so it adopts the theme tint"
+                    % role["name"]
+                )
             assert role["style"].isidentifier(), role
             styles.append(role["style"])
             for appearance in ("dark", "light"):
@@ -179,7 +194,7 @@ def swift(data):
     return """// Follows {src}: change the JSON first, then this copy;
 // scripts/cmux-next/check-surface-roles.py fails when the two differ.
 
-public import CoreGraphics
+import CoreGraphics
 
 /// The overlay surface roles: every popover, menu, card, toast, sheet and tooltip is one of these,
 /// native and web (the webviews' `--surface-<role>-*`). Glass, never opaque: each role is glass, and

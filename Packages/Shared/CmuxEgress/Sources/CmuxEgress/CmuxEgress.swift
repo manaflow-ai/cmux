@@ -1,12 +1,12 @@
-import Foundation
+public import Foundation
 #if canImport(FoundationNetworking)
-import FoundationNetworking
+public import FoundationNetworking
 #endif
 #if canImport(os)
 import os
 #endif
 #if canImport(Network)
-import Network
+public import Network
 #endif
 #if canImport(ObjectiveC)
 import ObjectiveC

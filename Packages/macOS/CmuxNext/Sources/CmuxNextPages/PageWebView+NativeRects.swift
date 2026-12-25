@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 /// Native UI over a Chromium page (``PageWebView/nativeRects``). A Chromium page is a child window
 /// above the whole host window, so a native view laid over the page (a chat's pane tabs while the

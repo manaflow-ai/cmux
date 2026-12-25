@@ -37,7 +37,7 @@ pub struct Placement {
     /// port is reachable now.
     ///
     /// On the wire the keys are strings (`{"3000": "host:3000"}`, as JSON maps need), read
-    /// through [`port_keys`]: serde's integer-key parsing fails inside an internally tagged
+    /// through `port_keys`: serde's integer-key parsing fails inside an internally tagged
     /// enum, which every [`crate::PlacementMessage`] is.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "port_keys")]
     pub previews: BTreeMap<u16, Backend>,

@@ -14,6 +14,7 @@
 // about 2,300 modules, 35 s cold on an idle 96-core builder, so the browser pays for them anyway.
 
 import type { ViteDevServer } from "vite";
+import { isSharedViteServer, sharedControlUrl } from "./sharedServers";
 
 const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']((?:\.{1,2})?\/[^"'\s]+)["']/g;
 const SCRIPT = /<script\b[^>]*\bsrc=["']((?:\.{1,2})?\/[^"']+)["']/g;
@@ -66,7 +67,50 @@ export async function warmDevServer(base: string, page: string, { timeoutMs = 10
 }
 
 /** `warmDevServer` for a server started in-process (`createServer(…)` then `listen()`). */
-export function warmViteServer(vite: ViteDevServer, page: string, options?: Parameters<typeof warmDevServer>[2]) {
+export async function warmViteServer(
+  vite: ViteDevServer,
+  page: string,
+  options?: Parameters<typeof warmDevServer>[2],
+): Promise<number> {
   const { port } = vite.httpServer!.address() as { port: number };
-  return warmDevServer(`http://127.0.0.1:${port}`, page, options);
+  const base = `http://127.0.0.1:${port}`;
+  const shared = isSharedViteServer(vite) && process.env.CMUX_WEB_TEST_SHARED_WARM_CACHE !== "0";
+  if (!shared) return warmDevServer(base, page, options);
+  const limit = options?.limit ?? 4_000;
+  const timeoutMs = options?.timeoutMs ?? 100_000;
+  const deadline = Date.now() + timeoutMs;
+  const control = sharedControlUrl(vite);
+  let reloadsBefore: number | undefined;
+  try {
+    const query = new URLSearchParams({ page, limit: String(limit) });
+    const reply = (await fetch(`${control}/warm-page?${query}`, {
+      signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+    }).then((response) => (response.ok ? response.json() : null))) as {
+      warmed?: boolean;
+      count?: number;
+      reloads?: number;
+    } | null;
+    if (reply?.warmed && typeof reply.count === "number") return reply.count;
+    if (typeof reply?.reloads === "number") reloadsBefore = reply.reloads;
+  } catch {
+    // Fall through to warming normally if the control endpoint cannot be reached.
+  }
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) {
+    throw new Error(`warmDevServer: ${page} still cold after ${timeoutMs} ms (0 modules)`);
+  }
+  const count = await warmDevServer(base, page, { ...options, timeoutMs: remaining });
+  if (Date.now() < deadline) {
+    try {
+      await fetch(`${control}/warm-page`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ page, count, limit, reloadsBefore }),
+        signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+      });
+    } catch {
+      // Recording is best-effort; warming itself already succeeded.
+    }
+  }
+  return count;
 }

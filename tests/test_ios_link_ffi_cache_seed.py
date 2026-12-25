@@ -12,6 +12,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 SEED = WORKFLOWS / "ios-link-ffi-cache-seed.yml"
@@ -23,7 +29,7 @@ NEEDS_REF = re.compile(r"^\$\{\{\s*needs\.([\w-]+)\.outputs\.([\w-]+)\s*\}\}$")
 
 def load(path: Path) -> dict:
     with path.open() as f:
-        return yaml.safe_load(f)
+        return _safe_load_yaml(f)
 
 
 def template(jobs: dict, job: str, expr: str) -> str:

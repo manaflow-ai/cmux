@@ -39,7 +39,8 @@ env:
 jobs:
   check:
     name: Swift acpmux calls are in the protocol
-    if: ${{ (inputs.check == '' || inputs.check == 'acpmux') && (inputs.only == '' || inputs.only == 'check') }}
+    # A pull request into feat-cmux-next runs [step.swift-acpmux-protocol] in ci/steps.toml instead.
+    if: ${{ (inputs.check == '' || inputs.check == 'acpmux') && (inputs.only == '' || inputs.only == 'check') && (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}
     # Owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"): they take only container jobs, and their hook
     # runs the steps on a pool machine without pulling the image. Fork and non-manaflow runs get no container.
     # Secret-free: with CI_OVERFLOW_LINUX on it runs there, no container, not waiting on a full pool (cmux-linux).

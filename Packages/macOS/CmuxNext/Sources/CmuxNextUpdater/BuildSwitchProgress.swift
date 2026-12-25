@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What a switch to another build the person started is doing (Settings > Updates' Channels card
 /// shows it on the button they pressed): downloading, checking the download, checking the build

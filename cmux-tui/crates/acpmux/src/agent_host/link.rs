@@ -300,6 +300,7 @@ pub enum Connect {
 /// Translator state reported by [`Link::query`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct QueryReply {
+    pub interrupted: Option<bool>,
     pub claude_session_id: Option<String>,
     pub modes: Option<Value>,
     pub config_options: Option<Value>,
@@ -479,6 +480,9 @@ pub fn settle_receipts_of(nonce: &str) {
 type Outgoing = (ControllerFrame, Option<oneshot::Sender<()>>, Option<crate::agent::Fence>);
 
 pub struct Link {
+    /// Negotiated on this connection. A legacy agent may not
+    /// acknowledge a stdin write until the prompt itself ends.
+    pub write_receipts: bool,
     tx: mpsc::Sender<Outgoing>,
     queries: Queries,
     next_query: std::sync::atomic::AtomicU64,
@@ -821,13 +825,18 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> R
                     Ok(Some(HostFrame::TerminateAck)) => {}
                     Ok(Some(HostFrame::QueryReply {
                         id,
+                        interrupted,
                         claude_session_id,
                         modes,
                         config_options,
                     })) => {
                         if let Some(reply) = queries.lock_or_recover().remove(&id) {
-                            let _ =
-                                reply.send(QueryReply { claude_session_id, modes, config_options });
+                            let _ = reply.send(QueryReply {
+                                interrupted,
+                                claude_session_id,
+                                modes,
+                                config_options,
+                            });
                         }
                     }
                     Ok(Some(_)) | Ok(None) | Err(_) => break,
@@ -842,6 +851,7 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> R
         .map_err(|_| anyhow!("agent host connection closed"))?;
     Ok(Connect::Ready(
         Box::new(Link {
+            write_receipts: receipted,
             tx,
             queries,
             next_query: std::sync::atomic::AtomicU64::new(1),
@@ -862,6 +872,8 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> R
 async fn connect_inner(_record: HostRecord, _resume_after: u64) -> Result<Connect> {
     Err(crate::platform::unsupported("agent hosts"))
 }
+
+mod query;
 
 impl Link {
     async fn send(&self, frame: ControllerFrame) -> Result<()> {
@@ -924,56 +936,6 @@ impl Link {
             rx.await.map_err(|_| anyhow!("agent host closed before it acknowledged detach"))?;
         }
         Ok(())
-    }
-
-    /// The translator's state inside the host, or [`HostTimeout`] after
-    /// [`QUERY_BUDGET`].
-    pub async fn query(&self) -> Result<QueryReply> {
-        self.query_within(QUERY_BUDGET).await
-    }
-
-    /// [`Link::query`] with the deadline given by the caller.
-    pub async fn query_within(&self, budget: std::time::Duration) -> Result<QueryReply> {
-        let id = self.next_query.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let (tx, rx) = oneshot::channel();
-        self.queries.lock_or_recover().insert(id, tx);
-        self.send(ControllerFrame::Query { id }).await?;
-        match within("query", budget, rx).await {
-            Ok(reply) => reply.map_err(|_| anyhow!("agent host closed before it answered")),
-            Err(timeout) => {
-                self.queries.lock_or_recover().remove(&id);
-                Err(timeout.into())
-            }
-        }
-    }
-
-    /// A query with no deadline: the receiver gets the host's answer, or an error once this link's
-    /// reader ends (it drops every query still open). For a caller that stops waiting at its own
-    /// budget but still takes the answer when it comes (`ChildAgent::host_kind`).
-    pub async fn query_answer(&self) -> Result<oneshot::Receiver<QueryReply>> {
-        let id = self.next_query.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let (tx, rx) = oneshot::channel();
-        self.queries.lock_or_recover().insert(id, tx);
-        // A reader that already ended cleared the map before this insert and drops no more.
-        if self.is_closed() {
-            self.queries.lock_or_recover().remove(&id);
-            return Err(anyhow!("agent host connection closed"));
-        }
-        if let Err(e) = self.send(ControllerFrame::Query { id }).await {
-            self.queries.lock_or_recover().remove(&id);
-            return Err(e);
-        }
-        Ok(rx)
-    }
-
-    /// The last entry the host numbered before it answers a query sent now. The host handles this
-    /// link's frames in order, the `Resume` sent at connect before this query, and sends its own in
-    /// order: every entry it numbered before it handled that `Resume` (its hello's `last_h`, and
-    /// any it numbered after the hello) reached this link before the answer. Once a reader logged
-    /// through it, all the host kept as this link resumed is in the log (review 3 of #26057).
-    pub async fn replay_end_within(&self, budget: std::time::Duration) -> Result<u64> {
-        self.query_within(budget).await?;
-        Ok(self.highest.load(std::sync::atomic::Ordering::SeqCst))
     }
 
     pub fn is_closed(&self) -> bool {

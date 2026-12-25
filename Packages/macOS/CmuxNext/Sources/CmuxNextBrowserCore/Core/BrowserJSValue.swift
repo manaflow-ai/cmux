@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// A JSON-shaped value returned from page JavaScript. Engines convert their
 /// native results (Foundation objects for WebKit, CDP JSON for CEF) into this,

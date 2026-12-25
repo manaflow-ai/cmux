@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// The repository a diff tab shows, from the session host's `git.status` of
 /// the tab's folder: its root, the checked-out branch, and the daemon's base

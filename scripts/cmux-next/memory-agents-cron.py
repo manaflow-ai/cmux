@@ -628,7 +628,8 @@ def main(argv: list[str] | None = None) -> int:
     engine = engine_missing(report)
     if engine:
         missing.append(engine)
-    if not (launch_off or app_off) and report.get("samples") and not any(
+    # Only a run that asked for the settled windows can miss them: --settled-at 0 takes none by request.
+    if float(args.settled_at or 0) > 0 and not (launch_off or app_off) and report.get("samples") and not any(
             r["name"] in (GPU_ROW, DISK_ROW) for r in rows):
         missing.extend(f"idle-gpu-disk score: {reason}" for reason in score_refusal(
             report, gpu_pct(report.get("gpu_no_app") or {})))

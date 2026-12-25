@@ -74,10 +74,12 @@ pub use tailnet::{
 };
 #[cfg(unix)]
 pub use unix::UnixProvider;
+#[cfg(feature = "direct-ws-server")]
+pub use websocket::AxumWebSocketLink;
 pub(crate) use websocket::DisplaySeconds;
 pub use websocket::{
-    AxumWebSocketLink, DIRECT_DIAL_TIMEOUT, DirectWebSocketProvider, TungsteniteWebSocketLink,
-    connect_websocket, connect_websocket_via, connect_websocket_within,
+    DIRECT_DIAL_TIMEOUT, DirectWebSocketProvider, TungsteniteWebSocketLink, connect_websocket,
+    connect_websocket_via, connect_websocket_within,
 };
 
 /// Non-authoritative facts learned from the carrier.

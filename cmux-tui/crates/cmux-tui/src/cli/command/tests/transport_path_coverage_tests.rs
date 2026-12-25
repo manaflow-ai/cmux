@@ -558,6 +558,8 @@ fn every_safe_transport_operation_has_a_noun_first_path() {
                         | "credential.verify"
                         | "credential.mint"
                         | "credential.rotate"
+                        // The cmux app asks this for a helper it verified.
+                        | "closed.lookup"
                         // Apart from settings.list and the recovery verbs (history,
                         // undo, restore, reset --group), daemon settings ops have no
                         // noun-first CLI verb yet, as they have no MCP tool

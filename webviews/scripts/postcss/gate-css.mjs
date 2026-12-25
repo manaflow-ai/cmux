@@ -7,16 +7,15 @@
 //
 //   bun scripts/postcss/gate-css.mjs <file.css>...
 import { readFile, writeFile } from "node:fs/promises";
-import postcss from "postcss";
 import config from "../../postcss.config.mjs";
+import { gateCssSync } from "./cssBlocks.mjs";
 
 const files = process.argv.slice(2);
 if (!files.length) {
   console.error("usage: gate-css.mjs <file.css>...");
   process.exit(2);
 }
-const processor = postcss(config.plugins);
 for (const file of files) {
-  const out = await processor.process(await readFile(file, "utf8"), { from: file, map: false });
-  await writeFile(file, out.css);
+  const out = gateCssSync(await readFile(file, "utf8"), config.plugins, file);
+  await writeFile(file, out);
 }

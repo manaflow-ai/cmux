@@ -1,4 +1,4 @@
-public import CmuxNextActions
+import CmuxNextActions
 import Foundation
 
 /// One ranked row of `palette.query`: what an agent needs to act on it.

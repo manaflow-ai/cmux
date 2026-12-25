@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 public import CmuxTheme
 public import CmuxNextDesignTokens
 

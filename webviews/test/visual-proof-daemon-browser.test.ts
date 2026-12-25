@@ -328,6 +328,55 @@ await requireBrowserLane("visual-proof-daemon-browser.test.ts", async () => {
       expect(fs.existsSync(diffOutPath)).toBe(true);
     });
 
+    test("ignores non-rendered 0x0 SVG filter holders while still flagging collapsed visible icon SVGs", async () => {
+      const cleanGlassHtml = `<!doctype html><html><body style="margin:0;background:#101218;color:#f4f4f6">
+        <div style="padding:16px">Glass surface ready</div>
+        <svg aria-hidden="true" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none">
+          <filter id="glass-blur"><feGaussianBlur stdDeviation="8" /></filter>
+        </svg>
+        <div style="display:none"><svg class="hidden-parent-icon" viewBox="0 0 16 16"><path d="M0 0h16v16z"/></svg></div>
+      </body></html>`;
+      const cleanRes = await requestDaemon<VisualProofShotResponse>(target, "POST", "/shot", {
+        html: cleanGlassHtml,
+        width: 400,
+        height: 240,
+        telemetry: true,
+        telemetryFrames: 4,
+      });
+      expect(cleanRes.status).toBe(200);
+      expect(cleanRes.data.ok).toBe(true);
+      expect(cleanRes.data.violations).toEqual([]);
+      expect(cleanRes.data.telemetry?.displayRefreshHz).toBeGreaterThanOrEqual(60);
+      expect(cleanRes.data.telemetry?.vsyncPeriodMs).toBeGreaterThan(0);
+
+      const brokenIconHtml = `<!doctype html><html><body style="margin:0;background:#101218;color:#f4f4f6">
+        <div style="padding:16px">Broken icon test</div>
+        <svg class="collapsed-icon" viewBox="0 0 16 16" style="width:0;height:0"><path d="M0 0h16v16z"/></svg>
+      </body></html>`;
+      const brokenRes = await requestDaemon<VisualProofShotResponse>(target, "POST", "/shot", {
+        html: brokenIconHtml,
+        width: 400,
+        height: 240,
+        telemetry: false,
+      });
+      expect(brokenRes.status).toBe(200);
+      expect(brokenRes.data.ok).toBe(false);
+      expect(brokenRes.data.violations.some((v) => v.kind === "broken-media")).toBe(true);
+    });
+
+    test("surfaces browser console errors and URL diagnostics when navigation wait times out", async () => {
+      const html = `<!doctype html><html><body><script>console.error("simulated-vite-import-error");</script><p>Loading stage</p></body></html>`;
+      const res = await requestDaemon<VisualProofShotResponse & { error?: string }>(target, "POST", "/shot", {
+        html,
+        waitForSelector: "#never-mounts",
+        timeoutMs: 400,
+        telemetry: false,
+      });
+      expect(res.status).toBe(500);
+      expect(res.data.error ?? "").toContain("simulated-vite-import-error");
+      expect(res.data.error ?? "").toContain("url=");
+    });
+
     test("shuts down cleanly via /shutdown with zero orphan Chromium processes and unlinked socket", async () => {
       const isolatedSock = path.join(tmpDir, "shutdown-test.sock");
       const isolatedState = path.join(tmpDir, "shutdown-test.json");

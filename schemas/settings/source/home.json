@@ -100,6 +100,35 @@
           }
         },
         {
+          "key": "home.chiefZoom",
+          "note": "The Chief transcript display size, independent from ACP agent chat zoom.",
+          "title": {
+            "key": "settings.home.chiefZoom",
+            "text": "Chief Chat Zoom"
+          },
+          "help": {
+            "key": "settings.home.chiefZoom.help",
+            "text": "The display size for the Chief chat. Cmd-0 resets it."
+          },
+          "kind": "number",
+          "default": 1,
+          "range": {
+            "min": 0.5,
+            "max": 2,
+            "step": 0.1,
+            "unit": "fraction",
+            "placeholder": 1
+          },
+          "keywords": [
+            "chief",
+            "chat",
+            "zoom",
+            "display",
+            "size"
+          ],
+          "swift_owner": "ChiefZoomSetting"
+        },
+        {
           "key": "home.feedInChief",
           "note": "The Feed's notices among the main Chief's messages, for the person only (Leo 2026-10-20).",
           "title": {

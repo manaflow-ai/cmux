@@ -40,7 +40,7 @@ struct TerminalComposer: View {
                 // Find is on: its bar takes the composer's place until it is closed.
                 TerminalFindRow(model: model)
             } else {
-                GlassEffectContainer(spacing: 0) {
+                cmuxMobileGlassContainer(spacing: 0) {
                     HStack(alignment: .bottom, spacing: 8) {
                         // Each its own view: the composer redraws with every letter typed and every
                         // change to the send circle, and the voice button follows the tab's agent
@@ -356,7 +356,11 @@ struct TerminalAttachMenu: View, Equatable {
         } label: {
             ComposerCircleLabel(systemImage: "paperclip")
         }
-        .buttonStyle(.cmuxPressFill)
+        // No button style. On iOS 27 a styled Menu whose label is Liquid Glass is hosted in the glass's
+        // interaction view, and a quick tap on a row of the menu it opens is dropped: the row lights, the
+        // touch lifts with no recognizer left on it, and the menu stays open (T121, Aziz 2026-12-18:
+        // Photo Library needed a second tap; any style, `.cmuxPressGlass` too). The interactive glass is
+        // the pressed look, as `.cmuxPressGlass` intends (PhotoLibraryOneTapUITests).
         .accessibilityLabel("Add Attachment")
         .accessibilityIdentifier("terminal.composer.attach")
     }
@@ -400,7 +404,7 @@ struct ComposerCircleLabel: View {
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(foreground)
             .frame(width: TerminalDockMetrics.control, height: TerminalDockMetrics.control)
-            .glassEffect(tint.map { .regular.tint($0).interactive() } ?? .regular.interactive(), in: .circle)
+            .cmuxMobileGlassEffect(tint.map { .regular.tint($0).interactive() } ?? .regular.interactive(), in: .circle)
             .contentShape(.circle)
     }
 }
@@ -410,7 +414,7 @@ extension View {
     /// row's field; the composer's field is `ComposerFieldSurface`). No opaque backing: the screen's own backing under the
     /// dock keeps scrolled rows from showing through (SPEC M3).
     func glassSurface(in shape: some Shape) -> some View {
-        glassEffect(.regular.interactive(), in: shape)
+        cmuxMobileGlassEffect(.regular.interactive(), in: shape)
     }
 }
 
@@ -459,7 +463,7 @@ struct AttachmentStrip: View {
                                     .foregroundStyle(.white)
                                     .frame(width: 22, height: 22)
                                     // Glass, darkened so it reads over any thumbnail (as in Messages).
-                                    .glassEffect(.regular.tint(.black.opacity(0.5)).interactive(), in: .circle)
+                                    .cmuxMobileGlassEffect(.regular.tint(.black.opacity(0.5)).interactive(), in: .circle)
                                     .frame(width: 44, height: 44)
                                     .contentShape(.rect)
                             }

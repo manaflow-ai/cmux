@@ -312,3 +312,43 @@ fn spawn_in_a_hosts_own_session_makes_no_group_and_joins_only_chief_agents() {
     }
     assert_eq!(daemon.shared_groups(), before, "no group was made");
 }
+
+#[test]
+#[ignore = "needs CMUX_TUI_BIN, a cmux-tui binary"]
+fn a_spawn_and_its_cleanup_leave_the_persons_workspace_focused() {
+    let daemon = Daemon::start();
+    let key = new_key();
+    daemon.request(json!({"cmd": "create-workspace", "name": "Person", "key": key}));
+    let id = daemon.workspace(&key)["resource_id"].clone();
+    let private = daemon.make_personal_group("Private");
+    for (op, params) in [
+        ("workspace.place", json!({"workspace":id,"group":private})),
+        ("workspace.focus", json!({"workspace":id})),
+    ] {
+        let mut fields = Daemon::here();
+        fields
+            .as_object_mut()
+            .unwrap()
+            .extend(params.as_object().unwrap().clone());
+        resource_call(&daemon.socket, op, fields, Some(op)).unwrap();
+    }
+    let selected = || {
+        let rows = resource_call(&daemon.socket, "workspace.list", Daemon::here(), None).unwrap();
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["focused"] == true)
+            .unwrap()["id"]
+            .clone()
+    };
+    assert_eq!(selected(), id);
+    let child = spawn_into(&daemon, true, "");
+    assert_eq!(selected(), id, "the chat stole focus");
+    assert_eq!(daemon.personal_group_of(&child), None);
+    let manager = workspaces(&daemon, true);
+    assert!(manager.locate(&child).is_some());
+    assert!(manager.close_idle(&child).unwrap());
+    assert!(manager.locate(&child).is_none());
+    assert_eq!(selected(), id);
+    assert_eq!(daemon.personal_group_of(&key), Some(private));
+}

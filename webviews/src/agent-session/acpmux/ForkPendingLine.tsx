@@ -30,14 +30,16 @@ export function ForkPendingLine({
   const waited = (fixedNow ?? ticking) - since;
   return (
     <output className="acpmux-host-line acpmux-fork-pending" aria-live="polite" data-fork-pending>
-      <WaitSpinner size={12} loading />
-      <span className="acpmux-host-line-message">
-        {switching
-          ? switching.model
-            ? t("notice.switchingTo", { model: switching.model })
-            : t("notice.switchingModels")
-          : t("notice.forking")}
-        {waited >= FORK_COUNT_AFTER_MS && <span className="acpmux-fork-pending-time">{waitedText(waited)}</span>}
+      <span className="acpmux-fork-pending-chip">
+        <WaitSpinner size={12} loading />
+        <span className="acpmux-host-line-message">
+          {switching
+            ? switching.model
+              ? t("notice.switchingTo", { model: switching.model })
+              : t("notice.switchingModels")
+            : t("notice.forking")}
+          {waited >= FORK_COUNT_AFTER_MS && <span className="acpmux-fork-pending-time">{waitedText(waited)}</span>}
+        </span>
       </span>
     </output>
   );

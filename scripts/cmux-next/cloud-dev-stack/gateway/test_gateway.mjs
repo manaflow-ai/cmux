@@ -60,6 +60,16 @@ test("a verified cmux-team Stack token is admitted on every service and reaches 
   assert.equal(seen[0].auth, `Bearer ${token}`, "the stack verifies the same credential again")
 })
 
+test("a token issued under Stack's other hostname is admitted; the same path on another host is not", async () => {
+  const { stack, call } = await setup()
+  const path = new URL(STACK_ISSUER).pathname
+  for (const [host, status] of [["https://api.hexclave.com", 200], ["https://api.hexclave.com.evil.example", 401]]) {
+    const token = await sign(stack, teamClaims({ iss: `${host}${path}` }), "stack-1")
+    const r = await call("https://api.s7.wdev.cmux.dev/v1/me/macs", { headers: { authorization: `Bearer ${token}` } })
+    assert.equal(r.status, status, host)
+  }
+})
+
 test("no credential, a forged, expired, foreign or outside-the-team token never reaches the stack", async () => {
   const { stack, seen, call } = await setup()
   const forger = await keypair("stack-1")

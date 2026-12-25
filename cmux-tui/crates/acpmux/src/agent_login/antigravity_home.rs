@@ -43,6 +43,7 @@ const KEYCHAINS: &str = "Keychains";
 /// The private home's own keychain, the one `security` opens as the login keychain.
 const KEYCHAIN: &str = "login.keychain-db";
 /// How long one `security` call that makes the private keychain has.
+// timeout: local `/usr/bin/security` call on a new passwordless keychain finishes in ms; 10s bounds a wedged securityd or unexpected prompt.
 const SECURITY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Where the private home of the account stored at `store` is: `<accounts>/.agy-homes/<id>`.

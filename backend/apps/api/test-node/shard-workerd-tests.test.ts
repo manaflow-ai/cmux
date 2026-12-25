@@ -1,12 +1,40 @@
 import { describe, expect, it } from "vitest"
-import { spawnSync } from "node:child_process"
+import { spawn } from "node:child_process"
 import { readFileSync, readdirSync } from "node:fs"
+import { availableParallelism } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const apiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const shardScript = join(apiRoot, "scripts", "shard-workerd-tests.py")
 const timingsPath = join(apiRoot, "shard-timings.json")
+
+function resolveSharderConcurrency(): number {
+  const detected = availableParallelism()
+  const rawBudget = process.env.CMUX_CI_CPU_BUDGET?.trim()
+  const budget = rawBudget && /^[1-9]\d*$/.test(rawBudget) ? Number.parseInt(rawBudget, 10) : detected
+  return Math.max(1, Math.min(detected, budget, 12))
+}
+
+const sharderConcurrency = resolveSharderConcurrency()
+
+async function mapWithConcurrency<T, R>(
+  items: ReadonlyArray<T>,
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let next = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (;;) {
+      const idx = next++
+      if (idx >= items.length) return
+      results[idx] = await fn(items[idx]!)
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
 
 function collectTestFiles(dir: string, acc: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -24,22 +52,33 @@ function runSharder(
   shard: string,
   extraArgs: string[] = [],
   stdinFiles?: string[],
-): { status: number; files: string[]; stderr: string } {
+): Promise<{ status: number; files: string[]; stderr: string }> {
   const args = [shardScript, "--shard", shard, "--root", apiRoot, "--nul", "--stats", ...extraArgs]
   if (stdinFiles) {
     args.push("--from-stdin")
   }
-  const res = spawnSync("python3", args, {
-    encoding: "utf-8",
-    ...(stdinFiles ? { input: stdinFiles.map((f) => `${f}\0`).join("") } : {}),
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn("python3", args, { stdio: ["pipe", "pipe", "pipe"] })
+    const stdoutChunks: Buffer[] = []
+    const stderrChunks: Buffer[] = []
+    child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk))
+    child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk))
+    child.on("error", reject)
+    child.on("close", (code) => {
+      const stdout = Buffer.concat(stdoutChunks).toString("utf-8")
+      const stderr = Buffer.concat(stderrChunks).toString("utf-8")
+      resolvePromise({
+        status: code ?? 1,
+        files: stdout.split("\0").filter(Boolean),
+        stderr,
+      })
+    })
+    if (stdinFiles) {
+      child.stdin.end(stdinFiles.map((f) => `${f}\0`).join(""))
+    } else {
+      child.stdin.end()
+    }
   })
-  const stdout = typeof res.stdout === "string" ? res.stdout : ""
-  const stderr = typeof res.stderr === "string" ? res.stderr : ""
-  return {
-    status: res.status ?? 1,
-    files: stdout.split("\0").filter(Boolean),
-    stderr,
-  }
 }
 
 describe("shard-workerd-tests.py (KK-LDM / Graham LPT)", () => {
@@ -58,15 +97,22 @@ describe("shard-workerd-tests.py (KK-LDM / Graham LPT)", () => {
     }
   })
 
-  it("forms an exact disjoint complete cover of all real workerd test files across m=4, 12, 16", () => {
+  it("forms an exact disjoint complete cover of all real workerd test files across m=4, 12, 16", async () => {
     const allFiles = collectTestFiles(join(apiRoot, "test"))
     expect(allFiles.length).toBeGreaterThan(200)
 
-    for (const count of [4, 12, 16]) {
+    const counts = [4, 12, 16] as const
+    const tasks = counts.flatMap((count) =>
+      Array.from({ length: count }, (_, idx) => ({ count, shard: `${idx + 1}/${count}` })),
+    )
+    const outputs = await mapWithConcurrency(tasks, sharderConcurrency, (task) => runSharder(task.shard))
+
+    let offset = 0
+    for (const count of counts) {
       const seen = new Set<string>()
       const covered: string[] = []
-      for (let i = 1; i <= count; i++) {
-        const res = runSharder(`${i}/${count}`)
+      for (let i = 0; i < count; i++) {
+        const res = outputs[offset + i]!
         expect(res.status).toBe(0)
         expect(res.files.length).toBeGreaterThan(0)
         for (const f of res.files) {
@@ -76,18 +122,20 @@ describe("shard-workerd-tests.py (KK-LDM / Graham LPT)", () => {
         }
       }
       expect(covered.sort()).toEqual(allFiles)
+      offset += count
     }
   })
 
-  it("balances composite worker load across 12 shards within 1% of ideal mean and orders longest-first", () => {
+  it("balances composite worker load across 12 shards within 1% of ideal mean and orders longest-first", async () => {
     const manifest = JSON.parse(readFileSync(timingsPath, "utf-8")) as {
       per_file_overhead_s: number
       durations: Record<string, number>
     }
     const files = Object.keys(manifest.durations).sort()
+    const shards = Array.from({ length: 12 }, (_, idx) => `${idx + 1}/12`)
+    const outputs = await mapWithConcurrency(shards, sharderConcurrency, (shard) => runSharder(shard, [], files))
     const loads: number[] = []
-    for (let i = 1; i <= 12; i++) {
-      const res = runSharder(`${i}/12`, [], files)
+    for (const res of outputs) {
       expect(res.status).toBe(0)
       let prev = Infinity
       let total = 0
@@ -106,15 +154,20 @@ describe("shard-workerd-tests.py (KK-LDM / Graham LPT)", () => {
     expect(makespan / mean).toBeLessThan(1.01)
   })
 
-  it("places brand-new unmeasured files via stable hash without reshuffling existing shards", () => {
+  it("places brand-new unmeasured files via stable hash without reshuffling existing shards", async () => {
     const allFiles = collectTestFiles(join(apiRoot, "test"))
-    const base = Array.from({ length: 12 }, (_, idx) => new Set(runSharder(`${idx + 1}/12`, [], allFiles).files))
     const synthetic = "test/__synthetic_unmeasured_workerd__.test.ts"
     const extended = [...allFiles, synthetic]
+    const tasks = [
+      ...Array.from({ length: 12 }, (_, idx) => ({ shard: `${idx + 1}/12`, files: allFiles })),
+      ...Array.from({ length: 12 }, (_, idx) => ({ shard: `${idx + 1}/12`, files: extended })),
+    ]
+    const outputs = await mapWithConcurrency(tasks, sharderConcurrency, (task) => runSharder(task.shard, [], task.files))
+    const base = outputs.slice(0, 12).map((res) => new Set(res.files))
     let placed = 0
-    for (let i = 1; i <= 12; i++) {
-      const next = new Set(runSharder(`${i}/12`, [], extended).files)
-      const baseShard = base[i - 1]
+    for (let i = 0; i < 12; i++) {
+      const next = new Set(outputs[12 + i]!.files)
+      const baseShard = base[i]
       expect(baseShard).toBeDefined()
       for (const f of baseShard ?? []) {
         expect(next.has(f)).toBe(true)
@@ -124,9 +177,11 @@ describe("shard-workerd-tests.py (KK-LDM / Graham LPT)", () => {
     expect(placed).toBe(1)
   })
 
-  it("rejects malformed shard selectors cleanly", () => {
-    for (const bad of ["0/12", "13/12", "1/0", "bad", "5"]) {
-      expect(runSharder(bad).status).toBe(2)
+  it("rejects malformed shard selectors cleanly", async () => {
+    const badSelectors = ["0/12", "13/12", "1/0", "bad", "5"]
+    const outputs = await mapWithConcurrency(badSelectors, sharderConcurrency, (bad) => runSharder(bad))
+    for (const res of outputs) {
+      expect(res.status).toBe(2)
     }
   })
 })

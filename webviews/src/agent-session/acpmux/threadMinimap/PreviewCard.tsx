@@ -15,12 +15,17 @@ import React, { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
-import { forwardWheel } from "../wheelPassThrough";
+import { forwardWheel, wheelPixels } from "../wheelPassThrough";
 import { BookmarkIcon } from "./BookmarkIcon";
 import { CARD_LOOK, threadMinimapCard } from "./card.experiment";
 import { cardOffset, EDGE_MARGIN, type MinimapTurnMetadata, type ReplyBlock } from "./model";
 import { experimentArm } from "../../../experiments/experiment";
 import { Button } from "../../../ui/Button";
+import {
+  createSharedResizeBatchObserver,
+  hasDeliveredInitialResize,
+  hasResizeObserver,
+} from "../../../ui/sharedResizeObserver";
 import { sliceWhole, sliceWholeEnd } from "../../../ui/wholeChars";
 import { type CoveredCandidates, useSeeThroughBlur } from "../../../ui/glass/seeThroughBlur";
 import { hostGlassCover } from "../chatUnderGlass";
@@ -28,7 +33,7 @@ import { useSenderIdentity } from "../subagents/subsessions";
 import { SenderIdentityLabel } from "../SenderIdentityLabel";
 import { PromptMarksSession } from "./promptMarks";
 import { timeLabel } from "./previewCardTime";
-import { writeScrollBy } from "../conversation/scrollController";
+import { writeBoxScrollTop, writeScrollBy } from "../conversation/scrollController";
 
 const GITHUB_PR_RE = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/;
 const LONG_TOKEN_RE = /(\S{40,})/;
@@ -117,6 +122,26 @@ function replyScrolls(target: EventTarget | null, deltaY: number): boolean {
   if (!reply || !reply.closest(".acpmux-minimap__card[data-open]")) return false;
   if (deltaY < 0) return reply.scrollTop > 0;
   return reply.scrollTop + reply.clientHeight < reply.scrollHeight - 1;
+}
+
+/// Whether the pointer is currently hovering `card` via CSS `:hover`.
+function isCardHovered(card: HTMLElement): boolean {
+  try {
+    return card.matches(":hover");
+  } catch {
+    return false;
+  }
+}
+
+/// Scrolls the card's `.acpmux-minimap__reply` when a vertical wheel lands elsewhere inside the
+/// hovered preview card (title, metadata, padding). Wheels directly inside `.acpmux-minimap__reply`
+/// scroll natively with `overscroll-behavior: contain`.
+function scrollCardReply(card: HTMLElement, target: EventTarget | null, event: WheelEvent): void {
+  if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+  if (target instanceof Element && target.closest(".acpmux-minimap__reply")) return;
+  const reply = card.querySelector<HTMLElement>(".acpmux-minimap__reply");
+  if (!reply || reply.scrollHeight <= reply.clientHeight) return;
+  writeBoxScrollTop(reply, reply.scrollTop + wheelPixels(event, reply.clientHeight));
 }
 
 type PlacedContent = {
@@ -320,6 +345,8 @@ export const PreviewCard = React.forwardRef<
   /// down from where it is (`openTop`). It closes again when the pointer leaves, and a card for another
   /// row starts closed.
   const [open, setOpen] = useState(false);
+  /// Whether the pointer is currently inside the preview card (`onPointerEnter`..`onPointerLeave`).
+  const pointerInCard = useRef(false);
   const openRow = useRef(row);
   if (openRow.current !== row) {
     openRow.current = row;
@@ -438,12 +465,12 @@ export const PreviewCard = React.forwardRef<
   // after `move()` wrote `node.style.transform`.
   useLayoutEffect(() => {
     const node = self.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
+    if (!node || !hasResizeObserver(node)) return;
     const rail = anchor.current?.parentElement;
     // Reuse the containing block already resolved during the placement layout effect above.
     const base = layer ? (originAt.current?.layer === layer ? originAt.current.base : layer) : null;
     const seen = new WeakSet<Element>();
-    const observer = new ResizeObserver((entries) => {
+    const observer = createSharedResizeBatchObserver((entries) => {
       let originChanged = false;
       let nextHeight: number | undefined;
       for (const entry of entries) {
@@ -469,7 +496,10 @@ export const PreviewCard = React.forwardRef<
     }
     const doc = layer.ownerDocument;
     for (const target of new Set([layer, scroller, rail, base])) {
-      if (target instanceof Element && target !== node) observer.observe(target);
+      if (target instanceof Element && target !== node) {
+        if (hasDeliveredInitialResize(target)) seen.add(target);
+        observer.observe(target);
+      }
     }
     const scrolled = (event: Event) => {
       const target = event.target;
@@ -534,18 +564,33 @@ export const PreviewCard = React.forwardRef<
       // the right edge (left: auto; right: 0) and `place` counts `x` in from there.
       style={cardStyle}
       onPointerEnter={() => {
+        pointerInCard.current = true;
         openCard();
         onPointerEnter?.();
       }}
+      onPointerMove={() => {
+        if (!pointerInCard.current) {
+          pointerInCard.current = true;
+          openCard();
+        }
+      }}
       onPointerLeave={(event) => {
+        pointerInCard.current = false;
         setOpen(false);
         onPointerLeave(event);
       }}
       onWheel={
         layer
           ? (event) => {
-              // An open card's reply scrolls itself while it has more that way; past its end the
-              // wheel scrolls the transcript, as over the rest of the card.
+              // Once the pointer is inside the hover preview card (or it is open), keep wheels
+              // contained in the card rather than forwarding them to the transcript — forwarding
+              // fires `hideOnReaderWheel` and closes the preview as soon as `.acpmux-minimap__reply`
+              // hits its scroll end, fits without overflow, or the pointer sits on the header/padding.
+              if (pointerInCard.current || open || isCardHovered(event.currentTarget)) {
+                openCard();
+                scrollCardReply(event.currentTarget, event.target, event.nativeEvent);
+                return;
+              }
               if (replyScrolls(event.target, event.deltaY)) return;
               forwardWheel(scroller!, event.nativeEvent);
             }

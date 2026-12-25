@@ -1,11 +1,12 @@
 import AppKit
+import CmuxNextTestSupport
 import Testing
 
 /// Field hang hq#40963 (7d24674eca): 6-16 s in `-[NSISEngine optimize]` from the window's display-cycle
 /// `updateConstraintsIfNeeded`. Hypothesis: hidden parked tab content keeps its constraints in the window's one
 /// engine, so a single pin change re-optimizes all of them. This times one pass after one change with N parked
 /// chrome-like views (about 100 constraints each), hidden in place vs out of the window.
-@MainActor @Suite struct ParkedConstraintEngineCostTests {
+@MainActor @Suite(.closesItsWindows) struct ParkedConstraintEngineCostTests {
     /// A view the size of a browser chrome's constraint set: rows of labels, fields and buttons in stacks.
     static func chrome() -> NSView {
         let root = NSView()

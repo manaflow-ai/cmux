@@ -125,21 +125,29 @@ export class ChiefViewsStore {
   /** The first agents read, then the stream. */
   async start(): Promise<void> {
     if (!this.client) return this.set({ agents: { status: "unavailable" } });
-    try {
-      this.unsubscribe = await this.client.subscribe<ChiefAgentsReply>(ChiefViewsOps.agentsChanged, (reply) => {
-        const previous = this.snapshot.agents.status === "ready" ? this.snapshot.agents.reply : [];
-        this.set({ agents: { status: "ready", reply: keptAgents(previous, reply.agents ?? []) } });
-      });
-    } catch {
-      // An app without the stream still answers the read; the rows then show as of the read.
-    }
-    try {
-      const reply = await this.client.call<ChiefAgentsReply>(ChiefViewsOps.agents, {});
-      // A stream event that arrived first is as new as the read.
-      if (this.snapshot.agents.status !== "ready") this.set({ agents: { status: "ready", reply: reply.agents ?? [] } });
-    } catch {
-      if (this.snapshot.agents.status !== "ready") this.set({ agents: { status: "failed" } });
-    }
+    await Promise.all([
+      this.client
+        .subscribe<ChiefAgentsReply>(ChiefViewsOps.agentsChanged, (reply) => {
+          const previous = this.snapshot.agents.status === "ready" ? this.snapshot.agents.reply : [];
+          this.set({ agents: { status: "ready", reply: keptAgents(previous, reply.agents ?? []) } });
+        })
+        .then((unsubscribe) => {
+          this.unsubscribe = unsubscribe;
+        })
+        .catch(() => {
+          // An app without the stream still answers the read; the rows then show as of the read.
+        }),
+      this.client
+        .call<ChiefAgentsReply>(ChiefViewsOps.agents, {})
+        .then((reply) => {
+          // A stream event that arrived first is as new as the read.
+          if (this.snapshot.agents.status !== "ready")
+            this.set({ agents: { status: "ready", reply: reply.agents ?? [] } });
+        })
+        .catch(() => {
+          if (this.snapshot.agents.status !== "ready") this.set({ agents: { status: "failed" } });
+        }),
+    ]);
   }
 
   stop() {

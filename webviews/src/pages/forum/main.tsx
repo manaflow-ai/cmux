@@ -4,7 +4,8 @@
 import "../shared/desktop";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
-import { createStrings } from "../shared/i18n";
+import { holdFirstPaint } from "../shared/paintGate";
+import { renderLocalized } from "../shared/localizedRoot";
 import table from "./generated/strings.json";
 import { ForumRoot } from "./ForumRoot";
 import { MockForumProvider } from "./mockProvider";
@@ -16,13 +17,15 @@ import { appPopupHost } from "../shared/pagePopupHost";
 
 export function mountForumPage(root: HTMLElement, client: PageClient | null = defaultClient()): ForumStore {
   const store = new ForumStore(client);
-  const strings = createStrings(table);
-  document.documentElement.lang = strings.language;
-  document.title = strings.t("forum.title");
-  createRoot(root).render(
-    <UiProvider container={root} popupHost={appPopupHost(client)} dir={languageDirection(strings.language)}>
-      <ForumRoot store={store} strings={strings} />
-    </UiProvider>,
+  renderLocalized(
+    createRoot(root),
+    table,
+    (strings) => (
+      <UiProvider container={root} popupHost={appPopupHost(client)} dir={languageDirection(strings.language)}>
+        <ForumRoot store={store} strings={strings} />
+      </UiProvider>
+    ),
+    (strings) => strings.t("forum.title"),
   );
   return store;
 }
@@ -33,4 +36,6 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "forum") mountForumPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "forum") {
+  void holdFirstPaint(mountForumPage(root).start());
+}

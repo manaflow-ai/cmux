@@ -6,6 +6,7 @@ import "../shared/desktop";
 import "../shared/transientMaterial";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
+import { holdFirstPaint } from "../shared/paintGate";
 import { renderLocalized } from "../shared/localizedRoot";
 import { subscribePageStreams } from "../shared/pageStreams";
 import { AppsPage } from "./AppsPage";
@@ -22,6 +23,7 @@ export function mountAppsPage(
   root: HTMLElement,
   client: PageClient | null = defaultClient(),
   hash = location.hash,
+  options?: { holdPaint?: boolean },
 ): AppsStore {
   const store = new AppsStore(client, hash);
   // The Community tab installs through the store's own path, so the consent card always shows.
@@ -61,6 +63,12 @@ export function mountAppsPage(
     ),
     (strings) => strings.t("store.window.title"),
   );
+  if (options?.holdPaint) {
+    const firstScreen = community.getSnapshot().active
+      ? Promise.all([store.start(), community.start()])
+      : store.start();
+    void holdFirstPaint(firstScreen);
+  }
   return store;
 }
 
@@ -70,4 +78,6 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "apps") mountAppsPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "apps") {
+  mountAppsPage(root, defaultClient(), location.hash, { holdPaint: true });
+}

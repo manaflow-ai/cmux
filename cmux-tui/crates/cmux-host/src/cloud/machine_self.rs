@@ -47,6 +47,7 @@ pub fn request(machine: &str) -> OpRequest {
 }
 
 /// The read as this machine's `vm` install: the op names the bound machine, never the caller's.
+#[cfg(feature = "daemon")]
 pub fn read<H: super::client::Http>(client: &mut super::client::CloudClient<H>, now: u64) -> Value {
     let answer = client.op(&request(&client.bound().machine), now);
     let mut reply = reply_for(&answer);

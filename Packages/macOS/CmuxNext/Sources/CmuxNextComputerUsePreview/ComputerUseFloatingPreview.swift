@@ -202,6 +202,7 @@ final class ComputerUseFloatingPreviewPanel: NSPanel {
         super.init(contentRect: contentRect,
                    styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView, .resizable, .utilityWindow],
                    backing: .buffered, defer: true)
+        ThemeScope.app.adopt(self)
         isFloatingPanel = true
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]

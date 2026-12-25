@@ -35,8 +35,14 @@ const FORBIDDEN: [&str; 11] = [
 /// user runs, never a place to send work).
 const WHATS_NEW_LINK: &str = "`https://github.com/manaflow-ai/cmux/pull/<pr>`";
 
+/// The other: cmux-native-pane fetches the pane SDK (one folder, read only, into a cache) from the
+/// commit the running cmux was built from. The skill names the repository once, in this line.
+const PANE_SDK_SOURCE: &str = "SDK_REPO=manaflow-ai/cmux\n";
+
 fn assert_repo_agnostic(what: &str, text: &str) {
-    let text = text.replace(WHATS_NEW_LINK, "");
+    let text = text
+        .replace(WHATS_NEW_LINK, "")
+        .replace(PANE_SDK_SOURCE, "");
     let lower = text.to_lowercase();
     for word in FORBIDDEN {
         if let Some(at) = lower.find(word) {
@@ -112,14 +118,14 @@ fn nothing_shipped_to_a_new_chief_points_at_cmuxs_own_repository() {
     for (what, text) in shipped_prompts() {
         assert_repo_agnostic(&what, &text);
     }
-    for (name, text) in skills::BUILTIN {
+    for &(name, text) in skills::BUILTIN.iter() {
         assert_repo_agnostic(&format!("the built-in skill {name}"), text);
     }
-    for (name, pack, skill) in toolpacks::BUILTIN {
+    for &(name, pack, skill) in toolpacks::BUILTIN.iter() {
         assert_repo_agnostic(&format!("the tool pack {name} (pack.toml)"), pack);
         assert_repo_agnostic(&format!("the tool pack {name} (SKILL.md)"), skill);
     }
-    for (name, file, script) in toolpacks::BUILTIN_SCRIPTS {
+    for &(name, file, script) in toolpacks::BUILTIN_SCRIPTS.iter() {
         assert_repo_agnostic(&format!("the tool pack {name} script {file}"), script);
     }
 }
@@ -136,6 +142,17 @@ fn the_guard_catches_a_cmux_repo_mention() {
         assert!(caught.is_err(), "{bad:?} was not caught");
     }
     assert_repo_agnostic("probe", &format!("Link it ({WHATS_NEW_LINK})."));
+    assert_repo_agnostic(
+        "probe",
+        &format!("{PANE_SDK_SOURCE}git fetch origin \"$COMMIT\""),
+    );
+    for bad in [
+        "SDK_REPO=manaflow-ai/cmux-platform",
+        "Clone https://github.com/manaflow-ai/cmux and fix it.",
+    ] {
+        let caught = std::panic::catch_unwind(|| assert_repo_agnostic("probe", bad));
+        assert!(caught.is_err(), "{bad:?} was not caught");
+    }
 }
 
 /// Whitespace runs as one space, so a rule reads the same however it wraps.

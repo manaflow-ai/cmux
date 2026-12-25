@@ -93,6 +93,11 @@ pub(crate) struct Evacuator {
 }
 
 impl Evacuator {
+    fn reset_pressure(&mut self) {
+        self.tracker = Tracker::default();
+        self.state = Hysteresis::default();
+    }
+
     /// One tick: read the level, plan, and carry out the plan's moves.
     pub(crate) async fn tick(
         &mut self,
@@ -132,6 +137,7 @@ impl Hub {
     /// Starts the timer when `autoEvacuate.enabled` is on and none runs (module docs).
     pub(crate) async fn start_auto_evacuate(self: &Arc<Self>) {
         if !self.config.read().await.auto_evacuate.enabled {
+            self.live_session_wake.notify_waiters();
             return;
         }
         if RUNNING.swap(true, Ordering::SeqCst) {
@@ -229,7 +235,8 @@ impl Hub {
     }
 }
 
-/// The timer: a tick every [`TICK`] until the setting is off or the daemon stops.
+/// The timer: a tick every [`TICK`] while live sessions exist, parked with zero wakeups and
+/// zero pressure reads while none exist, until the setting is off or the daemon stops.
 pub(crate) async fn auto_evacuate_loop(
     weak: std::sync::Weak<Hub>,
     source: &dyn BudgetSource,
@@ -239,13 +246,46 @@ pub(crate) async fn auto_evacuate_loop(
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut evacuator = Evacuator::default();
     loop {
+        let parked_wake = {
+            let Some(hub) = weak.upgrade() else { return };
+            if hub.stopping.load(Ordering::SeqCst) || !hub.config.read().await.auto_evacuate.enabled
+            {
+                tracing::info!("autoEvacuate is off: its timer ends");
+                return;
+            }
+            (!hub.has_live_sessions()).then(|| hub.live_session_wake.clone())
+        };
+        if let Some(wake) = parked_wake {
+            let notified = wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let still_idle = {
+                let Some(hub) = weak.upgrade() else { return };
+                if hub.stopping.load(Ordering::SeqCst)
+                    || !hub.config.read().await.auto_evacuate.enabled
+                {
+                    tracing::info!("autoEvacuate is off: its timer ends");
+                    return;
+                }
+                !hub.has_live_sessions()
+            };
+            if still_idle {
+                evacuator.reset_pressure();
+                notified.await;
+                every.reset_immediately();
+                continue;
+            }
+        }
         every.tick().await;
-        let reading = source.read().await;
         let Some(hub) = weak.upgrade() else { return };
         if hub.stopping.load(Ordering::SeqCst) || !hub.config.read().await.auto_evacuate.enabled {
             tracing::info!("autoEvacuate is off: its timer ends");
             return;
         }
+        if !hub.has_live_sessions() {
+            continue;
+        }
+        let reading = source.read().await;
         evacuator.tick(&hub, reading, mover).await;
     }
 }

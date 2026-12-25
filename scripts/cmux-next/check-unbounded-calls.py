@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -310,10 +311,31 @@ def files_under(paths: list[Path]) -> list[Path]:
         if p.is_file():
             out.append(p)
             continue
-        for f in sorted(p.rglob("*")):
-            if f.is_symlink() or not f.is_file() or SKIP_PARTS & set(f.parts):
-                continue
-            out.append(f)
+        if SKIP_PARTS & set(p.parts) or not p.is_dir():
+            continue
+        found: list[Path] = []
+        stack = [os.fspath(p)]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        if name in SKIP_PARTS:
+                            continue
+                        try:
+                            if entry.is_symlink():
+                                continue
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.is_file(follow_symlinks=False):
+                                found.append(Path(entry.path))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        found.sort()
+        out.extend(found)
     return out
 
 

@@ -2135,6 +2135,15 @@ enum Command {
         #[serde(flatten)]
         mutation: MutationRequest,
     },
+    /// Set or clear a workspace's sidebar row name (`workspace-label-v1`, mux/workspace_label.rs).
+    SetWorkspaceLabel {
+        #[serde(default)]
+        workspace: Option<WorkspaceId>,
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        label: Option<String>,
+    },
     /// Every personal record of the home session (`profiles-v1`); `unchanged` for the `known` one.
     ListPersonal(personal::ListPersonalParams),
     /// Browser profile records (`browser-profiles-v1`, server/browser_profiles.rs).

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 import { runChild } from "./helpers/run-child";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,7 +10,7 @@ import { GUEST_CLIPBOARD_FILES } from "../services/vms/guestClipboard";
 import { freestyleGuestFixture, guestCreateOptions } from "./fixtures/freestyleGuest";
 
 const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+afterAll(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 /** Isolated guest filesystem; run the actual uploaded bytes and install command. */
 function guest(options: { corruptUpload?: boolean; promptFails?: boolean; publishFails?: boolean } = {}) {

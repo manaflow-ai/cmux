@@ -10,7 +10,7 @@ use std::sync::Arc;
 /// turn that ended while no client was attached, and an agent pair the runaway guard paused
 /// (`hub/agent_pairs.rs`).
 pub(super) async fn notify_loop(hub: Arc<Hub>) {
-    let mut rx = hub.subscribe();
+    let mut rx = hub.subscribe_control();
     loop {
         let ev = match rx.recv().await {
             Ok(e) => e,

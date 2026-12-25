@@ -25,7 +25,8 @@ export type ScrollWriter =
   | "keys"
   | "minimap"
   | "anchor"
-  | "steps";
+  | "steps"
+  | "box";
 
 type Node = Pick<HTMLElement, "scrollTop">;
 type Trace = { writer: ScrollWriter; from: number; to: number; at: number }[];
@@ -62,4 +63,12 @@ export function writeScrollTop(node: Node, top: number, writer: ScrollWriter): v
 /** Moves the scroller's offset by `delta` px. */
 export function writeScrollBy(node: Node, delta: number, writer: ScrollWriter): void {
   writeScrollTop(node, node.scrollTop + delta, writer);
+}
+
+/** Writes the offset of a box beside or inside the transcript: the prompt rail's list, a preview's reply, a capped
+ * output. Such a box has no other writer, so its writes are not counted. A scroller this file already writes is the
+ * transcript's: its write is counted and traced like any other (`writeScrollTop`), never a second writer. */
+export function writeBoxScrollTop(box: Node, top: number): void {
+  if (writes.has(box)) writeScrollTop(box, top, "box");
+  else box.scrollTop = top;
 }

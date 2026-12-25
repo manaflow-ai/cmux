@@ -1,7 +1,6 @@
 import ApplicationServices
 import CmuxNextCompat
 public import CmuxNextDaemon
-public import CmuxNextDaemonService
 public import CmuxNextDevices
 import CmuxNextWakeups
 import CoreGraphics
@@ -58,7 +57,7 @@ public final class CmuxRemoteService {
     }
 
     /// This app's local daemon: its connection while it serves `remote-host-v1`.
-    public convenience init(daemon: DaemonService) {
+    public convenience init(daemon: any DaemonServiceEndpoint) {
         self.init { [weak daemon] in daemon?.supports(DaemonCapability.remoteHost.rawValue) == true ? daemon?.connection : nil }
     }
 

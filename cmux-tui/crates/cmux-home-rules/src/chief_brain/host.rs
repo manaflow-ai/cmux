@@ -206,7 +206,16 @@ pub struct SearchPathRequest {
 }
 
 /// The variables `childEnvironment(process:)` copies from the app's own environment.
-pub const COPIED_KEYS: &[&str] = &["USER", "TMPDIR", "MUX_HARNESS", "DO_NOT_TRACK"];
+/// The nightly review has its own opt-out and model. A direct
+/// profile may only be named explicitly, never via summary settings.
+pub const COPIED_KEYS: &[&str] = &[
+    "USER",
+    "TMPDIR",
+    "MUX_HARNESS",
+    "DO_NOT_TRACK",
+    "OPTCHAT_MEMORY_REVIEW",
+    "OPTCHAT_MEMORY_REVIEW_MODEL",
+];
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

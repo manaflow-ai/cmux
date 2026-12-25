@@ -1,11 +1,14 @@
 """Synthetic compiler receipts exercise isolation and failure handling, not Rust speed."""
 from __future__ import annotations
 
+import functools
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -15,8 +18,96 @@ from benchlib.bench import BenchError, Context  # noqa: E402
 from benches.rust_leaf_rebuild import BENCH, parse_test_log  # noqa: E402
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+_FORK_RESULTS: dict[tuple[str, str], tuple[str, str] | None] = {}
+_FORK_CLASSES: dict[str, type[unittest.TestCase]] = {}
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(*classes: type[unittest.TestCase]) -> None:
+    if sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    items = []
+    for cls in classes:
+        _FORK_CLASSES[cls.__name__] = cls
+        for name, val in vars(cls).items():
+            if getattr(val, "_is_fork_case", False) and (cls.__name__, name) not in _FORK_RESULTS:
+                items.append((cls.__name__, name))
+    if len(items) < 2:
+        return
+    workers = min(len(items), _usable_cpus())
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    try:
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        return
+    try:
+        results = pool.map(_run_fork_case, items)
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class LeafRebuildTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is LeafRebuildTest:
+            _run_cases_in_fork_pool(cls)
+
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name) / "checkout"
@@ -58,8 +149,9 @@ printf '%s\\n' 'test policy::one ... ok' 'test policy::two ... ok' 'test result:
                            host_role="anywhere", args=self.args, workdir=self.work)
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, text=True).strip()
+        return subprocess.check_output(["git", *args], cwd=self.root, text=True, timeout=60).strip()
 
+    @_fork_case
     def test_test_only_target_and_inventory(self):
         with patch.dict(os.environ, self.env):
             BENCH.run(self.ctx)
@@ -75,6 +167,7 @@ printf '%s\\n' 'test policy::one ... ok' 'test policy::two ... ok' 'test result:
         self.assertEqual(len(self.ctx.rows), 6)
         self.assertEqual(self.source.read_bytes(), b"fn original() {}\n")
 
+    @_fork_case
     def test_failed_edit_restores_source_and_emits_no_rows(self):
         with patch.dict(os.environ, {**self.env, "FAIL_EDIT": "1"}):
             with self.assertRaisesRegex(BenchError, "Cargo exited 42"):
@@ -83,6 +176,7 @@ printf '%s\\n' 'test policy::one ... ok' 'test policy::two ... ok' 'test result:
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertFalse(self.ctx.rows)
 
+    @_fork_case
     def test_dirty_checkout_refused_before_cargo(self):
         self.source.write_text("dirty")
         with patch.dict(os.environ, self.env):
@@ -91,12 +185,14 @@ printf '%s\\n' 'test policy::one ... ok' 'test policy::two ... ok' 'test result:
         self.assertFalse(self.log.exists())
         self.assertEqual(self.source.read_text(), "dirty")
 
+    @_fork_case
     def test_missing_test_output_refused(self):
         log = self.work / "empty.log"
         log.write_text("test result: ok. 0 passed; 0 failed; 0 ignored;\n")
         with self.assertRaisesRegex(BenchError, "expected 2 distinct"):
             parse_test_log(log, 2)
 
+    @_fork_case
     def test_wrong_sha_or_incomplete_receipt_refused(self):
         with patch.dict(os.environ, self.env):
             BENCH.run(self.ctx)
@@ -108,6 +204,7 @@ printf '%s\\n' 'test policy::one ... ok' 'test policy::two ... ok' 'test result:
                 BENCH.ingest(self.ctx, receipt)
 
 
+    @_fork_case
     def test_receipt_comparison_keeps_measured_identity(self):
         with patch.dict(os.environ, self.env):
             BENCH.run(self.ctx)

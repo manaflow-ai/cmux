@@ -15,9 +15,11 @@ when the file does not exist).
   python3 scripts/cmux-next/check-swift-type-scale.py [--root DIR] [--baseline FILE] [--update-baseline]
 """
 import argparse
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -42,20 +44,44 @@ WEIGHT = re.compile(r"weight:\s*(?:NSFont\.Weight|Font\.Weight)?\.(medium|bold|h
 COMMENT = re.compile(r"//[^\n]*")
 
 
+_SKIP_SET = frozenset(SKIP)
+_NEEDLES = ("SystemFont(ofSize:", "systemFont(ofSize:", "NSFont(name:", ".system(size:", "weight:")
+_NEEDLES_B = tuple(tok.encode("ascii") for tok in _NEEDLES)
+
+
 def sources(root):
-    base_dir = os.path.join(root, SOURCES)
-    for base, dirs, files in os.walk(base_dir):
-        for name in files:
-            if not name.endswith(".swift"):
-                continue
-            path = os.path.join(base, name)
-            inner = os.path.relpath(path, base_dir).replace(os.sep, "/")
-            if inner in SKIP:
-                continue
-            yield os.path.relpath(path, root).replace(os.sep, "/"), path
+    root_norm = os.path.normpath(root)
+    base_dir = os.path.join(root_norm, SOURCES)
+    if not os.path.isdir(base_dir):
+        return
+    src_clean = SOURCES.strip("/")
+    src_prefix = "" if not src_clean or src_clean == "." else f"{src_clean}/"
+    stack = [(base_dir, "")]
+    while stack:
+        cur, inner_prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{inner_prefix}{name}/"))
+                            continue
+                    except OSError:
+                        continue
+                    if not name.endswith(".swift"):
+                        continue
+                    inner = f"{inner_prefix}{name}"
+                    if inner in _SKIP_SET:
+                        continue
+                    yield f"{src_prefix}{inner}", entry.path
+        except OSError:
+            pass
 
 
 def count(text):
+    if not any(tok in text for tok in _NEEDLES):
+        return {"size": 0, "weight": 0}, []
     text = COMMENT.sub("", text)
     found, lines = {}, []
     for kind, pattern in (("size", SIZE), ("weight", WEIGHT)):
@@ -63,6 +89,22 @@ def count(text):
         found[kind] = len(hits)
         lines += [text.count("\n", 0, hit.start()) + 1 for hit in hits]
     return found, sorted(set(lines))
+
+
+def _scan_type_scale_chunk(chunk):
+    out = []
+    for rel, path in chunk:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        if not any(tok in raw for tok in _NEEDLES_B):
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        found, lines = count(text)
+        if found["size"] or found["weight"]:
+            out.append((rel, found, lines))
+    return out
 
 
 def read_baseline(path):
@@ -94,14 +136,33 @@ def main():
     args = parser.parse_args()
 
     baseline = read_baseline(args.baseline)
+    work = list(sources(args.root))
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(work) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_type_scale_chunk", None) is _scan_type_scale_chunk
+    ):
+        chunk_size = max(64, (len(work) + workers * 4 - 1) // (workers * 4))
+        chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+        try:
+            ctx = multiprocessing.get_context("fork")
+            with ctx.Pool(processes=workers) as pool:
+                parts = pool.map(_scan_type_scale_chunk, chunks)
+                pool.close()
+                pool.join()
+        except (OSError, ValueError):
+            parts = [_scan_type_scale_chunk(work)]
+    else:
+        parts = [_scan_type_scale_chunk(work)]
     counts, where = {}, {}
-    for rel, path in sources(args.root):
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            found, lines = count(handle.read())
-        for kind, value in found.items():
-            if value:
-                counts[(rel, kind)] = value
-        where[rel] = lines
+    for part in parts:
+        for rel, found, lines in part:
+            for kind, value in found.items():
+                if value:
+                    counts[(rel, kind)] = value
+            where[rel] = lines
 
     grew, shrank = [], []
     for key in sorted(set(counts) | set(baseline)):

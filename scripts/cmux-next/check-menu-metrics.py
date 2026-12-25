@@ -20,7 +20,7 @@ against the examples in SELF_TEST, the menus they must fail and the ones they mu
 
     python3 scripts/cmux-next/check-menu-metrics.py [ROOT]
 """
-import os, re, sys
+import multiprocessing, os, re, sys, threading
 
 SOURCES = "Packages/macOS/CmuxNext/Sources"
 # The grid itself (gen-menu-metrics.py --check holds it to the JSON).
@@ -103,30 +103,118 @@ def self_test():
             sys.exit(2)
 
 
+_SURFACE_BYTES_RE = re.compile(rb"Menu|Popup|Picker|EditorRow")
+
+
+def _usable_cpus():
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _collect_swift(base):
+    if not os.path.isdir(base):
+        return []
+    sep = os.sep
+    base_prefix = base.rstrip(sep) + sep
+    prefix_len = len(base_prefix)
+    items = []
+    stack = [base]
+    while stack:
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir(follow_symlinks=True)
+            except OSError:
+                continue
+            if is_dir:
+                try:
+                    is_link = entry.is_symlink()
+                except OSError:
+                    continue
+                if not is_link:
+                    stack.append(entry.path)
+                continue
+            name = entry.name
+            if not name.endswith(".swift") or name.endswith(".generated.swift"):
+                continue
+            path = entry.path
+            relative = path[prefix_len:] if path.startswith(base_prefix) else os.path.relpath(path, base)
+            items.append((relative, path))
+    items.sort(key=lambda pair: pair[0])
+    return items
+
+
+def _scan_batch(items):
+    surface_b = _SURFACE_BYTES_RE
+    seen = []
+    failures = []
+    for relative, path in items:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        if surface_b.search(raw) is None:
+            continue
+        text = raw.decode("utf-8")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        found = violations(text)
+        if found is None:
+            continue
+        seen.append(relative)
+        if relative in DEBT or relative in NOT_MENUS or relative == GRID:
+            continue
+        lines = text.splitlines()
+        for number, why in found:
+            failures.append("%s/%s:%d: %s; take it from MenuMetrics (schemas/menu-metrics/menu-metrics.json): %s"
+                            % (SOURCES, relative, number, why, lines[number - 1].strip()))
+    return seen, failures
+
+
+def _scan_all(items):
+    workers = min(_usable_cpus(), 8)
+    if (
+        len(items) >= 256
+        and workers >= 2
+        and sys.platform != "win32"
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_batch", None) is _scan_batch
+    ):
+        chunk_size = max(64, (len(items) + workers * 4 - 1) // (workers * 4))
+        chunks = [items[i:i + chunk_size] for i in range(0, len(items), chunk_size)]
+        try:
+            ctx = multiprocessing.get_context("fork")
+            pool = ctx.Pool(processes=workers)
+        except (OSError, ValueError):
+            return _scan_batch(items)
+        try:
+            parts = pool.map(_scan_batch, chunks)
+            pool.close()
+            pool.join()
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        seen, failures = [], []
+        for s_part, f_part in parts:
+            seen.extend(s_part)
+            failures.extend(f_part)
+        return seen, failures
+    return _scan_batch(items)
+
+
 def main():
     self_test()
     args = [arg for arg in sys.argv[1:] if not arg.startswith("--")]
     root = os.path.abspath(args[0] if args else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
     base = os.path.join(root, SOURCES)
-    failures, seen = [], set()
-    for folder, _, files in os.walk(base):
-        for name in sorted(files):
-            if not name.endswith(".swift") or name.endswith(".generated.swift"):
-                continue
-            path = os.path.join(folder, name)
-            relative = os.path.relpath(path, base)
-            with open(path, encoding="utf-8") as handle:
-                text = handle.read()
-            found = violations(text)
-            if found is None:
-                continue
-            seen.add(relative)
-            if relative in DEBT or relative in NOT_MENUS or relative == GRID:
-                continue
-            lines = text.splitlines()
-            for number, why in found:
-                failures.append("%s/%s:%d: %s; take it from MenuMetrics (schemas/menu-metrics/menu-metrics.json): %s"
-                                % (SOURCES, relative, number, why, lines[number - 1].strip()))
+    seen_list, failures = _scan_all(_collect_swift(base))
+    seen = set(seen_list)
     stale = sorted((DEBT | NOT_MENUS) - seen)
     for relative in stale:
         failures.append("%s: listed in DEBT or NOT_MENUS but no longer a menu surface; remove it from scripts/cmux-next/check-menu-metrics.py" % relative)

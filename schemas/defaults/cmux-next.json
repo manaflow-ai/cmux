@@ -842,6 +842,7 @@
     "setting.home.bubbleColors.sentText": null,
     "setting.home.channelsEnabled": false,
     "setting.home.chiefBubbleStyle": "imessage",
+    "setting.home.chiefZoom": 1,
     "setting.home.chiefDock.edge": "left",
     "setting.home.chiefDock.openBeside": false,
     "setting.home.chiefDock.sidePanel": false,

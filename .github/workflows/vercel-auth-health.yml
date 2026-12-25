@@ -14,6 +14,8 @@ env:
 
 jobs:
   check:
+    # Native-timer cutover switch: set repo variable VERCEL_AUTH_HEALTH_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.VERCEL_AUTH_HEALTH_GHA_OFF != 'true') }}
     environment: cmux-next-production
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 5

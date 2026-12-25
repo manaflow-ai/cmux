@@ -60,12 +60,12 @@ final class TerminalClipboardRequests {
         guard let surface = view?.surface else { return GHOSTTY_CLIPBOARD_READ_UNSUPPORTED }
         let pasteboard = TerminalPasteboard.pasteboard(location)
         let imagePaste = location == .standard && userPasteInProgress
-        if imagePaste, wantsText, view?.session?.handOffFilePaste(pasteboard) == true {
-            Self.complete(surface, text: "", available: ["text/plain"], state: state, confirmed: false)
-            return GHOSTTY_CLIPBOARD_READ_STARTED
-        }
         if imagePaste, wantsText {
             let contents = TerminalPasteboardContents(pasteboard: pasteboard)
+            if view?.session?.handOffFilePaste(contents) == true {
+                Self.complete(surface, text: "", available: ["text/plain"], state: state, confirmed: false)
+                return GHOSTTY_CLIPBOARD_READ_STARTED
+            }
             if let text = TerminalPasteboard.pasteText(from: contents), !text.isEmpty {
                 Self.complete(surface, text: text, available: listAvailable ? ["text/plain"] : [], state: state, confirmed: false)
                 return GHOSTTY_CLIPBOARD_READ_STARTED

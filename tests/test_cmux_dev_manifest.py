@@ -32,11 +32,36 @@ def _git(repo: Path, *args: str) -> str:
     }
     return subprocess.run(
         ["git", "-C", str(repo), *args],
-        env=env, capture_output=True, text=True, check=True,
+        env=env, capture_output=True, text=True, check=True, timeout=60,
     ).stdout.strip()
 
 
 class DevBuildManifestTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._template_tmp = Path(tempfile.mkdtemp(prefix="cmux-dev-manifest-template-"))
+        cls.addClassCleanup(shutil.rmtree, cls._template_tmp, True)
+        repo = cls._template_tmp / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-b", "feat-cmux-next")
+        (repo / "README.md").write_text("base\n")
+        _git(repo, "add", "README.md")
+        _git(repo, "commit", "-m", "feat: base runtime (#80100)")
+        (repo / "a.txt").write_text("v1\n")
+        _git(repo, "add", "a.txt")
+        _git(repo, "commit", "-m", "dev-builds: APFS dedup (#82654)")
+        cls._template_base_sha = _git(repo, "rev-parse", "HEAD")
+
+        _git(repo, "checkout", "-b", "feat/pr-83001-super-dev")
+        (repo / "feature.txt").write_text("hello\n")
+        _git(repo, "add", "feature.txt")
+        _git(repo, "commit", "-m", "feat: rich manifest (#83001)")
+        (repo / "feature.txt").write_text("hello world\n")
+        _git(repo, "add", "feature.txt")
+        _git(repo, "commit", "-m", "chore: polish formatting")
+        shutil.rmtree(repo / ".git/hooks", ignore_errors=True)
+        cls._template_repo = repo
+
     def setUp(self) -> None:
         # The test repository's identity must be independent of the CI caller.
         pr_env = patch.dict(os.environ, {
@@ -47,23 +72,8 @@ class DevBuildManifestTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="cmux-dev-manifest-test-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.repo = self.tmp / "repo"
-        self.repo.mkdir()
-        _git(self.repo, "init", "-b", "feat-cmux-next")
-        (self.repo / "README.md").write_text("base\n")
-        _git(self.repo, "add", "README.md")
-        _git(self.repo, "commit", "-m", "feat: base runtime (#80100)")
-        (self.repo / "a.txt").write_text("v1\n")
-        _git(self.repo, "add", "a.txt")
-        _git(self.repo, "commit", "-m", "dev-builds: APFS dedup (#82654)")
-        self.base_sha = _git(self.repo, "rev-parse", "HEAD")
-
-        _git(self.repo, "checkout", "-b", "feat/pr-83001-super-dev")
-        (self.repo / "feature.txt").write_text("hello\n")
-        _git(self.repo, "add", "feature.txt")
-        _git(self.repo, "commit", "-m", "feat: rich manifest (#83001)")
-        (self.repo / "feature.txt").write_text("hello world\n")
-        _git(self.repo, "add", "feature.txt")
-        _git(self.repo, "commit", "-m", "chore: polish formatting")
+        shutil.copytree(self._template_repo, self.repo)
+        self.base_sha = self._template_base_sha
 
     def test_generate_manifest_extracts_prs_tree_and_keys(self) -> None:
         m = M.build_manifest(
@@ -226,14 +236,14 @@ class DevBuildManifestTests(unittest.TestCase):
 
         out = subprocess.run(
             ["bash", str(ROOT / "scripts/cmux-dev-info"), str(app)],
-            capture_output=True, text=True, check=True,
+            capture_output=True, text=True, check=True, timeout=60,
         ).stdout
         self.assertIn("feat/pr-83001-super-dev", out)
         self.assertIn("#83001", out)
 
         out_json = subprocess.run(
             ["bash", str(ROOT / "scripts/cmux-dev-info"), "inspect", str(app), "--json"],
-            capture_output=True, text=True, check=True,
+            capture_output=True, text=True, check=True, timeout=60,
         ).stdout
         parsed = json.loads(out_json)
         self.assertEqual(parsed["active_pr"], 83001)

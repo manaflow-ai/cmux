@@ -988,6 +988,9 @@ impl Store for ForkView {
     }
     /// A chat that forks reference goes only once each holds its history itself. Under
     /// `dropping`, as a reservation is: a fork being made is either known here or refused.
+    fn forget_evicted(&self, id: &str) {
+        self.inner.forget_evicted(id);
+    }
     fn delete(&self, id: &str) -> Result<()> {
         self.exclusive_awaiting_forks(|| {
             for fork in self.forks_of(id)? {
@@ -1049,84 +1052,6 @@ impl Store for ForkView {
     }
     fn history_writer(&self, id: &str) -> Result<Option<Box<dyn HistoryWriter + '_>>> {
         self.inner.history_writer(id)
-    }
-}
-
-impl ForkView {
-    /// The inner store's `scan_back` (`indexed`: its `scan_back_indexed`).
-    fn inner_back(
-        &self,
-        read: Back,
-        id: &str,
-        after: u64,
-        before: u64,
-        skip: &dyn Fn(&[u8], &[u8]) -> bool,
-        may_match: Option<&dyn Fn(&[u8], &[u8], &[u8]) -> bool>,
-        visit: &mut dyn FnMut(EventRecord) -> bool,
-    ) -> Result<()> {
-        match may_match {
-            _ if read == Back::Checked => {
-                self.inner.scan_back_checked(id, after, before, skip, visit)
-            }
-            _ if read == Back::Indexed => {
-                self.inner.scan_back_indexed(id, after, before, skip, visit)
-            }
-            Some(may_match) => {
-                self.inner.scan_back_matching(id, after, before, skip, may_match, visit)
-            }
-            None => self.inner.scan_back(id, after, before, skip, visit),
-        }
-    }
-
-    /// `scan_back` (`read`: `scan_back_indexed` or `scan_back_checked`; `may_match`:
-    /// `scan_back_matching`): the fork's
-    /// own records, then its chat's history before the fork point.
-    #[allow(clippy::too_many_arguments)]
-    fn back(
-        &self,
-        id: &str,
-        after: u64,
-        before: u64,
-        skip: &dyn Fn(&[u8], &[u8]) -> bool,
-        may_match: Option<&dyn Fn(&[u8], &[u8], &[u8]) -> bool>,
-        visit: &mut dyn FnMut(EventRecord) -> bool,
-        read: Back,
-    ) -> Result<()> {
-        let _held = self.shared();
-
-        let Some(r) = self.reference(id)? else {
-            return self.inner_back(read, id, after, before, skip, may_match, visit);
-        };
-        let mut going = true;
-        if before > r.through_seq + 1 {
-            self.inner_back(
-                read,
-                id,
-                after.max(r.through_seq),
-                before,
-                skip,
-                may_match,
-                &mut |rec| {
-                    going = visit(rec);
-                    going
-                },
-            )?;
-        }
-        if !going || after >= r.through_seq {
-            return Ok(());
-        }
-        let skip_other = |dir: &[u8], kind: &[u8]| {
-            skip(dir, kind) || !HISTORY_KINDS.iter().any(|k| k.as_bytes() == kind)
-        };
-        self.back(
-            &r.session,
-            after,
-            before.min(r.through_seq + 1),
-            &skip_other,
-            may_match,
-            &mut |rec| !is_history(&rec.kind) || visit(rec),
-            read,
-        )
     }
 }
 

@@ -94,6 +94,7 @@ impl Hub {
             buffer_cap: crate::agent_host::DEFAULT_BUFFER_CAP,
             cwd_pin: crate::cwd_pin::CwdPin::current(),
             orphan_exit: None,
+            interrupt_servers: Vec::new(),
             prompt_suggestions_managed: crate::claude_stdio::prompt_suggestions::managed(),
             holder: None,
             copilot_scratch: scratch
@@ -127,7 +128,7 @@ impl Hub {
         let servers =
             LaunchServers::read(&launch, meta.family.clone().unwrap_or_default(), profile.kind)
                 .await;
-        spec.orphan_exit = servers.orphan_exit(self.orphan_exit());
+        servers.configure_host(&mut spec, self.orphan_exit());
         let launched = |child: Arc<ChildAgent>| {
             child.record_launch(servers.clone());
             child.set_run_class(run_class);

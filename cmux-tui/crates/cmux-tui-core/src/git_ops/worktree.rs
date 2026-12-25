@@ -313,6 +313,15 @@ pub(super) fn create(
             );
             return Err(refused(OPERATION, "git_failed", message, output_extra(&run.output())));
         }
+        // Automatic cleanup may take only what cmux made; without the record
+        // it keeps this one. Only the run that added it says so: a folder a
+        // retry finds may have been made again by hand.
+        if run.success
+            && let Some(admin) = admin_dir(&attempt.root)
+            && let Err(error) = cmux_git::worktree_made::record(&admin)
+        {
+            eprintln!("cmux-tui: {root}: not recorded as made by cmux: {error}");
+        }
         if let Some(url) = review.filter(|_| run.success) {
             // In the worktree's own admin folder too, which stays whatever its
             // HEAD becomes: a detached or switched checkout is still a review's.

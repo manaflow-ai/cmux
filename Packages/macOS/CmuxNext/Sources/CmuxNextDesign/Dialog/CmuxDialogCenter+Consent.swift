@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 extension CmuxDialogCenter {
     /// The allow button's id in ``askConsent(title:lines:allow:deny:identifier:)``.

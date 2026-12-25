@@ -4,13 +4,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
+#[cfg(feature = "direct-ws-server")]
 use axum::extract::ws::{Message as AxumMessage, WebSocket};
 use bytes::Bytes;
+#[cfg(feature = "direct-ws-server")]
 use cmux_terminal_host_protocol::net_keepalive::WebSocketKeepalive;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{Mutex, watch};
+use tokio::sync::Mutex;
+#[cfg(feature = "direct-ws-server")]
+use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::Message as TungsteniteMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::handshake::client::Request as ClientRequest;
@@ -245,6 +249,7 @@ impl fmt::Display for DisplaySeconds {
 /// frames), so a single inbound message that takes longer than the dead-peer
 /// timeout to arrive fails the link. The Cloud carrier caps a frame at
 /// 64 KiB, so that takes a link slower than about 1 KB/s.
+#[cfg(feature = "direct-ws-server")]
 pub struct AxumWebSocketLink {
     description: String,
     maximum: usize,
@@ -258,6 +263,7 @@ pub struct AxumWebSocketLink {
     dead: watch::Sender<bool>,
 }
 
+#[cfg(feature = "direct-ws-server")]
 impl AxumWebSocketLink {
     pub fn new(description: impl Into<String>, maximum: usize, socket: WebSocket) -> Self {
         Self::with_keepalive(description, maximum, socket, WebSocketKeepalive::default())
@@ -305,6 +311,7 @@ impl AxumWebSocketLink {
     }
 }
 
+#[cfg(feature = "direct-ws-server")]
 #[async_trait]
 impl FrameLink for AxumWebSocketLink {
     fn description(&self) -> &str {

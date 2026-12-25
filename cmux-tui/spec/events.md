@@ -1245,8 +1245,8 @@ object{event:"selection-changed",workspace:Id,active:bool,active_workspace:Id|nu
 | since | protocol 12 additive extension; the client echoes `tree-selection-deltas-v1` in `set-client-info` |
 
 Sent to the same subscriber, in place of `tree-changed`, after a
-`workspace.update` of a workspace's title, color or icon (no workspace
-revision). `entity` is the workspace as `list-workspaces` has it when the
+`workspace.update` of a workspace's title, color or icon, or a
+`set-workspace-label` that changes its `label` (no workspace revision). `entity` is the workspace as `list-workspaces` has it when the
 event is written.
 
 ```text
@@ -2281,9 +2281,9 @@ Meaning: A terminal's shared sizing state changed. The server emits it to
 every subscriber and on every legacy attach stream of each placement of the
 terminal, only for connections that sent `shared-sizing-v1` through
 `set-client-info`. `self_participant` is the receiving connection's own view
-id when that view participates. `device_kind` is `linux` or `windows` only for
+id when that view participates. `device_kind` is `linux`, `windows`, `android` or a later kind only for
 connections that sent `open-device-kinds-v1`; others receive `unknown` for
-them. `generation` increases by one per change;
+the kinds they cannot decode. `generation` increases by one per change;
 deliveries on different routes may interleave, so ignore a state whose
 generation is not newer than the last one applied.
 

@@ -145,8 +145,18 @@ class ShadowStepTest(unittest.TestCase):
 
     def test_golden_uploads_its_manifest(self) -> None:
         text = GOLDEN.read_text()
-        self.assertIn("release_product_manifest.py write", text)
+        self.assertIn("nightly_golden_slot.py", text)
+        self.assertIn('--manifest "$RUNNER_TEMP/golden-release-manifest.json"', text)
+        self.assertNotIn("release_product_manifest.py write", text)
         self.assertIn("name: golden-release-manifest", text)
+
+    def test_golden_preserves_actions_before_an_older_product_checkout(self) -> None:
+        text = GOLDEN.read_text()
+        preserve = text.index(".github/actions/ci-infra-lay/action.yml")
+        checkout = text.index("      - name: Check out the golden source (host git mirror)")
+        lay = text.index("      - name: Lay the reviewed Golden compile owner")
+        self.assertLess(preserve, checkout)
+        self.assertLess(checkout, lay)
 
 
 if __name__ == "__main__":

@@ -22,10 +22,19 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { changedWebviewsFiles, filterBaselineForFiles } from "./changed-files-scope.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+const WEBVIEWS = join(HERE, "..");
 const SRC = join(HERE, "../src");
 const BASELINE = join(HERE, "icon-scale-baseline.tsv");
+const SKIP_DIRS = new Set(["node_modules", "generated", "gallery", "prototype", "prototypes"]);
+const GLOBAL_INPUTS = [
+  "webviews/scripts/check-icon-scale.ts",
+  "webviews/scripts/icon-scale-baseline.tsv",
+  "webviews/package.json",
+  "webviews/bun.lock",
+];
 const SCALE = new Set([12, 14, 16, 20]);
 const ARTWORK = 24;
 const ALLOW = /icon-scale-allow:\s*\S/;
@@ -51,13 +60,32 @@ export function offScale(px: number): boolean {
   return px > 0 && px < ARTWORK && !SCALE.has(px);
 }
 
+function isIconScaleFileName(name: string): boolean {
+  if (SKIP_DIRS.has(name)) return false;
+  if (/\.(?:test|gallery)\.|\.d\.ts$/.test(name)) return false;
+  return /\.(?:tsx|css)$/.test(name);
+}
+
+function isIconScaleTarget(relFromWebviews: string): boolean {
+  if (!relFromWebviews.startsWith("src/")) return false;
+  const parts = relFromWebviews.slice("src/".length).split("/");
+  if (parts.slice(0, -1).some((dir) => SKIP_DIRS.has(dir))) return false;
+  return isIconScaleFileName(parts.at(-1) ?? "");
+}
+
+/** Under `CMUX_WEB_LINT_CHANGED_FILES`, return only changed `.tsx`/`.css` files under `src/`, or null for a full scan. */
+export function changedIconScaleFiles(listPath: string | undefined): string[] | null {
+  const changed = changedWebviewsFiles(listPath, GLOBAL_INPUTS);
+  if (changed === null) return null;
+  return changed.filter(isIconScaleTarget).map((rel) => join(WEBVIEWS, rel));
+}
+
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    if (["node_modules", "generated", "gallery", "prototype", "prototypes"].includes(entry.name)) return [];
+    if (SKIP_DIRS.has(entry.name)) return [];
     const path = join(dir, entry.name);
     if (entry.isDirectory()) return sourceFiles(path);
-    if (/\.(?:test|gallery)\.|\.d\.ts$/.test(entry.name)) return [];
-    return /\.(?:tsx|css)$/.test(entry.name) ? [path] : [];
+    return isIconScaleFileName(entry.name) ? [path] : [];
   });
 }
 
@@ -116,13 +144,18 @@ export function findCssIcons(file: string, text: string): IconFinding[] {
   return found;
 }
 
-/** Every finding under src/. */
-export function findAllIcons(srcDir: string = SRC): IconFinding[] {
-  return sourceFiles(srcDir).flatMap((path) => {
-    const file = relative(srcDir, path);
-    const text = readFileSync(path, "utf8");
+/** Every finding across an explicit list of source files under `srcDir`. */
+export function findIconsInFiles(files: readonly string[], srcDir: string = SRC): IconFinding[] {
+  return files.flatMap((filePath) => {
+    const file = relative(srcDir, filePath).replaceAll("\\", "/");
+    const text = readFileSync(filePath, "utf8");
     return file.endsWith(".css") ? findCssIcons(file, text) : findTsxIcons(file, text);
   });
+}
+
+/** Every finding under src/. */
+export function findAllIcons(srcDir: string = SRC): IconFinding[] {
+  return findIconsInFiles(sourceFiles(srcDir), srcDir);
 }
 
 const key = (file: string, px: number) => `${file}\t${px}`;
@@ -158,9 +191,19 @@ function renderBaseline(rows: Map<string, number>): string {
 }
 
 if (import.meta.main) {
-  const found = findAllIcons();
-  const baseline = readBaseline(readFileSync(BASELINE, "utf8"));
-  if (process.argv.includes("--update-baseline")) {
+  const updateBaseline = process.argv.includes("--update-baseline");
+  const scopedFiles = updateBaseline ? null : changedIconScaleFiles(process.env.CMUX_WEB_LINT_CHANGED_FILES);
+  const found = scopedFiles !== null ? findIconsInFiles(scopedFiles) : findAllIcons();
+  const fullBaseline = readBaseline(readFileSync(BASELINE, "utf8"));
+  const baseline =
+    scopedFiles !== null
+      ? filterBaselineForFiles(
+          fullBaseline,
+          new Set(scopedFiles.map((file) => relative(SRC, file).replaceAll("\\", "/"))),
+          (k) => k.split("\t", 1)[0]!,
+        )
+      : fullBaseline;
+  if (updateBaseline) {
     const current = counts(found);
     const grown = [...current].filter(([k, count]) => count > (baseline.get(k) ?? 0));
     if (grown.length) {
@@ -180,6 +223,8 @@ if (import.meta.main) {
     const stale = [...baseline].filter(([k, count]) => (counts(found).get(k) ?? 0) < count);
     if (stale.length) console.log(`Icon-scale debt shrank in ${stale.length} row(s); run with --update-baseline.`);
     if (over.length) process.exitCode = 1;
+    else if (scopedFiles !== null)
+      console.log(`Icon scale checked (scoped: ${scopedFiles.length} file(s)): no new off-scale icon.`);
     else console.log("Icon scale checked: no new off-scale icon.");
   }
 }

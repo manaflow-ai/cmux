@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 import CmuxNextWakeups
 import Foundation
 

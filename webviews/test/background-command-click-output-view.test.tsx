@@ -46,7 +46,7 @@ Object.assign(scope, replacements);
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 800 });
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 680 });
 
-const { act, createElement } = await import("react");
+const { act, createElement, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
 const { SubagentTray } = await import("../src/agent-session/acpmux/subagents/SubagentTray");
@@ -255,5 +255,81 @@ describe("background shell command clicks open Background Task Output (no blank 
     expect(host.querySelector(".acpmux-bg__list")?.hasAttribute("hidden")).toBe(false);
 
     await act(async () => root.unmount());
+  });
+
+  test("prewarmed spare and re-reveal sync background command focus from localStorage without storage events", async () => {
+    const { syncBackgroundFocus } = await import("../src/agent-session/acpmux/backgroundTasks/openBackgroundTasks");
+
+    const sessionId = "session-spare-bg";
+    const groups = backgroundGroups({
+      rows: [],
+      commands: [CMD_A, CMD_B],
+      sessions: [],
+      chatName: "This chat",
+      sessionId,
+    });
+
+    let setSession!: (next: string | undefined) => void;
+    function SparePane() {
+      const [session, setSessionState] = useState<string | undefined>(undefined);
+      setSession = setSessionState;
+      const focus = useBackgroundFocus(session);
+      if (!session) return createElement("div", { className: "spare-new-tab" }, "New Tab");
+      return createElement(
+        BackgroundTaskOutputContext.Provider,
+        { value: makeReader() },
+        createElement(BackgroundTasksPanel, {
+          groups,
+          focus,
+          onStop: async () => undefined,
+          onClearFinished: () => undefined,
+        }),
+      );
+    }
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    // Mount as a prewarmed spare while sessionId is still undefined.
+    await act(async () => root.render(createElement(SparePane)));
+    expect(host.querySelector(".spare-new-tab")).toBeTruthy();
+
+    // Another webview writes a focus request to localStorage without dispatching a storage event (WebKit).
+    const firstAt = Date.now() + 10_000;
+    localStorage.setItem(
+      "cmux.acpmux.backgroundFocus",
+      JSON.stringify({
+        sessionId,
+        toolCallId: CMD_A.toolCallId,
+        processId: CMD_A.processId,
+        taskId: CMD_A.id,
+        at: firstAt,
+      }),
+    );
+
+    // Adopting the session binds the panel; BackgroundTaskOutputView opens immediately on CMD_A.
+    await act(async () => setSession(sessionId));
+    await waitForCondition(
+      () => Boolean(host.querySelector(".acpmux-bg-output__cmd-text")?.textContent?.includes("cmux-gh wait run")),
+      "spare adopted background task output view",
+    );
+    expect(host.querySelector(".acpmux-bg__title")?.textContent).toBe("Background Task Output");
+
+    // Clicking a second command in the parent writes localStorage without a storage event; re-reveal syncs it.
+    localStorage.setItem(
+      "cmux.acpmux.backgroundFocus",
+      JSON.stringify({ sessionId, processId: CMD_B.processId, taskId: CMD_B.id, at: firstAt + 10 }),
+    );
+    await act(async () => {
+      syncBackgroundFocus();
+    });
+    await waitForCondition(
+      () =>
+        Boolean(host.querySelector(".acpmux-bg-output__cmd-text")?.textContent?.includes("cargo test -p acpmux --lib")),
+      "re-reveal switched background task output view",
+    );
+
+    await act(async () => root.unmount());
+    host.remove();
   });
 });

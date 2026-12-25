@@ -1,12 +1,20 @@
 //! Finish Native registration using this record's own signer. Backend
 //! confirmation precedes link export; current policy and serving roles stay separate.
-use super::{Transport, identity};
+#[cfg(feature = "full")]
+use super::Transport;
+use super::identity;
 use crate::error::{Error, Result};
+#[cfg(feature = "full")]
 use cmux_json::JsonSet as _;
+#[cfg(feature = "full")]
 use cmux_server_core::install_key::SystemRandom;
-use cmux_server_core::pairing::native::{Grant, Registration};
+#[cfg(feature = "full")]
+use cmux_server_core::pairing::native::Grant;
+use cmux_server_core::pairing::native::Registration;
+#[cfg(feature = "full")]
 use serde_json::{Value, json};
 
+#[cfg(feature = "full")]
 pub(super) fn status(record: &identity::Identity) -> Result<Option<Value>> {
     match &record.native {
         Some(identity::NativeState::Pending { .. }) => {
@@ -54,6 +62,7 @@ fn invalid() -> Error {
     Error::verification("server.pair.invalid_network_identity")
 }
 
+#[cfg(feature = "full")]
 fn request(
     record: &identity::Identity,
     grant: &Grant,
@@ -67,6 +76,7 @@ fn request(
         })
         .map_err(|_| invalid())
 }
+#[cfg(feature = "full")]
 fn policy(
     record: &identity::Identity,
     grant: &Grant,
@@ -80,6 +90,7 @@ fn policy(
     response.map(|value| grant.registration(&value).map_err(|_| invalid())).transpose()
 }
 
+#[cfg(feature = "full")]
 pub(super) fn finish(
     record: &mut identity::Identity,
     store: &identity::Store,
@@ -114,6 +125,7 @@ pub(super) fn finish(
     super::confirmation::finish(record, store, transport)
 }
 
+#[cfg(feature = "full")]
 pub(super) fn public_result(record: &identity::Identity) -> Result<Value> {
     let paired = record.paired.as_ref().ok_or_else(invalid)?;
     let mut value = serde_json::to_value(

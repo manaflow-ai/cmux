@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// Registrable domain ("eTLD+1") without the full Public Suffix List: the
 /// last two labels, or three under a common two-level suffix. Enough to

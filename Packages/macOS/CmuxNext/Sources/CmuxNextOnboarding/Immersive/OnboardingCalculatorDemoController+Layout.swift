@@ -22,4 +22,17 @@ extension OnboardingCalculatorDemoController {
             win.level = level
         }
     }
+
+    func orderIntoTheater(_ win: ImmersiveStageWindow, parent: ImmersiveStageWindow?) {
+        if let parent, parent.isVisible {
+            parent.addChildWindow(win, ordered: .above)
+        } else {
+            win.orderFront(nil)
+        }
+    }
+
+    func removeFromTheater(_ win: ImmersiveStageWindow) {
+        win.parent?.removeChildWindow(win)
+        win.orderOut(nil)
+    }
 }

@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 import CmuxNextIcons
 
 /// Shared geometry for a row's close button (✕), matching the sidebar workspace row's `SidebarIconButton.rowClose`:

@@ -125,10 +125,11 @@ pub(super) fn row_change(ev: &HubEvent) -> Option<(RowKey, bool)> {
         if rec.dir != "peer" || rec.kind == PEER_PERMISSION_PENDING {
             return None;
         }
-        let key = RowKey::Peer { peer: remote.peer.clone(), mux: ev.session_id.clone() };
+        let key =
+            RowKey::Peer { peer: remote.peer.clone(), mux: ev.session_id.as_str().to_owned() };
         return Some((key, rec.kind == "purged"));
     }
-    let own = || RowKey::Own(ev.session_id.clone());
+    let own = || RowKey::Own(ev.session_id.as_str().to_owned());
     if rec.dir == super::cold_archive::COLD_CHANGED {
         return Some((own(), false));
     }
@@ -147,7 +148,7 @@ pub(super) fn row_change(ev: &HubEvent) -> Option<(RowKey, bool)> {
 /// (`Events::tell_row`): `server::deliver` sends it as `session_changed` of kind `row`.
 pub(super) fn row_event(session: &str) -> HubEvent {
     HubEvent {
-        session_id: session.to_owned(),
+        session_id: session.into(),
         record: Arc::new(EventRecord {
             seq: 0,
             at: now_ms(),
@@ -403,7 +404,7 @@ impl Hub {
     #[cfg(test)]
     fn mux_event_for_test(chat: &str, kind: &str) -> HubEvent {
         HubEvent {
-            session_id: chat.to_owned(),
+            session_id: chat.into(),
             record: Arc::new(EventRecord {
                 seq: 0,
                 at: now_ms(),

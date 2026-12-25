@@ -62,7 +62,7 @@ public struct LaunchSnapshot: Sendable {
                             windowsSubject: String = WindowStateStore.defaultSubject) throws(Skip) -> LaunchSnapshot {
         guard data.count <= maximumBytes else { throw .tooLarge(data.count) }
         let file: File
-        do { file = try JSONDecoder().decode(File.self, from: data) } catch { throw .undecodable(String(describing: error)) }
+        do { file = try JSONCoders.decode(File.self, from: data) } catch { throw .undecodable(String(describing: error)) }
         guard file.schemaVersion == schemaVersion else { throw .otherSchema(file.schemaVersion) }
         guard file.session == session else { throw .otherSession(file.session) }
         let record = file.frontendProjections?.first { projection in
@@ -70,12 +70,11 @@ public struct LaunchSnapshot: Sendable {
                 && projection.subjectKey == windowsSubject
         }
         let windows = record.flatMap { record -> WindowStateDocument? in
-            guard record.schemaVersion == WindowStateDocument.schemaVersion, record.projection != .null else { return nil }
-            return try? WindowStateDocument(jsonValue: record.projection)
+            try? WindowStateDocument.decodePersisted(storedSchemaVersion: record.schemaVersion, projection: record.projection)
         }
         var tree = file.tree
         tree.personal = file.personal
-        let sidebarDoc = file.sidebarDoc.flatMap { $0 == .null ? nil : try? JSONEncoder().encode($0) }
+        let sidebarDoc = file.sidebarDoc.flatMap { $0 == .null ? nil : try? JSONCoders.encode($0) }
         return LaunchSnapshot(tree: tree, windows: windows, sidebarDoc: sidebarDoc, session: file.session, writtenAtMs: file.writtenAtMs,
                               knownRegistryID: nil) // `saved` fills it from this home's record
     }
@@ -120,7 +119,7 @@ public struct LaunchSnapshot: Sendable {
     /// One launch op of the app FFI's window rules (cmux-window-rules `launch`); nil when it does not answer (an FFI
     /// pinned before the op).
     static func rule<Request: Encodable, Reply: Decodable>(_ op: String, _ request: Request, as: Reply.Type) -> Reply? {
-        guard let data = try? JSONEncoder().encode(request) else { return nil }
+        guard let data = try? JSONCoders.encode(request) else { return nil }
         var output = [UInt8](repeating: 0, count: 1024), length = 0
         let code: Int32 = data.withUnsafeBytes { request in
             op.withCString { operation in
@@ -131,7 +130,7 @@ public struct LaunchSnapshot: Sendable {
             }
         }
         guard code == CMUX_LAYOUT_REDUCER_OK, length <= output.count else { return nil }
-        return try? JSONDecoder().decode(Reply.self, from: Data(output.prefix(length)))
+        return try? JSONCoders.decode(Reply.self, from: Data(output.prefix(length)))
     }
 
     /// ``saved(session:stateDirectory:location:)`` for the app daemon's session of `build`

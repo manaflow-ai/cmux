@@ -58,8 +58,8 @@ struct HomeDiff: Equatable {
             d.rebuild = true; return d
         }
         func id(_ i: TranscriptItem) -> ID { HomeMapping.id(i, aliases: aliases) }
-        let roots = HomeMapping.roots(in: new, aliases: aliases, summary: newSummary, media: media, links: links)
-        let oldRoots = HomeMapping.roots(in: old, aliases: aliases, summary: oldSummary, media: media, links: links)
+        let roots = HomeMapping.roots(in: new, me: me, aliases: aliases, summary: newSummary, media: media, links: links)
+        let oldRoots = HomeMapping.roots(in: old, me: me, aliases: aliases, summary: oldSummary, media: media, links: links)
         func msg(_ i: TranscriptItem) -> Message { HomeMapping.message(i, aliases: aliases, me: me, summary: newSummary, media: media, links: links, roots: roots, videos: videos) }
 
         // Older page: the new messages before the first shown one.
@@ -104,7 +104,7 @@ struct HomeDiff: Equatable {
                 if item.parts.contains(where: { if case let .text(t, _) = $0 { return ReplyQuote.split(t) != nil } else { return false } }) {
                     d.actions.append(.cmuxSetParts(id(item), msg(item).parts))
                 }
-                if !item.reactions.isEmpty { react(from: [], to: item.reactions, id: id(item), owners: owners(item, newSummary), me: me, into: &d) }
+                if !item.reactions.isEmpty { react(from: [], to: item.reactions, id: id(item), owners: owners(item, newSummary, me: me), me: me, into: &d) }
             } else if !handOff.contains(item.key) {
                 d.actions.append(.receive(msg(item)))
             } else if d.handOffAt == nil {
@@ -159,6 +159,10 @@ struct HomeDiff: Equatable {
     /// Actions for one shown message; false when MessagesLab cannot express it.
     private static func changes(from o: TranscriptItem, to n: TranscriptItem, oldSummary: ConversationSummary?,
                                 newSummary: ConversationSummary?, me: ParticipantID, id: ID, into d: inout HomeDiff) -> Bool {
+        // A live page may resolve sender evidence missing from an old
+        // cache without editing the body or changing its display root.
+        if o.hasExplicitThreadRoot != n.hasExplicitThreadRoot || o.committedInCloud != n.committedInCloud,
+           HomeAgentSender(o, me: me) != HomeAgentSender(n, me: me) { return false }
         if !o.isRetracted, n.isRetracted {
             // A Chief chat drops the row (Delete, #36019); elsewhere Messages' unsend note.
             d.actions.append(HomeMapping.hidesRetracted(newSummary, me: me) ? .delete(id) : .unsend(id))
@@ -168,15 +172,19 @@ struct HomeDiff: Equatable {
         // several (Messages' link rule) before or after the edit is a rebuild.
         // Mapped only for an edit: mapping both sides of every shown row on each store change
         // stalled NIGHTLY's main thread for up to 418 ms (HomeDiffCostTests).
-        func split() -> Bool { owners(o, oldSummary).count != o.parts.count || owners(n, newSummary).count != n.parts.count }
-        if o.editedAt != n.editedAt, !n.isRetracted, !split(), let text = n.parts.compactMap({ if case .text(let t, _) = $0 { t } else { nil } }).first {
+        func split() -> Bool { owners(o, oldSummary, me: me).count != o.parts.count || owners(n, newSummary, me: me).count != n.parts.count }
+        // A text-only edit retains the old sender and format. Rebuild for
+        // both directions across the legacy envelope boundary.
+        if o.editedAt != n.editedAt, !n.isRetracted,
+           HomeAgentSender(o, me: me) == nil, HomeAgentSender(n, me: me) == nil,
+           !split(), let text = n.parts.compactMap({ if case .text(let t, _) = $0 { t } else { nil } }).first {
             d.actions.append(.edit(id, text))
         } else if o.parts != n.parts {
             return false
         }
         let s0 = HomeMapping.status(o, me: me, summary: oldSummary), s1 = HomeMapping.status(n, me: me, summary: newSummary)
         if let s1, s1 != s0 { d.actions.append(.status(id, s1)) }
-        if o.reactions != n.reactions { react(from: o.reactions, to: n.reactions, id: id, owners: owners(n, newSummary), me: me, into: &d) }
+        if o.reactions != n.reactions { react(from: o.reactions, to: n.reactions, id: id, owners: owners(n, newSummary, me: me), me: me, into: &d) }
         return true
     }
 
@@ -186,8 +194,8 @@ struct HomeDiff: Equatable {
     /// then `me` all the same, and the window view pops its badge and times it
     /// as a tapback (from the menu's input when chosen there, PaneTapback.swift).
     /// Which HomeStore part each MessagesLab part shows (`HomeMapping.projectedParts`).
-    private static func owners(_ item: TranscriptItem, _ summary: ConversationSummary?) -> [Int] {
-        HomeMapping.projectedParts(item, summary: summary).owners
+    private static func owners(_ item: TranscriptItem, _ summary: ConversationSummary?, me: ParticipantID) -> [Int] {
+        HomeMapping.projectedParts(item, me: me, summary: summary).owners
     }
 
     private static func react(from old: [CmuxHomeCore.Reaction], to new: [CmuxHomeCore.Reaction], id: ID, owners: [Int],

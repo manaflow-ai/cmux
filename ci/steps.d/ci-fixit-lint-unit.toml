@@ -1,0 +1,19 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 30).
+[step.ci-fixit-lint-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "CI fixit lint unit tests"
+about = "unit tests for scripts/ci/oops/fixit_lint.py"
+needs = []
+inputs = [
+  "ci/steps.d/ci-fixit-lint-unit.toml",
+  "tests/test_ci_fixit_lint.py",
+  "scripts/ci/oops/fixit_lint.py",
+  "scripts/web_lint_prepush.py",
+  "tests/git_fixture_env.py",
+]
+ignore = ["**/*.md"]
+run = "python3 tests/test_ci_fixit_lint.py"

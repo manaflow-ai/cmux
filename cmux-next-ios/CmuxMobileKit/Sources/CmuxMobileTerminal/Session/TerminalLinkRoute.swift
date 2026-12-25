@@ -130,8 +130,24 @@ public enum TerminalSelectionLink {
         }
     }
 
-    /// What Copy Link puts on the pasteboard: a file's path, any other link's address.
+    /// What Copy Link puts on the pasteboard: a file's path (`~/…` as printed for one under the
+    /// home folder), any other link's address.
     public static func copyText(_ url: URL) -> String {
-        url.isFileURL ? url.path : url.absoluteString
+        homePath(url) ?? (url.isFileURL ? url.path : url.absoluteString)
+    }
+
+    /// A file under the home folder of the terminal's Mac, `~/…` as a program printed it: this
+    /// iPhone does not know where that folder is, so the URL keeps the `~` (`file:///~/…`) and
+    /// the Mac's side resolves it when the link opens (`LiveWorkspaceCreationBackend.macFileURL`).
+    public static func homeURL(_ path: String) -> URL {
+        URL(fileURLWithPath: "/" + path)
+    }
+
+    /// The `~/…` path of a ``homeURL(_:)``, nil for any other link.
+    public static func homePath(_ url: URL) -> String? {
+        guard url.isFileURL else { return nil }
+        let path = url.path(percentEncoded: false)
+        guard path.hasPrefix("/~/"), path.count > 3 else { return nil }
+        return String(path.dropFirst())
     }
 }

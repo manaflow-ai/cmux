@@ -4,6 +4,7 @@
 // comes from the server (`hourly_rate_usd`, `paused_hourly_rate_usd`, `running_since`); this only
 // formats them.
 import { useEffect, useState } from "react";
+import { startVisibleInterval } from "../../ui/visibleInterval";
 import type { CloudMachine } from "./ops";
 import { format, L } from "./strings";
 import { intl } from "../../ui/intl";
@@ -107,8 +108,7 @@ export function useCostClock(ticking: boolean): number {
   useEffect(() => {
     if (!ticking) return;
     setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), MINUTE);
-    return () => clearInterval(timer);
+    return startVisibleInterval(() => setNow(Date.now()), MINUTE);
   }, [ticking]);
   return now;
 }

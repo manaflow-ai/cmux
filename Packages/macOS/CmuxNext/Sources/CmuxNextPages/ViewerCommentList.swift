@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// A file's viewer comments as the page and the store keep them: `{"v":1,"comments":[...]}`,
 /// oldest first, bounded (``limit`` comments, long texts cut) so the value fits an extended attribute.
@@ -18,15 +19,13 @@ public nonisolated struct ViewerCommentList: Hashable, Sendable {
 
     /// The list stored as `data`; nil when it is not one.
     public init?(data: Data) {
-        guard let stored = try? JSONDecoder().decode(Stored.self, from: data), stored.v == 1 else { return nil }
+        guard let stored = try? JSONCoders.decode(Stored.self, from: data), stored.v == 1 else { return nil }
         comments = Array(stored.comments.suffix(Self.limit))
     }
 
     /// The stored form.
     public var data: Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return (try? encoder.encode(Stored(v: 1, comments: comments))) ?? Data()
+        return (try? JSONCoders.encodeSortedWithoutEscapingSlashes(Stored(v: 1, comments: comments))) ?? Data()
     }
 
     /// Adds a comment for `quote` (which must have lines and a comment); false when it has neither.

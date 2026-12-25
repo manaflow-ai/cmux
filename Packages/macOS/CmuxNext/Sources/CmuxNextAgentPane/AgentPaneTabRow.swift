@@ -303,3 +303,8 @@ extension PaneTabRowSharing where Self: AgentPaneView {
         return self
     }
 }
+
+extension AgentPaneModel {
+    public var tabRowTools: [PaneTabRowTool] { publishedTabRowTools ?? [] }; public var hasPublishedTabRowTools: Bool { publishedTabRowTools != nil }
+    func setTabRowTools(_ tools: [PaneTabRowTool], published: Bool = true) { let next: [PaneTabRowTool]? = published ? tools : nil; if publishedTabRowTools != next { publishedTabRowTools = next } }
+}

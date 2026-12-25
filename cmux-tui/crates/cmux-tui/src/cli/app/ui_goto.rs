@@ -42,7 +42,8 @@ use crate::app_identity::is_debug_bundle;
 mod tests;
 
 /// The route table: `SCENE[/VARIANT]` ids, their steps and the screen each must show.
-pub(crate) const ROUTES_JSON: &str = include_str!("ui_goto/routes.json");
+pub(crate) static ROUTES_JSON: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("ui_goto/routes.json"));
 
 /// Each control request; a fixture seed (`seed_rows` of a long chat) can take seconds.
 const STEP_TIMEOUT: Duration = Duration::from_secs(45);
@@ -184,7 +185,7 @@ pub(crate) fn parse_size(text: &str) -> Result<(u32, u32), UsageError> {
 pub(crate) fn table() -> Value {
     // The table is compiled in and tests::table_is_well_formed proves it parses; a table that
     // did not would read as no routes (every goto says unknown route), not end the CLI.
-    serde_json::from_str(ROUTES_JSON).unwrap_or(Value::Null)
+    serde_json::from_str(&ROUTES_JSON.inflate()).unwrap_or(Value::Null)
 }
 
 /// One step of a plan, in order.

@@ -220,4 +220,83 @@ import Testing
         #expect(p.field.selectedRange() == NSRange(location: (p.field.string as NSString).length, length: 0))
         #expect(p.window.firstResponder === p.field)
     }
+
+    @Test func chiefKeepsShellPunctuationWhenTypingAndRestoresLocalPreferences() async throws {
+        let rig = try await HomeChatRig()
+        defer { rig.stop() }
+        let projection = rig.view.projection
+        let field = try #require(rig.view.controller.demo?.compose.textView.view)
+        let chief = try #require(projection.shownSummary)
+        #expect(chief.kind(me: rig.me) == .chief)
+        #expect(!field.isAutomaticQuoteSubstitutionEnabled)
+        #expect(!field.isAutomaticDashSubstitutionEnabled)
+
+        var person = chief
+        person.declaredKind = .direct
+        person.participants = chief.participants.filter { $0.id == rig.me }
+        person.participants.append(Participant(id: ParticipantID("user_peer"), kind: .human, displayName: "Peer"))
+        #expect(person.kind(me: rig.me) == .direct)
+        projection.apply(items: projection.shown, summary: person, typing: [], hasOlder: false)
+        field.isAutomaticQuoteSubstitutionEnabled = true
+        field.isAutomaticDashSubstitutionEnabled = true
+        projection.apply(items: projection.shown, summary: chief, typing: [], hasOlder: false)
+        #expect(!field.isAutomaticQuoteSubstitutionEnabled)
+        #expect(!field.isAutomaticDashSubstitutionEnabled)
+
+        rig.window.makeFirstResponder(field)
+        let command = #"printf 'ELM-867 '; git log --format="%h" -1"#
+        for character in command {
+            field.insertText(String(character), replacementRange: field.selectedRange())
+        }
+        #expect(field.string == command)
+        #expect(rig.view.controller.store?.state.ui.draft.text == command)
+        projection.apply(items: projection.shown, summary: person, typing: [], hasOlder: false)
+        #expect(field.isAutomaticQuoteSubstitutionEnabled)
+        #expect(field.isAutomaticDashSubstitutionEnabled)
+        #expect(field.string == command)
+    }
+
+    @Test(arguments: [true, false])
+    func hostedChiefKeepsLiteralCommandsBeforeItsFirstSnapshot(cached: Bool) async throws {
+        let rig = try await HomeChatRig()
+        defer { rig.stop() }
+        let projection = rig.view.projection
+        let field = try #require(rig.view.controller.demo?.compose.textView.view)
+        let chief = try #require(projection.shownSummary)
+        var group = chief
+        group.declaredKind = .group
+        projection.apply(items: projection.shown, summary: group, typing: [], hasOlder: false)
+        field.isAutomaticQuoteSubstitutionEnabled = true
+        field.isAutomaticDashSubstitutionEnabled = true
+
+        if cached { rig.store.rememberChief(chief.id) }
+        projection.apply(items: projection.shown, summary: nil, typing: [], hasOlder: false)
+        if !cached { #expect(rig.store.cachedChief != chief.id) }
+        #expect(!field.isAutomaticQuoteSubstitutionEnabled)
+        #expect(!field.isAutomaticDashSubstitutionEnabled)
+        rig.window.makeFirstResponder(field)
+        let prefix = "printf 'ok' "
+        for character in prefix {
+            field.insertText(String(character), replacementRange: field.selectedRange())
+        }
+        #expect(field.string == prefix)
+        if !cached { rig.store.rememberChief(chief.id) }
+        var inbox = chief
+        inbox.declaredKind = .chief
+        inbox.participants = chief.participants.filter { $0.id == rig.me }
+        projection.apply(items: projection.shown, summary: inbox, typing: [], hasOlder: false)
+        #expect(!field.isAutomaticQuoteSubstitutionEnabled)
+        inbox.participants.append(Participant(id: rig.chief, kind: .agent, displayName: "", agentClass: .agent))
+        projection.apply(items: projection.shown, summary: inbox, typing: [], hasOlder: false)
+        #expect(!field.isAutomaticDashSubstitutionEnabled)
+        let suffix = #"--format="%h""#
+        for character in suffix {
+            field.insertText(String(character), replacementRange: field.selectedRange())
+        }
+        projection.apply(items: projection.shown, summary: chief, typing: [], hasOlder: false)
+        #expect(field.string == prefix + suffix)
+        projection.apply(items: projection.shown, summary: group, typing: [], hasOlder: false)
+        #expect(field.isAutomaticQuoteSubstitutionEnabled)
+        #expect(field.isAutomaticDashSubstitutionEnabled)
+    }
 }

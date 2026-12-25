@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What onboarding hands the person to: another app (System Settings, a browser), a macOS
 /// permission alert, or a cmux window or panel of its own. Immersive onboarding's borderless

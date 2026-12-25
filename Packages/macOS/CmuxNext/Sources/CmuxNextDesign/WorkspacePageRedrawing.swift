@@ -1,5 +1,5 @@
 public import AppKit
-public import CoreGraphics
+import CoreGraphics
 
 /// A page in a workspace that draws its own frames (a chat's web page, a terminal). Parked with its workspace,
 /// it draws nothing, and shown again it shows the last frame it drew, at the size it drew it, until

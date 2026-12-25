@@ -28,22 +28,25 @@ export const DEFAULT_CHAT_LAYOUT: ChatLayout = {
 
 /// The layout a `display` map asks for; an unknown or missing value is that slot's default.
 export function resolveChatLayout(raw: unknown): ChatLayout {
-  const values = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
-  const out = { ...DEFAULT_CHAT_LAYOUT } as Record<string, string>;
-  for (const [slot, spec] of Object.entries(CHAT_LAYOUT)) {
-    const value = values[spec.key];
-    if (typeof value === "string" && (spec.arms as readonly string[]).includes(value)) out[slot] = value;
-  }
-  return out as ChatLayout;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ...DEFAULT_CHAT_LAYOUT };
+  const values = raw as Record<string, unknown>;
+  const composerRaw = values[CHAT_LAYOUT.composer.key];
+  const headerRaw = values[CHAT_LAYOUT.header.key];
+  const composer: ChatLayout["composer"] =
+    composerRaw === "rounded" || composerRaw === "pill" || composerRaw === "square"
+      ? composerRaw
+      : DEFAULT_CHAT_LAYOUT.composer;
+  const header: ChatLayout["header"] =
+    headerRaw === "full" || headerRaw === "quiet" ? headerRaw : DEFAULT_CHAT_LAYOUT.header;
+  return { composer, header };
 }
 
 /// Writes `layout` onto `root` as data attributes; a slot at its default removes its attribute.
 export function applyChatLayout(root: HTMLElement, layout: ChatLayout): void {
-  for (const [slot, spec] of Object.entries(CHAT_LAYOUT) as [keyof Slots, Slots[keyof Slots]][]) {
-    const value = layout[slot];
-    if (value === DEFAULT_CHAT_LAYOUT[slot]) delete root.dataset[spec.attr];
-    else root.dataset[spec.attr] = value;
-  }
+  if (layout.composer === DEFAULT_CHAT_LAYOUT.composer) delete root.dataset[CHAT_LAYOUT.composer.attr];
+  else root.dataset[CHAT_LAYOUT.composer.attr] = layout.composer;
+  if (layout.header === DEFAULT_CHAT_LAYOUT.header) delete root.dataset[CHAT_LAYOUT.header.attr];
+  else root.dataset[CHAT_LAYOUT.header.attr] = layout.header;
 }
 
 let current: ChatLayout = DEFAULT_CHAT_LAYOUT;
@@ -53,7 +56,7 @@ const listeners = new Set<() => void>();
 export function configureChatLayout(raw: unknown): void {
   const next = resolveChatLayout(raw);
   if (typeof document !== "undefined") applyChatLayout(document.documentElement, next);
-  if (JSON.stringify(next) === JSON.stringify(current)) return;
+  if (next.composer === current.composer && next.header === current.header) return;
   current = next;
   for (const listener of listeners) listener();
 }

@@ -12,6 +12,8 @@ attestation with the API once afterwards, never red. A signing failure fails
 the job before any upload.
 """
 
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -23,6 +25,40 @@ BUNDLE = "$RUNNER_TEMP/cmux-tui-adopted.sigstore.json"
 
 
 class AdoptSignsOffline(unittest.TestCase):
+    def test_manifest_timeout_retries_only_the_read(self) -> None:
+        script = self.step("Prepare the commit prefix from the published tree")["run"]
+        # Count calls across command substitutions. Stop at adoption without writing any artifacts.
+        stub = """
+        curl() {
+          echo read >> "$GITHUB_OUTPUT"
+          if [[ $(wc -l < "$GITHUB_OUTPUT") == 1 ]]; then
+            printf '%s' "$FIRST"
+            return "$RC"
+          fi
+          printf 200
+          return "$SECOND"
+        }
+        sleep() { :; }
+        git() { :; }
+        python3() { echo adopt >> "$GITHUB_OUTPUT"; return 2; }
+        """
+        for first, rc, second, expected, calls in [
+            ("000", 28, 0, 0, ["read", "read", "state=present"]),
+            ("000", 28, 28, 1, ["read", "read"]),
+            ("403", 0, 0, 1, ["read"]),
+            ("200", 0, 0, 0, ["read", "state=present"]),
+            ("404", 0, 0, 1, ["read", "adopt"]),
+        ]:
+            with self.subTest(first=first, second=second), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "out"
+                env = dict(FIRST=first, RC=str(rc), SECOND=str(second), GITHUB_OUTPUT=str(output),
+                           GITHUB_RUN_ID="7", GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="abc", KEY="key",
+                           RUN_URL="url", SOURCE_REPOSITORY="repo", DEFERRED="false")
+                result = subprocess.run(["bash", "-c", stub + script], env=env, cwd=tmp, timeout=5,
+                                        capture_output=True, text=True)
+                self.assertEqual(output.read_text().splitlines(), calls)
+                self.assertEqual(result.returncode, expected, result.stderr)
+
     def setUp(self) -> None:
         self.job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["adopt-commit-manifest"]
         self.steps = self.job["steps"]

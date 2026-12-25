@@ -10,8 +10,8 @@ More:
   tab:          New Tab Group, Add to Group (a choices row that ends with New Tab Group, so it
                 shows with no other group to join), Remove from Group
 and that the group header menus keep their rows. PR #19754 (ec4962719b95) moved these rows into
-More and nothing failed; this check is the guard. Moving a group row needs Lawrence's yes: change
-REQUIRED below in the same commit and say so in the commit message.
+More and nothing failed; this check is the guard. Moving a group row: change REQUIRED below in the
+same commit and say why in the commit message.
 
 Usage: scripts/cmux-next/check-group-menus.py [repo-root]
 """

@@ -216,7 +216,7 @@ test("a refused Resume leaves no empty failed prompt or page hold", async () => 
     const rejected = resumed.catch((error: unknown) => error);
     const prompt = await socket.nextPrompt();
     socket.refuse(prompt);
-    expect(await rejected).toMatchObject({ message: "Resume was refused" });
+    expect(await rejected).toMatchObject({ message: "Resume was refused", sendNoticed: true });
     expect(client.swapHold()).toBeNull();
     expect(snapshots.flatMap((snapshot) => snapshot.rows).filter((row) => row.kind === "user")).toEqual([]);
   } finally {

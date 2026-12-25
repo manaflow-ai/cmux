@@ -143,8 +143,8 @@ fn time_fields_are_optional_on_disk() {
 
 #[test]
 fn a_fired_wake_is_no_inbox_item_so_it_wakes_an_idle_chat() {
-    // The inbox files a message with no class as an FYI, and an FYI never wakes an idle chat:
-    // a time watch's wake waited for the chat's next turn, up to an hour late.
+    // A plain inbox message is not a time-watch wake. The watch marker is what lets the timer
+    // wake an idle chat instead of waiting for the chat's next turn.
     let w = Watch { caller: Some("sink".into()), ..timer("t", 1_000, None, None) };
     let d = delivery(&w, prompt_id("t", 1_000), "wake t".into(), true);
     assert!(crate::hub::inbox::watch_wake(&d.request));

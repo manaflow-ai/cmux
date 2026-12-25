@@ -15,18 +15,25 @@ when the file does not exist).
 
   python3 scripts/cmux-next/check-type-scale.py [--root DIR] [--baseline FILE] [--update-baseline]
 """
+from __future__ import annotations
+
 import argparse
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 EXTENSIONS = (".css", ".ts", ".tsx", ".js", ".mjs")
 # The token definitions themselves.
 TOKEN_FILES = ("pages/shared/desktop.css",)
+_TOKEN_FILES = frozenset(TOKEN_FILES)
+_SKIP_DIRS = frozenset(("node_modules", "generated"))
 
 LITERAL = r"\d*\.?\d+(?:px|rem|pt)\b"
+LITERAL_RE = re.compile(LITERAL)
 CSS_SIZE = re.compile(r"font-size\s*:\s*([^;}\n]*)")
 CSS_FONT = re.compile(r"(?<![\w-])font\s*:\s*([^;}\n]*)")
 JS_SIZE = re.compile(r"fontSize\s*[:=]\s*([\"'`]?)(\d*\.?\d+)(px|rem|pt)?\1")
@@ -40,38 +47,130 @@ def scan_dir(root):
 
 def sources(root):
     base_dir = scan_dir(root)
-    for base, dirs, files in os.walk(base_dir):
-        dirs[:] = [d for d in dirs if d not in ("node_modules", "generated")]
-        for name in files:
+    if not os.path.isdir(base_dir):
+        return
+    sep = os.sep
+    base_prefix = base_dir.rstrip(sep) + sep
+    base_prefix_len = len(base_prefix)
+    root_prefix = root.rstrip(sep) + sep
+    root_prefix_len = len(root_prefix)
+    fast_root_rel = base_dir.startswith(root_prefix)
+    stack = [base_dir]
+    while stack:
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            name = entry.name
+            try:
+                is_dir = entry.is_dir(follow_symlinks=True)
+            except OSError:
+                continue
+            if is_dir:
+                try:
+                    is_link = entry.is_symlink()
+                except OSError:
+                    continue
+                if not is_link and name not in _SKIP_DIRS:
+                    stack.append(entry.path)
+                continue
             if not name.endswith(EXTENSIONS) or ".test." in name or name.endswith(".d.ts"):
                 continue
-            path = os.path.join(base, name)
-            inner = os.path.relpath(path, base_dir).replace(os.sep, "/")
-            if inner in TOKEN_FILES:
+            path = entry.path
+            inner = path[base_prefix_len:] if path.startswith(base_prefix) else os.path.relpath(path, base_dir)
+            if sep != "/":
+                inner = inner.replace(sep, "/")
+            if inner in _TOKEN_FILES:
                 continue
-            yield os.path.relpath(path, root).replace(os.sep, "/"), path
+            if fast_root_rel and path.startswith(root_prefix):
+                rel = path[root_prefix_len:]
+            else:
+                rel = os.path.relpath(path, root)
+            if sep != "/":
+                rel = rel.replace(sep, "/")
+            yield rel, path
 
 
 def count(text):
+    if "font" not in text and "text-[" not in text:
+        return {"size": 0}, []
     lines = []
 
     def hit(match):
         lines.append(text.count("\n", 0, match.start()) + 1)
 
-    for match in CSS_SIZE.finditer(text):
-        if re.search(LITERAL, match.group(1)):
+    if "font-size" in text:
+        for match in CSS_SIZE.finditer(text):
+            if LITERAL_RE.search(match.group(1)):
+                hit(match)
+    if "font" in text:
+        for match in CSS_FONT.finditer(text):
+            value = match.group(1)
+            # `font: inherit`, `font: var(...)`, keywords: only a literal size counts.
+            if LITERAL_RE.search(value):
+                hit(match)
+    if "fontSize" in text:
+        for match in JS_SIZE.finditer(text):
+            if match.group(3) != "em":
+                hit(match)
+    if "text-[" in text:
+        for match in TW_SIZE.finditer(text):
             hit(match)
-    for match in CSS_FONT.finditer(text):
-        value = match.group(1)
-        # `font: inherit`, `font: var(...)`, keywords: only a literal size counts.
-        if re.search(LITERAL, value):
-            hit(match)
-    for match in JS_SIZE.finditer(text):
-        if match.group(3) != "em":
-            hit(match)
-    for match in TW_SIZE.finditer(text):
-        hit(match)
     return {"size": len(lines)}, sorted(set(lines))
+
+
+def _scan_batch(batch):
+    out = []
+    for rel, path in batch:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        if b"font" not in raw and b"text-[" not in raw:
+            out.append((rel, 0, []))
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        found, lines = count(text)
+        out.append((rel, found["size"], lines))
+    return out
+
+
+def _usable_cpus():
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _scan_all(items):
+    workers = min(_usable_cpus(), 8)
+    if (
+        len(items) >= 256
+        and workers >= 2
+        and sys.platform != "win32"
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_batch", None) is _scan_batch
+    ):
+        try:
+            ctx = multiprocessing.get_context("fork")
+            pool = ctx.Pool(processes=workers)
+        except (OSError, ValueError):
+            return _scan_batch(items)
+        chunk_size = max(64, (len(items) + workers * 4 - 1) // (workers * 4))
+        chunks = [items[i:i + chunk_size] for i in range(0, len(items), chunk_size)]
+        try:
+            batches = pool.map(_scan_batch, chunks)
+            pool.close()
+            pool.join()
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        return [row for batch in batches for row in batch]
+    return _scan_batch(items)
 
 
 def read_baseline(path):
@@ -104,12 +203,10 @@ def main():
 
     baseline = read_baseline(args.baseline)
     counts, where = {}, {}
-    for rel, path in sources(args.root):
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            found, lines = count(handle.read())
-        for kind, value in found.items():
-            if value:
-                counts[(rel, kind)] = value
+    items = list(sources(args.root))
+    for rel, size_count, lines in _scan_all(items):
+        if size_count:
+            counts[(rel, "size")] = size_count
         where[rel] = lines
 
     grew, shrank = [], []

@@ -821,8 +821,12 @@ mod tests {
             receiver.push(p, 0);
         }
         assert!(has_pli(&receiver.poll(0).1), "joined at a P frame: asks");
-        let keyframe = sender
+        let mut keyframe = sender
             .frame(&OutgoingFrame { access_unit: access_unit(true, 110_000, 7), capture_us: 16_667 }, 16_667);
+        // The lane paces a large frame: the rest leaves as the pacer lets it.
+        while let Some(at) = sender.next_send_us() {
+            keyframe.extend(sender.take_due(at));
+        }
         assert!(keyframe.len() > 90);
         // One packet each 10 ms (about 1 Mbit/s): 0.9 s, three PLI intervals.
         let mut now = 100_000;

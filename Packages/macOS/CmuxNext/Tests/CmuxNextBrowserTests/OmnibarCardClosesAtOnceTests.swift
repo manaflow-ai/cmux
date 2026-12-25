@@ -54,6 +54,13 @@ struct OmnibarCardClosesAtOnceTests {
         #expect(!bar.state.isPopupOpen)
         #expect(bar.panel.cardView.window == nil, "the card with the old row stays on screen under the empty field")
         #expect(!bar.debugCardTopShown, "the bar's card top stays on screen with no card under it")
+
+        // The recent pages stand in for the rows that just went: they show at full strength at once, with no opening fade.
+        let recent = BrowserSuggestion(kind: .navigate, title: "swift.org", detail: "", url: try #require(URL(string: "https://swift.org/")), score: 1)
+        bar.controller.send(.suggestions(generation: bar.controller.state.generation, rows: [recent]))
+        let card = try #require(bar.panel.cardView.superview, "the recent pages did not show")
+        #expect(card.window != nil && bar.debugCardTopShown)
+        #expect(card.alphaValue == 1 && (card.layer?.animationKeys() ?? []).isEmpty, "the recent pages fade in: \(card.alphaValue)")
     }
 
     /// Escape, Enter and a lost focus close the card the same way: no close leaves old rows on screen.

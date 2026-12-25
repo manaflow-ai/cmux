@@ -1,3 +1,4 @@
+import CmuxNextBrowserCore
 import AppKit
 import CmuxNextDesign
 
@@ -38,13 +39,15 @@ public final class PageInfoController {
     var siteDataMemory = PageInfoSiteDataMemory()
     var windows = PageInfoWindows()
 
-    init(tab: @escaping () -> (any BrowserTab)?, anchor: @escaping () -> NSView?) {
+    init(tab: @escaping () -> (any BrowserTab)?, anchor: @escaping () -> NSView?,
+         makeWebContent: (@MainActor (BrowserChromeWebPage) -> (any BrowserChromeWebContent)?)? = nil) {
         tabSource = tab
         anchorSource = anchor
         let panel = PageInfoPanel()
         popup = NativePopupHost(panel: panel)
         panel.adoptPopupStyle(card: card)
         // The page's shell window: its windows open on that screen.
+        if let makeWebContent { windows.makeWebContent = makeWebContent }
         windows.parentWindow = { anchor()?.window.map { $0.parent ?? $0 } }
         panel.onKey = { [weak self] event in self?.handleKey(event) ?? false }
         // A press on the omnibar button toggles the bubble: the button closes it, not the host.

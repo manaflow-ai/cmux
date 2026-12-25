@@ -6,6 +6,11 @@ struct DaemonReadyConnection: Sendable {
     let userOriginAllowed: Bool
     let inventoryWatch: AgentInventoryWatch?
 
+    /// A delayed handoff is only valid for the boot that requested it.
+    func serves(_ owner: DaemonIdentity) -> Bool {
+        identity.session == owner.session && identity.pid == owner.pid && identity.generation == owner.generation
+    }
+
     /// The latest routed position on this captured control transport.
     var eventSequence: UInt64 { DaemonEventEnvelope.sequence(serial: serial, index: transport.routedEventCount) }
 

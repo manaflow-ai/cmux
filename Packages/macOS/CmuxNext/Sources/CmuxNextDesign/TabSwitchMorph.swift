@@ -16,9 +16,11 @@ public struct TabSwitchMorph {
 
     public static var isOn: Bool { tunable.value }
 
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     /// CIE L* (0 black, 100 white) of `color` in sRGB; nil when it has no RGB reading.
     public static func lightness(of color: CGColor) -> Double? {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB), let rgb = color.converted(to: space, intent: .defaultIntent, options: nil),
+        guard let space = srgbSpace, let rgb = color.converted(to: space, intent: .defaultIntent, options: nil),
               let c = rgb.components, c.count >= 3 else { return nil }
         func linear(_ v: CGFloat) -> Double { let v = Double(v); return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
         let y = 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2])

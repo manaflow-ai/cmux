@@ -5,7 +5,7 @@ import { includedModeFor } from "../src/inference/included-stop.ts"
 
 /**
  * Price set v2 (Leo 2026-11-09): Team 25 USD per seat, pooled across the team; the other plans as v1.
- * Development and staging only, with BILLING_USAGE_PRICE_SET=v2; production stays v1 until Leo's go.
+ * Development and staging only, with BILLING_USAGE_PRICE_SET=v2; production stays v1 until a PR sets it there.
  */
 describe("usage price set v2 (Team 25 USD per seat)", () => {
   it("has Team 25 USD and the v1 amounts for the other plans, with its own lookup keys", () => {

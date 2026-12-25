@@ -1,4 +1,4 @@
-public import AuthenticationServices
+import AuthenticationServices
 import Foundation
 
 /// Browser passkey authorization for WebKit tabs (plans/cmux-next/passkeys.md,

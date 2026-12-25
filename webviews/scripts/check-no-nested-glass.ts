@@ -24,7 +24,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { parseCss, translucent } from "./check-one-material";
+import { parseCss, stripCssComments, translucent } from "./check-one-material";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = join(HERE, "../src");
@@ -167,7 +167,11 @@ interface Found {
   allowed: boolean;
 }
 
+const CSS_MATERIAL_HINT = /backdrop-filter|box-shadow/i;
+
 function cssCases(css: string, file: string): Found[] {
+  const stripped = stripCssComments(css);
+  if (!FLOATING_RE.test(stripped) || !CSS_MATERIAL_HINT.test(stripped)) return [];
   const out: Found[] = [];
   for (const rule of parseCss(css)) {
     const filter = rule.decls.find(
@@ -240,6 +244,7 @@ interface Tag {
 
 /** The class words an opening tag names in any *className attribute (each string it could take). */
 function classWords(tag: string): string[] {
+  if (!tag.includes("lass")) return [];
   const words: string[] = [];
   const attr = /\b(\w*[cC]lass[nN]ame|class)\s*=\s*/g;
   let match: RegExpExecArray | null;
@@ -267,7 +272,8 @@ function classWords(tag: string): string[] {
 /** What makes an opening tag a material: its glass class, its host-glass mark, or a glass component. */
 function materialOf(name: string, tag: string, local: ReadonlySet<string>): { floating?: string; glass?: string } {
   const words = classWords(tag);
-  const hostMark = /(^|[\s{,])["']?data-host-glass["']?\s*[=:]\s*(?!\{?\s*undefined\b)/.test(tag);
+  const hostMark =
+    tag.includes("data-host-glass") && /(^|[\s{,])["']?data-host-glass["']?\s*[=:]\s*(?!\{?\s*undefined\b)/.test(tag);
   const floatingClass = words.find((word) => FLOATING_CSS.includes(word as (typeof FLOATING_CSS)[number]));
   const glassClass = words.find((word) => CLASS_TOKENS.test(word));
   const base = name.split(".").at(-1)!;
@@ -375,9 +381,11 @@ function* jsxTags(
     const after = /^<([A-Za-z_$][\w.$:-]*)\s*(,|extends\b)/.exec(source.slice(i, i + 80));
     return !after;
   };
+  const tagNameRe = /<([A-Za-z_$][\w.$:-]*)?/y;
   /** Reads an opening tag at `i`: its name, its text and where it ends. */
   const readTag = (i: number) => {
-    const name = /^<([A-Za-z_$][\w.$:-]*)?/.exec(source.slice(i))?.[1] ?? "";
+    tagNameRe.lastIndex = i;
+    const name = tagNameRe.exec(source)?.[1] ?? "";
     let j = i + 1 + name.length;
     let depth = 0;
     for (; j < source.length; j++) {
@@ -501,30 +509,63 @@ function* jsxTags(
   }
 }
 
+const TSX_GLASS_HINT = new RegExp(`ui-glass|data-host-glass|\\b(?:${Object.keys(GLASS_COMPONENTS).join("|")})\\b`);
+const TSX_FLOATING_HINT = new RegExp(
+  `data-host-glass|${FLOATING_CSS.map((name) => name.replace(/[-_]/g, "\\$&")).join("|")}|\\b(?:${FLOATING_COMPONENTS.join("|")})\\b`,
+);
+
+function findOwner(starts: { index: number; name: string }[], index: number): string | undefined {
+  if (starts.length === 0 || starts[0]!.index > index) return undefined;
+  let lo = 0;
+  let hi = starts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >>> 1;
+    if (starts[mid]!.index <= index) lo = mid;
+    else hi = mid - 1;
+  }
+  return starts[lo]?.name;
+}
+
 /** The file's own components that draw a glass in their own box (not in a portal): drawn inside a
  *  floating surface, each is glass on glass. Read to a fixed point, as one may draw another. */
-function localGlassComponents(source: string): Set<string> {
+function localGlassComponents(source: string): {
+  local: Set<string>;
+  firstPass?: { tag: Tag; text: string; ancestors: Tag[]; index: number }[];
+} {
   const starts = [
     ...source.matchAll(/^(?:export\s+)?(?:default\s+)?(?:function\s+([A-Z]\w*)|const\s+([A-Z]\w*)\s*[:=])/gm),
   ].map((match) => ({ index: match.index, name: (match[1] ?? match[2])! }));
-  const owner = (index: number) => [...starts].reverse().find((start) => start.index <= index)?.name;
   const local = new Set<string>();
+  let firstPass: { tag: Tag; text: string; ancestors: Tag[]; index: number }[] | undefined;
   for (let round = 0; round < 4; round++) {
     const size = local.size;
-    for (const { tag, ancestors, index } of jsxTags(source, local)) {
+    const collected: { tag: Tag; text: string; ancestors: Tag[]; index: number }[] | undefined =
+      round === 0 ? [] : undefined;
+    for (const item of jsxTags(source, local)) {
+      if (collected) collected.push(item);
+      const { tag, ancestors, index } = item;
       if (!tag.glass || tag.layer || ancestors.some((ancestor) => ancestor.layer)) continue;
-      const name = owner(index);
+      const name = findOwner(starts, index);
       if (name) local.add(name);
+    }
+    if (round === 0 && local.size === 0) {
+      firstPass = collected;
+      break;
     }
     if (local.size === size) break;
   }
-  return local;
+  return { local, firstPass };
 }
 
 function tsxCases(source: string, file: string): Found[] {
-  const lines = source.split("\n");
+  // Sound fast-skip: neither classWords nor readTag decodes escapes or strips comments inside identifiers/strings,
+  // so a file with no glass token or no floating token cannot produce a nested-glass finding.
+  if (!TSX_GLASS_HINT.test(source) || !TSX_FLOATING_HINT.test(source)) return [];
+  const { local, firstPass } = localGlassComponents(source);
+  const tags = firstPass ?? jsxTags(source, local);
+  let lines: string[] | undefined;
   const out: Found[] = [];
-  for (const { tag, text, ancestors } of jsxTags(source, localGlassComponents(source))) {
+  for (const { tag, text, ancestors } of tags) {
     // A portal's own surface is a new layer, not inside its parent's glass.
     if (!tag.glass || tag.layer) continue;
     const surface = ancestors.find((ancestor) => ancestor.floating);
@@ -535,7 +576,7 @@ function tsxCases(source: string, file: string): Found[] {
         `[nested] carries ${tag.glass} inside the floating surface <${surface.name}> (${surface.floating}, line ${surface.line}): ` +
         "a control on glass is a plain control (clear, or the hover/selected fill, one hairline at most), " +
         "or say why: {/* one-material-allow: <reason> */} in the tag or on the line before it",
-      allowed: ALLOW.test(text) || ALLOW.test(lines[tag.line - 2] ?? ""),
+      allowed: ALLOW.test(text) || ALLOW.test((lines ??= source.split("\n"))[tag.line - 2] ?? ""),
     });
   }
   return out;

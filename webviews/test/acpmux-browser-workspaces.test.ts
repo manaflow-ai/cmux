@@ -4,8 +4,10 @@
 // workspace when its name, title or one of its chats matches.
 import { expect, test } from "bun:test";
 import {
+  filterPreparedWorkspaces,
   linkedSessions,
   matchingWorkspaces,
+  prepareBrowserWorkspaces,
   type BrowserWorkspaceChat,
   type BrowserWorkspaces,
 } from "../src/agent-session/acpmux/browser/workspaces";
@@ -55,4 +57,44 @@ test("a search keeps a workspace whose name, title or chat matches", () => {
   // The sidebar names a local chat by its listed session's title, not the tab's.
   expect(ids("renamed", (row) => (row.sessionId === "chat-4" ? "Renamed chat" : row.title))).toEqual(["ws-b"]);
   expect(matchingWorkspaces(undefined, "", (row) => row.title)).toEqual([]);
+});
+
+test("prepared workspace index matches matchingWorkspaces across query shapes and edge cases", () => {
+  const sessionTitles = new Map<string, { title: string }>([
+    ["chat-1", { title: "Café Sidebar Refactor" }],
+    ["chat-4", { title: "Renamed Release Checklist" }],
+  ]);
+  const titleOf = (row: BrowserWorkspaceChat) => {
+    const session = row.local && row.sessionId ? sessionTitles.get(row.sessionId) : undefined;
+    return session ? session.title : row.title;
+  };
+  const prepared = prepareBrowserWorkspaces(workspaces, sessionTitles, (s) => s.title, "New chat");
+
+  const queries = [
+    "",
+    "ws",
+    "cmux",
+    "browser",
+    "café",
+    "refactor",
+    "renamed",
+    "release",
+    "remote",
+    "empty",
+    "notes",
+    "new chat",
+    "fix the sidebar",
+    "nonexistent-xyz",
+  ];
+  for (const needle of queries) {
+    const expected = matchingWorkspaces(workspaces, needle, titleOf).map((w) => w.id);
+    const actual = filterPreparedWorkspaces(prepared, needle).map((entry) => entry.workspace.id);
+    expect(actual).toEqual(expected);
+  }
+
+  // Empty chat title falls back to newChatLabel for display, without matching "new chat" in search.
+  const wsA = prepared.find((entry) => entry.workspace.id === "ws-a")!;
+  expect(wsA.chats.find((c) => c.chat.tabId === "tab-3")?.title).toBe("New chat");
+  expect([...wsA.localSessionIds]).toEqual(["chat-1"]);
+  expect(prepareBrowserWorkspaces(undefined, sessionTitles, (s) => s.title, "New chat")).toEqual([]);
 });

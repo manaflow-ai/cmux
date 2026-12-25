@@ -1,15 +1,22 @@
 #if os(iOS)
 import Foundation
 
-/// The pages `NativeBrowserTabs` shows on this iPhone, by tab key, with the keys that changed
-/// since the last write took them: a write names only those rows (`NativeBrowserTabsDisk`).
-struct BrowserTabPages {
-    private(set) var all: [String: NativeBrowserTabs.Entry]
+/// The pages `NativeBrowserTabs` shows on this iPhone, by tab key.
+typealias BrowserTabPages = KeptBrowserTabRows<NativeBrowserTabs.Entry>
+
+/// Where the person put each tab themselves (Open on iPhone, Mirror from Mac, or a page they
+/// browsed on the phone), by tab key and by its resource key: the setting never moves those.
+typealias ChosenBrowserTabs = KeptBrowserTabRows<BrowserPagePlacement.Target>
+
+/// Rows `NativeBrowserTabs` keeps by tab key, with the keys that changed since the last write
+/// took them: a write names only those rows (`NativeBrowserTabsDisk`).
+struct KeptBrowserTabRows<Value: Equatable> {
+    private(set) var all: [String: Value]
     private(set) var changed: Set<String> = []
 
-    init(_ all: [String: NativeBrowserTabs.Entry]) { self.all = all }
+    init(_ all: [String: Value]) { self.all = all }
 
-    subscript(key: String) -> NativeBrowserTabs.Entry? {
+    subscript(key: String) -> Value? {
         get { all[key] }
         set {
             guard all[key] != newValue else { return }
@@ -19,7 +26,7 @@ struct BrowserTabPages {
     }
 
     @discardableResult
-    mutating func removeValue(forKey key: String) -> NativeBrowserTabs.Entry? {
+    mutating func removeValue(forKey key: String) -> Value? {
         guard let gone = all.removeValue(forKey: key) else { return nil }
         changed.insert(key)
         return gone
@@ -34,8 +41,8 @@ struct BrowserTabPages {
     mutating func setAllChanged() { changed.formUnion(all.keys) }
 }
 
-/// The tabs whose first placement was decided (or that were already open when this iPhone first
-/// saw their Mac): the rule never moves them again. Each with the turn it was last listed or
+/// The tabs placed under the Open New Pages choice of now: the rule does not place them again
+/// until that choice changes. Each with the turn it was last listed or
 /// decided in: past `cap`, the ones not seen for longest go.
 ///
 /// They went oldest first at 2,000, which is 1,000 tabs (a tab is kept under its tab id and under
@@ -86,6 +93,14 @@ struct PlacedBrowserTabs {
         seen[key] = turn
         if last <= loadedTurn, seen.count > cap / 2 { changed.insert(key) }
         return true
+    }
+
+    /// Open New Pages changed: every tab is placed again, but the ones in `keeping`.
+    mutating func removeAll(keeping: (String) -> Bool) {
+        for key in Array(seen.keys) where !keeping(key) {
+            seen[key] = nil
+            changed.insert(key)
+        }
     }
 
     /// A placed tab's key changed (a new workspace's placeholder tab became the Mac's real tab).

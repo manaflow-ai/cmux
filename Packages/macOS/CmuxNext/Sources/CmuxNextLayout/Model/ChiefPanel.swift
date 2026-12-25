@@ -83,6 +83,20 @@ public nonisolated struct ChiefPanel: Hashable, Sendable {
         return true
     }
 
+    /// The stage's area in a content area of `size` (y down) beside the panel, `gap` from a docked one; all of it
+    /// under a floating one. `ChiefPanelView.place` and the window's arrangement read it.
+    public func stageArea(in size: CGSize, gap: CGFloat) -> CGRect {
+        var stage = split(CGRect(origin: .zero, size: size)).stage
+        switch dockedEdge {
+        case .left?: stage = CGRect(x: stage.minX + gap, y: stage.minY, width: max(0, stage.width - gap), height: stage.height)
+        case .right?: stage.size.width = max(0, stage.width - gap)
+        case .top?: stage = CGRect(x: stage.minX, y: stage.minY + gap, width: stage.width, height: max(0, stage.height - gap))
+        case .bottom?: stage.size.height = max(0, stage.height - gap)
+        case nil: break
+        }
+        return stage
+    }
+
     /// The panel's rect and the stage's rect in a content area of `bounds` (y runs down). Floating: the panel at
     /// its floating place over the whole stage. Docked: the panel takes its extent at its edge, the stage the rest.
     public func split(_ bounds: CGRect) -> (panel: CGRect, stage: CGRect) {

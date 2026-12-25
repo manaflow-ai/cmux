@@ -132,10 +132,21 @@ SPARKLE_PUBLIC_KEY_DERIVED=$(
     env -u SPARKLE_PRIVATE_KEY swift scripts/derive_sparkle_public_key.swift --stdin
 )
 APP_PLIST="$APP_PATH/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Delete :SUPublicEDKey" "$APP_PLIST" 2>/dev/null || true
-/usr/libexec/PlistBuddy -c "Delete :SUFeedURL" "$APP_PLIST" 2>/dev/null || true
-/usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $SPARKLE_PUBLIC_KEY_DERIVED" "$APP_PLIST"
-/usr/libexec/PlistBuddy -c "Add :SUFeedURL string https://github.com/manaflow-ai/cmux/releases/latest/download/appcast.xml" "$APP_PLIST"
+python3 -I - "$APP_PLIST" "$SPARKLE_PUBLIC_KEY_DERIVED" "https://github.com/manaflow-ai/cmux/releases/latest/download/appcast.xml" <<'PY'
+import os, plistlib, sys
+
+plist_path, pub_key, feed_url = sys.argv[1:4]
+with open(plist_path, "rb") as f:
+    raw = f.read()
+fmt = plistlib.FMT_BINARY if raw.startswith(b"bplist") else plistlib.FMT_XML
+data = plistlib.loads(raw)
+data["SUPublicEDKey"] = pub_key
+data["SUFeedURL"] = feed_url
+tmp = f"{plist_path}.tmp.{os.getpid()}"
+with open(tmp, "wb") as f:
+    plistlib.dump(data, f, fmt=fmt)
+os.replace(tmp, plist_path)
+PY
 echo "Sparkle keys injected"
 
 # cmux is a non-sandboxed app. Sparkle's sandbox-only XPC services make the

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 import {
   chmodSync,
   existsSync,
@@ -43,7 +44,7 @@ const QUIET_GIT = {
 setDefaultTimeout(30_000);
 
 const fixtures: string[] = [];
-afterEach(() => {
+afterAll(() => {
   for (const root of fixtures.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 

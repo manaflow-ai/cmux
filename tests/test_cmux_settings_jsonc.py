@@ -7,11 +7,13 @@ import fcntl
 import importlib.machinery
 import importlib.util
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
 import tempfile
 import time
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -26,7 +28,93 @@ helper = importlib.util.module_from_spec(SPEC)
 LOADER.exec_module(helper)
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class CmuxSettingsJSONCTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is CmuxSettingsJSONCTests:
+            _ensure_fork_pool()
+
     def run_helper(
         self,
         config: Path,
@@ -51,6 +139,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
             )
         return result
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_unset_removes_values_under_all_duplicate_ancestors(self) -> None:
         cases = [
             ('{"app":{"appearance":"hidden","keep":1},"app":{"appearance":"dark"}}', "app.appearance"),
@@ -74,6 +163,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
                 self.assertEqual(appearances, [])
                 self.assertEqual(kept, [1])
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_set_preserves_comments_whitespace_order_and_trailing_commas(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "cmux.json"
@@ -99,6 +189,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
                 source.replace('"appearance": "light"', '"appearance": "dark"'),
             )
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_set_preserves_crlf_line_endings(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "cmux.json"
@@ -119,6 +210,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
                 source.replace(b'"appearance": "light"', b'"appearance": "dark"'),
             )
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_nested_creation_inherits_trailing_comma_style(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "cmux.json"
@@ -143,6 +235,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
             parsed = json.loads(self.strip_jsonc_for_test(updated))
             self.assertIs(parsed["app"]["nested"]["leaf"], True)
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_unset_prunes_plain_empty_parents_and_keeps_unrelated_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "cmux.json"
@@ -169,6 +262,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
 """,
             )
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_symlinked_config_writes_target_and_keeps_link(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -193,6 +287,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
                 source.replace('"appearance": "light"', '"appearance": "dark"'),
             )
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_malformed_input_is_refused_without_overwrite(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "cmux.json"
@@ -211,6 +306,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
             self.assertIn("not valid JSONC", result.stderr)
             self.assertEqual(config.read_bytes(), before)
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_semantic_noops_are_byte_stable_and_skip_replace(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "cmux.json"
@@ -232,6 +328,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
             self.assertEqual(after.st_ino, before.st_ino)
             self.assertEqual(after.st_mtime_ns, before.st_mtime_ns)
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_set_targets_effective_last_duplicate_key(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "cmux.json"
@@ -252,6 +349,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
             parsed = json.loads(self.strip_jsonc_for_test(updated))
             self.assertEqual(parsed["app"]["appearance"], "dark")
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_unset_duplicate_keys_does_not_expose_shadowed_value(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "cmux.json"
@@ -277,6 +375,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
             parsed = json.loads(self.strip_jsonc_for_test(updated))
             self.assertNotIn("appearance", parsed["app"])
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_scalar_intermediate_rejection_remains_byte_stable(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "cmux.json"
@@ -295,6 +394,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
             self.assertIn("intermediate key 'app' is not an object", result.stderr)
             self.assertEqual(config.read_text(encoding="utf-8"), source)
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_project_scope_follows_the_config_the_cwd_would_load(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -316,6 +416,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
             with mock.patch.object(helper.Path, "cwd", return_value=other):
                 self.assertEqual(helper.semantic_scope_for(config), "global")
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_custom_global_config_outside_any_project_is_global(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
@@ -334,6 +435,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
                 self.assertEqual(helper.semantic_scope_for(config), "global")
                 self.assertEqual(helper.semantic_scope_for(home / "cmux.json"), "global")
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_dot_cmux_directory_is_always_project_scoped(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -346,6 +448,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
             with mock.patch.object(helper.Path, "cwd", return_value=other):
                 self.assertEqual(helper.semantic_scope_for(config), "project")
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_explicit_scope_still_overrides_target_inference(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "cmux.json"
@@ -355,6 +458,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
                 "global",
             )
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_atomic_commit_refuses_stale_external_revision(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "cmux.json"
@@ -375,6 +479,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
 
             self.assertEqual(config.read_text(encoding="utf-8"), external)
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_atomic_commit_retains_recovery_when_writer_wins_exchange_race(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "cmux.json"
@@ -419,6 +524,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
             )
             recovery_path.unlink()
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_atomic_recovery_never_attempts_a_second_exchange(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "cmux.json"
@@ -458,6 +564,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
             )
             recovery_path.unlink()
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_helper_applies_after_shared_writer_lock_release(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "cmux.json"
@@ -522,6 +629,7 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
 
             self.assertIn('"light"', config.read_text(encoding="utf-8"))
 
+    @_fork_case("CmuxSettingsJSONCTests")
     def test_helper_refuses_while_shared_writer_lock_is_held(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "cmux.json"
@@ -572,6 +680,9 @@ class CmuxSettingsJSONCTests(unittest.TestCase):
         import re
 
         return re.sub(r",(\s*[}\]])", r"\1", "\n".join(lines))
+
+
+_FORK_CLASSES.update({"CmuxSettingsJSONCTests": CmuxSettingsJSONCTests})
 
 
 if __name__ == "__main__":

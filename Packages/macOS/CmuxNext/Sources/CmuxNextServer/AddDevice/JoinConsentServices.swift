@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The device owner's answer to a grant's confirm (Touch ID or the login password).
 public enum JoinConsentConfirm: Sendable {

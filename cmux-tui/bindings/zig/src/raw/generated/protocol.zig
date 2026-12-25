@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "90e9d2639bff46393e8e2ce482f98068ed4487a932290509b25b8363356451a2";
+pub const ir_sha256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -4053,6 +4053,8 @@ pub const Workspace = struct {
     key: ?[]const u8 = null,
     /// What the workspace is.
     kind: ?WorkspaceKind = null,
+    /// workspace-label-v1: the name the workspace's sidebar row shows, as the frontend drawing it published it (set-workspace-label). In memory only.
+    label: wire.Field([]const u8) = .absent,
     /// The person marked the workspace unread.
     marked_unread: ?bool = null,
     name: []const u8,
@@ -10819,6 +10821,27 @@ pub fn setWindowTitle(client: anytype, request: SetWindowTitleRequest) !wire.Dec
     );
 }
 
+pub const SetWorkspaceLabelRequest = struct {
+    key: wire.Field([]const u8) = .absent,
+    label: wire.Field([]const u8) = .absent,
+    workspace: wire.Field(Id) = .absent,
+};
+
+pub const SetWorkspaceLabelResult = JsonValue;
+
+pub fn setWorkspaceLabel(client: anytype, request: SetWorkspaceLabelRequest) !wire.Decoded(SetWorkspaceLabelResult) {
+    return client.callTyped(
+        SetWorkspaceLabelResult,
+        .{
+            .name = "set-workspace-label",
+            .authority = "control",
+            .since = 12,
+            .capability = "workspace-label-v1",
+        },
+        request,
+    );
+}
+
 pub const SetWorkspaceMetadataRequest = struct {
     color: wire.Field([]const u8) = .absent,
     expected_generation: wire.Field([]const u8) = .absent,
@@ -13792,7 +13815,7 @@ pub const CommandDescriptor = struct {
     stream: ?[]const u8,
 };
 
-pub const command_count: usize = 323;
+pub const command_count: usize = 324;
 pub const commands = [_]CommandDescriptor{
     .{ .name = "ack-tab-notifications", .authority = "control", .since = 12, .capability = "notification-ack-v1", .stream = null },
     .{ .name = "add-screens-to-screen-group", .authority = "control", .since = 12, .capability = "screen-groups-v1", .stream = null },
@@ -14070,6 +14093,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "set-terminal-tail-pin", .authority = "control", .since = 12, .capability = "terminal-tail-pin-v1", .stream = null },
     .{ .name = "set-viewport-pane-width", .authority = "control", .since = 9, .capability = "viewport-column-resize-v1", .stream = null },
     .{ .name = "set-window-title", .authority = "control", .since = 6, .capability = null, .stream = null },
+    .{ .name = "set-workspace-label", .authority = "control", .since = 12, .capability = "workspace-label-v1", .stream = null },
     .{ .name = "set-workspace-metadata", .authority = "control", .since = 12, .capability = "workspace-metadata-v1", .stream = null },
     .{ .name = "shell-read", .authority = "control", .since = 12, .capability = "shell-runs-v1", .stream = null },
     .{ .name = "shell-run", .authority = "control", .since = 12, .capability = "shell-runs-v1", .stream = null },

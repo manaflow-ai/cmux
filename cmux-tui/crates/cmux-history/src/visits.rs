@@ -366,8 +366,8 @@ impl VisitStore {
     }
 
     /// One row per URL the person visited (agent visits are left out), most recent first:
-    /// `limit` rows of `url_stats` by its last-visit index ([`URL_STATS_PAGE_SQL`]). Read-only:
-    /// rows a write left stale are summed in the query ([`URL_STATS_READ_SQL`]), not written back.
+    /// `limit` rows of `url_stats` by its last-visit index (`URL_STATS_PAGE_SQL`). Read-only:
+    /// rows a write left stale are summed in the query (`URL_STATS_READ_SQL`), not written back.
     /// The whole-log scan it replaced read every visit on each profile open (41 ms at 100k).
     pub fn summaries(&self, limit: usize) -> Result<Vec<VisitSummary>, HistoryError> {
         // Stale rows are rare (only an older daemon's write leaves one past its commit), and the

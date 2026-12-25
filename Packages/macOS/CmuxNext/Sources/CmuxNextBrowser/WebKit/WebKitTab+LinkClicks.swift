@@ -59,7 +59,10 @@ enum WebKitLinkClick: Equatable {
             if tab.resumeIfSuspended() { tab.webView.load(request) }
         case .download:
             guard let url = request.url, WebKitTab.isWebScheme(url), tab.resumeIfSuspended() else { return true }
-            tab.webView.startDownload(using: request) { [weak tab] download in tab?.downloads.register(download, source: url) }
+            tab.admitDownload(url) { allowed in
+                guard allowed, tab.resumeIfSuspended() else { return }
+                tab.webView.startDownload(using: request) { [weak tab] download in tab?.downloads.register(download, source: url) }
+            }
         case .open, .pageDefault:
             return false
         }
