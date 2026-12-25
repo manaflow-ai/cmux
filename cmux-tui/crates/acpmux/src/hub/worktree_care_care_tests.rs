@@ -259,7 +259,9 @@ async fn automatic_pass_on_the_files_of_2_0_0() {
     std::fs::create_dir_all(&app).unwrap();
     let git = |args: &[&str]| git_a_month_ago(&app, args);
     git(&["init", "-q", "-b", "main"]);
-    git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    std::fs::write(app.join("README.md"), "app\n").unwrap();
+    git(&["add", "README.md"]);
+    git(&["commit", "-q", "-m", "one"]);
     let add = |path: PathBuf, branch: &str| {
         git(&["worktree", "add", "-q", "-b", branch, path.to_str().unwrap()]);
         path
