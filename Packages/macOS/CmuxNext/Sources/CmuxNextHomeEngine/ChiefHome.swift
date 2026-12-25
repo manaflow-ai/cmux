@@ -92,9 +92,9 @@ public nonisolated struct ChiefHome: Sendable, Equatable {
     /// `ACPMUX_HOME` of the Chief's own daemon, where its turn, compactor and subagent sessions
     /// run unless it uses the app's (``usesAppAcpmux``).
     public var acpmuxHome: URL { root.appendingPathComponent("acpmux", isDirectory: true) }
-    /// Whether this Chief runs on the app's own acpmux (`~/.acpmux`, the one daemon of this
-    /// machine) instead of ``acpmuxHome``: NIGHTLY's home only, unless `CMUX_CHIEF_OWN_ACPMUX=1` in
-    /// the app's environment brings the old daemon back. The app then starts and hands off that
+    /// Whether this Chief runs on its app build's own acpmux instead of ``acpmuxHome``: every app
+    /// build (not an isolated launch or explicit `CMUX_NEXT_CHIEF_HOME`), unless
+    /// `CMUX_CHIEF_OWN_ACPMUX=1` in the app's environment brings the old daemon back. The app then starts and hands off that
     /// daemon; the Chief host only waits for it (`OPTCHAT_ACPMUX_SUPERVISED=1`) and never starts or
     /// stops it, and the Chief's sessions stay apart by their tags (`cmux.chief`, `mux.parent`).
     public var usesAppAcpmux: Bool {
