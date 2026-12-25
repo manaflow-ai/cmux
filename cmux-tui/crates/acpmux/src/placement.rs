@@ -65,6 +65,7 @@ pub mod reservation_ledger;
 mod role_holders;
 pub use role_holders::fold_role_holders;
 pub mod run_vm;
+pub mod run_vm_ci;
 pub mod run_vm_env;
 pub mod run_vm_rows;
 pub mod run_vm_shell;
