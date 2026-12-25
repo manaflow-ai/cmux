@@ -379,8 +379,9 @@ mod net_lookup {
     /// How long the system's answer for a destination is kept: a PAC file is
     /// fetched and run once per destination in this time, not per connection.
     const CACHE_FOR: Duration = Duration::from_secs(30);
-    /// Cap on distinct cached hosts so bursty traffic cannot grow the cache unboundedly.
+    /// Cap on distinct cached hosts and per-host port entries so bursty traffic stays bounded.
     const MAX_CACHE_HOSTS: usize = 512;
+    const MAX_ENTRIES_PER_HOST: usize = 16;
     /// Bound on asking the system (PAC fetch and run included): past it, direct.
     const SYSTEM_WAIT: Duration = Duration::from_secs(5);
 
@@ -425,20 +426,26 @@ mod net_lookup {
             entries.retain(|(_, _, at, _)| at.elapsed() < CACHE_FOR);
             !entries.is_empty()
         });
-        if !cache.contains_key(&host) && cache.len() >= MAX_CACHE_HOSTS {
-            if let Some(oldest) = cache
+        if !cache.contains_key(&host)
+            && cache.len() >= MAX_CACHE_HOSTS
+            && let Some(oldest) = cache
                 .iter()
                 .min_by_key(|(_, entries)| entries.iter().map(|(_, _, at, _)| *at).max())
                 .map(|(k, _)| k.clone())
-            {
-                cache.remove(&oldest);
-            }
+        {
+            cache.remove(&oldest);
         }
         let entries = cache.entry(host).or_default();
         if let Some(slot) = entries.iter_mut().find(|(p, s, _, _)| *p == port && *s == secure) {
             slot.2 = now;
             slot.3 = hops.to_vec();
         } else {
+            if entries.len() >= MAX_ENTRIES_PER_HOST
+                && let Some((idx, _)) =
+                    entries.iter().enumerate().min_by_key(|(_, (_, _, at, _))| *at)
+            {
+                entries.swap_remove(idx);
+            }
             entries.push((port, secure, now, hops.to_vec()));
         }
     }
