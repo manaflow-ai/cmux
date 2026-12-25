@@ -8,12 +8,15 @@
 //! A window the call claimed afresh is released again when the policy refuses
 //! the call before it acts (not approved, a denied app, look only), so a
 //! refused agent never keeps another agent out of a window it never used.
+//!
+//! Every lease ends when the person takes Computer Use from all agents
+//! ([`Engine::revoke_sessions`]).
 
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::{CallContext, Engine, ToolOutput, refusal_caption};
+use super::{CallContext, Engine, ToolOutput, lock, refusal_caption};
 use crate::leases::{self, Claim};
 use crate::tools::Tool;
 
@@ -71,5 +74,21 @@ impl Engine {
         {
             self.leases.release(window_id, session);
         }
+    }
+
+    /// Every session's grants are revoked (Computer Use turned off, or the
+    /// person's Revoke). Discard the cached observations and geometry as
+    /// well as the cursors, so the next authorized look is fresh.
+    ///
+    /// The windows the agents held are free too: none of them works on, and a
+    /// lease left behind kept every other agent out for [`leases::IDLE`].
+    pub fn revoke_sessions(&self) {
+        self.sessions.revoke_all(None);
+        self.cursor.end_where(|_| true);
+        lock(&self.seen).clear();
+        lock(&self.last_display).clear();
+        lock(&self.agent_front).clear();
+        self.forget_all_session_seen();
+        self.leases.release_all();
     }
 }
