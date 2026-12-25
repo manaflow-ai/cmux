@@ -49,19 +49,25 @@ extension GlobalSearchChatSource {
                 releaseChats()
             },
             queryResults: { query in
-                source.answers(query, corpus: corpus, byTab: byTab, labels: labels)
+                source.answers(query, corpus: corpus, byTab: byTab, labels: labels, openOrder: sources.map(\.tabID))
             },
             filtersByQuery: false
         )
     }
 
     /// Streams merged palette items from `corpus` and this live chat source as each backend answers.
+    /// An empty query lists the open tabs in `openOrder` (the active workspace's first), as classic's did.
     package func answers(_ query: String, corpus: GlobalSearchReader,
-                         byTab: [String: OpenTab], labels: Labels) -> AsyncStream<[PaletteItem]> {
+                         byTab: [String: OpenTab], labels: Labels, openOrder: [String] = []) -> AsyncStream<[PaletteItem]> {
         let words = GlobalSearchCorpus.words(query)
         let (stream, continuation) = AsyncStream.makeStream(of: [PaletteItem].self, bufferingPolicy: .bufferingNewest(1))
         guard !words.isEmpty else {
-            continuation.yield([Self.notice(labels.prompt, id: "prompt")])
+            let releaseChats = release
+            let open = Self.openTabItems(openOrder, byTab: byTab, labels: labels) {
+                corpus.release()
+                releaseChats()
+            }
+            continuation.yield(open.isEmpty ? [Self.notice(labels.prompt, id: "prompt")] : open)
             continuation.finish()
             return stream
         }
@@ -162,7 +168,7 @@ extension GlobalSearchChatSource {
             if let tab = matchingTab(for: hit), chatHitForTab[tab.tabID] == nil { chatHitForTab[tab.tabID] = hit }
         }
 
-        var rows: [PaletteItem] = []
+        var ranked: [(score: Int, item: PaletteItem)] = []
         var seenTabs = Set<String>()
         var seenChatIDs = Set<String>()
         var seenSessions = Set<String>()
@@ -184,25 +190,30 @@ extension GlobalSearchChatSource {
         for hit in hits {
             guard let tab = byTab[hit.tabID] else { continue }
             if hit.line == nil, let chatHit = chatHitForTab[tab.tabID] {
-                rows.append(openChatTabItem(chatHit, words: words, in: tab, labels: labels, done: done))
+                ranked.append((max(hit.score, score(chatHit, title: tab.title, words: words)),
+                               openChatTabItem(chatHit, words: words, in: tab, labels: labels, done: done)))
                 markSeen(tab: tab, chat: chatHit)
             } else {
-                rows.append(tabItem(hit, words: words, in: tab, labels: labels, done: done))
+                ranked.append((hit.score, tabItem(hit, words: words, in: tab, labels: labels, done: done)))
                 markSeen(tab: tab, chat: nil)
             }
         }
         for chatHit in chatHits {
             guard let tab = matchingTab(for: chatHit), !seenTabs.contains(tab.tabID) else { continue }
-            rows.append(openChatTabItem(chatHit, words: words, in: tab, labels: labels, done: done))
+            ranked.append((score(chatHit, title: tab.title, words: words),
+                           openChatTabItem(chatHit, words: words, in: tab, labels: labels, done: done)))
             markSeen(tab: tab, chat: chatHit)
         }
         for chatHit in chatHits {
             if seenChatIDs.contains(chatHit.id) { continue }
             if let sid = chatHit.sessionID, seenSessions.contains(sid) { continue }
             if let hid = chatHit.agentSessionID, seenHarnessIDs.contains(hid) { continue }
-            rows.append(chatItem(chatHit, words: words, labels: labels, openChat: openChat, done: done))
+            ranked.append((score(chatHit, title: chatHit.title, words: words),
+                           chatItem(chatHit, words: words, labels: labels, openChat: openChat, done: done)))
             markSeen(tab: nil, chat: chatHit)
         }
+        // One list, best first, whatever answered it; equal scores keep the order above (open tabs, then chats).
+        var rows = ranked.enumerated().sorted { ($0.element.score, -$0.offset) > ($1.element.score, -$1.offset) }.map(\.element.item)
 
         let overflowed = limited || rows.count > GlobalSearchCorpus.limit
         if rows.count > GlobalSearchCorpus.limit { rows = Array(rows.prefix(GlobalSearchCorpus.limit)) }
@@ -215,9 +226,14 @@ extension GlobalSearchChatSource {
     private static func tabItem(_ hit: GlobalSearchCorpus.Hit, words: [String], in tab: OpenTab, labels: Labels,
                                 done: @escaping @MainActor () -> Void) -> PaletteItem {
         let line = hit.line
-        let needle = hit.origin == .terminal ? line.map { GlobalSearchCorpus.needle(in: $0, words: words) } : nil
+        let needle = hit.origin?.findable == true ? line.map { GlobalSearchCorpus.needle(in: $0, words: words) } : nil
         var subtitle = tab.place
-        if case .transcript(let harness) = hit.origin { subtitle += " · " + agentName(harness) }
+        switch hit.origin {
+        case .transcript(let harness): subtitle += " · " + agentName(harness)
+        case .page: subtitle += " · " + labels.pageText
+        case .file: subtitle += " · " + labels.fileText
+        case .terminal, nil: break
+        }
         let symbol: String = if case .transcript = hit.origin { "bubble.left.and.text.bubble.right" } else { tab.symbol }
         return PaletteItem(
             id: "globalSearch.tab.\(hit.tabID)",
@@ -268,6 +284,30 @@ extension GlobalSearchChatSource {
                 openChat(hit.target)
             }),
             secondary: hit.line.map { [copyLineCommand($0, title: labels.copyLine, done: done)] } ?? [])
+    }
+
+    /// A chat hit's rank on the corpus's scale (`GlobalSearchCorpus.score`).
+    package static func score(_ hit: GlobalSearchChatHit, title: String, words: [String]) -> Int {
+        let loweredTitle = title.lowercased()
+        return GlobalSearchCorpus.score(line: hit.line?.lowercased(), title: loweredTitle, words: words, count: hit.matches,
+                                        titleMatched: words.allSatisfy { loweredTitle.contains($0) })
+    }
+
+    /// The open tabs, in `order`, each showing its tab (the empty query's list).
+    package static func openTabItems(_ order: [String], byTab: [String: OpenTab], labels: Labels,
+                                     done: @escaping @MainActor () -> Void) -> [PaletteItem] {
+        var seen = Set<String>()
+        let items = order.compactMap { id -> PaletteItem? in
+            guard seen.insert(id).inserted, let tab = byTab[id] else { return nil }
+            return PaletteItem(
+                id: "globalSearch.tab.\(id)", title: tab.title, subtitle: tab.place == tab.title ? nil : tab.place,
+                symbol: tab.symbol,
+                primary: PaletteCommand(id: "show", title: labels.show, symbol: "return", effect: .perform {
+                    done()
+                    tab.revealChat(nil)
+                }))
+        }
+        return Array(items.prefix(GlobalSearchCorpus.limit))
     }
 
     private static func copyLineCommand(_ line: String, title: String, done: @escaping @MainActor () -> Void) -> PaletteCommand {

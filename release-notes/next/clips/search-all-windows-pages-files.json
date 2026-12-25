@@ -1,0 +1,16 @@
+{
+  "caption": "Search All Windows finds words inside open web pages, then Show highlights them on the page.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "A fixed window", "rpc": {"method": "debug.window_frame", "params": {"frame": [80, 80, 1200, 800]}}, "wait": 0.5},
+    {"title": "A terminal workspace", "cmux": ["action", "run", "newTab", "--arg", "name=Build", "--arg", "cwd=/tmp", "--arg", "command=/bin/sh -c \"clear; printf 'build 42 passed\\n'; exec sleep 900\"", "--focus"], "wait": 2.5},
+    {"title": "A browser workspace, shown and focused", "rpc": {"method": "action.run", "params": {"action": "newBrowserWorkspace", "focus": true}}, "wait": 4},
+    {"title": "A page", "rpc": {"method": "debug.omnibar_type", "params": {"text": "https://example.com/", "commit": true}}, "wait": 5},
+    {"title": "Back to the terminal", "cmux": ["workspace", "name:Build", "focus"], "wait": 1.5},
+    {"title": "Search every window for a word on the page", "rpc": {"method": "action.run", "params": {"action": "globalSearch", "args": {"text": "illustrative"}, "focus": true}}, "wait": 3, "clip": true},
+    {"title": "Show it: the page opens with the word found", "rpc": {"method": "debug.key", "params": {"key": "return", "target": "palette"}}, "wait": 2.5, "clip": true},
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0.1, 0.0, 0.8, 0.75]
+}
