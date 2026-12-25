@@ -641,7 +641,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
         switch tab.kind {
         case .agent:
             // A new session takes its title from the agent, or its first prompt, after a turn.
-            let session = AgentSessionDirectory.shared.existingStore(id: tab.id, macID: workspace.macID)?.displayTitle ?? tab.subtitle ?? tab.title
+            // Read from this screen's own directory (`sessions`, where `chatStore` makes the chat):
+            // another directory's changes are not this tab's and rebuild nothing.
+            let session = sessions.existingStore(id: tab.id, macID: workspace.macID)?.displayTitle ?? tab.subtitle ?? tab.title
             return TabsKitTab(
                 id: tab.id, kind: TabsKitTabKind("agent"), title: session, subtitle: "\(tab.title) · \(workspace.title)",
                 systemImage: tab.isPinned ? "pin.fill" : tab.systemImage,
