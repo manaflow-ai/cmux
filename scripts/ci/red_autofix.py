@@ -22,7 +22,8 @@ triage   reads the failed run's jobs and failed-step logs.
                 error): rerun the failed jobs once (attempt 1 only).
          code:  the red names files of the repository (or a known check). The range is the head of the newest run of
                 the same workflow on the same branch whose same jobs passed, up to the red head. One commit in the
-                range, or exactly one commit that touched a file the red names, is the culprit (confirmed); else the
+                range that touched a file the red names or its directory (or any one commit when the red names no
+                file), or exactly one commit that touched a file the red names, is the culprit (confirmed); else the
                 commits that touched those files' directories are suspects and the revert waits.
          none:  the branch's newest run of this workflow is already green, or a pull request for this red exists
                 (open, merged or closed: a person who closed one said no).
@@ -376,6 +377,13 @@ def pick_culprit(commits: list[dict], paths: list[str], repo_dir: Path | None = 
     if not commits:
         return None, False, []
     if len(commits) == 1:
+        # The only commit is the culprit only when it reaches what the red names (a named file, or its directory),
+        # or the red names no file. cmux#72807 reverted #72746 (a Swift fix) for a red that named only a shell test
+        # in another directory; the revert broke the Release compile and no nightly published until #74173.
+        dirs = {p.rsplit("/", 1)[0] for p in paths if "/" in p}
+        files = commits[0]["files"]
+        if paths and not (set(files) & set(paths) or any(f.rsplit("/", 1)[0] in dirs for f in files)):
+            return None, False, []
         return commits[0], not truncated, commits
     hits = [c for c in commits if set(c["files"]) & set(paths)]
     if repo_dir is not None and names:
