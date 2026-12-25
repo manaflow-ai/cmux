@@ -12,12 +12,18 @@ waiting on the child's copy of the output pipe.
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import copy
+import io
+import multiprocessing
 import os
+import pathlib
 import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -73,8 +79,11 @@ class AffectedSelectionFailsOpen(unittest.TestCase):
 class PlanFollowsTheWorkflow(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
+        if getattr(cls, "_setup_done", False):
+            return
         cls.workflow = run_ci_guards.load_yaml(run_ci_guards.WORKFLOW)
         cls.units = run_ci_guards.plan(cls.workflow, "base", "head")
+        cls._setup_done = True
 
     def test_every_guard_job_is_planned(self) -> None:
         planned_jobs = {unit.job for unit in self.units}
@@ -806,5 +815,142 @@ class ACutShortTipRunIsNoVerdict(unittest.TestCase):
                     self.assertEqual("timed out" in run.stdout, not complete)
 
 
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = pathlib.Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, quota // period))
+    except (OSError, ValueError):
+        try:
+            q = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            p = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if q > 0 and p > 0:
+                cpus = min(cpus, max(1, q // p))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: reaps terminated fork workers
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: reaps finished fork workers
+
+
+def _run_case_worker(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=1)
+    result = runner.run(suite)
+    failures = [(str(t), tb) for t, tb in result.failures]
+    errors = [(str(t), tb) for t, tb in result.errors]
+    unexpected = [str(t) for t in result.unexpectedSuccesses]
+    return (result.testsRun, len(result.skipped), len(result.expectedFailures), failures, errors, unexpected)
+
+
+def _run_parallel_or_main() -> None:
+    if (
+        len(sys.argv) != 1
+        or os.environ.get('TEST_CI_RUN_GUARDS_SERIAL') == "1"
+        or _available_cpus() <= 1
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or not hasattr(os, "fork")
+    ):
+        unittest.main()
+        return
+
+    loader = unittest.defaultTestLoader
+    work = []
+    for name, obj in list(globals().items()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method_name in loader.getTestCaseNames(obj):
+                work.append((name, method_name))
+
+    if len(work) <= 1:
+        unittest.main()
+        return
+
+    PlanFollowsTheWorkflow.setUpClass()
+    workers = min(len(work), min(_available_cpus(), 8))
+    t0 = time.monotonic()
+    total_run = 0
+    total_skipped = 0
+    total_expected_failures = 0
+    all_failures = []
+    all_errors = []
+    all_unexpected = []
+    with _managed_fork_pool(workers) as pool:
+        for tests_run, skipped, exp_fail, failures, errors, unexpected in pool.imap_unordered(
+            _run_case_worker, work, chunksize=1
+        ):
+            total_run += tests_run
+            total_skipped += skipped
+            total_expected_failures += exp_fail
+            all_failures.extend(failures)
+            all_errors.extend(errors)
+            all_unexpected.extend(unexpected)
+
+    elapsed = time.monotonic() - t0
+    for kind, items in (("ERROR", all_errors), ("FAIL", all_failures)):
+        for test_id, tb in items:
+            sys.stderr.write("=" * 70 + "\n")
+            sys.stderr.write(f"{kind}: {test_id}\n")
+            sys.stderr.write("-" * 70 + "\n")
+            sys.stderr.write(tb + "\n")
+    for test_id in all_unexpected:
+        sys.stderr.write("=" * 70 + "\n")
+        sys.stderr.write(f"UNEXPECTED SUCCESS: {test_id}\n")
+    sys.stderr.write("-" * 70 + "\n")
+    sys.stderr.write(f"Ran {total_run} tests in {elapsed:.3f}s\n\n")
+    if all_failures or all_errors or all_unexpected:
+        parts = []
+        if all_failures:
+            parts.append(f"failures={len(all_failures)}")
+        if all_errors:
+            parts.append(f"errors={len(all_errors)}")
+        if total_skipped:
+            parts.append(f"skipped={total_skipped}")
+        if total_expected_failures:
+            parts.append(f"expected failures={total_expected_failures}")
+        if all_unexpected:
+            parts.append(f"unexpected successes={len(all_unexpected)}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+        sys.exit(1)
+    infos = []
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_expected_failures:
+        infos.append(f"expected failures={total_expected_failures}")
+    if infos:
+        sys.stderr.write(f"OK ({', '.join(infos)})\n")
+    else:
+        sys.stderr.write("OK\n")
+    sys.exit(0)
+
+
 if __name__ == "__main__":
-    unittest.main()
+    _run_parallel_or_main()

@@ -112,12 +112,11 @@ impl HiddenHistory {
     /// True when `id` is hidden, or a range of `kind` (or of every kind)
     /// covers `active_at_ms`.
     pub fn hides(&self, id: &str, active_at_ms: i64, kind: Option<&str>) -> bool {
-        self.entries.iter().any(|entry| entry == id)
-            || self.ranges.iter().any(|range| {
-                (range.kind.is_none() || range.kind.as_deref() == kind)
-                    && range.from_ms <= active_at_ms
-                    && active_at_ms <= range.until_ms
-            })
+        self.ranges.iter().any(|range| {
+            (range.kind.is_none() || range.kind.as_deref() == kind)
+                && range.from_ms <= active_at_ms
+                && active_at_ms <= range.until_ms
+        }) || self.entries.iter().any(|entry| entry == id)
     }
 
     /// Both documents' hides; a revision conflict merges with this, so no

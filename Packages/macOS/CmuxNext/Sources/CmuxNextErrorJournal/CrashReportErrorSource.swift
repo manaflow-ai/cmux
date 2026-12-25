@@ -22,7 +22,7 @@ public struct CrashReportErrorSource: ErrorHarvestSource {
         self.firstLookBack = firstLookBack
     }
 
-    public func collect(after cursor: String?) async throws -> ErrorHarvest {
+    @concurrent public func collect(after cursor: String?) async throws -> ErrorHarvest {
         let files = FileManager()
         let since = cursor.flatMap(Double.init).map { Date(timeIntervalSince1970: $0 / 1000) }
             ?? Date().addingTimeInterval(-firstLookBack)

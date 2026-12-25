@@ -12,6 +12,23 @@ import CmuxNextTestSupport
 /// lives in its own file: HomeFindTests.swift opens windows, so WindowCleanupCoverageTests asks its suites for one.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
 struct HomeFindRouteTests {
+    @Test func plusMenuOpensChiefInTheClickedSplit() async throws {
+        try await PasswordManagerRouteTests.withApp { services, _ in
+            let window = try #require(services.windows.active)
+            let original = try #require(window.focusedPane)
+            #expect(services.registry.perform("splitRight", invocation: ActionInvocation(origin: .user)))
+            try await PasswordManagerRouteTests.until({
+                window.focusedPane != nil && window.focusedPane !== original
+            }, report: { "the new split did not take focus" })
+            let menu = try #require(original.contextMenu(for: .newTabButton))
+            let row = try #require(menu.items.firstIndex { ActionRegistry.menuRun(of: $0)?.id == "home.tab" })
+            menu.performActionForItem(at: row)
+            try await PasswordManagerRouteTests.until({
+                original.pane.tabs.contains { $0.page == InternalPageID.homeTab.rawValue && $0.id == original.stripModel.selectedID?.rawValue }
+            }, report: { "the original pane did not select a Chief tab" })
+        }
+    }
+
     /// The real Cmd-F path: `find` from a person (Cmd-F, Edit > Find) with a Home tab focused opens its
     /// find bar with the field focused at once, the first press; `hideFind` closes it.
     @Test func cmdFInAHomeTabOpensItsFocusedFindBar() async throws {

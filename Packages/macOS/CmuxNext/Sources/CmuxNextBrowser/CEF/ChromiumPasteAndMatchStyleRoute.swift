@@ -1,5 +1,5 @@
 public import AppKit
-import CmuxNextPages
+import CmuxNextBrowserCore
 
 /// Paste and Match Style (Cmd-Shift-V, `pasteAsPlainText:`) for a Chromium page.
 ///
@@ -45,11 +45,11 @@ public struct ChromiumPasteAndMatchStyleRoute {
 
     /// The cmux page (the agent chat, Home, New Tab) whose Chromium view holds `responder`: it takes the paste with the
     /// keyboard anywhere in it, as it takes Cmd-V (paste-anywhere), where Chromium's own command is off.
-    static func cmuxPage(holding responder: NSResponder) -> PageWebView? {
+    static func cmuxPage(holding responder: NSResponder) -> (any ChromiumPasteAndMatchStyleHost)? {
         guard let held = responder as? NSView else { return nil }
         var view: NSView? = held
         while let current = view {
-            if let page = current as? PageWebView { return page.showsChromium && held.isDescendant(of: page.focusView) ? page : nil }
+            if let page = current as? any ChromiumPasteAndMatchStyleHost { return page.showsChromium && held.isDescendant(of: page.focusView) ? page : nil }
             view = current.superview
         }
         return nil
@@ -59,9 +59,9 @@ public struct ChromiumPasteAndMatchStyleRoute {
 /// Paste and Match Style in a cmux page's Chromium view: Chromium's command with its key (``PageWebView/chromiumPasteAndMatchStyle()``).
 @MainActor
 final class CmuxPagePasteAndMatchStyle: NSObject, NSMenuItemValidation {
-    private weak var page: PageWebView?
+    private weak var page: (any ChromiumPasteAndMatchStyleHost)?
 
-    init(page: PageWebView) {
+    init(page: any ChromiumPasteAndMatchStyleHost) {
         self.page = page
     }
 

@@ -1,7 +1,21 @@
 package import AppKit
-import CmuxNextDesign
-package import CmuxNextSettings
 package import WebKit
+
+package enum WindowSnapshotReport: Sendable {
+    package struct Native: Sendable {
+        package var path: String, width: Int, height: Int, kind: String, windowNumber: Int, method: String
+        package var childWindows: Int, childWindowsFailed: Int, floatingWindows: Int
+    }
+    package struct Pages: Sendable {
+        package var path: String, width: Int, height: Int, kind: String, windowNumber: Int, method: String
+        package var webviews: Int, webviewsComposited: Int, webviewsFailed: Int
+        package var childWindows: Int, childWindowsFailed: Int, floatingWindows: Int
+        package var chromiumPages: Int, chromiumPagesComposited: Int, chromiumPagesFailed: Int, devtoolsNotCaptured: Int
+    }
+    case native(Native)
+    case pages(Pages)
+    case error(String)
+}
 
 /// Captures a window with the window server when available, falling back to AppKit drawing. The server
 /// includes glass and Metal as drawn and can capture the app’s own windows without Screen Recording.
@@ -11,28 +25,51 @@ package import WebKit
 /// and cards over the window. Other titled windows at the same level and their children stay out of the image.
 /// Page capture also reports the number of WebKit and Chromium pages captured and failed, and docked
 /// DevTools without a page image.
+package struct WindowSnapshotBackend {
+    package var visibleChildWindows: @MainActor (NSWindow) -> [NSWindow]
+    package var compositedImageWithOverlays: @MainActor (NSWindow, (@MainActor (NSWindow) -> Bool)?) async -> (image: CGImage, overlays: CGImage?, floating: Int)?
+    package var snapshotImage: @MainActor (NSWindow) throws -> (image: CGImage, method: String)
+    package var renderSnapshotHiding: @MainActor (NSWindow, [NSView]) throws -> (image: CGImage, method: String)
+    package var childWindowsImage: @MainActor (NSWindow, @escaping @MainActor (NSWindow) -> Bool) async -> CGImage?
+    package var floatingWindowsImage: @MainActor (NSWindow) async -> (image: CGImage, count: Int)?
+    package var isPageWindow: @MainActor (NSWindow) -> Bool
+    package var encodePNG: @Sendable (CGImage, URL) async throws -> Void
+    package init(visibleChildWindows: @escaping @MainActor (NSWindow) -> [NSWindow],
+                 compositedImageWithOverlays: @escaping @MainActor (NSWindow, (@MainActor (NSWindow) -> Bool)?) async -> (image: CGImage, overlays: CGImage?, floating: Int)?,
+                 snapshotImage: @escaping @MainActor (NSWindow) throws -> (image: CGImage, method: String),
+                 renderSnapshotHiding: @escaping @MainActor (NSWindow, [NSView]) throws -> (image: CGImage, method: String),
+                 childWindowsImage: @escaping @MainActor (NSWindow, @escaping @MainActor (NSWindow) -> Bool) async -> CGImage?,
+                 floatingWindowsImage: @escaping @MainActor (NSWindow) async -> (image: CGImage, count: Int)?,
+                 isPageWindow: @escaping @MainActor (NSWindow) -> Bool,
+                 encodePNG: @escaping @Sendable (CGImage, URL) async throws -> Void) {
+        self.visibleChildWindows = visibleChildWindows; self.compositedImageWithOverlays = compositedImageWithOverlays
+        self.snapshotImage = snapshotImage; self.renderSnapshotHiding = renderSnapshotHiding
+        self.childWindowsImage = childWindowsImage; self.floatingWindowsImage = floatingWindowsImage
+        self.isPageWindow = isPageWindow; self.encodePNG = encodePNG
+    }
+}
+
 @MainActor
 package struct WindowSnapshotRenderer {
     package init() {}
-    package static func captureNative(window: NSWindow, kind: String, path: String) async -> JSONValue {
+    package static func captureNative(window: NSWindow, kind: String, path: String, backend: WindowSnapshotBackend) async -> WindowSnapshotReport {
         do {
             // The window with its child windows and the app's menus, cards and popovers over it,
             // composited together as on screen; else AppKit drawing (no child windows).
             // Read before the capture's await: a sheet may close meanwhile.
-            let children = window.visibleChildWindows.count
-            let together = await window.compositedImageWithOverlays()
-            let snapshot = try together.map { (image: $0.image, method: WindowSnapshotMethod.composited) } ?? window.snapshotImage()
+            let children = backend.visibleChildWindows(window).count
+            let together = await backend.compositedImageWithOverlays(window, nil)
+            let snapshot = try together.map { (image: $0.image, method: "composited") } ?? backend.snapshotImage(window)
             let output = snapshot.image
-            try await NSWindow.encodeSnapshotPNG(output, to: URL(fileURLWithPath: path))
-            return .object([
-                "path": .string(path), "width": JSONValue(output.width), "height": JSONValue(output.height),
-                "kind": .string(kind), "window_number": JSONValue(window.windowNumber), "method": .string(snapshot.method.rawValue),
-                "child_windows": JSONValue(snapshot.method == .composited ? children : 0),
-                "child_windows_failed": JSONValue(snapshot.method == .composited ? 0 : children),
-                "floating_windows": JSONValue(together?.floating ?? 0),
-            ])
+            try await backend.encodePNG(output, URL(fileURLWithPath: path))
+            return .native(.init(
+                path: path, width: output.width, height: output.height, kind: kind,
+                windowNumber: window.windowNumber, method: snapshot.method,
+                childWindows: snapshot.method == "composited" ? children : 0,
+                childWindowsFailed: snapshot.method == "composited" ? 0 : children,
+                floatingWindows: together?.floating ?? 0))
         } catch {
-            return .object(["error": .string("snapshot failed: \(error.localizedDescription)")])
+            return .error("snapshot failed: \(error.localizedDescription)")
         }
     }
 
@@ -52,9 +89,9 @@ package struct WindowSnapshotRenderer {
     /// own image (`Page.captureScreenshot`, `BrowserTab.snapshot`) is
     /// painted; WebKit's `takeSnapshot` and that need no grant and work for
     /// a background, non-key window.
-    package static func capturePages(window: NSWindow, kind: String, path: String, includeChromiumPages: Bool,
+    package static func capturePages(window: NSWindow, kind: String, path: String, includeChromiumPages: Bool, backend: WindowSnapshotBackend,
                                      isSuspended: @MainActor (WKWebView) -> Bool,
-                                     pageLayers: @MainActor (_ skip: Bool) async -> (layers: [WindowImageLayer], pages: Int, failed: Int)) async -> JSONValue {
+                                     pageLayers: @MainActor (_ skip: Bool) async -> (layers: [WindowImageLayer], pages: Int, failed: Int)) async -> WindowSnapshotReport {
         do {
             let webViews = visibleWebViews(in: window)
             // The window server's image first: the window as on screen, WebKit
@@ -67,20 +104,20 @@ package struct WindowSnapshotRenderer {
             // that opened meanwhile is not in the composite, and its cut would be the window under it.
             // The child windows each layer brings, read with the capture's plan, so the result counts
             // only the ones the image includes (none from a missing layer).
-            let children = window.visibleChildWindows
-            let together = await window.compositedImageWithOverlays(cuttingOverlays: { !WindowOverlayHost.isPageWindow($0) })
-            let base = try together.map { (image: $0.image, method: WindowSnapshotMethod.composited) }
-                ?? window.renderSnapshot(hiding: webViews)
+            let children = backend.visibleChildWindows(window)
+            let together = await backend.compositedImageWithOverlays(window, { !backend.isPageWindow($0) })
+            let base = try together.map { (image: $0.image, method: "composited") }
+                ?? backend.renderSnapshotHiding(window, webViews)
             let overlays = together?.overlays
             var layers: [WindowImageLayer] = []
-            let pageChildren = children.filter(WindowOverlayHost.isPageWindow).count
-            var childrenIncluded = base.method == .composited ? children.count : 0
-            if base.method == .appkit, let pageWindows = await window.childWindowsImage(includeChild: WindowOverlayHost.isPageWindow) {
+            let pageChildren = children.filter(backend.isPageWindow).count
+            var childrenIncluded = base.method == "composited" ? children.count : 0
+            if base.method == "appkit", let pageWindows = await backend.childWindowsImage(window, backend.isPageWindow) {
                 layers.append(.window(pageWindows))
                 childrenIncluded += pageChildren
             }
             var failed = 0
-            for webView in webViews where base.method == .appkit && !isSuspended(webView) { // WebKit raises on a frozen page's snapshot
+            for webView in webViews where base.method == "appkit" && !isSuspended(webView) { // WebKit raises on a frozen page's snapshot
                 do {
                     let image = try await webView.takeSnapshot(configuration: nil)
                     var proposedRect = NSRect.zero
@@ -93,23 +130,23 @@ package struct WindowSnapshotRenderer {
                     failed += 1
                 }
             }
-            let pages = await pageLayers(base.method == .composited && !includeChromiumPages)
+            let pages = await pageLayers(base.method == "composited" && !includeChromiumPages)
             layers += pages.layers
             let pagesFailed = pages.failed
             var floatingCount = together?.floating ?? 0
-            if base.method == .composited {
+            if base.method == "composited" {
                 // A Chromium page image covered the panels, popovers and menus over its page:
                 // their pixels come back from the window server's composite, the page under them.
                 if !layers.isEmpty, let overlays {
                     layers.append(.window(overlays))
                 }
             } else {
-                if let panels = await window.childWindowsImage(includeChild: { !WindowOverlayHost.isPageWindow($0) }) {
+                if let panels = await backend.childWindowsImage(window, { !backend.isPageWindow($0) }) {
                     layers.append(.window(panels))
                     childrenIncluded += children.count - pageChildren
                 }
                 // Menus, and cards or popovers not attached to the window, go on top.
-                let floating = await window.floatingWindowsImage()
+                let floating = await backend.floatingWindowsImage(window)
                 if let floating { layers.append(.window(floating.image)) }
                 floatingCount = floating?.count ?? 0
             }
@@ -117,21 +154,17 @@ package struct WindowSnapshotRenderer {
             let output = painted ?? base.image
             // The window server captures, the overlay mask, the paint, the PNG compression and
             // the file write run off the main actor; main reads only AppKit state.
-            try await NSWindow.encodeSnapshotPNG(output, to: URL(fileURLWithPath: path))
-            return .object([
-                "path": .string(path), "width": JSONValue(output.width), "height": JSONValue(output.height),
-                "kind": .string(kind), "window_number": JSONValue(window.windowNumber), "method": .string(base.method.rawValue),
-                "webviews": JSONValue(webViews.count), "webviews_composited": JSONValue(webViews.count - failed),
-                "webviews_failed": JSONValue(failed), "child_windows": JSONValue(childrenIncluded),
-                "child_windows_failed": JSONValue(children.count - childrenIncluded),
-                "floating_windows": JSONValue(base.method == .composited || painted != nil ? floatingCount : 0),
-                "chromium_pages": JSONValue(pages.pages),
-                "chromium_pages_composited": JSONValue(pages.pages - pagesFailed),
-                "chromium_pages_failed": JSONValue(pagesFailed),
-                "devtools_not_captured": JSONValue(layers.count(where: { if case .notCaptured = $0 { true } else { false } }) - pagesFailed),
-            ])
+            try await backend.encodePNG(output, URL(fileURLWithPath: path))
+            return .pages(.init(
+                path: path, width: output.width, height: output.height, kind: kind,
+                windowNumber: window.windowNumber, method: base.method,
+                webviews: webViews.count, webviewsComposited: webViews.count - failed, webviewsFailed: failed,
+                childWindows: childrenIncluded, childWindowsFailed: children.count - childrenIncluded,
+                floatingWindows: base.method == "composited" || painted != nil ? floatingCount : 0,
+                chromiumPages: pages.pages, chromiumPagesComposited: pages.pages - pagesFailed, chromiumPagesFailed: pagesFailed,
+                devtoolsNotCaptured: layers.count(where: { if case .notCaptured = $0 { true } else { false } }) - pagesFailed))
         } catch {
-            return .object(["error": .string("snapshot failed: \(error.localizedDescription)")])
+            return .error("snapshot failed: \(error.localizedDescription)")
         }
     }
 
