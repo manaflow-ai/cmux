@@ -517,10 +517,17 @@ fn send_again(request: &Request, machine_id: &str, session: &str) -> String {
 }
 
 /// Whether the app is signed in to cmux Cloud now, as its own machine list answers
-/// (`cloud list-machines`, the first step of every start). An unreadable answer is signed out.
-pub(super) fn app_signed_in(global: &GlobalArgs) -> bool {
-    app_machines(global)
-        .is_ok_and(|listed| listed.pointer("/account/signed_in") != Some(&Value::Bool(false)))
+/// (`cloud list-machines`, the first step of every start).
+///
+/// A list the app did not give says nothing about the sign-in: its own error is the answer, never
+/// "signed out", which sent signed-in people to `cmux login`.
+pub(super) fn app_signed_in(global: &GlobalArgs) -> Result<bool, Value> {
+    app_machines(global).map(|listed| lists_signed_in(&listed))
+}
+
+/// Whether the app's machine list is a signed-in account's.
+pub(super) fn lists_signed_in(listed: &Value) -> bool {
+    listed.pointer("/account/signed_in") != Some(&Value::Bool(false))
 }
 
 /// The app's `cloud list-machines` answer, or its error. A list this process read within [`LIST_REUSE`] answers
