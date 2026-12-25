@@ -93,7 +93,64 @@ struct WindowCleanupCoverageTests {
         #expect(Self.traitedTypes(in: opens) == ["Checked", "Split"])
     }
 
+    /// A window made with `NSWindow(` releases itself when it closes, and the test's own reference releases it again.
+    /// The process then dies a little later, in another test: `renderCrowdedTabGallery` ended its process that way, and the
+    /// 212 suites after it never ran. So a function that makes such a window and closes it turns the self-release off,
+    /// or closes with `closeAfterTest()`. (An `NSPanel` does not release itself.)
+    @Test func everyWindowATestClosesIsReleasedOnce() throws {
+        let root = Self.tests.standardizedFileURL.path
+        let enumerator = try #require(FileManager.default.enumerator(atPath: root))
+        var offenders: [String] = []
+        while let relative = enumerator.nextObject() as? String {
+            guard relative.hasSuffix(".swift") else { continue }
+            let text = try String(contentsOfFile: root + "/" + relative, encoding: .utf8)
+            guard text.contains("NSWindow(") else { continue }
+            offenders += Self.windowsReleasedTwice(in: text).map { "\(relative):\($0.line): \($0.name)" }
+        }
+        #expect(offenders.isEmpty, """
+        These windows are released twice when their test closes them. Close them with `closeAfterTest()` \
+        (import CmuxNextTestSupport), or set `isReleasedWhenClosed = false` first:
+        \(offenders.joined(separator: "\n"))
+        """)
+    }
+
+    @Test func theScanFindsWindowsReleasedTwice() {
+        let text = """
+        func bad() { let one = NSWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: true); one.close() }
+        func optional() { var two: NSWindow? = NSWindow(); two?.close(); two = nil }
+        func deferred() {
+            let three = NSWindow()
+            defer { three.close() }
+            three.isReleasedWhenClosed = false
+        }
+        func helper() { let four = NSWindow(); four.closeAfterTest() }
+        func panel() { let five = NSPanel(); five.close() }
+        func another() { let six = NSWindow(); page.six.close() }
+        func made() -> NSWindow { let seven = NSWindow(); return seven }
+        func elsewhere() { seven.close() } // eight = NSWindow(); eight.close()
+        """
+        #expect(Self.windowsReleasedTwice(in: text).map(\.name) == ["one", "two"])
+    }
+
     // MARK: Scanner
+
+    static let makesWindow = try? NSRegularExpression(pattern: #"\b(?:let|var)\s+(\w+)(?:\s*:\s*NSWindow\??)?\s*=\s*NSWindow\s*\("#)
+
+    /// The windows a function in `text` makes with `NSWindow(` and closes without turning their self-release off, with
+    /// 1-based lines. A window closed in another function than the one that makes it is not seen.
+    static func windowsReleasedTwice(in text: String) -> [Suite] {
+        let code = codeOnly(text)
+        guard let makesWindow else { return [] }
+        return makesWindow.matches(in: code, range: NSRange(code.startIndex..., in: code)).compactMap { match in
+            guard let whole = Range(match.range, in: code), let range = Range(match.range(at: 1), in: code) else { return nil }
+            let name = String(code[range]), rest = code[whole.upperBound...]
+            let end = rest.range(of: #"\bfunc\s+\w"#, options: .regularExpression)?.lowerBound ?? rest.endIndex
+            let body = rest[..<end]
+            let has = { (use: String) in body.range(of: #"(?<![\w.])"# + name + #"\??\."# + use, options: .regularExpression) != nil }
+            guard has(#"(?:close|performClose)\s*\("#), !has(#"isReleasedWhenClosed\s*=\s*false"#) else { return nil }
+            return Suite(line: code[..<whole.lowerBound].reduce(into: 1) { if $1 == "\n" { $0 += 1 } }, name: name)
+        }
+    }
 
     struct Suite: Equatable {
         let line: Int
