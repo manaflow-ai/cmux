@@ -35,6 +35,9 @@ final class WorkspacesMetalBenchSurface: ListBenchSurface {
 
     var benchScrollView: UIScrollView? { controller?.list?.scrollView }
 
+    /// The Metal list's controller, for tests that read its engine and its snapshot builder.
+    var mountedController: WorkspacesMetalController? { controller }
+
     /// The engine moves rows, a fold, a lift or a fade this frame (a spinner's turn alone is not an animation of the
     /// list's).
     func benchIsAnimating() -> Bool { controller?.list?.engine.hasMotion ?? false }

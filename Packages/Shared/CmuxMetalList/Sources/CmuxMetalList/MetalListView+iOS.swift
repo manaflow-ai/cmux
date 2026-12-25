@@ -148,6 +148,17 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         startLink()
     }
 
+    /// The rows that came, went or changed (`ListLayoutEngine.apply(_ edit:animated:options:)`), shown as a snapshot
+    /// with them would be: false when the edit does not fit the rows shown, and then nothing changed (apply a snapshot).
+    @discardableResult
+    public func apply(_ edit: ListEdit, animated: Bool) -> Bool {
+        touch()
+        guard engine.apply(edit, animated: animated) else { return false }
+        syncScrollView()
+        startLink()
+        return true
+    }
+
     /// Rows changed in place, by id (`ListLayoutEngine.update(rows:animated:)`): false when a row is not shown, and
     /// then nothing changed (apply a snapshot).
     @discardableResult

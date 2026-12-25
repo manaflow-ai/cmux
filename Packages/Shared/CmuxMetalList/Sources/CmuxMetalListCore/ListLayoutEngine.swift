@@ -97,6 +97,12 @@ public struct ListEngineCounters: Sendable {
     public var blankFrames = 0
     public var frames = 0
     public var snapshotsApplied = 0
+    /// Of those, the ones applied as edits (`apply(_ edit:animated:options:)`): only the rows that came, went or changed.
+    public var editsApplied = 0
+    /// Rows an apply wrote into the list: every row for a whole snapshot, the rows edited for an edit.
+    public var rowsApplied = 0
+    /// Row ids an apply wrote to or took out of the index of rows by id (every row for a whole snapshot).
+    public var rowsIndexed = 0
     /// Rows a keyed `update(rows:)` changed in place (the rest of the list untouched).
     public var rowsUpdated = 0
     /// Heights the presenter estimated (rows not laid out, whose content the list had not measured before).
@@ -121,12 +127,12 @@ public final class ListLayoutEngine {
     public var motion: ListMotion
     public weak var dragDelegate: ListDragDelegate?
 
-    public private(set) var snapshot = ListSnapshot()
-    public private(set) var items: [ListItem] = []
-    private(set) var indexByID: [String: Int] = [:]
+    public internal(set) var snapshot = ListSnapshot()
+    public internal(set) var items: [ListItem] = []
+    internal(set) var indexByID = ListIDIndex()
     /// Each section's first row's index in `items` (after its header): where a keyed update finds a row in `snapshot`.
-    private var sectionRowStarts: [Int] = []
-    private(set) var geometry = Geometry()
+    var sectionRowStarts: [Int] = []
+    internal(set) var geometry = Geometry()
     private(set) var cache: [String: ListRowDisplay] = [:]
 
     public private(set) var width: CGFloat = 0
@@ -191,8 +197,8 @@ public final class ListLayoutEngine {
     public var contentInsetTop: Double = 0 { didSet { geometry.insetTop = contentInsetTop; contentSizeChanged() } }
     public var contentInsetBottom: Double = 0 { didSet { contentSizeChanged() } }
 
-    public private(set) var selection: Set<String> = []
-    public private(set) var hoveredID: String?
+    public internal(set) var selection: Set<String> = []
+    public internal(set) var hoveredID: String?
     public private(set) var pressedID: String?
     public private(set) var renamingID: String?
     /// The window is not key: rows draw their inactive state.
@@ -200,7 +206,7 @@ public final class ListLayoutEngine {
     private var hidden: [String: Set<ListTag>] = [:]
 
     public private(set) var now: Double = 0
-    public private(set) var counters = ListEngineCounters()
+    public internal(set) var counters = ListEngineCounters()
     public private(set) var needsDisplay = true
     /// The background laid a row out, or something else changed while no frame was asked for: the host wakes its
     /// display link.
@@ -226,7 +232,7 @@ public final class ListLayoutEngine {
 
     // Drag.
     private(set) var drag: DragState?
-    private var settle: (id: String, viewportY: Double, scale: Double)?
+    private(set) var settle: (id: String, viewportY: Double, scale: Double)?
     /// The settling row's x as it was dropped (it can be held off to the side).
     private var settleX: Double = 0
     /// Set inside `listPerformDrop`: a dropped row that leaves the list lands inside this row's box.
@@ -413,29 +419,16 @@ public final class ListLayoutEngine {
     /// it is, where rows the list held outside the old snapshot were, and the snapshot's insets (set here, after the old
     /// layout is read, so the old rows' places are the old insets').
     public func apply(_ snapshot: ListSnapshot, animated: Bool, options: ListApplyOptions) {
-        counters.snapshotsApplied += 1
-        let oldGeometry = geometry
+        let start = startApply(options)
         let oldIndex = indexByID
-        let oldOffset = scroller.offset
-        let anchor = anchorRow()
-        let oldMotion = rowMotion.mapValues { $0.dy.value }
-        if let insets = options.insets {
-            if contentInsetTop != insets.top { contentInsetTop = insets.top }
-            if contentInsetBottom != insets.bottom { contentInsetBottom = insets.bottom }
-        }
-        // A drop in progress (the host applies the moved rows from `listPerformDrop`): the new layout has no gap.
-        if settle != nil {
-            drag = nil
-            geometry.drag = nil
-        }
 
         self.snapshot = snapshot
         let oldItems = items
         items = snapshot.flattened()
-        var newIndex: [String: Int] = [:]
-        newIndex.reserveCapacity(items.count)
-        for (index, item) in items.enumerated() { newIndex[item.row.id] = index }
+        let newIndex = ListIDIndex(items)
         indexByID = newIndex
+        counters.rowsIndexed += items.count
+        counters.rowsApplied += items.count
         sectionRowStarts = Self.rowStarts(of: snapshot)
         if let lifted = drag {
             if let index = newIndex[lifted.id] { drag?.index = index } else { drag = nil }
@@ -451,6 +444,7 @@ public final class ListLayoutEngine {
         // content keep the height they had, with no look-up: a layout always set its row's height there, and a new
         // width or appearance set them all. A few rows came or went in 5000: 5000 look-ups saved.
         var cursor = 0
+        let oldGeometry = start.geometry
         // No width yet: nothing to measure against; the first width estimates every row (`setViewport`).
         if width <= 0 { heights = [Double](repeating: 0, count: items.count) }
         for item in items where width > 0 {
@@ -466,17 +460,12 @@ public final class ListLayoutEngine {
                     }
                 }
             }
-            if let display = cache[item.row.id], display.key.width == width, display.key.scale == scale,
-               display.key.appearance == appearance {
-                heights.append(Double(display.height))
-            } else if let old = oldIndex[item.row.id], old < oldItems.count, old < oldGeometry.heights.count,
-                      oldItems[old].row.contentHash == item.row.contentHash {
-                // The same content as before: the height it had (an estimate, or a layout dropped from the cache).
-                heights.append(oldGeometry.heights.height(old))
-            } else {
-                counters.heightsEstimated += 1
-                heights.append(Double(presenter.estimatedHeight(for: item.row, context: context(for: item.row))))
-            }
+            heights.append(height(for: item.row) {
+                oldIndex[item.row.id].flatMap { old in
+                    old < oldItems.count && old < oldGeometry.heights.count
+                        ? (contentHash: oldItems[old].row.contentHash, height: oldGeometry.heights.height(old)) : nil
+                }
+            })
         }
         geometry.heights.rebuild(heights)
         if let state = drag {
@@ -486,13 +475,65 @@ public final class ListLayoutEngine {
         } else {
             geometry.drag = nil
         }
+        finishApply(start, animated: animated, options: options,
+                    oldIndex: { oldIndex[$0] },
+                    oldRow: { id in oldIndex[id].flatMap { $0 < oldItems.count ? oldItems[$0].row : nil } },
+                    whole: (oldIndex, oldItems))
+    }
+
+    /// A row's height in an apply when it is not where it was with the same content: its layout at this width, else
+    /// (`old`: its content hash and height before) the height it had with the same content (an estimate, or a layout
+    /// dropped from the cache), else an estimate.
+    func height(for row: ListRow, old: () -> (contentHash: Int, height: Double)?) -> Double {
+        if let display = cache[row.id], display.key.width == width, display.key.scale == scale,
+           display.key.appearance == appearance {
+            return Double(display.height)
+        }
+        if let old = old(), old.contentHash == row.contentHash { return old.height }
+        counters.heightsEstimated += 1
+        return Double(presenter.estimatedHeight(for: row, context: context(for: row)))
+    }
+
+    /// What an apply reads of the list before it changes it, its own motion aside (`startApply`).
+    struct ApplyStart {
+        var geometry: Geometry
+        var offset: Double
+        var anchor: (id: String, top: Double)?
+        /// Each moving row's offset as drawn.
+        var motion: [String: Double]
+    }
+
+    /// An apply's first steps, whole or by edits: the old layout read, then the snapshot's insets set, and a drop's
+    /// gap closed.
+    func startApply(_ options: ListApplyOptions) -> ApplyStart {
+        counters.snapshotsApplied += 1
+        let start = ApplyStart(geometry: geometry, offset: scroller.offset, anchor: anchorRow(),
+                               motion: rowMotion.mapValues { $0.dy.value })
+        if let insets = options.insets {
+            if contentInsetTop != insets.top { contentInsetTop = insets.top }
+            if contentInsetBottom != insets.bottom { contentInsetBottom = insets.bottom }
+        }
+        // A drop in progress (the host applies the moved rows from `listPerformDrop`): the new layout has no gap.
+        if settle != nil {
+            drag = nil
+            geometry.drag = nil
+        }
+        return start
+    }
+
+    /// An apply's last steps, once `items`, `indexByID`, the heights and the snapshot are the new list's, whole or by
+    /// edits: rows on screen laid out again, the anchor kept, and the motion. `oldIndex` and `oldRow`: a row's index and
+    /// row before the change; `whole`: the old list itself (additive motion reads it; an apply by edits never runs it).
+    func finishApply(_ start: ApplyStart, animated: Bool, options: ListApplyOptions, oldIndex: (String) -> Int?,
+                     oldRow: (String) -> ListRow?, whole: (index: ListIDIndex, items: [ListItem])?) {
+        let oldGeometry = start.geometry, oldOffset = start.offset, oldMotion = start.motion
         // Rows on screen whose content changed lay out now, so their new heights move their neighbours in this same
         // animation and their tagged primitives animate from the old layout.
         var sync = 0
         partsStarted = []
         defer { partsStarted = [] }
         for id in lastDrawn.keys {
-            guard let index = newIndex[id] else { continue }
+            guard let index = indexByID[id] else { continue }
             let row = items[index].row
             if let cached = cache[id], cached.key != layoutKey(row) {
                 let display = Self.layout(row, presenter: presenter, context: context(for: row))
@@ -501,8 +542,8 @@ public final class ListLayoutEngine {
                 cache[id] = display
                 if animated {
                     animatePrimitives(id: id, from: cached, to: display)
-                } else if let old = oldIndex[id], old < oldItems.count {
-                    animateParts(id: id, old: oldItems[old].row, new: row, from: cached, to: display)
+                } else if let old = oldRow(id) {
+                    animateParts(id: id, old: old, new: row, from: cached, to: display)
                 }
                 geometry.heights.set(index, Double(display.height))
             }
@@ -511,7 +552,7 @@ public final class ListLayoutEngine {
         scroller.contentHeight = contentHeight
 
         // Keep the person's place: the first row they saw stays where it was (unless they were at the top).
-        if let anchor, oldOffset > scroller.minOffset + 0.5, let index = newIndex[anchor.id] {
+        if let anchor = start.anchor, oldOffset > scroller.minOffset + 0.5, let index = indexByID[anchor.id] {
             scroller.shift(by: geometry.top(index) - anchor.top)
         }
         let newOffset = scroller.offset
@@ -520,7 +561,7 @@ public final class ListLayoutEngine {
         // A dropped row the snapshot no longer has, which the host asked to land inside another row: its display,
         // taken before the cache lets it go.
         var landing: (into: (id: String, insetX: Double, insetY: Double), display: ListRowDisplay)?
-        if let settling, let into = settleInto, newIndex[settling.id] == nil,
+        if let settling, let into = settleInto, indexByID[settling.id] == nil,
            let display = settleDisplay ?? cache[settling.id] {
             landing = (into, display)
         }
@@ -543,14 +584,14 @@ public final class ListLayoutEngine {
             rowTracks.removeAll()
             bands.removeAll()
             if let settling, let landing, !motion.reducedOrNone, !dragPreviewIsSystems {
-                land(settling, display: landing.display, into: landing.into, newIndex: newIndex, offset: newOffset)
+                land(settling, display: landing.display, into: landing.into, offset: newOffset)
             }
-            dropRemovedFromCache(newIndex)
+            dropRemovedFromCache()
             if let settling { stateChanged(settling.id) }
             // A drop on a still layout: the rows take their places at once and the dropped row flies from the finger
             // into its slot (a collection view's drop preview), unless motion is reduced.
             if let settling, dragKeepsSlots, !motion.reducedOrNone, !dragPreviewIsSystems,
-               let index = newIndex[settling.id] {
+               let index = indexByID[settling.id] {
                 startSettle(id: settling.id, index: index, fromViewportY: settling.viewportY, scale: settling.scale)
             }
             if drag != nil { updateDropTarget() }
@@ -558,12 +599,12 @@ public final class ListLayoutEngine {
             return
         }
 
-        if motion.additive {
-            applyAdditive(AdditiveChange(oldGeometry: oldGeometry, oldIndex: oldIndex, oldItems: oldItems, newIndex: newIndex,
+        if motion.additive, let whole {
+            applyAdditive(AdditiveChange(oldGeometry: oldGeometry, oldIndex: whole.index, oldItems: whole.items, newIndex: indexByID,
                                          begin: options.begin ?? now, fold: options.fold, formerTops: options.formerTops, laterTops: options.laterTops,
                                          skipped: [drag?.id, settling?.id].compactMap { $0 }))
-            dropRemovedFromCache(newIndex)
-            if let settling, let index = newIndex[settling.id] {
+            dropRemovedFromCache()
+            if let settling, let index = indexByID[settling.id] {
                 if !dragPreviewIsSystems {
                     startSettle(id: settling.id, index: index, fromViewportY: settling.viewportY, scale: settling.scale)
                 }
@@ -580,9 +621,9 @@ public final class ListLayoutEngine {
         for index in range { candidates.insert(items[index].row.id) }
         let limit = viewportHeight + 200
         for id in candidates {
-            guard let index = newIndex[id], drag?.id != id, settling?.id != id else { continue }
+            guard let index = indexByID[id], drag?.id != id, settling?.id != id else { continue }
             let newY = geometry.top(index) - newOffset
-            if let old = oldIndex[id] {
+            if let old = oldIndex(id) {
                 let oldY = oldGeometry.top(old) + (oldMotion[id] ?? 0) - oldOffset
                 // A row from far away enters from just past the edge, not from thousands of points out.
                 let delta = min(max(oldY - newY, -limit - newY), limit + viewportHeight - newY)
@@ -599,7 +640,7 @@ public final class ListLayoutEngine {
             }
         }
         // Rows that left fade out where they were drawn.
-        for (id, drawnY) in lastDrawn where newIndex[id] == nil {
+        for (id, drawnY) in lastDrawn where indexByID[id] == nil {
             guard let display = cache[id] else { continue }
             var ghost = Ghost(id: id, display: display, contentY: drawnY + newOffset)
             ghost.opacity.animate(to: 0, curve: motion.remove, now: now)
@@ -609,10 +650,10 @@ public final class ListLayoutEngine {
         }
         if let settling, let landing, !dragPreviewIsSystems {
             ghosts.removeAll { $0.id == settling.id }
-            land(settling, display: landing.display, into: landing.into, newIndex: newIndex, offset: newOffset)
+            land(settling, display: landing.display, into: landing.into, offset: newOffset)
         }
-        dropRemovedFromCache(newIndex)
-        if let settling, let index = newIndex[settling.id] {
+        dropRemovedFromCache()
+        if let settling, let index = indexByID[settling.id] {
             if !dragPreviewIsSystems {
                 startSettle(id: settling.id, index: index, fromViewportY: settling.viewportY, scale: settling.scale)
             }
@@ -679,7 +720,7 @@ public final class ListLayoutEngine {
     }
 
     /// Each section's first row's index in the flattened rows (`ListSnapshot.flattened`).
-    private static func rowStarts(of snapshot: ListSnapshot) -> [Int] {
+    static func rowStarts(of snapshot: ListSnapshot) -> [Int] {
         var starts: [Int] = []
         starts.reserveCapacity(snapshot.sections.count)
         var index = 0
@@ -691,9 +732,10 @@ public final class ListLayoutEngine {
         return starts
     }
 
-    private func dropRemovedFromCache(_ index: [String: Int]) {
-        if cache.count > items.count + 64 { cache = cache.filter { index[$0.key] != nil } }
-        rowMotion = rowMotion.filter { index[$0.key] != nil }
+    private func dropRemovedFromCache() {
+        let index = indexByID
+        if cache.count > items.count + 64 { cache = cache.filter { index.contains($0.key) } }
+        rowMotion = rowMotion.filter { index.contains($0.key) }
     }
 
     private func anchorRow() -> (id: String, top: Double)? {
@@ -1512,8 +1554,8 @@ public final class ListLayoutEngine {
     }
 
     private func land(_ settling: (id: String, viewportY: Double, scale: Double), display: ListRowDisplay,
-                      into: (id: String, insetX: Double, insetY: Double), newIndex: [String: Int], offset: Double) {
-        guard let index = newIndex[into.id] else { return }
+                      into: (id: String, insetX: Double, insetY: Double), offset: Double) {
+        guard let index = indexByID[into.id] else { return }
         let top = geometry.top(index), height = geometry.heights.height(index)
         let box = CGRect(x: into.insetX, y: top + into.insetY, width: max(1, Double(width) - 2 * into.insetX),
                          height: max(1, height - 2 * into.insetY))

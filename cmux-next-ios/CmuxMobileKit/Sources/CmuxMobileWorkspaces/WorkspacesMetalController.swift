@@ -226,6 +226,8 @@ final class WorkspacesMetalController: NSObject {
             metalListLog.error("no Metal device: the Metal Workspaces list draws nothing")
             return container
         }
+        // The builder reads the rows drawn from the engine, holding no copy of them of its own (an edit writes them).
+        snapshots.drawnSections = { [weak list] in list?.engine.snapshot.sections ?? [] }
         container.install(list)
         animations.install(in: list)
         list.accessibilityIdentifier = "workspaces.list"
@@ -419,17 +421,20 @@ final class WorkspacesMetalController: NSObject {
         // gone keeps the offset: every row on screen moved up by the rows that went, and the folds after it showed at
         // once where the UIKit list's animate (the list bench's n50 collapse at 8df3ff14).
         let reading = animated ? [] : readingAnchor()
+        let before = shownSections
         shownSections = next.sections
-        show(animated: animated, changed: held ? nil : changed, moved: held || moved)
+        show(animated: animated, changed: held ? nil : changed, moved: held || moved, from: held ? nil : before)
         restore(reading, excluding: movedIDs)
         shownVersion = next.version
     }
 
     /// Draws `shownSections` and `items`. `changed`: the only items that differ from the ones shown (a patched
     /// model), `moved`: and some of them moved. Without moves those rows alone convert and draw again, found by id
-    /// (`MetalListView.update(rows:)`); with moves the sections are rebuilt from the ids, the rest of the rows reused
-    /// as converted; without `changed` every item is compared.
-    func show(animated: Bool, changed: Set<String>? = nil, moved: Bool = false) {
+    /// (`MetalListView.update(rows:)`); with moves and the sections shown before (`from`), the rows the sections differ
+    /// by come and go as an edit (`snapshots.edit`, `MetalListView.apply(_ edit:)`), the rest of the list untouched;
+    /// failing that the sections are rebuilt from the ids, the rest of the rows reused as converted; without `changed`
+    /// every item is compared.
+    func show(animated: Bool, changed: Set<String>? = nil, moved: Bool = false, from before: [ListSectionIDs]? = nil) {
         guard let list else { return }
         let now = SurfaceMinuteClock.workspaces.now
         if let changed, !moved,
@@ -443,8 +448,33 @@ final class WorkspacesMetalController: NSObject {
             realizeNearRows()
             return
         }
-        count(changed == nil ? "ws.metal.whole" : "ws.metal.moved")
         snapshots.window = nearWindow()
+        #if DEBUG
+        let rowsBefore = (snapshotted: snapshots.rowsSnapshotted, applied: list.engine.counters.rowsApplied,
+                          indexed: list.engine.counters.rowsIndexed)
+        defer {
+            // What the change cost in rows: those the snapshot looked at, and those the engine wrote and indexed.
+            ListApplyProbe.shared.count("ws.metal.rowsSnapshotted", snapshots.rowsSnapshotted - rowsBefore.snapshotted)
+            ListApplyProbe.shared.count("ws.metal.rowsApplied", list.engine.counters.rowsApplied - rowsBefore.applied)
+            ListApplyProbe.shared.count("ws.metal.rowsIndexed", list.engine.counters.rowsIndexed - rowsBefore.indexed)
+        }
+        #endif
+        if let changed, moved, let before,
+           let edit = timed("ws.metal.snap", {
+               snapshots.edit(from: before, to: shownSections, items: items, now: now, changed: changed,
+                              shown: { list.engine.index(of: $0) != nil })
+           }),
+           timed("ws.metal.apply", { list.apply(edit, animated: animated) }) {
+            count("ws.metal.edit")
+            timed("ws.metal.select") { updateSelection(changed) }
+            if changed.contains(where: { items[$0].map(WorkspacesMetalSnapshotBuilder.isHosted) == true })
+                || hosted.keys.contains(where: { items[$0] == nil }) {
+                timed("ws.metal.hosted") { updateHosted() }
+            }
+            realizeNearRows()
+            return
+        }
+        count(changed == nil ? "ws.metal.whole" : "ws.metal.moved")
         let snapshot = timed("ws.metal.snap") { snapshots.snapshot(shownSections, items: items, now: now, changed: changed) }
         timed("ws.metal.apply") { list.apply(snapshot, animated: animated) }
         timed("ws.metal.select") { updateSelection(changed) }

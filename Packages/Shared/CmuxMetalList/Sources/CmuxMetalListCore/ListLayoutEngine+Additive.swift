@@ -79,9 +79,9 @@ struct ListFoldBand {
 /// One apply's view of the change, for `applyAdditive`.
 struct AdditiveChange {
     var oldGeometry: ListLayoutEngine.Geometry
-    var oldIndex: [String: Int]
+    var oldIndex: ListIDIndex
     var oldItems: [ListItem]
-    var newIndex: [String: Int]
+    var newIndex: ListIDIndex
     var begin: Double
     var fold: ListFold?
     var formerTops: [String: Double]

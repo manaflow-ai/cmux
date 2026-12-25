@@ -106,7 +106,7 @@ struct WorkspacesMetalContent: Hashable, Sendable {
 final class WorkspacesMetalSnapshotBuilder {
     /// A class: a look-up of an unchanged row (5000 a reused model at n5000) retains one object, not a copy of its
     /// item's workspace.
-    private final class Converted {
+    final class Converted {
         let item: WorkspacesListItem
         let spacing: Double
         var minute: Date
@@ -130,23 +130,34 @@ final class WorkspacesMetalSnapshotBuilder {
         }
     }
 
-    private var converted: [String: Converted] = [:]
+    var converted: [String: Converted] = [:]
     /// The last snapshot's sections and minute, and the rows patched since (`patch`): a row of the next snapshot found
     /// where it was in them, and not changed, is taken as it was with no look-up.
-    private var lastSections: [ListSection] = []
+    var lastSections: [ListSection] = []
     private var lastNow: Date?
     private var patchedSince: Set<String> = []
+    /// The sections the list draws now (the engine's snapshot), read as the last snapshot's in place of `lastSections`:
+    /// a builder that kept its own copy shared the engine's rows, and the engine's first write to them (an edit, a
+    /// patched row) copied every row of the section. Nil: the builder keeps `lastSections`.
+    var drawnSections: (() -> [ListSection])?
+    /// The minute every converted row's time was read at, when one was (a whole snapshot, or a minute's turn of every
+    /// converted row): an edit converts only its own rows, so it needs the rest at `now` too (`edit`).
+    var rowsMinute: Date?
+    /// Ids a snapshot or an edit looked at (each id walked or row made) since the list began, for the tests.
+    var rowsSnapshotted = 0
+    /// Ids an edit compared with the shown ones (`edit`): a string compare each, no row made.
+    var idsCompared = 0
     /// Measured heights of hosted items, by id.
     var hostedHeights: [String: Double] = [:]
     /// Rows converted (a content built and hashed) since the list began: what an update cost, for the tests.
-    private(set) var rowsConverted = 0
+    var rowsConverted = 0
     /// The places (over every section's rows, in order) of the rows the list may draw before the next `realize`:
     /// workspace rows elsewhere are held `pending`, their height a row's estimate, until they come near. Nil: every
     /// row converts. Converting all 5000 rows at the list's mount cost 51 ms of its first frame (iPhone 17 Pro
     /// simulator, 2026-12-22) where the UICollectionView list mounts a 100-row page.
     var window: Range<Int>?
     /// The ids held `pending` now.
-    private(set) var pending: Set<String> = []
+    var pending: Set<String> = []
     /// `pending` rows made since the list began.
     private(set) var pendingMade = 0
     /// The rows a drag may lift (`isDraggable`): rows of Pinned and the list; the owner decides at the lift.
@@ -167,11 +178,13 @@ final class WorkspacesMetalSnapshotBuilder {
             return changed.contains(id)
         }
         let walks = changed != nil && lastNow == now
+        let last = walks ? drawnSections?() ?? lastSections : []
         var place = 0
         for (sectionIndex, section) in sections.enumerated() {
             var rows: [ListRow] = []
             rows.reserveCapacity(section.items.count)
-            let before = walks ? lastSections.first { $0.id == section.id }?.rows ?? [] : []
+            rowsSnapshotted += section.items.count
+            let before = walks ? last.first { $0.id == section.id }?.rows ?? [] : []
             var cursor = 0
             for (index, id) in section.items.enumerated() {
                 let near = window.map { $0.contains(place + rows.count) } ?? true
@@ -210,8 +223,9 @@ final class WorkspacesMetalSnapshotBuilder {
             place += rows.count
             out.append(ListSection(id: section.id, rows: rows))
         }
-        lastSections = out
+        lastSections = drawnSections == nil ? out : []
         lastNow = now
+        rowsMinute = now
         patchedSince = []
         // Items the model no longer has, once they are a quarter more than it holds: a removed row's entry is a few
         // values, and dropping one per removal walked all 5000 (half of a removal's 5 ms at n5000).
@@ -250,7 +264,7 @@ final class WorkspacesMetalSnapshotBuilder {
 
     /// One item's row: the one converted before when it still holds (`compare`: check the item is the same value;
     /// otherwise trusted), else converted now.
-    private func row(_ id: String, item: WorkspacesListItem, section: String?, spacing: Double, now: Date,
+    func row(_ id: String, item: WorkspacesListItem, section: String?, spacing: Double, now: Date,
                      compare: Bool, near: Bool = true) -> ListRow {
         // A row's time reads the minute: a row converted at another minute converts again, unless its time reads the
         // same then (`stamp`): a minute's turn converts the rows of the last hour, not all 5000 (88 ms at n5000).
@@ -314,6 +328,7 @@ final class WorkspacesMetalSnapshotBuilder {
         }
         // The last snapshot's rows of these ids are no longer the ones drawn.
         patchedSince.formUnion(rows.map(\.id))
+        rowsMinute = now
         return rows
     }
 
