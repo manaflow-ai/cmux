@@ -404,6 +404,8 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ci/github-release-download.sh", "scripts/ci/github_release_asset.py",
     "scripts/ci/swiftpm_prefetch_binary_artifacts.py", "scripts/ci/screen_sharing_helper_release.py",
     "scripts/ci/cmux-machine-channel.py",
+    # The Chief bundles this skill's text, so optchat-chief-input-key.py keys the Chief build on it.
+    "skills/cmux-native-pane/SKILL.md",
 )
 # The CI files that route themselves (the router reads them; the replay checks them).
 CI_SELF = (".github/workflows/cmux-next.yml", "scripts/ci/cmux_next_route.py", "scripts/ci/cmux_next_rust_inputs.py",
