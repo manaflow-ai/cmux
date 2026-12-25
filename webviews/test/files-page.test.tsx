@@ -10,7 +10,18 @@ import { teardownDom } from "./support/domTeardown";
 import { installVirtualSizes } from "./support/virtualSizes";
 
 const scope = globalThis as Record<string, unknown>;
-const keys = ["window", "document", "navigator", "HTMLElement", "customElements", "IS_REACT_ACT_ENVIRONMENT"] as const;
+const keys = [
+  "window",
+  "document",
+  "navigator",
+  "Node",
+  "Element",
+  "HTMLElement",
+  "customElements",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+  "IS_REACT_ACT_ENVIRONMENT",
+] as const;
 const saved = keys.map((key) => [key, key in scope, scope[key]] as const);
 let root: Root | undefined;
 let host: HTMLElement;
@@ -25,9 +36,13 @@ beforeAll(() => {
     window,
     document: window.document,
     navigator: window.navigator,
+    Node: window.Node,
+    Element: window.Element,
     HTMLElement: window.HTMLElement,
     // The file icons' sprite comes from @pierre/trees, which registers its element on import.
     customElements: window.customElements,
+    requestAnimationFrame: window.requestAnimationFrame.bind(window),
+    cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
     IS_REACT_ACT_ENVIRONMENT: true,
   });
   host = window.document.getElementById("root")!;
@@ -501,4 +516,256 @@ test("ranks visible search matches above dotfolders and navigates Back/Forward a
   store.goForward();
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(store.getSnapshot().root?.folder).toBe("/Users/lucas/Developer");
+});
+
+test("switching files while saveActive is in flight preserves post-save edits and clears saved drafts cleanly", async () => {
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { FilesOps } = await import("../src/pages/files/types");
+  const { MockFilesProvider, sampleTree } = await import("../src/pages/files/mockProvider");
+  const provider = new MockFilesProvider(structuredClone(sampleTree));
+  const baseCall = provider.call.bind(provider);
+  let releaseSave: (() => void) | undefined;
+  let holdSave = false;
+  provider.call = (async (op: string, params: unknown) => {
+    if (op === FilesOps.save && holdSave) {
+      await new Promise<void>((resolve) => {
+        releaseSave = resolve;
+      });
+    }
+    return baseCall(op, params);
+  }) as typeof provider.call;
+
+  const store = new FilesStore(provider);
+  await store.start();
+
+  // Case 1: Save v2, edit further to v3 while save is in flight, switch to package.json, then save resolves.
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  store.setDraft("# v2");
+  holdSave = true;
+  const save1 = store.saveActive();
+  store.setDraft("# v3");
+  store.openFile("package.json");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getSnapshot().activeFile?.path).toBe("package.json");
+
+  releaseSave?.();
+  await save1;
+
+  // Reopening README.md must restore the post-save "# v3" draft instead of dropping it on hash mismatch.
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getSnapshot().activeFile?.text).toBe("# v3");
+  expect(store.getSnapshot().activeFile?.dirty).toBe(true);
+
+  // Case 2: Save v3 with no further edits, switch to package.json, save resolves -> reopening is clean.
+  const save2 = store.saveActive();
+  store.openFile("package.json");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  releaseSave?.();
+  await save2;
+
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getSnapshot().activeFile?.text).toBe("# v3");
+  expect(store.getSnapshot().activeFile?.dirty).toBe(false);
+
+  // Case 3: Save v4, switch away and back before save resolves -> activeFile adopts the new hash and clears dirty.
+  store.setDraft("# v4");
+  const save3 = store.saveActive();
+  store.openFile("package.json");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getSnapshot().activeFile?.dirty).toBe(true);
+  releaseSave?.();
+  await save3;
+  expect(store.getSnapshot().activeFile?.path).toBe("README.md");
+  expect(store.getSnapshot().activeFile?.dirty).toBe(false);
+});
+
+test("reopening a file while its save is in flight does not lose post-save edits when the read returns the old hash after save finishes", async () => {
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { FilesOps } = await import("../src/pages/files/types");
+  const { MockFilesProvider, sampleTree } = await import("../src/pages/files/mockProvider");
+  const provider = new MockFilesProvider(structuredClone(sampleTree));
+  const baseCall = provider.call.bind(provider);
+  let holdSave = false;
+  let releaseSave: (() => void) | undefined;
+  let holdReadmeRead = false;
+  let releaseReadmeRead: (() => void) | undefined;
+  provider.call = (async (op: string, params: unknown) => {
+    if (op === FilesOps.save && holdSave) {
+      await new Promise<void>((resolve) => {
+        releaseSave = resolve;
+      });
+      return baseCall(op, params);
+    }
+    if (op === FilesOps.read && holdReadmeRead && (params as { path?: string }).path === "README.md") {
+      // Capture pre-save disk contents before the save commits, then deliver the read after save finishes.
+      const preSaveRead = await baseCall(op, params);
+      await new Promise<void>((resolve) => {
+        releaseReadmeRead = resolve;
+      });
+      return preSaveRead;
+    }
+    return baseCall(op, params);
+  }) as typeof provider.call;
+
+  const store = new FilesStore(provider);
+  await store.start();
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  // Save v2, type v3, switch to package.json, then reopen README.md while save is still in flight.
+  store.setDraft("# v2");
+  holdSave = true;
+  const savePromise = store.saveActive();
+  store.setDraft("# v3");
+  store.openFile("package.json");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  holdReadmeRead = true;
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getSnapshot().activeFile?.loading).toBe(true);
+
+  // Save finishes first (rebasing draft to v2's new hash), then the stale pre-save read returns.
+  releaseSave?.();
+  await savePromise;
+  releaseReadmeRead?.();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(store.getSnapshot().activeFile?.path).toBe("README.md");
+  expect(store.getSnapshot().activeFile?.text).toBe("# v3");
+  expect(store.getSnapshot().activeFile?.savedText).toBe("# v2");
+  expect(store.getSnapshot().activeFile?.dirty).toBe(true);
+
+  // Navigating away and back must keep the "# v3" draft intact.
+  holdReadmeRead = false;
+  store.openFile("package.json");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getSnapshot().activeFile?.text).toBe("# v3");
+  expect(store.getSnapshot().activeFile?.dirty).toBe(true);
+});
+
+test("FilesPage closes quick open across Home navigation and resets search and inline creation on root folder switch", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { FilesPage } = await import("../src/pages/files/FilesPage");
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { MockFilesProvider, sampleTree } = await import("../src/pages/files/mockProvider");
+  const { createStrings } = await import("../src/pages/shared/i18n");
+  const table = (await import("../src/pages/files/generated/strings.json")).default;
+
+  const provider = new MockFilesProvider(structuredClone(sampleTree), {
+    folder: "/Users/you/code/app",
+    name: "app",
+  });
+  const store = new FilesStore(provider);
+  await store.start();
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  act(() => root?.unmount());
+  root = createRoot(host);
+  act(() => root!.render(<FilesPage store={store} strings={createStrings(table)} />));
+
+  // Open Quick Open with Cmd+P and type a query.
+  act(() => {
+    window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "p", metaKey: true, bubbles: true }));
+  });
+  const quickInput = host.querySelector<HTMLInputElement>(".fv-quick-input");
+  expect(quickInput).not.toBeNull();
+
+  // Navigating Home and reopening a file must not pop Quick Open back open.
+  act(() => store.goHome());
+  expect(host.querySelector(".fv-quick-pop")).toBeNull();
+  await act(async () => {
+    store.openFile("package.json");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(host.querySelector(".fv-quick-pop")).toBeNull();
+
+  // Typing a search query in Quick Open in folder A must reset when switching to folder B.
+  act(() => {
+    window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "p", metaKey: true, bubbles: true }));
+  });
+  const searchInput = host.querySelector<HTMLInputElement>(".fv-quick-input")!;
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!;
+    setter.call(searchInput, "pkg");
+    searchInput.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  expect(host.querySelector<HTMLInputElement>(".fv-quick-input")?.value).toBe("pkg");
+
+  await act(() => store.openFolder("/Users/you/code/other"));
+  expect(host.querySelector(".fv-quick-pop")).toBeNull();
+  expect(host.querySelector<HTMLInputElement>(".fv-home-search input")?.value ?? "").toBe("");
+
+  // Starting an inline file creator in the sidebar must also reset when switching root folders.
+  const newFileBtn = host.querySelector<HTMLButtonElement>('[aria-label="New file"]');
+  expect(newFileBtn).not.toBeNull();
+  act(() => newFileBtn!.click());
+  expect(host.querySelector(".fv-tree-input")).not.toBeNull();
+
+  await act(() => store.openFolder("/Users/you/code/app"));
+  expect(host.querySelector(".fv-tree-input")).toBeNull();
+});
+
+test("when a reopened file reads the new saved hash before the save reply lands, restoring post-save edits bumps loadSeq so the editor reloads", async () => {
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { FilesOps } = await import("../src/pages/files/types");
+  const { MockFilesProvider, sampleTree } = await import("../src/pages/files/mockProvider");
+  const provider = new MockFilesProvider(structuredClone(sampleTree));
+  const baseCall = provider.call.bind(provider);
+  let holdSaveReply = false;
+  let releaseSaveReply: (() => void) | undefined;
+  provider.call = (async (op: string, params: unknown) => {
+    if (op === FilesOps.save && holdSaveReply) {
+      // Disk write completes first, while the RPC reply back to the page is delayed.
+      const saved = await baseCall(op, params);
+      await new Promise<void>((resolve) => {
+        releaseSaveReply = resolve;
+      });
+      return saved;
+    }
+    return baseCall(op, params);
+  }) as typeof provider.call;
+
+  const store = new FilesStore(provider);
+  await store.start();
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  store.setDraft("# v2");
+  holdSaveReply = true;
+  const savePromise = store.saveActive();
+  store.setDraft("# v3");
+  store.openFile("package.json");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  // Reopen README.md after the disk write committed "# v2" but before the save reply returned.
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const beforeReply = store.getSnapshot().activeFile!;
+  expect(beforeReply.text).toBe("# v2");
+  expect(beforeReply.dirty).toBe(false);
+
+  // When the save reply arrives, it restores "# v3" AND increments loadSeq so mounted editors reload it,
+  // while keeping navSeq unchanged so Quick Open and later saves are unaffected.
+  releaseSaveReply?.();
+  await savePromise;
+  const afterReply = store.getSnapshot().activeFile!;
+  expect(afterReply.text).toBe("# v3");
+  expect(afterReply.dirty).toBe(true);
+  expect(afterReply.loadSeq).toBeGreaterThan(beforeReply.loadSeq);
+  expect(afterReply.navSeq).toBe(beforeReply.navSeq);
+
+  // Saving the recovered draft immediately afterwards succeeds cleanly and clears saving/dirty.
+  holdSaveReply = false;
+  await store.saveActive();
+  expect(store.getSnapshot().activeFile?.saving).toBe(false);
+  expect(store.getSnapshot().activeFile?.dirty).toBe(false);
 });
