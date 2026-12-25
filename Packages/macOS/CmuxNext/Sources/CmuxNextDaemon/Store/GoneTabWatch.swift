@@ -56,6 +56,9 @@ public final class GoneTabWatch {
     /// True while `key` is followed: from its first page or surface until it is released.
     public func tracks(_ key: String) -> Bool { stores[key] != nil }
 
+    /// The store whose tree `key` is followed in, nil when it is not followed.
+    public func store(of key: String) -> DaemonStore? { stores[key] }
+
     /// `key` was released (by its tab closing or by its tree dropping it).
     public func forget(_ key: String) {
         stores[key] = nil
