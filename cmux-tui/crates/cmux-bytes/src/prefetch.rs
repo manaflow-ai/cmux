@@ -49,10 +49,10 @@ pub fn rank(
     already_held: &HashSet<String>,
     min_likelihood: f32,
 ) -> Vec<Candidate> {
-    let mut best: HashMap<&str, &Candidate> = HashMap::new();
+    let mut best: HashMap<&str, &Candidate> = HashMap::with_capacity(cands.len().min(65_536));
     for c in cands {
-        if already_held.contains(&c.path)
-            || c.likelihood.partial_cmp(&min_likelihood).is_none_or(|o| o.is_lt())
+        if c.likelihood.partial_cmp(&min_likelihood).is_none_or(|o| o.is_lt())
+            || already_held.contains(&c.path)
         {
             continue;
         }
@@ -61,14 +61,13 @@ pub fn rank(
             *e = c;
         }
     }
-    let mut out: Vec<Candidate> = best.into_values().cloned().collect();
-    out.sort_by(|a, b| {
-        b.value_per_byte()
-            .total_cmp(&a.value_per_byte())
-            .then_with(|| b.expected_bytes().total_cmp(&a.expected_bytes()))
-            .then_with(|| a.path.cmp(&b.path))
+    // Precompute ranking keys once in O(n) and sort pointers before cloning `Candidate`.
+    let mut keyed: Vec<(f64, f64, &Candidate)> =
+        best.into_values().map(|c| (c.value_per_byte(), c.expected_bytes(), c)).collect();
+    keyed.sort_unstable_by(|(va, ea, a), (vb, eb, b)| {
+        vb.total_cmp(va).then_with(|| eb.total_cmp(ea)).then_with(|| a.path.cmp(&b.path))
     });
-    out
+    keyed.into_iter().map(|(_, _, c)| c.clone()).collect()
 }
 
 /// What to send on the fill lane: the ranked files that fit in what the idle link carries in
@@ -127,18 +126,24 @@ pub fn hit_stats(
             hit_bytes += size;
         }
     }
-    let read: HashSet<&str> =
-        all_reads.iter().chain(first_turn_reads).map(|(p, _)| p.as_str()).collect();
+    let mut read: HashSet<&str> = HashSet::with_capacity(all_reads.len() + first_turn_reads.len());
+    for (p, _) in all_reads.iter().chain(first_turn_reads) {
+        read.insert(p.as_str());
+    }
+    let mut held_never_read_bytes = 0u64;
+    let mut held_bytes = 0u64;
+    for (p, &s) in held {
+        held_bytes += s;
+        if !read.contains(p.as_str()) {
+            held_never_read_bytes += s;
+        }
+    }
     let n = first_turn_reads.len() as u64;
     HitStats {
         first_turn_hit_rate: if n == 0 { 1.0 } else { hits as f64 / n as f64 },
         first_turn_hit_bytes_rate: if bytes == 0 { 1.0 } else { hit_bytes as f64 / bytes as f64 },
-        held_never_read_bytes: held
-            .iter()
-            .filter(|(p, _)| !read.contains(p.as_str()))
-            .map(|(_, s)| s)
-            .sum(),
-        held_bytes: held.values().sum(),
+        held_never_read_bytes,
+        held_bytes,
         first_turn_reads: n,
     }
 }

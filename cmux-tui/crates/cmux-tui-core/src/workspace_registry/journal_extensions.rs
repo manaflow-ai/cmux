@@ -1765,7 +1765,7 @@ fn validate_journal_ingress_shape(
     validate_dotted_kind(&ingress.kind)?;
     anyhow::ensure!(ingress.schema_version > 0, "schema_version must be positive");
     anyhow::ensure!(
-        serde_json::to_vec(&ingress.payload)?.len() <= MAX_EVENT_PAYLOAD_BYTES,
+        crate::json_bytes::json_bytes(&ingress.payload) <= MAX_EVENT_PAYLOAD_BYTES,
         "journal event payload exceeds {MAX_EVENT_PAYLOAD_BYTES} bytes"
     );
     Ok(())

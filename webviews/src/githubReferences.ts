@@ -140,14 +140,34 @@ export type CommitReference = GithubReference & { sha: string };
 const COMMIT =
   /(?<![\w./#&:@-])(?:(?<repository>[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*)@)?(?<sha>(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{7,40})(?![\w-])/g;
 
-// Every commit SHA in `COMMIT` is 7-40 lowercase hex chars; reject short/non-hex prose in O(1)
-// before running the lookbehind/lookahead/named-group pattern.
-const MAY_HAVE_COMMIT_SHA = /[0-9a-f]{7}/;
-
 /** Commits in `text`, linked to their GitHub page; a bare SHA needs `repository`, unless `bare`
  * keeps it with an empty `href` (an agent's message draws every SHA the same quiet way). */
+function hasHexShaCandidate(text: string): boolean {
+  const len = text.length;
+  let hexRun = 0;
+  let hasDigit = false;
+  let hasAlpha = false;
+  for (let i = 0; i < len; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c >= 48 && c <= 57) {
+      hexRun += 1;
+      hasDigit = true;
+      if (hexRun >= 7 && hasAlpha) return true;
+    } else if (c >= 97 && c <= 102) {
+      hexRun += 1;
+      hasAlpha = true;
+      if (hexRun >= 7 && hasDigit) return true;
+    } else {
+      hexRun = 0;
+      hasDigit = false;
+      hasAlpha = false;
+    }
+  }
+  return false;
+}
+
 export function commitReferences(text: string, repository?: string, bare = false): CommitReference[] {
-  if (text.length < 7 || (!repository && !bare && !text.includes("@")) || !MAY_HAVE_COMMIT_SHA.test(text)) return [];
+  if (text.length < 7 || (!repository && !bare && !text.includes("@")) || !hasHexShaCandidate(text)) return [];
   const out: CommitReference[] = [];
   for (const match of text.matchAll(COMMIT)) {
     const repo = match.groups?.repository ?? repository;

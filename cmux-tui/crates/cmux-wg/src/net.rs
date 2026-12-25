@@ -59,6 +59,8 @@ pub struct WgNet {
     ultra: Arc<UltraCounters>,
     choice: UltraChoice,
     driver: Option<JoinHandle<()>>,
+    /// The congestion control this tunnel's TCP connections use, chosen when it started.
+    congestion: smoltcp::socket::tcp::CongestionControl,
 }
 
 impl fmt::Debug for WgNet {
@@ -135,18 +137,6 @@ impl WgNet {
         Self::start_negotiating(config, underlay, mode, Negotiation::new(mode), None)
     }
 
-    /// A tunnel that behaves as a build without the in-tunnel ultra hello:
-    /// it sends in `mode` only, sends no hello, and treats a hello as an
-    /// ordinary packet. For tests of compatibility with older peers.
-    #[doc(hidden)]
-    pub fn start_without_hello(
-        config: WgConfig,
-        underlay: impl Underlay,
-        mode: UltraMode,
-    ) -> Result<Self, WgError> {
-        Self::start_negotiating(config, underlay, mode, Negotiation::without_hello(mode), None)
-    }
-
     fn start_negotiating(
         config: WgConfig,
         underlay: impl Underlay,
@@ -168,6 +158,7 @@ impl WgNet {
             Driver::new(config, underlay, negotiation, auto, commands_rx, Arc::clone(&wake))?;
         let wakeups = Arc::clone(&driver.wakeups);
         let drops = Arc::clone(&driver.pacer.drops);
+        let congestion = driver.stack.congestion;
         let handle = tokio::spawn(driver.run());
         let commands = commands_tx;
         let driver = Some(handle);
@@ -183,6 +174,7 @@ impl WgNet {
             ultra,
             choice,
             driver,
+            congestion,
         })
     }
 
@@ -1188,6 +1180,9 @@ mod carrier_ops;
 
 #[path = "net_datagrams.rs"]
 mod datagram_ops;
+
+#[path = "net_testing.rs"]
+mod testing_ops;
 
 #[path = "net_tuning.rs"]
 mod tuning_ops;

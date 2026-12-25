@@ -544,7 +544,7 @@ impl Hub {
         let meta = session.meta();
         FoldInputs {
             own: meta.agent_session_id.clone(),
-            roots: meta.retired_agent_session_ids.clone(),
+            roots: meta.retired_agent_session_ids.iter().cloned().collect(),
             remote_claude: self.remote_claude(session),
             requires_steer_read: super::super::steer_end::steer_wire(meta.agent_info.as_deref())
                 == super::super::steer_end::SteerWire::OpenCode,

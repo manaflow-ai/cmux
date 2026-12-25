@@ -1708,6 +1708,10 @@ function ComposerFrame({
     setAttachments,
     keptAttachments,
     () => !suppressedAttachmentCarry.current && carryPrompt.current,
+    (from) => {
+      const suppressed = suppressedAttachmentCarry.current;
+      return Boolean(suppressed && suppressed.from === from);
+    },
   );
   // Read later by the stash and the handle, from the committed render (a write during render
   // keeps the composer out of the React Compiler).
