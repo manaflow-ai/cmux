@@ -3,6 +3,9 @@
 //! (cmux-platform `TurnEnds.ts`) before it widens the build to customers' machines. An update that
 //! settled says the build runs, not that a chat on it still gets an answer.
 //!
+//! A start another device asked for and this machine refused has no turn, so it is counted on its
+//! own, as a failed one of [`Kind::Device`]: that is how every such chat failed until cmux#88864.
+//!
 //! Counts and fixed words only: a kind of chat ([`Kind`]), how a turn ended, and a failure code of
 //! [`CODES`] (any other is `other`). No chat, person, model or text is kept or sent. They live in
 //! memory: `since`, when this daemon started, names the counts, so the Cloud adds a restarted
@@ -40,6 +43,8 @@ const CODES: &[&str] = &[
     "version.incompatible",
 ];
 const OTHER: &str = "other";
+/// What the sandbox's keeper starts its lines with.
+const KEEPER: &str = "remote sandbox keeper: ";
 /// The turn of the daemon before, cut by its end: it is no first turn after this start.
 const OUTCOME_UNKNOWN: &str = "outcome_unknown";
 /// How a refusal that names no code starts, and its code: a chat whose folder is gone, and a
@@ -105,6 +110,19 @@ impl TurnEnds {
         }
     }
 
+    /// A start another device asked for was refused with `error`. Only the refusals this machine
+    /// makes itself, not a wrong folder or model name.
+    fn start_refused(&mut self, error: &RpcError) {
+        let reason = crate::start_refusals::reason(error.data.as_ref());
+        let code = match code_of(&json!({"errorCode": reason, "error": error.message})) {
+            // The sandbox passed its own test and then did not start the agent.
+            OTHER if error.message.contains(KEEPER) => crate::start_refusals::REASON,
+            OTHER => return,
+            code => code,
+        };
+        *self.kinds.entry(Kind::Device).or_default().failed.entry(code).or_default() += 1;
+    }
+
     /// The report's block, on build `build` (`<short hash> <date>`). None for a build with no
     /// hash: nothing could be counted for it.
     fn block(&self, build: &str) -> Option<Value> {
@@ -149,6 +167,12 @@ impl Hub {
         let (created, device) = session.read_meta(|m| (m.created_at, m.remote_origin));
         let mut ends = self.cloud_report.turn_ends.lock().unwrap_or_else(|e| e.into_inner());
         ends.ended(&session.id, created, device, result);
+    }
+
+    /// Counts a start another device asked for that this machine refused (`session/new`).
+    pub(crate) fn count_refused_start(&self, error: &RpcError) {
+        let mut ends = self.cloud_report.turn_ends.lock().unwrap_or_else(|e| e.into_inner());
+        ends.start_refused(error);
     }
 
     /// The activity report's `turn_ends` block; None for a build with no hash.
