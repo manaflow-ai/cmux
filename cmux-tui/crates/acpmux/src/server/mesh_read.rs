@@ -259,8 +259,8 @@ pub(super) async fn run_read(
     picked.insert("sessionId".into(), json!(session.id));
     let mut params = Value::Object(picked);
     if m == READ_PART {
-        let id = asked.and_then(|p| p.get("id")).and_then(Value::as_str).unwrap_or_default();
-        let index = asked.and_then(|p| p.get("index")).and_then(Value::as_u64).unwrap_or(u64::MAX);
+        let id = asked.get("id").and_then(Value::as_str).unwrap_or_default();
+        let index = asked.get("index").and_then(Value::as_u64).unwrap_or(u64::MAX);
         let index = usize::try_from(index).unwrap_or(usize::MAX);
         return match hub.mesh_read_parts.part(id, &session.id, index, PART_BYTES) {
             Some(part) => Ok(json!({"part": part}).to_string()),

@@ -2249,6 +2249,8 @@ async fn dispatch_method(
                 interrupt: steer && flag("interrupt") == Some(true),
                 steer_now: steer && flag("steerNow") == Some(true),
                 interrupt_turn: None,
+                fallback_steer_seq: None,
+                from_queue_turn: None,
                 provenance,
                 // The peer's word only on a peer daemon's own link (`person_admitted`): a paired
                 // machine's client link is served as Peer too; its flag proves nothing.

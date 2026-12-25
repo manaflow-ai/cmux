@@ -89,7 +89,7 @@ pub(crate) async fn handle(hub: &std::sync::Arc<Hub>, params: &Value) -> Result<
             .map_err(RpcError::invalid_params)?;
         (profile, cfg.defaults_for(&meta.harness))
     };
-    let profile = hub.read_profile_for(&meta, &profile, &defaults.env).await?;
+    let profile = hub.spawn_profile_for(&meta, &profile, &defaults.env).await?;
     let is_antigravity = super::stream::is_antigravity_meta(&meta)
         || crate::config::derive_family(&meta.harness, &profile) == "antigravity";
     if is_antigravity {

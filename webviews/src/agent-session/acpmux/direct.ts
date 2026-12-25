@@ -17619,8 +17619,11 @@ export class AcpmuxDirectClient {
     this.forkCancelToken = cancelToken;
     this.emit();
     try {
+      const harness = target.harness;
       const local =
-        isLocalCmuxId(target.harness) && (await this.localInferenceRoute(target.harness, this.summary?.cwd));
+        harness !== undefined &&
+        isLocalCmuxId(harness) &&
+        (await this.localInferenceRoute(harness, this.summary?.cwd));
       const place = local ? "local" : target.harness === CLOUD_V2_HARNESS ? "cloud" : undefined;
       const inferenceMode = place && cloudInference.modeFor(place, target.model);
       const result = await this.request(FORK_OP, {

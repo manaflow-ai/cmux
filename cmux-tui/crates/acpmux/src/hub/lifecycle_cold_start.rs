@@ -593,7 +593,7 @@ impl Hub {
         // A fresh OpenCode fork: its own agent forks the chat's agent session now
         // (`fork_own_process.rs`). One that fails starts a new session fed the fork's transcript.
         let own_fork = if existing.is_none() && session.agent_fork_parent().is_some() {
-            let mut params = self.acp_params(id, &meta, profile, None, &child, ca, &init).await;
+            let mut params = self.acp_params(id, &meta, profile, None, &child, ca, &init);
             attach_cloud_v2_chat_id(&mut params, &session.id, &family);
             self.fork_in_own_process(session, &child, params).await
         } else {
@@ -651,7 +651,7 @@ impl Hub {
                     super::load_history::collect(session);
                 }
                 let mut params =
-                    self.acp_params(id, &meta, profile, Some(&sid), &child, ca, &init).await;
+                    self.acp_params(id, &meta, profile, Some(&sid), &child, ca, &init);
                 attach_cloud_v2_chat_id(&mut params, &session.id, &family);
                 session.loading.store(true, Ordering::SeqCst);
                 let res = if use_resume {
@@ -722,7 +722,7 @@ impl Hub {
         let loaded = forked_here || loaded;
         if !loaded {
             let had_history = session.read_meta(|m| m.agent_session_id.clone()).is_some();
-            let mut params = self.acp_params(id, &meta, profile, None, &child, ca, &init).await;
+            let mut params = self.acp_params(id, &meta, profile, None, &child, ca, &init);
             attach_cloud_v2_chat_id(&mut params, &session.id, &family);
             // The new session keeps cmux's rules, for a harness that takes them with it.
             let rules = crate::context_inventory::sends_session_rules(&params);

@@ -97,13 +97,34 @@ pub(super) fn start_unsupported(peer: &str) -> RpcError {
     .with_data(serde_json::json!({"reason": "peer.fork_subagent_unsupported", "peer": peer}))
 }
 
-/// Whether `session/fork` params ask for a switch onto another harness.
+/// Whether `session/fork` params ask for a switch onto another harness or account route.
 pub(super) fn asks_retarget(params: &Value) -> bool {
     params.pointer("/_meta/acpmux/harness").is_some_and(|v| !v.is_null())
+        || params.pointer("/_meta/acpmux").and_then(Value::as_object)
+            .is_some_and(|m| m.contains_key("routeId"))
 }
 
 /// The harness a `session/fork` forks onto (`_meta.acpmux.harness`, with `model`): a pick of
 /// another harness's model in a started chat, at its next send (`hub/fork.rs` `Retarget`).
+pub(super) fn retarget_for(
+    params: &Value,
+    origin: Origin,
+    remote: bool,
+    is_person: bool,
+) -> Result<Option<crate::hub::Retarget>, RpcError> {
+    let out = retarget(params)?;
+    if out.as_ref().is_some_and(|r| r.route.is_some()) && origin.web_class() {
+        return Err(RpcError::invalid_params(
+            "routes are changed only from the local app or the unix socket, never from a remote WebSocket connection or a peer",
+        ));
+    }
+    Ok(out.map(|r| crate::hub::Retarget {
+        remote,
+        person: is_person && !origin.web_class(),
+        ..r
+    }))
+}
+
 pub(super) fn retarget(params: &Value) -> Result<Option<crate::hub::Retarget>, RpcError> {
     let text = |key: &str| -> Result<Option<String>, RpcError> {
         match params.pointer(&format!("/_meta/acpmux/{key}")) {
@@ -125,9 +146,29 @@ pub(super) fn retarget(params: &Value) -> Result<Option<crate::hub::Retarget>, R
             "_meta.acpmux.model must be one model id (ASCII letters, digits and ._-/:@[]+, not starting with -, or a DeepSeek model pair)",
         ));
     }
-    // A model with no harness starts the fork on that model of the chat's own harness
-    // (`fork_subagent::ForkStart`), not a switch.
-    Ok(harness.map(|harness| crate::hub::Retarget { harness, model, remote: false, person: false }))
+    let route = match params.pointer("/_meta/acpmux")
+        .and_then(Value::as_object)
+        .and_then(|m| m.get("routeId"))
+    {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(s)) if !s.trim().is_empty() && s.len() <= 256 => Some(Some(s.clone())),
+        Some(_) => return Err(RpcError::invalid_params(
+            "_meta.acpmux.routeId must be a nonempty string of at most 256 bytes, or null",
+        )),
+    };
+    // A model with no harness (and no route switch) starts the fork on that model of the chat's
+    // own harness (`fork_subagent::ForkStart`), not a switch.
+    if harness.is_none() && route.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(crate::hub::Retarget {
+        harness: harness.unwrap_or_default(),
+        model,
+        route,
+        remote: false,
+        person: false,
+    }))
 }
 
 /// The earlier turn a `session/fork` from `acp.session.fork` forks through.

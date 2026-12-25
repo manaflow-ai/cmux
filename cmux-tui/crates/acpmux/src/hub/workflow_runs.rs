@@ -158,7 +158,7 @@ impl Hub {
             (profile, config.defaults_for(&meta.harness))
         };
         let mut profile = self
-            .read_profile_for(meta, &profile, &defaults.env)
+            .spawn_profile_for(meta, &profile, &defaults.env)
             .await
             .map_err(|error| anyhow::anyhow!(error.message))?;
         tokio::task::spawn_blocking(move || {

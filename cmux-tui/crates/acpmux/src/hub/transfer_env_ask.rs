@@ -119,7 +119,7 @@ impl Hub {
                 Err(_) => return Vec::new(),
             }
         };
-        let Ok(profile) = self.read_profile_for(&meta, &profile, &defaults.env).await else {
+        let Ok(profile) = self.spawn_profile_for(&meta, &profile, &defaults.env).await else {
             return Vec::new();
         };
         crate::session_manifest::env_lacking(&asked, &profile.env)

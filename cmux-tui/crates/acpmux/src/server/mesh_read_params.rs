@@ -24,6 +24,9 @@ const EVENT_PARAMS: &[&str] = &[
 fn crossing(m: &str) -> &'static [&'static str] {
     match m {
         _ if pages(m) => EVENT_PARAMS,
+        method::MUX_INFO => {
+            &[crate::server::peer_forward::ROW_WILL_DO, "waitLogs", "omitTimeBreakdown"]
+        }
         method::MUX_HISTORY => &["limit"],
         method::MUX_SESSION_SEARCH => &["query", "role", "sinceMs", "limit", "withTurnTime"],
         method::MUX_RENAME => &["newName", "to", "newHandle"],

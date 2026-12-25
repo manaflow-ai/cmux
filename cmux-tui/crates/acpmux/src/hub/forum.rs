@@ -325,7 +325,7 @@ impl Hub {
                 Err(_) => return false,
             }
         };
-        let Ok(profile) = self.read_profile_for(&m, &profile, &defaults.env).await else {
+        let Ok(profile) = self.spawn_profile_for(&m, &profile, &defaults.env).await else {
             return false;
         };
         // Claude Code alone reads `--strict-mcp-config` (`hub/tools.rs`).

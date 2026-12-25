@@ -5,6 +5,7 @@ use super::*;
 use crate::claude_cloud_auth::cloud_without_route as no_route;
 
 mod legacy_harness_state;
+mod requirements;
 mod session_settings;
 
 use crate::config::check_preset_args;
@@ -284,12 +285,11 @@ impl Hub {
         }
         if meta.remote_origin {
             let cfg = self.config.read().await;
-            super::resolve::admit_remote_profile(
+            super::resolve::admit_remote_profile_for_meta(
                 &cfg,
-                &meta.harness,
+                meta,
                 &mut p,
                 defaults_env,
-                Some(meta.cwd.as_path()),
             )?;
         }
         let home = dirs::home_dir().unwrap_or_default();
