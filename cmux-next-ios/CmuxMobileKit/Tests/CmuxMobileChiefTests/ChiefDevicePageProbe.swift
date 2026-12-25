@@ -28,17 +28,17 @@ extension ChiefDevicePageRefreshTests {
     @Test(.timeLimit(.minutes(20))) func probeManyVisits() async throws {
         let cores = ProcessInfo.processInfo.activeProcessorCount
         for (name, old, load, trip, fault, times) in [
-            ("old quiet", true, false, 0, 0, 5), ("new quiet", false, false, 0, 0, 5),
-            ("old busy", true, true, 0, 0, 20), ("new busy", false, true, 0, 0, 20),
-            ("old slow-link", true, false, 250, 0, 2), ("new slow-link", false, false, 250, 0, 2),
-            ("new fault redraws-every-message", false, false, 0, 1, 1), ("new fault never-shows-some", false, false, 0, 2, 1),
+            ("old slow-link", true, false, 250, 0, 3), ("new slow-link", false, false, 250, 0, 3),
+            ("new fault redraws-every-message", false, false, 0, 1, 1),
+            ("old busy", true, true, 0, 0, 25), ("new busy", false, true, 0, 0, 25),
+            ("new fault never-shows-some", false, false, 0, 2, 1),
         ] {
             var green = 0
             for _ in 0..<times {
                 Self.probeOld = old; chiefProbeFault = fault
                 Self.probeShape = trip == 0 ? nil : .init(roundTrip: .milliseconds(trip), bytesPerSecond: 50_000_000)
                 let stop = ProbeStop()
-                if load { for _ in 0..<(cores * 3) { Task.detached(priority: .userInitiated) { while !stop.on { let end = Date().addingTimeInterval(0.08); while Date() < end {}; await Task.yield() } } } }
+                if load { for _ in 0..<(cores * 3) { let t = Thread { while !stop.on {} }; t.qualityOfService = .userInitiated; t.start() } }
                 let start = ContinuousClock.now
                 await withKnownIssue(isIntermittent: true) {
                     let pages = try await Self.probeVisit()
