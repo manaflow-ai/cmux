@@ -94,7 +94,7 @@ def lane_host_violations(
     violations: dict[tuple[str, str], list[str]] = {}
     for wf_name, doc in docs.items():
         for job_id, job in ((doc or {}).get("jobs") or {}).items():
-            if not isinstance(job, dict) or "runs-on" not in job:
+            if not isinstance(job, dict):
                 continue
             labels, _unresolved = workflow_jobs.runs_on_values(job, wf_name, tree)
             if LANE_HOST_LABEL not in labels:
@@ -126,7 +126,7 @@ class LaneHostHeavyJobs(unittest.TestCase):
             jobs = docs[name]["jobs"]
             for job_id in ids:
                 with self.subTest(f"{name}#{job_id}"):
-                    runs_on = str(jobs[job_id]["runs-on"])
+                    runs_on = workflow_jobs.runs_on(jobs[job_id])
                     self.assertIn(POOL_ASK, runs_on)
                     self.assertNotRegex(runs_on, r"'cmux-fleet-linux-x64' }}")
 
@@ -141,7 +141,7 @@ class LaneHostHeavyJobs(unittest.TestCase):
                     continue
                 seen += 1
                 with self.subTest(f"{name}#{job_id}"):
-                    self.assertIsNone(BARE.search(str(job.get("runs-on", ""))),
+                    self.assertIsNone(BARE.search(workflow_jobs.runs_on(job)),
                                       f"runs docker on bare cmux-fleet-linux-x64; ask for {POOL_ASK}")
         self.assertGreater(seen, 5, "the docker-step scan found the deploy jobs")
 

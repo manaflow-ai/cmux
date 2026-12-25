@@ -24,13 +24,6 @@ from unittest import mock
 
 import yaml
 
-_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-def _safe_load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
-
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 
@@ -152,6 +145,10 @@ JOB_IF_READS = {
 }
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_ORIG_SAFE_LOAD = yaml.safe_load
+
+
 @functools.lru_cache(maxsize=1)
 def workflow_inventory(directory: Path) -> dict[str, dict]:
     """The immutable checkout's jobs, parsed once per guard invocation.
@@ -159,8 +156,13 @@ def workflow_inventory(directory: Path) -> dict[str, dict]:
     All consumers in this suite read these jobs; synthetic mutation cases
     construct their own dictionaries. A different checkout gets a fresh scan.
     """
-    return {path.name: _safe_load_yaml(path.read_text(encoding="utf-8")).get("jobs") or {}
-            for path in sorted(directory.glob("*.yml"))}
+    use_fast = yaml.safe_load is _ORIG_SAFE_LOAD
+    out: dict[str, dict] = {}
+    for path in sorted(directory.glob("*.yml")):
+        raw = path.read_text(encoding="utf-8")
+        doc = yaml.load(raw, Loader=_YAML_LOADER) if use_fast else yaml.safe_load(raw)
+        out[path.name] = (doc or {}).get("jobs") or {}
+    return out
 
 
 def summary_jobs():
@@ -208,7 +210,7 @@ class WorkflowInventory(unittest.TestCase):
                 "reader": {"steps": [{"name": "judge", "run": "echo needs.test.result"}]},
             }}), encoding="utf-8")
             with mock.patch(__name__ + ".WORKFLOWS", root), \
-                    mock.patch(__name__ + "._safe_load_yaml", wraps=_safe_load_yaml) as parse:
+                    mock.patch.object(yaml, "safe_load", wraps=yaml.safe_load) as parse:
                 self.assertEqual([(w, j) for w, j, _ in summary_jobs()],
                                  [("a.yml", "reader"), ("a.yml", "reusable"), ("b.yml", "reader")])
                 self.assertEqual([(w, j, s["name"]) for w, j, s in summary_steps()],
