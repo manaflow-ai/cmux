@@ -5,7 +5,7 @@
 use crate::{fsio, json, log::Error, row::MAX_ROW_TEXT};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 /// The checkpoint stores these references, never a spilled field's contents.
@@ -320,8 +320,10 @@ impl Blobs {
         fsio::sync(&OpenOptions::new().write(true).create(true).truncate(false).open(witness)?)?;
         fsio::sync_dir(&self.open)?;
         let temporary = self.open.join(format!("{}-settling", body.row));
-        let mut file = File::create(&temporary)?;
-        self.write_body(body, &mut file)?;
+        let file = File::create(&temporary)?;
+        let mut writer = BufWriter::with_capacity(16 * 1024, file);
+        self.write_body(body, &mut writer)?;
+        let file = writer.into_inner().map_err(|e| Error::Io(e.into_error()))?;
         fsio::sync(&file)?;
         fs::rename(temporary, self.dir.join(body.row.to_string()))?;
         fsio::sync_dir(&self.dir)?;

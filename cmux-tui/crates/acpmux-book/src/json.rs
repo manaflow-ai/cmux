@@ -5,6 +5,12 @@
 /// Nesting deeper than this is refused (a body is a few levels deep).
 const MAX_DEPTH: u32 = 64;
 
+const SWAR_LO: u64 = 0x0101_0101_0101_0101;
+const SWAR_HI: u64 = 0x8080_8080_8080_8080;
+const SWAR_SP: u64 = 0x2020_2020_2020_2020;
+const SWAR_QUOTE: u64 = SWAR_LO * (b'"' as u64);
+const SWAR_SLASH: u64 = SWAR_LO * (b'\\' as u64);
+
 /// Whether `text` is exactly one JSON value with no whitespace outside its strings.
 pub(crate) fn is_compact_value(text: &str) -> bool {
     let mut cursor = Cursor { bytes: text.as_bytes(), at: 0 };
@@ -17,14 +23,17 @@ struct Cursor<'a> {
 }
 
 impl Cursor<'_> {
+    #[inline]
     fn peek(&self) -> Option<u8> {
         self.bytes.get(self.at).copied()
     }
 
+    #[inline]
     fn bump(&mut self) {
         self.at = self.at.saturating_add(1);
     }
 
+    #[inline]
     fn eat(&mut self, byte: u8) -> bool {
         if self.peek() == Some(byte) {
             self.bump();
@@ -95,31 +104,55 @@ impl Cursor<'_> {
             return false;
         }
         loop {
-            match self.peek() {
-                None => return false,
-                Some(b'"') => {
-                    self.bump();
-                    return true;
+            // SWAR fast scan: advance 8 plain bytes at a time while none is < 0x20, '"' or '\\'.
+            let rest = self.bytes.get(self.at..).unwrap_or_default();
+            let mut adv = 0usize;
+            for chunk in rest.chunks_exact(8) {
+                let Ok(arr): Result<[u8; 8], _> = chunk.try_into() else { break };
+                let w = u64::from_ne_bytes(arr);
+                let q = w ^ SWAR_QUOTE;
+                let s = w ^ SWAR_SLASH;
+                let special = ((w.wrapping_sub(SWAR_SP) & !w)
+                    | (q.wrapping_sub(SWAR_LO) & !q)
+                    | (s.wrapping_sub(SWAR_LO) & !s))
+                    & SWAR_HI;
+                if special != 0 {
+                    break;
                 }
-                Some(b'\\') => {
-                    self.bump();
-                    match self.peek() {
-                        Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => self.bump(),
-                        Some(b'u') => {
-                            self.bump();
-                            for _ in 0..4 {
-                                if !self.peek().is_some_and(|byte| byte.is_ascii_hexdigit()) {
-                                    return false;
-                                }
-                                self.bump();
-                            }
-                        }
-                        _ => return false,
+                adv += 8;
+            }
+            self.at = self.at.saturating_add(adv);
+            loop {
+                match self.peek() {
+                    None => return false,
+                    Some(b'"') => {
+                        self.bump();
+                        return true;
                     }
+                    Some(b'\\') => {
+                        self.bump();
+                        match self.peek() {
+                            Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => {
+                                self.bump();
+                                break;
+                            }
+                            Some(b'u') => {
+                                self.bump();
+                                for _ in 0..4 {
+                                    if !self.peek().is_some_and(|byte| byte.is_ascii_hexdigit()) {
+                                        return false;
+                                    }
+                                    self.bump();
+                                }
+                                break;
+                            }
+                            _ => return false,
+                        }
+                    }
+                    // A raw control character is not JSON; it would also break a line-framed reader.
+                    Some(byte) if byte < 0x20 => return false,
+                    Some(_) => self.bump(),
                 }
-                // A raw control character is not JSON; it would also break a line-framed reader.
-                Some(byte) if byte < 0x20 => return false,
-                Some(_) => self.bump(),
             }
         }
     }
