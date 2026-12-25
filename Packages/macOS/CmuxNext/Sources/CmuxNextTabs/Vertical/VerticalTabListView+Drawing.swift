@@ -31,6 +31,7 @@ extension VerticalTabListView {
                     let rect = viewRect(pane.frame)
                     VerticalTabDrawCache.fillRoundedRect(ctx, rect, radius: metrics.cornerRadius, color: stepCG)
                     if let rimCG {
+                        // The `group` surface role's rim, a hairline inset half a pixel so it stays inside the pane.
                         VerticalTabDrawCache.strokeRoundedRect(ctx, rect.insetBy(dx: inset, dy: inset),
                                                                radius: metrics.cornerRadius - inset, lineWidth: 1 / pass.scale, color: rimCG)
                     }
@@ -205,6 +206,9 @@ extension VerticalTabListView {
             VerticalTabDrawCache.fillRoundedRect(pass.ctx, frame, radius: metrics.cornerRadius, color: pass.hoverFill.cgColor)
         }
         let chevron = Metrics.smallIconSize, pillHeight = max(Metrics.space5, frame.height - 2 * Metrics.space1)
+        // The rows' own face and size at the regular weight (`Typography.body`, as the tab titles under it), as the
+        // sidebar's group headers (`SidebarStyle.groupHeaderFont`): it was the smaller caption face (Leo 2026-11-05: "this
+        // strange font of the group on the side"). The color sets the group apart, not a different face.
         let iconSize = metrics.iconSize * 0.8, iconWidth = group.icon == nil ? 0 : iconSize + Metrics.space1
         let textWidth = group.name.isEmpty ? 0 : drawCache.untruncatedWidth(for: group.name, font: pass.bodyFont)
         let maxPill = max(pillHeight, frame.width - chevron - 2 * Metrics.space2)
@@ -231,6 +235,7 @@ extension VerticalTabListView {
     static var groupNameFont: NSFont { Typography.body }
 
     /// Paints a group header's pill (glass with its rim, or the solid fill) and returns the ink for its name and icon.
+    /// The row's own hover fill sits behind the pill, so the glass takes no hover step of its own.
     private func drawGroupPill(_ group: TabGroupItem, in pill: CGRect, pass: VerticalTabDrawPass) -> NSColor {
         let isUnnamedSquare = group.name.isEmpty && group.icon == nil
         let radius = isUnnamedSquare ? TabStripMetrics.groupSquareCornerRadius(side: pill.height) : pill.height / 2
@@ -242,6 +247,8 @@ extension VerticalTabListView {
         VerticalTabDrawCache.fillRoundedRect(ctx, pill, radius: radius, color: paint.fill.cgColor)
         let hairline = Metrics.lineWidth(1 / max(pass.scale, 1))
         if hairline > 0 {
+            // The rim: a hairline ring inside the pill, lit at the top (the `group` role's, as on the strip's chip);
+            // under Reduce Transparency a plain separator hairline.
             let inner = pill.insetBy(dx: hairline, dy: hairline)
             let ring = CGMutablePath()
             ring.addPath(VerticalTabDrawCache.roundedRectPath(pill, radius: radius))
