@@ -52,7 +52,7 @@ public final class RemoteTerminalNames {
 
     /// Until the session has no ask open: a change of its terminals asks again for those without a name.
     private func follow(_ session: String, on daemon: DaemonService) {
-        guard following[session] == nil else { return }
+        return
         let events = daemon.store.sideEvents
         let token = events.subscribe { [weak self] event in
             guard case .terminalRegistryChanged = event, let self else { return }
