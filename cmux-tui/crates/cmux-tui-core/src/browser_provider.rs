@@ -290,7 +290,7 @@ mod tests {
         let (done_tx, done_rx) = std::sync::mpsc::channel();
 
         let reg_bg = Arc::clone(&registry);
-        let tab_bg = tab.clone();
+        let tab_bg = tab;
         let canceled_bg = Arc::clone(&canceled);
         let waiter = std::thread::spawn(move || {
             let _ = started_tx.send(());
