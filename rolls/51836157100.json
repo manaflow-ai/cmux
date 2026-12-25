@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51836157100",
+  "recorded_at": "2026-12-25T19:37:29Z",
+  "reason": "cmux-tui 41901ec1d799 changes the image's cmux-tui (pinned 8e9285547485)",
+  "dry_run": false,
+  "cmux_tui": "41901ec1d799b415d5c18b69cba7b255fd5003fd",
+  "fixes": [
+    {
+      "sha": "3312b879d237da3b7ec4716a11db7b9a2ce65ec8",
+      "mergedAt": "2026-12-25T19:08:11Z",
+      "subject": "perf(cmux-intent): eliminate close_matches DP allocs, walk Options maps, and repair cloning (#89174)"
+    },
+    {
+      "sha": "9de32573830a51d1a7ecd6b127ef84ce7703088a",
+      "mergedAt": "2026-12-25T19:04:40Z",
+      "subject": "A Cloud tunnel hub that stops answering is replaced (#89042)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T19:37:29Z",
+    "snapshot_id": "sh-82915dfdbdbf4f098d011b497c49c64a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51836157100): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "64a3baad78b89cfa5d93cd5833ba92bf3473f41d",
+    "image": "cloud-native-auto-41901ec1-51836157100-1",
+    "revision": "ci-51836157100-1",
+    "at": "2026-12-25T19:37:29Z"
+  },
+  "rolled_back": false
+}
