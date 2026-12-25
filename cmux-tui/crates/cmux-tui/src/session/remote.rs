@@ -5112,6 +5112,53 @@ mod tests {
     }
 
     #[test]
+    fn deferred_colors_preserve_osc_dispatch_before_a_new_escape() {
+        for suffix in [b"\x1b[5 q".as_slice(), b"\x1b"] {
+            let (session, surface) = test_unleased_view_surface(7);
+            session.set_clipboard_surface(Some(7));
+            let output = |bytes: &[u8]| {
+                session.handle_line(json!({
+                    "event": "output", "surface": 7,
+                    "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+                }))
+            };
+            output(b"\x1b]52;c;YWJj");
+            session.handle_line(json!({
+                "event": "colors-changed", "surface": 7,
+                "cursor_style": "block", "cursor_blink": false,
+                "palette": {"196": "#010203"},
+            }));
+            output(suffix);
+            if suffix.len() == 1 {
+                output(b"[5 q");
+            }
+            assert_eq!(session.take_clipboard_write(7).as_deref(), Some("abc"));
+            let term = surface.term.lock().unwrap();
+            assert_eq!(term.effective_cursor_visual().unwrap(), (CursorShape::Bar, true));
+            assert_eq!(term.color_overrides().palette[196], parse_color("#010203"));
+        }
+    }
+
+    #[test]
+    fn deferred_colors_flush_after_malformed_utf8_without_another_frame() {
+        let (session, surface) = test_unleased_view_surface(7);
+        let output = |bytes: &[u8]| {
+            session.handle_line(json!({
+                "event": "output", "surface": 7,
+                "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            }))
+        };
+        output(b"\xe0");
+        session.handle_line(json!({
+            "event": "colors-changed", "surface": 7, "palette": {"196": "#112233"},
+        }));
+        output(b"\x80\x80ok");
+        let term = surface.term.lock().unwrap();
+        assert!(term.vt_stream_is_ground());
+        assert_eq!(term.color_overrides().palette[196], parse_color("#112233"));
+    }
+
+    #[test]
     fn deferred_colors_do_not_split_utf8_or_wait_for_a_second_open_sequence() {
         let (session, surface) = test_unleased_view_surface(7);
         let output = |bytes: &[u8]| {
