@@ -75,6 +75,37 @@ class BaseAutofixFinishes(unittest.TestCase):
         # A newer push still replaces a pending autofix, so at most one waits.
         self.assertFalse(DOC["jobs"]["autofix"]["concurrency"]["cancel-in-progress"])
 
+    def test_a_failed_repair_lands_the_others_and_ends_red(self):
+        # One failed repair (cargo fmt, 2026-12-21 to 12-25) ended the job before the commit, so nothing landed.
+        steps = DOC["jobs"]["autofix"]["steps"]
+        names = [s.get("name") for s in steps]
+        repair, push, red, marker = (names.index(n) for n in (
+            "Repair", "Push the repairs", "Name the repairs that failed", "Write the own-exports marker"))
+        self.assertTrue(repair < push < red < marker)
+        self.assertEqual(steps[red]["if"], "${{ !cancelled() }}")
+        for word in ("always()", "cancelled()", "failure()"):
+            self.assertNotIn(word, steps[marker]["if"], "the marker needs a green job, so the next run repeats a failed repair")
+
+        def run(index, cwd, temp):
+            env = {**os.environ, "RUNNER_TEMP": str(temp), "GITHUB_WORKSPACE": str(cwd), "GITHUB_SHA": "a" * 40,
+                   "GITHUB_STEP_SUMMARY": str(temp / "summary.md")}
+            return subprocess.run(["bash", "-c", steps[index]["run"]], cwd=cwd, env=env, capture_output=True, text=True)
+
+        for status, repair_code, red_code in ((0, 0, 0), (3, 0, 1), (1, 1, None)):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as folder:
+                cwd, temp = Path(folder) / "repo", Path(folder) / "temp"
+                (cwd / "scripts/cmux-next").mkdir(parents=True)
+                temp.mkdir()
+                script = cwd / "scripts/cmux-next/base-autofix-repair.sh"
+                named = "echo 'failed: cargo fmt in cmux-tui: broke'\n" if status == 3 else ""
+                script.write_text(f"#!/bin/sh\necho 'fixed: regenerated x'\n{named}exit {status}\n")
+                script.chmod(0o755)
+                self.assertEqual(run(repair, cwd, temp).returncode, repair_code)
+                if red_code is not None:
+                    done = run(red, cwd, temp)
+                    self.assertEqual(done.returncode, red_code, done.stderr)
+                    self.assertEqual("cargo fmt in cmux-tui: broke" in done.stdout, status == 3)
+
     def test_a_queued_mac_export_job_keeps_its_place(self):
         # 2026-10-21 11:15-11:36Z: with the Mac runners saturated, every run's Mac job waited minutes for a
         # runner and the next push replaced it while pending, so none ever started (no export after 02:14Z).
