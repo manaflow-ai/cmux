@@ -74,7 +74,7 @@ if release_build release; then
   # The object that defines the check (per-file or one per module, as the Release build's WMO emits).
   object=""
   while IFS= read -r -d '' candidate; do
-    if nm -U "$candidate" 2>>"$OUT/release-nm-errors.log" | grep -q 'assertBlockingAllowed'; then object="$candidate"; break; fi
+    if [[ "$(nm -U "$candidate" 2>>"$OUT/release-nm-errors.log" | grep -c 'assertBlockingAllowed')" -gt 0 ]]; then object="$candidate"; break; fi
   done < <(find "$scratch/release/Build" -name '*.o' -path '*CmuxNextCompat*' -print0)
   [[ -n "$object" ]] || fail "release: no CmuxNextCompat object defines assertBlockingAllowed"
   if [[ -n "$object" ]]; then
@@ -88,7 +88,7 @@ if release_build release; then
     fi
     # pthread_main_np is the check's only call: no CmuxNextCompat object of a Release build may need it.
     while IFS= read -r -d '' candidate; do
-      if nm -u "$candidate" 2>>"$OUT/release-nm-errors.log" | grep -q '_pthread_main_np'; then
+      if [[ "$(nm -u "$candidate" 2>>"$OUT/release-nm-errors.log" | grep -c '_pthread_main_np')" -gt 0 ]]; then
         fail "release: $(basename "$candidate") references pthread_main_np"
       fi
     done < <(find "$scratch/release/Build" -name '*.o' -path '*CmuxNextCompat*' -print0)

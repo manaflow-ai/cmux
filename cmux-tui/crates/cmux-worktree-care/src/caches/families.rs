@@ -150,10 +150,10 @@ pub fn families(layout: &Layout) -> Vec<Family> {
         kind: Kind::Regenerable,
         source: Source::ProjectedBuilds { roots: vec![projection] },
     });
-    for (name, root) in [
-        ("claude-transcripts", home.join(".claude/projects")),
-        ("codex-transcripts", home.join(".codex/sessions")),
-    ] {
+    let [claude, codex] = crate::transcripts::FAMILIES;
+    for (name, root) in
+        [(claude, home.join(".claude/projects")), (codex, home.join(".codex/sessions"))]
+    {
         list.push(crate::transcripts::family(name, root, transcript_days));
     }
     list

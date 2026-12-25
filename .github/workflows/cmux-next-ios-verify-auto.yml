@@ -603,7 +603,7 @@ jobs:
             echo "### cmux ios verify #$PR at ${SHA:0:12}: base-merge first (stale simulator tooling); nothing verified, cmux/ios-fast stays pending" >> "$GITHUB_STEP_SUMMARY"
             mark="<!-- cmux-ios-verify-base-merge-first $SHA -->"
             ctoken="${CMUX_IOS_VERIFY_POST_TOKEN:-$GH_TOKEN}"
-            if ! GH_TOKEN="$ctoken" gh api "repos/$REPO/issues/$PR/comments?per_page=100" --jq '.[].body' 2>/dev/null | grep -qF -- "$mark"; then
+            if [[ "$(GH_TOKEN="$ctoken" gh api "repos/$REPO/issues/$PR/comments?per_page=100" --jq '.[].body' 2>/dev/null | grep -cF -- "$mark")" == 0 ]]; then
               body="$mark
           **cmux ios verify: base-merge first** at \`${SHA:0:12}\`: this PR edits the simulator steps' harness (\`scripts/ci/cmux-next-ios-sim.sh\` or \`cmux_next_pair_e2e.py\`) and feat-cmux-next changed it too after this head forked; the steps run the head's copy, which the merge will not have. Nothing ran; \`cmux/ios-fast\` stays pending. Merge feat-cmux-next into this branch: the new head gets its own verify. ([run]($GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID))"
               GH_TOKEN="$ctoken" gh api "repos/$REPO/issues/$PR/comments" -f body="$body" >/dev/null 2>&1 \

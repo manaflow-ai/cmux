@@ -18,8 +18,8 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+BASE_TMP="$TMP"
 source "$ROOT/scripts/cmux-next/tests/lib/fake-clock.sh"
-fake_clock_install "$TMP/clock"
 fail=0
 check() { if eval "$1"; then echo "ok   $2"; else echo "FAIL $2"; fail=1; fi; }
 # git_q, and no background git maintenance in the scratch repositories.
@@ -64,46 +64,15 @@ takeover=$(git -C "$TMP/src" rev-parse HEAD)
 key=$(cd "$TMP/src" && python3 scripts/ci/cmux_tui_tree_key.py --version v2 HEAD)
 [[ "$(cd "$TMP/src" && python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$own")" == "$key" ]] || { echo "fixture: own and app differ" >&2; exit 1; }
 [[ "$(cd "$TMP/src" && python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$base")" != "$key" ]] || { echo "fixture: base has the key" >&2; exit 1; }
+base_key=$(cd "$TMP/src" && python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$base")
+# Snapshot post-app_again repo state (HEAD == $app, $app_again in git objects) for later groups.
+cp -R "$BASE_TMP/src" "$BASE_TMP/src_post"
+echo another-app > "$BASE_TMP/src_post/app.swift"
+git_q -C "$BASE_TMP/src_post" add app.swift; git_q -C "$BASE_TMP/src_post" commit -m app-again
+app_again=$(git -C "$BASE_TMP/src_post" rev-parse HEAD)
+git_q -C "$BASE_TMP/src_post" checkout "$app"
 
-# The CDN: https://cdn.test/cmux-tui/<path> serves $TMP/cdn/<path>; -f makes a miss exit 22,
-# -w '%{http_code}' prints 200 or 404.
-mkdir -p "$TMP/bin" "$TMP/cdn"
 real_curl=$(command -v curl)
-cat > "$TMP/bin/curl" <<SHIM
-#!/usr/bin/env bash
-out=""; url=""; code=""; fail=""; args=("\$@")
-for ((i = 0; i < \${#args[@]}; i++)); do
-  case "\${args[i]}" in
-    -o) out="\${args[i+1]}" ;;
-    -w) code=1 ;;
-    -f*|-*f) [[ "\${args[i]}" == -* && "\${args[i]}" != --* && "\${args[i]}" == *f* ]] && fail=1 ;;
-    https://cdn.test/*) url="\${args[i]}" ;;
-  esac
-done
-# A head_sha= runs query reads runs-<sha> beside the runs list (none when it is absent),
-# the way the API filters by commit.
-for a in "\$@"; do
-  if [[ "\$a" == file://*head_sha=* ]]; then
-    want="\${a##*head_sha=}"; want="\${want%%&*}"; f="\${a%%\\?*}"; f="\${f#file://}-\$want"
-    if [[ -f "\$f" ]]; then cat "\$f"; else echo '{"total_count":0,"workflow_runs":[]}'; fi
-    exit 0
-  fi
-done
-if [[ -z "\$url" ]]; then exec "$real_curl" "\$@"; fi
-path="$TMP/cdn/\${url#https://cdn.test/cmux-tui/}"; path="\${path%%\\?*}"
-if [[ ! -f "\$path" ]]; then
-  [[ -n "\$fail" ]] && exit 22
-  [[ -n "\$code" ]] && printf 404
-  exit 0
-fi
-if [[ -n "\$out" ]]; then cp "\$path" "\$out"; else cat "\$path"; fi
-[[ -n "\$code" ]] && printf 200
-exit 0
-SHIM
-chmod +x "$TMP/bin/curl"
-runs_dir="$TMP/api/repos/o/r/actions/workflows/cmux-tui-artifacts.yml"
-mkdir -p "$runs_dir"
-set_runs() { printf '%s\n' "$1" > "$runs_dir/runs"; }
 no_runs='{"total_count":0,"workflow_runs":[]}'
 active_run="{\"total_count\":1,\"workflow_runs\":[{\"id\":1,\"status\":\"in_progress\",\"head_sha\":\"$own\",\"head_branch\":\"feat-cmux-next\"}]}"
 sha_of() { printf '%s' "$1" | sha256sum | awk '{print $1}'; }
@@ -119,15 +88,90 @@ publish_tree() {
   printf '{"commit":"%s","key":"%s"}\n' "$1" "$key" > "$TMP/cdn/tree/$key/source.json"
 }
 reset_cdn() { rm -rf "$TMP/cdn"; mkdir -p "$TMP/cdn"; }
-env_common=(PATH="$TMP/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_API_URL="file://$TMP/api" GH_TOKEN=t
-  CMUX_TUI_PIN_BASE=https://cdn.test/cmux-tui CMUX_TUI_DOWNLOAD_ATTEMPTS=1)
+set_runs() { printf '%s\n' "$1" > "$runs_dir/runs"; }
 client() { # <candidates...> -> out, status, took
   local started; started=$(date +%s); status=0
   out=$(cd "$TMP/src" && env "${env_common[@]}" CMUX_TUI_TREE_CLIENT_WAIT_SECONDS=600 CMUX_TUI_TREE_CLIENT_POLL_SECONDS=20 \
     CMUX_TUI_TREE_CLIENT_RUN_CHECK_SECONDS=120 bash scripts/cmux-next/await-tree-client.sh "$key" "$@" 2>"$TMP/err") || status=$?
   took=$(( $(date +%s) - started ))
 }
+ago() { date -u -d "@$(( $(awk '{ printf "%d", $1 }' "$FAKE_CLOCK_FILE") - $1 ))" +%Y-%m-%dT%H:%M:%SZ; }
+jobs_file() { mkdir -p "$TMP/api/repos/o/r/actions/runs/$1"; printf '%s\n' "$2" > "$TMP/api/repos/o/r/actions/runs/$1/jobs"; }
+own_run() { printf '%s\n' "{\"total_count\":1,\"workflow_runs\":[{\"id\":$2,\"status\":\"in_progress\",\"run_attempt\":${3:-1},\"head_sha\":\"$1\",\"head_branch\":\"feat-cmux-next\",\"created_at\":\"2023-11-14T22:00:00Z\"}]}" > "$runs_dir/runs-$1"; }
+failed_jobs='{"jobs":[{"name":"build / build aarch64-apple-darwin","status":"in_progress","runner_name":"mac-1","created_at":"2023-11-14T22:00:00Z"},{"name":"build-linux / build aarch64-unknown-linux-musl","status":"completed","conclusion":"failure","runner_name":"bs-1","created_at":"2023-11-14T22:00:00Z"}]}'
+preflight_failed='{"jobs":[{"name":"cmux-tui tree preflight","status":"completed","conclusion":"failure","runner_name":"linux-1","created_at":"2023-11-14T22:00:00Z"}]}'
+completed_run() {
+  own_run "$1" "$2" "${3:-3}"
+  python3 - "$runs_dir/runs-$1" <<'JSON'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["workflow_runs"][0].update(status="completed", conclusion="failure")
+with open(p, "w") as f:
+    json.dump(d, f)
+JSON
+}
 
+# Isolate each worker group with its own fake clock, CDN, API files, and src copy so
+# independent cases can run side by side while replaying stdout in exact original order.
+init_worker() {
+  TMP="$1"
+  mkdir -p "$TMP/bin" "$TMP/cdn" "$TMP/api"
+  cp -R "$2" "$TMP/src"
+  fake_clock_install "$TMP/clock"
+  cat > "$TMP/bin/curl" <<SHIM
+#!/usr/bin/env bash
+out=""; url=""; code=""; fail=""; args=("\$@")
+for ((i = 0; i < \${#args[@]}; i++)); do
+  case "\${args[i]}" in
+    -o) out="\${args[i+1]}" ;;
+    -w) code=1 ;;
+    -f*|-*f) [[ "\${args[i]}" == -* && "\${args[i]}" != --* && "\${args[i]}" == *f* ]] && fail=1 ;;
+    https://cdn.test/*) url="\${args[i]}" ;;
+  esac
+done
+for a in "\$@"; do
+  if [[ "\$a" == file://*head_sha=* ]]; then
+    want="\${a##*head_sha=}"; want="\${want%%&*}"; f="\${a%%\?*}"; f="\${f#file://}-\$want"
+    if [[ -f "\$f" ]]; then cat "\$f"; else echo '{"total_count":0,"workflow_runs":[]}'; fi
+    exit 0
+  fi
+done
+if [[ -z "\$url" ]]; then exec "$real_curl" "\$@"; fi
+path="$TMP/cdn/\${url#https://cdn.test/cmux-tui/}"; path="\${path%%\?*}"
+if [[ ! -f "\$path" ]]; then
+  [[ -n "\$fail" ]] && exit 22
+  [[ -n "\$code" ]] && printf 404
+  exit 0
+fi
+if [[ -n "\$out" ]]; then cp "\$path" "\$out"; else cat "\$path"; fi
+[[ -n "\$code" ]] && printf 200
+exit 0
+SHIM
+  chmod +x "$TMP/bin/curl"
+  runs_dir="$TMP/api/repos/o/r/actions/workflows/cmux-tui-artifacts.yml"
+  mkdir -p "$runs_dir"
+  env_common=(PATH="$TMP/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_API_URL="file://$TMP/api" GH_TOKEN=t
+    CMUX_TUI_PIN_BASE=https://cdn.test/cmux-tui CMUX_TUI_DOWNLOAD_ATTEMPTS=1)
+  fail=0
+}
+
+available_cpus() {
+  if [[ -r /sys/fs/cgroup/cpu.max ]]; then
+    local quota period
+    read -r quota period < /sys/fs/cgroup/cpu.max || true
+    if [[ "${quota:-}" != "max" && "${quota:-0}" =~ ^[0-9]+$ && "${period:-0}" =~ ^[0-9]+$ && "${period:-0}" -gt 0 ]]; then
+      local c=$(( (quota + period - 1) / period ))
+      (( c < 1 )) && c=1
+      echo "$c"
+      return
+    fi
+  fi
+  (nproc || sysctl -n hw.ncpu) 2>/dev/null || echo 4
+}
+
+group_1() {
+  init_worker "$BASE_TMP/w1" "$BASE_TMP/src"
 # 1. The tree is published: its publisher, whatever the candidates say.
 reset_cdn; set_runs "$no_runs"; publish_tree "$own"; publish_manifest "$own"; publish_manifest "$app"
 client "$own" "$app"
@@ -183,6 +227,11 @@ reset_cdn; set_runs "$no_runs"; own_run "$own" 7 1; jobs_file 7 "$failed_jobs"
 client "$own" "$app"
 check '[[ $status == 1 && $took -ge 600 ]] && grep -q "is building tree" "$TMP/err"' "a failed build that a retry will re-run keeps the wait (took $took s)"
 
+  return "$fail"
+}
+
+group_2() {
+  init_worker "$BASE_TMP/w2" "$BASE_TMP/src"
 # A failed primary macOS leg is rebuilt by build-darwin-fallback: not final either.
 reset_cdn; set_runs "$no_runs"; own_run "$own" 8 3
 jobs_file 8 '{"jobs":[{"name":"build / build aarch64-apple-darwin","status":"completed","conclusion":"failure","runner_name":"mac-1","created_at":"2023-11-14T22:00:00Z"}]}'
@@ -212,6 +261,11 @@ check '[[ $status == 1 && $took -lt 120 ]] && grep -q "not holding this job for 
 status=0; (cd "$TMP/src" && env "${env_common[@]}" CMUX_TUI_TREE_CLIENT_REBUILD_ENDS=yes bash scripts/cmux-next/await-tree-client.sh "$key" "$own" 2>/dev/null) || status=$?
 check '[[ $status == 2 ]]' "a malformed rebuild-ends switch is a usage error"
 
+  return "$fail"
+}
+
+group_3() {
+  init_worker "$BASE_TMP/w3" "$BASE_TMP/src"
 # With CMUX_TUI_TREE_CLIENT_FAILED_ENDS=1 (the signer's bundle step, fallback tree in hand) a completed
 # run that failed on an earlier attempt ends the wait at its first check, not a second one for a retry
 # (NIGHTLY 46146914237 held the signing Mac 254 s for that second look). Without it, two checks.
@@ -267,6 +321,11 @@ check '[[ $status == 1 && $took -ge 600 && $took -lt 700 ]] && ! grep -q "waitin
 : > "$FAKE_CLOCK_EVENTS"  # the 960 s upload this wait never reached must not land in a later case
 rm -f "$runs_dir/runs-$own"
 
+  return "$fail"
+}
+
+group_4() {
+  init_worker "$BASE_TMP/w4" "$BASE_TMP/src"
 reset_cdn; set_runs "$no_runs"; own_run "$own" 4
 jobs_file 4 '{"jobs":[{"name":"build / build aarch64-apple-darwin","status":"in_progress","runner_name":"mac-1","created_at":"'"$(ago 1000)"'"},{"name":"build / build aarch64-unknown-linux-musl","status":"queued","runner_name":null,"labels":["blacksmith-16vcpu-ubuntu-2404"],"created_at":"'"$(ago 1000)"'"}]}'
 client "$own" "$app"
@@ -319,6 +378,11 @@ fake_clock_at 60 "cp '$TMP/active-retry' '$runs_dir/runs-$own'"
 client "$own" "$app"
 check '[[ $status == 1 && $took -ge 600 ]] && grep -q "is building tree" "$TMP/err"' "an active retry clears a completed preflight failure during grace (took $took s)"
 
+  return "$fail"
+}
+
+group_5() {
+  init_worker "$BASE_TMP/w5" "$BASE_TMP/src"
 for attempt in 1 2; do
   reset_cdn; set_runs "$no_runs"; own_run "$own" 12 "$attempt"; jobs_file 12 "$preflight_failed"
   client "$own" "$app"
@@ -331,7 +395,7 @@ client "$own" "$app"
 check '[[ $status == 1 && $took -ge 600 ]] && grep -q "is building tree" "$TMP/err"' "a preflight queued under the stall bound keeps the wait (took $took s)"
 
 # The failed owner is passed over for another same-key run that is building.
-reset_cdn; own_run "$own" 3 3
+reset_cdn; own_run "$own" 3 3; jobs_file 3 "$failed_jobs"
 set_runs "{\"total_count\":2,\"workflow_runs\":[{\"id\":3,\"status\":\"in_progress\",\"head_sha\":\"$own\",\"head_branch\":\"feat-cmux-next\"},{\"id\":6,\"status\":\"in_progress\",\"head_sha\":\"$app\",\"head_branch\":\"feat-cmux-next\"}]}"
 own_run "$app" 6
 jobs_file 6 '{"jobs":[{"name":"cmux-tui tree preflight","status":"in_progress","runner_name":"linux-6"}]}'
@@ -339,6 +403,11 @@ client "$own"
 check '[[ $status == 1 && $took -ge 600 ]] && grep -q "run of ${app:0:12} is building tree" "$TMP/err"' "a failed owner is passed over for a same-key run that builds (took $took s)"
 rm -f "$runs_dir/runs-$own" "$runs_dir/runs-$app"; rm -rf "$TMP/api/repos/o/r/actions/runs"
 
+  return "$fail"
+}
+
+group_6() {
+  init_worker "$BASE_TMP/w6" "$BASE_TMP/src"
 # A stalled first alternate must not hide a second publisher that is building.
 echo another-app > "$TMP/src/app.swift"
 git_q -C "$TMP/src" add app.swift; git_q -C "$TMP/src" commit -m app-again
@@ -402,6 +471,11 @@ reset_cdn; publish_tree "$own"; publish_manifest "$own"
 client_once "$own" "$app"
 check '[[ $status == 0 && $out == "$own" ]]' "one look takes a published tree's publisher"
 
+  return "$fail"
+}
+
+group_7() {
+  init_worker "$BASE_TMP/w7" "$BASE_TMP/src_post"
 # The marker gate.
 marker() { # <commit> <key> <publishedBy>
   mkdir -p "$TMP/cdn/tree-commits"
@@ -596,6 +670,11 @@ for mode in ok skipped none failed running unreadable; do
   esac
 done
 
+  return "$fail"
+}
+
+group_8() {
+  init_worker "$BASE_TMP/w8" "$BASE_TMP/src_post"
 # The bundle step's choice (app-bundle-cmux-tui-client.sh), with the installer and the wait stubbed:
 # STUB_EXACT is what one look (WAIT_SECONDS=0) finds; STUB_WAIT_EXACT what a bounded wait (a set
 # WAIT_SECONDS) finds; STUB_LATE_EXACT what only a second wait finds (after a refused fallback);
@@ -739,5 +818,56 @@ rm -rf "$state"; bundle STUB_EXACT="$own"
 check '[[ $status == 0 ]] && grep -q "^await wait=240 " "$TMP/bundle-log"' \
   "a started_epoch without a running prefetch keeps the whole bound"
 rm -rf "$TMP/rt/cmux-tui-prefetch"
+
+  return "$fail"
+}
+
+groups=(group_1 group_2 group_3 group_4 group_5 group_6 group_7 group_8)
+max_jobs=$(available_cpus)
+[[ "$max_jobs" =~ ^[1-9][0-9]*$ ]] || max_jobs=4
+(( max_jobs > ${#groups[@]} )) && max_jobs=${#groups[@]}
+(( max_jobs > 8 )) && max_jobs=8
+if [[ "${NIGHTLY_TREE_AT_INSTALL_SERIAL:-0}" == "1" ]]; then
+  max_jobs=1
+fi
+
+if (( max_jobs <= 1 )); then
+  for g in "${groups[@]}"; do
+    set +e
+    ( "$g" )
+    rc=$?
+    set -e
+    (( rc != 0 )) && fail=1
+  done
+else
+  # Bash 3.2 compatible bounded parallelism (no wait -n, no associative arrays).
+  pids=()
+  rc_all=0
+  for idx in 0 1 2 3 4 5 6 7; do
+    g="${groups[$idx]}"
+    ( "$g" ) >"$BASE_TMP/$g.out" 2>"$BASE_TMP/$g.err" &
+    pids+=("$!")
+    while (( ${#pids[@]} >= max_jobs )); do
+      set +e
+      wait "${pids[0]}"
+      rc=$?
+      set -e
+      (( rc != 0 )) && rc_all=1
+      pids=("${pids[@]:1}")
+    done
+  done
+  for p in "${pids[@]}"; do
+    set +e
+    wait "$p"
+    rc=$?
+    set -e
+    (( rc != 0 )) && rc_all=1
+  done
+  for g in "${groups[@]}"; do
+    [[ -f "$BASE_TMP/$g.out" ]] && cat "$BASE_TMP/$g.out"
+    [[ -s "$BASE_TMP/$g.err" ]] && cat "$BASE_TMP/$g.err" >&2
+  done
+  (( rc_all != 0 )) && fail=1
+fi
 
 (( fail == 0 )) && echo "PASS: nightly tree at install" || { echo "FAIL: nightly tree at install"; exit 1; }

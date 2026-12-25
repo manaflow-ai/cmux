@@ -1,4 +1,5 @@
 import { SETTLING_SCROLLER_ATTRIBUTE, markScrolling } from "../../scrollers";
+import { createSharedResizeObserver } from "../../ui/sharedResizeObserver";
 import { growthPending } from "./composer/fieldGrowthEvent";
 
 // The composer box's trailing actions (Codex's bolt, steer's ↵, Stop, the mic and Send), measured
@@ -19,11 +20,16 @@ const PROPERTY = "--acpmux-actions-width";
 export function followActionsWidth(field: HTMLElement): (() => void) | undefined {
   const box = field.closest<HTMLElement>(".acpmux-composer-box");
   if (!box) return undefined;
+  const view = box.ownerDocument.defaultView;
   let actions: HTMLElement | null = null;
-  const apply = () => {
+  let lastValue = box.style.getPropertyValue(PROPERTY);
+  let mutationFrame = 0;
+  const apply = (checkStyleAttr = false) => {
     if (!actions?.isConnected) return;
     const value = `${Math.ceil(actions.getBoundingClientRect().width)}px`;
-    if (box.style.getPropertyValue(PROPERTY) === value) return;
+    if (checkStyleAttr) lastValue = box.style.getPropertyValue(PROPERTY);
+    if (lastValue === value) return;
+    lastValue = value;
     // The new padding rewraps the draft after this frame's own scrolls ran (a resize observer is
     // told after animation frames): a draft shown to its end, as a paste or typing at the end leaves
     // it, stays at its end.
@@ -31,16 +37,27 @@ export function followActionsWidth(field: HTMLElement): (() => void) | undefined
     box.style.setProperty(PROPERTY, value);
     if (atEnd) field.scrollTop = field.scrollHeight;
   };
-  // The one observer stops with the field (the cleanup below); it reads one box per change.
-  const observer = new ResizeObserver(apply);
-  const follow = () => {
+  // Shares the per-window ResizeObserver hub across composer fields; reads one box per change.
+  const observer = createSharedResizeObserver(() => apply(false));
+  const follow = (checkStyleAttr = false) => {
     const now = box.querySelector<HTMLElement>(ACTIONS);
     if (now !== actions) {
       if (actions) observer.unobserve(actions);
       actions = now;
       if (actions) observer.observe(actions);
     }
-    apply();
+    apply(checkStyleAttr);
+  };
+  const scheduleFollow = () => {
+    if (mutationFrame) return;
+    if (view?.requestAnimationFrame) {
+      mutationFrame = view.requestAnimationFrame(() => {
+        mutationFrame = 0;
+        if (box.isConnected) follow(true);
+      });
+    } else {
+      follow(true);
+    }
   };
   // The actions element can come after the field, or be replaced; and a write that cleared the
   // box's style (a field leaving the same box) is put back.
@@ -48,12 +65,16 @@ export function followActionsWidth(field: HTMLElement): (() => void) | undefined
     typeof MutationObserver === "function"
       ? new MutationObserver((records) => {
           // The prompt's own edits (every keystroke) are not the actions'.
-          if (records.some((record) => record.target === box || !field.contains(record.target))) follow();
+          if (records.some((record) => record.target === box || !field.contains(record.target))) scheduleFollow();
         })
       : undefined;
   mutations?.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"] });
-  follow();
+  follow(true);
   return () => {
+    if (mutationFrame) {
+      view?.cancelAnimationFrame?.(mutationFrame);
+      mutationFrame = 0;
+    }
     observer.disconnect();
     mutations?.disconnect();
     box.style.removeProperty(PROPERTY);

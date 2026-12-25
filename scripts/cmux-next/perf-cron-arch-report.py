@@ -169,9 +169,40 @@ class Deadline:
 
 # ---------- git ----------
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
 def run(dl, args, **kw):
     """subprocess.run with the time left as its timeout (TimeoutExpired when the deadline passes during it)."""
     return subprocess.run(args, timeout=dl.left(), **kw)
+
+
+_ORIG_RUN = run
+
+
+def _cat_file_batch_oids(dl, root, oids):
+    """Read multiple blob oids in one `git cat-file --batch` subprocess."""
+    if not oids:
+        return {}
+    specs = "".join(f"{oid}\n" for oid in oids).encode("utf-8")
+    proc = run(dl, ["git", "-C", root, "cat-file", "--batch"], input=specs, capture_output=True, check=True)
+    raw = proc.stdout
+    out, pos, total = {}, 0, len(raw)
+    for oid in oids:
+        nl = raw.find(b"\n", pos)
+        if nl < 0:
+            break
+        hdr = raw[pos:nl].decode("utf-8", "replace")
+        pos = nl + 1
+        parts = hdr.split()
+        if len(parts) < 3 or parts[1] == "missing":
+            continue
+        size = int(parts[2])
+        if pos + size > total:
+            break
+        out[oid] = raw[pos:pos + size]
+        pos += size + 1
+    return out
 
 
 def git(dl, root, *args, check=True, env=None):
@@ -351,6 +382,9 @@ def file_at(dl, root, sha, path):
     """The text of path at sha, or None when the commit has no such file."""
     proc = run(dl, ["git", "-C", root, "show", f"{sha}:{path}"], capture_output=True, text=True)
     return proc.stdout if proc.returncode == 0 else None
+
+
+_ORIG_FILE_AT = file_at
 
 
 def ancestor_code(dl, root, old, new):
@@ -548,15 +582,30 @@ def exception_files_at(dl, root, sha):
     proc = run(dl, ["git", "-C", root, "ls-tree", "-z", sha, "--", EXCEPTIONS_DIR + "/"], capture_output=True, text=True)
     if proc.returncode != 0:
         return []
-    paths = []
+    items = []
     for item in proc.stdout.split("\0"):
         meta, _, path = item.partition("\t")
+        parts = meta.split()
         rest = path[len(EXCEPTIONS_DIR) + 1:]
-        if (meta.split()[1:2] == ["blob"] and path.startswith(EXCEPTIONS_DIR + "/") and rest.endswith(".json")
-                and "/" not in rest):
-            paths.append(path)
+        if (len(parts) >= 3 and parts[1] == "blob" and path.startswith(EXCEPTIONS_DIR + "/")
+                and rest.endswith(".json") and "/" not in rest):
+            items.append((path, parts[2]))
+    items.sort(key=lambda pair: pair[0])
+    if (len(items) > 1 and file_at is _ORIG_FILE_AT and run is _ORIG_RUN
+            and subprocess.run is _ORIG_SUBPROCESS_RUN):
+        blobs = _cat_file_batch_oids(dl, root, [oid for _, oid in items])
+        entries = []
+        for _, oid in items:
+            raw = blobs.get(oid)
+            if raw is None:
+                continue
+            try:
+                entries.append(json.loads(raw.decode("utf-8", "replace")))
+            except ValueError:
+                continue
+        return entries
     entries = []
-    for path in sorted(paths):
+    for path, _ in items:
         try:
             entries.append(json.loads(file_at(dl, root, sha, path) or ""))
         except ValueError:

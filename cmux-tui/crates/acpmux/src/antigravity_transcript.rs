@@ -61,7 +61,7 @@ pub struct Snapshot {
     pub last_activity_ms: Option<u64>,
     pub last_message: Option<String>,
     pub result: Option<String>,
-    pub parent_messages: Vec<ParentMessage>,
+    pub parent_messages: VecDeque<ParentMessage>,
 }
 
 /// Incremental reader over one Antigravity child `transcript.jsonl`.
@@ -272,9 +272,9 @@ impl TranscriptTail {
                                             if self.snapshot.parent_messages.len()
                                                 >= MAX_PARENT_MESSAGES
                                             {
-                                                self.snapshot.parent_messages.remove(0);
+                                                self.snapshot.parent_messages.pop_front();
                                             }
-                                            self.snapshot.parent_messages.push(entry);
+                                            self.snapshot.parent_messages.push_back(entry);
                                         }
                                     }
                                 }

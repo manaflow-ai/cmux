@@ -122,7 +122,10 @@ import CmuxNextWakeupsTestSupport
         let history = body.timeline.scrollView
         let document = try #require(history.documentView)
         try #require(document.frame.height > history.contentView.bounds.height, "the history fixture must overflow")
-        let frame = try #require(history.window).convertToScreen(history.convert(history.bounds, to: nil))
+        // The card's height is bounded and its details scroll inside it (#86445), so part of the history can be below
+        // the card's edge: the pointer goes on the part that shows.
+        try #require(!history.visibleRect.isEmpty, "no part of the history shows")
+        let frame = try #require(history.window).convertToScreen(history.convert(history.visibleRect, to: nil))
         let pointer = CGPoint(x: frame.midX, y: frame.midY)
         try #require(panel.cardFrame.contains(pointer), "the history is outside the expanded card")
         coordinator.pointerMoved(to: pointer)

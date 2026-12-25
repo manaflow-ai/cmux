@@ -233,6 +233,18 @@ fn scheduled_tasks(dir: &std::path::Path, tasks: Value) {
         .unwrap();
 }
 
+/// When these tests run, by the loops' clock: inside `coordinator_cron`'s 30 days.
+const CRON_LIVE: u64 = 1_795_675_000_000;
+/// When `coordinator_cron` ages out: its `createdAt` and `maxAgeMs`.
+const CRON_AGED_OUT: u64 = 1_795_290_868_080 + 2_592_000_000;
+
+/// A translator whose loops read `clock` for the time, so no test here depends on today's date.
+async fn translator_at(clock: fn() -> u64) -> Arc<Translator> {
+    let t = translator();
+    t.loops.lock().await.clock = super::loops::Clock(clock);
+    t
+}
+
 fn coordinator_cron() -> Value {
     json!({"id": "70042717", "cron": "53 1-23/2 * * *", "prompt": "2-hour report is due",
         "createdAt": 1_795_290_868_080u64, "lastFiredAt": 1_795_675_310_869u64, "recurring": true,
@@ -246,7 +258,7 @@ fn init(cwd: &std::path::Path) -> Value {
 
 #[test]
 fn durable_tasks_are_this_conversations_recurring_live_ones() {
-    let now = 1_795_675_000_000u64;
+    let now = CRON_LIVE;
     let mut other = coordinator_cron();
     other.set("id", json!("other"));
     other.set("createdBySessionId", json!("cc-2"));
@@ -275,7 +287,7 @@ fn durable_tasks_are_this_conversations_recurring_live_ones() {
 async fn a_resumed_process_arms_the_durable_cron_it_made_before() {
     let dir = tempfile::tempdir().unwrap();
     scheduled_tasks(dir.path(), json!([coordinator_cron()]));
-    let t = translator();
+    let t = translator_at(|| CRON_LIVE).await;
     let got = goals(&t, init(dir.path())).await;
     assert_eq!(
         got,
@@ -292,7 +304,7 @@ async fn a_resumed_process_arms_the_durable_cron_it_made_before() {
 #[tokio::test]
 async fn a_durable_task_gone_from_the_file_disarms_and_none_arms_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let t = translator();
+    let t = translator_at(|| CRON_LIVE).await;
     // No file: no loop.
     assert_eq!(goals(&t, init(dir.path())).await, Vec::<Value>::new());
     scheduled_tasks(dir.path(), json!([coordinator_cron()]));
@@ -305,7 +317,7 @@ async fn a_durable_task_gone_from_the_file_disarms_and_none_arms_nothing() {
 #[tokio::test]
 async fn a_cron_this_process_made_keeps_its_goal_over_the_files() {
     let dir = tempfile::tempdir().unwrap();
-    let t = translator();
+    let t = translator_at(|| CRON_LIVE).await;
     goals(
         &t,
         call(
@@ -327,4 +339,18 @@ async fn a_cron_this_process_made_keeps_its_goal_over_the_files() {
     scheduled_tasks(dir.path(), json!([coordinator_cron()]));
     // Armed already, with the next fire Claude said: the file's copy changes nothing.
     assert_eq!(goals(&t, init(dir.path())).await, Vec::<Value>::new());
+}
+
+/// A durable cron ends with its age, not with the file: the next init after it clears the loop,
+/// and a process that starts later arms none.
+#[tokio::test]
+async fn a_durable_cron_that_aged_out_disarms_and_arms_no_more() {
+    let dir = tempfile::tempdir().unwrap();
+    scheduled_tasks(dir.path(), json!([coordinator_cron()]));
+    let t = translator_at(|| CRON_AGED_OUT - 1).await;
+    assert_eq!(goals(&t, init(dir.path())).await.len(), 1);
+    t.loops.lock().await.clock = super::loops::Clock(|| CRON_AGED_OUT);
+    assert_eq!(goals(&t, init(dir.path())).await, vec![Value::Null]);
+    let later = translator_at(|| CRON_AGED_OUT).await;
+    assert_eq!(goals(&later, init(dir.path())).await, Vec::<Value>::new());
 }
