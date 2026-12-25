@@ -145,5 +145,30 @@ extension ControlRouter.Configuration {
     /// that starts a terminal (splitRight, agent.openSessionWorkspace) runs
     /// under the terminal start deadline instead (6 s), which a loaded run
     /// also passed before the action started, so it is lifted too.
-    static let loadTolerant = ControlRouter.Configuration(requestDeadline: .seconds(30), terminalStartDeadline: .seconds(30))
+    ///
+    /// Every limit, a method's own too (`browser.open_split`'s 20 s), counts only the time in which
+    /// the main thread was free (``MainThreadQueue``): hundreds of tests wait for one main thread, and
+    /// that wait grows with every new test. A method that never answers still times out, by name.
+    static let loadTolerant: ControlRouter.Configuration = {
+        var configuration = ControlRouter.Configuration(requestDeadline: .seconds(30), terminalStartDeadline: .seconds(30))
+        configuration.uncountedMainThreadTime = MainThreadQueue.time
+        return configuration
+    }()
+}
+
+/// The time the test process's main thread was busy with other work, as a caller off the main thread
+/// sees it: from asking for a turn on the main actor until it comes.
+enum MainThreadQueue {
+    /// Counts from its first use to the process's end. The credit has no useful bound here: a main thread
+    /// that never comes free is a hang, which the hang sampler names (scripts/cmux-next/swift-test-with-hang-sampler.sh).
+    static let time: MainThreadEngineStart = {
+        let time = MainThreadEngineStart(credit: .seconds(24 * 3600))
+        Task.detached(priority: .high) {
+            while true {
+                await time.counting { await MainActor.run {} }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        return time
+    }()
 }
