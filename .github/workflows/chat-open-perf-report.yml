@@ -95,7 +95,7 @@ jobs:
             echo "measure=true" >> "$GITHUB_OUTPUT"; echo "could not read the push's files: measure"; exit 0
           fi
           n="$(printf '%s\n' "$files" | grep -c . || true)"
-          if printf '%s\n' "$files" | grep -Eq '^(webviews/src/agent-session/|webviews/bench/(chat-open|browsers\.ts$|daemonPage\.ts$|godFixture\.ts$|perfRow\.ts$|replayLogs\.ts$|runnerCalibration\.ts$|sourceMapper\.ts$)|webviews/test/support/(papercutChat|paintedFrames|systemChrome|warmDevServer)\.ts$|\.github/workflows/chat-open-perf-report\.yml$)'; then
+          if grep -Eq '^(webviews/src/agent-session/|webviews/bench/(chat-open|browsers\.ts$|daemonPage\.ts$|godFixture\.ts$|perfRow\.ts$|replayLogs\.ts$|runnerCalibration\.ts$|sourceMapper\.ts$)|webviews/test/support/(papercutChat|paintedFrames|systemChrome|warmDevServer)\.ts$|\.github/workflows/chat-open-perf-report\.yml$)' <<< "$files"; then
             echo "measure=true" >> "$GITHUB_OUTPUT"; echo "the push changes a measured path ($n files): measure"
           else
             echo "measure=false" >> "$GITHUB_OUTPUT"

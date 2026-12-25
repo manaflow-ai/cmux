@@ -409,6 +409,7 @@ export class MonacoView implements CodeView {
         }),
       ),
       this.editor.onDidChangeModelContent(() => this.callbacks.onContentChange?.()),
+      this.editor.onDidChangeModel(() => this.callbacks.onContentChange?.()),
     );
     this.applyKeybindings();
     this.applyVim();
@@ -783,7 +784,7 @@ export class MonacoView implements CodeView {
         if (selection.startLineNumber !== selection.endLineNumber) return "";
         return this.model.getValueInRange(selection);
       },
-      show: (matches: readonly FindRange[], active: number) => {
+      show: (matches: readonly FindRange[], active: number, reveal = true) => {
         // Monaco's own find classes, so the theme's find colors paint them.
         decorations.set(
           matches.map((range, index) => ({
@@ -795,6 +796,7 @@ export class MonacoView implements CodeView {
             },
           })),
         );
+        if (!reveal) return;
         const range = matches[active];
         if (!range) return;
         this.editor.setSelection(range);
