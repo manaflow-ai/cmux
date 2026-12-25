@@ -20,7 +20,8 @@ pub const BUCKET_COUNT: usize = 82;
 
 /// The upper bound of each bucket but the overflow one, in microseconds, rising.
 pub fn bounds_us() -> Vec<u64> {
-    let mut bounds = vec![FIRST_BOUND_US];
+    let mut bounds = Vec::with_capacity(BUCKET_COUNT.saturating_sub(1));
+    bounds.push(FIRST_BOUND_US);
     for power in 0..POWERS {
         let base = FIRST_BOUND_US << power;
         let step = base / SUB_BUCKETS;
@@ -32,12 +33,13 @@ pub fn bounds_us() -> Vec<u64> {
 }
 
 /// The bucket of a value: the smallest bound at or above it, or the overflow bucket.
+#[inline]
 pub fn bucket(micros: u64) -> usize {
     if micros <= FIRST_BOUND_US {
         return 0;
     }
     // (64 << k, 64 << (k + 1)] holds `micros`; `micros - 1` puts each bound in its own bucket.
-    // `micros` > 64, so none of these wraps; saturating ops keep that visible to the lint.
+    // `base / SUB_BUCKETS = 16 << power = 1 << (power + 4)`, so sub-bucket is a bitshift.
     let overflow = BUCKET_COUNT.saturating_sub(1);
     let below = micros.saturating_sub(1);
     let high_bit = u64::from(63u32.saturating_sub(below.leading_zeros()));
@@ -45,9 +47,8 @@ pub fn bucket(micros: u64) -> usize {
     if power >= POWERS {
         return overflow;
     }
-    let base = FIRST_BOUND_US << power;
-    let sub = below.saturating_sub(base).checked_div(base / SUB_BUCKETS).unwrap_or(0);
-    let index = power.saturating_mul(SUB_BUCKETS).saturating_add(sub).saturating_add(1);
+    let sub = (below >> (power.saturating_add(4))) & 3;
+    let index = (power << 2).saturating_add(sub).saturating_add(1);
     usize::try_from(index).unwrap_or(overflow)
 }
 
@@ -74,7 +75,7 @@ impl Outcome {
 
 /// The histogram (one per probe; shared by every connection that records).
 pub struct Latency {
-    buckets: Vec<AtomicU64>,
+    buckets: [AtomicU64; BUCKET_COUNT],
     errors: AtomicU64,
     timeouts: AtomicU64,
     max_us: AtomicU64,
@@ -83,7 +84,7 @@ pub struct Latency {
 impl Default for Latency {
     fn default() -> Self {
         Self {
-            buckets: (0..BUCKET_COUNT).map(|_| AtomicU64::new(0)).collect(),
+            buckets: std::array::from_fn(|_| AtomicU64::new(0)),
             errors: AtomicU64::new(0),
             timeouts: AtomicU64::new(0),
             max_us: AtomicU64::new(0),
@@ -117,7 +118,9 @@ impl Latency {
                 self.timeouts.fetch_add(1, Ordering::Relaxed);
             }
         }
-        self.max_us.fetch_max(micros, Ordering::Relaxed);
+        if micros > self.max_us.load(Ordering::Relaxed) {
+            self.max_us.fetch_max(micros, Ordering::Relaxed);
+        }
     }
 
     pub fn snapshot(&self) -> Snapshot {
