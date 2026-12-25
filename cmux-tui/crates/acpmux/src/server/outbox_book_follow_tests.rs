@@ -69,6 +69,7 @@ async fn a_chat_the_old_machine_no_longer_has_is_followed_to_where_the_book_list
     let hub = Hub::new(config, store);
     // The hub lists the chat live on `far`, a machine only the hub reaches from here.
     let book = AddressBook {
+        asleep: None,
         daemons: vec![BookDaemon { host: "far".into(), ..BookDaemon::default() }],
         sessions: vec![BookSession {
             name: "cuts".into(),

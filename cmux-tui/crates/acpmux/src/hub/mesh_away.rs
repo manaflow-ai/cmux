@@ -1,28 +1,26 @@
-//! Part of `Hub`; see `hub/mod.rs`. The person's machines the mesh hub listed and lists no more: a
-//! computer or VM that sleeps stops its heartbeats, and the hub forgets it 30 s later. It is still
-//! that person's machine, so `peers` keeps it as `offline` with when it was last heard from
-//! (cmux#86695), and its chats stay listed as last known (`mesh_book.rs`), as an ssh peer's do.
-//! A Cloud machine's row says `paused` in `link`, the Cloud list's own word for one that sleeps.
-//! No time ends that for a person's own computer. `host rm` takes one out
-//! (`Hub::forget_away_machine`).
+//! Part of `Hub`; see `hub/mod.rs`. The person's machines the mesh hub lists no more as live: a
+//! computer or VM that sleeps stops its heartbeats, and 30 s later the hub drops it. It is still
+//! that person's machine, so `peers` keeps it with when it was last heard from (cmux#86695), and
+//! its chats stay listed as last known (`mesh_book.rs`), as an ssh peer's do. A Cloud machine's
+//! row says `paused` in `link`, the Cloud list's own word for one that sleeps.
+//!
+//! The hub says which joined machines sleep (`AddressBook::asleep`): one in neither of its lists
+//! was deleted and is gone at once. Without that word a Cloud machine is dropped when it falls
+//! silent, since a deleted one would look the same, and a person's own computer is kept.
+//! `host rm` takes one out (`Hub::forget_away_machine`).
 
+use crate::mesh::BookAsleep;
 use crate::protocol::peer_state::MachineLink;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-/// The most kept, the longest gone dropped first.
-const MAX_AWAY: usize = 64;
-
-/// How long a Cloud machine is kept: a deleted one only falls silent, as a sleeping one does, and
-/// the hub does not say which it is.
-const CLOUD_KEPT_MS: u64 = 24 * 60 * 60 * 1000;
+/// The most kept, the longest silent dropped first: as many as the hub lists.
+const MAX_AWAY: usize = 1024;
 
 struct Machine {
     host: String,
     /// Its newest heartbeat (ms since the epoch).
     seen: u64,
-    /// When a read first missed it (ms since the epoch).
-    since: u64,
     cloud: bool,
 }
 
@@ -34,19 +32,32 @@ pub(super) struct Away {
     /// The newest read's machines, by `daemonId`, to their host.
     listed: BTreeMap<String, String>,
     machines: BTreeMap<String, Machine>,
+    /// Taken out by the person while asleep: they stay out until they are live again.
+    forgotten: BTreeSet<String>,
+}
+
+/// Whether hub daemon `id` is a joined machine's, which is the WireGuard key it joined with (32
+/// bytes in base64). Any other id is an install signed in as its person, and the hub never lists
+/// one of those as asleep.
+fn joined(id: &str) -> bool {
+    id.len() == 44
+        && id.strip_suffix('=').is_some_and(|key| {
+            key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
+        })
 }
 
 impl Away {
-    /// Takes a read: `listed` is what it lists, `seen` and `cloud` say what the read before it
-    /// said of a host, and `skip` names the hosts listed some other way (ssh peers).
+    /// Takes a read: `listed` is what it lists as live and `asleep` as sleeping, `seen` and
+    /// `cloud` say what the read before it said of a host, and `skip` names the hosts listed some
+    /// other way (ssh peers).
     pub(super) fn read(
         &mut self,
         user: &str,
         listed: BTreeMap<String, String>,
+        asleep: Option<&[BookAsleep]>,
         seen: impl Fn(&str) -> Option<u64>,
         cloud: impl Fn(&str) -> bool,
         skip: impl Fn(&str) -> bool,
-        now: u64,
     ) {
         if self.user != user {
             *self = Self { user: user.to_owned(), ..Self::default() };
@@ -55,20 +66,32 @@ impl Away {
         for (id, host) in before {
             if let Some(seen) = seen(&host) {
                 let cloud = cloud(&host);
-                self.machines.insert(id, Machine { host, seen, since: now, cloud });
+                self.machines.insert(id, Machine { host, seen, cloud });
             }
         }
+        if let Some(asleep) = asleep {
+            let ids: HashSet<&str> = asleep.iter().map(|a| a.daemon_id.as_str()).collect();
+            self.machines.retain(|id, m| ids.contains(id.as_str()) || !(m.cloud || joined(id)));
+            self.forgotten.retain(|id| ids.contains(id.as_str()));
+            for a in asleep.iter().filter(|a| a.user == user) {
+                let machine =
+                    Machine { host: a.host.clone(), seen: a.last_seen_at, cloud: a.cloud };
+                self.machines.insert(a.daemon_id.clone(), machine);
+            }
+        } else {
+            self.machines.retain(|_, m| !m.cloud);
+        }
+        self.forgotten.retain(|id| !self.listed.contains_key(id));
         // One installed again has a new id on its old host.
-        let hosts: std::collections::HashSet<&String> = self.listed.values().collect();
+        let hosts: HashSet<&String> = self.listed.values().collect();
         self.machines.retain(|id, m| {
             !self.listed.contains_key(id)
+                && !self.forgotten.contains(id)
                 && !hosts.contains(&m.host)
                 && !skip(&m.host)
-                && !(m.cloud && now.saturating_sub(m.since) > CLOUD_KEPT_MS)
         });
         while self.machines.len() > MAX_AWAY {
-            let oldest =
-                self.machines.iter().min_by_key(|(_, m)| m.since).map(|(id, _)| id.clone());
+            let oldest = self.machines.iter().min_by_key(|(_, m)| m.seen).map(|(id, _)| id.clone());
             let Some(oldest) = oldest else { break };
             self.machines.remove(&oldest);
         }
@@ -79,15 +102,23 @@ impl Away {
         self.machines.values().find(|m| m.host == host).map(|m| m.seen)
     }
 
-    pub(super) fn hosts(&self) -> std::collections::BTreeSet<String> {
+    pub(super) fn hosts(&self) -> BTreeSet<String> {
         self.machines.values().map(|m| m.host.clone()).collect()
     }
 
-    /// Takes machine `host` out until the hub lists it again: whether it was one of these.
+    /// Takes machine `host` out until it is live again: whether it was one of these.
     pub(super) fn forget(&mut self, host: &str) -> bool {
-        let before = self.machines.len();
-        self.machines.retain(|_, m| m.host != host);
-        self.machines.len() != before
+        let ids: Vec<String> = self
+            .machines
+            .iter()
+            .filter(|(_, m)| m.host == host)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &ids {
+            self.machines.remove(id);
+            self.forgotten.insert(id.clone());
+        }
+        !ids.is_empty()
     }
 
     /// Their `peers` rows, as `mesh_book_hosts` lists a machine that is up; `sessions` counts one's.

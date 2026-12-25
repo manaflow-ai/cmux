@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::{Config, StoreMode};
-use crate::mesh::{BookDaemon, Heartbeat, SessionRow};
+use crate::mesh::{BookAsleep, BookDaemon, Heartbeat, SessionRow};
 
 fn hub() -> Arc<Hub> {
     let mut config: Config = serde_json::from_value(json!({})).expect("config");
@@ -38,6 +38,7 @@ const B_ID: &str = "0198f2a4-0000-7000-8000-00000000000b";
 
 fn book() -> AddressBook {
     AddressBook {
+        asleep: None,
         daemons: vec![
             daemon("d-a", "machine-a", "person-1"),
             daemon("d-b", "machine-b", "person-1"),
@@ -1350,32 +1351,96 @@ async fn an_offline_machine_is_never_a_second_row_nor_another_persons() {
     assert_eq!(machines(&hub), [], "signed out");
 }
 
-/// A Cloud machine that sleeps stays for a day: a deleted one sends nothing either, and nothing
-/// says which it is. A person's own machine has no such end.
-#[test]
-fn a_sleeping_cloud_machine_is_kept_for_a_day_and_an_own_machine_for_good() {
-    const HOUR: u64 = 60 * 60 * 1000;
+/// [`without`] `id`, from a hub that also says who sleeps: machine `id` does, if `asleep`.
+fn sleeping(id: &str, asleep: bool, cloud: bool) -> AddressBook {
+    let mut b = without(id);
+    let was = book().daemons.into_iter().find(|d| d.daemon_id == id).filter(|_| asleep);
+    b.asleep = Some(
+        was.into_iter()
+            .map(|d| BookAsleep {
+                daemon_id: d.daemon_id,
+                host: d.host,
+                user: d.user,
+                last_seen_at: d.last_seen_at,
+                cloud,
+            })
+            .collect(),
+    );
+    b
+}
+
+/// [`book`] with machine-b as a Cloud machine.
+fn with_cloud() -> AddressBook {
+    let mut b = book();
+    b.daemons.iter_mut().find(|d| d.daemon_id == "d-b").unwrap().cloud = true;
+    b
+}
+
+/// A machine the hub lists as asleep stays, with its chats, however often it is read; also one
+/// this daemon never saw awake, since its restart say.
+#[tokio::test]
+async fn a_machine_the_hub_says_sleeps_stays_with_its_chats() {
+    for (cloud, awake, link) in [(true, with_cloud(), "paused"), (false, book(), "offline")] {
+        let hub = hub();
+        hub.apply_mesh_book(awake.clone(), "person-1", Some("d-a"));
+        for _ in 0..3 {
+            hub.apply_mesh_book(sleeping("d-b", true, cloud), "person-1", Some("d-a"));
+            let rows = hub.mesh_book_hosts();
+            let row = rows.iter().find(|r| r["name"] == "machine-b").expect("listed");
+            assert_eq!((&row["link"], &row["state"]), (&json!(link), &json!("offline")));
+            assert!(crate::peer_link::state_label(row, 5).starts_with(link), "{row}");
+            assert!(chat(&hub, B_ID).is_some_and(|c| c["stale"] == true));
+        }
+        hub.apply_mesh_book(awake, "person-1", Some("d-a"));
+        assert!(chat(&hub, B_ID).is_some_and(|c| c["stale"] == false));
+
+        let fresh = self::hub();
+        fresh.apply_mesh_book(sleeping("d-b", true, cloud), "person-1", Some("d-a"));
+        assert!(machines(&fresh).iter().any(|m| m.0 == "machine-b" && m.1 == "offline"));
+        let theirs = self::hub();
+        theirs.apply_mesh_book(sleeping("d-b", true, cloud), "person-9", Some("d-9"));
+        assert!(!machines(&theirs).iter().any(|m| m.0 == "machine-b"), "another person's");
+    }
+}
+
+/// A machine in neither of the hub's lists was deleted: it is gone with its chats at the first
+/// read, awake or asleep before. An install the hub never lists as asleep is kept.
+#[tokio::test]
+async fn a_machine_in_neither_list_is_gone_at_once() {
+    for slept in [false, true] {
+        let hub = hub();
+        hub.apply_mesh_book(with_cloud(), "person-1", Some("d-a"));
+        if slept {
+            hub.apply_mesh_book(sleeping("d-b", true, true), "person-1", Some("d-a"));
+            assert!(chat(&hub, B_ID).is_some());
+        }
+        hub.apply_mesh_book(sleeping("d-b", false, true), "person-1", Some("d-a"));
+        assert!(!machines(&hub).iter().any(|m| m.0 == "machine-b"));
+        assert_eq!(chat(&hub, B_ID), None);
+    }
+
+    const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
     let mut away = crate::hub::mesh_away::Away::default();
-    let both = BTreeMap::from([
-        ("d-1".to_owned(), "vm".to_owned()),
-        ("d-2".to_owned(), "mini".to_owned()),
-    ]);
-    let mut read = |listed: BTreeMap<String, String>, now: u64| {
-        away.read("person-1", listed, |_| Some(7), |host| host == "vm", |_| false, now);
-        let mut rows: Vec<_> = away
-            .rows(|_| 0)
-            .map(|r| ["where", "name", "link"].map(|k| r[k].as_str().unwrap_or("").to_owned()))
-            .collect();
-        rows.sort();
-        rows
+    let mut read = |listed: &[(&str, &str)]| {
+        let listed = listed.iter().map(|(id, host)| (id.to_string(), host.to_string())).collect();
+        away.read("person-1", listed, Some(&[]), |_| Some(7), |_| false, |_| false);
+        away.hosts().into_iter().collect::<Vec<_>>()
     };
-    assert!(read(both, 0).is_empty());
-    let vm = ["cloud", "vm", "paused"].map(str::to_owned);
-    let mini = ["device", "mini", "offline"].map(str::to_owned);
-    assert_eq!(read(BTreeMap::new(), HOUR), [vm.clone(), mini.clone()]);
-    assert_eq!(read(BTreeMap::new(), 25 * HOUR), [vm, mini.clone()]);
-    assert_eq!(read(BTreeMap::new(), 26 * HOUR), [mini.clone()]);
-    assert_eq!(read(BTreeMap::new(), 24 * 365 * HOUR), [mini]);
+    assert!(read(&[(KEY, "joined-mac"), ("inst_1", "signed-in-mac")]).is_empty());
+    assert_eq!(read(&[]), ["signed-in-mac"]);
+}
+
+/// A hub that does not say who sleeps: a Cloud machine leaves when it falls silent, as one deleted
+/// would, and a person's own computer stays as offline.
+#[tokio::test]
+async fn a_hub_that_does_not_say_who_sleeps_keeps_own_computers_alone() {
+    for (awake, stays) in [(with_cloud(), false), (book(), true)] {
+        let hub = hub();
+        hub.apply_mesh_book(awake, "person-1", Some("d-a"));
+        hub.apply_mesh_book(without("d-b"), "person-1", Some("d-a"));
+        assert_eq!(machines(&hub).iter().any(|m| m.0 == "machine-b"), stays);
+        assert_eq!(chat(&hub, B_ID).is_some(), stays);
+    }
 }
 
 /// The listed row of chat `id`, if any.
@@ -1413,15 +1478,14 @@ async fn a_sleeping_machines_chats_stay_listed_as_last_known() {
     assert_eq!(chat(&hub, B_ID), None, "closed on a machine that is up");
 }
 
-/// `host rm` takes out a machine that will not be back, a deleted Cloud machine say, with its
-/// chats; the hub listing it again brings both back. A sign-out keeps neither.
+/// `host rm` takes a sleeping machine out with its chats, and it stays out while the hub still
+/// lists it as asleep; awake again, both are back. A sign-out keeps neither.
 #[tokio::test]
 async fn a_sleeping_machine_leaves_with_its_chats_when_removed_or_signed_out() {
-    let mut cloud = book();
-    cloud.daemons[1].cloud = true;
+    let cloud = with_cloud();
     let hub = hub();
     hub.apply_mesh_book(cloud.clone(), "person-1", Some("d-a"));
-    hub.apply_mesh_book(without("d-b"), "person-1", Some("d-a"));
+    hub.apply_mesh_book(sleeping("d-b", true, true), "person-1", Some("d-a"));
     assert_eq!(machines(&hub)[0].2, "cloud");
     let row = hub.mesh_book_hosts().into_iter().find(|r| r["name"] == "machine-b").unwrap();
     assert_eq!((&row["link"], &row["state"]), (&json!("paused"), &json!("offline")));
@@ -1429,13 +1493,13 @@ async fn a_sleeping_machine_leaves_with_its_chats_when_removed_or_signed_out() {
     assert!(chat(&hub, B_ID).is_some());
     hub.remove_peer("machine-b").await.expect("removed");
     assert_eq!(chat(&hub, B_ID), None);
-    hub.apply_mesh_book(without("d-b"), "person-1", Some("d-a"));
+    hub.apply_mesh_book(sleeping("d-b", true, true), "person-1", Some("d-a"));
     assert_eq!(machines(&hub).len(), 1, "it stays out");
     assert!(hub.remove_peer("machine-b").await.is_err(), "nothing left to remove");
     hub.apply_mesh_book(cloud, "person-1", Some("d-a"));
     assert!(chat(&hub, B_ID).is_some_and(|row| row["stale"] == false));
 
-    hub.apply_mesh_book(without("d-b"), "person-1", Some("d-a"));
+    hub.apply_mesh_book(sleeping("d-b", true, true), "person-1", Some("d-a"));
     hub.set_mesh_book(Default::default(), Vec::new());
     assert_eq!(chat(&hub, B_ID), None, "signed out");
 }

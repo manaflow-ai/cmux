@@ -474,7 +474,8 @@ impl Hub {
             let MeshBook { away, hosts, cloud_hosts, .. } = &mut *held;
             let (seen, was_cloud) =
                 (|h: &str| hosts.get(h).copied(), |h: &str| cloud_hosts.contains(h));
-            away.read(own_user, listed, seen, was_cloud, skip, now_ms());
+            let asleep = book.asleep.as_deref();
+            away.read(own_user, listed, asleep, seen, was_cloud, skip);
             held.beats = beats;
             held.cloud_hosts = cloud;
         }

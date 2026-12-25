@@ -232,6 +232,24 @@ pub struct AddressBook {
     pub daemons: Vec<BookDaemon>,
     #[serde(default)]
     pub sessions: Vec<BookSession>,
+    /// This person's joined machines that sleep or are off. One in neither list is deleted.
+    /// `None` from an older hub, or one whose team has too many: a missing machine says nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asleep: Option<Vec<BookAsleep>>,
+}
+
+/// One joined machine the hub hears nothing from ([`AddressBook::asleep`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookAsleep {
+    pub daemon_id: String,
+    pub host: String,
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub last_seen_at: u64,
+    #[serde(default)]
+    pub cloud: bool,
 }
 
 /// One live daemon in the address book: whose it is, on which host.

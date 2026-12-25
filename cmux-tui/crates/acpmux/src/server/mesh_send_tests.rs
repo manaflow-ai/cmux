@@ -24,6 +24,7 @@ async fn a_handle_the_hub_lists_is_sent_to_by_id() {
     let hub = Hub::new(config, store);
     let id = "01a1acb2-5bb4-75a3-b5eb-a0eeea1d59d5";
     let book = crate::mesh::AddressBook {
+        asleep: None,
         daemons: vec![crate::mesh::BookDaemon {
             daemon_id: "d-b".into(),
             host: "machine-b".into(),
@@ -209,6 +210,7 @@ async fn a_bare_id_live_here_is_prompted_here_though_the_hub_still_lists_it_away
     let hub = Hub::new(config, store);
     let id = "01a1acb2-5bb4-75a3-b5eb-a0eeea1d59d6";
     let book = crate::mesh::AddressBook {
+        asleep: None,
         daemons: vec![crate::mesh::BookDaemon {
             daemon_id: "d-b".into(),
             host: "machine-b".into(),
@@ -254,6 +256,7 @@ async fn a_bare_session_id_goes_to_the_hub_as_that_id() {
     let to = recipient_in(&hub, id);
     assert_eq!((to.session_id.as_deref(), to.host), (Some(id), None), "no book: the id alone");
     let book = crate::mesh::AddressBook {
+        asleep: None,
         daemons: vec![crate::mesh::BookDaemon {
             daemon_id: "d-b".into(),
             host: "lane-host-b".into(),
