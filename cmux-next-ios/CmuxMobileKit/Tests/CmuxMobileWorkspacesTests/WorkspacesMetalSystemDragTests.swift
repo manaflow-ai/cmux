@@ -197,6 +197,7 @@ import UIKit
     init(drag: FakeDragSession) { self.drag = drag }
     var localDragSession: (any UIDragSession)? { drag }
     var progressIndicatorStyle: UIDropSessionProgressIndicatorStyle = .none
+    nonisolated var progress: Progress { Progress() }
     var items: [UIDragItem] { drag.items }
     var allowsMoveOperation: Bool { true }
     var isRestrictedToDraggingApplication: Bool { true }
