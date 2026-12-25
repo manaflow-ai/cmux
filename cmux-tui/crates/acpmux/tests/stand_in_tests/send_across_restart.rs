@@ -362,7 +362,7 @@ fn cli_daemon_restart_refuses_unsaved_token_before_stopping() {
     let _daemon = start_custom_daemon(&dir, &["--token", "restart+a=&b#c"]);
     let _shutdown = Shutdown(&dir);
     let before: serde_json::Value =
-        serde_json::from_slice(&cli(&dir, &["--json", "daemon", "status"]).stdout)
+        serde_json::from_slice(&cli(&dir, &["--json", "daemon", "status", "--show-token"]).stdout)
             .expect("custom daemon status");
     let listen = before["listen"].as_str().expect("custom listen").to_owned();
     assert!(!listen.ends_with(":0"), "daemon did not report bound listener: {listen}");
@@ -374,7 +374,7 @@ fn cli_daemon_restart_refuses_unsaved_token_before_stopping() {
     assert!(!text(&restarted).contains("restart+a="), "token leaked");
     assert_eq!(fs::read(dir.join("config.json")).unwrap(), saved);
     let after: serde_json::Value =
-        serde_json::from_slice(&cli(&dir, &["--json", "daemon", "status"]).stdout)
+        serde_json::from_slice(&cli(&dir, &["--json", "daemon", "status", "--show-token"]).stdout)
             .expect("restarted daemon status");
     assert_eq!(after["pid"], before["pid"]);
     assert_eq!(after["listen"], listen);
