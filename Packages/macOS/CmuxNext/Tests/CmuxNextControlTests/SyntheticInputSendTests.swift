@@ -1,4 +1,3 @@
-#if canImport(AppKit)
 import AppKit
 @testable import CmuxNextCompat
 import CmuxNextTestSupport
@@ -111,4 +110,3 @@ struct SyntheticInputSendTests {
         #expect(view.scrolls.isEmpty)
     }
 }
-#endif
