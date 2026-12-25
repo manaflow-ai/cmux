@@ -49,6 +49,7 @@ full = [
     "cmux-egress?/blocking",
     "cmux-egress?/ws",
     "reqwest?/blocking",
+    "dep:cmux-cloud-routes",
     "dep:cmux-json",
     "dep:cmux-signed-envelope",
     "dep:flate2",
@@ -64,6 +65,8 @@ cmux-json = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
 cmux-build-space = { workspace = true, optional = true }
 cmux-cloud-environment = { path = "../cmux-cloud-environment", default-features = false, optional = true }
+# Pairing signs and sends by itself; its routes are the platform spec's.
+cmux-cloud-routes = { workspace = true, optional = true }
 cmux-server-core = { path = "../cmux-server-core", default-features = false }
 cmux-signed-envelope = { path = "../cmux-signed-envelope", default-features = false, optional = true }
 # Shared elapsed authority budgets; cmux-link has no server dependency.

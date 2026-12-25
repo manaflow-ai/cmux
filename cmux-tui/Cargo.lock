@@ -38,6 +38,7 @@ dependencies = [
  "cmux-cloud-client",
  "cmux-cloud-disk",
  "cmux-cloud-environment",
+ "cmux-cloud-routes",
  "cmux-cloud-start-core",
  "cmux-cloud-wire",
  "cmux-codex-acp",
@@ -1932,6 +1933,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "cmux-cloud-environment",
+ "cmux-cloud-routes",
  "cmux-deadline",
  "serde",
  "serde_json",
@@ -3367,6 +3369,7 @@ dependencies = [
  "base64 0.22.1",
  "cmux-build-space",
  "cmux-cloud-environment",
+ "cmux-cloud-routes",
  "cmux-egress",
  "cmux-json",
  "cmux-link",

@@ -192,6 +192,22 @@ async fn a_refused_capacity_report_is_one_try_with_the_hubs_code() {
     served.await.unwrap();
 }
 
+/// Whose browser this is: the request on the wire, and what a refusal of it says, word for word.
+#[tokio::test]
+async fn a_browsers_identity_is_asked_and_refused_as_ever() {
+    let refusal = r#"{"code":"machine.revoked","message":"This device was signed out."}"#;
+    let (hub, served) = one_request(401, refusal).await;
+    let credential = Zeroizing::new("cmm_browser".to_owned());
+    let client = HttpHub::with_credential(hub.origin.clone(), credential).unwrap();
+    let error = client.browser_identity(&hub.origin).await.unwrap_err();
+    let request = served.await.unwrap();
+    assert!(request.starts_with("GET /v1/machines/credentials/self HTTP/1.1\r\n"), "{request}");
+    assert_eq!(error.message, "the hub answered 401 machine.revoked");
+    assert_eq!((error.status, error.code.as_deref()), (Some(401), Some("machine.revoked")));
+    assert_eq!(client.refused(), Some("device.revoked"));
+    assert_eq!(cmux_cloud_routes::machine_redeem_self().method, "GET");
+}
+
 #[tokio::test]
 async fn invalid_control_operations_are_refused_before_token_or_http() {
     let hub = HttpHub::new(&MeshRelayConfig {
