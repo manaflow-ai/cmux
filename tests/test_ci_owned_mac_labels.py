@@ -9,7 +9,15 @@ through macos-placement or asks RUNNER_POOLS (cmux-need-mac26-6c). The list only
 """
 from __future__ import annotations
 
+import base64
+import datetime
+import gzip
+import json
+import os
 import re
+import subprocess
+import sys
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -108,11 +116,39 @@ class OwnedMacLabels(unittest.TestCase):
         text = (ROOT / ".github" / "workflows" / "stable-next.yml").read_text(encoding="utf-8")
         job = re.search(r"^  smoke-27:\n(.*?)^  [a-z0-9-]+:\n", text, re.M | re.S)
         runs_on = re.findall(r"^    runs-on: (.*)$", job.group(1), re.M)
+        pins = dict(line.split() for line in (ROOT / "scripts/ci/xcode-pins.txt").read_text(encoding="utf-8").splitlines()
+                    if line.strip() and not line.startswith("#"))
+        label = f"glaeda-gui-std-xcode-{pins['27']}"
         self.assertEqual(runs_on, ["${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
-                                   "fromJSON('[\"mac-gui\",\"glaeda-class-std\"]') }}"],
-                         "smoke-27 needs macOS 27 and a GUI session: a re-run on another pool met macOS 26 or no session; "
-                         "without the class label it lands on an M6, which its first step refuses")
-        self.assertIn("never uses an M6 mini", job.group(1), "the class label steers the job; the chip check stays")
+                                   f"vars.CI_PR_POOL_OWNED == '1' && '{label}' || 'mac-gui' }}}}"],
+                         "smoke-27 needs macOS 27, a GUI session and no M6 (its first step refuses one), on every attempt; "
+                         "the label carries the Xcode pin, so a bump of xcode-pins.txt changes it here too")
+        self.assertIn("never uses an M6 mini", job.group(1), "the label steers the job; the chip check stays")
+        self.assertEqual(re.findall(r"^          LABEL: (.*)$", text, re.M), [label], "plan checks the label smoke-27 asks")
+
+    def test_stable_plan_is_red_only_when_no_runner_carries_the_label(self) -> None:
+        text = (ROOT / ".github" / "workflows" / "stable-next.yml").read_text(encoding="utf-8")
+        step = text.split("- name: The smoke-27 label has a runner\n", 1)[1]
+        script = textwrap.dedent(step.split("<<'PY'\n", 1)[1].split("          PY\n", 1)[0])
+
+        def run(age_min: float, *rows: tuple[str, str]) -> tuple[int, str]:
+            at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=age_min)
+            doc = {"schema": "runner-state/v1", "repository": "manaflow-ai/cmux", "complete": True,
+                   "generated_at": at.isoformat(), "repository_runners": [],
+                   "runner_groups": {"g": [{"name": f"r{i}", "status": s, "labels": [l]} for i, (l, s) in enumerate(rows)]}}
+            raw = base64.b64encode(gzip.compress(json.dumps(doc).encode())).decode()
+            done = subprocess.run([sys.executable, "-c", script], cwd=ROOT, capture_output=True, text=True, timeout=60,
+                                  env={"PATH": os.environ["PATH"], "CI_RUNNER_STATE": raw, "LABEL": "gui-27"})
+            return done.returncode, done.stdout
+
+        code, out = run(1, ("gui-28", "online"))
+        self.assertEqual(code, 1)
+        self.assertIn("::error title=cmux NEXT Stable::no runner carries gui-27", out)
+        self.assertEqual(run(1, ("gui-27", "online"), ("gui-27", "offline")), (0, "gui-27: 1 of 2 runners online\n"))
+        code, out = run(1, ("gui-27", "offline"))
+        self.assertEqual((code, out.startswith("::warning")), (0, True), out)
+        code, out = run(60, ("gui-28", "online"))
+        self.assertEqual((code, out.startswith("::warning")), (0, True), out)
 
 
 if __name__ == "__main__":
