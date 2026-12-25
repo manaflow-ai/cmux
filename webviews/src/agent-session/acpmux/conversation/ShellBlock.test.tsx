@@ -282,6 +282,24 @@ test("ShellBlock keeps chunk identity when the live output tail slides", async (
   expect(line("line 200\n", "line 200")).toBe(middle);
 });
 
+test("sliding the live tail does not redraw completed middle chunks", async () => {
+  const output = Array.from({ length: 500 }, (_, i) => `check ${i}`).join("\n");
+  await act(async () => root!.render(<ShellBlock command="bun test" output={output} live />));
+  // A reused DOM node alone does not prove the line elements were not rebuilt.
+  const map = spyOn(Array.prototype, "map");
+  let redraws = 0;
+  try {
+    await act(async () => root!.render(<ShellBlock command="bun test" output={output + "\ncheck 500"} live />));
+    redraws = map.mock.contexts.filter((lines) => lines.includes("check 250")).length;
+  } finally {
+    map.mockRestore();
+  }
+  expect(container.querySelector(".cv-shell__output")?.textContent).toBe(
+    output.slice(output.indexOf("check 101")) + "\ncheck 500",
+  );
+  expect(redraws).toBe(0);
+});
+
 test("streaming a long shell output never splits the hidden lines", async () => {
   let output = "passed\n".repeat(20_000);
   const render = () => act(async () => root!.render(<ShellBlock command="bun test" output={output} live />));
