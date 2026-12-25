@@ -13,15 +13,14 @@ import { sameJson } from "../sameJson";
 export type KeptAttachments = {
   read(sessionId: string): Promise<ComposerAttachment[]>;
   write(sessionId: string, attachments: ComposerAttachment[]): Promise<{ held?: unknown } | null | undefined>;
+  /// Optional recovery signal (e.g., `onDraftActionsChanged` on reconnect) to retry failed reads
+  /// and deferred mid-read handoffs without timer polling.
+  onReconnect?: (listener: () => void) => () => void;
 };
 
 /// How long the chips rest before they go to the host, so several picks or a paste of four
 /// screenshots write once.
 export const KEPT_ATTACHMENTS_SETTLE_MS = 300;
-
-/// How long to wait before retrying a failed read for a chat that still has deferred mid-read
-/// handoff chips, so attachment saves resume automatically once the connection recovers.
-export const KEPT_ATTACHMENTS_RETRY_MS = 2_000;
 
 /// The chips a chat keeps: a shell run's chip stays with its page (its output fills when the prompt goes).
 /// A video's poster, frames and transcript stay too: the host reads them again when the chip comes
@@ -113,6 +112,11 @@ export function useKeptAttachments(
   /// Chips added to a chat left before its read finished, kept here when the handoff read or write
   /// failed so we never overwrite that chat's saved list before a read succeeds.
   const pendingHandoffs = useRef(new Map<string, ComposerAttachment[]>());
+  /// Chip ids shown for the current chat after a deferred-handoff read failure, and ids the user
+  /// removed before a retry read succeeded so retries never put removed chips back.
+  const trackingUnreadRemovals = useRef(false);
+  const unreadShown = useRef(new Set<string>());
+  const removedWhileUnread = useRef(new Set<string>());
   /// What a web update's reload would bring back (pages/shared/webSwap.ts).
   const shown = useRef({ sessionId, attachments, readFor, store });
   shown.current = { sessionId, attachments, readFor, store };
@@ -211,6 +215,11 @@ export function useKeptAttachments(
     // Leaving a chat clears its staged chips unless carried over; leaving a sessionless/New Chat
     // composer preserves staged chips for the session being created (matching Composer text
     // promotion) unless carry from `undefined` is explicitly suppressed (text-only recovery).
+    if (prevOwner !== nextSession) {
+      trackingUnreadRemovals.current = false;
+      unreadShown.current.clear();
+      removedWhileUnread.current.clear();
+    }
     const switchingAway = prevOwner !== nextSession && (prevOwner !== undefined ? !keepHeld || suppressed : suppressed);
     if (switchingAway) {
       if (prevOwner !== undefined && prevStore) {
@@ -243,7 +252,6 @@ export function useKeptAttachments(
     setReadFor(undefined);
     if (!nextSession || !store) return;
     let current = true;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
     // Wait for any in-flight handoff for this chat before reading it back.
     const handoff = storeHandoffs(store).get(nextSession);
     let readFailed = false;
@@ -257,9 +265,11 @@ export function useKeptAttachments(
         const read = Array.isArray(kept) ? kept : [];
         written.current = { sessionId: nextSession, chips: read, stored: new Set(read.map((chip) => chip.id)) };
         // This chat's last write was refused or a prior mid-read handoff failed: merge those chips
-        // back with the read result so they are never lost. If this read also failed while a
-        // handoff is still pending, keep the chips visible without marking the chat read so we
-        // never overwrite saved attachments on the host until a read succeeds, and schedule a retry.
+        // back with the read result so they are never lost, excluding any chips the user already
+        // removed while the chat was unread. If this read also failed while a handoff or unread
+        // removal is pending, keep the chips visible without marking the chat read so we never
+        // overwrite saved attachments until a reconnect retry succeeds.
+        const removed = removedWhileUnread.current;
         const unkept = refused.current.get(nextSession);
         const deferred = pendingHandoffs.current.get(nextSession);
         let back = unkept ? [...read, ...unkept.filter((chip) => !read.some((k) => k.id === chip.id))] : read;
@@ -267,7 +277,8 @@ export function useKeptAttachments(
           back = [...back, ...deferred.filter((chip) => !back.some((k) => k.id === chip.id))];
           if (!readFailed) pendingHandoffs.current.delete(nextSession);
         }
-        if (unkept || deferred) {
+        if (removed.size) back = back.filter((chip) => !removed.has(chip.id));
+        if (unkept || deferred || removed.size) {
           written.current.chips = undefined;
           written.current.refused = true;
         }
@@ -277,26 +288,65 @@ export function useKeptAttachments(
           const others = held.filter((chip) => !back.some((k) => k.id === chip.id));
           return back.length || others.length !== held.length ? [...back, ...others] : held;
         });
-        if (readFailed && deferred) {
+        if (readFailed && (deferred || removed.size > 0)) {
+          trackingUnreadRemovals.current = true;
           awaitingRetry.current = true;
-          retryTimer = setTimeout(() => {
-            awaitingRetry.current = false;
-            setReadRetry((n) => n + 1);
-          }, KEPT_ATTACHMENTS_RETRY_MS);
         } else {
+          trackingUnreadRemovals.current = false;
+          unreadShown.current.clear();
+          removedWhileUnread.current.clear();
           setReadFor(nextSession);
         }
       });
     return () => {
       current = false;
       awaitingRetry.current = false;
-      if (retryTimer !== undefined) clearTimeout(retryTimer);
     };
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- flush only sends what rests; a chat is read once per session (and retried on deferred-handoff read failure).
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- flush only sends what rests; a chat is read once per session (and retried on reconnect after deferred-handoff read failure).
   }, [sessionId, store, setAttachments, readRetry]);
 
+  // Retry failed reads and deferred mid-read handoffs when the store signals a reconnect (no polling).
   useEffect(() => {
-    if (!sessionId || !store || readFor !== sessionId) return;
+    if (!store?.onReconnect) return;
+    return store.onReconnect(() => {
+      const active = shown.current.sessionId;
+      for (const [chat, chips] of pendingHandoffs.current) {
+        if (chat === active) continue;
+        pendingHandoffs.current.delete(chat);
+        handoffNow.current(store, chat, chips);
+      }
+      if (awaitingRetry.current) {
+        awaitingRetry.current = false;
+        retryReadNow.current();
+      }
+    });
+  }, [store]);
+
+  useEffect(() => {
+    if (!sessionId || !store) return;
+    if (readFor !== sessionId) {
+      if (!trackingUnreadRemovals.current) return;
+      // Track chips shown after a deferred-handoff read failure so a user removal before a retry
+      // succeeds prunes the deferred copy and prevents retries from re-inserting it.
+      const currentIds = new Set(attachments.map((chip) => chip.id));
+      for (const id of unreadShown.current) {
+        if (!currentIds.has(id)) {
+          removedWhileUnread.current.add(id);
+          unreadShown.current.delete(id);
+        }
+      }
+      for (const id of currentIds) {
+        removedWhileUnread.current.delete(id);
+        unreadShown.current.add(id);
+      }
+      const deferred = pendingHandoffs.current.get(sessionId);
+      if (deferred && removedWhileUnread.current.size) {
+        const remaining = deferred.filter((chip) => !removedWhileUnread.current.has(chip.id));
+        if (remaining.length) pendingHandoffs.current.set(sessionId, remaining);
+        else pendingHandoffs.current.delete(sessionId);
+      }
+      return;
+    }
     const chips = keptChips(attachments);
     // Back to what the host has (a chip pasted and sent or removed before it rested): a write still
     // resting would put back what is gone, so it is dropped.

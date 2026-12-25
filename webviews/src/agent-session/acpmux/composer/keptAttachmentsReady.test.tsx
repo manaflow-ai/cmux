@@ -7,12 +7,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { ComposerAttachment } from "../attachments";
-import {
-  KEPT_ATTACHMENTS_RETRY_MS,
-  KEPT_ATTACHMENTS_SETTLE_MS,
-  useKeptAttachments,
-  type KeptAttachments,
-} from "./keptAttachments";
+import { KEPT_ATTACHMENTS_SETTLE_MS, useKeptAttachments, type KeptAttachments } from "./keptAttachments";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -354,11 +349,15 @@ test("a failed handoff read when leaving mid-read does not overwrite saved attac
   expect(currentChips.map((c) => c.id)).toEqual(["a-saved", "a-early"]);
 });
 
-test("returning to a chat with deferred handoff chips while reads still fail retries automatically and resumes saving once reads recover", async () => {
+test("returning to a chat with deferred handoff chips while reads fail retries on reconnect and never re-adds removed chips", async () => {
   jest.useFakeTimers();
   try {
     const savedByChat = new Map<string, ComposerAttachment[]>([["chat-a", [chip("a-saved")]]]);
     const writes: { sessionId: string; ids: string[] }[] = [];
+    const reconnectListeners = new Set<() => void>();
+    const fireReconnect = () => {
+      for (const listener of reconnectListeners) listener();
+    };
     let failChatAReads = false;
     const reads = new Map<string, { resolve: (chips: ComposerAttachment[]) => void; reject: (err: Error) => void }[]>();
     const store: KeptAttachments = {
@@ -377,41 +376,59 @@ test("returning to a chat with deferred handoff chips while reads still fail ret
         savedByChat.set(sessionId, attachments);
         return { held: attachments.map((c) => c.id) };
       },
+      onReconnect: (listener) => {
+        reconnectListeners.add(listener);
+        return () => reconnectListeners.delete(listener);
+      },
     };
     let currentChips: ComposerAttachment[] = [];
     let setSessionRef: (session: string | undefined) => void = () => {};
     let addChip: (next: ComposerAttachment) => void = () => {};
+    let removeChip: (id: string) => void = () => {};
     let ready = false;
     function Probe() {
       const [session, setSession] = useState<string | undefined>("chat-a");
       const [chips, setChips] = useState<ComposerAttachment[]>([]);
       setSessionRef = setSession;
       addChip = (next) => setChips((prev) => [...prev, next]);
+      removeChip = (id) => setChips((prev) => prev.filter((c) => c.id !== id));
       currentChips = chips;
       ready = useKeptAttachments(session, chips, setChips, store, () => false);
       return null;
     }
     root = createRoot(installDom());
     await act(async () => root!.render(<Probe />));
-    await act(async () => addChip(chip("a-early")));
+    await act(async () => {
+      addChip(chip("a-keep"));
+      addChip(chip("a-drop"));
+    });
 
-    // Leave chat-a while reads are failing -> handoff defers [a-early] without writing.
+    // Leave chat-a while reads are failing -> handoff defers both chips without writing.
     failChatAReads = true;
     await act(async () => setSessionRef("chat-b"));
     await act(async () => reads.get("chat-b")!.shift()!.resolve([]));
     expect(writes).toEqual([]);
 
-    // Return to chat-a while reads are STILL failing: [a-early] is shown, ready stays false, and
-    // nothing overwrites [a-saved] on the host.
+    // Return to chat-a while reads are STILL failing: both deferred chips appear, ready stays false,
+    // and nothing overwrites [a-saved] on the host.
     await act(async () => setSessionRef("chat-a"));
-    expect(currentChips.map((c) => c.id)).toEqual(["a-early"]);
+    expect(currentChips.map((c) => c.id)).toEqual(["a-keep", "a-drop"]);
     expect(ready).toBe(false);
     expect(writes).toEqual([]);
 
-    // Connection recovers: the scheduled retry reads [a-saved], merges [a-early], marks ready,
-    // and persists the merged list without requiring a chat switch.
+    // User removes a-drop while still offline.
+    await act(async () => removeChip("a-drop"));
+    expect(currentChips.map((c) => c.id)).toEqual(["a-keep"]);
+
+    // Even if an intermediate reconnect retry still fails, the removed chip stays gone.
+    await act(async () => fireReconnect());
+    expect(currentChips.map((c) => c.id)).toEqual(["a-keep"]);
+    expect(ready).toBe(false);
+
+    // Connection recovers: reconnect signal retries the read, merges [a-saved, a-keep] without
+    // re-adding a-drop, marks ready, and persists the merged list.
     failChatAReads = false;
-    await act(async () => void jest.advanceTimersByTime(KEPT_ATTACHMENTS_RETRY_MS + 10));
+    await act(async () => fireReconnect());
     await act(async () =>
       reads
         .get("chat-a")!
@@ -419,9 +436,9 @@ test("returning to a chat with deferred handoff chips while reads still fail ret
         .resolve(savedByChat.get("chat-a") ?? []),
     );
     expect(ready).toBe(true);
-    expect(currentChips.map((c) => c.id)).toEqual(["a-saved", "a-early"]);
+    expect(currentChips.map((c) => c.id)).toEqual(["a-saved", "a-keep"]);
     await act(async () => void jest.advanceTimersByTime(KEPT_ATTACHMENTS_SETTLE_MS + 10));
-    expect(writes).toEqual([{ sessionId: "chat-a", ids: ["a-saved", "a-early"] }]);
+    expect(writes).toEqual([{ sessionId: "chat-a", ids: ["a-saved", "a-keep"] }]);
   } finally {
     jest.useRealTimers();
   }
