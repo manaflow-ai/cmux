@@ -71,14 +71,13 @@ impl Daemon {
             assert!(Instant::now() < deadline, "daemon did not create {}", socket.display());
             std::thread::sleep(Duration::from_millis(25));
         }
-        let daemon = Self { child, socket, state, dir };
-        daemon.wait_until_started();
-        daemon
+        Self { child, socket, state, dir }
     }
 
-    /// Waits until the daemon has started its own workers. The socket answers before that: a
-    /// daemon still starting has up to 13 threads to go, which the budget below would count as
-    /// the terminals' (2 a terminal, plus 13 / 23).
+    /// Waits until the daemon has started its own workers. It runs terminals before that: a daemon
+    /// still starting has up to 13 threads to go, which the budget below would count as the
+    /// terminals' (2 a terminal, plus 13 / 23). Called once a terminal runs, so the session is
+    /// open and its many disk syncs, however slow the disk, are not in this wait.
     fn wait_until_started(&self) {
         let deadline = Instant::now() + test_timeout(Duration::from_secs(15));
         let ready = || {
@@ -338,6 +337,7 @@ fn cmux_next_daemon_threads_do_not_grow_per_terminal() {
     // The app's event subscription.
     let events = open_stream(&daemon.socket, serde_json::json!({"id": 3, "cmd": "subscribe"}));
     let _ = events.wait_for("\"ok\":true", test_timeout(Duration::from_secs(10)));
+    daemon.wait_until_started();
     let baseline = settled_thread_count(pid);
 
     for index in 1..TERMINALS {
