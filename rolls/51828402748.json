@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51828402748",
+  "recorded_at": "2026-12-25T18:42:53Z",
+  "reason": "cmux-tui 6951f9f02ae8 changes the image's cmux-tui (pinned 0e13c979f90f)",
+  "dry_run": false,
+  "cmux_tui": "6951f9f02ae820bc712a3d13c839ec89cb84df39",
+  "fixes": [
+    {
+      "sha": "554756a33c136ff8f8b132b76e8b3c4ab7eece09",
+      "mergedAt": "2026-12-25T17:54:31Z",
+      "subject": "test(remote): the invitation limit test no longer races its own expiry (#89092)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T18:42:53Z",
+    "snapshot_id": "sh-4d8a27aaf68448da91aa0ceb2dac7e48",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51828402748): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d822b0ebb06e44eccf64d541afe2b28a37762fc4",
+    "image": "cloud-native-auto-6951f9f0-51828402748-1",
+    "revision": "ci-51828402748-1",
+    "at": "2026-12-25T18:42:53Z"
+  },
+  "rolled_back": false
+}
