@@ -212,6 +212,9 @@ extension ScreenContentView {
         }
         frameInput.commitAwaited = []
         applyPresentation()
+        // Whatever the snap resizes now: a press taken back before this tick resizes no pane, so `finishIfPending` has
+        // nothing to finish, and the size its first press drew ahead stayed with Ghostty and the program.
+        releaseUntakenAhead()
         ScreenSnapCommit.finishIfPending(self)
     }
 
