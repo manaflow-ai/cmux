@@ -11,7 +11,7 @@ public import ServiceManagement
 /// starts the app hidden for a paired phone's signed request. Every build has its own label and folder, so a
 /// tagged dev build may register it too. This is the only place that registers or removes it.
 public struct MobileStandbyAgent {
-    public static let plistName = "com.cmux.mobile-standby.plist"
+    public nonisolated static let plistName = "com.cmux.mobile-standby.plist"
 
     /// What Settings says about the login item.
     public enum Status: Equatable, Sendable {

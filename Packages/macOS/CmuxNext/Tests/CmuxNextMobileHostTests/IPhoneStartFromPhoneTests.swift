@@ -22,7 +22,7 @@ import Testing
     }
 
     /// The SMAppService calls the agent made (off the main thread), and the status it reports.
-    final class Login: Sendable {
+    nonisolated final class Login: Sendable {
         struct Refused: Error {}
         private struct State {
             var status: SMAppService.Status = .notRegistered

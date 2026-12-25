@@ -10,7 +10,7 @@ import Testing
 /// returns, and asked on the main thread at launch it left cmux open with an empty first window for good.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct LoginItemNeverAnswersTests {
     /// A Mac whose login item service does not answer until the test lets it.
-    final class StuckMac: Sendable {
+    nonisolated final class StuckMac: Sendable {
         private let answers = DispatchSemaphore(value: 0)
         private let seen = Mutex<(asked: Bool, onMain: Bool, returned: Bool)>((false, false, false))
 
