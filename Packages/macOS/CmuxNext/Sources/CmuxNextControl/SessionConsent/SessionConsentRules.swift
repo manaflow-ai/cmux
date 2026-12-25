@@ -99,9 +99,9 @@ struct SessionConsentRules: Sendable {
         for _ in 0..<2 {
             var output = [UInt8](repeating: 0, count: capacity); var outputLength = 0
             let code: Int32 = data.withUnsafeBytes { req in operation.withCString { op in output.withUnsafeMutableBytes { out in cmux_layout_reducer_json(req.bindMemory(to: UInt8.self).baseAddress, data.count, op, out.bindMemory(to: UInt8.self).baseAddress, out.count, &outputLength) } } }
-            if code == 0 { return try? JSONDecoder().decode(Reply.self, from: Data(output.prefix(outputLength))) }
-            if code == 2, outputLength > capacity { capacity = outputLength; continue }
-            return nil
+            if code == CMUX_LAYOUT_REDUCER_ERR_BUFFER, outputLength > capacity { capacity = outputLength; continue }
+            guard code == CMUX_LAYOUT_REDUCER_OK, outputLength >= 0, outputLength <= capacity else { return nil }
+            return try? JSONDecoder().decode(Reply.self, from: Data(output.prefix(outputLength)))
         }
         return nil
     }
