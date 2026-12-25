@@ -6,15 +6,21 @@ tier = "pr"
 land_gate = false
 timeout = 180
 title = "cmux-next fresh-merge unit tests"
-about = "unit tests for scripts/cmux-next/fresh-merge.py"
+about = "unit tests for scripts/cmux-next/fresh-merge.py and shallow merge-base deepening"
 needs = []
 inputs = [
   "ci/steps.d/cmux-next-fresh-merge-unit.toml",
   "tests/test_cmux_next_fresh_merge.py",
+  "tests/test_ci_shallow_merge_base.py",
   "scripts/cmux-next/fresh-merge.py",
+  "scripts/gh-merge-green",
   "tests/real_git.py",
   "tests/fleet_test_host.py",
   "tests/git_fixture_env.py",
 ]
 ignore = ["**/*.md"]
-run = "python3 tests/test_cmux_next_fresh_merge.py"
+run = """
+set -euo pipefail
+python3 tests/test_cmux_next_fresh_merge.py
+python3 tests/test_ci_shallow_merge_base.py
+"""
