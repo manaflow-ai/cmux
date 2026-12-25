@@ -123,8 +123,13 @@ def said(status, answer):
     return f"HTTP {status} {str(code or 'no error code')[:80]}"
 
 
+def served(status, answer):
+    """/v1/ops answers {ok, value}; /v1/read answers {value} alone. A refusal carries `ok: false` or an error."""
+    return status == 200 and "value" in answer and answer.get("ok") is not False and not answer.get("error")
+
+
 def value(what, status, answer):
-    if status != 200 or answer.get("ok") is not True:
+    if not served(status, answer):
         raise Failed(f"{what}: {said(status, answer)}")
     return answer.get("value") or {}
 
@@ -215,7 +220,7 @@ def journey(app, computer, words, log):
     log("signed in as the staging test account")
 
     status, answer = app.read("server.pair.preview", {"code": "00000000"})
-    if answer.get("ok") is True:
+    if served(status, answer):
         raise Failed("a code nobody made found a computer")
     log(f"an unknown code finds nothing ({said(status, answer)})")
 
@@ -273,7 +278,7 @@ def journey(app, computer, words, log):
     finally:
         if host:
             status, answer = app.op("server.revoke", {"host": host})
-            log(f"cleanup: server.revoke {'done' if answer.get('ok') is True else said(status, answer)}")
+            log(f"cleanup: server.revoke {'done' if served(status, answer) else said(status, answer)}")
 
 
 def main():
