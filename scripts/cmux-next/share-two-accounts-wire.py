@@ -51,7 +51,10 @@ def setup():
         if sock.is_socket():
             return {"ok": True}
         time.sleep(0.1)
-    proc.terminate()
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)  # its own group (start_new_session): its children too
+    except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+        pass
     raise Refusal("private_owner_start_timed_out")
 
 

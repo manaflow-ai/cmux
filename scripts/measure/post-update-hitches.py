@@ -479,12 +479,18 @@ class LogStream:
         return self
 
     def __exit__(self, *_exc):
-        if self.process.poll() is None:
-            self.process.terminate()
+        # Its own group, whatever the leader's state: a child of an exited leader goes too.
+        try:
+            os.killpg(self.process.pid, signal.SIGTERM)  # its own group (start_new_session): its children too
+        except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+            pass
+        try:
+            self.process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
             try:
-                self.process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
+                os.killpg(self.process.pid, signal.SIGKILL)  # its own group (start_new_session): its children too
+            except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                pass
         self.file.close()
         return False
 
@@ -662,7 +668,12 @@ class Recorder:
                 self.send("quit")
                 self.process.wait(timeout=10)
             except (OSError, subprocess.TimeoutExpired):
-                os.killpg(self.process.pid, signal.SIGKILL)  # this run's own recorder, by its own process group
+                pass
+        # This run's own recorder, by its own process group, whatever the leader's state: a child it left goes too.
+        try:
+            os.killpg(self.process.pid, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 def frame_times(path, w, h):
@@ -1382,12 +1393,18 @@ def measure(app: App, name, opts, seed_info, recorder_bin, out: Path, resident_s
         if rec:
             rec.quit()
         result["status"] = app.call("updates.status", timeout=10)
-        if logger.poll() is None:
-            logger.terminate()  # this run's own log stream, by its pid
+        # Its own group, whatever the leader's state: a child of an exited leader goes too.
+        try:
+            os.killpg(logger.pid, signal.SIGTERM)  # its own group (start_new_session): its children too
+        except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+            pass
+        try:
+            logger.wait(timeout=10)
+        except subprocess.TimeoutExpired:
             try:
-                logger.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                logger.kill()
+                os.killpg(logger.pid, signal.SIGKILL)  # its own group (start_new_session): its children too
+            except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                pass
         logs.close()
     result.update(socket_s=round(probe.socket_at, 3) if probe.socket_at is not None else None,
                   first_reply_s=round(probe.first_reply_at, 3) if probe.first_reply_at is not None else None,

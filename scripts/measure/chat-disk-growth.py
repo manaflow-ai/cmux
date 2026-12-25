@@ -376,10 +376,11 @@ class Daemon:
         return {"chat": chat, "home": home, "other_state": home - chat["total"]}
 
     def stop(self):
-        if self.proc and self.proc.poll() is None:
+        if self.proc:
+            # Its own group, whatever the leader's state: a child of an exited leader goes too.
             try:
                 os.killpg(self.proc.pid, signal.SIGTERM)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
                 pass
             try:
                 self.proc.wait(timeout=30)

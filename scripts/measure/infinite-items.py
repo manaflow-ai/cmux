@@ -887,11 +887,11 @@ class Run:
         except (OSError, RuntimeError, ValueError) as exc:
             log(f"N={self.count} shutdown-daemon: {exc}")
         for proc in reversed(self.procs):
-            if proc.poll() is None:
-                try:
-                    os.killpg(proc.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
+            # Each one's own group, whatever its leader's state: a child of an exited leader goes too.
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                pass
         for proc in self.procs:
             try:
                 proc.wait(timeout=30)

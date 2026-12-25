@@ -149,9 +149,12 @@ class Build:
     def cancel(self, reason: str = "check-on-save: a newer save") -> None:
         """A newer save replaces this build: stop our own client, then cancel its fleet job."""
         self.cancelled = True
-        if self.proc.poll() is None:
-            os.killpg(self.proc.pid, signal.SIGTERM)  # our own child's process group, by PID
-            self.proc.wait(timeout=30)
+        try:
+            # Our own child's process group, by PID, whatever the leader's state: a child of an exited leader goes too.
+            os.killpg(self.proc.pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+            pass
+        self.proc.wait(timeout=30)
         self.poll()
         if self.job:
             subprocess.run(("cmux-ci", "cancel", self.job, "--reason", reason),

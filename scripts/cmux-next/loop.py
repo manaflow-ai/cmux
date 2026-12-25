@@ -4573,7 +4573,10 @@ def windowserver_probe(timeout: float = WS_PROBE_S, argv: list | None = None) ->
         out, _ = proc.communicate(timeout=timeout)
         ok, detail = True, f"answered, exit {proc.returncode}: {(out or '').strip()[-120:]}"
     except subprocess.TimeoutExpired:
-        proc.kill()
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # its own group (start_new_session): its children too
+        except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+            pass
         try:
             proc.communicate(timeout=5)
         except subprocess.TimeoutExpired:

@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import plistlib
 import re
 import pwd
@@ -227,12 +228,19 @@ class TccLog:
                 if e.get("service") == "kTCCServiceScreenCapture" and e.get("requesting") == bundle_id]
 
     def stop(self, bundle_id, executable):
-        if self.process is not None and self.process.poll() is None:
-            self.process.terminate()  # our own child
+        if self.process is not None:
+            # Its own group, whatever the leader's state: a child of an exited leader goes too.
+            try:
+                os.killpg(self.process.pid, signal.SIGTERM)  # its own group (start_new_session): its children too
+            except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                pass
             try:
                 self.process.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                self.process.kill()
+                try:
+                    os.killpg(self.process.pid, signal.SIGKILL)  # its own group (start_new_session): its children too
+                except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                    pass
         self.handle.close()
         lines = Path(self.path).read_text(errors="replace").splitlines()
         requests = self.app_requests(lines, bundle_id)
