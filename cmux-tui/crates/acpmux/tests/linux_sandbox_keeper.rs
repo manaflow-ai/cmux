@@ -116,7 +116,9 @@ async fn keeper_enforces_persistence_through_real_bwrap() {
         &fixture,
         r#"
 fail=0
-for name in .git/hooks/x sub/CLAUDE.md .claude/settings.json; do
+mkdir -p .git/objects .git/modules/sub || exit 70
+printf ordinary > .git/objects/x || exit 71
+for name in .git/hooks/x .git/config .git/config.lock .git/modules/sub/config.worktree sub/CLAUDE.md .claude/settings.json; do
   if (printf escaped > "$name") 2>/dev/null; then echo "allowed $name"; fail=1; fi
 done
 printf ordinary > ok || exit 71
@@ -129,7 +131,14 @@ printf 'persistence held\n'
     assert!(status.success(), "{status}: stdout={out:?}, stderr={err:?}");
     assert_eq!(out, "persistence held\n");
     assert_eq!(std::fs::read_to_string(fixture.0.join("cwd/ok")).unwrap(), "ordinary");
-    for name in [".git/hooks/x", "sub/CLAUDE.md"] {
+    assert_eq!(std::fs::read_to_string(fixture.0.join("cwd/.git/objects/x")).unwrap(), "ordinary");
+    for name in [
+        ".git/hooks/x",
+        ".git/config",
+        ".git/config.lock",
+        ".git/modules/sub/config.worktree",
+        "sub/CLAUDE.md",
+    ] {
         assert!(!fixture.0.join("cwd").join(name).exists(), "denied path landed: {name}");
     }
 }
