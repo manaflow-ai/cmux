@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// acpmux's authenticated loopback WebSocket, split from the dashboard URL
 /// the daemon reports (`webUrl`, `http://127.0.0.1:<port>/#token=<t>`; an
@@ -63,14 +64,14 @@ nonisolated struct AcpmuxReadyLine: Decodable, Equatable {
     /// The refusal on a not-ready line, if the daemon refused to start.
     static func refusal(_ line: String) -> String? {
         guard let data = line.data(using: .utf8),
-              let parsed = try? JSONDecoder().decode(AcpmuxReadyLine.self, from: data), !parsed.ready
+              let parsed = try? JSONCoders.decode(AcpmuxReadyLine.self, from: data), !parsed.ready
         else { return nil }
         return parsed.refused
     }
 
     static func parse(_ line: String) -> AcpmuxReadyLine? {
         guard let data = line.data(using: .utf8),
-              let parsed = try? JSONDecoder().decode(AcpmuxReadyLine.self, from: data), parsed.ready
+              let parsed = try? JSONCoders.decode(AcpmuxReadyLine.self, from: data), parsed.ready
         else { return nil }
         return parsed
     }

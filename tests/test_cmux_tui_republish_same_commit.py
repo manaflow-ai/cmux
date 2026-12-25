@@ -216,6 +216,8 @@ class Sandbox:
         cls._exe(tpl_bin / "sleep", _fast_py_body(FAKE_SLEEP))
         cls._exe(tpl_repo / "scripts/ci/upload-r2-object.py", _fast_py_body(FAKE_UPLOADER))
         shutil.copy(ROOT / "scripts/ci/publish-cmux-tui-tree.py", tpl_repo / "scripts/ci/publish-cmux-tui-tree.py")
+        (tpl_repo / "scripts/cmux-next").mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "scripts/cmux-next/machine_manifest.py", tpl_repo / "scripts/cmux-next/machine_manifest.py")
         cls._exe(tpl_repo / "scripts/cmux-next/pin-cmux-tui.sh", '#!/bin/sh\necho "$FAKE_TREE_KEY"\n')
         subprocess.run(["git", "-C", str(tpl_repo), "update-index", "--refresh"], capture_output=True, timeout=60)
         cls._TEMPLATE = (tpl_root, tpl_repo, tpl_bin, sha)

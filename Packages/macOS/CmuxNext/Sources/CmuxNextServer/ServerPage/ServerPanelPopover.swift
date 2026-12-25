@@ -1,7 +1,7 @@
 public import AppKit
 import CmuxNextDesign
 public import CmuxNextPages
-import CmuxNextSettings
+public import CmuxNextSettings
 import CmuxNextWakeups
 
 /// The menu bar item's popover: the server card page (`cmux.server-cards`) on the server panel,

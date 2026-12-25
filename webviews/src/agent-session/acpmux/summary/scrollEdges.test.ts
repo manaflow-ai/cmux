@@ -418,3 +418,38 @@ test("the quiet attribute still clears and restores the marks at once, and stop 
   stop();
   expect(frames.pending()).toBe(0);
 });
+
+test("steady scrolling skips redundant attribute toggles and repeated horizontal getComputedStyle calls", () => {
+  installDom();
+  let styleReads = 0;
+  scope.getComputedStyle = () => {
+    styleReads += 1;
+    return { direction: "ltr" };
+  };
+  const { node, attributes, scroll } = scroller();
+  let toggles = 0;
+  const origToggle = node.toggleAttribute.bind(node);
+  node.toggleAttribute = (name: string, enabled?: boolean) => {
+    toggles += 1;
+    return origToggle(name, Boolean(enabled));
+  };
+  Object.assign(node, { scrollWidth: 400, clientWidth: 100 });
+  const stop = followScrollEdges(node, "x");
+  expect([...attributes]).toEqual(["data-fade-right"]);
+  expect(toggles).toBe(2);
+  expect(styleReads).toBe(1);
+  // Enter middle (flips left on -> 1 toggle, right unchanged -> 0 toggles).
+  node.scrollLeft = 50;
+  scroll();
+  expect([...attributes].sort()).toEqual(["data-fade-left", "data-fade-right"]);
+  expect(toggles).toBe(3);
+  expect(styleReads).toBe(1);
+  // Steady mid-range 120Hz scroll frames: zero DOM attribute writes, zero getComputedStyle reads.
+  for (const offset of [60, 80, 120, 160, 200]) {
+    node.scrollLeft = offset;
+    scroll();
+  }
+  expect(toggles).toBe(3);
+  expect(styleReads).toBe(1);
+  stop();
+});

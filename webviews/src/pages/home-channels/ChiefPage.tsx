@@ -563,12 +563,22 @@ export function ChiefPage({
 /** Vertical textarea resizer with explicit `ns-resize` cursor (macOS Chromium keeps I-beam on native resizer). */
 function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const dragRef = useRef<{ pointerId: number; startY: number; startHeight: number; minHeight: number } | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startHeight: number;
+    minHeight: number;
+    frame: number;
+    pendingHeight: number | null;
+    lastHeight: string;
+  } | null>(null);
   const [resizing, setResizing] = useState(false);
 
   useEffect(
     () => () => {
-      if (dragRef.current) {
+      const drag = dragRef.current;
+      if (drag) {
+        if (drag.frame) cancelAnimationFrame(drag.frame);
         document.documentElement.style.cursor = "";
         dragRef.current = null;
       }
@@ -588,6 +598,9 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
       startY: event.clientY,
       startHeight: el.getBoundingClientRect().height,
       minHeight,
+      frame: 0,
+      pendingHeight: null,
+      lastHeight: el.style.height,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
     document.documentElement.style.cursor = "ns-resize";
@@ -598,13 +611,33 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
     const drag = dragRef.current;
     const el = textareaRef.current;
     if (!drag || !el || drag.pointerId !== event.pointerId) return;
-    const next = Math.min(600, Math.max(drag.minHeight, drag.startHeight + (event.clientY - drag.startY)));
-    el.style.height = `${Math.round(next)}px`;
+    const next = Math.round(Math.min(600, Math.max(drag.minHeight, drag.startHeight + (event.clientY - drag.startY))));
+    drag.pendingHeight = next;
+    if (drag.frame) return;
+    drag.frame = requestAnimationFrame(() => {
+      drag.frame = 0;
+      if (dragRef.current !== drag || drag.pendingHeight === null) return;
+      const height = `${drag.pendingHeight}px`;
+      drag.pendingHeight = null;
+      if (height !== drag.lastHeight) {
+        drag.lastHeight = height;
+        el.style.height = height;
+      }
+    });
   };
 
   const endResize = (event: ReactPointerEvent<HTMLSpanElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    if (drag.frame) cancelAnimationFrame(drag.frame);
+    const el = textareaRef.current;
+    if (el && drag.pendingHeight !== null) {
+      const height = `${drag.pendingHeight}px`;
+      if (height !== drag.lastHeight) {
+        drag.lastHeight = height;
+        el.style.height = height;
+      }
+    }
     dragRef.current = null;
     document.documentElement.style.cursor = "";
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
