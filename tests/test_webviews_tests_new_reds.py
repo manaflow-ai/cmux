@@ -566,7 +566,7 @@ class Workflow(unittest.TestCase):
         block = textwrap.dedent(block[: block.index("\n          fi\n") + len("\n          fi\n")])
 
         def deadline(minutes, setup=None):
-            env = {"PATH": os.environ["PATH"], "CMUX_WEB_TEST_JOB_MINUTES": str(minutes)}
+            env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "CMUX_WEB_TEST_JOB_MINUTES": str(minutes)})
             if setup is not None:
                 env["CMUX_WEB_TEST_JOB_STARTED"] = str(int(time.time()) - setup)
             out = subprocess.run(["bash", "-euc", block + 'echo "$CMUX_WEB_TEST_RETRY_DEADLINE $CMUX_WEB_TEST_RETRY_BUDGET"'],
@@ -591,8 +591,8 @@ class Workflow(unittest.TestCase):
         # (CMUX_WEB_TEST_STOP_AT, an epoch second), so its uploads run; a pull request keeps its first pass whole.
         def stop_at(event, minutes=45, setup=300):
             started = int(time.time()) - setup
-            env = {"PATH": os.environ["PATH"], "CMUX_WEB_TEST_JOB_MINUTES": str(minutes),
-                   "CMUX_WEB_TEST_JOB_STARTED": str(started), "GITHUB_EVENT_NAME": event}
+            env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "CMUX_WEB_TEST_JOB_MINUTES": str(minutes),
+                                               "CMUX_WEB_TEST_JOB_STARTED": str(started), "GITHUB_EVENT_NAME": event})
             out = subprocess.run(["bash", "-euc", block + 'echo "${CMUX_WEB_TEST_STOP_AT:-none}"'],
                                  env=env, check=True, capture_output=True, text=True).stdout.strip()
             return started, out
