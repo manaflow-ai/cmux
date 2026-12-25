@@ -456,6 +456,7 @@ pub use shared_session_id::SharedSessionId;
 mod cut_cause;
 #[cfg(test)]
 mod shared_row_tests;
+mod shared_work_end;
 mod shutdown;
 #[cfg(test)]
 mod shutdown_scan_tests;
