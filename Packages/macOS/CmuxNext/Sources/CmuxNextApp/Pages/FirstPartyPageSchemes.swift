@@ -58,6 +58,7 @@ enum FirstPartyPageSchemes {
         .agentActivity,
         .apps,
         .artifacts,
+        .review,
         .bookmarks,
         .changelog,
         .chiefInspector,

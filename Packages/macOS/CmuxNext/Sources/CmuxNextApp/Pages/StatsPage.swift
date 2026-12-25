@@ -8,6 +8,7 @@ import CmuxNextPages
 nonisolated extension InternalPageID {
     static let stats = InternalPageID(rawValue: "stats")
     static let artifacts = InternalPageID(rawValue: "artifacts")
+    static let review = InternalPageID(rawValue: "review")
 }
 
 /// The Stats page (``StatsPageProvider``, hq#1920) and the Artifacts page as internal page tabs, one per
@@ -43,6 +44,21 @@ enum StatsPageTab {
         })
         registry.bindEffect("artifacts.show") { [weak services] invocation in
             if let services { _ = services.pages.show(.artifacts, in: services.windows.active, focus: invocation.allowsViewChange) }
+            return .done
+        }
+        // The Review inbox (``ReviewPageProvider``; Leo, 2026-12-14: "man ok cmux ought to have a better way to
+        // surface and examine all these..."): each op is one request line to this app's acpmux, which reads
+        // GitHub and runs every action; no acpmux answers unavailable.
+        services.pages.register(WebPageTab(.review, symbol: "tray.full", title: ReviewPageProvider.title) { [weak services] in
+            let socket = services.flatMap(QuitAgents.environment)?.socketPath
+            let provider = ReviewPageProvider { line, deadline in
+                guard let socket else { return nil }
+                return try await AgentActivityLineConnection.oneShot(path: socket, send: line, deadline: deadline)
+            }
+            return PageWebView(descriptor: .review, routes: [PageRoute(prefix: "cmux.review.", provider: provider)])
+        })
+        registry.bindEffect("review.show") { [weak services] invocation in
+            if let services { _ = services.pages.show(.review, in: services.windows.active, focus: invocation.allowsViewChange) }
             return .done
         }
     }
