@@ -282,8 +282,10 @@ struct TerminalPasteHoldTests {
             terminal.paste("/tmp/a.png")
             for text in typed { if text == "PASTE" { terminal.paste("/tmp/b.png") } else { terminal.type(text) } }
             terminal.input.focusGained()
-            #expect(await terminal.next() == .upload("/tmp/a.png"))
-            #expect(await terminal.next() == .focused, "the writer has taken all of it")
+            // The upload runs beside the writer, so either may be first.
+            let begun = [await terminal.next(), await terminal.next()]
+            #expect(begun.contains(.upload("/tmp/a.png")))
+            #expect(begun.contains(.focused), "the writer has taken all of it")
             try await clock.waitForSleeper()
             #expect(terminal.session.closeHandingOffPaste()?.map { String(decoding: $0, as: UTF8.self) } == expected)
             #expect(await terminal.next() == .cancelled("/tmp/a.png"))
