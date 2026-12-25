@@ -1,0 +1,132 @@
+{
+  "version": 1,
+  "build": "5183039742201",
+  "notes": "notes/5183039742201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89117,
+      "title": "fix(acpmux): fix drawer focus void, minimap later-turns nav, and queue edit recovery",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89117/hv-79cf30969477-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89119,
+      "title": "prod logs reader: show what a Cloud chat's clock says",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89071,
+      "title": "fix(remote): output after a late reconnect snapshot stays on screen",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89026,
+      "title": "perf(bundle): split remaining page string catalogs and drop bundled fallbacks (-786 KiB logical / -728 KiB APFS)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89026/hv-d8033de054c5-flow-after.mp4",
+      "source": "manual",
+      "note": "13 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89101,
+      "title": "ci: a sample path in a webviews test no longer runs every web check on README changes",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89106,
+      "title": "perf(webviews): wave 36 shared ResizeObserver consolidation, glass-host single-RO/zero-stringify, and timeline O(log N) windowing",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89106/hv-cf767dc9efeb-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89125,
+      "title": "fix(diff): route Cmd-F, Cmd-G, Opt-Cmd-G, and hideFind to Diff Viewer tabs",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89107,
+      "title": "Production log reader: count the calls of one named route, the ones that worked too",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88984,
+      "title": "crowded tab gallery: close its window without releasing it twice",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88885,
+      "title": "test(sidebar): the Recents tests expect the model's order, as the list keeps it",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89092,
+      "title": "test(remote): the invitation limit test no longer races its own expiry",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89116,
+      "title": "Cloud agents: give wait-ci and worktree their risk class",
+      "author": "quota-goblin-9010[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89081,
+      "title": "ci: the daemon member self-test no longer reads the base leg's own flag",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89096,
+      "title": "perf(swift): accelerate Omnibox quick index, URL display, and Phase A hot paths (wave 11c)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89115,
+      "title": "perf(scripts): wave 5 finale batched git cat-file, zero-fork /proc, and keep-alive HTTP",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89097,
+      "title": "docs(benches): the coverage map follows seven suites that moved out of CmuxNextAppTests",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89098,
+      "title": "fix(editor): stop Find refresh from hijacking cursor/scroll on every keystroke",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89098/hv-c387c969aad9-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89091,
+      "title": "perf(cmux-home-rules): zero-alloc ASCII fold/search/compare, O(N+P) pin/contact ops, stack SHA-256",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89056,
+      "title": "acpmux: a Cloud machine reports how its agent turns ended",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
