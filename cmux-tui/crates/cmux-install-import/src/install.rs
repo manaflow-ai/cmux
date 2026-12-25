@@ -17,7 +17,7 @@
 //! Two shipped builds share their config folder, so between them settings
 //! need no import ([`crate::Action::Shared`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use cmux_agent_pane_policy::build_identity::{BuildIdentity, BuildKind, NIGHTLY_BUNDLE_ID};
@@ -185,7 +185,7 @@ impl Install {
             .and_then(|stem| stem.to_str())
             .map(str::to_owned)
             .unwrap_or_else(|| default_name(&build));
-        let has = Category::ALL.into_iter().filter(|category| has(&places, *category)).collect();
+        let has = present_categories(&places);
         let modified_ms = [
             Some(places.config_dir.join(cmux_config::location::NEXT_FILE_NAME)),
             places.launch_snapshot.clone(),
@@ -295,38 +295,123 @@ fn shares(a: &Places, b: &Places, category: Category) -> bool {
     }
 }
 
-fn has(places: &Places, category: Category) -> bool {
-    let config = &places.config_dir;
-    let optchat = places.chief_home.join("optchat");
-    match category {
-        Category::Settings => config.join(cmux_config::location::NEXT_FILE_NAME).is_file(),
-        Category::Keybindings => config.join("keybindings.json").is_file(),
-        Category::Themes => non_empty_dir(&config.join("themes")),
-        Category::Config => {
-            crate::files::CONFIG_ITEMS.iter().any(|name| config.join(name).exists())
-        }
-        Category::Harnesses => {
-            non_empty_dir(&config.join("harnesses"))
-                || non_empty_dir(&places.acpmux_home.join("harnesses"))
-                || non_empty_dir(&places.acpmux_home.join("presets"))
-        }
-        Category::BrowserProfiles => places
-            .bundle_support
-            .as_ref()
-            .is_some_and(|dir| dir.join("BrowserProfiles").join("profiles.json").is_file()),
-        Category::Workspaces => places.launch_snapshot.as_ref().is_some_and(|file| file.is_file()),
-        Category::ChiefProfile => {
-            crate::files::CHIEF_PROFILE_FILES.iter().any(|name| optchat.join(name).is_file())
-        }
-        Category::ChiefMemory => optchat.join("memory.sqlite3").is_file(),
-        Category::Automations => non_empty_dir(&config.join("automations")),
+#[derive(Clone, Copy)]
+enum EntryKind {
+    File,
+    Dir,
+    Other,
+}
+
+fn dir_listing(dir: &Path) -> Option<HashMap<String, EntryKind>> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut map = HashMap::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let kind = match entry.file_type() {
+            Ok(ft) if ft.is_file() => EntryKind::File,
+            Ok(ft) if ft.is_dir() => EntryKind::Dir,
+            _ => EntryKind::Other,
+        };
+        map.insert(name, kind);
     }
+    Some(map)
+}
+
+fn listing_has_file(dir: &Path, listing: Option<&HashMap<String, EntryKind>>, name: &str) -> bool {
+    let Some(map) = listing else { return false };
+    match map.get(name) {
+        Some(EntryKind::File) => true,
+        Some(EntryKind::Dir) | None => false,
+        Some(EntryKind::Other) => dir.join(name).is_file(),
+    }
+}
+
+fn listing_has_dir(dir: &Path, listing: Option<&HashMap<String, EntryKind>>, name: &str) -> bool {
+    let Some(map) = listing else { return false };
+    match map.get(name) {
+        Some(EntryKind::Dir) => non_empty_dir(&dir.join(name)),
+        Some(EntryKind::File) | None => false,
+        Some(EntryKind::Other) => non_empty_dir(&dir.join(name)),
+    }
+}
+
+fn present_categories(places: &Places) -> Vec<Category> {
+    let config = &places.config_dir;
+    let config_entries = dir_listing(config);
+    let optchat = places.chief_home.join("optchat");
+    let optchat_entries = dir_listing(&optchat);
+    Category::ALL
+        .into_iter()
+        .filter(|category| match category {
+            Category::Settings => listing_has_file(
+                config,
+                config_entries.as_ref(),
+                cmux_config::location::NEXT_FILE_NAME,
+            ),
+            Category::Keybindings => {
+                listing_has_file(config, config_entries.as_ref(), "keybindings.json")
+            }
+            Category::Themes => listing_has_dir(config, config_entries.as_ref(), "themes"),
+            Category::Config => config_entries.as_ref().is_some_and(|map| {
+                crate::files::CONFIG_ITEMS.iter().any(|name| match map.get(*name) {
+                    Some(EntryKind::File | EntryKind::Dir) => true,
+                    Some(EntryKind::Other) => config.join(name).exists(),
+                    None => false,
+                })
+            }),
+            Category::Harnesses => {
+                listing_has_dir(config, config_entries.as_ref(), "harnesses")
+                    || non_empty_dir(&places.acpmux_home.join("harnesses"))
+                    || non_empty_dir(&places.acpmux_home.join("presets"))
+            }
+            Category::BrowserProfiles => places
+                .bundle_support
+                .as_ref()
+                .is_some_and(|dir| dir.join("BrowserProfiles").join("profiles.json").is_file()),
+            Category::Workspaces => {
+                places.launch_snapshot.as_ref().is_some_and(|file| file.is_file())
+            }
+            Category::ChiefProfile => crate::files::CHIEF_PROFILE_FILES
+                .iter()
+                .any(|name| listing_has_file(&optchat, optchat_entries.as_ref(), name)),
+            Category::ChiefMemory => {
+                listing_has_file(&optchat, optchat_entries.as_ref(), "memory.sqlite3")
+            }
+            Category::Automations => {
+                listing_has_dir(config, config_entries.as_ref(), "automations")
+            }
+        })
+        .collect()
+}
+
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, rest)) = needle.split_first() else { return true };
+    let mut offset = 0usize;
+    while let Some(slice) = haystack.get(offset..) {
+        let Some(pos) = slice.iter().position(|&b| b == first) else { return false };
+        let start = offset + pos + 1;
+        if haystack.get(start..start + rest.len()) == Some(rest) {
+            return true;
+        }
+        offset = start;
+    }
+    false
 }
 
 /// The bundle id and shipped tag (`LSEnvironment` `CMUX_TAG`) of a cmux app
 /// bundle; `None` for any other app.
 pub fn read_bundle(app: &Path) -> Option<(String, Option<String>)> {
-    let info = plist::Value::from_file(app.join("Contents").join("Info.plist")).ok()?;
+    let bytes = std::fs::read(app.join("Contents").join("Info.plist")).ok()?;
+    let release_prefix = release_bundle_id().as_bytes();
+    // Skip full XML/binary plist DOM parsing for the ~99% of non-cmux apps whose Info.plist
+    // bytes cannot carry our ASCII bundle id prefix (fall through on XML character refs or UTF-16).
+    if !contains_bytes(&bytes, release_prefix)
+        && !contains_bytes(&bytes, b"&#")
+        && !contains_bytes(&bytes, b"\0c\0o\0m")
+    {
+        return None;
+    }
+    let info = plist::Value::from_reader(std::io::Cursor::new(&bytes)).ok()?;
     let dictionary = info.as_dictionary()?;
     let bundle_id = dictionary.get("CFBundleIdentifier")?.as_string()?.to_owned();
     if !is_cmux_bundle(&bundle_id) {
@@ -345,11 +430,11 @@ pub fn read_bundle(app: &Path) -> Option<(String, Option<String>)> {
 fn app_bundles(folder: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
-        let path = entry.path();
         let Ok(kind) = entry.file_type() else { continue };
         if !kind.is_dir() {
             continue;
         }
+        let path = entry.path();
         if path.extension().is_some_and(|ext| ext == "app") {
             out.push(path);
         } else if depth > 0 {

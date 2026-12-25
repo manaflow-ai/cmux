@@ -1,7 +1,6 @@
-public import CmuxNextCloud
 public import CmuxNextDaemon
 import CmuxNextSettings
-import Foundation
+public import Foundation
 
 /// DEV-only control methods for the lease-bound auth persistence proof.
 public struct CaptureAuthControl: Sendable {
@@ -9,14 +8,14 @@ public struct CaptureAuthControl: Sendable {
 
     public func register(on router: ControlRouter?,
                          remote: @escaping @MainActor @Sendable (String, String, String, String) async -> CmuxNextDaemon.JSONValue,
-                         auth: @escaping @MainActor @Sendable () -> CloudAuth?) {
+                         cleanup: @escaping @MainActor @Sendable (_ prepare: Bool, _ leaseID: String?, _ bundleID: String?) async -> any Encodable & Sendable) {
         #if DEBUG || CMUX_BENCH_HOOKS
         router?.register([
             .async("debug.cloud.capture_prepare") { call in
-                await run(call, phase: .prepare, auth: auth)
+                await run(call, prepare: true, cleanup: cleanup)
             },
             .async("debug.cloud.capture_cleanup") { call in
-                await run(call, phase: .cleanup, auth: auth)
+                await run(call, prepare: false, cleanup: cleanup)
             },
         ])
         router?.register(["prepare", "resume", "cleanup"].map { phase in
@@ -38,15 +37,10 @@ public struct CaptureAuthControl: Sendable {
     }
 
     #if DEBUG || CMUX_BENCH_HOOKS
-    private func run(_ call: ControlCall, phase: CaptureAuthCleanupPhase,
-                     auth: @escaping @MainActor @Sendable () -> CloudAuth?) async -> CmuxNextSettings.JSONValue {
-        guard let leaseID = call.params["lease_id"]?.stringValue,
-              let bundleID = call.params["bundle_id"]?.stringValue,
-              let auth = await MainActor.run(body: auth) else {
-            return json(.failure(.invalidLease))
-        }
-        return json(await auth.captureAuthCleanup(phase: phase, leaseID: leaseID,
-                                                  requestedBundleIdentifier: bundleID))
+    private func run(_ call: ControlCall, prepare: Bool,
+                     cleanup: @escaping @MainActor @Sendable (_ prepare: Bool, _ leaseID: String?, _ bundleID: String?) async -> any Encodable & Sendable) async -> CmuxNextSettings.JSONValue {
+        let result = await cleanup(prepare, call.params["lease_id"]?.stringValue, call.params["bundle_id"]?.stringValue)
+        return json(result)
     }
 
     private func remoteJSON(_ result: CmuxNextDaemon.JSONValue) -> CmuxNextSettings.JSONValue {
@@ -55,8 +49,8 @@ public struct CaptureAuthControl: Sendable {
         return value
     }
 
-    private func json(_ result: CaptureAuthCleanupResult) -> CmuxNextSettings.JSONValue {
-        var encoder = JSONEncoder()
+    private func json(_ result: any Encodable) -> CmuxNextSettings.JSONValue {
+        let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         guard let data = try? encoder.encode(result),
               let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { return .null }

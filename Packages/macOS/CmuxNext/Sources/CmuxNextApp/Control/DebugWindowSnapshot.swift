@@ -36,21 +36,21 @@ enum DebugWindowSnapshot {
         let kind = kind(of: window, services: services)
         let path = params["path"]?.stringValue.map { ($0 as NSString).expandingTildeInPath }
             ?? (NSTemporaryDirectory() as NSString).appendingPathComponent("cmux-window-\(kind)-\(window.windowNumber).png")
-        let result: JSONValue
+        let rendered: WindowSnapshotReport
         if params["webviews"]?.boolValue == false {
-            result = await WindowSnapshotRenderer.captureNative(window: window, kind: kind, path: path)
+            rendered = await WindowSnapshotRenderer.captureNative(window: window, kind: kind, path: path)
         } else {
 #if DEBUG || CMUX_BENCH_HOOKS
             // An inactive floating palette can have a blank standalone window-server image.
             if services.palette.owns(window) { return DebugPaletteCapture.capture(params.merging(["path": .string(path)]) { $1 }, services: services) }
 #endif
-            result = await WindowSnapshotRenderer.capturePages(window: window, kind: kind, path: path,
-                                                               includeChromiumPages: params["chromium_pages"]?.boolValue != false,
-                                                               isSuspended: { $0.cmuxIsSuspended }) { skip in
+            rendered = await WindowSnapshotRenderer.capturePages(window: window, kind: kind, path: path,
+                                                                 includeChromiumPages: params["chromium_pages"]?.boolValue != false,
+                                                                 isSuspended: { $0.cmuxIsSuspended }) { skip in
                 await AppWindowImage.pageLayers(in: window, services: services, skip: skip)
             }
         }
-        guard case .object(var report) = result, report["error"] == nil else { return result }
+        var report: [String: JSONValue]; switch rendered { case .error(let msg): return .object(["error": .string(msg)]); case .native(let n): report = ["path": .string(n.path), "width": JSONValue(n.width), "height": JSONValue(n.height), "kind": .string(n.kind), "window_number": JSONValue(n.windowNumber), "method": .string(n.method), "child_windows": JSONValue(n.childWindows), "child_windows_failed": JSONValue(n.childWindowsFailed), "floating_windows": JSONValue(n.floatingWindows)]; case .pages(let p): report = ["path": .string(p.path), "width": JSONValue(p.width), "height": JSONValue(p.height), "kind": .string(p.kind), "window_number": JSONValue(p.windowNumber), "method": .string(p.method), "webviews": JSONValue(p.webviews), "webviews_composited": JSONValue(p.webviewsComposited), "webviews_failed": JSONValue(p.webviewsFailed), "child_windows": JSONValue(p.childWindows), "child_windows_failed": JSONValue(p.childWindowsFailed), "floating_windows": JSONValue(p.floatingWindows), "chromium_pages": JSONValue(p.chromiumPages), "chromium_pages_composited": JSONValue(p.chromiumPagesComposited), "chromium_pages_failed": JSONValue(p.chromiumPagesFailed), "devtools_not_captured": JSONValue(p.devtoolsNotCaptured)] }
         report["refusal_hud"] = services.refusalHUD.message.map(JSONValue.string) ?? .null
         report["refusal_hud_count"] = JSONValue(services.refusalHUD.shownCount)
         return .object(report)

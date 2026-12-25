@@ -36,6 +36,7 @@ extension SSHService {
                 proved = true
             }
             AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: instance, key: key)
+            RemoteKeyedRuns().remember(instance, machine: machine)
             logger.info("remote approvals on for \(host.destination.description, privacy: .public)")
             return nil
         } catch {
@@ -47,8 +48,9 @@ extension SSHService {
     /// that machine's acpmux can be lost: none runs, or it is ready, keeps agent hosts across a
     /// restart, and runs no live agent and no proxied peer session. That machine's cmux-tui
     /// decides it (`.daemonSaidSafe`, cx-0w0jj); for an older cmux-tui the app reads the status
-    /// itself (`.checkStatus`), and anything else (live agents, an ssh error, a reply it cannot
-    /// read) leaves the daemon as it is (fail closed). Its Allow then shows the restart notice,
+    /// itself (`.checkStatus`). With live agents (`.agentsRunning`) they are handed over, as after an
+    /// install, unless the run holds another client's key. Anything else (an ssh error, a reply it
+    /// cannot read) leaves the daemon as it is (fail closed). Its Allow then shows the restart notice,
     /// and only the person's click restarts it. One preparation per machine at a time. True once
     /// this app's key is bound to the daemon that will run the chat.
     func restartWithApprovalsIfIdle(_ session: SSHMachineSession, _ preparation: AgentPaneRemoteApprovals.Preparation) async -> Bool {
@@ -57,6 +59,12 @@ extension SSHService {
         case .daemonSaidSafe:
             return await RemoteApprovalPreparations.shared.run(machine: session.machineID, keepBusy: false) { [self] in
                 await restartWithApprovals(session) == nil
+            }
+        case .agentsRunning:
+            return await RemoteApprovalPreparations.shared.run(machine: session.machineID, keepBusy: true) { [self] in
+                let status = await RemoteAgentDaemonStatus.read(session.host, environment: await Self.environment())
+                guard status?.mayHandOffForNewChat(ownInstance: RemoteKeyedRuns().instance(machine: session.machineID)) == true else { return false }
+                return await restartWithApprovals(session) == nil
             }
         case .checkStatus:
             if AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID) != nil { return true }

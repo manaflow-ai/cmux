@@ -29,7 +29,7 @@ public struct RemoteAgentDaemonStatus: Sendable, Equatable {
 
     /// The status of a Cloud machine's daemon, through the authenticated Cloud machine route (`api`'s exec), for older
     /// cmux-tui builds that do not serve `agent-session-start-keyed-reason-v1`. Nil when it could not be read.
-    public static func read(cloudMachine machine: String, api: CloudDaemon) async -> RemoteAgentDaemonStatus? {
+    @concurrent public static func read(cloudMachine machine: String, api: CloudDaemon) async -> RemoteAgentDaemonStatus? {
         guard let result = try? await api.exec(machine, command: cloudStatusCommand, timeoutMs: 10_000), result.exitCode == 0 else { return nil }
         return RemoteAgentDaemonStatus(json: result.stdout)
     }
@@ -55,19 +55,19 @@ public struct RemoteAgentDaemonStatus: Sendable, Equatable {
     }
 
     /// ``mayUpdateAutomatically(ownInstance:)`` for the machine's daemon; an unreadable status is false.
-    public static func mayUpdateAutomatically(_ host: SSHHost, ownInstance: String?, environment: [String: String]) async -> Bool {
+    @concurrent public static func mayUpdateAutomatically(_ host: SSHHost, ownInstance: String?, environment: [String: String]) async -> Bool {
         guard let result = await run(host, environment: environment) else { return false }
         if result.status != 0 { return predatesAgentDaemon(result.stdout + result.stderr) }
         return RemoteAgentDaemonStatus(json: result.stdout)?.mayUpdateAutomatically(ownInstance: ownInstance) == true
     }
 
-    private static func run(_ host: SSHHost, environment: [String: String]) async -> SSHProcessResult? {
+    @concurrent private static func run(_ host: SSHHost, environment: [String: String]) async -> SSHProcessResult? {
         try? await SSHProcessRunner.run(
             SSHCommandLine().command(host, "\(host.remoteBinary) acp --json daemon status </dev/null"),
             environment: environment, deadline: .seconds(10), label: "acpmux status \(host.destination)")
     }
 
-    public static func read(_ host: SSHHost, environment: [String: String]) async -> RemoteAgentDaemonStatus? {
+    @concurrent public static func read(_ host: SSHHost, environment: [String: String]) async -> RemoteAgentDaemonStatus? {
         guard let status = await run(host, environment: environment), status.status == 0 else { return nil }
         return RemoteAgentDaemonStatus(json: status.stdout)
     }
@@ -97,6 +97,14 @@ public struct RemoteAgentDaemonStatus: Sendable, Equatable {
         return nil
     }
 
+    /// Whether a new chat's start may hand a run with live agents over to a keyed one: every agent is
+    /// adopted (``handoffBlocker``), and no other client loses its key (the run holds none, or
+    /// `ownInstance`, the run this app keyed, also before a relaunch: ``RemoteKeyedRuns``).
+    public func mayHandOffForNewChat(ownInstance: String?) -> Bool {
+        guard running else { return true }
+        return ready && handoffBlocker == nil && (!personKey || (ownInstance != nil && personInstance == ownInstance))
+    }
+
     /// cx-3r9mt: whether an automatic update may run: none runs, or it holds no other client's
     /// person key (none, or `ownInstance`). Live agents and peer sessions do not hold it back (Leo,
     /// 2026-10-21: the daemon update never waits for idle): the install hands terminals to the new
@@ -121,8 +129,8 @@ extension SSHHost {
     /// Stops the machine's agent daemon for a handoff and starts it with the key `writeKey` writes to the
     /// start command's stdin (never argv, env, a file or a log). `instance`: the run that took it, else nil
     /// and the start's last error line.
-    public func restartAgentDaemonKeyed(environment: [String: String],
-                                        writeKey: @escaping @Sendable (Int32) -> Void) async throws -> (instance: String?, error: String?) {
+    @concurrent public func restartAgentDaemonKeyed(environment: [String: String],
+                                                    writeKey: @escaping @Sendable (Int32) -> Void) async throws -> (instance: String?, error: String?) {
         let commandLine = SSHCommandLine()
         _ = try await SSHProcessRunner.run(commandLine.script(self), input: .data(Data(RemoteAgentDaemonStatus.shutdownKeepingAgents(binary: remoteBinary).utf8)),
                                            environment: environment, deadline: .seconds(60), label: "acpmux shutdown \(destination)")
@@ -136,7 +144,7 @@ extension SSHHost {
 
     /// `_acpmux/person_holds` for `nonce` over the machine's `cmux-tui acp stdio`; a nil reply when
     /// the ssh call gave none (a dropped call: cx-hd3rw asks again), with the call's last error line.
-    public func personHolds(nonce: String, environment: [String: String]) async -> (reply: RemotePersonHoldsReply?, error: String) {
+    @concurrent public func personHolds(nonce: String, environment: [String: String]) async -> (reply: RemotePersonHoldsReply?, error: String) {
         let frames = #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}"# + "\n"
             + #"{"jsonrpc":"2.0","id":2,"method":"_acpmux/person_holds","params":{"nonce":""# + nonce + #""}}"# + "\n"
         let held = try? await SSHProcessRunner.run(SSHCommandLine().command(self, "\(remoteBinary) acp stdio"),
@@ -161,7 +169,7 @@ extension SSHHost {
     /// ``updateCheck(binary:environment:)`` for another cmux-tui on the machine (the person's own
     /// `SSHHost.staticInstallBinary`). A file that is not cmux-tui (classic cmux's relay CLI at the
     /// same path) gives nil: it is never touched.
-    public func updateCheck(remoteBinary: String, binary: URL, environment: [String: String]) async -> (probe: RemoteProbe, need: RemoteUpdateNeed)? {
+    @concurrent public func updateCheck(remoteBinary: String, binary: URL, environment: [String: String]) async -> (probe: RemoteProbe, need: RemoteUpdateNeed)? {
         guard let facts = try? await SSHProcessRunner.run(
             SSHCommandLine().command(self, "\(remoteBinary) remote-probe --json --build-facts </dev/null"),
             environment: environment, deadline: .seconds(20), label: "remote-probe \(destination)"),

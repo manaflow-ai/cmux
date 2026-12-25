@@ -15,7 +15,7 @@ public enum RemoteAutomaticUpdate: Hashable, Sendable {
 extension SSHHost {
     /// The automatic update this machine may get now: ``updateCheck(binary:environment:)``, then
     /// ``RemoteAgentDaemonStatus/mayUpdateAutomatically(_:ownInstance:environment:)``.
-    public func automaticUpdate(binary: URL, ownInstance: String?, environment: [String: String]) async -> RemoteAutomaticUpdate {
+    @concurrent public func automaticUpdate(binary: URL, ownInstance: String?, environment: [String: String]) async -> RemoteAutomaticUpdate {
         guard let (probe, answer) = await updateCheck(binary: binary, environment: environment) else { return .unreadable }
         guard answer.need == "older" else { return .none }
         guard await RemoteAgentDaemonStatus.mayUpdateAutomatically(self, ownInstance: ownInstance, environment: environment) else { return .offer }

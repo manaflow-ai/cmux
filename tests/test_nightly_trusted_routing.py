@@ -7,13 +7,20 @@ attempt (the ephemeral runner the signing-secret rules allow; GitHub-hosted Ubun
 only a fork's branch names it), the light placed controls and decide on our own runners, the early native jobs on the owned nightly
 slot, build-nightly-app and every other job on the nightly-only Mac pool.
 """
+import concurrent.futures
+import contextlib
 import copy
+import io
 import json
+import multiprocessing
 import os
+import pathlib
 import re
 import subprocess
-import tempfile
 import sys
+import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -1067,39 +1074,61 @@ class NightlyTrustedRouting(unittest.TestCase):
         source = (ROOT / 'tests/test_ci_self_hosted_guard.sh').read_text()
         function = re.search(r'^check_no_self_hosted_fleet_runners\(\) \{\n.*?^\}',
                              source, re.M | re.S).group()
-        with tempfile.TemporaryDirectory() as directory:
-            fixture = Path(directory)
-            workflows = fixture / '.github/workflows'
-            workflows.mkdir(parents=True)
-            nightly = workflows / 'nightly.yml'
-            script = 'ROOT_DIR="$1"\n' + function + '\ncheck_no_self_hosted_fleet_runners'
-            def check(route):
-                nightly.write_text('runs-on: ' + route + '\n')
-                result = subprocess.run(['bash', '-c', script, 'guard', str(fixture)],
-                                        capture_output=True, text=True)
-                return result.returncode
-            for name in TAIL_CONTROL_JOBS:
-                with self.subTest(job=name):
-                    self.assertEqual(check(runs_on_text(DOC['jobs'][name], name)), 0)
-            route = workflow_jobs.single_runs_on(DOC['jobs'][TAIL_CONTROL_JOBS[0]])
+        script = 'ROOT_DIR="$1"\n' + function + '\ncheck_no_self_hosted_fleet_runners'
+        route = workflow_jobs.single_runs_on(DOC['jobs'][TAIL_CONTROL_JOBS[0]])
+        handoff = DOC['jobs']['nightly-handoff-gate']
+        handoff_name = Path(handoff['uses']).name
+        handoff_route = _safe_load_yaml((ROOT / handoff['uses']).read_text())['jobs']['nightly-handoff-gate']['runs-on']
+
+        # (workflow_file, route_text, expect_zero, subtest_kwargs)
+        cases = [
+            ('nightly.yml', runs_on_text(DOC['jobs'][name], name), True, {'job': name})
+            for name in TAIL_CONTROL_JOBS
+        ] + [
+            ('nightly.yml', route.replace(old, new), False, {'mutation': new})
             for old, new in (("github.repository == 'manaflow-ai/cmux'", "github.repository == 'manaflow-ai/other'"),
                              ("track == 'nightly-next'", "track == 'nightly'"),
                              ("github.run_attempt == 1", "github.run_attempt >= 1"),
-                             ('mac-nightly-only', 'mac-nightly-only-unregistered')):
-                with self.subTest(mutation=new):
-                    self.assertNotEqual(check(route.replace(old, new)), 0)
-            self.assertNotEqual(check('mac-nightly-only'), 0)
-
+                             ('mac-nightly-only', 'mac-nightly-only-unregistered'))
+        ] + [
+            ('nightly.yml', 'mac-nightly-only', False, None),
             # The reusable handoff also checks repository identity. Neither
             # runner operand may hide a bare label behind that predicate.
-            nightly.unlink()
-            handoff = DOC['jobs']['nightly-handoff-gate']
-            nightly = workflows / Path(handoff['uses']).name
-            job = _safe_load_yaml((ROOT / handoff['uses']).read_text())['jobs']['nightly-handoff-gate']
-            route = job['runs-on']
-            self.assertEqual(check(route), 0)
-            self.assertNotEqual(check(route.replace(OWN_LABEL, 'cmux')), 0)
-            self.assertNotEqual(check(route.replace('inputs.runner_label', "'self-hosted'")), 0)
+            (handoff_name, handoff_route, True, None),
+            (handoff_name, handoff_route.replace(OWN_LABEL, 'cmux'), False, None),
+            (handoff_name, handoff_route.replace('inputs.runner_label', "'self-hosted'"), False, None),
+        ]
+
+        with tempfile.TemporaryDirectory() as directory:
+            root_dir = Path(directory)
+
+            def run_one(idx_case):
+                idx, (wf_name, route_text, _expect_zero, _st) = idx_case
+                fixture = root_dir / f'case-{idx}'
+                wf_dir = fixture / '.github/workflows'
+                wf_dir.mkdir(parents=True)
+                (wf_dir / wf_name).write_text('runs-on: ' + route_text + '\n')
+                result = subprocess.run(['bash', '-c', script, 'guard', str(fixture)],
+                                        capture_output=True, text=True, timeout=60)
+                return result.returncode
+
+            if os.environ.get('TEST_NIGHTLY_TRUSTED_ROUTING_SERIAL') == '1' or _available_cpus() <= 1:
+                rcs = [run_one(item) for item in enumerate(cases)]
+            else:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(cases), min(_available_cpus(), 8))) as ex:
+                    rcs = list(ex.map(run_one, enumerate(cases)))
+
+            for (_wf_name, _route_text, expect_zero, st), rc in zip(cases, rcs):
+                if st is not None:
+                    with self.subTest(**st):
+                        if expect_zero:
+                            self.assertEqual(rc, 0)
+                        else:
+                            self.assertNotEqual(rc, 0)
+                elif expect_zero:
+                    self.assertEqual(rc, 0)
+                else:
+                    self.assertNotEqual(rc, 0)
 
     @unittest.skipUnless('nightly_next_unsigned_run' in DOC[True]['workflow_dispatch']['inputs'],
                          'unsigned resume is owned by PR 21161, not landed on this base yet')
@@ -1446,25 +1475,38 @@ class SourceAdmission(unittest.TestCase):
             scripts = Path(temp) / 'scripts' / 'ci'
             scripts.mkdir(parents=True)
             (scripts / 'timeout.sh').write_text('shift\nexec "$@"\n')
-            for force, blocked, published, expected, actions in (
+            cases = (
                 ('false', 'false', 'true', 'published=true\n', ['proof', 'release']),
                 ('false', 'false', 'false', 'attempt=2\n', ['proof', 'acquire', 'proof']),
                 ('true', 'false', 'true', 'attempt=2\n', ['acquire']),
                 ('false', 'true', 'false', '', ['proof', 'acquire']),
-            ):
+            )
+
+            def run_one(idx_case):
+                idx, (force, blocked, published, _expected, _actions) = idx_case
+                output = Path(temp) / f'output-{idx}'
+                commands = Path(temp) / f'commands-{idx}'
+                output.write_text('')
+                commands.write_text('')
+                result = subprocess.run(['bash', '-c', step['run']], cwd=temp, capture_output=True, env={
+                    **os.environ, 'PATH': f"{temp}:{os.environ['PATH']}", 'GITHUB_OUTPUT': str(output),
+                    'COMMANDS': str(commands), 'FORCE_BUILD': force, 'BLOCKED': blocked,
+                    'PUBLISHED': published, 'GITHUB_RUN_ATTEMPT': '2', 'BUILD_SHA': 'a' * 40,
+                }, check=False, timeout=60)
+                return result.returncode, output.read_text(), commands.read_text()
+
+            if os.environ.get('TEST_NIGHTLY_TRUSTED_ROUTING_SERIAL') == '1' or _available_cpus() <= 1:
+                outcomes = [run_one(item) for item in enumerate(cases)]
+            else:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(cases), min(_available_cpus(), 4))) as ex:
+                    outcomes = list(ex.map(run_one, enumerate(cases)))
+
+            for (force, blocked, published, expected, actions), (rc, out_text, cmd_text) in zip(cases, outcomes):
                 with self.subTest(force=force, blocked=blocked, published=published):
-                    output, commands = Path(temp) / 'output', Path(temp) / 'commands'
-                    output.write_text('')
-                    commands.write_text('')
-                    result = subprocess.run(['bash', '-c', step['run']], cwd=temp, capture_output=True, env={
-                        **os.environ, 'PATH': f"{temp}:{os.environ['PATH']}", 'GITHUB_OUTPUT': str(output),
-                        'COMMANDS': str(commands), 'FORCE_BUILD': force, 'BLOCKED': blocked,
-                        'PUBLISHED': published, 'GITHUB_RUN_ATTEMPT': '2', 'BUILD_SHA': 'a' * 40,
-                    }, check=False)
-                    self.assertEqual(result.returncode == 0, blocked == 'false')
-                    self.assertEqual(output.read_text(), expected)
+                    self.assertEqual(rc == 0, blocked == 'false')
+                    self.assertEqual(out_text, expected)
                     calls = ['proof' if 'nightly_next_same_sha.py' in line else line.split()[1]
-                             for line in commands.read_text().splitlines()]
+                             for line in cmd_text.splitlines()]
                     self.assertEqual(calls, actions)
 
 
@@ -1846,5 +1888,122 @@ class CredentialedControls(unittest.TestCase):
                 self.assertEqual(DOC['jobs'][job][field], expected)
 
 
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = pathlib.Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, quota // period))
+    except (OSError, ValueError):
+        try:
+            q = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            p = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if q > 0 and p > 0:
+                cpus = min(cpus, max(1, q // p))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: reaps terminated fork workers
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: reaps finished fork workers
+
+
+def _run_case_worker(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=1)
+    result = runner.run(suite)
+    failures = [(str(t), tb) for t, tb in result.failures]
+    errors = [(str(t), tb) for t, tb in result.errors]
+    return (result.testsRun, len(result.skipped), failures, errors)
+
+
+def _run_parallel_or_main() -> None:
+    if (
+        len(sys.argv) != 1
+        or os.environ.get('TEST_NIGHTLY_TRUSTED_ROUTING_SERIAL') == "1"
+        or _available_cpus() <= 1
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or not hasattr(os, "fork")
+    ):
+        unittest.main()
+        return
+
+    loader = unittest.defaultTestLoader
+    work = []
+    for name, obj in list(globals().items()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method_name in loader.getTestCaseNames(obj):
+                work.append((name, method_name))
+
+    if len(work) <= 1:
+        unittest.main()
+        return
+
+    workers = min(len(work), min(_available_cpus(), 8))
+    t0 = time.monotonic()
+    total_run = 0
+    total_skipped = 0
+    all_failures = []
+    all_errors = []
+    with _managed_fork_pool(workers) as pool:
+        for tests_run, skipped, failures, errors in pool.imap_unordered(_run_case_worker, work, chunksize=1):
+            total_run += tests_run
+            total_skipped += skipped
+            all_failures.extend(failures)
+            all_errors.extend(errors)
+
+    elapsed = time.monotonic() - t0
+    for kind, items in (("ERROR", all_errors), ("FAIL", all_failures)):
+        for test_id, tb in items:
+            sys.stderr.write("=" * 70 + "\n")
+            sys.stderr.write(f"{kind}: {test_id}\n")
+            sys.stderr.write("-" * 70 + "\n")
+            sys.stderr.write(tb + "\n")
+    sys.stderr.write("-" * 70 + "\n")
+    sys.stderr.write(f"Ran {total_run} tests in {elapsed:.3f}s\n\n")
+    if all_failures or all_errors:
+        parts = []
+        if all_failures:
+            parts.append(f"failures={len(all_failures)}")
+        if all_errors:
+            parts.append(f"errors={len(all_errors)}")
+        if total_skipped:
+            parts.append(f"skipped={total_skipped}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+        sys.exit(1)
+    if total_skipped:
+        sys.stderr.write(f"OK (skipped={total_skipped})\n")
+    else:
+        sys.stderr.write("OK\n")
+    sys.exit(0)
+
+
 if __name__ == '__main__':
-    unittest.main()
+    _run_parallel_or_main()

@@ -57,6 +57,16 @@ const stackOrigin = (apiUrl: string): string => {
   return url.origin;
 };
 
+/**
+ * The two names of Stack's one hosted API. A token's `iss` names the host that served the sign-in or refresh, so
+ * cmux.com's SDK (api.hexclave.com) and the apps (api.stack-auth.com) get different issuers for one session. Both
+ * serve the same keys; Stack's own verifier accepts both.
+ */
+const STACK_ISSUER_HOSTS: readonly string[] = ["https://api.stack-auth.com", "https://api.hexclave.com"];
+/** Every issuer a token of this project may name; a self-hosted or test origin has only its own. */
+const stackIssuers = (origin: string, projectId: string): string[] =>
+  (STACK_ISSUER_HOSTS.includes(origin) ? STACK_ISSUER_HOSTS : [origin]).map((host) => `${host}/api/v1/projects/${projectId}`);
+
 export const isTokenRejection = (error: unknown): boolean =>
   error instanceof joseErrors.JWTExpired ||
   error instanceof joseErrors.JWTClaimValidationFailed ||
@@ -144,7 +154,7 @@ export function makeStackSessionVerifier(
           try: () =>
             jwtVerify(raw, getKey, {
               algorithms: ["ES256"],
-              issuer,
+              issuer: stackIssuers(origin, config.projectId),
               audience: config.projectId,
               clockTolerance: 60,
               currentDate: now,

@@ -11,7 +11,7 @@ import CmuxNextMacScreen
 import CmuxNextNowPlaying
 import CmuxNextPages
 import CmuxNextRemoteLocalhostService
-import CmuxNextSettings
+import CmuxNextSettings; import CmuxNextSidebar
 import CmuxNextTabs
 import CmuxNextWakeups
 /// Tabs a page asks for: a link opened in a new tab (Cmd-click, middle
@@ -30,7 +30,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
         didSet {
             nowPlaying.follow(services)
             sidebarNowPlaying.follow(sessions: { [weak self] in self?.services.map { s in s.cache.pageRequests.media.sessions(in: s.cache).map { NowPlayingSession(tab: $0.entry.tab.id, media: $0.media) } } ?? [] },
-                                     tab: { [weak self] id in self?.services?.cache.browsers.values.first { $0.tab.id == id }?.tab })
+                                     tabURL: { [weak self] (id: BrowserTabID) -> URL?? in self?.services?.cache.browsers.values.first { $0.tab.id == id }.map { $0.tab.state.url } }, sendMedia: { [weak self] (id: BrowserTabID, cmd: BrowserMediaCommand) in await self?.services?.cache.browsers.values.first { $0.tab.id == id }?.tab.media(cmd) }, fetchArtwork: { [weak self] (id: BrowserTabID, url: URL) in await self?.services?.cache.browsers.values.first { $0.tab.id == id }?.tab.fetchFavicon(url) })
             sidebarNowPlaying.allowsPictureInPicture = { [weak self] in PictureInPictureHandlers.isEnabled(self?.services) }
             // A popup panel's page gets the same rows, acting for its opener's tab.
             services?.popups.hitItems = { [weak self] target, openerKey in self?.hitItems(for: target, tab: openerKey) ?? [] }
@@ -66,14 +66,14 @@ final class BrowserPageRequests: BrowserTabDelegate {
     /// The playing tab in macOS Now Playing and on the media keys.
     let nowPlaying = BrowserNowPlaying()
     /// The playing tab for the sidebar's Now Playing card (cx-ouoxo).
-    let sidebarNowPlaying = BrowserTabsNowPlaying()
+    let sidebarNowPlaying = BrowserTabsNowPlaying(labels: SidebarNowPlaying.Labels(play: BrowserMediaStrings.play, pause: BrowserMediaStrings.pause, previous: BrowserMediaStrings.previous, next: BrowserMediaStrings.next, pictureInPicture: BrowserMediaStrings.pictureInPicture, exitPictureInPicture: BrowserMediaStrings.exitPictureInPicture, reveal: BrowserMediaStrings.goToTab))
     /// cmux's own music player (cx-imt2i, a preview feature).
-    let music = MusicPlayer()
+    let music = MusicPlayer(labels: SidebarNowPlaying.Labels(play: BrowserMediaStrings.play, pause: BrowserMediaStrings.pause, previous: BrowserMediaStrings.previous, next: BrowserMediaStrings.next))
     /// What the Now Playing card shows and drives: the player while it plays, else the playing tab,
     /// else another app that plays (Spotify, Music: macOS Now Playing, cmux's own entries left out)
     /// while `sidebar.nowPlaying.otherApps` is on (off by default: only what plays in cmux).
     private(set) lazy var sidebarSources = NowPlayingSources(
-        player: music, tabs: sidebarNowPlaying, system: SystemNowPlaying.bundled(),
+        player: music, tabs: sidebarNowPlaying, system: SystemNowPlaying.bundled(labels: SidebarNowPlaying.Labels(play: BrowserMediaStrings.play, pause: BrowserMediaStrings.pause, previous: BrowserMediaStrings.previous, next: BrowserMediaStrings.next)),
         otherApps: { [weak self] in self?.services?.settings?.snapshot.nowPlaying.otherApps ?? NowPlayingSettings.otherAppsDefault })
     /// Whether the Now Playing card is put away (its x, Hide, Hide Until Relaunch; u2437), for every window's sidebar.
     let nowPlayingCard = NowPlayingCardDismissal()
