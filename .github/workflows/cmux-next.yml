@@ -4015,12 +4015,12 @@ jobs:
           CMUX_SPM_SCRATCH_SEED_EVICT: ${{ vars.CI_SPM_SCRATCH_SEED_EVICT || '1' }}
           SHARE: ${{ (vars.CI_SWIFT_TEST_SHARED_ROOT || '1') != '0' && env.SWIFT_TARGETS != '' && env.CMUX_NEXT_FOLD_GENERATED != 'true' && env.CMUX_OVERMAC_EXEC != '1' && runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-') }}
         run: |
-          if [[ "$SHARE" == true ]]; then
+          if [[ "$SHARE" != true ]]; then
+            bash -e scripts/ci/cmux-next-steps/swift-test-keep-swift-package-builds-on-this-owned-mac.sh
+          else
             python3 scripts/ci/owned_spm_scratch.py lease "$GITHUB_WORKSPACE"
             python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext
             python3 scripts/ci/github_fetch_auth.py || true
-          else
-            bash -e scripts/ci/cmux-next-steps/swift-test-keep-swift-package-builds-on-this-owned-mac.sh
           fi
       # Why: note-374
       - &seed-keys-step
