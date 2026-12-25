@@ -10,20 +10,20 @@ public final class BrowserDownloadReservations {
     public static let shared = BrowserDownloadReservations(tempFiles: .shared)
     private var paths: Set<String> = []
     /// Records each running download's temporary file (nil: no record).
-    let tempFiles: BrowserDownloadTempFiles?
+    package let tempFiles: BrowserDownloadTempFiles?
 
     public init(tempFiles: BrowserDownloadTempFiles? = nil) {
         self.tempFiles = tempFiles
     }
 
-    func contains(_ url: URL) -> Bool { paths.contains(Self.key(url)) }
-    func insert(_ url: URL) { paths.insert(Self.key(url)) }
-    func remove(_ url: URL) { paths.remove(Self.key(url)) }
+    package func contains(_ url: URL) -> Bool { paths.contains(Self.key(url)) }
+    package func insert(_ url: URL) { paths.insert(Self.key(url)) }
+    package func remove(_ url: URL) { paths.remove(Self.key(url)) }
 
     /// The names held now, for a look off the main thread (`BrowserDownloadPolicy.firstFreeURL`).
-    var heldPaths: Set<String> { paths }
+    package var heldPaths: Set<String> { paths }
 
-    nonisolated static func key(_ url: URL) -> String { url.standardizedFileURL.path(percentEncoded: false) }
+    package nonisolated static func key(_ url: URL) -> String { url.standardizedFileURL.path(percentEncoded: false) }
 }
 
 /// Where one download of either engine is written while it runs, a
@@ -53,7 +53,7 @@ public final class BrowserDownloadPlacement {
     private let staging: URL?
     private var settled = false
 
-    init(finalURL: URL, chosen: URL?, reservations: BrowserDownloadReservations, staging: URL? = nil) {
+    package init(finalURL: URL, chosen: URL?, reservations: BrowserDownloadReservations, staging: URL? = nil) {
         self.finalURL = finalURL
         self.chosen = chosen
         landingName = finalURL.lastPathComponent
@@ -132,14 +132,14 @@ public final class BrowserDownloadPlacement {
 
     /// `renamex_np(RENAME_EXCL)`: fails with EEXIST when anything (a file,
     /// a dangling symlink) is at `destination`; never follows or replaces it.
-    static func moveExclusively(_ source: URL, to destination: URL) throws {
+    package static func moveExclusively(_ source: URL, to destination: URL) throws {
         let result = renamex_np(source.path(percentEncoded: false), destination.path(percentEncoded: false), UInt32(RENAME_EXCL))
         if result != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
 
     /// `<name>.<8 hex>.cmuxdownload` in `folder`, short enough for
     /// Chromium's `.crdownload` on top.
-    static func temporaryFile(for file: URL, in folder: URL) -> URL {
+    package static func temporaryFile(for file: URL, in folder: URL) -> URL {
         let tag = UUID().uuidString.prefix(8).lowercased()
         let suffix = ".\(tag).cmuxdownload"
         let room = DownloadDestination.maxNameBytes - DownloadDestination.fileSystemBytes(suffix + ".crdownload")

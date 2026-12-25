@@ -166,6 +166,8 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
     /// The tab is a plain pane, not a page: its chrome never shows the address bar row (a Cloud machine's
     /// desktop, https://github.com/manaflow-ai/cmux/issues/66910). The default is false.
     var hidesToolbar: Bool { get }
+    var hasMachineStore: Bool { get }
+    func scrollOnLoad(to y: Double)
 }
 
 extension BrowserTab {
@@ -179,9 +181,9 @@ extension BrowserTab {
     /// Engines without Chromium password autofill have nothing to withhold.
     /// The favicon at `url` as this tab fetches it: the app's cookieless fetch, unless the
     /// engine can fetch through the tab's own context (a Chromium tab, cx-d0d.8).
-    public func fetchFavicon(_ url: URL) async -> NSImage? {
-        await BrowserFaviconLoader.shared.favicon(at: url, profile: profileID)
-    }
+    public func fetchFavicon(_ url: URL) async -> NSImage? { nil }
+    public var hasMachineStore: Bool { false }
+    public func scrollOnLoad(to y: Double) {}
 
     public func markAgentDriven() {}
     public func markAgentReading() { markAgentDriven() }
