@@ -81,6 +81,7 @@ async fn an_open_link_to_a_paused_machine_sends_nothing_until_a_request_wakes_it
     let before = frames();
     tokio::time::sleep(PAUSE).await;
     let awake = frames() - before;
+    println!("frames on an idle link in 10 min, no pause heard: {awake}");
     assert!(awake >= 200, "a machine that runs is pinged as before: {awake}");
 
     link.rest.pausing();

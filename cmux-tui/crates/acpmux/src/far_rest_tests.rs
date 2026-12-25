@@ -55,7 +55,7 @@ async fn book_until_back(rest: &FarRests, heard: impl Fn(u64) -> u64, most: u64)
         tokio::time::advance(Duration::from_secs(1)).await;
         let at = started.elapsed().as_secs();
         if at % 10 == 0 {
-            let read = BTreeMap::from([("m".to_owned(), heard(at / 5 * 5))]);
+            let read = BTreeMap::from([("m".to_owned(), heard(at - 5))]);
             rest.book(&read);
         }
         if !rest.of("m").resting() {
