@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51807314122",
+  "recorded_at": "2026-12-25T15:39:37Z",
+  "reason": "cmux-tui 0b110e9a9fa1 changes the image's cmux-tui (pinned 7902acee67fa)",
+  "dry_run": false,
+  "cmux_tui": "0b110e9a9fa1b61d663c158f64fbf00966cf8fb3",
+  "fixes": [
+    {
+      "sha": "8b028309e1fa676f7ea3d8a19aac1a95232b8e59",
+      "mergedAt": "2026-12-25T14:56:29Z",
+      "subject": "test(agent-pane-policy): the page's requests include the picker's next pick (#88912)"
+    },
+    {
+      "sha": "eeb4dc01d5fe6e50e00a0613ef29b6cf399c2515",
+      "mergedAt": "2026-12-25T14:54:22Z",
+      "subject": "perf(cmux-rd-screen): direct wire/json decode, single-alloc focus json, zero-alloc cursor caps & streaming ticket parse (#89006)"
+    },
+    {
+      "sha": "24481af77eaddde8a6718768da83e8a767db2988",
+      "mergedAt": "2026-12-25T14:52:42Z",
+      "subject": "test(customize): the five-surface preview uses a window style that exists (#88913)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T15:39:37Z",
+    "snapshot_id": "sh-be9098fbfee04cdfbd1d52ee68f92f05",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51807314122): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6afb4201973f4abd71738676739a89cc7c132823",
+    "image": "cloud-native-auto-0b110e9a-51807314122-1",
+    "revision": "ci-51807314122-1",
+    "at": "2026-12-25T15:39:37Z"
+  },
+  "rolled_back": false
+}
