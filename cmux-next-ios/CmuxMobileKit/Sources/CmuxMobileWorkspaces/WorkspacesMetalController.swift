@@ -10,12 +10,23 @@ import UIKit
 private let theme = CmuxMobileTheme.standard
 let metalListLog = Logger(subsystem: "dev.cmux.mobile", category: "workspaces-metal")
 
-/// Whether the Workspaces list draws with Metal (`devswitch.workspaces.metal`, or `CMUX_METAL_LIST=1` at launch).
+/// Whether the Workspaces list draws with Metal (`devswitch.workspaces.metal`, read live, or `CMUX_METAL_LIST=1` at
+/// launch).
 public enum WorkspacesMetalList {
     static var isOn: Bool {
-        if ProcessInfo.processInfo.environment["CMUX_METAL_LIST"] == "1" { return true }
-        return DevSwitch.workspacesMetalList.current() == "on"
+        launchedOn || DevSwitch.workspacesMetalList.current() == "on"
     }
+
+    /// `CMUX_METAL_LIST=1` in the launch's environment, read once. Read at each call, it built the whole environment
+    /// dictionary on every model and apply: 3 of the 9 samples the model took over 14 folds at n5000.
+    static let launchedOn: Bool = {
+        environmentReads += 1
+        return ProcessInfo.processInfo.environment["CMUX_METAL_LIST"] == "1"
+    }()
+
+    /// Times the environment was read for `launchedOn` (tests: once, however often `isOn` is asked). Written only by
+    /// `launchedOn`'s one-time initializer.
+    nonisolated(unsafe) private(set) static var environmentReads = 0
 }
 
 /// What the Metal list asks of its owner besides `WorkspacesCollectionActions`: the SwiftUI cells did these
