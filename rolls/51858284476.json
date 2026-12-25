@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51858284476",
+  "recorded_at": "2026-12-25T22:46:40Z",
+  "reason": "cmux-tui e1f44b14d04c changes the image's cmux-tui (pinned 1eda647e0667)",
+  "dry_run": false,
+  "cmux_tui": "e1f44b14d04c0d6fe666484e5dd9c35cc00eda97",
+  "fixes": [
+    {
+      "sha": "5ba02e87228606067b6626368e24abf3ac310c9f",
+      "mergedAt": "2026-12-25T22:08:18Z",
+      "subject": "perf(cmux-theme-pack): cache canonical asset roots, zero-clone guarded/theme_text/asset, O(N+E) look edits, and single-pass generation/store (#89285)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T22:46:40Z",
+    "snapshot_id": "sh-da14c170f3b24220a23e53550c537262",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51858284476): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "168162b813975f2b494836dd1505ba68aedccabc",
+    "image": "cloud-native-auto-e1f44b14-51858284476-1",
+    "revision": "ci-51858284476-1",
+    "at": "2026-12-25T22:46:40Z"
+  },
+  "rolled_back": false
+}
