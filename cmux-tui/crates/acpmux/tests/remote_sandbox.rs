@@ -324,9 +324,11 @@ fn vm_boundary_new(d: &Path, vm_boundary: Option<Value>, policy: Option<&str>) -
 /// A remote chain's Claude Code runs without bwrap only when its caller asked
 /// for the VM boundary over its peer link (`hub/vm_boundary.rs`). With no
 /// bwrap here, the sandboxed spawn is refused, so a reply means it ran
-/// without the sandbox. The same field from a Web connection, the field's
-/// absence, another value, and the machine's own `vmHost: false` all keep
-/// the sandbox; no marker or config value is needed or used.
+/// without the sandbox. The same field from a Web connection or a paired
+/// machine (`via: device`), the field's absence or another value there, and
+/// the machine's own `vmHost: false` all keep the sandbox; no marker or
+/// config value is needed or used. (The owner's own daemon without the field
+/// starts the machine's own chat, no remote chain: cmux#50026.)
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn only_the_callers_vm_boundary_over_its_peer_link_skips_the_linux_sandbox() {
@@ -334,15 +336,20 @@ async fn only_the_callers_vm_boundary_over_its_peer_link_skips_the_linux_sandbox
         ("vmb-peer", Origin::Peer, Some(json!(true)), None, true),
         ("vmb-peer-vmhost-true", Origin::Peer, Some(json!(true)), Some(true), true),
         ("vmb-peer-off", Origin::Peer, Some(json!(true)), Some(false), false),
-        ("vmb-peer-none", Origin::Peer, None, None, false),
-        ("vmb-peer-other", Origin::Peer, Some(json!("true")), None, false),
+        ("vmb-device", Origin::Peer, Some(json!(true)), None, false),
+        ("vmb-device-none", Origin::Peer, None, None, false),
+        ("vmb-device-other", Origin::Peer, Some(json!("true")), None, false),
         ("vmb-web", Origin::Web, Some(json!(true)), None, false),
     ] {
         let d = dir(tag);
         let hub = hub_with(&d, vm_host);
         hub.set_linux_bwrap_probe_for_tests(d.join("missing-bwrap"));
         let mut c = Client::new(&hub, origin);
-        let r = c.call("session/new", vm_boundary_new(&d, sandbox, None)).await;
+        let mut new = vm_boundary_new(&d, sandbox, None);
+        if tag.starts_with("vmb-device") {
+            new["_meta"]["acpmux"]["via"] = json!("device");
+        }
+        let r = c.call("session/new", new).await;
         let session = r["result"]["sessionId"].as_str().map(str::to_owned);
         let reply = match &session {
             Some(s) => {
@@ -543,16 +550,17 @@ async fn a_non_owner_request_keeps_its_session_and_never_stops_the_boundary() {
 
 /// Approve-all follows the caller's VM boundary under vmHost's old rule: the
 /// owner's peer daemon's session with no policy runs approve-all; one with a
-/// policy keeps it, and without the boundary it asks. An ACP harness, so no
-/// sandbox decides whether the session starts.
+/// policy keeps it. Without the boundary it is the machine's own chat (cmux#50026),
+/// whose policy is this machine's default (none on the row). An ACP harness, so
+/// no sandbox decides whether the session starts.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn the_callers_vm_boundary_starts_a_peer_session_with_no_policy_approve_all() {
     for (tag, sandbox, vm_host, policy, want) in [
-        ("vmb-approve", Some(json!(true)), None, None, "approve-all"),
-        ("vmb-asked", Some(json!(true)), None, Some("ask"), "ask"),
-        ("vmb-none", None, None, None, "ask"),
-        ("vmb-off", Some(json!(true)), Some(false), None, "ask"),
+        ("vmb-approve", Some(json!(true)), None, None, Some("approve-all")),
+        ("vmb-asked", Some(json!(true)), None, Some("ask"), Some("ask")),
+        ("vmb-none", None, None, None, None),
+        ("vmb-off", Some(json!(true)), Some(false), None, Some("ask")),
     ] {
         let d = dir(tag);
         let hub = hub_with(&d, vm_host);
@@ -571,7 +579,7 @@ async fn the_callers_vm_boundary_starts_a_peer_session_with_no_policy_approve_al
             .find(|s| s["sessionId"] == id)
             .cloned()
             .unwrap_or_else(|| panic!("{tag}: {list}"));
-        assert_eq!(row["policy"], want, "{tag}: {row}");
+        assert_eq!(row["policy"].as_str(), want, "{tag}: {row}");
     }
 }
 
@@ -580,7 +588,8 @@ async fn the_callers_vm_boundary_starts_a_peer_session_with_no_policy_approve_al
 /// each `session/new` the caller's own clients forward there carry it, and the
 /// VM records it on the session. A lease without it never does, and neither
 /// does a `vmBoundary` field the caller's client sent, nor a session a Web
-/// client of the caller starts there (`via: web`).
+/// client of the caller starts there (`via: web`). A VM takes one parent
+/// session, so each start goes to a lease of its own.
 #[tokio::test]
 async fn only_a_vm_boundary_lease_starts_the_peers_sessions_at_the_vm_boundary() {
     for (tag, vm_boundary) in [("lease-vmb", true), ("lease-plain", false)] {
@@ -597,16 +606,20 @@ async fn only_a_vm_boundary_lease_starts_the_peers_sessions_at_the_vm_boundary()
 
         let mac = hub(&d);
         let mut c = Client::new(&mac, Origin::Local);
-        let mut lease = json!({"name": "cloud-vm", "url": format!("ws://127.0.0.1:{port}"),
-            "token": "tok", "peerToken": peer_token, "wait": true});
-        if vm_boundary {
-            lease["vmBoundary"] = json!(true);
+        for name in ["own", "web", "device"] {
+            let mut lease = json!({"name": format!("vm-{name}"),
+                "url": format!("ws://127.0.0.1:{port}"),
+                "token": "tok", "peerToken": peer_token, "wait": true});
+            if vm_boundary {
+                lease["vmBoundary"] = json!(true);
+            }
+            let r = c.call("_acpmux/peer_lease", lease).await;
+            assert!(r.get("error").is_none(), "{tag}: {r}");
         }
-        let r = c.call("_acpmux/peer_lease", lease).await;
-        assert!(r.get("error").is_none(), "{tag}: {r}");
         let new = |name: &str| {
             json!({"cwd": d.join("work"), "mcpServers": [], "_meta": {"acpmux": {
-                "peer": "cloud-vm", "harness": "fakeacp", "name": name, "vmBoundary": true}}})
+                "peer": format!("vm-{name}"), "harness": "fakeacp", "name": name,
+                "vmBoundary": true}}})
         };
         let r = c.call("session/new", new("own")).await;
         assert!(r["result"]["sessionId"].is_string(), "{tag}: {r}");
@@ -622,8 +635,9 @@ async fn only_a_vm_boundary_lease_starts_the_peers_sessions_at_the_vm_boundary()
         let forwarded = usize::from(device_new["result"]["sessionId"].is_string());
         assert_eq!(started.len(), 2 + forwarded, "{tag}: {device_new}");
         for meta in &started {
-            assert!(meta.remote_origin, "{tag}");
             let want = vm_boundary && meta.name == "own";
+            // The owner's own start without the boundary is the machine's own chat (cmux#50026).
+            assert_eq!(meta.remote_origin, want || meta.name != "own", "{tag}: {}", meta.name);
             assert_eq!(meta.vm_boundary, want, "{tag}: {}", meta.name);
         }
     }
