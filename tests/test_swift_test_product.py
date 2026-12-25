@@ -55,27 +55,47 @@ class ProductOfAFilter(unittest.TestCase):
 
 
 class EveryOneSuiteRunNamesItsProduct(unittest.TestCase):
+    def run_heavy(self, root: Path, output: str):
+        steps, tools = root / "scripts/ci/cmux-next-steps", root / "scripts/cmux-next"
+        steps.mkdir(parents=True), tools.mkdir(parents=True)
+        for name in ("job_deadline.sh", "swift_test_product.py"):
+            (root / "scripts/ci" / name).write_bytes((ROOT / "scripts/ci" / name).read_bytes())
+        (steps / HEAVY).write_bytes((ROOT / "scripts/ci/cmux-next-steps" / HEAVY).read_bytes())
+        (tools / "main-thread-heavy-suites.py").write_text(
+            "print('CmuxNextAppTests.RowTests 600 300')\nprint('CmuxNextTabsTests.TabTests 600 300')\n")
+        sampler = tools / "swift-test-with-hang-sampler.sh"
+        sampler.write_text('#!/bin/bash\necho "ran: $*"\n' + output + "\n")
+        sampler.chmod(0o755)
+        where = package(root / "Packages/macOS/CmuxNext", ProductOfAFilter.SOURCES, built=["CmuxNextAppTests"])
+        env = {key: value for key, value in os.environ.items() if key != "JOB_END_EPOCH"}
+        return subprocess.run(["bash", "-e", str(steps / HEAVY)], cwd=where, env={**env, "SWIFT_TARGETS": "all"},
+                             capture_output=True, text=True, timeout=60)
+
     def test_the_main_thread_heavy_step(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            steps, tools = root / "scripts/ci/cmux-next-steps", root / "scripts/cmux-next"
-            steps.mkdir(parents=True), tools.mkdir(parents=True)
-            for name in ("job_deadline.sh", "swift_test_product.py"):
-                (root / "scripts/ci" / name).write_bytes((ROOT / "scripts/ci" / name).read_bytes())
-            (steps / HEAVY).write_bytes((ROOT / "scripts/ci/cmux-next-steps" / HEAVY).read_bytes())
-            (tools / "main-thread-heavy-suites.py").write_text(
-                "print('CmuxNextAppTests.RowTests 600 300')\nprint('CmuxNextTabsTests.TabTests 600 300')\n")
-            sampler = tools / "swift-test-with-hang-sampler.sh"
-            sampler.write_text('#!/bin/bash\necho "ran: $*"\n')
-            sampler.chmod(0o755)
-            where = package(root / "Packages/macOS/CmuxNext", ProductOfAFilter.SOURCES, built=["CmuxNextAppTests"])
-            env = {key: value for key, value in os.environ.items() if key != "JOB_END_EPOCH"}
-            ran = subprocess.run(["bash", "-e", str(steps / HEAVY)], cwd=where, env={**env, "SWIFT_TARGETS": "all"},
-                                 capture_output=True, text=True, timeout=60)
+            ran = self.run_heavy(Path(tmp), "echo '✔ Test run with 3 tests in 1 suite passed after 1 seconds.'")
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
         self.assertEqual([line for line in ran.stdout.splitlines() if line.startswith("ran: ")], [
             r"ran: --skip-build --no-parallel --test-product CmuxNextAppTests --filter CmuxNextAppTests\.RowTests\b",
             r"ran: --skip-build --no-parallel --filter CmuxNextTabsTests\.TabTests\b"])
+
+    def test_a_heavy_suite_that_ran_no_test_is_red(self):
+        """`swift test` ends with 0 when its filter matches nothing (a wrong bundle, a renamed suite)."""
+        for summary, code in (("✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.", 1),
+                              ("✔ Test run with 3 tests in 1 suite passed after 0.001 seconds.", 0),
+                              ("Executed 2 tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds", 0)):
+            with self.subTest(summary), tempfile.TemporaryDirectory() as tmp:
+                ran = self.run_heavy(Path(tmp), f"echo '{summary}'")
+                self.assertEqual(ran.returncode, code, ran.stdout + ran.stderr)
+                self.assertEqual("::error title=main-thread-heavy suite ran no test::CmuxNextAppTests.RowTests" in ran.stdout,
+                                 code == 1, ran.stdout)
+
+    def test_a_red_heavy_suite_is_red_though_its_output_is_copied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ran = self.run_heavy(Path(tmp), "echo '✘ Test run with 3 tests in 1 suite failed after 1 seconds.'; exit 1")
+        self.assertEqual(ran.returncode, 1)
+        self.assertIn("::error title=main-thread-heavy suite red::CmuxNextAppTests.RowTests", ran.stdout)
+        self.assertNotIn("ran no test", ran.stdout)
 
     def test_the_package_suite_lane(self):
         text = (ROOT / "scripts/ci/package-test-lane.sh").read_text(encoding="utf-8")

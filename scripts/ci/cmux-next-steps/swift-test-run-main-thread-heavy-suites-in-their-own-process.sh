@@ -29,11 +29,17 @@ while read -r suite hang stuck; do
   echo "::group::$suite (run limit ${hang} s, stuck limit ${stuck} s)"
   # Only the suite's own test bundle starts; without this every bundle of the package does (swift_test_product.py).
   product="$(python3 ../../../scripts/ci/swift_test_product.py . "$suite")" || product=""
+  log="$(mktemp -t heavy-suite.XXXXXX)"
   if ! CMUX_NEXT_TEST_HANG_SECONDS="$hang" CMUX_NEXT_TEST_STUCK_SECONDS="$stuck" \
-      ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --skip-build --no-parallel ${product:+--test-product "$product"} --filter "${suite//./\\.}\\b" < /dev/null; then
+      ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --skip-build --no-parallel ${product:+--test-product "$product"} --filter "${suite//./\\.}\\b" < /dev/null 2>&1 | tee "$log"; then
     status=1
     echo "::error title=main-thread-heavy suite red::$suite"
+  # `swift test` ends with 0 when its filter matches no test. A suite whose tests are all skipped still counts them.
+  elif ! grep -aqE 'Test run with [1-9][0-9]* test|Executed [1-9][0-9]* test' "$log"; then
+    status=1
+    echo "::error title=main-thread-heavy suite ran no test::$suite"
   fi
+  rm -f "$log"
   echo "::endgroup::"
 done < <(printf '%s\n' "$runs")
 if (( ${#skipped[@]} > 0 )); then
