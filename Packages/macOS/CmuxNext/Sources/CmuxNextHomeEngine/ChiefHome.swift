@@ -264,6 +264,13 @@ package nonisolated struct ChiefHomeRules: Sendable {
         try HomeRules.call("chief_home." + name, input)
     }
 
+    /// Runs a blocking chief-home rule on the global executor. Callers that may be reached from
+    /// the app's main actor must use this wrapper instead of synchronously waiting on the FFI.
+    @concurrent
+    package func callOffMain<In: Encodable, Out: Decodable>(_ name: String, _ input: In) async throws -> Out {
+        try HomeRules.call("chief_home." + name, input)
+    }
+
     /// Runs `name` on `request`, a JSON object the app built (`JSONSerialization`), and answers its JSON object.
     package func call(_ name: String, object request: [String: Any]) throws -> [String: Any] {
         guard JSONSerialization.isValidJSONObject(request) else {
