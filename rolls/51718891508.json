@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51718891508",
+  "recorded_at": "2026-12-25T04:02:01Z",
+  "reason": "cmux-tui ea4fda913af7 changes the image's cmux-tui (pinned 0c305f6283e1)",
+  "dry_run": false,
+  "cmux_tui": "ea4fda913af7eeccdd4ddcde2a8ea8a3a2f757e5",
+  "fixes": [
+    {
+      "sha": "ea4fda913af7eeccdd4ddcde2a8ea8a3a2f757e5",
+      "mergedAt": "2026-12-24T19:22:30-08:00",
+      "subject": "perf(cmux-home-rules): zero-alloc ASCII fast paths for fold/prefix/contains/case_equal/standard_order (#88666)"
+    },
+    {
+      "sha": "d0f723a12b9e0b0b47850325ea9223dfa2b16e4e",
+      "mergedAt": "2026-12-24T19:15:25-08:00",
+      "subject": "perf(acpmux,cmux-wg): remove 1Hz mesh_relay shutdown poll and 10Hz wait_for_handshake poll (#88609)"
+    },
+    {
+      "sha": "62a5f8553f61277830f9c7f227f31c3fd129ea1e",
+      "mergedAt": "2026-12-25T03:03:28Z",
+      "subject": "perf(cmux-history): ASCII fold fast path, zero-alloc query::apply with partial selection, and prepared-statement SearchIndex (#88660)"
+    },
+    {
+      "sha": "91a8cb950df852d952bd7e19e9e8ec5f28705d16",
+      "mergedAt": "2026-12-25T02:59:23Z",
+      "subject": "perf(cmux-usage-patterns): zero-alloc Rollup::add/merge/peak, civil-date fast path, single-pass clean_key, and reused read_dir buffer (#88657)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T04:02:01Z",
+    "snapshot_id": "sh-09916550ceca4535a9cba5308447aed3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51718891508): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "277add63e62a9c6736360e1955bcf093811329f8",
+    "image": "cloud-native-auto-ea4fda91-51718891508-1",
+    "revision": "ci-51718891508-1",
+    "at": "2026-12-25T04:02:01Z"
+  },
+  "rolled_back": false
+}
