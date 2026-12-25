@@ -53,11 +53,17 @@ class UpdateArm(unittest.TestCase):
         self.smoke = FakeSmoke(self.tmp)
         self.launched = []
         self.log_premain_flags = []
+        self.events = []
 
     def fake_launch(self, smoke, root, app, executable, home, seconds, label, sample=False, log_premain=False):
         self.launched.append((label, Path(app)))
+        self.events.append(("launch", label))
         self.log_premain_flags.append(log_premain)
         return {"exit": None, "rendered_at": 3.0, "phases": {}, "marks": {"main_start": 50.0}, "repeats": []}
+
+    def fake_settle(self, limit=M.SETTLE_LOAD, max_s=M.SETTLE_MAX_S):
+        self.events.append(("settle", max_s))
+        return {"waited_s": 1.0, "load1": 2.5, "settled": True}
 
     def run_round(self, arms: str):
         more = {"update": M.UPDATE_ARMS, "prewarm": M.PREWARM_ARMS,
@@ -67,6 +73,7 @@ class UpdateArm(unittest.TestCase):
                 mock.patch.object(M, "prewarm_until_main", return_value={"seconds": 0.4, "main_start_at": 0.3}), \
                 mock.patch.object(M, "run_text", return_value="ok"), \
                 mock.patch.object(M, "facts", return_value={}), \
+                mock.patch.object(M, "settle_load", self.fake_settle), \
                 mock.patch.object(M.subprocess, "run", return_value=chromium):
             return M.round_once(self.smoke, Path("/Volumes/x/cmux NIGHTLY.app"), "com.cmuxterm.app.nightly", "cmux",
                                 0.0, 1, {}, more=more, base=arms != "update", log_premain=arms == "premain")
@@ -97,6 +104,25 @@ class UpdateArm(unittest.TestCase):
         rows = self.run_round("prewarm")
         self.assertEqual([r["arm"] for r in rows][:3], list(M.ARMS))
         self.assertNotIn("prewarm-update-moved", [r["arm"] for r in rows])
+
+    def test_each_base_launch_waits_for_the_idle_band_first(self):
+        # 2026-12-09: a warm step alone on an idle Mac launched its warm arm right after the same-copy launch,
+        # at load 6.3-20.8, so none counted for app_warm_launch_idle_median_ms (load < 5).
+        rows = self.run_round("prewarm")
+        base = self.events[:6]
+        self.assertEqual(base, [("settle", M.BASE_SETTLE_MAX_S), ("launch", "fresh"),
+                                ("settle", M.BASE_SETTLE_MAX_S), ("launch", "same"),
+                                ("settle", M.BASE_SETTLE_MAX_S), ("launch", "warm")])
+        for row in rows[:3]:
+            self.assertEqual(row["before"]["settle"], {"waited_s": 1.0, "load1": 2.5, "settled": True})
+
+    def test_the_settle_is_bounded(self):
+        with mock.patch.object(M.os, "getloadavg", return_value=(20.0, 20.0, 20.0)), \
+                mock.patch.object(M.time, "sleep"), \
+                mock.patch.object(M.time, "monotonic", side_effect=[0.0, 0.0, 60.0, 121.0, 121.0]):
+            got = M.settle_load(max_s=M.BASE_SETTLE_MAX_S)
+        self.assertFalse(got["settled"])
+        self.assertEqual(got["load1"], 20.0)
 
     def test_premain_streams_the_log_around_every_launch(self):
         rows = self.run_round("premain")
