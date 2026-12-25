@@ -1895,6 +1895,36 @@ final_check_paths() {
   final_check_paths
 }
 final_check_paths
+# A public-scan check (cmux-infra's scan of what it publishes to public cmux) excuses a hit whose line public cmux
+# already carries, but only against the public checkout it read. 2026-12-13: a scan read public cmux at 18:23:59Z,
+# a public pull request removed the excused line at 18:25:42Z, the change merged at 18:31:27Z on the stale excuse,
+# and its base's own scan refused it. Right before the merge, every line the head's scan excused must still be at
+# the public tip (scripts/ci/public_scan_fresh.py: it reads the scan's manifest; a head with no public-scan check
+# reads nothing more). A stale excuse refuses, and so does no verdict.
+public_scan_fresh_check() {
+  local status=0 out checks_file
+  local -a checks_from=(--sha "$sha")
+  if [ -n "${check_runs_json:-}" ]; then
+    checks_file="$changed_files_cache/public-scan-checks.json"
+    printf '%s\n' "$check_runs_json" >"$checks_file"
+    checks_from=(--checks "$checks_file")
+  fi
+  out=$(python3 "$script_dir/ci/public_scan_fresh.py" --repo "$repo" "${checks_from[@]}" 2>&1) || status=$?
+  case "$status" in
+    0) ;;
+    1)
+      refuse \
+        "not merged: $ref's public-scan excused lines as already public that public cmux no longer carries:"$'\n'"$out" \
+        'rerun the public-scan check on the exact head (it then names each line), fix them, push, and retry'
+      ;;
+    *)
+      refuse \
+        "not merged: cannot tell whether $ref's public-scan excuses still hold (exit $status): $out" \
+        'rerun the public-scan check on the exact head, or restore GitHub API access, then retry'
+      ;;
+  esac
+}
+public_scan_fresh_check
 if [ -n "$trust_fork_head" ]; then
   trust_scope='local merged-tree checks; normal CI, freeze, and merged-tree gates apply'
   [ "$fast" -eq 1 ] && trust_scope='the fast gate; its lanes, freezes and conflict markers apply, and the full suites run after the merge'
