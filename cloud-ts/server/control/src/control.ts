@@ -12,10 +12,10 @@ import type {
   StartStage,
   StoredEvent,
   ThreadInfo,
-  TermSeq,
   ToMachine,
   TypedAt,
   TypedFrom,
+  TermSeq,
 } from "@cloud-ts/protocol";
 import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/protocol";
 import { TYPED_MS, newId } from "@cloud-ts/protocol";
@@ -79,6 +79,9 @@ function unheardOf(o: TermOwner, data: string, [shell, at]: TermSeq): string {
 /** `typed`: when a person typed it, by this side's clock; only for input its viewer numbered. */
 type Waiting = { msg: ToMachine; typed?: number };
 
+/** What waits for one sleeping machine's next link, at most (`sendAwake`). */
+const AWAKE_MAX = 64;
+
 /** Pickers a client may change on a thread: model, effort, mode, and other harness settings by config id. */
 export type ThreadConfig = { model?: string; effort?: string; mode?: string; config?: Record<string, string> };
 export type PromptExtras = { content?: PromptPart[]; steer?: boolean };
@@ -120,6 +123,8 @@ export type ControlOpts = {
   termQueueBytes?: number;
   /** One line per machine lifecycle event (link up and down, create failures). */
   log?: (line: string) => void;
+  /** Something for a chat went out again on its machine's next link: what it was, and how often it has been sent now. */
+  onSentAgain?: (what: SentAgain) => void;
   /** `FeatureCtx.routeTag`: how a stateless front finds this control plane from a token it issued. Default: nothing. */
   routeTag?: () => string;
   /** Live sockets carry a `LiveClient.id` that outlives memory (edge): features may store state under it. */
@@ -166,6 +171,7 @@ export type ResumeSample = { at: number; machineId: string; threadId: string | n
 /** How long after it was sent a prompt no agent took is still sent again on the machine's next link. */
 const PROMPT_AGAIN_MS = 120_000;
 type NamedMessage = Extract<ToMachine, { mid?: string }>;
+export type SentAgain = { op: NamedMessage["op"] | "session.start"; sends: number };
 type Wake = { at: number; t0: number; via: ResumeVia; threadId: string | null; promptId?: string; marks: ResumeMarks };
 /** A wake not done in this long is not a resume time (the prompt failed, the machine never came back): dropped. */
 const WAKE_SAMPLE_MAX_MS = 10 * 60_000;
@@ -777,6 +783,7 @@ export class Control {
     this.linkWaiters.delete(id);
     this.links.delete(id);
     this.linkSeq.delete(id);
+    this.whenLinked.delete(id);
     this.lastHarnesses.delete(id);
     this.o.store.sql.run("DELETE FROM link_seq WHERE machine_id = ?", id);
     for (const [tid, p] of this.pendingStart) if (p.machineId === id) this.pendingStart.delete(tid);
@@ -1741,6 +1748,7 @@ export class Control {
       p.sends++;
       this.log(`machine ${machineId} linked again before session ${t.sessionId} was ready: its start is sent again`);
       link.send(p.msg);
+      this.sentAgain({ op: "session.start", sends: p.sends });
     }
   }
 
@@ -1769,6 +1777,16 @@ export class Control {
       p.sends++;
       p.on = link;
       link.send(p.msg);
+      if (p.sends > 1) this.sentAgain({ op: p.msg.op, sends: p.sends });
+    }
+  }
+
+  /** Tells the host, after the send: a counter that throws must not cost the message, nor the ones behind it. */
+  private sentAgain(what: SentAgain) {
+    try {
+      this.o.onSentAgain?.(what);
+    } catch (e) {
+      this.log(`onSentAgain threw: ${(e as Error)?.message ?? e}`);
     }
   }
 
@@ -2104,7 +2122,8 @@ export class Control {
   private whenLinked = new Map<string, Map<string, (link: Link) => void>>();
   /**
    * For what is not worth waking a machine: `send` runs now where there is a link. A link that may be a paused machine's
-   * gets it too, and as it may never arrive there, the machine's next link gets it again: the last one of each `key`.
+   * gets it too, and as it may never arrive there, the machine's next link gets it again: the last one of each `key`, and
+   * the newest AWAKE_MAX of them, as a client names them.
    */
   sendAwake(machineId: string, key: string, send: (link: Link) => void) {
     const l = this.links.get(machineId);
@@ -2112,6 +2131,7 @@ export class Control {
     later.delete(key);
     if (l) send(l);
     if (!l || this.machines.get(machineId)?.state === "paused" || this.linkQuiet(machineId, l)) later.set(key, send);
+    if (later.size > AWAKE_MAX) later.delete(later.keys().next().value!);
     if (later.size) this.whenLinked.set(machineId, later);
     else this.whenLinked.delete(machineId);
   }
