@@ -7,8 +7,9 @@ Usage (stdlib only; run with `python3 -I`):
   language-packs.py measure APP [--keep LANG ...]
 
 Languages are APP/Contents/Info.plist CFBundleLocalizations minus "en", plus one per Chromium locale
-pak in APP/Contents/Resources/ChromiumLocales (minus --keep). Only the CmuxNext package's SwiftPM
-resource bundles (APP/Contents/Resources/CmuxNext_*.bundle) and those paks are split; every other
+pak in APP/Contents/Resources/ChromiumLocales (minus --keep). The CmuxNext, CmuxMessagesLab and CmuxHomeRender SwiftPM
+resource bundles (CmuxNext_*.bundle, CmuxMessagesLab_*.bundle, CmuxHomeRender_*.bundle) and those
+paks are split; every other
 bundle, framework, Sparkle and uBlock stays in the app. Inside those bundles it takes each L.lproj
 and each web page string table split per language (.../locales/L.js, the Settings page and the agent
 pane; English and loader.js stay).
@@ -56,6 +57,11 @@ import tarfile
 import time
 
 BUNDLE_GLOB = "CmuxNext_*.bundle"
+BUNDLE_GLOBS = (
+    "CmuxNext_*.bundle",
+    "CmuxMessagesLab_*.bundle",
+    "CmuxHomeRender_*.bundle",
+)
 # Web page string tables split one file per language (webviews/scripts/pages/split-strings.mjs):
 # BUNDLE/Contents/Resources/<...>/locales/<lang>.js. The page's loader asks for its language's file
 # and the app serves it from the active pack (Bundle.languagePackFile); English and loader.js stay.
@@ -117,9 +123,15 @@ def chromium_catalogs(app: Path) -> dict[str, Path]:
 
 
 def bundles(app: Path) -> list[Path]:
-    found = sorted((app / "Contents" / "Resources").glob(BUNDLE_GLOB))
-    if not found:
-        die(f"no {BUNDLE_GLOB} under {app}/Contents/Resources")
+    resources = app / "Contents" / "Resources"
+    cmux_next = sorted(resources.glob(BUNDLE_GLOB))
+    if not cmux_next:
+        die(f"no {BUNDLE_GLOB} under {resources}")
+    seen: dict[str, Path] = {}
+    for pattern in BUNDLE_GLOBS:
+        for bundle in sorted(resources.glob(pattern)):
+            seen[bundle.name] = bundle
+    found = [seen[name] for name in sorted(seen)]
     for bundle in found:
         if bundle.is_symlink() or not bundle.is_dir():
             die(f"{bundle} is not a directory")

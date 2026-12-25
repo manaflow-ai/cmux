@@ -43,29 +43,29 @@ final class RowFormat {
 /// Every user-facing string of the renderer (Resources/Localizable.xcstrings).
 /// Nonisolated: row bitmaps draw some of them off the main actor.
 enum HomeStrings {
-    static var today: String { String(localized: "separator.today", defaultValue: "Today", bundle: .module) }
-    static var yesterday: String { String(localized: "separator.yesterday", defaultValue: "Yesterday", bundle: .module) }
-    static var read: String { String(localized: "receipt.read", defaultValue: "Read", bundle: .module) }
-    static var delivered: String { String(localized: "receipt.delivered", defaultValue: "Delivered", bundle: .module) }
-    static var notDelivered: String { String(localized: "label.notDelivered", defaultValue: "Not Delivered", bundle: .module) }
+    static var today: String { String(localized: "separator.today", defaultValue: "Today", bundle: HomeRenderLocalization.bundle) }
+    static var yesterday: String { String(localized: "separator.yesterday", defaultValue: "Yesterday", bundle: HomeRenderLocalization.bundle) }
+    static var read: String { String(localized: "receipt.read", defaultValue: "Read", bundle: HomeRenderLocalization.bundle) }
+    static var delivered: String { String(localized: "receipt.delivered", defaultValue: "Delivered", bundle: HomeRenderLocalization.bundle) }
+    static var notDelivered: String { String(localized: "label.notDelivered", defaultValue: "Not Delivered", bundle: HomeRenderLocalization.bundle) }
     /// A send that got no answer after it reached the owner: it may be there.
     static var mayNotHaveBeenDelivered: String {
-        String(localized: "label.mayNotHaveBeenDelivered", defaultValue: "May Not Have Been Delivered", bundle: .module)
+        String(localized: "label.mayNotHaveBeenDelivered", defaultValue: "May Not Have Been Delivered", bundle: HomeRenderLocalization.bundle)
     }
-    static var unsentMine: String { String(localized: "row.unsent.mine", defaultValue: "You unsent a message", bundle: .module) }
+    static var unsentMine: String { String(localized: "row.unsent.mine", defaultValue: "You unsent a message", bundle: HomeRenderLocalization.bundle) }
     static var unsentTheirs: String {
-        String(localized: "row.unsent.theirs", defaultValue: "A message was unsent", bundle: .module)
+        String(localized: "row.unsent.theirs", defaultValue: "A message was unsent", bundle: HomeRenderLocalization.bundle)
     }
-    static var placeholder: String { String(localized: "compose.placeholder", defaultValue: "Message", bundle: .module) }
-    static var fromMe: String { String(localized: "ax.from.me", defaultValue: "From you", bundle: .module) }
+    static var placeholder: String { String(localized: "compose.placeholder", defaultValue: "Message", bundle: HomeRenderLocalization.bundle) }
+    static var fromMe: String { String(localized: "ax.from.me", defaultValue: "From you", bundle: HomeRenderLocalization.bundle) }
     static func from(_ name: String) -> String {
-        String(format: String(localized: "ax.from.name", defaultValue: "From %@", bundle: .module), name)
+        String(format: String(localized: "ax.from.name", defaultValue: "From %@", bundle: HomeRenderLocalization.bundle), name)
     }
     /// The label of a run in a voice of the Chief's team: `desk` is the front
     /// desk; another voice (a subagent's id, `a7`) shows as itself.
     static func voice(_ name: String) -> String {
-        name == "desk" ? String(localized: "label.voice.desk", defaultValue: "Front desk", bundle: .module) : name
+        name == "desk" ? String(localized: "label.voice.desk", defaultValue: "Front desk", bundle: HomeRenderLocalization.bundle) : name
     }
-    static var typing: String { String(localized: "ax.typing", defaultValue: "Typing", bundle: .module) }
-    static var composeLabel: String { String(localized: "ax.compose", defaultValue: "Message", bundle: .module) }
+    static var typing: String { String(localized: "ax.typing", defaultValue: "Typing", bundle: HomeRenderLocalization.bundle) }
+    static var composeLabel: String { String(localized: "ax.compose", defaultValue: "Message", bundle: HomeRenderLocalization.bundle) }
 }
