@@ -156,3 +156,31 @@ fn cloud_repo_read_is_sent_again_after_a_broken_connection_but_an_add_is_not() {
     assert!(!message.to_ascii_lowercase().contains("retry"), "{message}");
     assert_eq!(server.join().unwrap(), ["cloud.repo.list", "cloud.repo.list", "cloud.repo.add"]);
 }
+
+/// A refused connection closed before its request was read, so an add is sent again too, and one
+/// refused to the end says why.
+#[test]
+fn cloud_repo_add_is_sent_again_after_a_refused_connection() {
+    use std::os::unix::net::UnixListener;
+    let scratch = tempfile::tempdir().unwrap();
+    let socket = scratch.path().join("repo.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        let reply = json!({"id":"cloud-repo","ok":true,"data":{"repo":"project"}});
+        let refusal = json!({"type":"refused","code":"server.busy"});
+        let mut answers = vec![refusal.clone(), reply].into_iter();
+        while let Ok((stream, _)) = listener.accept() {
+            let mut reader = BufReader::new(stream);
+            let _ = reader.read_line(&mut String::new());
+            let answer = answers.next().unwrap_or_else(|| refusal.clone());
+            let _ = writeln!(reader.get_mut(), "{answer}");
+        }
+    });
+    let global = GlobalArgs { socket: Some(socket), ..GlobalArgs::default() };
+    let add = || call(&global, "cloud.repo.add", json!({"session":"chat","repo":"project"}));
+    assert_eq!(add().unwrap(), json!({"repo":"project"}));
+    let failure = add().unwrap_err();
+    assert!(matches!(failure.kind, FailureKind::NotRun));
+    let message = failure.error["message"].as_str().unwrap();
+    assert!(message.contains("the session is at its connection limit"), "{message}");
+}

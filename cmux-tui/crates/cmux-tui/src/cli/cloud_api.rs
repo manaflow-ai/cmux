@@ -194,7 +194,7 @@ pub(super) fn call_socket_with_diagnostics(
         ) => (Err(from_error(&e)), diag(&e, "/details/extra/cloud_backend_diagnostics")),
         Err(super::resolve::Failure::Transport(msg)) => (Err(Failure::Transport(msg)), None),
         Err(super::resolve::Failure::Refused) => {
-            (Err(Failure::Transport("the cmux daemon refused the connection".into())), None)
+            (Err(Failure::Transport(super::resolve::REFUSED.into())), None)
         }
         Err(super::resolve::Failure::AppAction { action, .. }) => (
             Err(Failure::Transport(format!("cloud.{} is the app's ({action})", request.call))),
