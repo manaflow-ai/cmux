@@ -31,7 +31,7 @@ jobs:
     if: github.repository == 'manaflow-ai/cmux' && format('{0}', vars.APP_POINTER_SHADOW) != '0'
     environment:
       name: artifacts
-      deployment: false
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 20
     continue-on-error: true
