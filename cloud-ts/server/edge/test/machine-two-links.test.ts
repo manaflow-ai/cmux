@@ -117,6 +117,21 @@ for (const lost of ["toAgent", "toPlane"] as const)
     await settled(t.id, 2, "onetwo");
   }, 60_000);
 
+test("the same after the control plane's memory was dropped while the chat was idle", async () => {
+  reset([]);
+  const instance = async () => (await api.call<{ instance: string }>("GET", "/v1/edge/status")).instance;
+  const t = await api.startThread({ prompt: "Reply with exactly: one" });
+  const link = links.findLast((l) => l.open)!;
+  const before = await instance();
+  await Bun.sleep(13_000); // the platform drops an idle object's memory after 10 s
+  link.lost = "toAgent";
+  await api.call("POST", `/v1/threads/${t.id}/prompt`, { text: "Reply with exactly: two" });
+  expect(await instance()).not.toBe(before);
+  link.socket.destroy();
+  await until(async () => (await count(t.id, "turn_end")) === 2, 15_000);
+  await settled(t.id, 2, "onetwo");
+}, 60_000);
+
 test("a link lost in the middle of a turn, then one that opens and carries nothing: no message is lost or doubled", async () => {
   reset([]);
   const said = words(150);

@@ -1278,8 +1278,9 @@ export class Control {
   // ---------- re-attach after a memory drop (edge hibernation keeps the sockets) ----------
 
   /** A machine socket that had said hello before memory was dropped: its link, without a new hello. */
-  adoptLink(machineId: string, link: Link, warm: Link["warm"]) {
+  adoptLink(machineId: string, link: Link, warm: Link["warm"], promptOnce = false) {
     link.warm = warm;
+    link.promptOnce = promptOnce;
     if (this.machines.has(machineId)) this.links.set(machineId, link);
   }
 
