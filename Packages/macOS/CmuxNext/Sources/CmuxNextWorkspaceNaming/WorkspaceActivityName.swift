@@ -1,4 +1,3 @@
-public import CmuxNextBridge
 public import CmuxNextDaemon
 import Foundation
 
@@ -52,25 +51,21 @@ public nonisolated struct WorkspaceActivityName: Equatable, Sendable {
     /// `page` answers a browser tab's live title, nil for an incognito page (its title never leaves
     /// memory, R102).
     @MainActor
-    public static func read(_ workspace: WorkspaceModel, turns: AgentTurnStateStore,
+    public static func read(_ workspace: WorkspaceModel, bridge: WorkspaceNamingBridge,
                             page: (TabModel) -> String?) -> WorkspaceActivityName {
         var read: [Tab] = []
         for tab in workspace.screens.lazy.flatMap(\.panes).flatMap(\.tabs) {
             guard read.count < tabLimit else { break }
-            if let item = Self.tab(tab, turns: turns, page: page), !item.isEmpty { read.append(item) }
+            if let item = Self.tab(tab, bridge: bridge, page: page), !item.isEmpty { read.append(item) }
         }
         return WorkspaceActivityName(tabs: read)
     }
 
     @MainActor
-    private static func tab(_ tab: TabModel, turns: AgentTurnStateStore, page: (TabModel) -> String?) -> Tab? {
+    private static func tab(_ tab: TabModel, bridge: WorkspaceNamingBridge, page: (TabModel) -> String?) -> Tab? {
         if let session = tab.agentSession {
-            // The newest prompts only: a timeline holds at most `AgentTimeline.limit` events.
-            let prompts = turns.timeline(for: session).events.reversed().lazy.filter { $0.kind == .prompt }
-                .compactMap(\.text).prefix(promptsPerChat).reversed()
-            // Another machine's title never steers a name kept as the person's own (cmux#55668).
-            let title = turns.namesAreRemote(session) ? nil : turns.generatedTitle(for: session)
-            return .chat(title: snippet(title ?? tab.name), prompts: prompts.compactMap(snippet))
+            let chat = bridge.activityChat(session, promptsPerChat)
+            return .chat(title: snippet(chat.title ?? tab.name), prompts: chat.prompts.compactMap(snippet))
         }
         switch tab.kind {
         case .pty, .remoteTerminal: return .terminal(folder: snippet(tab.cwd), title: snippet(tab.titleText))

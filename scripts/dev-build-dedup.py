@@ -181,14 +181,24 @@ def dir_allocated_bytes(path: Path) -> int:
         return 0
     if not stat.S_ISDIR(st.st_mode):
         return st.st_blocks * 512
+    use_entry_stat = os.lstat is _DEFAULT_OS_LSTAT
     total = 0
-    for root, dirs, files in os.walk(path, followlinks=False):
-        for name in files:
-            try:
-                fst = os.lstat(os.path.join(root, name))
-                total += fst.st_blocks * 512
-            except OSError:
-                pass
+    stack = [os.fspath(path)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        else:
+                            fst = entry.stat(follow_symlinks=False) if use_entry_stat else os.lstat(entry.path)
+                            total += fst.st_blocks * 512
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return total
 
 
@@ -203,8 +213,44 @@ def human_bytes(n: int) -> str:
 
 # ---- Safety probes ----------------------------------------------------------
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_DEFAULT_OS_LSTAT = os.lstat
+
+
+def _linux_snapshot_processes(proc: str = "/proc") -> Optional[List[Tuple[int, str, str]]]:
+    rows: List[Tuple[int, str, str]] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                pid = int(name)
+                try:
+                    with open(f"{proc}/{name}/cmdline", "rb") as fh:
+                        cmd_raw = fh.read()
+                except OSError:
+                    continue
+                cmd = cmd_raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                try:
+                    comm = os.readlink(f"{proc}/{name}/exe").removesuffix(" (deleted)")
+                except OSError:
+                    try:
+                        with open(f"{proc}/{name}/comm", "r", encoding="utf-8", errors="replace") as fh:
+                            comm = fh.read().strip()
+                    except OSError:
+                        comm = ""
+                if cmd or comm:
+                    rows.append((pid, comm, cmd or comm))
+    except OSError:
+        return None
+    return rows
+
+
 def snapshot_running_processes() -> Optional[List[Tuple[int, str, str]]]:
     """Return [(pid, comm, command)] or None if process enumeration fails (fail-closed)."""
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_snapshot_processes()
     try:
         cmds_out = subprocess.run(
             ["/bin/ps", "-axww", "-o", "pid=,command="],
@@ -462,28 +508,36 @@ class DedupReport:
 
 
 def _collect_files(bundle: Path, min_bytes: int, is_anchor: bool) -> List[FileEntry]:
+    use_entry_stat = os.lstat is _DEFAULT_OS_LSTAT
     entries: List[FileEntry] = []
-    for root, dirs, files in os.walk(bundle, followlinks=False):
-        # Skip .git if anything ever lives inside a fixture
-        dirs[:] = [d for d in dirs if d != ".git"]
-        for name in files:
-            p = Path(root) / name
-            try:
-                st = os.lstat(p)
-            except OSError:
-                continue
-            if not stat.S_ISREG(st.st_mode) or st.st_size < min_bytes:
-                continue
-            entries.append(FileEntry(
-                path=p,
-                bundle=bundle,
-                size=st.st_size,
-                alloc=st.st_blocks * 512,
-                dev=st.st_dev,
-                ino=st.st_ino,
-                compressed=is_compressed_stat(st),
-                is_anchor=is_anchor,
-            ))
+    stack = [os.fspath(bundle)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if entry.name != ".git":
+                                stack.append(entry.path)
+                            continue
+                        st = entry.stat(follow_symlinks=False) if use_entry_stat else os.lstat(entry.path)
+                    except OSError:
+                        continue
+                    if not stat.S_ISREG(st.st_mode) or st.st_size < min_bytes:
+                        continue
+                    entries.append(FileEntry(
+                        path=Path(entry.path),
+                        bundle=bundle,
+                        size=st.st_size,
+                        alloc=st.st_blocks * 512,
+                        dev=st.st_dev,
+                        ino=st.st_ino,
+                        compressed=is_compressed_stat(st),
+                        is_anchor=is_anchor,
+                    ))
+        except OSError:
+            pass
     return entries
 
 

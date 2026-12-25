@@ -645,3 +645,25 @@ async fn a_local_move_out_does_not_wait_for_or_consult_the_machine_list() {
     assert!(!said.contains("has not read the team hub"), "{said}");
     assert!(!said.contains("is not one of your machines"), "{said}");
 }
+
+/// `ended()` wakes immediately when `Hub::stop_idle_reaper()` marks the hub stopping, without any
+/// periodic 1 s recheck timer.
+#[tokio::test(start_paused = true)]
+async fn ended_wakes_immediately_on_stop_idle_reaper_without_polling() {
+    let mut config: crate::config::Config = serde_json::from_value(json!({})).unwrap();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(config, store);
+    let (_tx, mut stop) = watch::channel(false);
+    let weak = Arc::downgrade(&hub);
+    let task = tokio::spawn(async move {
+        ended(&mut stop, &weak).await;
+    });
+    tokio::task::yield_now().await;
+    assert!(!task.is_finished(), "ended() resolved before stop");
+    hub.stop_idle_reaper();
+    tokio::time::timeout(Duration::from_millis(50), task)
+        .await
+        .expect("ended() woke immediately on stop_idle_reaper without waiting for a 1s poll")
+        .unwrap();
+}

@@ -9,6 +9,8 @@ scratch="$(mktemp -d /tmp/member-tests-oom.XXXXXX)"
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/repo/scripts/ci" "$scratch/repo/scripts/cmux-next" "$scratch/repo/cmux-tui" "$scratch/bin"
 cp "$here/scripts/ci/cmux-next-member-tests.sh" "$here/scripts/ci/cargo-mem-jobs.sh" "$scratch/repo/scripts/ci/"
+# What the script sources beside it (rust-cache-env.sh and any later helper), as in a real checkout.
+cp -R "$here/scripts/ci/lib" "$scratch/repo/scripts/ci/lib"
 # A fake cgroup v2 tree: the slot's memory.max is MEM_GIB (cargo-mem-jobs.sh reads it, 16 GiB a job).
 mkdir -p "$scratch/cg/slot"; echo "0::/slot" > "$scratch/proc-cgroup"
 # And a host MemTotal past every slot here (256 GiB): the runner's own MemTotal, when smaller than MEM_GIB, would

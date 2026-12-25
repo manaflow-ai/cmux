@@ -45,8 +45,6 @@ pub static SCOPED_DEFAULTS: &[Binding] = &[
     Binding { keys: &[Shortcut { key: "-", modifiers: CMD }], command: "home.zoomOut", argument: None, arguments: &[], when: Some("topPage == home || surfaceKind == home || surfaceKind == home-dock"), source: "default" },
     Binding { keys: &[Shortcut { key: "0", modifiers: CMD }], command: "home.zoomReset", argument: None, arguments: &[], when: Some("topPage == home || surfaceKind == home || surfaceKind == home-dock"), source: "default" },
     Binding { keys: &[Shortcut { key: "w", modifiers: CMD }], command: "closeWorkspace", argument: None, arguments: &[], when: Some("sidebar.multiSelection"), source: "default" },
-    // Shift-Cmd-L always opens the New Tab page with its browser omnibar, even when Cmd-T is terminal-first.
-    Binding { keys: &[Shortcut { key: "l", modifiers: SHIFT | CMD }], command: "newTab.page", argument: None, arguments: &[], when: None, source: "default" },
 ];
 
 #[rustfmt::skip]

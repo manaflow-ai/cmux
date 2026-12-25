@@ -131,8 +131,44 @@ def responsible_pid(pid: int) -> int:
     return responsible(pid) if responsible is not None else -1
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _linux_list_processes(proc: str = "/proc") -> list[tuple[int, int, str]]:
+    rows: list[tuple[int, int, str]] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    with open(f"{proc}/{name}/stat", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                rparen = raw.rfind(b")")
+                if rparen < 0:
+                    continue
+                fields = raw[rparen + 2:].split()
+                if len(fields) < 2 or not fields[1].isdigit():
+                    continue
+                try:
+                    comm = os.readlink(f"{proc}/{name}/exe").removesuffix(" (deleted)")
+                except OSError:
+                    lparen = raw.find(b"(")
+                    comm = raw[lparen + 1:rparen].decode("utf-8", "replace") if lparen >= 0 else ""
+                if comm:
+                    rows.append((int(name), int(fields[1]), comm))
+    except OSError:
+        return []
+    return rows
+
+
 def list_processes() -> list[tuple[int, int, str]]:
-    out = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,comm="], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_list_processes()
+    out = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,comm="], capture_output=True, text=True, timeout=10).stdout
     rows = []
     for line in out.splitlines():
         parts = line.strip().split(None, 2)
@@ -247,12 +283,24 @@ def cpu_percent_over(app_pid: int, app_path: str, seconds: float) -> dict[str, f
 
 
 def tree_bytes(path: pathlib.Path) -> int:
+    if not path.is_dir():
+        return 0
     total = 0
-    for root, _dirs, files in os.walk(path):
-        for name in files:
-            full = os.path.join(root, name)
-            if not os.path.islink(full):
-                total += os.lstat(full).st_size
+    stack = [os.fspath(path)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif not entry.is_symlink():
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return total
 
 

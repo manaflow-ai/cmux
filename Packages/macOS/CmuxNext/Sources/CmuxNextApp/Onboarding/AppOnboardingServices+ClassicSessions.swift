@@ -67,9 +67,8 @@ extension AppOnboardingServices {
         var node = WorkspaceBlueprint.Node.pane([]), half: String?
         do {
             node = blueprintNode(layout, replays: saved.remote == nil)
-            // Recreated in their saved order: each one after the last loose row. An
-            // explicit slot, because the daemon itself puts a new workspace at the
-            // `workspaces.newPlacement` slot (after the current workspace by default).
+            // Recreated in their saved order: each one after the last loose row. An explicit slot, because the
+            // daemon itself puts a new workspace at the `workspaces.newPlacement` slot (after the current one by default).
             var spawn = WorkspaceSpawn(cwd: saved.workingDirectory, name: saved.name)
             spawn.slot = .bottom(anchor: nil)
             // That slot goes through the personal placement queue once the daemon lists the workspace.
@@ -84,6 +83,7 @@ extension AppOnboardingServices {
             half = id
             await created(id)
             guard let connection = daemon.connection else { throw ClassicImportFailure.noDaemon }
+            if saved.named == true { _ = try? await connection.renameWorkspace(WorkspaceKey(rawValue: id), to: saved.name, source: .user) } // the person's name: no tab title replaces it
             try await restoreClassicLayout(node, workspaceID: id, browsers: browsers, daemon: daemon, connection: connection)
             resumes = try await restoreClassicTabs(layout, workspaceID: id, target: target, local: saved.remote == nil,
                                                    daemon: daemon, connection: connection)
@@ -93,8 +93,8 @@ extension AppOnboardingServices {
             summary.opened += 1
             return id
         } catch {
-            // Close the half-made workspace now, before anyone works in it: the retry at the next launch closes it with its terminals.
-            if let half { _ = try? await daemon.connection?.closeWorkspace(WorkspaceKey(rawValue: half), endTerminals: true) }
+            // Close the half-made workspace now, unless the person already runs something in it. The next launch makes it again.
+            if let half, let ready = try? await connected(daemon) { await HalfMadeWorkspace(half, on: ready).closeUnlessUsed() }
             for case .terminal(_, let replay?) in node.tabs { try? FileManager.default.removeItem(atPath: replay) }
             logger.error("classic session import failed: \(String(describing: error), privacy: .public)")
             throw error
