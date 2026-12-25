@@ -1,6 +1,6 @@
 //! Nothing but a person's or sender's own Send now stops a running step. A steer that sits unread is
 //! delivered at the next tool boundary, never by stopping the step (Leo, 2026-12-06: "acpmux defo
-//! needs to not do that bullshit"; 7 of 8 stopped steps on one coordinator, 12-04 to 12-05, were a
+//! needs to not do that behavior"; 7 of 8 stopped steps on one coordinator, 12-04 to 12-05, were a
 //! blocker's steer unread for 120 s, and Claude Code showed each as "The user doesn't want to proceed").
 use std::path::Path;
 
