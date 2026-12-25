@@ -470,11 +470,6 @@ pub(super) struct Serving {
 
 impl Serving {
     /// What this desktop's records sign it in as now; an error when it is not signed in.
-    /// The joined machine's `acpmux` home directory, when this host serves a join.
-    pub(super) fn acpmux_home(&self) -> Option<&Path> {
-        self.joined.as_ref().map(|joined| joined.acpmux_home.as_path())
-    }
-
     pub(super) fn now(dir: &Path) -> Res<Self> {
         let device = Device::load(dir)?.ok_or("no device record")?;
         let account = Account::load(dir)?.ok_or("no account record")?;
