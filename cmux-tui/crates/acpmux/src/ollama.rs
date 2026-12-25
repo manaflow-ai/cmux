@@ -369,10 +369,15 @@ async fn start(program: &Path, base: &str) -> Result<()> {
     let server = serve_detached(program)?;
     #[cfg(not(unix))]
     let mut server = {
-        let mut serve = std::process::Command::new(program);
+        use cmux_process::Stdio;
+        let mut serve = cmux_process::Command::new(program);
         serve.arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        serve.env("OLLAMA_CONTEXT_LENGTH", CONTEXT_LENGTH);
-        serve.spawn().map_err(|e| anyhow!("Ollama did not start: {e}"))?
+        if std::env::var_os("OLLAMA_CONTEXT_LENGTH").is_none() {
+            serve.env("OLLAMA_CONTEXT_LENGTH", CONTEXT_LENGTH);
+        }
+        let mut child = serve.spawn().map_err(|e| anyhow!("Ollama did not start: {e}"))?;
+        child.detach("the Ollama server outlives the chat that started it, for every other chat");
+        child
     };
     let deadline = tokio::time::Instant::now() + SERVE_TIMEOUT;
     while tokio::time::Instant::now() < deadline {
@@ -402,7 +407,10 @@ fn become_program(mut command: std::process::Command) -> Result<()> {
     #[cfg(not(unix))]
     {
         let status = command.status()?;
-        std::process::exit(status.code().unwrap_or(1));
+        if !status.success() {
+            bail!("{} ended ({status})", command.get_program().to_string_lossy());
+        }
+        Ok(())
     }
 }
 
@@ -455,17 +463,11 @@ pub(crate) async fn login() -> Result<()> {
 /// The harness check's sign-in, from what the server says in `env`. Asked on its own thread and
 /// runtime: the check is a blocking call, and some callers are inside one.
 pub(crate) fn auth(env: &BTreeMap<String, String>) -> Option<(Auth, Option<String>)> {
-    let env = env.clone();
-    let found = std::thread::spawn(move || {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .ok()
-            .map(|runtime| runtime.block_on(survey(&env, false)))
-    })
-    .join()
-    .ok()
-    .flatten()?;
+    let ask = || {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+        Some(runtime.block_on(survey(env, false)))
+    };
+    let found = std::thread::scope(|scope| scope.spawn(ask).join().ok().flatten())?;
     Some(auth_of(&found))
 }
 

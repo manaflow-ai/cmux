@@ -106,6 +106,26 @@ const cloudHarnesses = [
   { id: "pi", name: "Pi", models: [localModel] },
 ];
 const cloudPicker: ModelPickerProps = { ...base, quick: {}, catalog: [...catalog, ...cloudHarnesses] };
+/// A signed-in Ollama: models pulled to this Mac, then ollama.com's cloud ones.
+const ollamaPicker: ModelPickerProps = {
+  ...base,
+  quick: {},
+  harness: "ollama",
+  model: "ollama/qwen3:8b",
+  label: "qwen3:8b",
+  catalog: [
+    ...catalog,
+    { id: "opencode", name: "OpenCode", models: [localModel] },
+    {
+      id: "ollama",
+      name: "Ollama",
+      models: ["qwen3:8b", "gpt-oss:20b", "glm-5.4:cloud", "gpt-oss:120b-cloud"].map((name) => ({
+        id: `ollama/${name}`,
+        name,
+      })),
+    },
+  ],
+};
 const cloudState = (families: CloudServed["families"]): GalleryProps["cloud"] => ({
   served: { runnableFamilies: ["claude", "codex"], families },
 });
@@ -763,6 +783,7 @@ export default componentEntry<GalleryProps>({
       },
     },
     "cloud-setup-unknown": { props: { ...cloudPicker, cloud: {} }, play: openColumns },
+    ollama: { props: ollamaPicker, play: openColumns },
     "this-mac-models": { props: cloudPicker, play: openColumns },
     "cloud-disconnected-current": {
       props: {
