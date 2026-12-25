@@ -1,5 +1,7 @@
+import Darwin
 import Foundation
 import os
+import CmuxNextDaemon
 import CmuxNextCompat
 
 /// Hands off a Chief home's acpmux daemon that runs from a replaced bundle (an
@@ -145,31 +147,89 @@ public nonisolated struct AcpmuxChiefHandoff: Sendable {
         return await AgentPaneProcessExit(pid: pid).event(within: .seconds(15)) ? .handOff : .keep
     }
 
-    /// Stops the running Chief-home daemon when it lacks this Chief home or runs from a replaced
-    /// bundle. Returns true when it stopped one. Nothing runs: false.
-    ///
-    /// - Parameter waitFor: called once a handoff is due; true when the handoff must wait (the
-    ///   Chief host was asked to hand off when idle, so its turn ends on this daemon first). A
-    ///   handoff that waits is not counted as decided: the start after the host exits does it.
-    @concurrent public func handOffIfStale(waitFor: @Sendable () async -> Bool) async -> Bool {
-        guard let status = await runningDaemonStatus() else { return false }
+    /// Capture a process before the caller rechecks the Chief lock and handoff marker.
+    /// Reuse acpmux's start-time, exit-watch and kernel audit-token signal fence.
+    package static func idleSignal(pid: Int32, startedMs: UInt64) -> ((Int32, Int32) -> Bool)? {
+        guard let process = AcpmuxDaemonStop.kernelProcess(pid: pid),
+              process.startSeconds * 1000 + process.startMicroseconds / 1000 <= startedMs else { return nil }
+        return { target, signal in
+            guard target == pid, signal == SIGUSR1 else { return false }
+            return AcpmuxDaemonStop.signal(process, signal, process: AcpmuxDaemonStop.kernelProcess(pid:)) == nil
+        }
+    }
+
+    enum LoginAction: Equatable {
+        case keep, blocked
+        case handOff(Int32)
+    }
+
+    static func loginAction(status: AcpmuxStatus, app: UInt32?) -> LoginAction {
+        guard DaemonLoginSession.outlived(app: app, owner: status.guiSession) else { return .keep }
+        guard status.agentHosts, let pid = status.pid, pid > 1 else { return .blocked }
+        return .handOff(pid)
+    }
+
+    package enum StartAction: Equatable, Sendable {
+        case proceed
+        case restartHost
+        case watch(Int32)
+    }
+
+    /// A deferred login handoff must return the existing host directly. Going
+    /// through a token check could revoke the binding of a turn still in flight.
+    @concurrent package func handOffIfStale(waitFor: @Sendable () async -> Bool,
+                                            deferLogin: @Sendable () throws -> Int32?) async throws -> StartAction {
+        guard let status = await runningDaemonStatus() else { return .proceed }
+        switch Self.loginAction(status: status, app: AcpmuxVersionHandoff.LoginSessions.live.app()) {
+        case .keep:
+            break
+        case .blocked:
+            throw DaemonError.launchFailed("Chief's earlier login still owns sessions. Finish them before restarting Chief.")
+        case .handOff(let pid):
+            // Check every start, independently of the once-per-home build decision below.
+            // The host must finish its turn before we can relinquish its daemon.
+            let owned = URL(fileURLWithPath: chiefMuxHome).appendingPathComponent("acpmux")
+            guard status.home?.isEmpty == false, status.serves(home: owned),
+                  environment.home.standardizedFileURL.path == owned.standardizedFileURL.path,
+                  environment.socketPath == AcpmuxEnvironment.socketPath(home: environment.home) else {
+                throw DaemonError.launchFailed("Chief uses a custom acpmux. Restart it from the current login.")
+            }
+            // Bind the reported GUI session to the actual listener and require
+            // the same process, home and agent-host support after the re-read.
+            guard let daemon = await AcpmuxDaemonStop().daemon(environment), daemon.pid == pid,
+                  daemon.token.val.6 == status.guiSession, daemon.token.val.1 == geteuid(),
+                  let latest = await runningDaemonStatus(), latest.home == status.home, latest.pid == pid,
+                  latest.guiSession == status.guiSession, latest.agentHosts,
+                  AcpmuxDaemonStop.kernelProcess(pid: pid) == daemon, !Task.isCancelled else {
+                throw DaemonError.launchFailed("Chief could not verify the earlier daemon. Leave it running and retry.")
+            }
+            if let host = try deferLogin() { return .watch(host) }
+            try await AcpmuxStatusClient.shutdown(socketPath: environment.socketPath, home: environment.home,
+                                                  expectedPid: pid, reason: "chief handoff: earlier GUI login")
+            guard await AgentPaneProcessExit(pid: pid).event(within: .seconds(15)) else {
+                throw DaemonError.launchFailed("Chief's earlier login did not release its daemon. Retry after it exits.")
+            }
+            // No old host remains to stop. Let the ordinary start recheck the binding and
+            // supply ACPMUX_CHIEF_MUX_HOME. Never send SIGTERM to a newly arrived host.
+            return .proceed
+        }
         let replaced = status.pid.map(AcpmuxVersionHandoff.replaced(pid:)) ?? false
         let lacks = Self.needsHandoff(reported: status.chiefMuxHome, expected: chiefMuxHome)
-        guard lacks || replaced else { return false }
-        guard !Self.decided.withLock({ $0.contains(chiefMuxHome) }) else { return false }
+        guard lacks || replaced else { return .proceed }
+        guard !Self.decided.withLock({ $0.contains(chiefMuxHome) }) else { return .proceed }
         let bundled = await AcpmuxVersionHandoff.bundledBuild(environment)
         let decision = Self.decide(reported: status.chiefMuxHome, expected: chiefMuxHome, running: status.build,
                                    bundled: bundled, agentHosts: status.agentHosts, replaced: replaced)
         if case .handOff = decision, await waitFor() {
             Self.logger.info("Chief acpmux \(status.pid ?? -1) handoff waits: the Chief host hands off when its turn ends")
-            return false
+            return .proceed
         }
-        guard Self.decided.withLock({ $0.insert(chiefMuxHome).inserted }) else { return false }
+        guard Self.decided.withLock({ $0.insert(chiefMuxHome).inserted }) else { return .proceed }
         guard case .handOff(let reason) = decision, let pid = status.pid else {
             if case .keep(let why?) = decision {
                 Self.logger.error("Chief acpmux \(status.pid ?? -1) for Chief home \(chiefMuxHome, privacy: .public) is stale but keeps running: \(why, privacy: .public)")
             }
-            return false
+            return .proceed
         }
         Self.logger.info("Chief acpmux \(pid) \(reason == .replacedBundle ? "runs from a replaced bundle" : "lacks the Chief home", privacy: .public); handing it off")
         do {
@@ -178,8 +238,8 @@ public nonisolated struct AcpmuxChiefHandoff: Sendable {
                                                   expectedPid: pid, reason: "chief handoff: \(why) (build \(status.build ?? "?") -> \(bundled ?? "?"))")
         } catch {
             Self.logger.error("Chief acpmux handoff request failed: \(String(describing: error), privacy: .public)")
-            return false
+            return .proceed
         }
-        return await AgentPaneProcessExit(pid: pid).event(within: .seconds(15))
+        return await AgentPaneProcessExit(pid: pid).event(within: .seconds(15)) ? .restartHost : .proceed
     }
 }

@@ -20,6 +20,81 @@ struct ChiefHostIdleHandoffTests {
         return ChiefHome(root: root, isolated: false)
     }
 
+    @Test func aHostInAnOldLoginWaitsForItsTurnEvenIfAcpmuxIsAlreadyCurrent() throws {
+        let home = try home(lockPID: 4242, handoffPID: 4242)
+        var sent: [Int32] = []
+        let prepare: (pid_t, UInt64) -> ((pid_t, Int32) -> Bool)? = { expected, _ in
+            { pid, signal in
+                guard pid == expected else { return false }
+                sent.append(signal)
+                return true
+            }
+        }
+        for (hostOld, daemonOld) in [(true, false), (false, true), (false, false)] {
+            sent.removeAll()
+            let pid = try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: daemonOld, held: { _ in true },
+                                                      isHost: { _ in true }, oldLogin: { _ in hostOld }, prepare: prepare)
+            #expect(pid == (hostOld || daemonOld ? 4242 : nil))
+            #expect(sent == (hostOld || daemonOld ? [SIGUSR1] : []))
+        }
+    }
+
+    @Test func aReusedPIDOrMissingStartTimeCannotAuthorizeHandoff() throws {
+        #expect(ChiefHostStop.startTime(lock: "4141\n2000\nflock\n", pid: 4242) == nil)
+        #expect(ChiefHostStop.startTime(lock: "4242\n\nflock\n", pid: 4242) == nil)
+        let home = try home(lockPID: 4242, handoffPID: 4242)
+        #expect(throws: (any Error).self) {
+            try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: false, held: { _ in true }, isHost: { _ in true },
+                                             oldLogin: { _ in true }, prepare: { _, stamp in
+                #expect(stamp == 1)
+                return nil
+            })
+        }
+    }
+
+    @Test func staleAcpmuxCannotSignalAnSSHOrUnknownHost() throws {
+        let home = try home(lockPID: 4242, handoffPID: 4242)
+        #expect(throws: (any Error).self) {
+            try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: true, held: { _ in true },
+                                           isHost: { _ in true }, oldLogin: { _ in nil },
+                                           prepare: { _, _ in Issue.record("unexpected signal preparation"); return nil })
+        }
+    }
+
+    @Test func staleMarkerOrChangedLoginNeverSignalsTheHost() throws {
+        for marker in [4141, 4242] {
+            let home = try home(lockPID: 4242, handoffPID: pid_t(marker))
+            var probeCount = 0
+            var signalled = false
+            #expect(throws: (any Error).self) {
+                try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: false, held: { _ in true }, isHost: { _ in true },
+                    oldLogin: { _ in
+                        probeCount += 1
+                        return marker != 4242 || probeCount == 1
+                    }, prepare: { _, _ in { _, _ in signalled = true; return true } })
+            }
+            #expect(!signalled)
+        }
+    }
+
+    @Test func neverSignalAfterTheHostLockChangesOrWhenItsHolderIsUnknown() throws {
+        let home = try home(lockPID: 4242, handoffPID: 4242)
+        #expect(throws: (any Error).self) {
+            try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: true, held: { _ in true }, isHost: { _ in false })
+        }
+        let lock = home.root.appendingPathComponent("state/host.lock")
+        var sent = false
+        #expect(throws: (any Error).self) {
+            try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: true, held: { _ in true },
+                                             isHost: { _ in true }, oldLogin: { _ in true }, prepare: { _, _ in
+                try? "4242\n2\nflock\n".write(to: lock, atomically: true, encoding: .utf8)
+                return { _, _ in sent = true; return true }
+            })
+        }
+        #expect(!sent)
+        #expect(ChiefHostStop.startTime(lock: try String(contentsOf: lock, encoding: .utf8), pid: 4242) == 2)
+    }
+
     @Test func aHostThatTakesTheHandoffIsAskedToHandOffWhenIdle() throws {
         let home = try home(lockPID: 4242, handoffPID: 4242)
         var sent: [(pid_t, Int32)] = []

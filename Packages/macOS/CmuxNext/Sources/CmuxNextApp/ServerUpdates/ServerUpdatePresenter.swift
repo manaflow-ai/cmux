@@ -19,6 +19,7 @@ final class ServerUpdatePresenter {
     private let tailnet: ServerTailnetSource
     private let daemon: DaemonService
     private let activeWindow: @MainActor () -> NSWindow?
+    private var loginNotice: DaemonGeneration?
     private var shown: [String: CmuxToastHandle] = [:]
     /// Notices whose confirm or restart is running: their toast does not show again meanwhile.
     private var busy: Set<String> = []
@@ -84,6 +85,14 @@ final class ServerUpdatePresenter {
             handle.dismiss()
         }
         guard !servers.holdsOffers, let window = activeWindow() else { return }
+        if let generation = daemon.loginHandoffFailure, daemon.identity?.generation == generation,
+           loginNotice != generation {
+            loginNotice = generation
+            let message = String(localized: "server.loginHandoffFailed",
+                                 defaultValue: "The terminal server is still in your previous Mac login. Finish active work, then restart cmux-tui from the command palette.",
+                                 table: "Server", bundle: .module.inAppLanguage)
+            _ = CmuxToastCenter.shared.show(CmuxToast(id: "server-login", message: message, duration: CmuxToast.untilClosed), in: window)
+        }
         for notice in notices where shown[notice.id] == nil && !busy.contains(notice.id) {
             show(notice, in: window)
         }

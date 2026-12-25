@@ -20,6 +20,20 @@ struct ChiefOwnerUpdateHandoffTests {
                                                        fileExists: { exists.contains($0) })
     }
 
+    @Test func chiefShutdownSuppressesEnsureUntilAnExplicitOpenClearsTheMarker() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = ChiefHome(root: root, isolated: true)
+        try FileManager.default.createDirectory(at: home.shutdownMarker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let endpoint = DaemonEndpoint(socketPath: root.appendingPathComponent("test.sock").path)
+        let provider = ChiefConversationOwner.respectingShutdown(home: home) { endpoint }
+        #expect(try await provider() == endpoint)
+        try Data().write(to: home.shutdownMarker)
+        await #expect(throws: DaemonError.daemonShutdown) { _ = try await provider() }
+        try FileManager.default.removeItem(at: home.shutdownMarker)
+        #expect(try await provider() == endpoint)
+    }
+
     @Test func anUpdateThatWroteThisBuildOverTheOwnersBinaryHandsItOff() async {
         #expect(await Self.decide(ownerPath: Self.bundled))
     }

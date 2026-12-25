@@ -252,6 +252,9 @@ public nonisolated struct HomeBrainHost: Sendable {
         // token file keeps its binding; else a token is minted and a host launched, and on the
         // app's acpmux the host's lock names its pid, so the next start does not take it for an old one.
         let chiefHome = ChiefHome(root: muxHome, isolated: false)
+        if let pid = try ChiefHostStop.deferForLogin(home: chiefHome, daemonNeedsHandoff: false) {
+            return .reusedRunningHost(pid: pid)
+        }
         // Swift's `if usesAppAcpmux, let acpmux` took the app's-acpmux path only with an acpmux; the
         // rules get that, so a missing acpmux takes the leave path as before.
         var state = StartState()
@@ -292,9 +295,11 @@ public nonisolated struct HomeBrainHost: Sendable {
             return .next(StartEvent(kind: "moved", ok: await ChiefAppAcpmuxMove.leaveAppAcpmux(home: chiefHome)))
         case "handOffIfStale":
             guard let acpmux else { return .next(StartEvent(kind: "handOff", stale: false)) }
-            let stale = await AcpmuxChiefHandoff(environment: acpmux, chiefMuxHome: muxHome.path)
-                .handOffIfStale(waitFor: { ChiefHostStop.askToHandOffWhenIdle(home: chiefHome) != nil })
-            return .next(StartEvent(kind: "handOff", stale: stale))
+            let stale = try await AcpmuxChiefHandoff(environment: acpmux, chiefMuxHome: muxHome.path)
+                .handOffIfStale(waitFor: { ChiefHostStop.askToHandOffWhenIdle(home: chiefHome) != nil },
+                                deferLogin: { try ChiefHostStop.deferForLogin(home: chiefHome, daemonNeedsHandoff: true) })
+            if case .watch(let pid) = stale { return .finished(.reusedRunningHost(pid: pid)) }
+            return .next(StartEvent(kind: "handOff", stale: stale == .restartHost))
         case "stopHost":
             return .next(StartEvent(kind: "stopped", pid: await ChiefHostStop.stop(home: chiefHome)))
         case "waitForExit":
@@ -318,47 +323,6 @@ public nonisolated struct HomeBrainHost: Sendable {
         default:
             throw HomeRulesError(op: "chief_brain.host_start_step", code: .decode, detail: "unknown effect \(effect.kind)")
         }
-    }
-
-    /// `chief_brain.host_start_step`'s state, round-tripped whole.
-    private nonisolated struct StartState: Codable {
-        nonisolated struct Outcome: Codable {
-            var kind: String
-            var pid: Int32?
-        }
-        var phase: String?
-        var usesAppAcpmux: Bool?
-        var hasAcpmux: Bool?
-        var pending: String?
-        var launchedPid: Int32?
-        var outcome: Outcome?
-    }
-
-    private nonisolated struct StartEvent: Encodable {
-        var kind: String
-        var usesAppAcpmux: Bool?
-        var hasAcpmux: Bool?
-        var ok: Bool?
-        var stale: Bool?
-        var pid: Int32?
-        var hasToken: Bool?
-    }
-
-    private nonisolated struct StartEffect: Decodable {
-        var kind: String
-        var pid: Int32?
-        var seconds: Int?
-        var outcome: StartState.Outcome?
-    }
-
-    private nonisolated struct StartRequest: Encodable {
-        var state: StartState
-        var event: StartEvent
-    }
-
-    private nonisolated struct StartReply: Decodable {
-        var state: StartState
-        var effects: [StartEffect]
     }
 
     /// Whether a host holds this home's lock (`state/host.lock`) and the

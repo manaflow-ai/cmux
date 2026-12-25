@@ -1,4 +1,5 @@
 import CmuxNextCompat
+import CmuxNextDaemon
 import Darwin
 import Foundation
 import os
@@ -125,17 +126,7 @@ nonisolated final class AcpmuxDaemonStop: Sendable {
     /// The audit token of the process `pid` names now (`task_name_for_pid`, which a process of the
     /// same user may call, then `TASK_AUDIT_TOKEN` on that name port), nil when unreadable.
     static func auditToken(pid: Int32) -> audit_token_t? {
-        var name = mach_port_name_t(MACH_PORT_NULL)
-        guard task_name_for_pid(mach_task_self_, pid, &name) == KERN_SUCCESS else { return nil }
-        defer { mach_port_deallocate(mach_task_self_, name) }
-        var token = audit_token_t()
-        var count = mach_msg_type_number_t(MemoryLayout<audit_token_t>.size / MemoryLayout<natural_t>.size)
-        let read = withUnsafeMutablePointer(to: &token) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                task_info(name, task_flavor_t(TASK_AUDIT_TOKEN), $0, &count)
-            }
-        }
-        return read == KERN_SUCCESS ? token : nil
+        DaemonLoginSession.auditToken(pid: pid)
     }
 
     /// `environment`'s own daemon (``daemonPID(_:)``), known by its start time read before those

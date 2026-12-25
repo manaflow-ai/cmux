@@ -14,6 +14,21 @@ struct AcpmuxChiefHandoffTests {
                                   agentHosts: agentHosts, replaced: replaced)
     }
 
+    @Test func sameBuildAndPresetsStillNeedANewLoginButNeverLoseAgents() {
+        var status = AcpmuxStatus(build: "same", pid: 4242, agentHosts: true, chiefMuxHome: Self.home, guiSession: 100023)
+        #expect(AcpmuxChiefHandoff.loginAction(status: status, app: 100838) == .handOff(4242))
+        #expect(AcpmuxChiefHandoff.loginAction(status: status, app: 100023) == .keep)
+        #expect(AcpmuxChiefHandoff.loginAction(status: status, app: nil) == .keep)
+        status.guiSession = nil
+        #expect(AcpmuxChiefHandoff.loginAction(status: status, app: 100838) == .keep)
+        status.guiSession = 100023
+        status.pid = nil
+        #expect(AcpmuxChiefHandoff.loginAction(status: status, app: 100838) == .blocked)
+        status.pid = 4242
+        status.agentHosts = false
+        #expect(AcpmuxChiefHandoff.loginAction(status: status, app: 100838) == .blocked)
+    }
+
     @Test func aDaemonFromAReplacedBundleIsHandedOff() {
         #expect(Self.decide(replaced: true) == .handOff(.replacedBundle))
         // Same build string, file gone (a reinstall of the same nightly): still handed off.

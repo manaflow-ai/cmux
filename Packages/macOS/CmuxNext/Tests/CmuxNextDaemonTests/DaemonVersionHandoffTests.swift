@@ -117,6 +117,53 @@ struct DaemonVersionHandoffTests {
         await BranchDaemonHarness.shutDown(connection)
     }
 
+    /// A simulated login mismatch with a real, disposable server and terminals.
+    @Test func loginHandoffKeepsAnExistingTerminalAndAcceptsANewTab() async throws {
+        let binary = try #require(RealBinary.url)
+        let id = UUID().uuidString.prefix(8).lowercased()
+        let root = URL(fileURLWithPath: "/tmp/cnd-login-\(id)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let environment = ["PATH": "/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": root.path]
+        let launcher = DaemonLauncher(
+            configuration: .init(binary: binary, session: "cnd-login-\(id)", stateDirectory: root.appendingPathComponent("state"),
+                                 binaryIsBundled: true),
+            environment: { environment })
+        _ = try await launcher.ensure()
+        let connection = DaemonConnection(endpointProvider: launcher.endpointProvider)
+        let old = try await connection.start()
+        do {
+            let workspace = try await connection.createWorkspace(name: "login")
+            let size = CellSize(cols: 80, rows: 24)
+            let kept = try await connection.createTerminal(in: workspace.key, cwd: root.path, size: size)
+            let currentLogin = DaemonLoginHandoff(launcher, probe: { _ in false })
+            let earlierLogin = DaemonLoginHandoff(launcher, probe: { $0 == old.pid })
+            #expect(await currentLogin.run(old, on: connection) == .refused)
+            var staleIdentity = old
+            staleIdentity.generation = DaemonGeneration(rawValue: "a-different-boot")
+            #expect(await earlierLogin.run(staleIdentity, on: connection) == .refused)
+            #expect(await connection.identity?.pid == old.pid)
+            try #require(await earlierLogin.run(old, on: connection) == .started)
+            let deadline = ContinuousClock.now + .seconds(60)
+            var current = await connection.identity
+            while current == nil || current?.pid == old.pid {
+                try #require(ContinuousClock.now < deadline, "no login handoff successor")
+                try await Task.sleep(for: .milliseconds(100))
+                current = await connection.identity
+            }
+            #expect(current?.registryID == old.registryID)
+            let fresh = try await connection.createTerminal(in: workspace.key, cwd: root.path, size: size)
+            #expect(kept.terminalID != fresh.terminalID)
+            let entries = try await connection.listTerminals()
+            for terminal in [kept, fresh] {
+                #expect(entries.contains { $0.terminalID == terminal.terminalID.rawValue && $0.lifecycle == "running" })
+            }
+        } catch {
+            await BranchDaemonHarness.shutDown(connection)
+            throw error
+        }
+        await BranchDaemonHarness.shutDown(connection)
+    }
+
     /// Another build than any real one, as an updated app's bundle.
     static let otherBuild = DaemonBuildStamp(commit: "0000000", id: "0000000")
 }

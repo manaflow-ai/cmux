@@ -1,5 +1,68 @@
 [
  {
+  "name": "a previous graphical login",
+  "op": "outlived_login",
+  "request": {
+   "app": 100838,
+   "owner": 100023
+  },
+  "expect": true
+ },
+ {
+  "name": "the active graphical login",
+  "op": "outlived_login",
+  "request": {
+   "app": 100838,
+   "owner": 100838
+  },
+  "expect": false
+ },
+ {
+  "name": "unknown owner or SSH",
+  "op": "outlived_login",
+  "request": {
+   "app": 100838,
+   "owner": null
+  },
+  "expect": false
+ },
+ {
+  "name": "no app GUI login",
+  "op": "outlived_login",
+  "request": {
+   "app": null,
+   "owner": 100023
+  },
+  "expect": false
+ },
+ {
+  "name": "no owner session",
+  "op": "outlived_login",
+  "request": {
+   "app": 100838,
+   "owner": 0
+  },
+  "expect": false
+ },
+ {
+  "name": "caller session sentinel",
+  "op": "outlived_login",
+  "request": {
+   "app": 4294967295,
+   "owner": 100023
+  },
+  "expect": false
+ },
+ {
+  "name": "owner session sentinel",
+  "op": "outlived_login",
+  "request": {
+   "app": 100838,
+   "owner": 4294967295
+  },
+  "expect": false
+ },
+ {
   "name": "two stamped builds compare by build: same",
   "op": "version_decision",
   "request": {
