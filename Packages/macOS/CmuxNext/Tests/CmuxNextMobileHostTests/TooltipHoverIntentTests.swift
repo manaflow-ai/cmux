@@ -162,13 +162,13 @@ import CmuxNextWakeupsTestSupport
         #expect(presenter.shown?.text == "Back")
         presenter.exit(try Self.tracker(buttons[0]))
         presenter.dismiss()
-        if (try? await clock.waitForSleeper()) != nil { clock.advance(by: .milliseconds(2_000)) }
+        if (try? await clock.waitForSleeper(within: .milliseconds(2_500))) != nil { clock.advance(by: .milliseconds(2_000)) }
         try await Self.settle(until: { presenter.shown == nil })
         for view in [button, label] as [NSView] {
             presenter.enter(try Self.tracker(view))
             // A tooltip for it would start the hover delay: run any delay out, past the first delay, then look. With
             // none, nothing waits on the clock (waitForSleeper gives up after its bound).
-            if (try? await clock.waitForSleeper()) != nil {
+            if (try? await clock.waitForSleeper(within: .milliseconds(2_500))) != nil {
                 clock.advance(by: .milliseconds(2_000))
                 try await Self.settle(until: { presenter.shown != nil })
             }
