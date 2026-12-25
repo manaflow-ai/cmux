@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51797872917",
+  "recorded_at": "2026-12-25T14:26:26Z",
+  "reason": "cmux-tui 88644c54433a changes the image's cmux-tui (pinned 444ab14465c2)",
+  "dry_run": false,
+  "cmux_tui": "88644c54433a434667aacf55f89c816cd36c3bc3",
+  "fixes": [
+    {
+      "sha": "88644c54433a434667aacf55f89c816cd36c3bc3",
+      "mergedAt": "2026-12-25T13:52:16Z",
+      "subject": "perf(cmux-agent-cli-render): zero-DOM lean/vt transcoding, O(1) keyframe, fast row_hash, SIMD ESC scan & O(N) claude render (#88965)"
+    },
+    {
+      "sha": "186b3de436b65898a1f1963e5201a6d5396df8be",
+      "mergedAt": "2026-12-25T05:26:42-08:00",
+      "subject": "fix(acpmux): a session start no longer waits on a disk sync for every skill file (#88757)"
+    },
+    {
+      "sha": "ee6c55cca295bd057829c9d0116e3bd857c9b21b",
+      "mergedAt": "2026-12-25T05:26:04-08:00",
+      "subject": "perf(cmux-image-linear): fused streaming area downscaler, const LUTs, opaque fast path, and branchless reciprocal division (5.3x–7.6x faster) (#88932)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T14:26:26Z",
+    "snapshot_id": "sh-e53aed84e8a84eca9d7b0ba3c6bdfe57",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51797872917): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "35408be9d31e6ec6512da301d91e50d266e148cd",
+    "image": "cloud-native-auto-88644c54-51797872917-1",
+    "revision": "ci-51797872917-1",
+    "at": "2026-12-25T14:26:26Z"
+  },
+  "rolled_back": false
+}
