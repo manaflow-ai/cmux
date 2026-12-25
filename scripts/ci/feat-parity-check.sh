@@ -457,11 +457,12 @@ has_unobstructed_merge_base() { # BASE HEAD: 0 when BASE and HEAD share a merge 
   [[ -n "$bases" ]] || return 1
   shallow_file="$(git -C "$root" rev-parse --path-format=absolute --git-path shallow 2>/dev/null || true)"
   [[ -n "$shallow_file" && -s "$shallow_file" ]] || return 0
+  # grep -c reads to the end: with -q it leaves at a cut, git dies of SIGPIPE, and pipefail reads that as no cut.
   n_bases="$(printf '%s\n' "$bases" | wc -l | tr -d ' ')"
   if [[ "$n_bases" -eq 1 ]]; then
-    ! git -C "$root" rev-list "$1" "$2" --not "$bases" 2>/dev/null | grep -qFxf "$shallow_file"
+    [[ "$(git -C "$root" rev-list "$1" "$2" --not "$bases" 2>/dev/null | grep -cFxf "$shallow_file")" == 0 ]]
   else
-    ! git -C "$root" rev-list "$1" "$2" 2>/dev/null | grep -qFxf "$shallow_file"
+    [[ "$(git -C "$root" rev-list "$1" "$2" 2>/dev/null | grep -cFxf "$shallow_file")" == 0 ]]
   fi
 }
 deepen_merge_base() { # REMOTE BASE HEAD: progressively deepen shallow $root until BASE and HEAD meet

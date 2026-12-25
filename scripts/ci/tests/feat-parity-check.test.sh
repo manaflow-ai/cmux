@@ -490,4 +490,16 @@ rm -f "$TMP/bin/go" "$TMP/bin/zig" "$TMP/calls"
 ARGS=(deploy)
 run CMUX_CI_STEP_KEY=k >/dev/null && fail "accepted an unknown mode"
 [[ -z "$(calls)" ]] || fail "tools ran for a refused request: $(calls)"
+# A shallow cut early in a long list of commits is a cut (2026-12-25: `grep -q` under pipefail read it as none).
+seq -f 'commit-%.0f' 1 20000 >"$TMP/revs"; echo commit-1 >"$TMP/cut"; echo elsewhere >"$TMP/no-cut"
+unobstructed() ( # SHALLOW_FILE N_BASES
+  root=. shallow="$1" n="$2"
+  git() { case "$*" in *merge-base*) seq "$n" ;; *rev-parse*) echo "$shallow" ;; *rev-list*) cat "$TMP/revs" ;; esac; }
+  eval "$(sed -n '/^has_unobstructed_merge_base()/,/^}/p' "$SCRIPT")"
+  has_unobstructed_merge_base base head
+)
+for n in 1 2; do
+  ! unobstructed "$TMP/cut" "$n" || fail "a shallow cut above $n merge base(s) was missed"
+  unobstructed "$TMP/no-cut" "$n" || fail "a cut outside the range blocked $n merge base(s)"
+done
 printf 'feat-parity-check tests: ok\n'
