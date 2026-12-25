@@ -19,7 +19,6 @@ cmux-tui/src/link/start_chat_cli.rs /v1/workspaces/{}/machine
 cmux-tui/src/link/start_chat_cli/reservations.rs /v1/machines/reservations
 cmux-tui/src/link/start_chat_cli/reservations.rs /v1/machines/reservations/{}
 # Written later, while no CI step ran this test (found 2026-12-25). They move onto the client too.
-acpmux/src/mesh_http.rs /v1/machines/credentials/self
 cmux-cloud-config/src/install_auth.rs /v1/auth/challenge
 cmux-cloud-config/src/install_auth.rs /v1/auth/token
 cmux-server/src/pairing/unpair.rs /v1/auth/challenge

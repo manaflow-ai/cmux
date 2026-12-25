@@ -162,7 +162,8 @@ impl HttpHub {
         if !self.device || self.origin != hub_origin {
             return Err(HubError::refused("browser credential belongs to a different authority"));
         }
-        self.call(reqwest::Method::GET, "/v1/machines/credentials/self", None, CALL_WAIT).await
+        let path = cmux_cloud_routes::machine_redeem_self().path;
+        self.call(reqwest::Method::GET, &path, None, CALL_WAIT).await
     }
 
     /// A bound web device's challenge (RFD 0083, "Known gap: the device credential is a bearer";

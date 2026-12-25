@@ -38,6 +38,7 @@ dependencies = [
  "cmux-cloud-client",
  "cmux-cloud-disk",
  "cmux-cloud-environment",
+ "cmux-cloud-routes",
  "cmux-cloud-start-core",
  "cmux-cloud-wire",
  "cmux-codex-acp",
