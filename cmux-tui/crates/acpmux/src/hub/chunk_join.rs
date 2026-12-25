@@ -60,8 +60,7 @@ pub(super) fn join(
     };
     let from = newer.msg.as_object_mut().and_then(|msg| msg.remove(JOINED_FROM));
     // As JSON: a newline or a quote in the text is two bytes on the wire.
-    let grows =
-        serde_json::to_string(&older_text).map_or(usize::MAX, |s| s.len().saturating_sub(2));
+    let grows = super::page_bytes::string_bytes(&older_text).saturating_sub(2);
     let joins = older.msg == newer.msg && grows <= room;
     if joins {
         if let Some(text) = chunk_text(newer) {
