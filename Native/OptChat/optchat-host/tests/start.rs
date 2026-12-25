@@ -6,7 +6,7 @@
 //! cargo test --release --test start -- --ignored --nocapture
 //! ```
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::sync::Arc;
