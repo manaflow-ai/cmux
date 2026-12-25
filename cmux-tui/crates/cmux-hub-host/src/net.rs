@@ -8,7 +8,7 @@ use crate::b64;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The User-Agent of this host's hub requests.
 #[cfg(not(windows))]
@@ -106,42 +106,14 @@ fn addresses(url: &Url, resolved: Vec<SocketAddr>) -> Res<Vec<SocketAddr>> {
     Ok(kept)
 }
 
-enum Stream {
-    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
-    Plain(TcpStream),
-}
-
-impl Read for Stream {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        match self {
-            Self::Tls(s) => s.read(buf),
-            Self::Plain(s) => s.read(buf),
-        }
-    }
-}
-
-impl Write for Stream {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        match self {
-            Self::Tls(s) => s.write(buf),
-            Self::Plain(s) => s.write(buf),
-        }
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        match self {
-            Self::Tls(s) => s.flush(),
-            Self::Plain(s) => s.flush(),
-        }
-    }
-}
-
 /// A connected byte stream (TLS or loopback TCP) with its socket for timeouts.
 pub struct Conn {
-    io: Stream,
+    io: Box<dyn ReadWrite>,
     tcp: TcpStream,
-    read_timeout: Option<Duration>,
 }
+
+trait ReadWrite: Read + Write + Send {}
+impl<T: Read + Write + Send> ReadWrite for T {}
 
 impl Conn {
     pub fn open(url: &Url) -> Res<Self> {
@@ -165,44 +137,19 @@ impl Conn {
         tcp.set_read_timeout(Some(IO_TIMEOUT))?;
         tcp.set_write_timeout(Some(IO_TIMEOUT))?;
         tcp.set_nodelay(true)?;
-        let io = if url.tls {
+        let io: Box<dyn ReadWrite> = if url.tls {
             let name = rustls::pki_types::ServerName::try_from(host.to_owned())
                 .map_err(|e| format!("server name {host}: {e}"))?;
             let conn = rustls::ClientConnection::new(tls_config()?, name)?;
-            Stream::Tls(Box::new(rustls::StreamOwned::new(conn, tcp.try_clone()?)))
+            Box::new(rustls::StreamOwned::new(conn, tcp.try_clone()?))
         } else {
-            Stream::Plain(tcp.try_clone()?)
+            Box::new(tcp.try_clone()?)
         };
-        Ok(Self { io, tcp, read_timeout: Some(IO_TIMEOUT) })
+        Ok(Self { io, tcp })
     }
 
-    pub fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
-        if self.read_timeout == timeout {
-            return Ok(());
-        }
-        self.tcp.set_read_timeout(timeout)?;
-        self.read_timeout = timeout;
-        Ok(())
-    }
-
-    /// True when the TLS layer already holds decrypted plaintext bytes that `read` can return
-    /// without waiting for the underlying TCP socket to become readable again.
-    #[cfg(unix)]
-    fn has_buffered_read(&mut self) -> bool {
-        match &mut self.io {
-            Stream::Plain(_) => false,
-            Stream::Tls(s) => {
-                s.conn.process_new_packets().is_ok_and(|state| state.plaintext_bytes_to_read() > 0)
-            }
-        }
-    }
-
-    #[cfg(unix)]
-    fn wants_write(&self) -> bool {
-        match &self.io {
-            Stream::Plain(_) => false,
-            Stream::Tls(s) => s.conn.wants_write(),
-        }
+    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.tcp.set_read_timeout(timeout)
     }
 }
 
@@ -464,83 +411,6 @@ impl WebSocket {
                             | io::ErrorKind::TimedOut
                             | io::ErrorKind::Interrupted
                     ) =>
-                {
-                    return Ok(None);
-                }
-                Err(e) => return Err(e.into()),
-            }
-        }
-    }
-
-    /// Like [`recv`], but also wakes immediately (returning `Ok(None)`) when `wake_fd` becomes
-    /// readable (e.g. a Linux `inotify` descriptor) so callers can sleep until their next ping
-    /// instead of polling on a short timer. Only the socket read itself runs non-blocking so a
-    /// partial TLS record never stalls `wake_fd` while `take_message` pong/close writes stay
-    /// blocking with `IO_TIMEOUT`.
-    #[cfg(unix)]
-    #[allow(clippy::indexing_slicing, reason = "n is what read returned for chunk")]
-    pub fn recv_or_wake(
-        &mut self,
-        timeout: Duration,
-        wake_fd: std::os::fd::RawFd,
-    ) -> Res<Option<Message>> {
-        use std::os::fd::AsRawFd as _;
-        struct NonBlockingGuard {
-            tcp: TcpStream,
-        }
-        impl Drop for NonBlockingGuard {
-            fn drop(&mut self) {
-                let _ = self.tcp.set_nonblocking(false);
-            }
-        }
-        let deadline = Instant::now() + timeout;
-        loop {
-            if let Some(message) = self.take_message()? {
-                return Ok(Some(message));
-            }
-            if !self.conn.has_buffered_read() {
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    return Ok(None);
-                }
-                let timeout_ms =
-                    left.as_nanos().div_ceil(1_000_000).clamp(1, i32::MAX as u128) as i32;
-                let sock_events =
-                    libc::POLLIN | if self.conn.wants_write() { libc::POLLOUT } else { 0 };
-                let mut pfds = [
-                    libc::pollfd { fd: self.conn.tcp.as_raw_fd(), events: sock_events, revents: 0 },
-                    libc::pollfd { fd: wake_fd, events: libc::POLLIN, revents: 0 },
-                ];
-                // SAFETY: `pfds` is a valid 2-element pollfd array for the duration of the syscall.
-                let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, timeout_ms) };
-                if rc == 0 {
-                    return Ok(None);
-                }
-                if rc < 0 {
-                    let err = io::Error::last_os_error();
-                    if err.kind() == io::ErrorKind::Interrupted {
-                        return Ok(None);
-                    }
-                    return Err(err.into());
-                }
-                // Check wake_fd first so pause/shutdown notifications take immediate priority.
-                if pfds[1].revents != 0 {
-                    return Ok(None);
-                }
-            }
-            let mut chunk = [0u8; 16 * 1024];
-            let read = {
-                let guard = NonBlockingGuard { tcp: self.conn.tcp.try_clone()? };
-                guard.tcp.set_nonblocking(true)?;
-                self.conn.io.read(&mut chunk)
-            };
-            match read {
-                Ok(0) => return Ok(Some(Message::Closed(1006, "connection closed".into()))),
-                Ok(n) => self.buf.extend_from_slice(&chunk[..n]),
-                // Partial TLS record or spurious wakeup: return to poll so wake_fd stays live.
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
-                Err(e)
-                    if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) =>
                 {
                     return Ok(None);
                 }
