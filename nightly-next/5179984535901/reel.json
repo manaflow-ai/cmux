@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "build": "5179984535901",
+  "notes": "notes/5179984535901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88927,
+      "title": "Cloud machine channel: a build reaches every customer before the next one starts",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88994,
+      "title": "perf(measure): wave 5 finale zero-fork /proc, os.scandir, and keep-alive HTTP in 6 measure scripts",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88990,
+      "title": "perf(cmux-bytes): zero-alloc order/classify, reuse zstd ctx, lookup entropy, identity-hash Have, O(n) prefetch keys",
+      "author": "quota-goblin-9010[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88910,
+      "title": "test(ci): the step table's time check uses what two workers really take",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88928,
+      "title": "perf(cmux-tui-core,cmux-tui): add zero-alloc json_bytes helper across 29 hot sizing sites",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88909,
+      "title": "fix(acpmux): open cold segments and compressed kind copies in kind_heads",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88971,
+      "title": "cloud-ts: the walk test follows the order inside a folder too",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88717,
+      "title": "hover key test: hand the dying window's notices to our observer, not to AppKit's",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88717/hv-fb0fe5b754f8-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88970,
+      "title": "ci(cmux-tui): cargo nextest runs again (its config named a binary that is gone)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88983,
+      "title": "perf(measure): wave 4 zero-fork /proc, /proc/net/unix, and os.scandir in 6 measure scripts",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
