@@ -1729,15 +1729,15 @@ def create_refused(j):
     return out
 
 
-# cloud.create.conflict's `machine`: a machine row's status, "deleted" (its tombstone) or "none".
-CONFLICT_MACHINES = ("provisioning", "starting", "running", "pausing", "paused", "deleting", "failed", "deleted", "none")
+# cloud.create.conflict's `left`: a machine row's status, "deleted" (its tombstone) or "none".
+CONFLICT_LEFT = ("provisioning", "starting", "running", "pausing", "paused", "deleting", "failed", "deleted", "none")
 
 
 def create_conflict(j):
     """cloud.create.conflict's typed projection: who asked, why the key is taken and what its first create left, each
     from a fixed list ("other" for any other)."""
     out = {"msg": "cloud.create.conflict"}
-    for k, words in (("asked", ("platform", "client")), ("key", ("reused", "other_params")), ("machine", CONFLICT_MACHINES)):
+    for k, words in (("asked", ("platform", "client")), ("key", ("reused", "other_params")), ("left", CONFLICT_LEFT)):
         out[k] = j[k] if isinstance(j.get(k), str) and j[k] in words else "other"
     return out
 

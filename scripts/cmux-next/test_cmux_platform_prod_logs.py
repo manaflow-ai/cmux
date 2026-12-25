@@ -208,9 +208,9 @@ class GuardTests(unittest.TestCase):
             return {k: v for k, v in rows[0]["log"].items() if k != "msg"}
 
         conflict = "cloud.create.conflict"
-        self.assertEqual(left(conflict, asked="platform", key="reused", machine="running"),
-                         {"asked": "platform", "key": "reused", "machine": "running"})
-        self.assertEqual(left(conflict, asked="Jane", key=7, machine=VM), {"asked": "other", "key": "other", "machine": "other"})
+        self.assertEqual(left(conflict, asked="platform", key="reused", left="running"),
+                         {"asked": "platform", "key": "reused", "left": "running"})
+        self.assertEqual(left(conflict, asked="Jane", key=7, left=VM), {"asked": "other", "key": "other", "left": "other"})
         sweep = "machines.sweep.intent_refused"
         self.assertEqual(left(sweep, code="idempotency.conflict", refusals=3), {"code": "idempotency.conflict", "refusals": 3})
         self.assertEqual(left(sweep, code="Jane's", refusals=True), {"code": "other"})
