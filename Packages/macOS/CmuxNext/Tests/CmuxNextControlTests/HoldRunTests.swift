@@ -28,4 +28,10 @@ private let holders = "LayoutCacheWriteMainThreadCostTests|LayoutCacheFlushNowOf
 private let hold = ["CMUX_PROBE_HOLD": "22"]
 @Suite struct RunOfAllHeldNoFixTests { @Test func run() throws { try HoldRun.run(width: 0, set: hold.merging(["CMUX_PROBE_NOFIX": "1"]) { $1 }) } }
 @Suite struct RunOfAllHeldFixTests { @Test func run() throws { try HoldRun.run(width: 0, set: hold) } }
-@Suite struct RunOfAllFixTests { @Test func run() throws { try HoldRun.run(width: 0) } }
+/// The run as it is, three times each way in turn.
+@Suite struct RunOfAllBothWaysTests { @Test func run() throws {
+    for _ in 0 ..< 3 {
+        try HoldRun.run(width: 0, set: ["CMUX_PROBE_NOFIX": "1"])
+        try HoldRun.run(width: 0)
+    }
+} }
