@@ -146,6 +146,28 @@ claim_tree() {
   done
 }
 
+# Trees gone units left past the newest SPARE for TRIPLE go. A tree is claimed only when a unit starts with none of
+# its own, so every leg that ran beside another left one more, and nothing took them (2026-12-13: one runner host
+# held five 20 GiB thin trees from finished units within four hours, and nothing else could reclaim them). Each victim is first renamed (one rename, as claim_tree's), so a unit claiming it at the same
+# moment either gets it whole or never sees it. A live unit's tree, or one systemd cannot place, is never touched.
+pool_spare="${MACHINE_CHANNEL_WARM_POOL_SPARE:-1}"
+[[ "$pool_spare" =~ ^[0-9]+$ ]] || { echo "invalid pool spare: $pool_spare" >&2; exit 2; }
+trim_gone_trees() {
+  local cand owner kept=0 victim
+  elastic_runner && command -v systemctl >/dev/null 2>&1 || return 0
+  while IFS= read -r cand; do
+    owner="$(basename "$(dirname "$cand")")"
+    [[ "$owner" != "$RUNNER_NAME" && "$owner" == *-el-* ]] && unit_gone "$owner" || continue
+    if ((kept < pool_spare)); then kept=$((kept + 1)); continue; fi
+    victim="$(pool_root)/.trim.$RUNNER_NAME.$owner.$1"
+    if mv -T "$cand" "$victim" 2>/dev/null; then
+      rmdir "$(dirname "$cand")" 2>/dev/null || true
+      rm -rf --one-file-system "$victim"
+      echo "pool warm target: removed the tree $owner left (past $pool_spare spare)" >&2
+    fi
+  done < <(ls -1dt "$(pool_root)"/*/"$1" 2>/dev/null)
+}
+
 if [[ "${1:-}" == pool-dir ]] && (($# == 2)); then
   [[ "$2" =~ ^[a-z0-9_]+-[a-z0-9_-]+$ ]] || { echo "invalid triple: $2" >&2; exit 2; }
   pool_runner || exit 0
@@ -156,6 +178,7 @@ if [[ "${1:-}" == pool-dir ]] && (($# == 2)); then
   # 28 min for the x86_64 job; goal cloud-fix-to-machine).
   # Detector: scripts/ci/tests/machine-channel-warm-target-claim.test.sh.
   claim_tree "$2"
+  trim_gone_trees "$2"
   if [[ -z "$pool_job" ]]; then
     printf '%s/%s/%s\n' "$(pool_root)" "$RUNNER_NAME" "$2"
   else

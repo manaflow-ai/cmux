@@ -166,6 +166,25 @@ class ElasticRunnerClaim(unittest.TestCase):
         self.assertEqual(probe(), "miss", "pruning must re-enable the fallback")
         self.assertTrue(host.exists(), "probe is read-only")
 
+    def test_gone_trees_past_the_spare_are_removed(self) -> None:
+        """2026-12-13: a runner host held five 20 GiB trees from finished units, none claimed."""
+        for owner in ("host-2-el-0000000a", "host-2-el-0000000b", "host-2-el-0000000c", "host-2-el-0000000d"):
+            self.leave_tree(owner)
+        live = self.leave_tree("host-2-el-0000000e")
+        disk = pathlib.Path(self.pool_dir("host-2-el-1111111a", ALIVE="host-2-el-0000000e"))
+        self.assertTrue((disk / "target/release/obj.o").exists(), "the newest gone tree is still claimed")
+        self.assertTrue(live.exists(), "a live unit's tree stays")
+        left = sorted(p.name for p in self.root.iterdir())
+        self.assertEqual(len(left), 3, left)  # mine, the live unit's, one spare
+        self.assertIn("host-2-el-1111111a", left)
+        self.assertIn("host-2-el-0000000e", left)
+        self.assertFalse(any(n.startswith(".trim.") for n in left))
+
+    def test_systemd_that_cannot_answer_trims_nothing(self) -> None:
+        objs = [self.leave_tree(f"host-2-el-0000000{c}") for c in "abc"]
+        self.pool_dir("host-2-el-1111111a", SYSTEMCTL_FAILS="1")
+        self.assertTrue(all(o.exists() for o in objs))
+
     def test_a_pool_slot_never_takes_an_elastic_units_tree(self) -> None:
         obj = self.leave_tree("host-2-el-0a1b2c3d")
         self.pool_dir("cmux-runner-pool-e1c-0137-3", CMUX_RUNNER_HOME="")

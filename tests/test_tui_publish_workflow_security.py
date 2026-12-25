@@ -1933,7 +1933,11 @@ def test_adopted_commit_manifest_is_the_commits_own_with_the_trees_bytes():
     assert manifest["attestationUrl"] == "https://github.com/manaflow-ai/cmux/actions/runs/7"
     assert manifest["binaries"] == digests
     assert manifest["adoptedFrom"]["commit"] == ADOPT_PUBLISHER and manifest["adoptedFrom"]["treeKey"] == ADOPT_KEY
-    assert json.loads((out / "manifest.json").read_text()) == manifest
+    text = (out / "manifest.json").read_text()
+    assert json.loads(text) == manifest
+    # install-static.sh, as cmux.com serves it to every app's Add Device line, reads the commit with sed and refuses
+    # two: from 2026-12-25 18:44Z no new Mac could install the current Nightly, whose build was adopted.
+    assert re.findall(r'"commit"\s*:\s*"([0-9a-f]{40})"', text) == [ADOPT_SHA]
     for name, digest in digests.items():
         assert hashlib.sha256((out / name).read_bytes()).hexdigest() == digest
 

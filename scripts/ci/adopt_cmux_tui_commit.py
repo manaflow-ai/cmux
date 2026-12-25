@@ -188,12 +188,27 @@ def adopt(
             "binaries": dict(sorted(binaries.items())),
             "adoptedFrom": {"commit": publisher, "treeKey": tree_key, "manifest": manifest_url},
         }
-        (staging / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        (staging / "manifest.json").write_text(manifest_text(manifest))
         # The publisher's manifest bytes, for the caller's attestation check of the source.
         (staging / "source-manifest.json").write_bytes(raw_manifest)
         for path in staging.iterdir():
             shutil.move(str(path), out / path.name)
     return manifest
+
+
+def manifest_text(manifest: dict) -> str:
+    """The manifest as JSON whose text has one "commit" key: this commit's.
+
+    cmux.com serves install-static.sh by its sha256 forever, and that script finds the commit with sed, line by line.
+    A second one (adoptedFrom's) makes it stop with "manifest has no commit" on every Mac. The inner key is written
+    with a JSON escape, so it is the same key to every JSON reader and no match for that sed.
+    """
+    text = json.dumps(manifest, indent=2)
+    head, mark, tail = text.partition('"adoptedFrom"')
+    text = head + mark + tail.replace('"commit"', '"\\u0063ommit"', 1)
+    if json.loads(text) != manifest:
+        raise AdoptError("the manifest's text does not read back as the manifest")
+    return text + "\n"
 
 
 def same_publication(ours: dict, published: dict) -> str | None:
