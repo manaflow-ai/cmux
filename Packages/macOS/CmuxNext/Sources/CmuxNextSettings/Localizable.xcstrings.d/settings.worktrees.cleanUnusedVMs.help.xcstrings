@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.worktrees.cleanUnusedVMs.help" : {
+      "comment" : "Settings > General > Storage: help for the Clean Up Unused Virtual Machines toggle. The path is a folder on disk and stays as is.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove stopped Tart and Lume virtual machines unused for 30 days. A compressed copy stays in ~/.cmux/worktree-archive/vms."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "يزيل أجهزة Tart وLume الافتراضية المتوقفة وغير المستخدمة منذ 30 يومًا. تبقى نسخة مضغوطة في ~/.cmux/worktree-archive/vms."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Uklanja zaustavljene Tart i Lume virtuelne mašine koje nisu korištene 30 dana. Komprimirana kopija ostaje u ~/.cmux/worktree-archive/vms."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fjerner stoppede virtuelle maskiner fra Tart og Lume, der ikke er brugt i 30 dage. En komprimeret kopi bliver i ~/.cmux/worktree-archive/vms."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Entfernt gestoppte virtuelle Maschinen von Tart und Lume, die 30 Tage nicht benutzt wurden. Eine komprimierte Kopie bleibt in ~/.cmux/worktree-archive/vms."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Elimina las máquinas virtuales detenidas de Tart y Lume que no se han usado en 30 días. Queda una copia comprimida en ~/.cmux/worktree-archive/vms."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Supprime les machines virtuelles Tart et Lume arrêtées et inutilisées depuis 30 jours. Une copie compressée reste dans ~/.cmux/worktree-archive/vms."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Rimuove le macchine virtuali Tart e Lume arrestate e non usate da 30 giorni. Una copia compressa resta in ~/.cmux/worktree-archive/vms."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30 日間使われていない停止中の Tart と Lume の仮想マシンを削除します。圧縮したコピーは ~/.cmux/worktree-archive/vms に残ります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "លុបម៉ាស៊ីននិម្មិត Tart និង Lume ដែលបានឈប់ និងមិនបានប្រើរយៈពេល 30 ថ្ងៃ។ ច្បាប់ចម្លងដែលបានបង្ហាប់នៅរក្សាទុកក្នុង ~/.cmux/worktree-archive/vms។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "30일 동안 사용하지 않은 중지된 Tart 및 Lume 가상 머신을 제거합니다. 압축된 사본은 ~/.cmux/worktree-archive/vms에 남습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fjerner stoppede virtuelle maskiner fra Tart og Lume som ikke er brukt på 30 dager. En komprimert kopi blir liggende i ~/.cmux/worktree-archive/vms."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Usuwa zatrzymane maszyny wirtualne Tart i Lume nieużywane od 30 dni. Skompresowana kopia zostaje w ~/.cmux/worktree-archive/vms."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Remove máquinas virtuais do Tart e do Lume paradas e sem uso há 30 dias. Uma cópia compactada fica em ~/.cmux/worktree-archive/vms."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Удаляет остановленные виртуальные машины Tart и Lume, которые не использовались 30 дней. Сжатая копия остаётся в ~/.cmux/worktree-archive/vms."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ลบเครื่องเสมือน Tart และ Lume ที่หยุดทำงานและไม่ได้ใช้มา 30 วัน สำเนาที่บีบอัดจะยังอยู่ใน ~/.cmux/worktree-archive/vms"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "30 gündür kullanılmayan, durdurulmuş Tart ve Lume sanal makinelerini kaldırır. Sıkıştırılmış bir kopya ~/.cmux/worktree-archive/vms içinde kalır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Видаляє зупинені віртуальні машини Tart і Lume, які не використовувалися 30 днів. Стиснена копія залишається в ~/.cmux/worktree-archive/vms."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Xóa các máy ảo Tart và Lume đã dừng và không dùng trong 30 ngày. Một bản sao nén vẫn nằm trong ~/.cmux/worktree-archive/vms."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "移除 30 天未使用且已停止的 Tart 和 Lume 虚拟机。压缩副本保留在 ~/.cmux/worktree-archive/vms。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "移除 30 天未使用且已停止的 Tart 和 Lume 虛擬機器。壓縮副本保留在 ~/.cmux/worktree-archive/vms。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -854,6 +854,56 @@
             "DerivedData",
             "free space"
           ]
+        },
+        {
+          "key": "worktrees.cleanOldTranscripts",
+          "name": "cleanOldTranscripts",
+          "note": "Off by default: transcripts are the person's own chats in other programs' folders. On: machine cleanup also archives and removes Claude Code and Codex transcripts (~/.claude/projects, ~/.codex/sessions) unchanged for 90 days; the compressed copy is ~/.cmux/worktree-archive/transcripts/<family>/<path>.gz and does not expire. care.families.<name> set by hand decides for its family (cmux-tui acpmux care_machine.rs, families_off).",
+          "title": {
+            "key": "settings.worktrees.cleanOldTranscripts",
+            "text": "Clean Up Old Transcripts"
+          },
+          "help": {
+            "key": "settings.worktrees.cleanOldTranscripts.help",
+            "text": "Remove Claude and Codex transcripts older than 90 days. A compressed copy stays in ~/.cmux/worktree-archive/transcripts."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "disk",
+            "storage",
+            "cleanup",
+            "transcript",
+            "history",
+            "Claude",
+            "Codex",
+            "free space"
+          ]
+        },
+        {
+          "key": "worktrees.cleanUnusedVMs",
+          "name": "cleanUnusedVMs",
+          "note": "Off by default: a virtual machine is the person's own. On: machine cleanup also archives and removes Tart and Lume virtual machines (~/.tart/vms, ~/.lume) that are stopped, not open anywhere and unused for 30 days; the compressed archive in ~/.cmux/worktree-archive/vms stays. care.families.tart-vms and lume-vms still decide for their own family.",
+          "title": {
+            "key": "settings.worktrees.cleanUnusedVMs",
+            "text": "Clean Up Unused Virtual Machines"
+          },
+          "help": {
+            "key": "settings.worktrees.cleanUnusedVMs.help",
+            "text": "Remove stopped Tart and Lume virtual machines unused for 30 days. A compressed copy stays in ~/.cmux/worktree-archive/vms."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "disk",
+            "storage",
+            "cleanup",
+            "virtual machine",
+            "VM",
+            "Tart",
+            "Lume",
+            "free space"
+          ]
         }
       ]
     },

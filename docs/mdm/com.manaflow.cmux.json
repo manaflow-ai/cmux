@@ -8863,6 +8863,18 @@
       "title" : "Clean Up Build Caches",
       "type" : "boolean"
     },
+    "worktrees.cleanOldTranscripts" : {
+      "default" : false,
+      "description" : "Remove Claude and Codex transcripts older than 90 days. A compressed copy stays in ~/.cmux/worktree-archive/transcripts.",
+      "title" : "Clean Up Old Transcripts",
+      "type" : "boolean"
+    },
+    "worktrees.cleanUnusedVMs" : {
+      "default" : false,
+      "description" : "Remove stopped Tart and Lume virtual machines unused for 30 days. A compressed copy stays in ~/.cmux/worktree-archive/vms.",
+      "title" : "Clean Up Unused Virtual Machines",
+      "type" : "boolean"
+    },
     "worktrees.location" : {
       "default" : "~/.cmux/worktrees",
       "description" : "Where cmux makes worktrees for local chats, forks and lanes, one folder per project.",
