@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import CmuxNextIcons
 public import CoreGraphics
 
@@ -31,19 +32,7 @@ public extension TabIcon {
     nonisolated static let browser = TabIcon.icon(.tabBrowser)
 }
 
-/// A full-color tab image (favicon). Compared by identity so that updating
-/// a tab with the same image object does not redraw it.
-public final class TabImage: Hashable, @unchecked Sendable {
-    // CGImage is immutable once created, which makes the unchecked Sendable sound.
-    public let cgImage: CGImage
-
-    public init(_ cgImage: CGImage) {
-        self.cgImage = cgImage
-    }
-
-    public static func == (lhs: TabImage, rhs: TabImage) -> Bool { lhs === rhs }
-    public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
-}
+public typealias TabImage = CmuxNextCompat.TabImage
 
 /// Agent or process status shown as a small colored dot at the tab's trailing end (TabCell+TrailingMarks).
 /// A status dot takes priority over the neutral unread dot.

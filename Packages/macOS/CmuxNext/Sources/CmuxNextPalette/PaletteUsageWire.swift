@@ -1,3 +1,4 @@
+import CmuxNextCompat
 package import Foundation
 
 /// Decodes the daemon's `palette-usage-v1` values into the palette's
@@ -39,7 +40,7 @@ nonisolated package struct PaletteUsageWire {
 
     /// `PaletteUsageSnapshot` -> the whole mirror, its revision and the imported sources.
     package static func history(_ data: Data) throws -> (history: FrecencyStore, revision: UInt64, imported: Set<String>) {
-        let snapshot = try JSONDecoder().decode(Snapshot.self, from: data)
+        let snapshot = try JSONCoders.decode(Snapshot.self, from: data)
         var history = FrecencyStore()
         history.replace(
             entries: Dictionary(snapshot.entries.map { ($0.key, FrecencyStore.Entry(score: $0.score, lastUsed: date($0.last_used_ms))) },

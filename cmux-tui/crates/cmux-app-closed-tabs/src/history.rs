@@ -3,11 +3,11 @@
 //! `daemonID(fromHistoryID:)`). The app names a row's page tab and localizes the fixed words;
 //! it passes them in [`Words`].
 
-use crate::item::ClosedItem;
-use crate::listing::{self, EntryRef, Machine};
+use crate::item::{ClosedItem, Kind};
+use crate::listing::{self, Entry, EntryRef, Machine};
 use crate::reading::{self, HistoryAgentSession, HistoryKind};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// The prefix a history list puts before a daemon item id.
 pub const HISTORY_PREFIX: &str = "daemon:";
@@ -18,7 +18,10 @@ pub const LOCAL_MACHINE: &str = "local";
 
 /// The id a history list gives a daemon-recorded item (`historyID`).
 pub fn history_id(id: &str) -> String {
-    format!("{HISTORY_PREFIX}{id}")
+    let mut out = String::with_capacity(HISTORY_PREFIX.len() + id.len());
+    out.push_str(HISTORY_PREFIX);
+    out.push_str(id);
+    out
 }
 
 /// The daemon item id of a history list id, None for the app's trackers (`daemonID(fromHistoryID:)`).
@@ -28,7 +31,10 @@ pub fn daemon_id(history_id: &str) -> Option<&str> {
 
 /// The History entry id of a closed row.
 pub fn entry_id(id: &str) -> String {
-    format!("{ENTRY_PREFIX}{id}")
+    let mut out = String::with_capacity(ENTRY_PREFIX.len() + id.len());
+    out.push_str(ENTRY_PREFIX);
+    out.push_str(id);
+    out
 }
 
 /// The words the app localizes for a closed row, and its pages' titles.
@@ -75,23 +81,29 @@ pub fn text(item: &ClosedItem, words: &Words) -> (String, Option<String>) {
     let tab = reading::shown_tab(item);
     let page = tab
         .and_then(|tab| tab.page.as_deref())
-        .map(|page| words.pages.get(page).cloned().unwrap_or_else(|| page.to_owned()));
-    let url = reading::real_text(tab.and_then(|tab| tab.url.as_deref())).map(str::to_owned);
-    let cwd = tab.and_then(|tab| tab.cwd.clone());
+        .map(|page| words.pages.get(page).map_or(page, String::as_str));
+    let url = reading::real_text(tab.and_then(|tab| tab.url.as_deref()));
+    let cwd = tab.and_then(|tab| tab.cwd.as_deref());
     // The closed record omits the agent's host: it is named as a chat, not by its source.
-    let agent = reading::closed_agent_session(item).map(|_| words.agent_title.clone());
-    let title = item
-        .group
-        .as_ref()
-        .map(|group| words.group(&group.name))
-        .or_else(|| reading::real_text(item.name.as_deref()).map(str::to_owned))
-        .or_else(|| reading::real_text(tab.and_then(|tab| tab.name.as_deref())).map(str::to_owned))
-        .or_else(|| page.clone())
-        .or(agent)
-        .or_else(|| url.clone())
-        .or_else(|| cwd.clone())
-        .unwrap_or_else(|| words.untitled_terminal.clone());
-    let detail = if page.is_none() { url.or(cwd) } else { None };
+    let is_agent = item.kind == Kind::Tab && tab.is_some_and(|tab| tab.agent_session.is_some());
+    let title = if let Some(group) = item.group.as_ref() {
+        words.group(&group.name)
+    } else if let Some(name) = reading::real_text(item.name.as_deref()) {
+        name.to_owned()
+    } else if let Some(name) = reading::real_text(tab.and_then(|tab| tab.name.as_deref())) {
+        name.to_owned()
+    } else if let Some(page) = page {
+        page.to_owned()
+    } else if is_agent {
+        words.agent_title.clone()
+    } else if let Some(url) = url {
+        url.to_owned()
+    } else if let Some(cwd) = cwd {
+        cwd.to_owned()
+    } else {
+        words.untitled_terminal.clone()
+    };
+    let detail = if page.is_none() { url.or(cwd).map(str::to_owned) } else { None };
     (title, detail)
 }
 
@@ -132,46 +144,65 @@ pub struct Row {
 /// The closed rows of History (`closedEntries(limit:)`): every machine's items worth
 /// reopening, newest first, a page closed again once, only the newest `limit` when set.
 pub fn closed_rows(machines: &[Machine], limit: Option<usize>, words: &Words) -> Vec<Row> {
-    let shown: Vec<_> = listing::all_entries(machines)
-        .into_iter()
-        .filter(|entry| reading::is_worth_reopening(entry.item))
-        .collect();
-    let pairs: Vec<(&ClosedItem, &str)> =
-        shown.iter().map(|entry| (entry.item, entry.machine.machine.as_str())).collect();
-    let once = listing::newest_once(&pairs);
-    let count = limit.unwrap_or(once.len());
-    once.into_iter()
-        .take(count)
-        .filter_map(|index| shown.get(index))
-        .map(|entry| {
-            let item = entry.item;
-            let tab = reading::shown_tab(item);
-            let (title, detail) = text(item, words);
-            let machine = entry.machine.machine.clone();
-            let url = match tab {
-                Some(tab) if tab.page.is_none() => {
-                    reading::real_text(tab.url.as_deref()).map(str::to_owned)
-                }
-                _ => None,
-            };
-            Row {
-                id: entry_id(&item.id),
-                time_ms: item.closed_at_ms,
-                title: title.clone(),
-                detail,
-                machine_name: (machine != LOCAL_MACHINE).then(|| machine.clone()),
-                is_available: true,
-                closed: ClosedPayload {
-                    id: history_id(&item.id),
-                    kind: reading::closed_kind(item),
-                    title,
-                    machine,
-                    cwd: tab.and_then(|tab| tab.cwd.clone()),
-                    url,
-                    agent_session: reading::closed_agent_session(item),
-                },
-                at: entry.at,
+    if limit == Some(0) {
+        return Vec::new();
+    }
+    let total: usize =
+        machines.iter().filter(|machine| machine.serves).map(|machine| machine.items.len()).sum();
+    let mut shown: Vec<Entry<'_>> = Vec::with_capacity(total);
+    for (m, machine) in machines.iter().enumerate() {
+        if !machine.serves {
+            continue;
+        }
+        for (i, item) in machine.items.iter().enumerate() {
+            if reading::is_worth_reopening(item) {
+                shown.push(Entry { at: EntryRef { machine: m, item: i }, machine, item });
             }
-        })
-        .collect()
+        }
+    }
+    shown.sort_by_key(|entry| std::cmp::Reverse(entry.item.closed_at_ms));
+
+    let max_rows = limit.unwrap_or(shown.len());
+    let mut seen_pages: HashSet<(&str, &str)> = HashSet::new();
+    let mut rows = Vec::with_capacity(max_rows.min(shown.len()));
+    for entry in &shown {
+        if rows.len() >= max_rows {
+            break;
+        }
+        let item = entry.item;
+        let machine_str = entry.machine.machine.as_str();
+        if let Some(key) = listing::page_key(item, machine_str)
+            && !seen_pages.insert(key)
+        {
+            continue;
+        }
+        let tab = reading::shown_tab(item);
+        let (title, detail) = text(item, words);
+        let machine = machine_str.to_owned();
+        let url = match tab {
+            Some(tab) if tab.page.is_none() => {
+                reading::real_text(tab.url.as_deref()).map(str::to_owned)
+            }
+            _ => None,
+        };
+        rows.push(Row {
+            id: entry_id(&item.id),
+            time_ms: item.closed_at_ms,
+            title: title.clone(),
+            detail,
+            machine_name: (machine_str != LOCAL_MACHINE).then(|| machine.clone()),
+            is_available: true,
+            closed: ClosedPayload {
+                id: history_id(&item.id),
+                kind: reading::closed_kind(item),
+                title,
+                machine,
+                cwd: tab.and_then(|tab| tab.cwd.clone()),
+                url,
+                agent_session: reading::closed_agent_session(item),
+            },
+            at: entry.at,
+        });
+    }
+    rows
 }

@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// A frontend browser tab's session history (`frontend-browser-history-v1`):
 /// its back/forward entries, oldest first, the current one, and where each
@@ -68,7 +69,7 @@ public struct FrontendBrowserHistory: Codable, Sendable, Equatable {
     public func with(engineState state: EngineState?, maxStoredBytes: Int = Self.maxStoredBytes) -> Self {
         var history = self
         history.engineState = state
-        guard state != nil, let encoded = try? JSONEncoder().encode(history), encoded.count <= maxStoredBytes else {
+        guard state != nil, let encoded = try? JSONCoders.encode(history), encoded.count <= maxStoredBytes else {
             history.engineState = nil
             return history
         }

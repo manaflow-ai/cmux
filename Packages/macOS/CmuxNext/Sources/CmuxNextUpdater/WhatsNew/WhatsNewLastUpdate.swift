@@ -53,9 +53,7 @@ nonisolated public struct WhatsNewLastUpdateStore: Sendable {
     /// Writes `record` (replacing an older one); false when it could not.
     @discardableResult
     public func write(_ record: WhatsNewLastUpdate) -> Bool {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        guard let data = try? encoder.encode(record) else { return false }
+        guard let data = try? JSONCoders.encodeISO8601(record) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -69,9 +67,7 @@ nonisolated public struct WhatsNewLastUpdateStore: Sendable {
     /// staged update that never installed, or an older one) is removed.
     public func take(for build: String) -> WhatsNewLastUpdate? {
         guard let data = try? Data(contentsOf: url) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        guard let record = try? decoder.decode(WhatsNewLastUpdate.self, from: data), record.toBuild == build else {
+        guard let record = try? JSONCoders.decodeISO8601(WhatsNewLastUpdate.self, from: data), record.toBuild == build else {
             clear()
             return nil
         }
@@ -89,9 +85,7 @@ nonisolated public struct WhatsNewLastUpdateStore: Sendable {
     /// launch shows.
     public func clear(ifFor build: String) {
         guard let data = try? Data(contentsOf: url) else { return }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        if let record = try? decoder.decode(WhatsNewLastUpdate.self, from: data), record.toBuild != build { return }
+        if let record = try? JSONCoders.decodeISO8601(WhatsNewLastUpdate.self, from: data), record.toBuild != build { return }
         clear()
     }
 }

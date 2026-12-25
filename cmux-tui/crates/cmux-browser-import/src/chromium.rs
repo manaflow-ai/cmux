@@ -457,13 +457,14 @@ fn display_name(manifest: Option<&Manifest<'_>>, pref_manifest: Option<&Object>)
         .and_then(|m| m.json.get("name"))
         .or_else(|| pref_manifest.and_then(|p| p.get("name")));
     let raw = json::non_empty(raw)?;
-    let Some(manifest) = manifest.filter(|_| raw.starts_with("__MSG_") && raw.ends_with("__"))
-    else {
+    let Some(key_raw) = raw.strip_prefix("__MSG_").and_then(|s| s.strip_suffix("__")) else {
         return Some(raw.to_owned());
     };
-    let inner: Vec<char> = raw.chars().skip(6).collect();
-    let key: String =
-        inner.iter().take(inner.len().saturating_sub(2)).collect::<String>().to_lowercase();
+    let Some(manifest) = manifest else {
+        return Some(raw.to_owned());
+    };
+    let key_ascii = key_raw.is_ascii();
+    let key_lower = (!key_ascii).then(|| key_raw.to_lowercase());
     let default_locale = json::string(manifest.json.get("default_locale"));
     for locale in default_locale.into_iter().chain(["en", "en_US"]) {
         let file = manifest.folder.join("_locales").join(locale).join("messages.json");
@@ -471,7 +472,16 @@ fn display_name(manifest: Option<&Manifest<'_>>, pref_manifest: Option<&Object>)
             continue;
         };
         // Message keys are case-insensitive.
-        let entry = messages.iter().find(|(k, _)| k.to_lowercase() == key).map(|(_, v)| v);
+        let entry = messages
+            .iter()
+            .find(|(k, _)| {
+                if key_ascii {
+                    k.eq_ignore_ascii_case(key_raw)
+                } else {
+                    key_lower.as_deref().is_some_and(|kl| k.to_lowercase() == kl)
+                }
+            })
+            .map(|(_, v)| v);
         if let Some(message) = json::non_empty(json::object(entry).and_then(|e| e.get("message"))) {
             return Some(message.to_owned());
         }
@@ -479,35 +489,35 @@ fn display_name(manifest: Option<&Manifest<'_>>, pref_manifest: Option<&Object>)
     None
 }
 
-/// `String.compare(_:options: .numeric)`: runs of digits compare as numbers.
+/// `String.compare(_:options: .numeric)`: runs of digits compare as numbers, zero heap allocs.
 fn numeric_compare(a: &str, b: &str) -> Ordering {
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    let mut xa = a;
+    let mut xb = b;
     loop {
-        match (x.peek().copied(), y.peek().copied()) {
+        let mut ia = xa.chars();
+        let mut ib = xb.chars();
+        match (ia.next(), ib.next()) {
             (None, None) => return Ordering::Equal,
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
             (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let run = |it: &mut std::iter::Peekable<std::str::Chars<'_>>| {
-                    let mut digits = String::new();
-                    while let Some(ch) = it.peek().copied().filter(char::is_ascii_digit) {
-                        digits.push(ch);
-                        it.next();
-                    }
-                    digits.trim_start_matches('0').to_owned()
-                };
-                let (m, n) = (run(&mut x), run(&mut y));
-                let order = m.len().cmp(&n.len()).then_with(|| m.cmp(&n));
+                let na = xa.bytes().take_while(u8::is_ascii_digit).count();
+                let nb = xb.bytes().take_while(u8::is_ascii_digit).count();
+                let ra = xa.get(..na).unwrap_or_default().trim_start_matches('0');
+                let rb = xb.get(..nb).unwrap_or_default().trim_start_matches('0');
+                let order = ra.len().cmp(&rb.len()).then_with(|| ra.cmp(rb));
                 if order != Ordering::Equal {
                     return order;
                 }
+                xa = xa.get(na..).unwrap_or_default();
+                xb = xb.get(nb..).unwrap_or_default();
             }
             (Some(c), Some(d)) => {
                 if c != d {
                     return c.cmp(&d);
                 }
-                x.next();
-                y.next();
+                xa = ia.as_str();
+                xb = ib.as_str();
             }
         }
     }

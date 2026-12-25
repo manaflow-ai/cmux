@@ -291,6 +291,9 @@ extension AppOnboardingServices {
             for turn in later.sorted(by: { $0.index < $1.index }) { try await makeClassicWorkspace(turn.saved, window: turn.index, run: run) }
         }
         outcome = run.outcome
+        // Below the person's own rows, in classic's order. An SSH host's workspaces are its own section's, placed as they were made.
+        let newGroups = plan.groups.compactMap { $0.existing == nil ? groups[$0.classic.id] : nil }
+        await services.sidebarDoc.placeImported(outcome.opened.compactMap { store.workspace(id: $0) }, session: store.registryID, groups: newGroups)
         let lastError = run.lastError, reveal = run.reveal, openedInFirstWindow = run.openedInFirstWindow
         // Leave a wholly or partially failed import in progress so the next launch/retry resumes only what failed.
         if outcome.opened.isEmpty, let lastError { throw lastError }

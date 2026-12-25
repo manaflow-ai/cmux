@@ -256,7 +256,7 @@ final class ServerReachService {
     func restore(_ records: [SessionRecord]) {
         guard signedInUser() != nil else { return }
         for record in records {
-            guard let fields = record.transport.flatMap(SSHService.fields), let reach = ServerReach(transportFields: fields),
+            guard let fields = record.transport.flatMap(\.stringFields), let reach = ServerReach(transportFields: fields),
                   !removed.contains(reach.hostID), machines.server(reach.machineID) == nil else { continue }
             // A `unix` record restores only this Mac's own brain socket.
             if case .unix(let path) = reach.route, path != local()?.brainSocket { continue }
@@ -318,7 +318,7 @@ final class ServerReachService {
 
     private func recordID(for reach: ServerReach) -> String? {
         machines.local.store.personal.sessions.first { record in
-            record.transport.flatMap(SSHService.fields).flatMap(ServerReach.init(transportFields:))?.hostID == reach.hostID
+            record.transport.flatMap(\.stringFields).flatMap(ServerReach.init(transportFields:))?.hostID == reach.hostID
         }?.id
     }
 

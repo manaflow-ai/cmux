@@ -31,7 +31,7 @@ function watchPointerBridge(listener: PointerBridgeListener): () => void {
       const point = { x: event.clientX, y: event.clientY };
       for (const active of activePointerBridges) active(point);
     };
-    document.addEventListener("pointermove", onMove, true);
+    document.addEventListener("pointermove", onMove, { capture: true, passive: true });
     removePointerBridgeListener = () => {
       document.removeEventListener("pointermove", onMove, true);
       removePointerBridgeListener = undefined;

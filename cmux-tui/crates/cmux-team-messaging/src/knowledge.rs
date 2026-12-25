@@ -12,7 +12,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::feedback::{FeedbackKind, VoteBoard};
+use crate::feedback::VoteBoard;
 use crate::identity::{self, IdentityError, PrincipalKind};
 use crate::model::{Principal, RootKind, Space, Team, Thread, ThreadState};
 use crate::permission::{Capability, effective};
@@ -395,8 +395,33 @@ pub fn feedback_view(
     target: &RefKey,
     viewer: &Principal,
 ) -> FeedbackView {
-    let ix = Ix::new(corpus);
-    feedback_with(&ix, board, target, viewer)
+    let summary = board.summary(target);
+    let agent_votes = board.agent_votes(target);
+    let principal_by: Option<HashMap<&str, &Principal>> = (!agent_votes.is_empty())
+        .then(|| corpus.principals.iter().map(|p| (p.id.as_str(), p)).collect());
+    let advisory = agent_votes
+        .into_iter()
+        .filter_map(|f| {
+            let owner_id = f.author.owner_person_id.clone();
+            let owner_name = owner_id
+                .as_deref()
+                .and_then(|o| principal_by.as_ref().and_then(|m| m.get(o)))
+                .map(|p| p.display_name.clone());
+            Some(AdvisoryVote {
+                agent_id: f.author.id.clone(),
+                agent_name: f.author.display_name.clone(),
+                owner_id,
+                owner_name,
+                value: f.value?,
+            })
+        })
+        .collect();
+    FeedbackView {
+        people: summary.people.into_iter().collect(),
+        advisory,
+        comments: summary.comments,
+        mine: board.current(target, &viewer.id).and_then(|f| f.value),
+    }
 }
 
 fn feedback_with(
@@ -406,19 +431,9 @@ fn feedback_with(
     viewer: &Principal,
 ) -> FeedbackView {
     let summary = board.summary(target);
-    // The agents' current votes, newest per agent, from the board's own current-vote rule.
-    let mut agents: BTreeSet<&str> = BTreeSet::new();
-    for f in board.events() {
-        if f.kind == FeedbackKind::Vote
-            && &f.target_ref.key == target
-            && f.author.kind == PrincipalKind::Agent
-        {
-            agents.insert(f.author.id.as_str());
-        }
-    }
-    let advisory = agents
+    let advisory = board
+        .agent_votes(target)
         .into_iter()
-        .filter_map(|a| board.current(target, a))
         .filter_map(|f| {
             let owner_id = f.author.owner_person_id.clone();
             let owner_name = owner_id
@@ -460,8 +475,7 @@ impl Corpus {
         let mut sessions: Vec<RefRow> = Vec::new();
         let mut implementation: Vec<RefRow> = Vec::new();
         let mut unreadable: HashSet<&str> = HashSet::new();
-        let linked = links.links(rfd);
-        for k in &linked {
+        for k in links.links_iter(rfd) {
             if !ix.can_read(viewer, k) {
                 hidden += 1;
                 if k.kind == RefKind::Thread {
@@ -479,14 +493,21 @@ impl Corpus {
             }
         }
         // A thread whose own record names the RFD is a discussion too, linked in the graph or not.
+        let target_rfd_num = (rfd.kind == RefKind::Rfd && rfd.source == RefSource::Hq)
+            .then(|| crate::refs::parse_rfd_number(&rfd.id))
+            .flatten()
+            .filter(|&n| format!("{n:04}") == rfd.id);
         for t in ix.threads {
             if thread_ids.contains(t.id.as_str()) || unreadable.contains(t.id.as_str()) {
                 continue;
             }
-            let names = t
-                .linked_rfd_ids
-                .iter()
-                .any(|id| RefKey::new(RefKind::Rfd, RefSource::Hq, id).is_ok_and(|k| &k == rfd));
+            let names = match target_rfd_num {
+                Some(want_num) => t
+                    .linked_rfd_ids
+                    .iter()
+                    .any(|id| crate::refs::parse_rfd_number(id) == Some(want_num)),
+                None => false,
+            };
             if !names {
                 continue;
             }
@@ -604,17 +625,98 @@ pub struct Similar {
     pub score: u32,
 }
 
-const STOP: &[&str] = &[
-    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is", "it", "of", "on",
-    "or", "the", "to", "with",
-];
+#[inline]
+fn is_stop(w: &str) -> bool {
+    matches!(
+        w,
+        "a" | "an"
+            | "and"
+            | "are"
+            | "as"
+            | "at"
+            | "be"
+            | "by"
+            | "for"
+            | "from"
+            | "in"
+            | "is"
+            | "it"
+            | "of"
+            | "on"
+            | "or"
+            | "the"
+            | "to"
+            | "with"
+    )
+}
 
 fn tokens(s: &str) -> HashSet<String> {
     s.split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .map(str::to_lowercase)
-        .filter(|w| !STOP.contains(&w.as_str()))
+        .filter(|w| !is_stop(w))
         .collect()
+}
+
+/// Computes `(shared, have_distinct)` token counts for `subject` against `want` without
+/// allocating per-word `String`s or per-thread `HashSet`s on ASCII subjects.
+fn token_overlap(
+    subject: &str,
+    want: &HashSet<String>,
+    ascii_buf: &mut String,
+    seen_spans: &mut Vec<(usize, usize)>,
+    unicode_seen: &mut HashSet<String>,
+) -> (usize, usize) {
+    if subject.is_ascii() {
+        ascii_buf.clear();
+        ascii_buf.push_str(subject);
+        ascii_buf.make_ascii_lowercase();
+        seen_spans.clear();
+        let bytes = ascii_buf.as_bytes();
+        let mut shared = 0usize;
+        let mut i = 0usize;
+        let len = bytes.len();
+        while i < len {
+            while i < len && bytes.get(i).is_some_and(|b| !b.is_ascii_alphanumeric()) {
+                i += 1;
+            }
+            let start = i;
+            while i < len && bytes.get(i).is_some_and(u8::is_ascii_alphanumeric) {
+                i += 1;
+            }
+            if start == i {
+                continue;
+            }
+            let Some(word) = ascii_buf.get(start..i) else { continue };
+            if is_stop(word) {
+                continue;
+            }
+            if seen_spans.iter().any(|&(s, e)| ascii_buf.get(s..e) == Some(word)) {
+                continue;
+            }
+            seen_spans.push((start, i));
+            if want.contains(word) {
+                shared += 1;
+            }
+        }
+        return (shared, seen_spans.len());
+    }
+    unicode_seen.clear();
+    let mut shared = 0usize;
+    for raw in subject.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
+        let lower = raw.to_lowercase();
+        if is_stop(&lower) {
+            continue;
+        }
+        if unicode_seen.insert(lower) {
+            // Re-check against `want` only for newly inserted distinct tokens.
+            let lowered = raw.to_lowercase();
+            if want.contains(lowered.as_str()) {
+                shared += 1;
+            }
+        }
+    }
+    (shared, unicode_seen.len())
 }
 
 impl Corpus {
@@ -632,29 +734,47 @@ impl Corpus {
         if want.is_empty() {
             return Vec::new();
         }
-        let ix = Ix::new(self);
         let kind = template.root_kind();
-        // Readability is per space: decide each space once.
+        let owner = crate::picker::viewer_owner(viewer, &self.principals);
+        let mut team_by: Option<HashMap<&str, &Team>> = None;
+        let mut space_by: Option<HashMap<&str, &Space>> = None;
+        // Readability is per space: decide each space once, lazily on first candidate hit.
         let mut readable: HashMap<&str, bool> = HashMap::new();
+        let mut ascii_buf = String::with_capacity(128);
+        let mut seen_spans: Vec<(usize, usize)> = Vec::with_capacity(16);
+        let mut unicode_seen: HashSet<String> = HashSet::new();
         let mut out: Vec<Similar> = Vec::new();
-        for t in ix.threads {
+        for t in &self.threads {
             if t.root_kind != kind || t.state != ThreadState::Open {
                 continue;
             }
-            let have = tokens(&t.subject);
-            let shared = want.intersection(&have).count();
+            let (shared, have_len) = token_overlap(
+                &t.subject,
+                &want,
+                &mut ascii_buf,
+                &mut seen_spans,
+                &mut unicode_seen,
+            );
             if shared == 0 {
                 continue;
             }
-            let union = want.len() + have.len() - shared;
+            let union = want.len() + have_len - shared;
             let score = (shared * 1000 / union) as u32;
             if score < min_score {
                 continue;
             }
             let ok = *readable.entry(t.space_id.as_str()).or_insert_with(|| {
-                ix.space_by
-                    .get(t.space_id.as_str())
-                    .is_some_and(|s| ix.grants_has(viewer, s, Capability::Read))
+                let s_map = space_by.get_or_insert_with(|| {
+                    self.spaces.iter().map(|s| (s.id.as_str(), s)).collect()
+                });
+                let t_map = team_by.get_or_insert_with(|| {
+                    self.teams.iter().map(|tm| (tm.id.as_str(), tm)).collect()
+                });
+                s_map.get(t.space_id.as_str()).is_some_and(|s| {
+                    t_map
+                        .get(s.team_id.as_str())
+                        .is_some_and(|team| effective(viewer, owner, team, s).has(Capability::Read))
+                })
             });
             if !ok {
                 continue;
@@ -665,10 +785,14 @@ impl Corpus {
                 score,
             });
         }
-        out.sort_by(|a, b| {
+        let cmp = |a: &Similar, b: &Similar| {
             b.score.cmp(&a.score).then_with(|| a.thread.key.id.cmp(&b.thread.key.id))
-        });
-        out.truncate(limit);
+        };
+        if out.len() > limit {
+            out.select_nth_unstable_by(limit, cmp);
+            out.truncate(limit);
+        }
+        out.sort_by(cmp);
         out
     }
 }

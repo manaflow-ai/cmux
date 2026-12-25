@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// A prewarmed New Tab page opens a new chat that has a seed (New Agent Chat's folder, a draft another tab handed
 /// over, a prompt): the page is loaded, mounted and connected to acpmux already, so it becomes that chat in place
@@ -62,9 +63,7 @@ public struct AgentPaneSeedAdopter {
     /// The adopt event's detail as JSON text: the handshake's coded fields (the page reads them by the names its
     /// handshake has), never its connection.
     nonisolated static func eventDetail(_ handshake: AgentPaneHandshake) -> String? {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return (try? encoder.encode(handshake)).flatMap { String(data: $0, encoding: .utf8) }
+        return (try? JSONCoders.encodeSortedWithoutEscapingSlashes(handshake)).flatMap { String(data: $0, encoding: .utf8) }
     }
 }
 

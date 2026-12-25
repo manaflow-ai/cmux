@@ -16,16 +16,42 @@ use tokio::time::{Duration as TokioDuration, timeout};
 use super::*;
 use crate::identity::AuthDatabase;
 use crate::session::SessionLimits;
+use crate::unix_socket::tests::{passes_in_its_own_process, use_up_file_descriptors};
 
 #[test]
 fn admin_listener_retries_recoverable_accept_errors() {
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "admin::tests::admin_listener_accept_exhaustion_fixture", "--nocapture"])
-        .env("CMUX_TEST_ADMIN_ACCEPT_EXHAUSTION", "1")
-        .status()
-        .unwrap();
+    passes_in_its_own_process(
+        "admin::tests::admin_listener_accept_exhaustion_fixture",
+        "CMUX_TEST_ADMIN_ACCEPT_EXHAUSTION",
+    );
+}
 
-    assert!(status.success(), "admin listener stopped after a recoverable accept error");
+#[tokio::test]
+async fn admin_listener_accept_exhaustion_fixture() {
+    if std::env::var_os("CMUX_TEST_ADMIN_ACCEPT_EXHAUSTION").is_none() {
+        return;
+    }
+    let directory = tempdir().unwrap();
+    let auth =
+        AuthDatabase::load_or_create(directory.path().join("state"), "accept-retry-admin", true)
+            .unwrap();
+    let (daemon, _accepted) = RemoteDaemon::new(auth, SessionLimits::default());
+    let socket = directory.path().join("admin.sock");
+    let server = serve_admin(daemon, &socket, Vec::new()).await.unwrap();
+    // The listener's task first runs at the sleep below: its first accept is a refused one.
+    let _queued = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+    let held = use_up_file_descriptors();
+    tokio::time::sleep(TokioDuration::from_millis(75)).await;
+    assert!(!server.task.as_ref().unwrap().is_finished(), "a refused accept ended the listener");
+    drop(held);
+
+    let response =
+        timeout(TokioDuration::from_secs(10), call_admin(&socket, &AdminRequest::Status))
+            .await
+            .expect("the admin listener never accepted again")
+            .unwrap();
+    assert!(response.ok);
+    server.shutdown().await.unwrap();
 }
 
 #[tokio::test]
