@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51803894437",
+  "recorded_at": "2026-12-25T15:15:41Z",
+  "reason": "cmux-tui 23048cf4e3df changes the image's cmux-tui (pinned c0e081f7ac0e)",
+  "dry_run": false,
+  "cmux_tui": "23048cf4e3df94f3d20780a15f920f25ab5e0af6",
+  "fixes": [
+    {
+      "sha": "23048cf4e3df94f3d20780a15f920f25ab5e0af6",
+      "mergedAt": "2026-12-25T14:40:59Z",
+      "subject": "acpmux: the durable cron tests read a fixed clock (#88924)"
+    },
+    {
+      "sha": "f8ad88d2ccd82ad72a7716c922b3b1298bb2966c",
+      "mergedAt": "2026-12-25T06:32:36-08:00",
+      "subject": "perf(cmux-vnc): vectorized pixel/CPIXEL/TPIXEL conversion, zero-alloc in-place framebuffer ops, and direct-to-fb ZRLE/Tight/Hextile/RRE/Raw decoders (#88993)"
+    },
+    {
+      "sha": "7633019cd3b0c5dcd22ab0f92ac09b1c9829db5f",
+      "mergedAt": "2026-12-25T14:31:49Z",
+      "subject": "visible-only list: drop draw_permission, the function is gone (#88998)"
+    },
+    {
+      "sha": "4180960b2a048dfabbfa6ac0ed64ea70bb30cab5",
+      "mergedAt": "2026-12-25T09:31:05-05:00",
+      "subject": "build(rust): drop blake3/hub-seal from cmux-next-ios/cmux-wg/acpmux, bindgen/prettyplease, and optchat-chief cmux-server-core/signing (wave 49) (#88891)"
+    },
+    {
+      "sha": "2e204228e3a11a90f6e856e494c6d7b1a48c6cff",
+      "mergedAt": "2026-12-25T14:22:38Z",
+      "subject": "perf(cmux-bytes): zero-alloc order/classify, reuse zstd ctx, lookup entropy, identity-hash Have, O(n) prefetch keys (#88990)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T15:15:41Z",
+    "snapshot_id": "sh-228edc410a624f4faae6c3bf82f8e2f2",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51803894437): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d30c2b703fdb89540b5f416cb51bea29c3978a60",
+    "image": "cloud-native-auto-23048cf4-51803894437-1",
+    "revision": "ci-51803894437-1",
+    "at": "2026-12-25T15:15:41Z"
+  },
+  "rolled_back": false
+}
