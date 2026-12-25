@@ -67,6 +67,8 @@ pub(crate) struct MeshBook {
     /// (ms since the epoch). `hosts` leaves ssh peers out; this is the second signal a watch
     /// needs before it calls an ssh peer offline (`peer_link::offline_verdict`).
     beats: BTreeMap<String, u64>,
+    /// The machines a read listed that the newest one does not: `peers` keeps them, offline.
+    away: super::mesh_away::Away,
     /// Whether a hub read has filled `machines` since this daemon started: before it, an empty
     /// list means "not read yet", not "the hub lists none" (`mesh_book_machines_once_read`).
     #[cfg(feature = "hub-carrier")]
@@ -123,7 +125,6 @@ pub(crate) fn where_of(cloud: bool) -> &'static str {
 
 /// The machines of `book` [`mine`] lists, by hub `daemonId`, to their host. A machine with no
 /// `daemonId` is left out: nothing can dial it.
-#[cfg(feature = "hub-carrier")]
 pub(crate) fn mine_by_key(
     book: &AddressBook,
     own_user: &str,
@@ -461,8 +462,13 @@ impl Hub {
         }
         let beats = beats(&book, own_user, own_daemon);
         let cloud = cloud_hosts(&book, own_user, own_daemon, &skip);
+        let listed = mine_by_key(&book, own_user, own_daemon, &skip);
         {
             let mut held = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+            let MeshBook { away, hosts, cloud_hosts, .. } = &mut *held;
+            let (seen, was_cloud) =
+                (|h: &str| hosts.get(h).copied(), |h: &str| cloud_hosts.contains(h));
+            away.read(own_user, listed, seen, was_cloud, skip, now_ms());
             held.beats = beats;
             held.cloud_hosts = cloud;
         }
@@ -752,6 +758,8 @@ impl Hub {
     /// Replace the hub rows: watching clients hear each one that appeared, changed or left, and
     /// the shared list is rebuilt once (`list_guard.rs`). Empty when the relay stops.
     pub(crate) fn set_mesh_book(&self, hosts: BTreeMap<String, u64>, sessions: Vec<BookSession>) {
+        // No read: the relay stopped (a sign-out) or was refused, so no machine is known here.
+        self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).away = Default::default();
         self.set_mesh_book_with_health(hosts, sessions, BTreeMap::new());
     }
 
@@ -925,19 +933,20 @@ impl Hub {
     }
 
     /// The machines the hub lists for this person, as `peers` lists an ssh peer: connected, with
-    /// their session count and newest heartbeat.
+    /// their session count and newest heartbeat; then the ones it stopped listing, offline.
     /// With each one's last health reading through the hub and when it came (`hub_health.rs`),
     /// as a direct peer's row carries its link's (`health`, `healthAt`), so placement weighs it.
     pub(super) fn mesh_book_hosts(&self) -> Vec<Value> {
         let now = now_ms();
-        let mut rows: Vec<Value> = {
+        let (mut rows, away): (Vec<Value>, Vec<Value>) = {
             let book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
             // One walk of the rows for every host, not one per host.
             let mut counts: HashMap<&str, usize> = HashMap::new();
             for (_, row) in book.rows.values() {
                 *counts.entry(row.peer.as_str()).or_default() += 1;
             }
-            book.hosts
+            let up = book
+                .hosts
                 .iter()
                 .map(|(host, seen)| {
                     let count = counts.get(host.as_str()).copied().unwrap_or(0);
@@ -964,13 +973,15 @@ impl Hub {
                     }
                     row
                 })
-                .collect()
+                .collect();
+            (up, book.away.rows().collect())
         };
         // Taken after the book's lock is let go: the two are never held together.
         let health = self.hub_health.lock().unwrap_or_else(|e| e.into_inner());
         for row in &mut rows {
             health.annotate_row(row, now);
         }
+        rows.extend(away);
         rows
     }
 

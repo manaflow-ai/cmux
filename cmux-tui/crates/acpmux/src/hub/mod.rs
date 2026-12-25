@@ -273,6 +273,7 @@ pub(crate) mod mcp_probe;
 pub mod media_handles;
 pub mod media_read;
 mod memory_inbox;
+mod mesh_away;
 mod mesh_book;
 mod mesh_rows;
 mod message_events;

@@ -1274,3 +1274,103 @@ async fn stale_pulled_health_withholds_metrics_and_preserves_reachability_invari
         .expect("machine-b row");
     assert!(crate::placement::reach::row_unreachable(&offline_row, now).is_some());
 }
+
+/// `peers`' hub rows as `(name, state, where, lastSeen)`.
+fn machines(hub: &Hub) -> Vec<(String, String, String, u64)> {
+    let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_owned();
+    let mut rows: Vec<_> = hub
+        .mesh_book_hosts()
+        .iter()
+        .map(|r| {
+            assert_eq!(r["connected"], json!(r["state"] == "connected"), "{r}");
+            (
+                text(r, "name"),
+                text(r, "state"),
+                text(r, "where"),
+                r["lastSeen"].as_u64().unwrap_or(0),
+            )
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+/// [`book`] without the daemon `id` and its chats: what the hub answers 30 s after it slept.
+fn without(id: &str) -> AddressBook {
+    let mut b = book();
+    b.daemons.retain(|d| d.daemon_id != id);
+    b.sessions.retain(|s| s.daemon_id != id);
+    b
+}
+
+/// cmux#86695: a VM its host suspended for 89 s was gone from `host ls`. It stays, offline, takes
+/// no work meanwhile, and is one connected row again once it is back.
+#[tokio::test]
+async fn a_machine_that_sleeps_stays_listed_as_offline_until_it_is_back() {
+    let hub = hub();
+    let own = |state: &str| ("machine-b".to_owned(), state.to_owned(), "device".to_owned(), 5);
+    let ssh = ("ssh-box".to_owned(), "connected".to_owned(), "device".to_owned(), 5);
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert_eq!(machines(&hub), [own("connected"), ssh.clone()]);
+    for _ in 0..3 {
+        hub.apply_mesh_book(without("d-b"), "person-1", Some("d-a"));
+        assert_eq!(machines(&hub), [own("offline"), ssh.clone()]);
+    }
+    let rows = hub.mesh_book_hosts();
+    let asleep = rows.iter().find(|r| r["name"] == "machine-b").expect("listed");
+    assert_eq!(crate::placement::peer_down(asleep).as_deref(), Some("not connected (offline)"));
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert_eq!(machines(&hub), [own("connected"), ssh]);
+}
+
+/// A machine asleep under its old name is not listed beside itself, whether it was renamed or
+/// installed again; and nobody's machines outlive their sign-in.
+#[tokio::test]
+async fn an_offline_machine_is_never_a_second_row_nor_another_persons() {
+    for (id, host) in [("d-b", "machine-new"), ("d-new", "machine-b")] {
+        let hub = hub();
+        hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+        hub.apply_mesh_book(without("d-b"), "person-1", Some("d-a"));
+        let mut back = without("d-b");
+        back.daemons.push(daemon(id, host, "person-1"));
+        hub.apply_mesh_book(back, "person-1", Some("d-a"));
+        let names: Vec<_> = machines(&hub).into_iter().map(|m| (m.0, m.1)).collect();
+        let up = |name: &str| (name.to_owned(), "connected".to_owned());
+        assert_eq!(names, [up(host), up("ssh-box")]);
+    }
+
+    let hub = hub();
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    hub.apply_mesh_book(without("d-b"), "person-1", Some("d-a"));
+    hub.apply_mesh_book(book(), "person-2", Some("d-t"));
+    assert_eq!(machines(&hub), [], "another person signed in");
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    hub.apply_mesh_book(without("d-b"), "person-1", Some("d-a"));
+    hub.set_mesh_book(Default::default(), Vec::new());
+    assert_eq!(machines(&hub), [], "signed out");
+}
+
+/// A Cloud machine that sleeps stays too, for a day: after that the Cloud list alone has it, as a
+/// deleted one sends nothing either. A person's own machine has no such end.
+#[test]
+fn a_sleeping_cloud_machine_is_kept_for_a_day_and_an_own_machine_for_good() {
+    const HOUR: u64 = 60 * 60 * 1000;
+    let mut away = crate::hub::mesh_away::Away::default();
+    let both = BTreeMap::from([
+        ("d-1".to_owned(), "vm".to_owned()),
+        ("d-2".to_owned(), "mini".to_owned()),
+    ]);
+    let mut read = |listed: BTreeMap<String, String>, now: u64| {
+        away.read("person-1", listed, |_| Some(7), |host| host == "vm", |_| false, now);
+        let mut rows: Vec<_> =
+            away.rows().map(|r| format!("{} {}", r["where"], r["name"])).collect();
+        rows.sort();
+        rows
+    };
+    assert!(read(both, 0).is_empty());
+    let (vm, mini) = ("\"cloud\" \"vm\"".to_owned(), "\"device\" \"mini\"".to_owned());
+    assert_eq!(read(BTreeMap::new(), HOUR), [vm.clone(), mini.clone()]);
+    assert_eq!(read(BTreeMap::new(), 25 * HOUR), [vm, mini.clone()]);
+    assert_eq!(read(BTreeMap::new(), 26 * HOUR), [mini.clone()]);
+    assert_eq!(read(BTreeMap::new(), 24 * 365 * HOUR), [mini]);
+}
