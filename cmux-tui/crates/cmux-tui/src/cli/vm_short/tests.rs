@@ -494,3 +494,12 @@ fn status_is_a_line_per_fact_and_leaves_out_what_is_not_known() {
         "Name   dev\nID     vm:a1\nState  running\n"
     );
 }
+
+#[test]
+fn a_teammates_vm_is_not_paused_with_yours() {
+    let row = |id: &str, by: Option<&str>| json!({"machine_id": id, "title": id, "status": "running", "created_by": by});
+    let listed = json!({"account": {"user": "user_me"}, "machines": [
+        row("mine", Some("user_me")), row("theirs", Some("user_other")), row("unsaid", None)]});
+    let paused: Vec<String> = pausable(&listed).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(paused, ["mine", "unsaid"]);
+}
