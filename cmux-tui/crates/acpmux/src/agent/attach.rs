@@ -66,6 +66,7 @@ impl ChildAgent {
             translator: None,
             codex: None,
             codex_repo_gated: false,
+            mark: None,
             hosted: Some(Hosted {
                 link: std::sync::RwLock::new(link.clone()),
                 inbound,
