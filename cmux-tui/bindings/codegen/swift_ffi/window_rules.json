@@ -357,7 +357,7 @@
     },
     "tabs::MoveToSplitFacts": {
       "swift": "WindowRules.MoveToSplitFacts",
-      "init": "direction, group, tabsInPane = 0, chatDock, chat = false, dockColumn = false"
+      "init": "direction, group, tabsInPane = 0, chatDock, chat = false, dockColumn = false, growsDock = false"
     },
     "targets::PastEnd": {
       "swift": "WindowRules.PastEnd",
@@ -484,7 +484,7 @@
     "onePaneRefusal": {"op": "window_target_one_pane", "args": "_ panes: [String]", "field": "refusal", "reply": "String?", "doc": ["Why tabs found in `panes` cannot act together (`noTab`, `tabsInDifferentPanes`); nil: they can."]},
     "refusal": {"op": "window_target_refusal", "args": "notFound: Bool, quiet: Bool", "field": "refusal", "reply": "Refusal", "or": ".shown", "doc": ["The refusal a thrown failure becomes (not found first, then quiet); shown when the FFI does not answer."]},
     "dockedOpen": {"op": "window_chat_docked_open", "facts": "DockedOpen", "reply": "DockedOpenDecision"},
-    "dropSplit": {"op": "window_chat_drop", "args": "roomDecided: Bool, intoChatDock: Bool", "field": "split", "reply": "DropSplit", "doc": ["The split decision of a drop on a pane's edge; nil when the FFI does not answer."]},
+    "dropSplit": {"op": "window_chat_drop", "args": "roomDecided: Bool, intoChatDock: Bool, dockOpen: Bool, belowChatEdge: Bool, dropGrowsDock: Bool", "field": "split", "reply": "DropSplit", "doc": ["The split decision of a drop on a pane's edge (`chat::drop_split`); nil when the FFI does not answer."]},
     "dropPane": {"op": "window_chat_drop", "args": "chatDocks: [Bool]", "field": "pane", "reply": "Int?", "doc": ["The index of the pane a drop on a workspace lands in, given which panes are in the chat dock."]},
     "chatCwd": {"op": "window_chat_cwd", "args": "given: String?, agentFolder: String?, tabs: [String?], selected: Int", "field": "cwd", "reply": "String?", "doc": ["The folder a new chat starts in: `given`, the agent folder, else the selected tab's or the first tab's."]},
     "columnActions": {"op": "window_columns_actions", "args": "", "reply": "ColumnActions"},

@@ -19,14 +19,16 @@ extension TabHandlers {
         registry.bind("tab.moveToNewSplit", invoke: { invocation in
             guard let (tab, pane) = ctx.daemonTab(invocation) else { return }
             let keepFocus = invocation["keepFocus"]?.boolValue == true
-            // The chat dock never splits (ChatDockRules): a chat moved out of it to its right, when the
+            // The chat dock keeps its chat on top (ChatDockRules): a chat moved out of it to its right, when the
             // dock keeps another tab, gets a new column right after the dock, so a docked chat's
-            // subagents open beside it. Every other split of the dock is refused, a lone docked chat's
-            // too (the dock would close). The decision is Rust's (cmux-window-rules `tabs::move_to_split`).
+            // subagents open beside it; moved down, it gets a pane below in the dock, as Split Down's (#78918).
+            // Every other split of the dock is refused, a lone docked chat's too (the dock would close).
+            // The decision is Rust's (cmux-window-rules `tabs::move_to_split`).
             let dock = ctx.services.columnHandle(containing: pane)
             let facts = WindowRules.MoveToSplitFacts(direction: invocation["direction"]?.stringValue, group: false, tabsInPane: pane.tabs.count,
                                                      chatDock: ChatDockRules.isChatDock(pane, services: ctx.services),
-                                                     chat: ChatColumnPlacement.isChat(tab, services: ctx.services), dockColumn: dock != nil)
+                                                     chat: ChatColumnPlacement.isChat(tab, services: ctx.services), dockColumn: dock != nil,
+                                                     growsDock: ChatDockRules.dropGrowsDock(pane, services: ctx.services))
             guard let move = WindowRules().moveToSplit(facts), move.decision != "refuse" else { return ctx.refuse(RefusalStrings.chatDockCannotSplit) }
             let edge = move.edge.flatMap(PaneEdge.init(rawValue:)) ?? .right
             if move.decision == "columnAfterDock", let dock {
