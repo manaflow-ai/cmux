@@ -353,7 +353,11 @@ import Testing
                 connects += 1
                 return ["connection": ["id": "fresh"], "authorize_url": "https://github.com/apps/cmux/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
             }
-            return ["connections": [["id": "stale", "provider": "github", "created_by": "user", "status": "pending"]], "providers": [["provider": "github", "configured": true]]]
+            // As the API: a new Connect is listed as pending and ends the person's earlier one
+            // (backend/apps/api/test/github-pending-connect.test.ts).
+            let states = connects > 0 ? [("stale", "expired"), ("fresh", "pending")] : [("stale", "pending")]
+            let rows: [JSONValue] = states.map { ["id": .string($0.0), "provider": "github", "created_by": "user", "status": .string($0.1)] }
+            return ["connections": .array(rows), "providers": [["provider": "github", "configured": true]]]
         }, open: { _ in opened += 1 })
         await model.perform("githubRefresh")
         #expect(model.pageState["canConnect"] == true)
