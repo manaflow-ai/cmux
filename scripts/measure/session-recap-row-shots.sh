@@ -33,7 +33,8 @@ done
 tmp="$(mktemp -d)"
 report="$root/.build/session-recap-row-shots"  # finish reads it: set in the block mktemp-trap.test.py runs alone
 finish() {
-  tar -czf "$report/report.tgz" -C "$report" --exclude report.tgz . 2>/dev/null || true
+  # ${report:-}: the trap may run before report is set (mktemp-trap.test.py runs this block alone, under set -u).
+  [[ -z "${report:-}" ]] || tar -czf "$report/report.tgz" -C "$report" --exclude report.tgz . 2>/dev/null || true
   measure_remove_scratch "$tmp"
 }
 trap finish EXIT

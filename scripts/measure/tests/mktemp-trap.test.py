@@ -100,6 +100,8 @@ FIXTURES = {
                                     'exec python3 x.py\n', 1),
     "ok-no-mktemp": ("echo hi\nexec python3 x.py\n", 0),
     "ok-comment": ("# mktemp -d is described here\necho hi\n", 0),
+    "ok-exec-in-heredoc": ('out="$(mktemp -d)"\ntrap \'rm -rf "$out"\' EXIT\ncat >w <<WRAP\nexec python3 x.py\nWRAP\n', 0),
+    "heredoc-then-exec": ('out="$(mktemp -d)"\ntrap \'rm -rf "$out"\' EXIT\ncat >w <<\'WRAP\'\nexec a\nWRAP\nexec python3 x.py\n', 1),
 }
 
 
