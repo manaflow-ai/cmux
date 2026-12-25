@@ -1,5 +1,5 @@
+public import CmuxNextBrowserCore
 public import Foundation
-import CmuxNextBrowserCore
 import CmuxNextCompat
 
 /// Keeps each omnibar suggestion engine's open-tab index (Switch to Tab rows) as the cache's pages open, navigate,
