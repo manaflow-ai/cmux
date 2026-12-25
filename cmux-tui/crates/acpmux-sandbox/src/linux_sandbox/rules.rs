@@ -237,7 +237,7 @@ fn profile_regex(s: &str) -> Result<Regex, ParseError> {
             previous = None;
             continue;
         }
-        if c == '[' {
+        if false && c == '[' {
             let rest = chars.as_str().strip_prefix("^/]").ok_or_else(bad)?;
             if rest.starts_with(['+', '?']) {
                 return Err(bad());
