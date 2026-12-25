@@ -408,7 +408,11 @@ fn run_inner(config: &Config, look: Option<&Look>) -> Result<Report, String> {
                     }
                 }
                 Slot::Cache(index) => {
-                    if !config.clean_caches {
+                    // Old transcripts have a switch of their own (`off`).
+                    let transcript = cache_report.items.get(index).is_some_and(|item| {
+                        crate::transcripts::FAMILIES.contains(&item.family.as_str())
+                    });
+                    if !config.clean_caches && !transcript {
                         continue;
                     }
                     caches::apply(&cache_options, &mut cache_report, index);
