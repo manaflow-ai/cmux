@@ -181,7 +181,21 @@ def alive(pid: int) -> bool:
     return True
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _linux_command_of(pid: int, proc: str = "/proc") -> str:
+    try:
+        with open(f"{proc}/{pid}/cmdline", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return ""
+    return raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+
+
 def command_of(pid: int) -> str:
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_command_of(int(pid))
     try:
         return subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
                               timeout=20).stdout.strip()
@@ -312,10 +326,25 @@ def agent_names() -> list:
     """Paths of system files for the lstat step (read-only; each `agents` process makes its own list)."""
     names: list = []
     for root in ("/usr/share", "/usr/lib"):
-        for base, _dirs, files in os.walk(root):
-            names.extend(os.path.join(base, n) for n in files)
-            if len(names) >= AGENT_NAMES:
-                return names[:AGENT_NAMES]
+        if not os.path.isdir(root):
+            continue
+        stack = [root]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            else:
+                                names.append(entry.path)
+                                if len(names) >= AGENT_NAMES:
+                                    return names
+                        except OSError:
+                            pass
+            except OSError:
+                pass
     return names
 
 

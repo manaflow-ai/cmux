@@ -334,3 +334,34 @@ test("a local chat's lone wakeup takes the action that shows its call", async ()
   });
   expect(shown).toEqual(["toolu_heartbeat"]);
 });
+
+test("bringing the same chat back replaces the Cloud machine, its tooltip and its status", async () => {
+  const input = { ...props(), machineName: "Studio Mac" };
+  const show = async (place: "cloud" | "local", origin: "local" | "remote" = "local") => {
+    await render({
+      ...input,
+      place: { origin },
+      summary: {
+        ...input.summary!,
+        machine: "build-box",
+        harness: "cloud-v2",
+        hostKind: "cloud",
+        host: "Cloud",
+        cloudV2: { machineId: "m1", status: "idle", moved: { place, policy: "auto" } },
+      },
+    });
+    await flushFrame();
+    return model().sections.find((section) => section.id === "environment")!.rows;
+  };
+  const away = await show("cloud");
+  expect(away.find((row) => row.id === "machine")?.help).toBe("m1");
+  expect(away.some((row) => row.id === "machine-card")).toBe(true);
+  const home = await show("local");
+  const machine = home.find((row) => row.id === "machine");
+  expect(machine?.title).toBe("Studio Mac");
+  expect(machine?.help).toBeUndefined();
+  expect(home.some((row) => row.id === "machine-card")).toBe(false);
+
+  const remote = await show("local", "remote");
+  expect(remote.find((row) => row.id === "machine")?.title).toBe("build-box");
+});

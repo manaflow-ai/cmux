@@ -150,11 +150,21 @@ def cargo_configs(directories: list[str]) -> list[str]:
     return sorted(found)
 
 
+def _sha256_path(path: Path) -> str:
+    with open(path, "rb") as fh:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(fh, "sha256").hexdigest()
+        h = hashlib.sha256()
+        while chunk := fh.read(65536):
+            h.update(chunk)
+        return h.hexdigest()
+
+
 def file_digest(relative: str) -> str:
     path = ROOT / relative
     if not path.exists():
         return "absent"
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return _sha256_path(path)
 
 
 def tree_state(directory: str, *, omit: set[str] | None = None) -> list[str]:
@@ -339,7 +349,7 @@ def environment_lines(archs: str, toolchain: str) -> list[str]:
         for name in ("config", "config.toml"):
             path = cargo_home / name
             if path.is_file():
-                lines.append(f"cargo-home-config {name} {hashlib.sha256(path.read_bytes()).hexdigest()}")
+                lines.append(f"cargo-home-config {name} {_sha256_path(path)}")
     except InputError:
         # The main source key will report an actionable fallback; the
         # environment digest remains usable for an already resolved source.
@@ -357,7 +367,7 @@ def environment_key(archs: str, toolchain: str) -> str:
         for name in ("config", "config.toml"):
             path = parent / ".cargo" / name
             if path.is_file():
-                lines.append(f"ancestor-config {path} {hashlib.sha256(path.read_bytes()).hexdigest()}")
+                lines.append(f"ancestor-config {path} {_sha256_path(path)}")
     return hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest()
 
 
@@ -385,7 +395,7 @@ def key(archs: str, toolchain: str, *, portable: bool = False) -> str:
         for name in ("config", "config.toml"):
             path = cargo_home / name
             if path.is_file():
-                lines.append(f"cargo-home-config {name} {hashlib.sha256(path.read_bytes()).hexdigest()}")
+                lines.append(f"cargo-home-config {name} {_sha256_path(path)}")
     for script in SCRIPTS:
         lines.append(f"script {script} {file_digest(script)}")
     if portable:

@@ -59,7 +59,8 @@ pub struct Settings {
     pub idle_unpushed_hours: [u64; 3],
     /// Hours before a kept worktree's build output goes.
     pub trim_hours: [u64; 3],
-    /// Days an archive (its ref, bundle and manifest) is kept.
+    /// Days an archive (its ref, bundle and manifest) is kept when git has
+    /// everything it holds; one with the only copy of something stays.
     pub keep_archive_days: u64,
     /// No daemon watches sessions (a lane VM): an open session or a process
     /// in a worktree keeps it only while its last activity is younger than

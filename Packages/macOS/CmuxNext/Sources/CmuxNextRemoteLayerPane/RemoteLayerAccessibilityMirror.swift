@@ -17,22 +17,28 @@ final class RemoteLayerAccessibilityMirror {
     private var childIDs: [Int: [Int]] = [:]
     var count: Int { nodes.count }
 
-    /// The helper's tree changed (or the helper is gone: `[]`).
-    func update(_ nodes: [RemoteLayerMessage.AccessibilityNode], in pane: RemoteLayerPaneView) {
-        let nodes = nodes.count > Self.maxNodes ? Array(nodes.prefix(Self.maxNodes)) : nodes
+    /// The helper's tree changed (or the helper is gone: `[]`). An assistive app may hold an element across changes, so
+    /// each element stands for one control for good: it goes on with its id's node, and ends when its id leaves the
+    /// tree. A helper without `stableIDs` numbers its nodes by place, so there only the elements before the first place
+    /// that changed go on; after it an id may name another control.
+    func update(_ nodes: [RemoteLayerMessage.AccessibilityNode], stableIDs: Bool = true, in pane: RemoteLayerPaneView) {
+        let nodes = nodes.prefix(Self.maxNodes).map { Self.shown($0, stableIDs: stableIDs) }
         guard nodes != self.nodes else { return }
+        let kept = stableIDs ? nodes.count : zip(nodes, self.nodes).prefix { Self.samePlace($0, $1) }.count
         self.nodes = nodes
         var elements: [Int: RemoteLayerAccessibilityElement] = [:]
         var childIDs: [Int: [Int]] = [:]
         elements.reserveCapacity(nodes.count)
-        for node in nodes {
-            let element = self.elements[node.id] ?? RemoteLayerAccessibilityElement()
+        // An id twice in a tree is a helper's mistake: its first node counts, so the tree has no cycles.
+        for (index, node) in nodes.enumerated() where elements[node.id] == nil {
+            let element = (index < kept ? self.elements[node.id] : nil) ?? RemoteLayerAccessibilityElement()
             element.node = node
             element.pane = pane
             elements[node.id] = element
             childIDs[node.parent, default: []].append(node.id)
         }
-        for node in nodes {
+        for (id, element) in self.elements where elements[id] !== element { element.end() }
+        for node in elements.values.map(\.node) {
             let parent: Any = node.parent >= 0 ? (elements[node.parent] as Any? ?? pane) : pane
             elements[node.id]?.setAccessibilityParent(parent)
             elements[node.id]?.childElements = (childIDs[node.id] ?? []).compactMap { elements[$0] }
@@ -40,14 +46,62 @@ final class RemoteLayerAccessibilityMirror {
         self.elements = elements
         self.childIDs = childIDs
         NSAccessibility.post(element: pane, notification: .layoutChanged)
+        let focused = nodes.last { $0.focused }?.id
+        if focused != focusedID {
+            focusedID = focused
+            if pane.window?.firstResponder === pane { NSAccessibility.post(element: pane.accessibilityFocusedUIElement ?? pane, notification: .focusedUIElementChanged) }
+        }
+    }
+
+    /// The node with the helper's own focus (the deepest, when its containers say so too).
+    private var focusedID: Int?
+    var focusedElement: RemoteLayerAccessibilityElement? { focusedID.flatMap { elements[$0] } }
+
+    /// `node` as cmux shows it: a password field's contents to nobody, whatever a helper sends; and from an older SDK,
+    /// which listed press, increment and decrement for every element, only those its role can have (a press an outside
+    /// client sends a text field did nothing, where its click would have focused it).
+    private static func shown(_ node: RemoteLayerMessage.AccessibilityNode, stableIDs: Bool) -> RemoteLayerMessage.AccessibilityNode {
+        var node = node
+        if node.isSecure { node.value = "" }
+        if !stableIDs {
+            let steps = ["AXSlider", "AXIncrementor"].contains(node.role)
+            let presses = !steps && !["AXStaticText", "AXTextField", "AXTextArea", "AXScrollArea", "AXScrollBar"].contains(node.role)
+            node.keepOnly { $0 == .focus || ($0 == .press ? presses : steps) }
+        }
+        return node
+    }
+
+    private static func samePlace(_ a: RemoteLayerMessage.AccessibilityNode, _ b: RemoteLayerMessage.AccessibilityNode) -> Bool {
+        a.id == b.id && a.parent == b.parent && a.role == b.role && a.subrole == b.subrole && a.label == b.label && a.identifier == b.identifier
+    }
+
+    /// The element shown at `point` (points from the pane's top left): the front one (a later sibling is over an
+    /// earlier) with nothing inside it there, else the innermost container. A scroll area hides what it scrolled away.
+    func element(at point: NSPoint) -> RemoteLayerAccessibilityElement? {
+        func find(_ ids: [Int]) -> (element: RemoteLayerAccessibilityElement, leaf: Bool)? {
+            var container: RemoteLayerAccessibilityElement?
+            for element in ids.reversed().compactMap({ elements[$0] }) {
+                let node = element.node, inside = childIDs[node.id] ?? []
+                let holds = NSRect(x: node.x, y: node.y, width: node.width, height: node.height).contains(point)
+                if node.role == "AXScrollArea", !holds { continue }
+                let found = find(inside) ?? (holds ? (element, inside.isEmpty) : nil)
+                if let found, found.leaf { return found }
+                container = container ?? found?.element
+            }
+            return container.map { ($0, false) }
+        }
+        return find(topIDs)?.element
+    }
+
+    /// The pane's children: the helper's content view's children when it is the one top node (it stands for the pane).
+    private var topIDs: [Int] {
+        let top = childIDs[-1] ?? []
+        return top.count == 1 ? (childIDs[top[0]] ?? []) : top
     }
 
     /// The top-level elements (the helper's content view's children: its own node is the pane).
     func children(of pane: RemoteLayerPaneView) -> [Any] {
-        let top = childIDs[-1] ?? []
-        // The helper's content view is node 0: its children stand for the pane's.
-        let ids = top.count == 1 ? (childIDs[top[0]] ?? []) : top
-        return ids.compactMap { elements[$0] }
+        topIDs.compactMap { elements[$0] }
     }
 
     func element(_ id: Int) -> RemoteLayerAccessibilityElement? { elements[id] }
@@ -55,52 +109,7 @@ final class RemoteLayerAccessibilityMirror {
     /// The mirrored nodes (`remoteLayer.tree`, `debug.remote_layer {op: "ax"}`): an agent finds the helper's controls by
     /// label, as VoiceOver does. The words are the helper's, another app's: whoever reads them takes them as such.
     var treeReport: [[String: Any]] {
-        nodes.map { ["id": $0.id, "parent": $0.parent, "role": $0.role, "label": $0.label, "value": $0.value,
+        nodes.map { ["id": $0.id, "parent": $0.parent, "role": $0.role, "identifier": $0.identifier ?? "", "label": $0.label, "value": $0.value,
                      "x": $0.x, "y": $0.y, "width": $0.width, "height": $0.height, "focused": $0.focused] }
-    }
-}
-
-/// One of the helper's accessible elements, in cmux's tree. Nonisolated like its AppKit superclass; the mirror sets its
-/// properties on the main thread, where AppKit also asks for them.
-nonisolated final class RemoteLayerAccessibilityElement: NSAccessibilityElement {
-    var node = RemoteLayerMessage.AccessibilityNode(id: 0, parent: -1, role: "AXUnknown", x: 0, y: 0, width: 0, height: 0)
-    weak var pane: RemoteLayerPaneView?
-    /// Its children, in the helper's order (the tree has no cycles: a child never holds its parent).
-    var childElements: [RemoteLayerAccessibilityElement] = []
-
-    override func accessibilityRole() -> NSAccessibility.Role? { NSAccessibility.Role(rawValue: node.role) }
-    override func accessibilitySubrole() -> NSAccessibility.Subrole? { node.subrole.isEmpty ? nil : NSAccessibility.Subrole(rawValue: node.subrole) }
-    override func accessibilityLabel() -> String? { node.label.isEmpty ? nil : node.label }
-    override func accessibilityValue() -> Any? { node.value.isEmpty ? nil : node.value }
-    override func accessibilityHelp() -> String? { node.help.isEmpty ? nil : node.help }
-    override func isAccessibilityEnabled() -> Bool { node.enabled }
-    override func isAccessibilityFocused() -> Bool { node.focused }
-    override func isAccessibilityElement() -> Bool { true }
-
-    override func accessibilityChildren() -> [Any]? { childElements }
-
-    /// The node's frame (points from the pane's top left) on screen.
-    override func accessibilityFrame() -> NSRect {
-        let node = node, pane = pane
-        // main-proof: AppKit serves accessibility requests to an element on the main thread
-        return MainActor.assumeIsolated {
-            guard let pane, let window = pane.window else { return .zero }
-            let local = NSRect(x: node.x, y: pane.bounds.height - node.y - node.height, width: node.width, height: node.height)
-            return window.convertToScreen(pane.convert(local, to: nil))
-        }
-    }
-
-    private func perform(_ verb: RemoteLayerMessage.AccessibilityVerb) -> Bool {
-        guard node.actions.contains(verb) else { return false }
-        let id = node.id, pane = pane
-        // main-proof: AppKit serves accessibility requests to an element on the main thread
-        return MainActor.assumeIsolated { pane?.session?.send { .accessibilityAction(.init(seq: $0, id: id, verb: verb)) } ?? false }
-    }
-
-    override func accessibilityPerformPress() -> Bool { perform(.press) }
-    override func accessibilityPerformIncrement() -> Bool { perform(.increment) }
-    override func accessibilityPerformDecrement() -> Bool { perform(.decrement) }
-    override func setAccessibilityFocused(_ focused: Bool) {
-        if focused { _ = perform(.focus) }
     }
 }

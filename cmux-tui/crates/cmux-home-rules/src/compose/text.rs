@@ -67,50 +67,101 @@ fn base(c: char) -> char {
 
 /// The text `[.caseInsensitive, .diacriticInsensitive]` compares: lowercased, marks dropped.
 pub fn fold(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     text.chars().flat_map(char::to_lowercase).filter(|c| !is_combining(*c)).map(base).collect()
 }
 
 /// `a.compare(b, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame`.
 pub fn folded_equal(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        return a.eq_ignore_ascii_case(b);
+    }
     fold(a) == fold(b)
 }
 
 /// `a.range(of: b, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil`.
 pub fn folded_prefix(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        return a
+            .as_bytes()
+            .get(..b.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(b.as_bytes()));
+    }
     fold(a).starts_with(&fold(b))
 }
 
 /// `a.range(of: b, options: [.caseInsensitive, .diacriticInsensitive]) != nil`.
 pub fn folded_contains(a: &str, b: &str) -> bool {
+    if b.is_empty() {
+        return true;
+    }
+    if a.is_ascii() && b.is_ascii() {
+        return a.as_bytes().windows(b.len()).any(|w| w.eq_ignore_ascii_case(b.as_bytes()));
+    }
     fold(a).contains(&fold(b))
 }
 
 /// `a.caseInsensitiveCompare(b) == .orderedSame` (and the localized form).
 pub fn case_equal(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        return a.eq_ignore_ascii_case(b);
+    }
     a.to_lowercase() == b.to_lowercase()
+}
+
+fn take_ascii_digits<'a>(s: &mut &'a [u8]) -> &'a [u8] {
+    let end = s.iter().position(|b| !b.is_ascii_digit()).unwrap_or(s.len());
+    let (digits, rest) = s.split_at(end);
+    *s = rest;
+    let first = digits.iter().position(|&b| b != b'0').unwrap_or(digits.len());
+    digits.get(first..).unwrap_or_default()
+}
+
+fn standard_order_ascii(mut a: &[u8], mut b: &[u8]) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    while let (Some(&p), Some(&q)) = (a.first(), b.first()) {
+        if p.is_ascii_digit() && q.is_ascii_digit() {
+            let (m, n) = (take_ascii_digits(&mut a), take_ascii_digits(&mut b));
+            let order = m.len().cmp(&n.len()).then_with(|| m.cmp(n));
+            if order != Ordering::Equal {
+                return order;
+            }
+        } else {
+            let order = p.to_ascii_lowercase().cmp(&q.to_ascii_lowercase());
+            if order != Ordering::Equal {
+                return order;
+            }
+            a = a.get(1..).unwrap_or_default();
+            b = b.get(1..).unwrap_or_default();
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
+fn take_str_digits<'a>(s: &mut &'a str) -> &'a str {
+    let end = s.bytes().position(|b| !b.is_ascii_digit()).unwrap_or(s.len());
+    let (digits, rest) = s.split_at(end);
+    *s = rest;
+    digits.trim_start_matches('0')
 }
 
 /// `localizedStandardCompare`: case-blind, with runs of digits compared as numbers.
 pub fn standard_order(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
+    if a.is_ascii() && b.is_ascii() {
+        return standard_order_ascii(a.as_bytes(), b.as_bytes());
+    }
     let (a, b) = (fold(a), fold(b));
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    let (mut x, mut y) = (a.as_str(), b.as_str());
     loop {
-        match (x.peek().copied(), y.peek().copied()) {
+        match (x.chars().next(), y.chars().next()) {
             (None, None) => return Ordering::Equal,
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
             (Some(p), Some(q)) if p.is_ascii_digit() && q.is_ascii_digit() => {
-                let run = |it: &mut std::iter::Peekable<std::str::Chars<'_>>| {
-                    let mut digits = String::new();
-                    while let Some(d) = it.peek().copied().filter(char::is_ascii_digit) {
-                        digits.push(d);
-                        it.next();
-                    }
-                    digits
-                };
-                let (m, n) = (run(&mut x), run(&mut y));
-                let (m, n) = (m.trim_start_matches('0'), n.trim_start_matches('0'));
+                let (m, n) = (take_str_digits(&mut x), take_str_digits(&mut y));
                 let order = m.len().cmp(&n.len()).then_with(|| m.cmp(n));
                 if order != Ordering::Equal {
                     return order;
@@ -120,8 +171,8 @@ pub fn standard_order(a: &str, b: &str) -> std::cmp::Ordering {
                 if p != q {
                     return p.cmp(&q);
                 }
-                x.next();
-                y.next();
+                x = x.get(p.len_utf8()..).unwrap_or_default();
+                y = y.get(q.len_utf8()..).unwrap_or_default();
             }
         }
     }

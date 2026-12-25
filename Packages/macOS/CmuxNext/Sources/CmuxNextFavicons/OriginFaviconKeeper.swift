@@ -1,7 +1,6 @@
 import AppKit
-public import CmuxNextBrowser
-import CmuxNextCompat
-public import CmuxNextTabs
+public import CmuxNextBrowserCore
+public import CmuxNextCompat
 import CryptoKit
 public import Foundation
 import ImageIO
@@ -164,11 +163,7 @@ extension OriginFaviconKeeper {
     }
 
     /// Whether `tab`'s address and icon belong to one committed document (the icon may be kept for its origin).
-    public static func keeps(_ tab: (any BrowserTab)?) -> Bool {
-        guard let tab else { return true }
-        switch tab.state.phase {
-        case .committed, .finished: return true
-        case .idle, .provisional, .failed: return false
-        }
+    public static func keeps(_ tab: TabFaviconLiveTab?) -> Bool {
+        tab?.keepsOrigin() ?? true
     }
 }

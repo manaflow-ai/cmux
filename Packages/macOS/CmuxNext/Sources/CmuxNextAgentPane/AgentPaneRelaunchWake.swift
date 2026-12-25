@@ -143,10 +143,9 @@ public final class AgentPaneRelaunchWake {
             if let folder { try? FileManager.checked.removeItem(at: folder) }
         }
         guard let data = reader.data(at: file, maximumBytes: maximumBytes) else { return [:] }
-        let decoder = JSONDecoder()
-        let saved = (try? decoder.decode([String: Saved].self, from: data))
+        let saved = (try? JSONCoders.decode([String: Saved].self, from: data))
             // A file the last build wrote, contents inline.
-            ?? (try? decoder.decode([String: AgentPaneWakeState].self, from: data))?.mapValues { Saved(state: $0) }
+            ?? (try? JSONCoders.decode([String: AgentPaneWakeState].self, from: data))?.mapValues { Saved(state: $0) }
             ?? [:]
         return saved.compactMapValues { saved in
             var state = saved.state
@@ -214,7 +213,6 @@ public final class AgentPaneRelaunchWake {
         let manager = FileManager.default
         // Only this save's files stay: the last save's are gone even when a tab drops out below.
         try? manager.removeItem(at: folder)
-        let encoder = JSONEncoder()
         var kept: [String: Saved] = [:]
         var total = 0
         // Every chip's contents, bytes and text, go to files of their own: the JSON keeps only
@@ -228,11 +226,11 @@ public final class AgentPaneRelaunchWake {
             if state.subagentDrafts != nil { held.subagentDrafts = drafts.drafts }
             let saved = Saved(state: held, files: bytes.files.isEmpty ? nil : bytes.files, texts: texts.files.isEmpty ? nil : texts.files,
                               subagentDraftTexts: drafts.files.isEmpty ? nil : drafts.files)
-            guard let size = (try? encoder.encode(saved))?.count, size <= maximumTabBytes, total + size <= maximumBytes else { continue }
+            guard let size = (try? JSONCoders.encode(saved))?.count, size <= maximumTabBytes, total + size <= maximumBytes else { continue }
             kept[key] = saved
             total += size
         }
-        guard !kept.isEmpty, let data = try? encoder.encode(kept) else {
+        guard !kept.isEmpty, let data = try? JSONCoders.encode(kept) else {
             try? manager.removeItem(at: file)
             try? manager.removeItem(at: folder)
             return

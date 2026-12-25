@@ -11,6 +11,7 @@
 // the glyph and the length together, keeps its glyph). The length stays in the tile's label and
 // tooltip. On a tile under the glyph's and the badge's height together that means a narrow tile
 // shows no length; the gallery's `agent-pane.video-length-badge` compares this with the other looks.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { type RefObject, useLayoutEffect } from "react";
 
 /// The least room between the badge and the tile's edge, in px.
@@ -60,27 +61,52 @@ export function useVideoLengthFit(tile: RefObject<HTMLElement | null>, key: stri
   useLayoutEffect(() => {
     const element = tile.current;
     if (!element || !key) return;
-    const measure = () => {
-      const badge = element.querySelector(`[${LENGTH_BADGE}]`);
-      // Measured as it draws with its length: unmarked first, then marked again if it does not fit.
-      element.removeAttribute(LENGTH_CLIPPED);
-      if (!badge) return;
+    let lastWidth = -1;
+    let lastHeight = -1;
+    let raf = 0;
+    const measure = (force = false) => {
       const box = element.getBoundingClientRect();
+      const wasClipped = element.hasAttribute(LENGTH_CLIPPED);
       // Not laid out (a hidden pane, a test's document): nothing to measure yet.
-      if (box.width === 0 || box.height === 0) return;
+      if (box.width === 0 || box.height === 0) {
+        if (wasClipped) element.removeAttribute(LENGTH_CLIPPED);
+        lastWidth = -1;
+        lastHeight = -1;
+        return;
+      }
+      if (!force && box.width === lastWidth && box.height === lastHeight) return;
+      lastWidth = box.width;
+      lastHeight = box.height;
+      const badge = element.querySelector(`[${LENGTH_BADGE}]`);
+      if (!badge) {
+        if (wasClipped) element.removeAttribute(LENGTH_CLIPPED);
+        return;
+      }
+      // Measured as it draws with its length: unmarked first only when currently hidden.
+      if (wasClipped) element.removeAttribute(LENGTH_CLIPPED);
       const glyph = element.querySelector(`[${LENGTH_GLYPH}]`)?.getBoundingClientRect();
       if (!lengthFits(box, badge.getBoundingClientRect(), glyph)) element.setAttribute(LENGTH_CLIPPED, "");
     };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const sizes = new ResizeObserver(measure);
-    sizes.observe(element);
+    const schedule = () => {
+      if (raf) return;
+      if (typeof requestAnimationFrame !== "function") {
+        measure(false);
+        return;
+      }
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        measure(false);
+      });
+    };
+    measure(true);
+    const stopResize = observeElementResize(element, schedule);
     // The badge's font may land after the first measure.
     let live = true;
-    void document.fonts?.ready.then(() => live && measure());
+    void document.fonts?.ready.then(() => live && measure(true));
     return () => {
       live = false;
-      sizes.disconnect();
+      if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+      stopResize();
     };
   }, [tile, key]);
 }

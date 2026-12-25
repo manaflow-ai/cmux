@@ -570,10 +570,32 @@ pub fn main(args: &[std::ffi::OsString]) -> anyhow::Result<()> {
     Ok(())
 }
 
+struct LiveGuard {
+    live: Rc<Cell<usize>>,
+    ended: Rc<tokio::sync::Notify>,
+}
+
+impl Drop for LiveGuard {
+    fn drop(&mut self) {
+        self.live.set(self.live.get().saturating_sub(1));
+        self.ended.notify_one();
+    }
+}
+
 async fn serve(listener: std::os::unix::net::UnixListener, socket: &Path) -> anyhow::Result<()> {
-    let listener = tokio::net::UnixListener::from_std(listener)?;
     let (wakes, _stop) = wakes()?;
+    serve_with(listener, socket, wakes, IDLE).await
+}
+
+async fn serve_with(
+    listener: std::os::unix::net::UnixListener,
+    socket: &Path,
+    wakes: Wakes,
+    idle_for: Duration,
+) -> anyhow::Result<()> {
+    let listener = tokio::net::UnixListener::from_std(listener)?;
     let live = Rc::new(Cell::new(0usize));
+    let ended = Rc::new(tokio::sync::Notify::new());
     let seq = Rc::new(Cell::new(0u64));
     let mut stop_all = wakes.stop_all.clone();
     let mut stopping = false;
@@ -587,18 +609,19 @@ async fn serve(listener: std::os::unix::net::UnixListener, socket: &Path) -> any
                 let Ok((stream, _)) = accepted else { continue };
                 live.set(live.get() + 1);
                 seq.set(seq.get() + 1);
-                let (wakes, live, n) = (wakes.clone(), live.clone(), seq.get());
+                let guard = LiveGuard { live: live.clone(), ended: ended.clone() };
+                let (wakes, n) = (wakes.clone(), seq.get());
                 tokio::task::spawn_local(async move {
+                    let _guard = guard;
                     serve_start(stream, wakes, n).await;
-                    live.set(live.get() - 1);
                 });
             }
-            () = tokio::time::sleep(IDLE), if idle => break,
+            () = tokio::time::sleep(idle_for), if idle => break,
             changed = stop_all.changed(), if !stopping => {
                 stopping = changed.is_err() || *stop_all.borrow_and_update();
             }
-            // A task ended: look again whether any runs.
-            () = tokio::time::sleep(Duration::from_secs(1)), if stopping || !idle => {}
+            // Woken immediately when any supervised task drops its `LiveGuard` (no 1 Hz polling).
+            () = ended.notified(), if stopping || !idle => {}
         }
     }
     // Stop taking starts before the lock goes: a later start finds no listener and starts a

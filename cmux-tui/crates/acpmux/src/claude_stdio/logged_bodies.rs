@@ -138,7 +138,7 @@ fn keep_only(block: &mut Map<String, Value>) -> usize {
 
 /// A value's bytes as JSON.
 fn bytes(value: &Value) -> usize {
-    serde_json::to_string(value).map_or(0, |s| s.len())
+    crate::hub::page_bytes::json_bytes(value)
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// Every stored decision of one profile: origin -> permission -> setting.
 public nonisolated struct SitePermissionSnapshot: Codable, Hashable, Sendable {
@@ -30,16 +31,14 @@ public actor FileSitePermissionPersistence: SitePermissionPersistence {
     public func load() async -> SitePermissionSnapshot {
         // concurrency-allow: runs on this actor's executor, never the main actor.
         guard let data = try? Data(contentsOf: fileURL),
-              let snapshot = try? JSONDecoder().decode(SitePermissionSnapshot.self, from: data) else {
+              let snapshot = try? JSONCoders.decode(SitePermissionSnapshot.self, from: data) else {
             return SitePermissionSnapshot()
         }
         return snapshot
     }
 
     public func save(_ snapshot: SitePermissionSnapshot) async {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(snapshot) else { return }
+        guard let data = try? JSONCoders.encodePrettySorted(snapshot) else { return }
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: fileURL, options: .atomic)
     }

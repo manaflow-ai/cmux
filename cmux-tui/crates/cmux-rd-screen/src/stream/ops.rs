@@ -20,7 +20,60 @@ pub enum OpError {
 }
 
 fn parse<T: DeserializeOwned>(request: &Value) -> Result<T, OpError> {
-    serde_json::from_value(request.clone()).map_err(|_| OpError::Invalid)
+    T::deserialize(request).map_err(|_| OpError::Invalid)
+}
+
+fn input_read_answer(r: InputRequest) -> Value {
+    match ScreenInput::decode(r.text.as_bytes()) {
+        None => json!({ "input": null }),
+        Some(input) => {
+            let delivery = match wire::delivery(&input, r.view_only, &r.backend_capabilities) {
+                wire::Delivery::Drop => "drop",
+                wire::Delivery::SelectDisplay => "selectDisplay",
+                wire::Delivery::Handle => "handle",
+            };
+            json!({
+                "delivery": delivery,
+                "endsSession": input.ends_session(),
+                "reportedFrameRate": input.reported_frame_rate(),
+                "drawsPointers": input.viewer_draws_pointers(),
+                "drawsCursorShapes": input.viewer_draws_cursor_shapes(),
+                "input": input,
+            })
+        }
+    }
+}
+
+fn host_read_answer(r: TextRequest) -> Value {
+    match ScreenHostMessage::decode(r.text.as_bytes()) {
+        None => json!({ "message": null }),
+        Some(message) => json!({
+            "isDisplays": message.is_displays(),
+            "sourceState": source_name(message.source_state()),
+            "pasteImageOutcome": message.paste_image_outcome().map(|o| o.as_str()),
+            "capabilities": message.host_capabilities(),
+            "message": message,
+        }),
+    }
+}
+
+/// Fast path for the hot `screen_stream_*` JSON ops when called with raw JSON object bytes,
+/// skipping the intermediate `serde_json::Value` tree. Returns `None` to fall back to `call`.
+pub(crate) fn call_object_bytes(op: &str, bytes: &[u8]) -> Option<Value> {
+    match op {
+        "input_read" => serde_json::from_slice::<InputRequest>(bytes).ok().map(input_read_answer),
+        "host_read" => serde_json::from_slice::<TextRequest>(bytes).ok().map(host_read_answer),
+        "paste_chunks" => {
+            let r: PasteRequest = serde_json::from_slice(bytes).ok()?;
+            let data = STANDARD.decode(r.data).ok()?;
+            let texts: Vec<String> = paste::chunks(&data, &r.image_type, &r.id)
+                .iter()
+                .map(ScreenInput::encode)
+                .collect();
+            Some(json!({ "texts": texts }))
+        }
+        _ => None,
+    }
 }
 
 fn quality_of(name: &str) -> Result<Quality, OpError> {
@@ -161,41 +214,8 @@ fn source_name(state: Option<SourceState>) -> Value {
 /// - `encoding_name` `{raw}`: `{name}`.
 pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
     Ok(match op {
-        "input_read" => {
-            let r: InputRequest = parse(request)?;
-            match ScreenInput::decode(r.text.as_bytes()) {
-                None => json!({ "input": null }),
-                Some(input) => {
-                    let delivery =
-                        match wire::delivery(&input, r.view_only, &r.backend_capabilities) {
-                            wire::Delivery::Drop => "drop",
-                            wire::Delivery::SelectDisplay => "selectDisplay",
-                            wire::Delivery::Handle => "handle",
-                        };
-                    json!({
-                        "delivery": delivery,
-                        "endsSession": input.ends_session(),
-                        "reportedFrameRate": input.reported_frame_rate(),
-                        "drawsPointers": input.viewer_draws_pointers(),
-                        "drawsCursorShapes": input.viewer_draws_cursor_shapes(),
-                        "input": input,
-                    })
-                }
-            }
-        }
-        "host_read" => {
-            let r: TextRequest = parse(request)?;
-            match ScreenHostMessage::decode(r.text.as_bytes()) {
-                None => json!({ "message": null }),
-                Some(message) => json!({
-                    "isDisplays": message.is_displays(),
-                    "sourceState": source_name(message.source_state()),
-                    "pasteImageOutcome": message.paste_image_outcome().map(|o| o.as_str()),
-                    "capabilities": message.host_capabilities(),
-                    "message": message,
-                }),
-            }
-        }
+        "input_read" => input_read_answer(parse(request)?),
+        "host_read" => host_read_answer(parse(request)?),
         "settings" => {
             let r: SettingsRequest = parse(request)?;
             let settings =

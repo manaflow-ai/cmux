@@ -1,3 +1,4 @@
+import { createSharedResizeObserver } from "../../../ui/sharedResizeObserver";
 import { useLayoutEffect } from "react";
 
 // The composer hat's crown bar never draws one thing over another (Leo, 2026-12-08, on a narrow pane: "the composer
@@ -75,9 +76,25 @@ const WATCHED = ".acpmux-crown__head-btn, .acpmux-crown__name, .acpmux-crown__ti
 export function useCrownFit(element: HTMLElement | null): void {
   useLayoutEffect(() => {
     if (!element) return;
-    const fit = () => fitCrown(element);
+    let frame = 0;
+    let watchedDirty = false;
+    const fit = () => {
+      frame = 0;
+      if (watchedDirty) {
+        watchedDirty = false;
+        watch();
+      }
+      fitCrown(element);
+    };
+    const schedule = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        fit();
+        return;
+      }
+      if (!frame) frame = requestAnimationFrame(fit);
+    };
     fit();
-    const resize = new ResizeObserver(fit);
+    const resize = createSharedResizeObserver(schedule);
     resize.observe(element);
     const watched = new Set<Element>();
     const watch = () => {
@@ -97,11 +114,12 @@ export function useCrownFit(element: HTMLElement | null): void {
     // Parts that come and go (the clock appearing, a badge, the tools). Not text: the clock's tick is a text change
     // and must never measure the bar each second; a tick that changes the clock's width resizes it, above.
     const mutation = new MutationObserver(() => {
-      watch();
-      fit();
+      watchedDirty = true;
+      schedule();
     });
     mutation.observe(element, { childList: true, subtree: true });
     return () => {
+      if (frame) cancelAnimationFrame(frame);
       resize.disconnect();
       mutation.disconnect();
     };
