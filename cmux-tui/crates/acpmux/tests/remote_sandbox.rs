@@ -560,7 +560,7 @@ async fn the_callers_vm_boundary_starts_a_peer_session_with_no_policy_approve_al
         ("vmb-approve", Some(json!(true)), None, None, Some("approve-all")),
         ("vmb-asked", Some(json!(true)), None, Some("ask"), Some("ask")),
         ("vmb-none", None, None, None, None),
-        ("vmb-off", Some(json!(true)), Some(false), None, Some("ask")),
+        ("vmb-off", Some(json!(true)), Some(false), None, None),
     ] {
         let d = dir(tag);
         let hub = hub_with(&d, vm_host);
@@ -580,6 +580,10 @@ async fn the_callers_vm_boundary_starts_a_peer_session_with_no_policy_approve_al
             .cloned()
             .unwrap_or_else(|| panic!("{tag}: {list}"));
         assert_eq!(row["policy"].as_str(), want, "{tag}: {row}");
+        if want.is_none() {
+            // No policy on the row: the machine's own default decides, never approve-all.
+            assert_eq!(row["enforcement"]["policy"], json!("ask"), "{tag}: {row}");
+        }
     }
 }
 
@@ -594,19 +598,22 @@ async fn the_callers_vm_boundary_starts_a_peer_session_with_no_policy_approve_al
 async fn only_a_vm_boundary_lease_starts_the_peers_sessions_at_the_vm_boundary() {
     for (tag, vm_boundary) in [("lease-vmb", true), ("lease-plain", false)] {
         let d = dir(tag);
-        let vm = hub(&d);
-        let home = d.join("peer-home");
-        let auth = PeerAuth::create(&home).unwrap();
-        let peer_token =
-            std::fs::read_to_string(acpmux::server::peer_auth::token_path(&home)).unwrap();
-        let l = bind_ws("127.0.0.1:0").await.unwrap();
-        let port = l.local_addr().unwrap().port();
-        let ws = WsAuth { local_app: None, peer: Some(Arc::new(auth)) };
-        tokio::spawn(serve_ws_with(vm.clone(), l, "tok".into(), ws));
-
         let mac = hub(&d);
         let mut c = Client::new(&mac, Origin::Local);
+        // One VM per start: a VM holds one parent chat.
+        let mut vms = Vec::new();
         for name in ["own", "web", "device"] {
+            let vd = dir(&format!("{tag}-{name}"));
+            let vm = hub(&vd);
+            let home = vd.join("peer-home");
+            let auth = PeerAuth::create(&home).unwrap();
+            let peer_token =
+                std::fs::read_to_string(acpmux::server::peer_auth::token_path(&home)).unwrap();
+            let l = bind_ws("127.0.0.1:0").await.unwrap();
+            let port = l.local_addr().unwrap().port();
+            let ws = WsAuth { local_app: None, peer: Some(Arc::new(auth)) };
+            tokio::spawn(serve_ws_with(vm.clone(), l, "tok".into(), ws));
+            vms.push((vd, vm));
             let mut lease = json!({"name": format!("vm-{name}"),
                 "url": format!("ws://127.0.0.1:{port}"),
                 "token": "tok", "peerToken": peer_token, "wait": true});
@@ -630,8 +637,11 @@ async fn only_a_vm_boundary_lease_starts_the_peers_sessions_at_the_vm_boundary()
         // person's own client, so not at the boundary, if the Mac forwards it at all.
         let mut device = Client::authed(&mac, Origin::Peer, ConnAuth::Device);
         let device_new = device.call("session/new", new("device")).await;
-        let started: Vec<_> = vm.sessions().into_iter().map(|s| s.meta()).collect();
-        let _ = std::fs::remove_dir_all(&d);
+        let started: Vec<_> =
+            vms.iter().flat_map(|(_, vm)| vm.sessions()).map(|s| s.meta()).collect();
+        for d in vms.iter().map(|(vd, _)| vd).chain([&d]) {
+            let _ = std::fs::remove_dir_all(d);
+        }
         let forwarded = usize::from(device_new["result"]["sessionId"].is_string());
         assert_eq!(started.len(), 2 + forwarded, "{tag}: {device_new}");
         for meta in &started {
