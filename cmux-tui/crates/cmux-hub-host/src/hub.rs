@@ -14,10 +14,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Renew the account session when less than this is left (ms).
 const RENEW_BEFORE_MS: u64 = 5 * 60 * 1000;
 
+/// A build space value (`dev:<slug>`), for [`Hub::in_space`].
+pub use cmux_build_space::BuildSpace;
+
 /// This process's hub build space (`CMUX_BUILD_SPACE`, `dev:<slug>`), the one [`Hub::new`]
 /// sends; an error when a tagged dev build's launcher gave none or a malformed one.
 pub fn process_build_space() -> Res<Option<&'static str>> {
-    Ok(cmux_build_space::process()?.map(cmux_build_space::BuildSpace::as_str))
+    Ok(cmux_build_space::process()?.map(BuildSpace::as_str))
 }
 
 /// A refusal from the hub: `{error:{code, message}}`.
@@ -102,7 +105,7 @@ pub struct Hub {
     /// The hub data space every request names (`X-Cmux-Build-Space`): a tagged dev build's
     /// `dev:<slug>`, else none (the default space). The hub keeps one account per space, so a
     /// host in another space than its viewers is a device they cannot find (404 not_found).
-    space: Option<cmux_build_space::BuildSpace>,
+    space: Option<BuildSpace>,
 }
 
 impl Hub {
@@ -128,7 +131,7 @@ impl Hub {
         device: Device,
         user_id: Option<String>,
         renewal: Renewal,
-        space: Option<cmux_build_space::BuildSpace>,
+        space: Option<BuildSpace>,
     ) -> Res<Self> {
         Url::parse(origin)?;
         Ok(Self {
@@ -142,9 +145,15 @@ impl Hub {
         })
     }
 
+    /// Whether this client renews with a machine credential: a joined machine, whose session
+    /// may register this device (`POST /v1/devices`) even when the hub does not know it.
+    pub fn renews_as_machine(&self) -> bool {
+        matches!(self.renewal, Renewal::Machine { .. })
+    }
+
     /// The build space this client's requests name (`dev:<slug>`), if any.
     pub fn build_space(&self) -> Option<&str> {
-        self.space.as_ref().map(cmux_build_space::BuildSpace::as_str)
+        self.space.as_ref().map(BuildSpace::as_str)
     }
 
     pub fn user_id(&self) -> Option<String> {
