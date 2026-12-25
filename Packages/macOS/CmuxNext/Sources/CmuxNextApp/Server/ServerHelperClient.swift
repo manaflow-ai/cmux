@@ -1,6 +1,6 @@
+import CmuxNextServer
 import CmuxNextServerHelper
 import Foundation
-import ServiceManagement
 
 /// The app side of the cmux server's privileged helper (plans/cmux-next/server.md 9.4).
 /// The helper is a LaunchDaemon the app bundle carries in
@@ -13,8 +13,8 @@ enum ServerHelperClient {
         case notInBuild
         /// The app is unsigned or ad hoc, so no helper would accept it.
         case unsigned
-        /// The user must allow the helper in System Settings > Login Items.
-        case requiresApproval
+        /// macOS did not register the helper.
+        case job(ServerJob.Failure)
         /// The helper refused or failed the fix; the reason is the helper's.
         case refused(String)
         /// The helper did not answer within `replyLimit`.
@@ -22,36 +22,14 @@ enum ServerHelperClient {
         case failed(String)
     }
 
-    private static var service: SMAppService { SMAppService.daemon(plistName: ServerHelperConstants().plistName) }
+    /// Registering it is an explicit user action only: it may open System Settings.
+    private static var job: ServerJob { .daemon(plistName: ServerHelperConstants().plistName) }
 
     static var isBundled: Bool {
         let bundle = Bundle.main.bundleURL
         let fileManager = FileManager.default
         return fileManager.fileExists(atPath: bundle.appending(path: "Contents/Library/LaunchDaemons/\(ServerHelperConstants().plistName)").path)
             && fileManager.isExecutableFile(atPath: bundle.appending(path: ServerHelperConstants().bundleProgram).path)
-    }
-
-    /// Registers the helper. Idempotent: an enabled helper stays enabled. Call it
-    /// from an explicit user action only: it may open System Settings.
-    static func register() throws(Failure) {
-        guard isBundled else { throw .notInBuild }
-        switch service.status {
-        case .enabled:
-            return
-        case .requiresApproval:
-            SMAppService.openSystemSettingsLoginItems()
-            throw .requiresApproval
-        default:
-            do {
-                try service.register()
-            } catch {
-                throw .failed(String(describing: error))
-            }
-            if service.status == .requiresApproval {
-                SMAppService.openSystemSettingsLoginItems()
-                throw .requiresApproval
-            }
-        }
     }
 
     @MainActor static func noWillCall() async throws {}
@@ -66,7 +44,8 @@ enum ServerHelperClient {
               let label = ServerHelperConstants().machServiceName(appBundleID: bundleID),
               let requirement = ServerHelperConstants().helperRequirement(teamID: ServerHelperListener.ownTeamIdentifier())
         else { throw .unsigned }
-        try register()
+        guard isBundled else { throw .notInBuild }
+        do { try await job.register() } catch { throw .job(error) }
         do {
             try await willCall()
         } catch {

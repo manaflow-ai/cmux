@@ -54,11 +54,12 @@ import Testing
     }
 
     /// The server agent's `cmux host run` keeps one state for every build: a dev build refuses to register it.
-    @MainActor @Test func aDevBuildNeverRegistersTheServerAgent() {
-        var registered = false
+    @MainActor @Test func aDevBuildNeverRegistersTheServerAgent() async {
+        let registered = Mutex(false)
         let agent = ServerLaunchAgent(isBundled: { true }, isDevBuild: { true }, allowRegister: { true },
-                                      service: .init(status: { .notRegistered }, register: { registered = true }, openLoginItems: {}))
-        #expect(throws: ServerLaunchAgent.Failure.devBuild) { try agent.register() }
-        #expect(!registered)
+                                      job: ServerJob(service: .init(status: { .notRegistered }, register: { registered.withLock { $0 = true } },
+                                                                 unregister: {}), openLoginItems: {}))
+        await #expect(throws: ServerLaunchAgent.Failure.devBuild) { try await agent.register() }
+        #expect(!registered.withLock { $0 })
     }
 }

@@ -3,22 +3,6 @@ import CmuxNextServerHelper
 import Foundation
 import ServiceManagement
 
-/// One launchd job the app registered with `SMAppService`, as a seam.
-struct ServerServiceRegistration {
-    var status: @MainActor () -> SMAppService.Status
-    var unregister: @MainActor () async throws -> Void
-
-    static func agent(plistName: String) -> ServerServiceRegistration {
-        ServerServiceRegistration(status: { SMAppService.agent(plistName: plistName).status },
-                                  unregister: { try await SMAppService.agent(plistName: plistName).unregister() })
-    }
-
-    static func daemon(plistName: String) -> ServerServiceRegistration {
-        ServerServiceRegistration(status: { SMAppService.daemon(plistName: plistName).status },
-                                  unregister: { try await SMAppService.daemon(plistName: plistName).unregister() })
-    }
-}
-
 /// `server.stopServing` (plans/cmux-next/server.md 4.4 and 9.4): puts back
 /// every power setting a fix changed (the helper's revert restores the value
 /// it recorded), then unregisters the server LaunchAgent and the privileged
@@ -33,7 +17,8 @@ struct ServerServiceRegistration {
 struct ServerStopServing {
     enum Failure: Error, Equatable {
         case revert(String)
-        case unregister(String)
+        /// macOS did not unregister a job, or did not answer: then nothing more is asked, and what was changed stays recorded.
+        case job(ServerJob.Failure)
         /// Fixes are recorded but no helper is registered to restore them.
         case notRestored
 
@@ -44,15 +29,17 @@ struct ServerStopServing {
                                     "Some power settings changed by Fix were not restored. Run Fix and Stop Serving again.")
             case let .revert(reason):
                 RefusalStrings.format("refusal.server.revertFailed", "Could not restore your power settings: %@", reason)
-            case let .unregister(reason):
+            case let .job(.failed(reason)):
                 RefusalStrings.format("refusal.server.stopFailed", "Could not stop serving: %@", reason)
+            case let .job(failure):
+                ServerHealthFixer.reject(for: .job(failure))
             }
         }
     }
 
     /// Nil when this build does not carry the job.
-    var agent: ServerServiceRegistration?
-    var helper: ServerServiceRegistration?
+    var agent: ServerJob?
+    var helper: ServerJob?
     var revert: @MainActor (ServerFix) async throws(ServerHelperClient.Failure) -> Void
     var gate: ServerFixGate = .shared
     /// The fixes this app had the helper apply.
@@ -73,6 +60,7 @@ struct ServerStopServing {
         await gate.acquire()
         defer { gate.release() }
         let revertFailure = await revertRecorded()
+        if revertFailure == .job(.noAnswer) { throw .job(.noAnswer) }
         if let agent { try await unregister(agent) }
         if let revertFailure { throw revertFailure }
         if let helper { try await unregister(helper) }
@@ -86,11 +74,13 @@ struct ServerStopServing {
     /// Nil when nothing is left to restore, else the failure.
     private func revertRecorded() async -> Failure? {
         let recorded = await ledger.load()
-        switch helper?.status() {
+        let status: SMAppService.Status?
+        do { status = try await helper?.status() } catch { return .job(error) }
+        switch status {
         case .enabled:
             break
         case .requiresApproval:
-            return recorded.toRevert.isEmpty ? nil : .revert(ServerHealthFixer.reject(for: .requiresApproval))
+            return recorded.toRevert.isEmpty ? nil : .revert(ServerHealthFixer.reject(for: .job(.requiresApproval)))
         default:
             // No helper is registered: none can revert; the ledger keeps its entries.
             return recorded.toRevert.isEmpty ? nil : .notRestored
@@ -100,6 +90,7 @@ struct ServerStopServing {
             do throws(ServerHelperClient.Failure) {
                 try await revert(fix)
             } catch {
+                if error == .job(.noAnswer) { return .job(.noAnswer) }
                 guard case let .refused(reason) = error, reason == ServerHelperService.nothingToRevert else {
                     failure = failure ?? ServerHealthFixer.reject(for: error)
                     continue
@@ -114,12 +105,7 @@ struct ServerStopServing {
         return failure.map(Failure.revert)
     }
 
-    private func unregister(_ job: ServerServiceRegistration) async throws(Failure) {
-        guard job.status() != .notRegistered else { return }
-        do {
-            try await job.unregister()
-        } catch {
-            throw .unregister(String(describing: error))
-        }
+    private func unregister(_ job: ServerJob) async throws(Failure) {
+        do { try await job.unregister() } catch { throw .job(error) }
     }
 }

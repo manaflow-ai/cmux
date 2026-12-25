@@ -19268,6 +19268,137 @@
         }
       }
     },
+    "refusal.server.noAnswer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS is not answering about background items. Restart this Mac, then try again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يستجيب macOS بشأن عناصر الخلفية. أعد تشغيل جهاز Mac هذا، ثم حاول مرة أخرى."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS ne odgovara u vezi sa stavkama u pozadini. Ponovo pokrenite ovaj Mac, pa pokušajte ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS svarer ikke om baggrundsemner. Genstart denne Mac, og prøv igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS antwortet nicht auf Fragen zu Hintergrundobjekten. Starte diesen Mac neu und versuche es erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS no responde sobre los ítems en segundo plano. Reinicia este Mac y vuelve a intentarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS ne répond pas au sujet des éléments en arrière-plan. Redémarrez ce Mac, puis réessayez."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS non risponde riguardo agli elementi in background. Riavvia questo Mac, poi riprova."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックグラウンド項目について macOS が応答していません。この Mac を再起動してから、もう一度お試しください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS មិនឆ្លើយតបអំពីធាតុផ្ទៃខាងក្រោយទេ។ ចាប់ផ្ដើម Mac នេះឡើងវិញ រួចសាកម្ដងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS가 백그라운드 항목에 대해 응답하지 않습니다. 이 Mac을 재시동한 후 다시 시도하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS svarer ikke om bakgrunnsobjekter. Start denne Macen på nytt, og prøv igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS nie odpowiada w sprawie rzeczy działających w tle. Uruchom ponownie tego Maca i spróbuj jeszcze raz."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O macOS não está respondendo sobre os itens em segundo plano. Reinicie este Mac e tente novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS не отвечает на запрос о фоновых объектах. Перезагрузите этот Mac и повторите попытку."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS ไม่ตอบสนองเกี่ยวกับรายการเบื้องหลัง รีสตาร์ท Mac เครื่องนี้ แล้วลองอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS arka plan öğeleri hakkında yanıt vermiyor. Bu Mac'i yeniden başlatıp tekrar deneyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS не відповідає щодо фонових об'єктів. Перезавантажте цей Mac і спробуйте ще раз."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS không phản hồi về các mục chạy nền. Hãy khởi động lại máy Mac này rồi thử lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS 未就后台项目作出响应。请重新启动这台 Mac，然后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS 未就背景項目作出回應。請重新啟動這部 Mac，然後再試一次。"
+          }
+        }
+      }
+    },
     "refusal.server.fixFailed": {
       "extractionState": "manual",
       "localizations": {

@@ -11,11 +11,16 @@ enum ServerHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         registry.bind("server.makeThisMacAServer", run: { _ in
             context.services.serverMenuBar.show()
+            let agent = ServerLaunchAgent.app()
             do throws(ServerLaunchAgent.Failure) {
-                try ServerLaunchAgent.app().register()
+                try agent.check()
             } catch {
                 throw refusal(for: error)
             }
+            registry.track(Task {
+                do { try await agent.register() } catch { return ActionWorkFailure(refusal(for: error).message) }
+                return nil
+            })
         })
         registry.bind("server.stopServing", run: { _ in
             context.services.serverMenuBar.hide()
@@ -65,10 +70,10 @@ enum ServerHandlers {
                                                        "A dev build does not keep a server running after it quits: the server's state is shared by every build."))
         case .notReady:
             ActionFailure(message: RefusalStrings.text("refusal.server.notReady", "The server software is not ready in this build yet."))
-        case .requiresApproval:
-            ActionFailure(message: RefusalStrings.text("refusal.server.needsApproval", "Allow cmux in System Settings > Login Items, then try again."))
-        case let .failed(reason):
+        case let .job(.failed(reason)):
             ActionFailure(message: RefusalStrings.format("refusal.server.registerFailed", "Could not start the server agent: %@", reason))
+        case let .job(failure):
+            ActionFailure(message: ServerHealthFixer.reject(for: .job(failure)))
         }
     }
 }

@@ -92,13 +92,15 @@ struct ServerHealthFixer {
             RefusalStrings.text("refusal.server.helperNotInBuild", "This build does not include the server helper.")
         case .unsigned:
             RefusalStrings.text("refusal.server.helperUnsigned", "Fixes need a signed cmux build.")
-        case .requiresApproval:
+        case .job(.requiresApproval):
             RefusalStrings.text("refusal.server.needsApproval", "Allow cmux in System Settings > Login Items, then try again.")
         case let .refused(reason):
             RefusalStrings.format("refusal.server.fixRefused", "The server helper refused the fix: %@", reason)
         case .timedOut:
             RefusalStrings.text("refusal.server.helperTimedOut", "The server helper did not answer. Try again.")
-        case let .failed(reason):
+        case .job(.noAnswer):
+            RefusalStrings.text("refusal.server.noAnswer", "macOS is not answering about background items. Restart this Mac, then try again.")
+        case let .failed(reason), let .job(.failed(reason)):
             RefusalStrings.format("refusal.server.fixFailed", "Could not run the fix: %@", reason)
         }
     }

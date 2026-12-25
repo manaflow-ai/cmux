@@ -1,6 +1,5 @@
 import CmuxNextCompat
 import Foundation
-public import ServiceManagement
 
 /// Keeps the Mac's server running when the app quits (plans/cmux-next/server.md 4.3):
 /// a launchd agent registered with `SMAppService.agent` from the plist the app
@@ -23,37 +22,22 @@ public struct ServerLaunchAgent {
         case devBuild
         /// The opt-in switch is off: the server software is not ready yet.
         case notReady
-        /// The user must allow the agent in System Settings > Login Items.
-        case requiresApproval
-        case failed(String)
-    }
-
-    /// The `SMAppService` calls, as a seam.
-    public struct Service {
-        var status: @MainActor () -> SMAppService.Status
-        var register: @MainActor () throws -> Void
-        var openLoginItems: @MainActor () -> Void
-
-        public init(status: @escaping @MainActor () -> SMAppService.Status, register: @escaping @MainActor () throws -> Void,
-                    openLoginItems: @escaping @MainActor () -> Void) {
-            self.status = status
-            self.register = register
-            self.openLoginItems = openLoginItems
-        }
+        /// macOS did not register the agent.
+        case job(ServerJob.Failure)
     }
 
     var isBundled: @MainActor () -> Bool
     /// The app is a dev build (``BuildIdentity/needsBuildSpace``).
     var isDevBuild: @MainActor () -> Bool = { false }
     var allowRegister: @MainActor () -> Bool
-    var service: Service
+    var job: ServerJob
 
     public init(isBundled: @escaping @MainActor () -> Bool, isDevBuild: @escaping @MainActor () -> Bool = { false },
-                allowRegister: @escaping @MainActor () -> Bool, service: Service) {
+                allowRegister: @escaping @MainActor () -> Bool, job: ServerJob) {
         self.isBundled = isBundled
         self.isDevBuild = isDevBuild
         self.allowRegister = allowRegister
-        self.service = service
+        self.job = job
     }
 
     public static var isBundled: Bool {
@@ -65,33 +49,21 @@ public struct ServerLaunchAgent {
             isBundled: { Self.isBundled },
             isDevBuild: { BuildIdentity(bundle: .main).needsBuildSpace },
             allowRegister: { ServerTunables.agentAllowRegister.value },
-            service: Service(status: { SMAppService.agent(plistName: plistName).status },
-                             register: { try SMAppService.agent(plistName: plistName).register() },
-                             openLoginItems: { SMAppService.openSystemSettingsLoginItems() }))
+            job: .agent(plistName: plistName))
+    }
+
+    /// Whether this build may register the agent at all; asks macOS nothing.
+    @MainActor
+    public func check() throws(Failure) {
+        guard isBundled() else { throw .notInBuild }
+        guard !isDevBuild() else { throw .devBuild }
+        guard allowRegister() else { throw .notReady }
     }
 
     /// Registers the agent. Idempotent: an enabled agent stays enabled.
     @MainActor
-    public func register() throws(Failure) {
-        guard isBundled() else { throw .notInBuild }
-        guard !isDevBuild() else { throw .devBuild }
-        guard allowRegister() else { throw .notReady }
-        switch service.status() {
-        case .enabled:
-            return
-        case .requiresApproval:
-            service.openLoginItems()
-            throw .requiresApproval
-        default:
-            do {
-                try service.register()
-            } catch {
-                throw .failed(String(describing: error))
-            }
-            if service.status() == .requiresApproval {
-                service.openLoginItems()
-                throw .requiresApproval
-            }
-        }
+    public func register() async throws(Failure) {
+        try check()
+        do { try await job.register() } catch { throw .job(error) }
     }
 }
