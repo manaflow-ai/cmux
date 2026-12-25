@@ -161,7 +161,7 @@ import Testing
         ]
         let model = SidebarModel(sections: machines.map { m in
             SidebarSection(kind: .machine(m), nodes: [.workspace(SidebarWorkspace(id: WorkspaceID("ws-\(m.name)"), machineID: m.id,
-                                                                                  title: "a workspace named at length \(m.name)"))])
+                                                                                  title: "a workspace named at length"))])
         })
         let sidebar = SidebarView(model: model, design: DesignSettings())
         sidebar.frame = NSRect(x: 0, y: 0, width: 260, height: 600)
