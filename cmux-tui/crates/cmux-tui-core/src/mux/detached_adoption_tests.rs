@@ -101,7 +101,7 @@ fn cmux_next_an_adopted_detached_terminal_is_running_only_with_its_public_id() {
 fn cmux_next_a_failed_detached_adoption_is_tried_again_under_the_same_public_id() {
     let root = TempRoot::new();
     let mux = daemon_after_the_crash(&root.0);
-    mux.terminal_adoption_insert_failures.store(1, std::sync::atomic::Ordering::Release);
+    mux.terminal_adoption_insert_failures.store(1, Ordering::Release);
     let (failed, _first, _first_host) = adopt(&mux);
     failed.expect_err("the injected failure");
     let saved = mux.terminal_public_id_for_host(TERMINAL).unwrap().expect("a saved id");
