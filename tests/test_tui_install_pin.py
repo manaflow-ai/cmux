@@ -90,6 +90,42 @@ class Detector(unittest.TestCase):
         self.assertEqual((len(commit), len(digest)), (40, 64))
 
 
+class ServedAddresses(unittest.TestCase):
+    """`--served`: what the publishing step asks of the live addresses (no network here: a dict answers)."""
+
+    FINGERPRINT = "A" * 40
+    SCRIPT_WITH_ARCHIVE = (f'archive_keyring_url="{pin.KEYRING_URL}"\n'
+                           f'archive_key_fingerprint="{FINGERPRINT}"\n')
+
+    def archive(self, script: str, gone: str = "", fingerprints=(FINGERPRINT,)) -> list[str]:
+        live = {url: b"x" for url in (pin.KEYRING_URL, *pin.REPOSITORY_URLS) if url != gone}
+        return pin.archive_errors(script, live.get, lambda _keyring: list(fingerprints))
+
+    def test_a_script_that_names_no_archive_asks_for_none(self) -> None:
+        self.assertEqual(pin.archive_errors("files_base=https://files.cmux.com/cmux-tui", {}.get, None), [])
+
+    def test_a_script_that_names_the_archive_needs_all_of_it_live(self) -> None:
+        self.assertEqual(self.archive(self.SCRIPT_WITH_ARCHIVE), [])
+        for url in (pin.KEYRING_URL, *pin.REPOSITORY_URLS):
+            with self.subTest(url=url):
+                self.assertIn(url, " ".join(self.archive(self.SCRIPT_WITH_ARCHIVE, gone=url)))
+
+    def test_a_script_that_names_the_archive_pins_its_key(self) -> None:
+        unpinned = self.SCRIPT_WITH_ARCHIVE.splitlines()[0]
+        self.assertIn("archive_key_fingerprint", " ".join(self.archive(unpinned)))
+        for other in ((), ("B" * 40,), (self.FINGERPRINT, "B" * 40)):
+            with self.subTest(other=other):
+                self.assertIn("not the pinned", " ".join(self.archive(self.SCRIPT_WITH_ARCHIVE, fingerprints=other)))
+
+    def test_every_pinned_copy_must_be_served_unchanged(self) -> None:
+        body = b"the script"
+        digest = hashlib.sha256(body).hexdigest()
+        url = f"{pin.SERVED}/{digest}.sh"
+        self.assertEqual(pin.copy_errors([digest], {url: body}.get), [])
+        self.assertIn(url, " ".join(pin.copy_errors([digest], {}.get)))
+        self.assertIn(url, " ".join(pin.copy_errors([digest], {url: b"another"}.get)))
+
+
 class ReadmeCommandRuns(unittest.TestCase):
     """README.md's command with its URL and sha256 swapped for a fixture script's."""
 

@@ -6744,6 +6744,14 @@ jobs:
           ARCHIVE_SIGNING_KEY: ${{ secrets.CMUX_LINUX_ARCHIVE_SIGNING_KEY }}
         run: scripts/ci/linux-appimage-publish.sh - "$RUNNER_TEMP/linux-appimage-stable" stable
 
+      # Red when an install command people are shown stops at a missing address: a pinned installer copy
+      # cmux.com does not serve, or a package archive install-static.sh names that is not live (#85236).
+      # Last, and after every delivery above, so it holds none of them back.
+      - name: The installer's addresses answer
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: python3 -I cmux-tui/scripts/install-static-pin.py --served
+
   # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-more-mac-live-channel-delivery.md
   point-mac-live-channel:
     name: publish the Mac live update
