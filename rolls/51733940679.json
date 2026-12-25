@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51733940679",
+  "recorded_at": "2026-12-25T06:06:37Z",
+  "reason": "cmux-tui 52795b097d37 changes the image's cmux-tui (pinned 2465357f4bbf)",
+  "dry_run": false,
+  "cmux_tui": "52795b097d37de3ba50e8018b47a3590b1c509fc",
+  "fixes": [
+    {
+      "sha": "52795b097d37de3ba50e8018b47a3590b1c509fc",
+      "mergedAt": "2026-12-25T05:21:54Z",
+      "subject": "perf(bundle): add size-optimized release profile to cmux-remote-browser-host (-31.3% binary size, ~-1.0 MiB) (#88733)"
+    },
+    {
+      "sha": "c4dab2cd9bc2ccc4624e8db2108275d25c2c81f1",
+      "mergedAt": "2026-12-24T21:14:52-08:00",
+      "subject": "cmux-conversation: search reads its needle and text with checked access (#88710)"
+    },
+    {
+      "sha": "eedf723f6ed062cae53463e08629a44ae4b781cc",
+      "mergedAt": "2026-12-25T05:11:46Z",
+      "subject": "perf(cmux-tab-snapshots): O(1) deframer cursor, generational BlobStore LRU, indexed Mirror delta, zero-alloc serde, and cached RowFilter hashes (#88728)"
+    },
+    {
+      "sha": "efbeadf52c0741c19c5e360259b9a51055399fa5",
+      "mergedAt": "2026-12-25T05:05:08Z",
+      "subject": "perf(cmux-window-rules): zero-alloc ASCII fast paths for external links, tabs, approvals, and remote matching (#88675)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T06:06:37Z",
+    "snapshot_id": "sh-d22009be86974f8581662b5d1998835b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51733940679): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "02143f794e93f6b0266a17686436e7503d2b8422",
+    "image": "cloud-native-auto-52795b09-51733940679-1",
+    "revision": "ci-51733940679-1",
+    "at": "2026-12-25T06:06:37Z"
+  },
+  "rolled_back": false
+}
