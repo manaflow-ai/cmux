@@ -479,7 +479,7 @@ fn status_is_a_line_per_fact_and_leaves_out_what_is_not_known() {
     let answer = json!({"machine_id": "b2", "title": "api\u{1b}[2J", "state": "paused",
                         "status": "paused", "desktop": false, "disk": {"label": "13.2 / 20 GB"},
                         "error": {"code": "x", "message": "The provider did not answer."}});
-    let text = super::status_lines(&answer, &listed);
+    let text = super::status::status_lines(&answer, &listed);
     assert!(!text.contains('\u{1b}'), "{text}");
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 6, "{text}");
@@ -489,5 +489,8 @@ fn status_is_a_line_per_fact_and_leaves_out_what_is_not_known() {
     assert_eq!(lines[4], "Disk                13.2 / 20 GB");
     assert_eq!(lines[5], "Last change failed  The provider did not answer.");
     let mine = json!({"machine_id": "a1", "title": "dev", "state": "running"});
-    assert_eq!(super::status_lines(&mine, &listed), "Name   dev\nID     vm:a1\nState  running\n");
+    assert_eq!(
+        super::status::status_lines(&mine, &listed),
+        "Name   dev\nID     vm:a1\nState  running\n"
+    );
 }

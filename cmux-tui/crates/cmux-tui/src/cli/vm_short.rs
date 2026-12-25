@@ -16,6 +16,7 @@
 //! stay the VM API's verbs (vm.rs). A name the app does not list that looks like a VM API id
 //! (`vm_…`) goes there too.
 
+mod status;
 #[cfg(test)]
 mod tests;
 
@@ -692,7 +693,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let status_here =
         short.cloud_verb == "machine-status" && global.output == super::OutputMode::Human;
     if status_here && short.targeted {
-        return Some(print_status(&global, &action, &cloud_words(&short, None), &listed));
+        return Some(status::print_status(&global, &action, &cloud_words(&short, None), &listed));
     }
     if short.cloud_verb == "list-machines" || short.targeted || unnamed_move {
         if let Err(code) = forward_stdin(&global, &mut short, None) {
@@ -716,7 +717,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             }
             if status_here {
                 let words = cloud_words(&short, Some(&id));
-                return Some(print_status(&global, &action, &words, &listed));
+                return Some(status::print_status(&global, &action, &words, &listed));
             }
             if short.cloud_verb == "exec" && global.output == super::OutputMode::Human {
                 return Some(exec_here(&global, &action, &cloud_words(&short, Some(&id))));
@@ -850,53 +851,6 @@ fn ask_delete(global: &GlobalArgs, short: &Short, id: &str, listed: &Value) -> O
     }
     eprintln!("cmux: kept {name}");
     Some(1)
-}
-
-/// `vm status dev` for a person: a line per fact instead of the answer's field names.
-fn print_status(global: &GlobalArgs, action: &str, words: &[String], listed: &Value) -> i32 {
-    let mut args: Vec<String> = action.split(' ').map(str::to_owned).collect();
-    args.extend(words.iter().cloned());
-    match super::cloud_start_chat::app_step(global, &args) {
-        Ok(answer) => {
-            print!("{}", super::vm_words::respell(&status_lines(&answer, listed)));
-            0
-        }
-        Err(error) => super::wire::print_local_error(&error, global.output, 1),
-    }
-}
-
-/// The app's `machine-status` answer as those lines; a fact it does not have has no line. The team
-/// comes from the VM's row in the list, and only a shared team's VM has one.
-pub(super) fn status_lines(answer: &Value, listed: &Value) -> String {
-    let text = |from: &Value, key: &str| {
-        let text = from.get(key).and_then(Value::as_str).filter(|text| !text.is_empty())?;
-        Some(super::wire::sanitize_remote_text(text))
-    };
-    let number = |key: &str| answer.get(key).and_then(Value::as_f64);
-    let id = text(answer, "machine_id");
-    let row = listed
-        .get("machines")
-        .and_then(Value::as_array)
-        .and_then(|rows| rows.iter().find(|row| text(row, "machine_id") == id));
-    let memory = number("memory_used_mb")
-        .zip(number("memory_total_mb"))
-        .map(|(used, total)| format!("{used:.0} of {total:.0} MB"));
-    let error = answer.get("error").and_then(|error| text(error, "message"));
-    let facts = [
-        ("Name", text(answer, "title")),
-        ("ID", id.map(|id| format!("vm:{id}"))),
-        ("Team", row.and_then(|row| text(row, "team"))),
-        ("State", text(answer, "state").or_else(|| text(answer, "status"))),
-        ("CPUs", number("cpus").map(|cpus| format!("{cpus:.0}"))),
-        ("Memory", memory),
-        ("Disk", answer.get("disk").map(|disk| disk_cell(Some(disk)))),
-        ("Address", text(answer, "address")),
-        ("Last change failed", error),
-    ];
-    let known: Vec<(&str, String)> =
-        facts.into_iter().filter_map(|(name, fact)| Some((name, fact?))).collect();
-    let width = known.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
-    known.iter().map(|(name, fact)| format!("{name:<width$}  {fact}\n")).collect()
 }
 
 /// `vm exec dev -- CMD` for a person: the command's stdout and stderr as it printed them, and its
