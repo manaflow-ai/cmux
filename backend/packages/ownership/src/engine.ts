@@ -227,7 +227,9 @@ export class OwnerEngine<S, P = unknown> {
     // 1. Ledger: a decided key answers from the ledger with its original sequence.
     if (!this.options.mutants?.noLedger) {
       const prior = this.sql.exec<LedgerRow>(`SELECT tx, params_hash, ok, reply, sequence, revision FROM ${t.ledger} WHERE identity = ? AND idempotency_key = ?`, identity, key)[0]
-      if (prior) {
+      // A refused request changed nothing, so its key is free for other arguments: a caller that asks again under one key
+      // with a corrected or refreshed request is decided, not told the key is taken. The same arguments replay the refusal.
+      if (prior && (Number(prior.ok) === 1 || prior.params_hash === paramsHash)) {
         if (prior.params_hash !== paramsHash) return reply(reject("idempotency.conflict", "idempotency key reused with different params"), 0)
         const stored = JSON.parse(prior.reply) as ResultFrame | RejectFrame
         return reply(replayedReply(this.options.ledgerReply, frame.op, stored, this.state), Number(prior.sequence))
@@ -316,7 +318,7 @@ export class OwnerEngine<S, P = unknown> {
       const retryableReject = !decision.ok && decision.frame.retryable
       if (!this.options.mutants?.noLedger && !retryableReject) {
         this.sql.exec(
-          `INSERT INTO ${t.ledger} (identity, idempotency_key, tx, op, params_hash, ok, reply, sequence, revision, actor, origin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT OR REPLACE INTO ${t.ledger} (identity, idempotency_key, tx, op, params_hash, ok, reply, sequence, revision, actor, origin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           identity,
           key,
           tx,
