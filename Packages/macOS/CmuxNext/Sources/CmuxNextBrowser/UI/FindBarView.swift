@@ -8,7 +8,17 @@ import CmuxNextIcons
 /// matches case. The chrome view shows and hides this container.
 final class FindBarView: NSView {
     var onClose: (() -> Void)?
-    weak var tab: (any BrowserTab)?
+    weak var tab: (any BrowserTab)? {
+        didSet {
+            guard oldValue !== tab else { return }
+            findTask?.cancel()
+            oldValue?.onFindResult = nil
+            tab?.onFindResult = { [weak self] result in
+                guard let self, !self.isHidden, !self.pill.query.isEmpty else { return }
+                self.show(result, for: self.pill.query)
+            }
+        }
+    }
 
     let pill: FindPillView
     private var findTask: Task<Void, Never>?
@@ -34,8 +44,8 @@ final class FindBarView: NSView {
         ])
         // This container fades in and out (BrowserChromeView); the pill stays shown inside it.
         pill.setPresented(true)
-        pill.onQueryChange = { [weak self] _ in self?.run(.forward) }
-        pill.onMatchCaseChange = { [weak self] _ in self?.run(.forward) }
+        pill.onQueryChange = { [weak self] _ in self?.run(.forward, findNext: false) }
+        pill.onMatchCaseChange = { [weak self] _ in self?.run(.forward, findNext: false) }
         pill.onCommand = { [weak self] command in
             switch command {
             case .next: self?.findNext()
@@ -50,25 +60,34 @@ final class FindBarView: NSView {
 
     func focus() {
         pill.focusField()
-        if !pill.query.isEmpty { run(.forward) }
+        if !pill.query.isEmpty { run(.forward, findNext: false) }
     }
 
-    @objc func findNext() { run(.forward) }
-    @objc func findPrevious() { run(.backward) }
+    @objc func findNext() { run(.forward, findNext: true) }
+    @objc func findPrevious() { run(.backward, findNext: true) }
 
-    @objc func close() {
+    func stopFind() {
         findTask?.cancel()
         tab?.clearFind()
+    }
+
+    @objc func close() {
+        stopFind()
         onClose?()
     }
 
-    private func run(_ direction: BrowserFindDirection) {
+    private func run(_ direction: BrowserFindDirection, findNext: Bool) {
         findTask?.cancel()
         guard let tab else { return }
         let text = pill.query
+        if text.isEmpty {
+            tab.clearFind()
+            show(.none, for: "")
+            return
+        }
         let caseSensitive = pill.matchCase
         findTask = Task { [weak self] in
-            let result = await tab.find(text, direction: direction, caseSensitive: caseSensitive)
+            let result = await tab.find(text, direction: direction, caseSensitive: caseSensitive, findNext: findNext)
             guard !Task.isCancelled else { return }
             self?.show(result, for: text)
         }

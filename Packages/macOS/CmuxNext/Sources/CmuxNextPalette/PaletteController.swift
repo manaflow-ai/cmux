@@ -36,6 +36,8 @@ public final class PaletteController {
     /// of guessing it from the active window, which the palette's own
     /// `relativeTo:` and the key window can both disagree with.
     public var onVisibilityChange: ((Bool, NSWindow?) -> Void)?
+    /// Fallback main window when `show(..., relativeTo: nil)` runs from a transient panel or browser popup.
+    public var defaultParentWindow: (@MainActor () -> NSWindow?)?
     /// Work waiting for the palette's first open (``onFirstShow(_:)``); empty after it.
     private var firstShowWork: [@MainActor () -> Void] = []
     /// Work for each open (``onShows(_:)``).
@@ -296,15 +298,7 @@ public final class PaletteController {
         openStarted = nil
         modelReady = nil
         let createdPanel = panel == nil
-        // The document window, never a Chromium page window over it (a child
-        // window): hiding gives the keys back to the window, not the page.
-        // `NSApplication.shared`: `NSApp` is nil in package-test processes.
-        let app = NSApplication.shared
-        var parent = topWindow(window ?? app.keyWindow.flatMap { $0 is PalettePanel ? nil : $0 })
-        // A window off every screen (the render window of a page an agent drives in the background, whose page
-        // window took the keys) is no anchor: clamped to the screen, the palette sat in its bottom-left corner.
-        if let anchor = parent, !isOnAScreen(anchor) { parent = nil }
-        if parent == nil { parent = topWindow(app.mainWindow).flatMap { isOnAScreen($0) ? $0 : nil } }
+        let parent = resolveParentWindow(relativeTo: window)
         let panel = self.panel ?? makePanel()
         let panelDone = ContinuousClock.now
         presentationGeneration += 1
@@ -594,17 +588,4 @@ public struct PaletteOpenTiming: Sendable {
     public var total: Duration { model + panel + present + commit }
     /// Key-down to the committed first frame: ``input`` plus ``total``.
     public var keyToFrame: Duration { input + total }
-}
-
-/// `window`'s top ancestor (a Chromium page window's document window).
-@MainActor private func topWindow(_ window: NSWindow?) -> NSWindow? {
-    var top = window
-    while let owner = top?.parent { top = owner }
-    return top
-}
-
-/// Whether `window` overlaps a screen (true with no screens: nothing to check against).
-@MainActor private func isOnAScreen(_ window: NSWindow) -> Bool {
-    let screens = NSScreen.screens
-    return screens.isEmpty || screens.contains { $0.frame.intersects(window.frame) }
 }

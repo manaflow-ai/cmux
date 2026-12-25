@@ -146,8 +146,8 @@ extension CEFTab {
             machine.apply(.progress(value))
         case .fullscreen(_, let entering):
             machine.apply(.contentFullscreenChanged(entering))
-        case .findResult(_, let count, let active, let isFinal):
-            findRequests.result(count: count, active: active, isFinal: isFinal)
+        case .findResult(_, let identifier, let count, let active, let isFinal):
+            findRequests.result(identifier: identifier, count: count, active: active, isFinal: isFinal)
         case .closeRequested:
             emit(.close)
         case .navigationReroute(_, let url, _):
@@ -312,21 +312,6 @@ extension CEFTab {
     public func startDevTools(method: String, params: [String: any Sendable]) -> @MainActor @Sendable () async throws -> String {
         guard let browserID, !isClosed else { return { throw BrowserTabError.closed } }
         return runtime.startDevTools(browserID, method: method, payload: params)
-    }
-
-    // MARK: Find
-
-    public func find(_ text: String, direction: BrowserFindDirection, caseSensitive: Bool) async -> BrowserFindResult {
-        guard let browserID, !text.isEmpty, let shim = runtime.shim else { return .none }
-        return await withCheckedContinuation { continuation in
-            let findID = findRequests.begin(continuation)
-            shim.find(browserID, findID, text, direction == .forward ? 1 : 0, caseSensitive ? 1 : 0, 1)
-        }
-    }
-
-    public func clearFind() {
-        findRequests.cancel()
-        browserID.map { runtime.shim?.stopFinding($0, 1) }
     }
 
     // MARK: Extension actions
