@@ -273,6 +273,13 @@ async fn a_chat_from_another_device_starts_and_goes_on_after_a_restart() {
     let mut daemon = machine_daemon(&d).await;
     for (via, session) in &chats {
         let mut ws = carrier(&d).await;
+        // The stand-in keeps no conversation, so acpmux puts the old one before this message.
+        let prompt = json!({
+            "sessionId": session, "prompt": [{"type": "text", "text": "go on"}],
+            "_meta": {"acpmux": {"via": via}}
+        });
+        let reply = call(&mut ws, 9, "session/prompt", prompt).await;
+        assert_eq!(reply["result"]["stopReason"], "end_turn", "after the reboot, {via}: {reply}");
         answers(&mut ws, session, via, "second").await;
     }
     tokio::time::timeout(Duration::from_secs(5), daemon.kill()).await.unwrap().unwrap();
