@@ -10,6 +10,8 @@ mod adopted_overload;
 mod adopted_shell_reads;
 #[path = "durable_agents/adoption_unlogged_tail.rs"]
 mod adoption_unlogged_tail;
+#[path = "durable_agents/agent_end.rs"]
+mod agent_end;
 #[path = "durable_agents/ancestor_answer.rs"]
 mod ancestor_answer;
 #[path = "durable_agents/answer_link_down.rs"]
@@ -1670,34 +1672,6 @@ async fn shutdown_with_end_agents_keeps_the_named_sessions_running() {
 /// prompt; a turn or a permission prompt that an adopted host's recovery
 /// rebuilt after a daemon restart is in use, never idle.
 const IDLE_1S: &[(&str, &str)] = &[("ACPMUX_IDLE_CHILD_SECS", "1")];
-
-#[tokio::test]
-async fn an_idle_hosted_agent_is_terminated_and_the_session_resumes() {
-    let daemon = Daemon::with_env("idle", "approve-all", IDLE_1S);
-    let session = new_session(&daemon).await;
-    let record = daemon.host_record(&session);
-    let harness_pid = record["harness_pid"].as_i64().unwrap();
-    let host_pid = record["host_pid"].as_i64().unwrap();
-    assert!(gone_within(harness_pid, Duration::from_secs(20)), "the idle agent kept running");
-    // The agent host ends with it, inside the same idle bound, and leaves no record behind.
-    assert!(gone_within(host_pid, Duration::from_secs(20)), "the idle agent host kept running");
-    let host_file = daemon.home.join("hosts").join(format!("{session}.json"));
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    while host_file.exists() && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(!host_file.exists(), "the ended agent host left its record");
-    let mut rpc = daemon.rpc().await;
-    let reply = rpc
-        .call(
-            "session/prompt",
-            json!({"sessionId": session, "prompt": [{"type": "text", "text": "after idle"}]}),
-        )
-        .await;
-    assert_eq!(reply["stopReason"], "end_turn", "{reply}");
-    let events = daemon.events(&session);
-    assert!(events.iter().any(|e| e["kind"] == "resumed"), "the session did not resume");
-}
 
 #[tokio::test]
 async fn an_adopted_open_turn_is_not_idle() {
