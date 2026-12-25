@@ -1,3 +1,4 @@
+public import CmuxNextAgentPane
 import CmuxNextCompat
 import CmuxNextWakeups
 import Foundation

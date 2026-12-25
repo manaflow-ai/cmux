@@ -3903,6 +3903,7 @@ inputs = [
   "cmux-tui/bindings/rust/tests/*",
   "cmux-tui/bindings/rust/tests/cases/*",
   "cmux-tui/bindings/rust/tests/common/*",
+  "cmux-tui/bindings/rust/tests/it/*",
   "cmux-tui/crates/cmux-json/*",
   "cmux-tui/crates/cmux-json/src/*",
   "cmux-tui/crates/cmux-link/*",

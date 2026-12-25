@@ -1,3 +1,4 @@
+import CmuxNextAgentLanes
 @testable import CmuxNextAgentPane
 import CmuxNextPalette
 import Foundation
