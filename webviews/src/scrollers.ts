@@ -527,7 +527,16 @@ export const RESIZE_HANDLE_CSS = `
 /** Whether `node` is a resize handle (an event's path holds every element it is inside). */
 function inResizeHandle(node: EventTarget): boolean {
   const element = node as Element;
+  if (typeof element.hasAttribute === "function") return element.hasAttribute(RESIZE_HANDLE_ATTRIBUTE);
   return typeof element.matches === "function" && element.matches(RESIZE_HANDLE_SELECTOR);
+}
+
+function thumbShownWithFade(element: Element, fade: boolean): boolean {
+  if (element.hasAttribute(SCROLLING_ATTRIBUTE)) return true;
+  if (element.hasAttribute(MINIMAL_SCROLLER_ATTRIBUTE) && element.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE))
+    return false;
+  if (fade) return false;
+  return element.hasAttribute(SHOWN_SCROLLER_ATTRIBUTE) || element.hasAttribute(SIDEWAYS_ATTRIBUTE);
 }
 
 /**
@@ -536,20 +545,34 @@ function inResizeHandle(node: EventTarget): boolean {
  * the composer's minimal one unless settling, while the page has no scrollbar fade).
  */
 export function thumbShown(element: Element): boolean {
-  if (element.hasAttribute(SCROLLING_ATTRIBUTE)) return true;
-  if (element.hasAttribute(MINIMAL_SCROLLER_ATTRIBUTE) && element.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE))
-    return false;
-  if (element.ownerDocument.documentElement.hasAttribute(SCROLLER_FADE_ATTRIBUTE)) return false;
-  return element.hasAttribute(SHOWN_SCROLLER_ATTRIBUTE) || element.hasAttribute(SIDEWAYS_ATTRIBUTE);
+  return thumbShownWithFade(element, element.ownerDocument.documentElement.hasAttribute(SCROLLER_FADE_ATTRIBUTE));
 }
 
 type Box = { left: number; right: number; top: number; bottom: number };
 
+const EMPTY_BOX: Box = { left: 0, right: 0, top: 0, bottom: 0 };
+
+type CachedLaneBox = {
+  inside: Box;
+  rectWidth: number;
+  rectHeight: number;
+  laneY: number;
+  laneX: number;
+  scrollableY: boolean;
+  scrollableX: boolean;
+  roInitialized: boolean;
+  outsideVerified: boolean;
+};
+
 /** `element`'s border widths in px from an already-read computed style (its scrollbars sit inside them). */
 function bordersFromStyle(style: CSSStyleDeclaration | undefined): Box {
-  const record = style as unknown as Record<string, string | undefined> | undefined;
-  const width = (side: string) => Number.parseFloat(record?.[`border${side}Width`] ?? "") || 0;
-  return { left: width("Left"), right: width("Right"), top: width("Top"), bottom: width("Bottom") };
+  if (!style) return EMPTY_BOX;
+  return {
+    left: Number.parseFloat(style.borderLeftWidth) || 0,
+    right: Number.parseFloat(style.borderRightWidth) || 0,
+    top: Number.parseFloat(style.borderTopWidth) || 0,
+    bottom: Number.parseFloat(style.borderBottomWidth) || 0,
+  };
 }
 
 /** `element`'s border widths in px (its scrollbars sit inside them). */
@@ -592,16 +615,89 @@ export function nearTrailingEdge(rect: Box, x: number, y: number, lane: number):
   return lane > 0 && x < rect.right && x >= rect.right - lane && y >= rect.top && y < rect.bottom;
 }
 
-// The computed overflow first: it needs only style, while scrollHeight and clientHeight lay the page
-// out. Reuses a single `getComputedStyle(element)` across both axes and border widths.
-function overflowsWithStyle(element: Element, style: CSSStyleDeclaration, axis: "x" | "y"): boolean {
-  const value = axis === "y" ? style.overflowY : style.overflowX;
-  const root = element === element.ownerDocument.documentElement;
-  const scrollable = root
-    ? value !== "hidden" && value !== "clip"
-    : value === "auto" || value === "scroll" || value === "overlay";
-  if (!scrollable) return false;
-  return axis === "y" ? element.scrollHeight > element.clientHeight : element.scrollWidth > element.clientWidth + 0.5;
+function pointInBox(rect: Box, x: number, y: number): boolean {
+  return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+}
+
+function sameBox(a: Box, b: Box): boolean {
+  return a.left === b.left && a.right === b.right && a.top === b.top && a.bottom === b.bottom;
+}
+
+function isScrollableOverflow(value: string, root: boolean): boolean {
+  return root ? value !== "hidden" && value !== "clip" : value === "auto" || value === "scroll" || value === "overlay";
+}
+
+function measureLaneBox(element: Element): CachedLaneBox | null {
+  // Avoid invoking the `scrollHeight` getter before checking computed overflow style.
+  if (!element || typeof element.getBoundingClientRect !== "function" || !("scrollHeight" in element)) return null;
+  const document = element.ownerDocument;
+  const view = document.defaultView;
+  const style = view?.getComputedStyle(element);
+  if (!style) return null;
+  const isRoot = element === document.documentElement;
+  const scrollableY = isScrollableOverflow(style.overflowY, isRoot);
+  const scrollableX = isScrollableOverflow(style.overflowX, isRoot);
+  if (!scrollableY && !scrollableX) {
+    return {
+      inside: EMPTY_BOX,
+      rectWidth: -1,
+      rectHeight: -1,
+      laneY: 0,
+      laneX: 0,
+      scrollableY: false,
+      scrollableX: false,
+      roInitialized: false,
+      outsideVerified: false,
+    };
+  }
+  let inside: Box;
+  let rectWidth: number;
+  let rectHeight: number;
+  let border: Box | undefined;
+  if (isRoot && view) {
+    rectWidth = view.innerWidth;
+    rectHeight = view.innerHeight;
+    inside = { left: 0, top: 0, right: rectWidth, bottom: rectHeight };
+  } else {
+    const rect = element.getBoundingClientRect();
+    rectWidth = rect.width;
+    rectHeight = rect.height;
+    border = bordersFromStyle(style);
+    inside = {
+      left: rect.left + border.left,
+      right: rect.right - border.right,
+      top: rect.top + border.top,
+      bottom: rect.bottom - border.bottom,
+    };
+  }
+  const laneY = scrollableY ? scrollbarLaneWithBorders(element, "y", border) : 0;
+  const laneX = scrollableX ? scrollbarLaneWithBorders(element, "x", border) : 0;
+  return {
+    inside,
+    rectWidth,
+    rectHeight,
+    laneY,
+    laneX,
+    scrollableY,
+    scrollableX,
+    roInitialized: false,
+    outsideVerified: false,
+  };
+}
+
+/**
+ * Checks whether `(x, y)` lands inside an overflowing scrollbar lane of `element` using a
+ * pre-measured `box`. Testing lane bounds before `scrollHeight`/`scrollWidth` ensures pointer
+ * sweeps over content never force synchronous layout to measure overflow.
+ */
+function boxLaneHolds(element: Element, box: CachedLaneBox, x: number, y: number): boolean {
+  if (box.laneY > 0 && nearTrailingEdge(box.inside, x, y, box.laneY) && element.scrollHeight > element.clientHeight) {
+    return true;
+  }
+  if (box.laneX > 0 && nearBottomEdge(box.inside, x, y, box.laneX) && element.scrollWidth > element.clientWidth + 0.5) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -619,32 +715,8 @@ export function nearScroller(path: readonly EventTarget[], x: number, y: number)
 /** Whether `node` is a scroller whose vertical or sideways bar lane holds `x`, `y` (one step of `nearScroller`). */
 function laneHolds(node: EventTarget, x: number, y: number): boolean {
   const element = node as Element;
-  // Avoid invoking the `scrollHeight` getter before checking computed overflow style.
-  if (!element || typeof element.getBoundingClientRect !== "function" || !("scrollHeight" in element)) return false;
-  const view = element.ownerDocument.defaultView;
-  const style = view?.getComputedStyle(element);
-  if (!style) return false;
-  const vertical = overflowsWithStyle(element, style, "y");
-  const sideways = overflowsWithStyle(element, style, "x");
-  if (!vertical && !sideways) return false;
-  let inside: Box;
-  let border: Box | undefined;
-  if (element === element.ownerDocument.documentElement && view) {
-    inside = { left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight };
-  } else {
-    const rect = element.getBoundingClientRect();
-    border = bordersFromStyle(style);
-    inside = {
-      left: rect.left + border.left,
-      right: rect.right - border.right,
-      top: rect.top + border.top,
-      bottom: rect.bottom - border.bottom,
-    };
-  }
-  return (
-    (vertical && nearTrailingEdge(inside, x, y, scrollbarLaneWithBorders(element, "y", border))) ||
-    (sideways && nearBottomEdge(inside, x, y, scrollbarLaneWithBorders(element, "x", border)))
-  );
+  const box = measureLaneBox(element);
+  return box !== null && boxLaneHolds(element, box, x, y);
 }
 
 /**
@@ -662,19 +734,40 @@ export function nearMarkable(
   y: number,
   markable: (element: Element) => boolean,
 ): Element | null {
-  const isMarkable = (node: EventTarget) =>
-    typeof (node as Element).hasAttribute === "function" && markable(node as Element);
-  if (!path.some(isMarkable) || path.some(inResizeHandle)) return null;
+  const markableIndices: number[] = [];
   for (let index = 0; index < path.length; index++) {
-    const node = path[index];
-    if (!isMarkable(node) || !laneHolds(node, x, y)) continue;
-    for (let inner = 0; inner < index; inner++)
-      if (!isMarkable(path[inner]) && laneHolds(path[inner], x, y)) return null;
+    const node = path[index]!;
+    if (inResizeHandle(node)) return null;
+    if (typeof (node as Element).hasAttribute === "function" && markable(node as Element)) markableIndices.push(index);
+  }
+  if (markableIndices.length === 0) return null;
+  for (let m = 0; m < markableIndices.length; m++) {
+    const index = markableIndices[m]!;
+    const node = path[index]!;
+    if (!laneHolds(node, x, y)) continue;
+    for (let inner = 0; inner < index; inner++) {
+      const innerNode = path[inner]!;
+      if (typeof (innerNode as Element).hasAttribute === "function" && markable(innerNode as Element)) continue;
+      if (laneHolds(innerNode, x, y)) return null;
+    }
     return node as Element;
   }
   return null;
 }
 
+function isStrictDescendant(ancestor: Element, element: Element): boolean {
+  if (ancestor === element) return false;
+  if (ancestor.contains(element)) return true;
+  let root = element.getRootNode?.();
+  while (root && "host" in root && root.host) {
+    const host = (root as ShadowRoot).host;
+    if (host === ancestor || ancestor.contains(host)) return true;
+    root = host.getRootNode?.();
+  }
+  return false;
+}
+
+const MAX_OBSERVED_SCROLLERS = 32;
 const proximityInstalled = new WeakSet<Document>();
 
 /**
@@ -699,70 +792,245 @@ export function installScrollerProximity(document: Document): void {
     marked = next;
     marked?.setAttribute(NEAR_ATTRIBUTE, "");
   };
+  // Per-element scrollbar-lane geometry cache backed by ResizeObserver, window resize, ancestor
+  // scroll, and root `data-scrollers` invalidation. Avoids forcing synchronous style+layout on
+  // every pointermove frame when the scroller box has not moved or resized and the pointer is
+  // outside the 8 px scrollbar lane.
+  const laneCache = new WeakMap<Element, CachedLaneBox>();
+  const observed = new Set<Element>();
+  const ResizeObserverCtor = view.ResizeObserver;
+  const ro =
+    typeof ResizeObserverCtor === "function"
+      ? new ResizeObserverCtor((entries) => {
+          for (const entry of entries) {
+            const target = entry.target;
+            const cached = laneCache.get(target);
+            if (!cached) {
+              ro?.unobserve(target);
+              observed.delete(target);
+              continue;
+            }
+            const borderBox = entry.borderBoxSize?.[0];
+            if (!cached.roInitialized && borderBox) {
+              const bw = borderBox.inlineSize;
+              const bh = borderBox.blockSize;
+              if (cached.rectWidth < 0) {
+                cached.rectWidth = bw;
+                cached.rectHeight = bh;
+                cached.roInitialized = true;
+                continue;
+              }
+              if (Math.abs(bw - cached.rectWidth) <= 0.5 && Math.abs(bh - cached.rectHeight) <= 0.5) {
+                cached.roInitialized = true;
+                continue;
+              }
+            }
+            laneCache.delete(target);
+            ro?.unobserve(target);
+            observed.delete(target);
+          }
+        })
+      : null;
+  const clearLaneCache = () => {
+    if (observed.size === 0) return;
+    ro?.disconnect();
+    for (const el of observed) laneCache.delete(el);
+    observed.clear();
+  };
+  const observeScroller = (element: Element) => {
+    if (!ro || observed.has(element)) return;
+    if (observed.size >= MAX_OBSERVED_SCROLLERS) {
+      for (const el of observed) {
+        if (!el.isConnected) {
+          ro.unobserve(el);
+          laneCache.delete(el);
+          observed.delete(el);
+        }
+      }
+      if (observed.size >= MAX_OBSERVED_SCROLLERS) {
+        const oldest = observed.values().next().value;
+        if (oldest) {
+          ro.unobserve(oldest);
+          laneCache.delete(oldest);
+          observed.delete(oldest);
+        }
+      }
+    }
+    observed.add(element);
+    ro.observe(element);
+  };
+  const cachedLaneHolds = (element: Element, x: number, y: number): boolean => {
+    if (!ro) {
+      const fresh = measureLaneBox(element);
+      return fresh !== null && boxLaneHolds(element, fresh, x, y);
+    }
+    let cached = laneCache.get(element);
+    if (cached) {
+      // Self-heal if an element shifted on screen without resizing or scrolling (e.g. a sibling
+      // banner inserted above a fixed-height card). A position:fixed descendant outside the box
+      // verifies once and stops re-measuring.
+      if ((cached.scrollableY || cached.scrollableX) && !cached.outsideVerified && !pointInBox(cached.inside, x, y)) {
+        const fresh = measureLaneBox(element);
+        if (!fresh) return false;
+        if (sameBox(fresh.inside, cached.inside) && fresh.laneY === cached.laneY && fresh.laneX === cached.laneX) {
+          cached.outsideVerified = true;
+        } else {
+          fresh.roInitialized = cached.roInitialized;
+          cached = fresh;
+          laneCache.set(element, cached);
+        }
+      }
+      return boxLaneHolds(element, cached, x, y);
+    }
+    const fresh = measureLaneBox(element);
+    if (!fresh) return false;
+    laneCache.set(element, fresh);
+    observeScroller(element);
+    return boxLaneHolds(element, fresh, x, y);
+  };
+  if (ro) {
+    view.addEventListener("resize", clearLaneCache, { passive: true });
+    observeRootAttributes(document, ["data-scrollers"], clearLaneCache);
+  }
   // Read after the frame renders, from a task that frame posts, not in the frame callback: a frame
   // callback runs before the frame's own style and layout, so under a streaming transcript (a scroll
   // and new rows every frame) each read recalculated the page's style from script, 177 times in a
   // 4 s hover sweep at 120 records a second. After rendering the reads find it clean. The mark
-  // lands one frame later, which a widening thumb does not show. Without MessageChannel, in the frame.
+  // lands one frame later, which a widening thumb does not show. Reuses one MessageChannel per
+  // document to avoid per-frame channel allocation/close churn. Without MessageChannel, in the frame.
+  let channel: MessageChannel | null = null;
   const afterFrame = (run: () => void) => {
-    const Channel = (view as Window & { MessageChannel?: typeof MessageChannel }).MessageChannel;
-    if (typeof Channel !== "function") return run();
-    const channel = new Channel();
-    channel.port1.onmessage = () => {
-      channel.port1.close();
-      run();
-    };
+    if (!channel) {
+      const Channel = (view as Window & { MessageChannel?: typeof MessageChannel }).MessageChannel;
+      if (typeof Channel !== "function") return run();
+      channel = new Channel();
+      channel.port1.onmessage = () => run();
+    }
     channel.port2.postMessage(null);
   };
   // Cheap attribute-only signature of which elements on `pointer.path` currently have a shown thumb.
   // When the pointer is stationary during a 120Hz wheel/scroll fling and `marked === null`, if no
   // element on `pointer.path` changed `thumbShown` since the last evaluation at this exact pointer
-  // position, re-running `getBoundingClientRect` / `getComputedStyle` every frame cannot change the
-  // proximity result.
+  // position, re-running geometry/style reads every frame cannot change the proximity result.
   let lastCheckedPointer: { path: EventTarget[]; x: number; y: number } | null = null;
-  let lastShownMask: number[] = [];
-  const shownMask = (path: EventTarget[]): number[] => {
-    const mask: number[] = [];
+  let lastHadResizeHandle = false;
+  const lastMarkable: Element[] = [];
+  const markableIndices: number[] = [];
+  const sameMarkable = (path: EventTarget[], fade: boolean): boolean => {
+    let matched = 0;
     for (let i = 0; i < path.length; i++) {
       const node = path[i] as Element;
-      if (node && typeof node.hasAttribute === "function" && (node === marked || thumbShown(node))) {
-        mask.push(i);
+      if (node && typeof node.hasAttribute === "function" && (node === marked || thumbShownWithFade(node, fade))) {
+        if (matched >= lastMarkable.length || lastMarkable[matched] !== node) return false;
+        matched += 1;
       }
     }
-    return mask;
-  };
-  const sameMask = (a: number[], b: number[]): boolean => {
-    if (a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-    return true;
+    return matched === lastMarkable.length;
   };
   const near = () => {
     frame = 0;
     if (held || !pointer) return;
+    const { path, x, y } = pointer;
     lastCheckedPointer = pointer;
-    lastShownMask = shownMask(pointer.path);
+    const fade = document.documentElement.hasAttribute(SCROLLER_FADE_ATTRIBUTE);
+    lastMarkable.length = 0;
+    markableIndices.length = 0;
+    let hasResizeHandle = false;
+    for (let i = 0; i < path.length; i++) {
+      const node = path[i]!;
+      if (inResizeHandle(node)) {
+        hasResizeHandle = true;
+        break;
+      }
+      const element = node as Element;
+      if (typeof element.hasAttribute === "function" && (element === marked || thumbShownWithFade(element, fade))) {
+        lastMarkable.push(element);
+        markableIndices.push(i);
+      }
+    }
+    lastHadResizeHandle = hasResizeHandle;
+    if (hasResizeHandle || markableIndices.length === 0) {
+      mark(null);
+      return;
+    }
     // Only a marked scroller or one whose thumb shows can be marked (hover alone never shows a
     // hidden thumb; a marked one holds), so only those, and what lies inside one the pointer is
     // near, are read: with neither on the path the answer is none, from attributes alone.
-    mark(nearMarkable(pointer.path, pointer.x, pointer.y, (element) => element === marked || thumbShown(element)));
+    let next: Element | null = null;
+    for (let m = 0; m < markableIndices.length; m++) {
+      const index = markableIndices[m]!;
+      const element = path[index] as Element;
+      if (!cachedLaneHolds(element, x, y)) continue;
+      let blockedByInner = false;
+      for (let inner = 0; inner < index; inner++) {
+        const innerNode = path[inner] as Element;
+        if (
+          typeof innerNode.hasAttribute === "function" &&
+          (innerNode === marked || thumbShownWithFade(innerNode, fade))
+        ) {
+          continue;
+        }
+        if (cachedLaneHolds(innerNode, x, y)) {
+          blockedByInner = true;
+          break;
+        }
+      }
+      next = blockedByInner ? null : element;
+      break;
+    }
+    mark(next);
   };
   const read = () => {
     if (frame || held || !pointer) return;
     // Nonzero from the request until the read: one read per frame however many events.
     frame = view.requestAnimationFrame(() => afterFrame(near));
   };
-  const readOnScroll = () => {
+  const readOnScroll = (event: Event) => {
+    let invalidatedDescendant = false;
+    if (event.type === "scroll" && observed.size > 0) {
+      const scrollTarget = event.target === document ? document.documentElement : (event.target as Element | null);
+      if (scrollTarget && typeof scrollTarget.contains === "function") {
+        for (const el of observed) {
+          if (isStrictDescendant(scrollTarget, el)) {
+            laneCache.delete(el);
+            ro?.unobserve(el);
+            observed.delete(el);
+            invalidatedDescendant = true;
+          }
+        }
+      }
+    }
     if (frame || held || !pointer) return;
-    if (marked === null && lastCheckedPointer === pointer && sameMask(shownMask(pointer.path), lastShownMask)) return;
+    if (
+      !invalidatedDescendant &&
+      marked === null &&
+      lastCheckedPointer === pointer &&
+      (lastHadResizeHandle ||
+        sameMarkable(pointer.path, document.documentElement.hasAttribute(SCROLLER_FADE_ATTRIBUTE)))
+    ) {
+      return;
+    }
     read();
   };
   document.addEventListener(
     "pointermove",
     (event) => {
       const move = event as PointerEvent;
-      held = move.buttons !== 0;
+      const nextHeld = move.buttons !== 0;
+      if (held && !nextHeld) clearLaneCache();
+      held = nextHeld;
       if (held) return;
       pointer = { path: move.composedPath(), x: move.clientX, y: move.clientY };
+      read();
+    },
+    { capture: true, passive: true },
+  );
+  document.addEventListener(
+    "pointerup",
+    () => {
+      if (!held) return;
+      held = false;
+      clearLaneCache();
       read();
     },
     { capture: true, passive: true },
@@ -773,7 +1041,9 @@ export function installScrollerProximity(document: Document): void {
   const leave = () => {
     pointer = null;
     lastCheckedPointer = null;
-    lastShownMask = [];
+    lastHadResizeHandle = false;
+    lastMarkable.length = 0;
+    clearLaneCache();
     mark(null);
   };
   document.documentElement.addEventListener("pointerleave", leave, { passive: true });
