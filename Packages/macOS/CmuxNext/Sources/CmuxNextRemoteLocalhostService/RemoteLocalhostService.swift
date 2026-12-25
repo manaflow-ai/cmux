@@ -91,9 +91,14 @@ public final class RemoteLocalhostService {
         guard !daemon.isLocal else { return .thisMac }
         let name = machineName(of: daemon)
         guard isEnabled(workspace: workspace) else { return .thisMacInstead(name, .turnedOff) }
-        guard daemon.supports(DaemonCapability.loopbackForward.rawValue) else { return .thisMacInstead(name, .updateMachine) }
+        guard daemon.supports(DaemonCapability.loopbackForward.rawValue) else { return .thisMacInstead(name, withoutForwarding(daemon.machineID)) }
         guard engine == .cef else { return .thisMacInstead(name, .webKit) }
         return .machine(name)
+    }
+
+    /// Why `machine` does not forward its localhost: an update helps, except on a Cloud machine.
+    private func withoutForwarding(_ machine: String) -> RemoteLocalhostFallback {
+        machines.isCloudMachine(machine) ? .cloudMachine : .updateMachine
     }
 
     /// Whether workspace `id` uses its machine's localhost: the person's
@@ -304,7 +309,7 @@ public final class RemoteLocalhostService {
         if let proxied = proxyMachines[machine] {
             return engine == .cef ? .machine(proxied.name) : .thisMacInstead(proxied.name, .webKit)
         }
-        guard let daemon = machines.remoteDaemon(machine: machine), !daemon.isLocal else { return .thisMacInstead(machine, .updateMachine) }
+        guard let daemon = machines.remoteDaemon(machine: machine), !daemon.isLocal else { return .thisMacInstead(machine, withoutForwarding(machine)) }
         return route(daemon: daemon, workspace: nil, engine: engine)
     }
 
@@ -360,6 +365,7 @@ public final class RemoteLocalhostService {
         case .thisMacInstead(let name, let reason):
             let help = switch reason {
             case .updateMachine: RemoteLocalhostStrings.helpUpdate(name)
+            case .cloudMachine: RemoteLocalhostStrings.helpCloud(name)
             case .turnedOff: RemoteLocalhostStrings.helpTurnedOff
             case .webKit: RemoteLocalhostStrings.helpWebKit(name)
             }
