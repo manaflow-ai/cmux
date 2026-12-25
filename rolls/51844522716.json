@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51844522716",
+  "recorded_at": "2026-12-25T20:45:21Z",
+  "reason": "cmux-tui 3393a5732b15 changes the image's cmux-tui (pinned 46c31cdfa51b)",
+  "dry_run": false,
+  "cmux_tui": "3393a5732b15c84f4028fc42e7175054d3181367",
+  "fixes": [
+    {
+      "sha": "3393a5732b15c84f4028fc42e7175054d3181367",
+      "mergedAt": "2026-12-25T20:15:33Z",
+      "subject": "fix(cmux-tui-core): hand-off waits leave the short connections (#89163)"
+    },
+    {
+      "sha": "2c5b2476cf1064af4204d15f25de4513e6912e67",
+      "mergedAt": "2026-12-25T20:01:39Z",
+      "subject": "acpmux wire files: routeId on a fork, three conditional steer and stop features, remote.circuit (#89122)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-25T20:45:21Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/51844522716#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
