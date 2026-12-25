@@ -1,8 +1,6 @@
 import Foundation
 
 extension CEFRuntime {
-    private static let bundledFallbackPrefixes: Set<Substring> = ["__shared", "locales", "pane-locales"]
-
     /// Answers a cmux page's request for one of its dynamic paths (PAGE_RESOURCE): the tab's
     /// ``CEFTab/pageResources``, else the registered first-party fallback or a 404. Chromium waits for the answer, so every request gets one.
     /// `range` is the request's `Range` header (a video's byte range).
@@ -12,21 +10,19 @@ extension CEFRuntime {
             return
         }
         let live = livePages
-        let firstComponent = parsed.path.split(separator: "/").first
-        let bundledFallback = !live && firstComponent.map(Self.bundledFallbackPrefixes.contains) == true
-        let answer = bundledFallback ? nil : tab?.pageResources
+        let bundledShared = !live && ["__shared", "locales", "pane-locales"].contains(parsed.path.split(separator: "/").first ?? "")
+        let answer = bundledShared ? nil : tab?.pageResources
         let fallback = liveFallback
-        // Outside the live loop, the shim's document and imports must use its bundled tree (and
-        // active language pack for split web locale scripts).
+        // Outside the live loop, the shim's document and imports must use its bundled tree.
         // What the tab holds ready answers in this turn: no main-actor task queued behind a busy launch.
-        if !bundledFallback, let ready = tab?.readyPageResource?(parsed) {
+        if !bundledShared, let ready = tab?.readyPageResource?(parsed) {
             respond(token: token, with: ready)
             return
         }
         // A read the tab runs off the main actor (a video's byte range) answers from its own task:
         // the shim's respond is guarded by its own lock, so no main-thread turn sits between
         // Chromium's request and its bytes.
-        if !bundledFallback, let shim, let read = tab?.detachedPageResource?(parsed, range) {
+        if !bundledShared, let shim, let read = tab?.detachedPageResource?(parsed, range) {
             // task-owner: one off-main read per request; a request the page cancelled is answered into nothing
             Task.detached(priority: .high) { Self.respond(shim: shim, token: token, with: await read()) }
             return
