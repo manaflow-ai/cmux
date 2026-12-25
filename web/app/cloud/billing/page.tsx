@@ -40,8 +40,8 @@ const STATUS_MESSAGE_KEYS: Record<
 export async function generateMetadata({
   searchParams,
 }: CloudBillingReturnPageProps): Promise<Metadata> {
-  const params = await searchParams;
-  const { messages } = await cloudBillingReturnMessages(await headers());
+  const [params, requestHeaders] = await Promise.all([searchParams, headers()]);
+  const { messages } = await cloudBillingReturnMessages(requestHeaders);
   const statusKey = billingReturnMessageKey(firstParam(params.status));
   return {
     title: messages.statuses[statusKey].title,
@@ -52,8 +52,8 @@ export async function generateMetadata({
 export default async function CloudBillingReturnPage({
   searchParams,
 }: CloudBillingReturnPageProps) {
-  const params = await searchParams;
-  const { locale, messages } = await cloudBillingReturnMessages(await headers());
+  const [params, requestHeaders] = await Promise.all([searchParams, headers()]);
+  const { locale, messages } = await cloudBillingReturnMessages(requestHeaders);
   const statusKey = billingReturnMessageKey(firstParam(params.status));
   const status = messages.statuses[statusKey];
 
