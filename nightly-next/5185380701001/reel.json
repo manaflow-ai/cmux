@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "build": "5185380701001",
+  "notes": "notes/5185380701001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89137,
+      "title": "fix(macos): fix palette anchoring, browser popup focus theft, CEF find, and verification key scope",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89137/hv-5838eee7b69a-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89209,
+      "title": "fix(cloud): the daemon passes on the backend a development build asks for",
+      "author": "quota-goblin-9002[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88769,
+      "title": "Test: a colored workspace row shows its color as the glass tint",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89246,
+      "title": "fix(acpmux): fix palette search highlight, file search scroll, question card state scoping, and image viewer copy/bounds",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89246/hv-531b54b263e1-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89134,
+      "title": "ci: memory per item skips a base with the same build, and asks for zig",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89266,
+      "title": "fix(measure): the mux bridge profile runs without sudo on bash 3.2",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88767,
+      "title": "Test: Cmd-[ and Cmd-] do nothing in the sidebar",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89248,
+      "title": "cloud-ts: the wake test waits until the machine has the Stop, and has time for its real waits",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89261,
+      "title": "perf(cmux-app-closed-tabs): eliminate O(K*N log N) lookups, full sorts, and per-item Vec/String allocs",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
