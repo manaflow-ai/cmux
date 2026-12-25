@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "build": "5173464014501",
+  "notes": "notes/5173464014501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88679,
+      "title": "perf(swift): hoist per-call regexes and cache hot JSON coders",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88679/hv-faf5e192c009-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88733,
+      "title": "perf(bundle): add size-optimized release profile to cmux-remote-browser-host (-31.3% binary size, ~-1.0 MiB)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88730,
+      "title": "cmux-vm test: a missing burst answer is named late or lost",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88722,
+      "title": "perf(webviews): dedupe scrollEdges attribute writes and cache horizontal RTL direction at 120Hz",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88710,
+      "title": "cmux-conversation: search reads its needle and text with checked access",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88728,
+      "title": "perf(cmux-tab-snapshots): O(1) deframer cursor, generational BlobStore LRU, indexed Mirror delta, zero-alloc serde, and cached RowFilter hashes",
+      "author": "quota-goblin-9010[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88724,
+      "title": "perf(bundle): build Screen Sharing helper with opt-level=z (-25% binary size, ~-1.45 MiB/arch)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88675,
+      "title": "perf(cmux-window-rules): zero-alloc ASCII fast paths for external links, tabs, approvals, and remote matching",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88702,
+      "title": "docs: bench coverage map rows for two Swift suites",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88701,
+      "title": "privacy: rows for the two production names the Cloud client recognizes",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88654,
+      "title": "Let Chief hand off a task once and get the result when done",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88712,
+      "title": "cmux-github-refs: a reference list is read without indexing",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
