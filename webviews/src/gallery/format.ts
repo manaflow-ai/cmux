@@ -251,6 +251,8 @@ export type MarkdownPageVariant = VariantBase & {
   text: string | null;
   readOnly?: boolean;
   githubRepository?: string;
+  /** The native omnibar is above the page (it names the file; the toolbar does not). */
+  omnibar?: boolean;
   /** cmux.json's `markdown` section. */
   settings?: Record<string, unknown>;
   /** The user's markdown/theme.css. */
