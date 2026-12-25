@@ -2331,7 +2331,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.out:
         os.makedirs(args.out, exist_ok=True)
     # A short root: the socket path must fit sun_path (104 bytes).
-    root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir="/tmp"))
+    root_parent = os.environ.get("CMUX_FRESH_SMOKE_ROOT_DIR") or "/tmp"
+    root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir=root_parent))
     report: dict = {"root": str(root)}
 
     def interrupted(signum, _frame):

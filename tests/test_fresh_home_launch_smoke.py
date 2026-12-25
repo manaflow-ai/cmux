@@ -28,7 +28,9 @@ from __future__ import annotations
 import importlib
 from datetime import datetime, timezone
 import importlib.util
+import io
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import plistlib
@@ -38,6 +40,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -418,6 +421,8 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
+        self.root_dir = Path(tempfile.mkdtemp(prefix="cfh-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, self.root_dir, True)
         self.defaults_dir = self.dir / "defaults-store"
         self.defaults_dir.mkdir()
         write_executable(self.dir / "defaults", DEFAULTS)
@@ -426,6 +431,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
             "CMUX_FRESH_SMOKE_DEFAULTS_TOOL": str(self.dir / "defaults"),
             "CMUX_FRESH_SMOKE_LOCK_DIR": str(self.dir),
             "CMUX_FRESH_SMOKE_DIAGNOSTIC_DIR": str(self.dir / "diagnostics"),
+            "CMUX_FRESH_SMOKE_ROOT_DIR": str(self.root_dir),
             "CMUX_FRESH_SMOKE_SKIP_SESSION_CHECK": "1",
             "CMUX_FRESH_SMOKE_CRASH_REPORT_WAIT_SECONDS": "0",  # short knob: 0: one look for a crash report, no wait; the fixture app never crashes
             "CMUX_FRESH_SMOKE_CRASH_EVIDENCE_WAIT_SECONDS": "0",  # short knob: 0: one look for crash evidence, no wait; the fixture app never crashes
@@ -439,7 +445,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         }
         self.env.pop("RUNNER_TEMP", None)
         self.env.pop("CMUX_SIGNING_KEYCHAIN_STATE_DIR", None)
-        self.roots_before = set(Path("/tmp").glob("cmux-fresh-*"))
+        self.roots_before = set(self.root_dir.glob("cmux-fresh-*"))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -493,7 +499,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
     def assert_cleaned_up(self, report: dict) -> None:
         root = Path(report["root"])
         self.assertFalse(root.exists(), f"{root} was left behind")
-        self.assertEqual(set(Path("/tmp").glob("cmux-fresh-*")) - self.roots_before, set())
+        self.assertEqual(set(self.root_dir.glob("cmux-fresh-*")) - self.roots_before, set())
         if report.get("pid"):
             self.assertFalse(smoke.alive(report["pid"]), "the app outlived the run")
 
@@ -607,7 +613,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         """A copy of an older build must never update itself on an unattended Mac (Sparkle's installer then asks
         for an administrator password): fresh_env sets CMUX_DISABLE_AUTO_UPDATE=1, the app's forced
         DisableAutoUpdate (ManagedUpdatePolicy.environmentKey), unless a harness that measures a real update asks."""
-        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir="/tmp"))
+        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir=str(self.root_dir)))
         try:
             self.assertEqual(smoke.UPDATER_OFF_VARIABLE, "CMUX_DISABLE_AUTO_UPDATE")
             self.assertEqual(smoke.fresh_env(root, root / "s.sock", 3)["CMUX_DISABLE_AUTO_UPDATE"], "1")
@@ -618,7 +624,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
     def test_a_bench_arm_sets_only_allowlisted_app_variables(self):
         """A bench arm (beachball-long-chat.sh arm-env=) names app variables in CMUX_FRESH_HOME_ARM_ENV: an
         allowlisted one reaches the app, any other name is refused rather than passed or dropped."""
-        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir="/tmp"))
+        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir=str(self.root_dir)))
         try:
             with mock.patch.dict(os.environ, {smoke.ARM_ENV_VARIABLE: "CMUX_NEXT_LARGE_CHAT_RENDERERS=0"}):
                 self.assertEqual(smoke.fresh_env(root, root / "s.sock", 3)["CMUX_NEXT_LARGE_CHAT_RENDERERS"], "0")
@@ -634,7 +640,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         """Stage 0 (the saved image of the last window) runs in a no-activate launch only when the harness asks
         (CMUX_NEXT_LAUNCH_SHELL, AppEnvironment.launchShellKey): the warm launches do, so the board's saved-image row
         fills; every other harness's copy keeps the no-activate launch with no stage 0."""
-        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir="/tmp"))
+        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir=str(self.root_dir)))
         try:
             self.assertEqual(smoke.LAUNCH_SHELL_VARIABLE, "CMUX_NEXT_LAUNCH_SHELL")
             self.assertNotIn(smoke.LAUNCH_SHELL_VARIABLE, smoke.fresh_env(root, root / "s.sock", 3))
@@ -646,7 +652,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
 
     def test_the_app_sees_an_empty_home_and_none_of_the_runner_environment(self):
         app = make_app(self.dir, "healthy")
-        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir="/tmp"))
+        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir=str(self.root_dir)))
         try:
             fd_r, fd_w = os.pipe()
             env = smoke.fresh_env(root, root / "s.sock", fd_w)
@@ -2087,7 +2093,7 @@ time.sleep(60)
     def earlier_root(self, bundle_id: str, lock_path: str | None) -> tuple[Path, subprocess.Popen, subprocess.Popen]:
         """A /tmp/cmux-fresh-* root an earlier smoke was cut off in: its app copy of BUNDLE_ID, the lock it held
         (None: a root from before the note), a process naming the root and a terminal host only its record names."""
-        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir="/tmp"))
+        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir=str(self.root_dir)))
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(root)], check=False))
         contents = root / "app" / "Stub.app" / "Contents"
         contents.mkdir(parents=True)
@@ -2448,5 +2454,97 @@ class TimedRunner(unittest.TextTestRunner):
         return result
 
 
+_SERIAL_TESTS = frozenset({
+    # Reads host-wide cmux-app* daemons when a launch has no daemon of its own; run after parallel workers end.
+    "FreshHomeLaunchSmokeTest.test_a_daemon_failure_names_the_daemons_of_its_session_that_are_not_of_this_launch_or_none",
+})
+
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_case_worker(spec: tuple[str, str]) -> tuple[str, float, bool, str]:
+    cls_name, method_name = spec
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    started = time.monotonic()
+    result = unittest.TextTestRunner(stream=stream, verbosity=1).run(suite)
+    elapsed = time.monotonic() - started
+    return f"{cls_name}.{method_name}", elapsed, result.wasSuccessful(), stream.getvalue()
+
+
+def _maybe_run_parallel() -> None:
+    if (
+        len(sys.argv) != 1
+        or os.environ.get("TEST_FRESH_HOME_LAUNCH_SMOKE_SERIAL") == "1"
+        or sys.platform == "win32"
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+    ):
+        return
+    test_classes = (FreshHomeLaunchSmokeTest, LiveCopyTest, ScreenshotTest, ComputerUseStatusTest)
+    parallel_cases: list[tuple[str, str]] = []
+    serial_cases: list[tuple[str, str]] = []
+    for cls in test_classes:
+        for method_name in sorted(unittest.defaultTestLoader.getTestCaseNames(cls)):
+            key = f"{cls.__name__}.{method_name}"
+            if key in _SERIAL_TESTS:
+                serial_cases.append((cls.__name__, method_name))
+            else:
+                parallel_cases.append((cls.__name__, method_name))
+    # Most cases spend their time waiting on stub app launches/timeouts/sleeps, so 2x vCPU (capped at 8) overlaps waits.
+    workers = min(len(parallel_cases), 8, max(4, _available_cpus() * 2))
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    started = time.monotonic()
+    pool = ctx.Pool(processes=workers)
+    try:
+        results = pool.map(_run_case_worker, parallel_cases, chunksize=1)
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: all map tasks completed and pool closed
+    for spec in serial_cases:
+        results.append(_run_case_worker(spec))
+    failed = [(name, output) for name, _, ok, output in results if not ok]
+    elapsed = time.monotonic() - started
+    for name, output in failed:
+        sys.stderr.write(f"=== FAIL {name} ===\n{output}\n")
+    sys.stderr.write(f"Ran {len(results)} tests in {elapsed:.3f}s (parallel x{workers})\n\n")
+    sys.stderr.write("Slowest fresh-home smoke cases:\n")
+    for name, secs, _, _ in sorted(results, key=lambda row: row[1], reverse=True)[:10]:
+        sys.stderr.write(f"  {secs:7.3f}s  {name}\n")
+    sys.stderr.write("OK\n" if not failed else f"FAILED (failures={len(failed)})\n")
+    raise SystemExit(0 if not failed else 1)
+
+
 if __name__ == "__main__":
+    _maybe_run_parallel()
     unittest.main(testRunner=TimedRunner)
