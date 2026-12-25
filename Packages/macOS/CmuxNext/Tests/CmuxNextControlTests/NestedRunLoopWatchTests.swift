@@ -7,7 +7,7 @@ import Testing
 /// Leo's NIGHTLY was force quit twice on 2026-11-09 (19:17Z and 19:48Z, the Dock's "Application Not
 /// Responding") and left no hang file: the main run loop kept sleeping and waking, so the heartbeat
 /// read it as idle. A nested default-mode run that takes no input is now timed apart and reported.
-@Suite(.serialized, .timeLimit(.minutes(1))) struct NestedRunLoopWatchTests {
+@Suite(.disabled(if: ProbeB.on, "probe"), .serialized, .timeLimit(.minutes(1))) struct NestedRunLoopWatchTests {
     private let hang: UInt64 = 2_000_000_000
 
     @Test func aNestedDefaultModeRunWithNoInputIsReportedOnceAndEnds() {

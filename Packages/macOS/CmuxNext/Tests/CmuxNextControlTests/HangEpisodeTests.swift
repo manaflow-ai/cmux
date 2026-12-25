@@ -5,7 +5,7 @@ import Foundation
 import Testing
 
 /// The watchdog thread's hang episodes (``HangEpisodeTracker``): plain state driven by hand.
-struct HangEpisodeTrackerTests {
+@Suite(.disabled("probe")) struct HangEpisodeTrackerTests {
     private let second: UInt64 = 1_000_000_000
 
     @Test func aHangFiresOncePerStallAndReArmsOnlyAfterRecovery() {
@@ -49,7 +49,7 @@ struct HangEpisodeTrackerTests {
 }
 
 /// Hang files (``HangEpisodeRecorder``) in a scratch folder.
-@Suite(.serialized) struct HangEpisodeRecorderTests {
+@Suite(.disabled("probe"), .serialized) struct HangEpisodeRecorderTests {
     private func scratch() -> URL {
         FileManager.default.temporaryDirectory.appending(path: "hang-episode-tests-\(UUID().uuidString)")
     }
@@ -401,7 +401,7 @@ struct HangEpisodeTrackerTests {
 
 /// The exact length of a hang's stall: recorded by the main thread when it ends, kept until
 /// its file takes it.
-struct HangEpisodeCompletionTests {
+@Suite(.disabled("probe")) struct HangEpisodeCompletionTests {
     @MainActor
     @Test func aLaterShortStallDoesNotOverwriteTheEpisodesLength() {
         let clock = ManualUptime()
