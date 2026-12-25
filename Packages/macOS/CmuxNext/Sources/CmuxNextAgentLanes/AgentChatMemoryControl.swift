@@ -1,3 +1,4 @@
+public import CmuxNextAgentPane
 public import CmuxNextControl
 import CmuxNextSettings
 import Foundation
