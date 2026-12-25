@@ -492,6 +492,26 @@ class Width(unittest.TestCase):
         self.assertEqual(shards.width(1, 2), 1)
         self.assertEqual(shards.width(10, 64, "2"), 2)
 
+    def test_a_busy_mac_starts_fewer_processes_and_an_idle_one_as_many_as_before(self) -> None:
+        self.assertEqual(shards.width(30, 96), 7)
+        self.assertEqual(shards.width(30, 96, free=30), 7)
+        self.assertEqual(shards.width(30, 96, free=8), 3)  # run 51798684256 started 7 there
+        self.assertEqual(shards.width(30, 96, free=0), 2)
+        self.assertEqual(shards.width(14, 48, free=8), 3)  # run 51794778117, as before
+        self.assertEqual(shards.width(4, 48, free=0), 1)  # never more than without the measurement
+        self.assertEqual(shards.width(30, 96, "7", free=0), 7)
+
+    def test_free_cores_are_read_from_the_last_sample(self) -> None:
+        def top(*lines: str):
+            return mock.patch.object(shards.subprocess, "run", return_value=mock.Mock(stdout="\n".join(lines) + "\n"))
+        boot, now = ("CPU usage: 5.0% user, 5.0% sys, 90.0% idle ", "CPU usage: 61.44% user, 13.56% sys, 25.0% idle ")
+        with top("Processes: 900 total", boot, "", now):
+            self.assertEqual(shards.free_cores(30), 7.5)
+        with top(boot):  # one sample is the average since boot
+            self.assertIsNone(shards.free_cores(30))
+        with mock.patch.object(shards.subprocess, "run", side_effect=OSError):
+            self.assertIsNone(shards.free_cores(30))
+
 
 class Route(unittest.TestCase):
     def test_a_change_to_either_script_runs_every_swift_target(self) -> None:
