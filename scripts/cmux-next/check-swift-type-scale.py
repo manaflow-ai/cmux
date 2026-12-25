@@ -52,24 +52,31 @@ _NEEDLES_B = tuple(tok.encode("ascii") for tok in _NEEDLES)
 def sources(root):
     root_norm = os.path.normpath(root)
     base_dir = os.path.join(root_norm, SOURCES)
-    base_prefix = base_dir.rstrip(os.sep) + os.sep
-    base_prefix_len = len(base_prefix)
-    root_prefix = root_norm.rstrip(os.sep) + os.sep
-    root_prefix_len = len(root_prefix)
-    for base, dirs, files in os.walk(base_dir):
-        for name in files:
-            if not name.endswith(".swift"):
-                continue
-            path = os.path.join(base, name)
-            inner = path[base_prefix_len:] if path.startswith(base_prefix) else os.path.relpath(path, base_dir)
-            if os.sep != "/":
-                inner = inner.replace(os.sep, "/")
-            if inner in _SKIP_SET:
-                continue
-            rel = path[root_prefix_len:] if path.startswith(root_prefix) else os.path.relpath(path, root)
-            if os.sep != "/":
-                rel = rel.replace(os.sep, "/")
-            yield rel, path
+    if not os.path.isdir(base_dir):
+        return
+    src_clean = SOURCES.strip("/")
+    src_prefix = "" if not src_clean or src_clean == "." else f"{src_clean}/"
+    stack = [(base_dir, "")]
+    while stack:
+        cur, inner_prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{inner_prefix}{name}/"))
+                            continue
+                    except OSError:
+                        continue
+                    if not name.endswith(".swift"):
+                        continue
+                    inner = f"{inner_prefix}{name}"
+                    if inner in _SKIP_SET:
+                        continue
+                    yield f"{src_prefix}{inner}", entry.path
+        except OSError:
+            pass
 
 
 def count(text):

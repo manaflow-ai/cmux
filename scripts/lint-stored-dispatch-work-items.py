@@ -667,10 +667,21 @@ def declarations() -> list[Declaration]:
     for source_root in source_roots:
         if not source_root.is_dir():
             continue
-        for dirpath, _, filenames in os.walk(str(source_root)):
-            for fname in filenames:
-                if fname.endswith(".swift"):
-                    seen.add(os.path.join(dirpath, fname))
+        stack = [os.fspath(source_root)]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.name.endswith(".swift"):
+                                seen.add(entry.path)
+                        except OSError:
+                            pass
+            except OSError:
+                pass
     for full in sorted(seen, key=lambda s: s.split(os.sep)):
         relative = full[prefix_len:].replace(os.sep, "/")
         with open(full, "rb") as handle:

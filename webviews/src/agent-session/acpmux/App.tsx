@@ -1771,14 +1771,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   >(undefined);
   const trustAuthority = useCallback(() => {
     const current = trustRouteSnapshot.current;
-    return JSON.stringify([
-      catalogClientId.current,
-      current.origin,
-      current.answersTrust,
-      directClient.current?.trustPeer ?? current.summary?.peer,
-      current.summary?.hostKind,
-      current.summary?.host,
-    ]);
+    const peer = directClient.current?.trustPeer ?? current.summary?.peer;
+    const origin = current.origin;
+    const hostKind = current.summary?.hostKind;
+    const host = current.summary?.host;
+    return (
+      `${catalogClientId.current}|` +
+      `${origin === undefined ? "u" : `s${origin.length}:${origin}`}|` +
+      `${current.answersTrust === undefined ? "u" : current.answersTrust ? "1" : "0"}|` +
+      `${peer === undefined ? "u" : `s${peer.length}:${peer}`}|` +
+      `${hostKind === undefined ? "u" : `s${hostKind.length}:${hostKind}`}|` +
+      `${host === undefined ? "u" : `s${host.length}:${host}`}`
+    );
   }, []);
   const trustVisit = useCallback(() => {
     const client = directClient.current;
@@ -1793,7 +1797,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       rendered.sessionId !== client.selectedSession
     )
       return Symbol("stale-trust-visit");
-    return JSON.stringify([rendered.generation, rendered.sessionId]);
+    const gen = rendered.generation;
+    const sid = rendered.sessionId;
+    return `${gen === undefined ? "u" : `n${gen}`}|${sid === undefined ? "u" : `s${sid.length}:${sid}`}`;
   }, []);
   // The chat's Cloud machine while unresponsive: paused offers Resume, starting spins. An ssh peer is never an account's Cloud machine.
   const offlinePeer = snapshot.peerCopy?.offline ? snapshot.peerCopy.peer : undefined;
@@ -3254,23 +3260,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   const startedKept = useRef<{
     fresh: readonly StartedSession[];
-    key: string;
     started: readonly StartedSession[];
   }>({
     fresh: NO_STARTED,
-    key: "[]",
     started: NO_STARTED,
   });
   if (startedKept.current.fresh !== startedFresh) {
-    const key = startedFresh.length ? JSON.stringify(startedFresh) : "[]";
-    startedKept.current =
-      startedKept.current.key === key
-        ? { ...startedKept.current, fresh: startedFresh }
-        : {
-            fresh: startedFresh,
-            key,
-            started: startedFresh.length ? startedFresh : NO_STARTED,
-          };
+    const nextStarted = startedFresh.length ? startedFresh : NO_STARTED;
+    startedKept.current = sameJson(startedKept.current.started, nextStarted)
+      ? { ...startedKept.current, fresh: startedFresh }
+      : {
+          fresh: startedFresh,
+          started: nextStarted,
+        };
   }
   const started = startedKept.current.started;
   const startedCache = useRef<StartedCache>(new Map());

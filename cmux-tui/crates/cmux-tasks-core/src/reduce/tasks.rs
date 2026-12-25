@@ -70,7 +70,7 @@ impl Tx<'_> {
     /// Reject a parent that would create a cycle (`child` may be new).
     fn validate_parent(&self, child: &str, parent_ref: &str) -> Result<String, Reject> {
         let parent = self.task_id(parent_ref)?;
-        let mut cursor = Some(parent.clone());
+        let mut cursor = Some(parent.as_str());
         let mut steps = 0usize;
         while let Some(id) = cursor {
             if id == child {
@@ -80,7 +80,7 @@ impl Tx<'_> {
             if steps > self.state.tasks.len() + 1 {
                 return Err(invalid("parent chain is corrupt"));
             }
-            cursor = self.state.tasks.get(&id).and_then(|t| t.parent.clone());
+            cursor = self.state.tasks.get(id).and_then(|t| t.parent.as_deref());
         }
         Ok(parent)
     }

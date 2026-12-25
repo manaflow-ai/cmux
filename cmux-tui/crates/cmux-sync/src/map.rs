@@ -17,6 +17,7 @@
 //! [`delta_since`](Replica::delta_since) round fills the gap.
 
 use std::collections::BTreeMap;
+use std::ops::Bound;
 
 use serde::{Deserialize, Serialize};
 
@@ -176,12 +177,29 @@ impl<K: Ord + Clone, V: Clone> Replica<K, V> {
     /// The entries a replica at `theirs` lacks: those whose dot it does not cover. An entry it
     /// covers is one it holds or one it holds a newer edit for, so nothing it needs is left out.
     pub fn delta_since(&self, theirs: &Vv) -> Delta<K, V> {
-        let entries = self
-            .history
-            .values()
-            .filter(|(_, e)| !theirs.covers(&e.dot))
-            .map(|(k, e)| (k.clone(), e.clone()))
-            .collect();
+        let mut entries = Vec::new();
+        let mut cursor: Option<Dot> = None;
+        loop {
+            let next_dot = match &cursor {
+                None => self.history.keys().next(),
+                Some(bound) => self
+                    .history
+                    .range((Bound::Excluded(bound), Bound::Unbounded))
+                    .next()
+                    .map(|(dot, _)| dot),
+            };
+            let Some(dot) = next_dot else { break };
+            let actor = dot.actor.clone();
+            let their_seq = theirs.get(&actor);
+            let start = Dot { actor: actor.clone(), seq: their_seq };
+            for (d, (k, e)) in self.history.range((Bound::Excluded(&start), Bound::Unbounded)) {
+                if d.actor != actor {
+                    break;
+                }
+                entries.push((k.clone(), e.clone()));
+            }
+            cursor = Some(Dot { actor, seq: u64::MAX });
+        }
         Delta { since: theirs.clone(), covers: self.vv.clone(), entries }
     }
 
@@ -200,8 +218,10 @@ impl<K: Ord + Clone, V: Clone> Replica<K, V> {
                 changed.push(key.clone());
             }
         }
-        changed.sort();
-        changed.dedup();
+        if changed.len() > 1 {
+            changed.sort_unstable();
+            changed.dedup();
+        }
         let gap = !self.vv.dominates(&delta.since);
         if !gap {
             self.vv.join(&delta.covers);

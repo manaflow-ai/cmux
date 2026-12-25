@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 // CMUX_NO_PASSWORD_IMPORT (set only by the cx-f58x notary test build,
 // nightly.yml input notary_test_without_password_import) compiles out the
@@ -37,7 +38,7 @@ public struct FirefoxLoginReader {
         let key4 = try SQLiteSnapshot(copying: profile.appending(path: "key4.db"))
         guard key4.hasTable("metaData"), key4.hasTable("nssPrivate") else { throw FirefoxPasswordCrypto.Failure.malformed }
         let crypto = try FirefoxPasswordCrypto(key4: key4, primaryPassword: primaryPassword)
-        let file = try JSONDecoder().decode(LoginsFile.self, from: Data(contentsOf: profile.appending(path: "logins.json")))
+        let file = try JSONCoders.decode(LoginsFile.self, from: Data(contentsOf: profile.appending(path: "logins.json")))
 
         var skipped = LoginSkipCounts()
         var byKey: [String: ImportedLogin] = [:]

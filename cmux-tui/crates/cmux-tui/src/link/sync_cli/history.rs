@@ -388,8 +388,8 @@ pub(super) fn record(
     file.sync_all()?;
     std::fs::rename(&part, &path)?;
     all.push(snapshot);
-    while all.len() > KEEP {
-        let old = all.remove(0);
+    let excess = all.len().saturating_sub(KEEP);
+    for old in all.iter().take(excess) {
         let _ = std::fs::remove_file(dir.join(format!("{:016}.json", old.seq)));
     }
     sweep_blobs();

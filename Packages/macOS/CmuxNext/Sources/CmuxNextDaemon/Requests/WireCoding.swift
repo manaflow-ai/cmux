@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 enum WireCoding {
     static func encoder() -> JSONEncoder {
@@ -17,19 +18,17 @@ enum WireCoding {
     /// are added after that, unchanged (the snake case strategy also renames
     /// the keys inside nested objects).
     static func encodeRequest<R: DaemonRequest>(_ request: R, id: UInt64?) throws -> Data {
-        let line = try encoder().encode(RequestEnvelope(id: id, request: request))
+        let line = try JSONCoders.encodeSnakeSortedWithoutEscapingSlashes(RequestEnvelope(id: id, request: request))
         guard let verbatim = request as? any VerbatimFieldsRequest,
-              case .object(var fields) = try JSONDecoder().decode(JSONValue.self, from: line) else { return line }
+              case .object(var fields) = try JSONCoders.decode(JSONValue.self, from: line) else { return line }
         for (name, value) in verbatim.verbatimFields { fields.updateValue(value, forKey: name) }
-        let plain = JSONEncoder()
-        plain.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return try plain.encode(JSONValue.object(fields))
+        return try JSONCoders.encodeSortedWithoutEscapingSlashes(JSONValue.object(fields))
     }
 
     /// Decodes the `data` of an `ok:true` response line.
     static func decodeResponse<R: Decodable>(_ type: R.Type, from line: Data) throws -> R {
         do {
-            return try decoder().decode(ResponseEnvelope<R>.self, from: line).data
+            return try JSONCoders.decode(ResponseEnvelope<R>.self, from: line).data
         } catch {
             throw DaemonError.malformedResponse("\(R.self): \(error)")
         }

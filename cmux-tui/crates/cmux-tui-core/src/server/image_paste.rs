@@ -67,6 +67,7 @@ impl ImagePasteRequest {
                 mux.image_pastes.append(&owner, &upload_id, offset, &data)?;
             }
             ("commit", None, None, None, None, None) => {
+                surface.note_input_starts();
                 mux.image_pastes.commit(&owner, &upload_id, |path| {
                     surface.write_paste_bounded(path.as_bytes())
                 })?;

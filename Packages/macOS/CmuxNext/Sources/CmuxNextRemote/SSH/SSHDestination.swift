@@ -10,6 +10,11 @@ public struct SSHDestination: Hashable, Sendable, CustomStringConvertible {
     public let host: String
     public let port: Int?
 
+    /// The same host name (any case), user and port; a part left out matches only one left out too.
+    public func namesSameMachine(as other: SSHDestination) -> Bool {
+        host.caseInsensitiveCompare(other.host) == .orderedSame && user == other.user && port == other.port
+    }
+
     public init(parsing text: String) throws(SSHDestinationError) {
         var rest = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rest.isEmpty else { throw .empty }

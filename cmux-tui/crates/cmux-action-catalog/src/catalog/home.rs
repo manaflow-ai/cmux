@@ -83,8 +83,9 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["home", "tab", "split", "pane", "messages", "conversations", "side by side"],
         category: "window",
         symbol: "house",
-        surfaces: PALETTE | MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
+        surfaces: PALETTE | MENU | CONTEXT_MENU,
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("newTab", "create", 102).label(t("HomeActions", "menu.home.newChiefTab", "New Chief Tab"))], ..SurfacePlan::DEFAULT },
+        targets: &["pane"],
         cli_name: "home tab",
         main_menu: Some("file"),
         ..Action::DEFAULT

@@ -130,10 +130,10 @@ fn command_connector_does_not_inherit_provider_capability_secrets() {
         return;
     }
 
-    let helper_test = format!(
-        "{}::command_connector_does_not_inherit_provider_capability_secrets",
-        module_path!()
-    );
+    // The harness names a test by its module path without the crate's name.
+    let module = module_path!().split_once("::").map_or(module_path!(), |(_, rest)| rest);
+    let helper_test =
+        format!("{module}::command_connector_does_not_inherit_provider_capability_secrets");
     let output =
         Command::new(std::env::current_exe().expect("locate provider environment test binary"))
             .arg("--exact")
@@ -145,7 +145,9 @@ fn command_connector_does_not_inherit_provider_capability_secrets() {
             .output()
             .expect("run provider environment test helper");
     assert!(
-        output.status.success(),
+        // A name that matches no test ends without an error too.
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
         "provider environment test helper failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)

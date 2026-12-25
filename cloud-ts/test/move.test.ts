@@ -8,7 +8,7 @@ import { newId } from "@cloud-ts/protocol";
 import { AcpHost } from "../apps/machine/src/agents/acp.ts";
 import { CloudClient } from "../packages/client/src/index.ts";
 import type { MoveAction, MoveStep } from "../packages/client/src/move.ts";
-import { MoveError, bringBack, checkpoint, getChat, handoff, moveToCloud, onMoveMessage, presence, registerChat, setPolicy, watchMoves } from "../packages/client/src/move.ts";
+import { MoveError, bringBack, checkpoint, getChat, handoff, moveToCloud, onMoveMessage, presence, readyForMove, registerChat, setPolicy, watchMoves } from "../packages/client/src/move.ts";
 import { claudeProjectDir, looksSecret } from "../packages/client/src/move-git.ts";
 import { moveFeature } from "../server/control/src/features/move.ts";
 import { start } from "../server/control/src/main.ts";
@@ -361,4 +361,70 @@ test("a chat is its owner's, and chunks are checked", async () => {
   expect(looksSecret("config/id_ed25519")).toBe(true);
   expect(looksSecret(".env.example")).toBe(false);
   expect(looksSecret("src/tokenizer.ts")).toBe(false);
+});
+
+test("a machine that cannot say whether it is ready is refused in words for the person", async () => {
+  const chat = { cwd: repo, agent: "claude" as const, agentSessionId: newId("s"), title: "ready words" };
+  const machineId = app.control.getThread(threadId)!.machineId!;
+  const control = app.control as unknown as { requestMachine: unknown };
+  const asked = control.requestMachine;
+  const said = async (cause: string) => {
+    control.requestMachine = () => Promise.reject(new Error(cause));
+    return readyForMove(client, chat, { machineId }).then(() => null, (e) => e); // prettier-ignore
+  };
+  try {
+    const older = await said("unknown move request ready");
+    expect(older.message).toContain("needs an update");
+    expect(older.refusal).toMatchObject({ code: "ready_failed", details: { cause: "unknown move request ready" } });
+    expect((await said("move/ready timed out")).message).toContain("did not answer");
+  } finally {
+    control.requestMachine = asked;
+  }
+});
+
+test("ready uses a machine of the caller's, by the same check as to-cloud", async () => {
+  const machineId = app.control.getThread(threadId)!.machineId!;
+  const { teamId } = app.control.getMachine(machineId)!;
+  const chat = { cwd: repo, agent: "claude" as const, agentSessionId: newId("s"), title: "ready" };
+  app.control.updateMachine(machineId, { teamId: "someone-else" });
+  try {
+    await expect(readyForMove(client, chat, { machineId })).rejects.toThrow(`no machine ${machineId}`);
+  } finally {
+    app.control.updateMachine(machineId, { teamId });
+  }
+  expect((await readyForMove(client, chat, { machineId })).machineId).toBe(machineId);
+});
+
+test("a move whose answer is lost is finished when Cloud has the chat, and can be asked again when it has not", async () => {
+  const repo = makeRepo("lost");
+  const local = await localSession(repo);
+  await local.say("one");
+  local.stop();
+  const chat = { cwd: repo, agent: "claude" as const, agentSessionId: local.id, title: "lost", home: localHome };
+  /** A client whose to-cloud request, or only its answer, never arrives. */
+  const cut = (lose: "request" | "answer") => {
+    const c = new CloudClient({ baseUrl: app.url });
+    const call = c.call.bind(c);
+    c.call = (async (method: string, path: string, ...rest: [unknown?, Record<string, string>?]) => {
+      const lost = path.endsWith("/to-cloud");
+      if (!lost || lose === "answer") {
+        const r = await call(method, path, ...rest);
+        if (!lost) return r;
+      }
+      throw new Error("the connection was cut");
+    }) as typeof c.call;
+    return c;
+  };
+  const threads = (await client.threads()).length;
+
+  // Cloud never got it: the chat is still here, and the move says so.
+  await expect(moveToCloud(cut("request"), chat)).rejects.toThrow("the connection was cut");
+  const { chat: registered } = await registerChat(client, chat);
+  expect(registered.place).toBe("local");
+
+  // Asked again, Cloud took it and only the answer was lost: a refusal here would start the chat on this computer too.
+  const r = await moveToCloud(cut("answer"), chat);
+  expect(r.chat).toMatchObject({ id: registered.id, place: "cloud", threadId: r.thread!.id });
+  expect((await client.threads()).length).toBe(threads + 1);
+  expect(await cloudTurn(r.thread!.id, "two")).toBe("turn 2: two");
 });

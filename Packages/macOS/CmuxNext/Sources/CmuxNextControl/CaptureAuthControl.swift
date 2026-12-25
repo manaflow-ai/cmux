@@ -1,4 +1,5 @@
 public import CmuxNextDaemon
+import CmuxNextCompat
 import CmuxNextSettings
 public import Foundation
 
@@ -44,15 +45,13 @@ public struct CaptureAuthControl: Sendable {
     }
 
     private func remoteJSON(_ result: CmuxNextDaemon.JSONValue) -> CmuxNextSettings.JSONValue {
-        guard let data = try? JSONEncoder().encode(result),
-              let value = try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: data) else { return .null }
+        guard let data = try? JSONCoders.encode(result),
+              let value = try? JSONCoders.decode(CmuxNextSettings.JSONValue.self, from: data) else { return .null }
         return value
     }
 
     private func json(_ result: any Encodable) -> CmuxNextSettings.JSONValue {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        guard let data = try? encoder.encode(result),
+        guard let data = try? JSONCoders.encodeSnakeCase(result),
               let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { return .null }
         return CmuxNextSettings.JSONValue(foundation: object) ?? .null
     }

@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 import CCmuxLayoutReducerFFI
 import os
 
@@ -101,7 +102,7 @@ public final class SidebarMirror {
 
     private nonisolated func json<Value: Decodable>(_ name: String, _ entry: (OpaquePointer?, UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?,
                                         _ request: Data, viewing: Viewing = .none, as type: Value.Type) -> Value? {
-        reply(name, entry, request, viewing: viewing).flatMap { try? JSONDecoder().decode(Value.self, from: $0) }
+        reply(name, entry, request, viewing: viewing).flatMap { try? JSONCoders.decode(Value.self, from: $0) }
     }
 
     /// One JSON call's reply bytes.
@@ -219,7 +220,7 @@ public final class SidebarMirror {
     /// pending intents its replay dropped with it (a Chief add over the Chief the refusal put back).
     @discardableResult
     public func reject(_ key: String) -> [String] {
-        guard let body = try? JSONEncoder().encode(Rejected(idempotencyKey: key)) else { return [] }
+        guard let body = try? JSONCoders.encode(Rejected(idempotencyKey: key)) else { return [] }
         return applyBatchDropping(raw: body)?.dropped ?? []
     }
 
@@ -229,7 +230,7 @@ public final class SidebarMirror {
     /// the same items). Throws the reducer's refusal.
     @discardableResult
     public func apply(intent: SidebarMirrorIntent) throws -> Data? {
-        guard let request = try? JSONEncoder().encode(intent), let reply = applyIntent(raw: request) else {
+        guard let request = try? JSONCoders.encode(intent), let reply = applyIntent(raw: request) else {
             throw Refusal(code: "unavailable")
         }
         guard reply.ok else { throw Refusal(code: reply.refusal ?? "unavailable") }
@@ -242,7 +243,7 @@ public final class SidebarMirror {
     /// Its rows replace the list's in the mirror, so the next drag's begin views the list's request again first.
     public func rows(_ request: SidebarViewRequest, aside: Bool = false) -> [SidebarDocRow]? {
         SidebarPerfCounters.timedMirror {
-            guard let body = try? JSONEncoder().encode(request) else { return nil }
+            guard let body = try? JSONCoders.encode(request) else { return nil }
             return view(raw: body, aside: aside)
         }
     }
@@ -252,7 +253,7 @@ public final class SidebarMirror {
     /// Callable off the main actor (`SidebarDocStore.show(live:connectedRemotes:)` makes it there).
     nonisolated func projection(_ request: SidebarViewRequest) -> SidebarDocWire.Projection? {
         SidebarPerfCounters.timedMirror {
-            guard let body = try? JSONEncoder().encode(request) else { return nil }
+            guard let body = try? JSONCoders.encode(request) else { return nil }
             return json("project", cmux_sidebar_mirror_project, body, viewing: .drawn, as: SidebarDocWire.Projection.self)
         }
     }
@@ -273,7 +274,7 @@ public final class SidebarMirror {
     /// before it when the mirror's last view was a read aside: `viewDrawnAgain`).
     public func acceptance(dragging items: [String]) -> [String: SidebarDocAcceptance] {
         SidebarPerfCounters.timedMirror {
-            guard let body = try? JSONEncoder().encode(["items": items]) else { return [:] }
+            guard let body = try? JSONCoders.encode(["items": items]) else { return [:] }
             viewDrawnAgain()
             return dragBegin(raw: body) ?? [:]
         }
@@ -331,7 +332,7 @@ public nonisolated struct SidebarMirrorIntent: Hashable, Sendable, Encodable {
     public static func apply(_ ops: Data, key: String) -> SidebarMirrorIntent { SidebarMirrorIntent(ops: ops, idempotencyKey: key) }
 
     private static func op(_ op: Op, key: String) -> SidebarMirrorIntent {
-        SidebarMirrorIntent(ops: (try? JSONEncoder().encode([op])) ?? Data("[]".utf8), idempotencyKey: key)
+        SidebarMirrorIntent(ops: (try? JSONCoders.encode([op])) ?? Data("[]".utf8), idempotencyKey: key)
     }
 
     private struct Op: Encodable {
@@ -347,7 +348,7 @@ public nonisolated struct SidebarMirrorIntent: Hashable, Sendable, Encodable {
 
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(try JSONDecoder().decode(SidebarDocWire.AnyJSONValue.self, from: ops), forKey: .ops)
+        try c.encode(try JSONCoders.decode(SidebarDocWire.AnyJSONValue.self, from: ops), forKey: .ops)
         try c.encode(idempotencyKey, forKey: .idempotencyKey)
     }
 }

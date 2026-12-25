@@ -107,13 +107,23 @@ def test_files(root: Path) -> list[Path]:
     if not tests_dir.is_dir():
         return []
     found: list[Path] = []
-    for dirpath, dirs, files in os.walk(tests_dir):
-        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
-        for name in files:
-            if name.endswith(".py"):
-                full = Path(dirpath) / name
-                if full.is_file():
-                    found.append(full)
+    stack = [os.fspath(tests_dir)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in _SKIP_DIRS:
+                                stack.append(entry.path)
+                        elif name.endswith(".py") and entry.is_file(follow_symlinks=True):
+                            found.append(Path(entry.path))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     found.sort()
     return found
 

@@ -2,6 +2,8 @@
 //! `MacScreenRdDocument`, the hub host's `rd_doc`), the fingerprint both sides sign, and a
 //! session's ICE servers as `cmux-rd serve` and `cmux rd connect` take them.
 
+use std::fmt::Write as _;
+
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "serde")]
@@ -53,22 +55,37 @@ pub struct DocWindow {
     pub title: String,
 }
 
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn push_doc_window(out: &mut String, win: &DocWindow) {
+    let _ = write!(out, "{} {}x{} ", win.id, win.width, win.height);
+    if !win.title.as_bytes().iter().any(|&b| matches!(b, b'%' | b'\r' | b'\n')) {
+        out.push_str(&win.title);
+        return;
+    }
+    for c in win.title.chars() {
+        match c {
+            '%' => out.push_str("%25"),
+            '\r' => out.push_str("%0D"),
+            '\n' => out.push_str("%0A"),
+            c => out.push(c),
+        }
+    }
+}
+
 impl DocWindow {
     /// `ID WxH TITLE`, the title percent-encoded (a line holds no CR, LF or `%` unescaped).
     pub fn text(&self) -> String {
-        let mut title = String::with_capacity(self.title.len());
-        for c in self.title.chars() {
-            match c {
-                '%' | '\r' | '\n' => {
-                    let mut buf = [0u8; 4];
-                    for b in c.encode_utf8(&mut buf).bytes() {
-                        title.push_str(&format!("%{b:02X}"));
-                    }
-                }
-                c => title.push(c),
-            }
-        }
-        format!("{} {}x{} {}", self.id, self.width, self.height, title)
+        let mut out = String::with_capacity(self.title.len() + 24);
+        push_doc_window(&mut out, self);
+        out
     }
 
     pub fn parse(text: &str) -> Option<Self> {
@@ -76,69 +93,91 @@ impl DocWindow {
         let id = parts.next()?.parse().ok()?;
         let (w, h) = parts.next()?.split_once('x')?;
         let raw = parts.next().unwrap_or("");
-        let mut bytes = Vec::with_capacity(raw.len());
-        let mut it = raw.bytes();
-        while let Some(b) = it.next() {
-            if b == b'%' {
-                let hi = it.next()?;
-                let lo = it.next()?;
-                let hex = [hi, lo];
-                bytes.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
-            } else {
-                bytes.push(b);
+        let title = if !raw.as_bytes().contains(&b'%') {
+            raw.to_owned()
+        } else {
+            let mut bytes = Vec::with_capacity(raw.len());
+            let mut it = raw.bytes();
+            while let Some(b) = it.next() {
+                if b == b'%' {
+                    let hi = hex_nibble(it.next()?)?;
+                    let lo = hex_nibble(it.next()?)?;
+                    bytes.push((hi << 4) | lo);
+                } else {
+                    bytes.push(b);
+                }
             }
-        }
-        Some(Self {
-            id,
-            width: w.parse().ok()?,
-            height: h.parse().ok()?,
-            title: String::from_utf8(bytes).ok()?,
-        })
+            String::from_utf8(bytes).ok()?
+        };
+        Some(Self { id, width: w.parse().ok()?, height: h.parse().ok()?, title })
     }
 }
 
 impl RdDocument {
     pub fn text(&self) -> String {
-        let mut lines = vec![HEADER.to_owned(), format!("a=fingerprint:{KEY_PREFIX}{}", self.key)];
-        lines.extend(self.candidates.iter().map(|c| format!("a=cmux-rd-candidate:{c}")));
+        let mut out =
+            String::with_capacity(128 + self.candidates.len() * 64 + self.windows.len() * 64);
+        let _ = write!(out, "{HEADER}\r\na=fingerprint:{KEY_PREFIX}{}\r\n", self.key);
+        for c in &self.candidates {
+            out.push_str("a=cmux-rd-candidate:");
+            out.push_str(c);
+            out.push_str("\r\n");
+        }
         if let Some(d) = self.display {
-            lines.push(format!("a=cmux-rd-display:{d}"));
+            let _ = write!(out, "a=cmux-rd-display:{d}\r\n");
         }
         if let Some(id) = self.display_id {
-            lines.push(format!("a=cmux-rd-display-id:{id}"));
+            let _ = write!(out, "a=cmux-rd-display-id:{id}\r\n");
         }
         if let Some(w) = self.max_width {
-            lines.push(format!("a=cmux-rd-max-width:{w}"));
+            let _ = write!(out, "a=cmux-rd-max-width:{w}\r\n");
         }
         if let Some(f) = self.max_fps {
-            lines.push(format!("a=cmux-rd-max-fps:{f}"));
+            let _ = write!(out, "a=cmux-rd-max-fps:{f}\r\n");
         }
         if let Some(k) = self.max_kbps {
-            lines.push(format!("a=cmux-rd-max-kbps:{k}"));
+            let _ = write!(out, "a=cmux-rd-max-kbps:{k}\r\n");
         }
         if let Some(c) = self.cursor {
-            lines.push(format!("a=cmux-rd-cursor:{}", u8::from(c)));
+            let _ = write!(out, "a=cmux-rd-cursor:{}\r\n", u8::from(c));
         }
         if let Some(p) = &self.encode_profile {
-            lines.push(format!("a=cmux-rd-encode-profile:{p}"));
+            out.push_str("a=cmux-rd-encode-profile:");
+            out.push_str(p);
+            out.push_str("\r\n");
         }
         if !self.displays.is_empty() {
-            let sizes: Vec<String> =
-                self.displays.iter().map(|(w, h)| format!("{w}x{h}")).collect();
-            lines.push(format!("a=cmux-rd-displays:{}", sizes.join(",")));
+            out.push_str("a=cmux-rd-displays:");
+            for (i, (w, h)) in self.displays.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                let _ = write!(out, "{w}x{h}");
+            }
+            out.push_str("\r\n");
         }
         if !self.display_ids.is_empty() {
-            let ids: Vec<String> = self.display_ids.iter().map(u32::to_string).collect();
-            lines.push(format!("a=cmux-rd-display-ids:{}", ids.join(",")));
+            out.push_str("a=cmux-rd-display-ids:");
+            for (i, id) in self.display_ids.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                let _ = write!(out, "{id}");
+            }
+            out.push_str("\r\n");
         }
         if let Some(c) = self.current_display {
-            lines.push(format!("a=cmux-rd-current:{c}"));
+            let _ = write!(out, "a=cmux-rd-current:{c}\r\n");
         }
         if let Some(w) = self.window {
-            lines.push(format!("a=cmux-rd-window:{w}"));
+            let _ = write!(out, "a=cmux-rd-window:{w}\r\n");
         }
-        lines.extend(self.windows.iter().map(|w| format!("a=cmux-rd-window-offer:{}", w.text())));
-        lines.join("\r\n") + "\r\n"
+        for w in &self.windows {
+            out.push_str("a=cmux-rd-window-offer:");
+            push_doc_window(&mut out, w);
+            out.push_str("\r\n");
+        }
+        out
     }
 
     /// A cmux.rd/1 document, or None (a WebRTC SDP, or a malformed key).
@@ -197,17 +236,29 @@ impl RdDocument {
 
 /// The values of an SDP's `a=fingerprint:` lines, in order, joined with `,`.
 pub fn fingerprint_of(sdp: &str) -> Option<String> {
-    let values: Vec<&str> = sdp
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("a=fingerprint:"))
-        .map(str::trim)
-        .collect();
-    (!values.is_empty()).then(|| values.join(","))
+    let mut out = String::new();
+    let mut count = 0usize;
+    for line in sdp.lines() {
+        if let Some(val) = line.trim().strip_prefix("a=fingerprint:") {
+            if count > 0 {
+                out.push(',');
+            }
+            out.push_str(val.trim());
+            count += 1;
+        }
+    }
+    (count > 0).then_some(out)
 }
 
 /// The bytes an `fpSig` signs: `"<sid>|<role>|<fingerprint>"`, `role` the signer's.
 pub fn fingerprint_message(session: &str, role: &str, fingerprint: &str) -> Vec<u8> {
-    format!("{session}|{role}|{fingerprint}").into_bytes()
+    let mut out = Vec::with_capacity(session.len() + role.len() + fingerprint.len() + 2);
+    out.extend_from_slice(session.as_bytes());
+    out.push(b'|');
+    out.extend_from_slice(role.as_bytes());
+    out.push(b'|');
+    out.extend_from_slice(fingerprint.as_bytes());
+    out
 }
 
 /// How a TURN relay is reached: `turn:` over UDP, `turn:..?transport=tcp`, or `turns:` (TLS).

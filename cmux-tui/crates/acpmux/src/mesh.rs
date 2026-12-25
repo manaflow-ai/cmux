@@ -200,7 +200,9 @@ pub fn heartbeat_tags(tags: &Value) -> Option<std::collections::BTreeMap<String,
         .take(MAX_TAGS)
         .map(|(k, v)| (k.clone(), v.to_owned()))
         .collect();
-    while !out.is_empty() && serde_json::to_vec(&out).map_or(0, |j| j.len()) > MAX_TAGS_BYTES {
+    while !out.is_empty()
+        && crate::hub::page_bytes::serialized_bytes(&out).unwrap_or(0) > MAX_TAGS_BYTES
+    {
         out.pop_last();
     }
     (!out.is_empty()).then_some(out)

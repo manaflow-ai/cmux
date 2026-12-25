@@ -1,9 +1,8 @@
 public import AppKit
 public import CmuxNextBrowserCore
-import CmuxNextCompat
-public import CmuxNextSidebar
+public import CmuxNextCompat
 public import Observation
-import CmuxNextWakeups
+public import CmuxNextWakeups
 
 /// The sidebar Now Playing card's source (cx-ouoxo): the browser tab that
 /// plays, in either engine, picked the way macOS Now Playing picks it

@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 public import Observation
 import CmuxNextWakeups
 
@@ -27,7 +28,7 @@ public final class SidebarLookedStore {
     public init(defaults: UserDefaults?, saveDelay: Duration = .seconds(2)) {
         self.defaults = defaults
         self.saveDelay = saveDelay
-        stamps = defaults?.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([WorkspaceID: Date].self, from: $0) } ?? [:]
+        stamps = defaults?.data(forKey: Self.key).flatMap { try? JSONCoders.decode([WorkspaceID: Date].self, from: $0) } ?? [:]
     }
 
     /// The person stopped looking at `id` at `now`.
@@ -45,7 +46,7 @@ public final class SidebarLookedStore {
         saveTimer.cancel()
         guard dirty else { return }
         dirty = false
-        guard let defaults, let data = try? JSONEncoder().encode(stamps) else { return }
+        guard let defaults, let data = try? JSONCoders.encode(stamps) else { return }
         defaults.set(data, forKey: Self.key)
     }
 

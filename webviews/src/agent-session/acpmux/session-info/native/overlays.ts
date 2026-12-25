@@ -17,6 +17,7 @@ import { useEffect } from "react";
 import { onVisualViewport, visualViewportScale } from "../../../../ui/visualViewportBox";
 import { HOST_GLASS_INERT_ATTRIBUTE, hostGlassPageZoom } from "../../../../ui/glass/hostGlass";
 import { INTERFACE_SCALE_EVENT } from "../../../../ui/interfaceScale";
+import { createSharedResizeObserver } from "../../../../ui/sharedResizeObserver";
 import { isPageHidden as pageHidden, onPageVisibilityChange } from "../../../../ui/visibleInterval";
 import { postNative } from "../../native";
 
@@ -75,6 +76,25 @@ function isElement(node: Node | EventTarget | null): node is Element {
   return node !== null && typeof (node as Node).nodeType === "number" && (node as Node).nodeType === 1;
 }
 
+function sameOverlayRects(a: readonly OverlayRect[], b: readonly OverlayRect[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.left !== y.left ||
+      x.top !== y.top ||
+      x.right !== y.right ||
+      x.bottom !== y.bottom ||
+      x.radius !== y.radius ||
+      x.zoom !== y.zoom
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Sends `post(rects)` whenever the set of shown popups or their boxes change, starting with the ones
  * already open; an empty list once none shows. Returns the stop, which sends an empty list if the
@@ -88,8 +108,8 @@ export function reportOverlays(doc: Document, post: (rects: OverlayRect[]) => vo
   const mounted = new Set<Element>();
   let frame = 0;
   let stable = 0;
-  let last = "";
-  let sent = "[]";
+  let last: OverlayRect[] | null = null;
+  let sent: OverlayRect[] = [];
   let listening = false;
 
   const isPageHidden = () => pageHidden(doc);
@@ -99,12 +119,12 @@ export function reportOverlays(doc: Document, post: (rects: OverlayRect[]) => vo
       frame = 0;
     }
   };
-  const send = (rects: OverlayRect[], text = JSON.stringify(rects)) => {
-    if (text === sent) return;
-    sent = text;
+  const send = (rects: OverlayRect[]) => {
+    if (sameOverlayRects(rects, sent)) return;
+    sent = rects;
     post(rects);
   };
-  const resize = typeof view.ResizeObserver === "function" ? new view.ResizeObserver(() => kick()) : undefined;
+  const resize = createSharedResizeObserver(() => kick());
   // Watch tracked overlays and their wrapper ancestors (e.g. Base UI's `.ui-positioner` or a
   // `[hidden]` wrapper) for style, class, hidden, or escaped-state changes without observing the
   // whole document for attribute writes.
@@ -188,10 +208,9 @@ export function reportOverlays(doc: Document, post: (rects: OverlayRect[]) => vo
         if (rect && rects.length < OVERLAY_RECTS_MAX) rects.push(rect);
       }
     }
-    const text = JSON.stringify(rects);
-    send(rects, text);
-    stable = text === last ? stable + 1 : 0;
-    last = text;
+    send(rects);
+    stable = last !== null && sameOverlayRects(rects, last) ? stable + 1 : 0;
+    last = rects;
     if (mounted.size > 0 && stable < STABLE_FRAMES) frame = view.requestAnimationFrame(measure);
   };
   function kick() {
@@ -246,8 +265,8 @@ export function reportOverlays(doc: Document, post: (rects: OverlayRect[]) => vo
     if (mounted.size === 0 && isPageHidden()) {
       cancelFrame();
       stable = 0;
-      last = "[]";
-      send([], "[]");
+      last = [];
+      send([]);
       return;
     }
     kick();
@@ -256,14 +275,14 @@ export function reportOverlays(doc: Document, post: (rects: OverlayRect[]) => vo
   const onVisibility = () => {
     if (isPageHidden()) {
       cancelFrame();
-      if (mounted.size === 0 && sent !== "[]") {
+      if (mounted.size === 0 && sent.length > 0) {
         stable = 0;
-        last = "[]";
-        send([], "[]");
+        last = [];
+        send([]);
       }
       return;
     }
-    if (mounted.size > 0 || sent !== "[]") kick();
+    if (mounted.size > 0 || sent.length > 0) kick();
   };
   const stopVisibility = onPageVisibilityChange(onVisibility, doc);
   for (const element of doc.querySelectorAll(OVERLAY_SELECTOR)) adopt(element);
@@ -280,7 +299,7 @@ export function reportOverlays(doc: Document, post: (rects: OverlayRect[]) => vo
     cancelFrame();
     mounted.clear();
     syncActiveListeners();
-    last = "";
+    last = null;
     send([]);
   };
 }

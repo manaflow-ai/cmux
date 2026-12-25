@@ -1,6 +1,7 @@
-import CmuxNextBrowser
+public import CmuxNextBrowserCore
 import Foundation
 import WebKit
+import CmuxNextCompat
 
 /// Cookie calls on the app's WebKit tabs (driver-protocol.md, `cookies.*`).
 /// The tabs use the person's persistent profiles, so a clear is scoped to
@@ -75,7 +76,7 @@ extension WebKitDriver {
                                         cookies: matched.map(BackedUpCookie.init))
         let plain: Data
         do {
-            plain = try JSONEncoder().encode(record)
+            plain = try JSONCoders.encode(record)
         } catch {
             throw DriverError(.invalid, "cookies.clear: the backup could not be encoded")
         }
@@ -114,7 +115,7 @@ extension WebKitDriver {
                 backups.pruneExpired()
                 return try backups.load(restoreID)
             }
-            guard let decoded = try? JSONDecoder().decode(CookieBackupRecord.self, from: plain) else {
+            guard let decoded = try? JSONCoders.decode(CookieBackupRecord.self, from: plain) else {
                 throw CookieBackupError("the backup \(restoreID) is damaged")
             }
             record = decoded
@@ -155,7 +156,7 @@ extension WebKitDriver {
     }
 
     /// Cookie reads with no target: the session's first tab names the profile.
-    private func anyTab(_ params: DriverParams) throws(DriverError) -> WebKitTab {
+    private func anyTab(_ params: DriverParams) throws(DriverError) -> any BrowserAutomationWebKitTab {
         if params.has("targetId") { return try target(params).0 }
         guard let tab = provider?.automationTabs(all: false).first?.tab else {
             throw DriverError(.notFound, "\(params.method): no tab to read cookies from")

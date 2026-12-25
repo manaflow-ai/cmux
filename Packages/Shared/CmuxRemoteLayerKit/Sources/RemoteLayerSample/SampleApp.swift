@@ -157,6 +157,11 @@ final class SampleView: NSView, NSTextFieldDelegate {
         logView.isVerticallyResizable = true
         logView.autoresizingMask = [.width]
         logView.setAccessibilityLabel("Event log")
+        // Names a test or an agent finds each control by, whatever its title says now.
+        for (view, name) in [(field, "field"), (button, "button"), (checkbox, "checkbox"), (slider, "slider"), (popup, "popup"),
+                             (textView, "text"), (logView, "log")] as [(NSView, String)] {
+            view.setAccessibilityIdentifier("sample.\(name)")
+        }
         logScroll.documentView = logView
         logScroll.hasVerticalScroller = true
         logScroll.borderType = .lineBorder

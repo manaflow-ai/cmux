@@ -15,7 +15,7 @@
 //! next publish. The daemon fetches at start and every hour with If-None-Match;
 //! `catalog.refresh` fetches now. A body that is too big, not valid, or of a
 //! newer major schema version never replaces the current copy. Every change
-//! is announced to every connection as `catalog.changed`.
+//! is announced to every connection that asked anything as `catalog.changed`.
 
 use cmux_json::JsonSet as _;
 
@@ -37,7 +37,7 @@ pub use schema::{Catalog, CatalogError, CatalogHarness, HarnessModel, ModelInfo}
 pub const RPC_GET: &str = "catalog.get";
 /// `catalog.refresh {}`: fetch now. Reply: [`CatalogService::summary`] plus `changed` and, when the fetch failed, `error`.
 pub const RPC_REFRESH: &str = "catalog.refresh";
-/// `catalog.changed {schemaVersion, generatedAt, source, delivery}`: sent to every connection when the catalog in use changes.
+/// `catalog.changed {schemaVersion, generatedAt, source, delivery}`: sent to every connection that made a request when the catalog in use changes.
 pub const EVENT_CHANGED: &str = "catalog.changed";
 /// How often the daemon checks for a new catalog: each check is a conditional GET that costs no
 /// body when nothing changed, so a newly published catalog shows within the hour.

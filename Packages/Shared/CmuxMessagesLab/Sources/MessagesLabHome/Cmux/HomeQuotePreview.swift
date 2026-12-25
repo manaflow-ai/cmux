@@ -102,8 +102,13 @@ struct HomeQuotePreview {
 
 extension MessagePreview.Words {
     /// The preview words in Home's language (Resources/CmuxHome.xcstrings).
-    static var home: MessagePreview.Words {
-        MessagePreview.Words(table: { CmuxStrings.previewTable($0) }, untitledTable: CmuxStrings.previewTableUntitled,
-                             image: CmuxStrings.previewImage, images: { CmuxStrings.previewImages($0) })
+    static var home: MessagePreview.Words { home(in: MessagesLabLocalization.bundle) }
+
+    /// The preview words resolved from a specific `.lproj` / resource bundle.
+    static func home(in bundle: Bundle) -> MessagePreview.Words {
+        MessagePreview.Words(table: { CmuxStrings.previewTable($0, bundle: bundle) },
+                             untitledTable: CmuxStrings.previewTableUntitled(bundle: bundle),
+                             image: CmuxStrings.previewImage(bundle: bundle),
+                             images: { CmuxStrings.previewImages($0, bundle: bundle) })
     }
 }

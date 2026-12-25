@@ -52,7 +52,7 @@ pub fn normalize_url(input: &str) -> String {
     if !trimmed.chars().any(char::is_whitespace) && trimmed.contains('.') {
         return format!("https://{trimmed}");
     }
-    format!("https://www.google.com/search?q={}", percent_encode_query(trimmed))
+    search_url(trimmed)
 }
 
 /// A scheme-looking prefix (`about:`, `mailto:`, `data:`, ...) that is
@@ -84,24 +84,23 @@ fn is_intranet_address(input: &str) -> bool {
     if authority.is_empty() || authority.contains('@') {
         return false;
     }
-    let lower = authority.to_ascii_lowercase();
-    let (host, has_port) = if let Some(rest) = lower.strip_prefix('[') {
+    let (host, has_port) = if let Some(rest) = authority.strip_prefix('[') {
         let Some((host, after)) = rest.split_once(']') else {
             return false;
         };
         match after.strip_prefix(':') {
-            None if after.is_empty() => (host.to_string(), false),
-            Some(port) if is_port(port) => (host.to_string(), true),
+            None if after.is_empty() => (host, false),
+            Some(port) if is_port(port) => (host, true),
             _ => return false,
         }
     } else {
-        match lower.split_once(':') {
-            None => (lower.clone(), false),
-            Some((host, port)) if is_port(port) => (host.to_string(), true),
+        match authority.split_once(':') {
+            None => (authority, false),
+            Some((host, port)) if is_port(port) => (host, true),
             Some(_) => return false,
         }
     };
-    if host.is_empty() || !is_non_unique_host(&host) {
+    if host.is_empty() || !is_non_unique_host(host) {
         return false;
     }
     let has_path = after_authority.starts_with('/');
@@ -116,24 +115,21 @@ fn is_non_unique_host(host: &str) -> bool {
     if host.contains(':') {
         return ["fc", "fd", "fe8", "fe9", "fea", "feb"]
             .iter()
-            .any(|prefix| host.starts_with(prefix));
+            .any(|prefix| text::starts_with_ignore_ascii_case(host, prefix));
     }
-    let labels: Vec<&str> = host.split('.').collect();
-    let octets: Vec<u8> = labels.iter().filter_map(|label| label.parse::<u8>().ok()).collect();
-    if labels.len() == 4
-        && let [first, second, _, _] = octets.as_slice()
-    {
+    if let Some([first, second, _, _]) = text::parse_ipv4_octets(host) {
         return matches!(
-            (*first, *second),
+            (first, second),
             (10, _) | (192, 168) | (169, 254) | (172, 16..=31) | (100, 64..=127)
         );
     }
-    if labels.iter().any(|label| label.is_empty()) {
-        return false;
-    }
-    if labels.len() == 1 {
-        return !host.bytes().all(|b| b.is_ascii_digit())
+    if !host.contains('.') {
+        return !host.is_empty()
+            && !host.bytes().all(|b| b.is_ascii_digit())
             && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    }
+    if host.split('.').any(str::is_empty) {
+        return false;
     }
     const SUFFIXES: [&str; 11] = [
         "local",
@@ -148,7 +144,7 @@ fn is_non_unique_host(host: &str) -> bool {
         "invalid",
         "home.arpa",
     ];
-    SUFFIXES.iter().any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
+    SUFFIXES.iter().any(|suffix| text::has_domain_suffix_ignore_ascii_case(host, suffix))
 }
 
 fn is_loopback_address(input: &str) -> bool {
@@ -161,14 +157,28 @@ fn is_loopback_address(input: &str) -> bool {
     })
 }
 
-fn percent_encode_query(input: &str) -> String {
-    let mut out = String::new();
-    for byte in input.as_bytes() {
-        match *byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(*byte as char);
+fn search_url(input: &str) -> String {
+    const PREFIX: &str = "https://www.google.com/search?q=";
+    let mut out =
+        String::with_capacity(PREFIX.len().saturating_add(input.len()).saturating_add(16));
+    out.push_str(PREFIX);
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+    while let Some(&b) = bytes.get(i) {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            let start = i;
+            i = i.saturating_add(1);
+            while bytes.get(i).is_some_and(|&next| {
+                next.is_ascii_alphanumeric() || matches!(next, b'-' | b'_' | b'.' | b'~')
+            }) {
+                i = i.saturating_add(1);
             }
-            other => text::push_percent_byte(&mut out, other),
+            if let Some(slice) = input.get(start..i) {
+                out.push_str(slice);
+            }
+        } else {
+            text::push_percent_byte(&mut out, b);
+            i = i.saturating_add(1);
         }
     }
     out

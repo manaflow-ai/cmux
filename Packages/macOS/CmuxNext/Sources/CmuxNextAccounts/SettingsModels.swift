@@ -1,6 +1,5 @@
 public import CmuxNextAgentPane
 import CmuxNextCompat
-import CmuxNextDaemonService
 public import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
@@ -62,7 +61,7 @@ public final class SettingsModels {
     @ObservationIgnored var cloudGoogleLoginAttempts: [String: ClaudeLoginAttempt] = [:]
     @ObservationIgnored var cloudGoogleLoginCancellations: Set<String> = []
     @ObservationIgnored var onCloudClaudeSignIn: (@MainActor (String) -> Void)?
-    @ObservationIgnored var presentClaudeCallback: CloudClaudeMachine.CallbackOpener?
+    @ObservationIgnored var presentClaudeCallback: CloudClaudeMachine.CallbackOpener?; @ObservationIgnored private let personOnlyMessage: @MainActor () -> String
     @ObservationIgnored var claudeLoginAttempts: [ClaudeLoginTarget: ClaudeLoginAttempt] = [:]
     @ObservationIgnored var claudeLoginCancellations: Set<ClaudeLoginTarget> = []
     nonisolated let cloudClaudeApproval: CloudClaudeApproval
@@ -141,7 +140,7 @@ public final class SettingsModels {
                 spreadSetting: (@MainActor () -> Bool)? = nil,
                 writeSpreadSetting: (@MainActor (Bool) async throws -> Void)? = nil,
                 cloudClaudeApproval: CloudClaudeApproval = CloudClaudeApproval(),
-                harnesses: SettingsHarnesses? = nil) {
+                harnesses: SettingsHarnesses? = nil, personOnlyMessage: @escaping @MainActor () -> String = { "Only you can start this, with a click or key in the page." }) {
         self.environment = environment
         self.call = call
         self.keys = keys
@@ -152,7 +151,7 @@ public final class SettingsModels {
         self.spreadSetting = spreadSetting
         self.writeSpreadSetting = writeSpreadSetting
         self.cloudClaudeApproval = cloudClaudeApproval
-        self.harnesses = harnesses
+        self.harnesses = harnesses; self.personOnlyMessage = personOnlyMessage
     }
 
     // MARK: State
@@ -422,7 +421,7 @@ public final class SettingsModels {
             return .object([:])
         }
         guard context?.userGesture == true || context?.isConfirmedUser == true else {
-            throw PageError(code: PageNativeOp.userOnlyCode, message: RefusalStrings.personOnlyFromPage)
+            throw PageError(code: PageNativeOp.userOnlyCode, message: personOnlyMessage())
         }
         switch action {
         case "order":
