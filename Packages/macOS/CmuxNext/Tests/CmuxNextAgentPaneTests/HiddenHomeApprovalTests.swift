@@ -6,10 +6,11 @@ import Testing
 
 /// Real checked Unix connections and same-connection person proof; no Home fake can allow a tool.
 @MainActor @Suite(.serialized) struct HiddenHomeApprovalTests {
-    private func fixture(proof: Bool = true) throws -> (AcpmuxApprovalAnswerer, FakeAcpmux) {
+    /// `connections`: the read and the answer share one proven connection (#88811); an unproven one is never kept.
+    private func fixture(proof: Bool = true, connections: Int = 1) throws -> (AcpmuxApprovalAnswerer, FakeAcpmux) {
         let socket = "/tmp/hha-\(UUID().uuidString.prefix(8))/acpmux.sock"
         let key = proof ? AcpmuxPersonKey.spawnKey(for: socket) : AcpmuxPersonKey.newKey()
-        let server = try FakeAcpmux(socket: socket, key: key, connections: 2)
+        let server = try FakeAcpmux(socket: socket, key: key, connections: connections)
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         try #require(proc_pidpath(getpid(), &buffer, UInt32(buffer.count)) > 0)
         let env = AcpmuxEnvironment(executable: URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath(),
@@ -29,9 +30,28 @@ import Testing
         #expect(await answerer.answerOnce(pending.approval, allow: allow, through: { bytes in bytes(); return true }))
         #expect(server.responses == [allow ? "once" : "no"])
         #expect((server.info["pending"] as? [[String: Any]])?.isEmpty == true)
-        // Every connection proves the person once. The read and the answer share one since #88811.
-        #expect(server.connections >= 1)
+        // One proof per connection.
+        #expect(server.connections == 1)
         #expect(server.methods.filter { $0 == "_acpmux/person_prove" }.count == server.connections)
+    }
+
+    /// The connection the prompt was read on is gone when the answer comes, or goes while the answer reads the prompt
+    /// again: the next one proves the person before "allow" goes out on it.
+    @Test(arguments: [false, true]) func aNewConnectionProvesThePersonAgainBeforeAllow(lostWhileReading: Bool) async throws {
+        let (answerer, server) = try fixture(connections: 2)
+        defer { server.stop() }
+        let pending = try #require(await answerer.pendingAsk(session: "local/s1", permission: "p1"))
+        #expect(server.connections == 1)
+        if lostWhileReading { server.dropsNextInfo = true } else { server.dropConnections() }
+        #expect(await answerer.answerOnce(pending.approval, allow: true, through: { bytes in bytes(); return true }))
+        #expect(server.responses == ["once"])
+        #expect(server.connections == 2)
+        let methods = server.methods
+        #expect(methods.filter { $0 == "_acpmux/person_prove" }.count == 2)
+        #expect(methods.filter { $0 == "_acpmux/permission_respond" }.count == 1)
+        let proved = try #require(methods.lastIndex(of: "_acpmux/person_prove"))
+        let answered = try #require(methods.firstIndex(of: "_acpmux/permission_respond"))
+        #expect(proved < answered, "allow went out before the new connection proved the person")
     }
 
     @Test func changedSnapshotIsNeverAnswered() async throws {
@@ -56,7 +76,7 @@ import Testing
     }
 
     @Test func unprovenAppCannotAllowAndFailureKeepsRequestPending() async throws {
-        let (answerer, server) = try fixture(proof: false)
+        let (answerer, server) = try fixture(proof: false, connections: 2)
         defer { server.stop() }
         let pending = try #require(await answerer.pendingAsk(session: "local/s1", permission: "p1"))
         #expect(!(await answerer.answerOnce(pending.approval, allow: true, through: { bytes in bytes(); return true })))
@@ -106,6 +126,10 @@ import Testing
         private var tunnelSeconds: TimeInterval = 0
         /// How long a `_acpmux/machine.tunnel.*` call takes before acpmux answers it.
         var tunnelDelay: TimeInterval { get { lock.withLock { tunnelSeconds } } set { lock.withLock { tunnelSeconds = newValue } } }
+        private var openSockets: Set<Int32> = []
+        private var dropping = false
+        /// The next `_acpmux/info` gets no answer: its connection closes instead.
+        var dropsNextInfo: Bool { get { lock.withLock { dropping } } set { lock.withLock { dropping = newValue } } }
         private let done = DispatchSemaphore(value: 0)
         private let served = DispatchGroup()
 
@@ -141,7 +165,13 @@ import Testing
             }
         }
 
+        /// Ends every open connection, as a daemon restart does.
+        func dropConnections() {
+            lock.withLock { for fd in openSockets { shutdown(fd, SHUT_RDWR) } }
+        }
+
         func stop() {
+            dropConnections() // the app keeps a proven one open
             _ = done.wait(timeout: .now() + 12)
             close(listener)
             try? FileManager.default.removeItem(atPath: directory)
@@ -172,13 +202,13 @@ import Testing
 
         /// One connection: its own proof, the shared record.
         private func serve(_ fd: Int32) {
-            defer { close(fd) }
+            defer { lock.withLock { _ = openSockets.remove(fd); close(fd) } }
             var timeout = timeval(tv_sec: 10, tv_usec: 0)
             setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
             // A reply to a client that closed fails, never kills the test process (SIGPIPE).
             var noSignal: Int32 = 1
             setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
-            lock.withLock { log.connections += 1 }
+            lock.withLock { log.connections += 1; openSockets.insert(fd) }
             var person = false
             var buffer = Data()
             var chunk = [UInt8](repeating: 0, count: 4096)
@@ -203,6 +233,7 @@ import Testing
                         person = params["proof"] as? String == Self.proof(key: key, nonce: "n-1", connection: "c-1")
                         reply["result"] = ["person": person]
                     case "_acpmux/info":
+                        if lock.withLock({ let drop = dropping; dropping = false; return drop }) { return }
                         reply["result"] = info
                     case "_acpmux/machine.tunnel.attach", "_acpmux/machine.tunnel.detach", "_acpmux/machine.tunnel.rekey":
                         // This connection's own thread: a slow platform call, as acpmux makes it.
