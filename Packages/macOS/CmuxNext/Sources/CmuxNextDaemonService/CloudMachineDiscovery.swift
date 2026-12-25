@@ -146,13 +146,12 @@ public struct CloudMachineDiscovery {
         let initial = scope()
         guard initial.allowed else { return Inventory(scope: initial, error: initial.account.signedIn ? CloudStrings.failedTitle : nil) }
         do {
-            let lists = try await withThrowingTaskGroup(of: (Int, [CloudMachine]).self) { group in
-                for (index, team) in initial.teams.enumerated() {
-                    group.addTask { @MainActor in (index, try await pages(of: team, for: initial)) }
-                }
-                var lists = initial.teams.map { _ in [CloudMachine]() }
-                for try await (index, machines) in group { lists[index] = machines }
-                return lists
+            // task-owner: this read awaits each of them in turn, and ends them all when it ends.
+            let reads = initial.teams.map { team in Task { try await pages(of: team, for: initial) } }
+            defer { for read in reads { read.cancel() } }
+            var lists: [[CloudMachine]] = []
+            for read in reads {
+                lists.append(try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() })
             }
             guard scope() == initial else { throw CancellationError() }
             return Inventory(scope: initial, lists: lists)
