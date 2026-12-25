@@ -709,7 +709,7 @@ async fn run(options: Options) -> Result<i32> {
 }
 
 /// Runs `attempt` until it ends for good, [`TRIES`] times or for `at_most`; it hands back what the
-/// next one needs only when another try can help. The last error then says what kept changing.
+/// next one needs only when another try can help. Its last error is [`KEPT_CHANGING`].
 async fn tries<S>(
     at_most: Duration,
     mut state: S,
@@ -724,16 +724,18 @@ async fn tries<S>(
             (result, _) => return result,
         };
         if n == TRIES || started.elapsed() >= at_most {
-            return Err(format!(
-                "{error}; files of the home folder kept changing while the chat started \
-                 ({kind}, {n} tries): send it again when they rest"
-            ));
+            eprintln!("remote sandbox keeper: gave up: kind={kind} tries={n}: {error}");
+            return Err(KEPT_CHANGING.into());
         }
         eprintln!("remote sandbox keeper: {REPLACED}{kind} try={n}");
         state = back;
         n += 1;
     }
 }
+
+/// What the person reads when [`run`] gave up; the line before it has the details.
+pub const KEPT_CHANGING: &str =
+    "This chat could not start because files in the home folder kept changing; try again.";
 
 /// How often [`run`] plans the sandbox before it gives up.
 const TRIES: u32 = 5;

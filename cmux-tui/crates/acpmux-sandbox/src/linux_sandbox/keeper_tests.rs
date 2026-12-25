@@ -439,8 +439,7 @@ async fn only_a_replaced_source_is_tried_again_and_only_so_often() {
         replaced()
     })
     .await;
-    let never = never.unwrap_err();
-    assert!(never.contains("kept changing while the chat started (home_file, 5 tries)"), "{never}");
+    assert_eq!(never.unwrap_err(), KEPT_CHANGING);
     assert_eq!(n, TRIES);
     // No other try once the time is over, however few there were.
     let mut n = 0;
@@ -449,7 +448,7 @@ async fn only_a_replaced_source_is_tried_again_and_only_so_often() {
         replaced()
     })
     .await;
-    assert!(late.unwrap_err().contains("(home_file, 1 tries)"));
+    assert_eq!(late.unwrap_err(), KEPT_CHANGING);
     assert_eq!(n, 1);
 }
 
