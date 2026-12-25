@@ -225,6 +225,7 @@ whether it fails on a number.
 | `AgentPaneTransportBudgets` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBudgets.swift` | none | per-unit budget at 10n and a 3x flat-cost ratio on four transport paths |
 | `BrowserChromeMemoryBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserChromeMemoryBench.swift` | none | no |
 | `BrowserChromeSwitchBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserChromeSwitchBench.swift` | none | one render per switch |
+| `CEFPumpSource0Tests` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/CEFPumpSource0Tests.swift` | none | yes: counts (0 timer syscalls for immediate work, every immediate pass delivered before the turn's commit) |
 | `CEFFasterThanRealTimeBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/CEFFasterThanRealTimeBench.swift` | none | yes: counts (120 geometry frames, 200 tab activations, no repeated background shim IPC), a virtual-clock pump over 1,000x real time, and the suite under 5 s |
 | `ChangingBytesTests` | `Packages/Shared/CmuxVNCWebRTC/Tests/CmuxVNCWebRTCTests/ChangingBytesTests.swift` | none | yes |
 | `ChatTailJSONPathBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/ChatTailJSONPathBench.swift` | `CMUX_CHAT_TAIL_BENCH` | after faster than before |
@@ -317,6 +318,7 @@ whether it fails on a number.
 | `NewTabPageAnswersBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/NewTabPageAnswersBench.swift` | none | no |
 | `RemoteDecode120HzHotPathBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextRemoteViewTests/RemoteDecode120HzHotPathBenchTests.swift` | none | no |
 | `StoreIndexRebuildPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/StoreIndexRebuildPerfTests.swift` | none | no |
+| `StoreScanLookupPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/StoreScanLookupPerfTests.swift` | none | yes: indexed lookups take less time than the linear scans they replaced, at 1,500 and 5,000 workspaces |
 | `TerminalBenchProbeAccountingTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalBenchProbeAccountingTests.swift` | none | no |
 | `WorkspaceAutoNameNewTabBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextWorkspaceNamingTests/WorkspaceAutoNameNewTabBenchTests.swift` | none | no |
 
