@@ -46,6 +46,13 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
     }
 
     func listValidateDrop(_ proposal: ListDropProposal, dragging: ListItem, over: ListItem) -> ListDropProposal? {
+        #if DEBUG
+        let validateStart = CACurrentMediaTime()
+        defer {
+            WorkspacesMetalDragHoldProbe.shared.validated(rowDrag?.gap.map { String(describing: $0) } ?? "none",
+                                                          ms: (CACurrentMediaTime() - validateStart) * 1000)
+        }
+        #endif
         guard var drag = rowDrag, let rows = itemsWithout(drag) else {
             clearDropLine()
             return nil

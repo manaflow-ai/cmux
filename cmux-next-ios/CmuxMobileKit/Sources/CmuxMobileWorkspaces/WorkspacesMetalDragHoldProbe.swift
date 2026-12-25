@@ -73,8 +73,18 @@ import os
             busy.append((wokeAt, now))
             if busy.count > 32 { busy.removeFirst(busy.count - 32) }
         }
-        guard turn > 0.08 else { return }
         let oldDrags = (oldList as? UICollectionView)?.hasActiveDrag == true
+        if dragging || oldDrags, turn >= 0.008 {
+            // Every main turn of 8 ms or more mid-drag, either list, with the host's work in it: the pinned clip's
+            // card stood still two refreshes at a row crossing in the Metal list (2977f00d), one in the UIKit list's.
+            let woke = wokeAt
+            let inside = spans.filter { $0.start >= woke && $0.start < now }
+                .map { "\($0.name) \(String(format: "%.1f", $0.ms))ms@\(Int((($0.start - woke) * 1000).rounded()))" }
+            let line = "DRAG-TURN list=\(oldDrags ? "old" : "metal") at=\(String(format: "%.4f", woke)) "
+                + "ms=\(String(format: "%.1f", turn * 1000)) host=[\(inside.joined(separator: "; "))]"
+            log.notice("\(line, privacy: .public)")
+        }
+        guard turn > 0.08 else { return }
         if dragging || oldDrags {
             let line = "MAIN-HOLD list=\(oldDrags ? "old" : "metal") busy=\(Int((turn * 1000).rounded()))ms"
             log.notice("\(line, privacy: .public)")
@@ -101,10 +111,23 @@ import os
         return result
     }
 
+    /// A drop place the Metal list validated mid-drag: its gap and how long the validation took.
+    func validated(_ gap: String, ms: Double) {
+        guard dragging else { return }
+        let line = "DRAG-VALIDATE at=\(String(format: "%.4f", CACurrentMediaTime())) ms=\(String(format: "%.1f", ms)) gap=\(gap)"
+        log.notice("\(line, privacy: .public)")
+    }
+
     /// A frame was drawn: logs the gap before it when a drag lost frames.
-    func drawn(steps: ListFrameSteps, cpuMs: Double, dragging isDragging: Bool) {
+    func drawn(steps: ListFrameSteps, cpuMs: Double, dragging isDragging: Bool, pointer: CGFloat? = nil) {
         let now = CACurrentMediaTime()
         let from = lastDrawn
+        if isDragging {
+            let y = pointer.map { String(format: "%.1f", $0) } ?? "-"
+            let line = "DRAG-FRAME at=\(String(format: "%.4f", now)) y=\(y) cpu=\(String(format: "%.1f", cpuMs))ms "
+                + steps.named.filter { $0.1 >= 0.5 }.map { "\($0.0)=\(String(format: "%.1f", $0.1))" }.joined(separator: " ")
+            log.notice("\(line, privacy: .public)")
+        }
         defer {
             lastDrawn = now
             dragging = isDragging

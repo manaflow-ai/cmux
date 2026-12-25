@@ -729,7 +729,7 @@ final class WorkspacesMetalController: NSObject {
         if let list {
             let stats = list.surface.stats
             WorkspacesMetalDragHoldProbe.shared.drawn(steps: stats.lastSteps, cpuMs: stats.lastCpuMs,
-                                                      dragging: list.engine.isDragging)
+                                                      dragging: list.engine.isDragging, pointer: list.engine.dragPointer?.y)
         }
         #endif
         releaseTapPress()
