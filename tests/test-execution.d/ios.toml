@@ -165,6 +165,10 @@ path = "tests/test_ios_live_pair_selfheal.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_live_pair_targets_trim.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_mobile_core_linux_only.py"
 lane = "linux-guard"
 
