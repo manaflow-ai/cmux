@@ -380,6 +380,8 @@ describe("TanStackTranscript chat-switch batch measurement & spacer sync", () =>
     const scope = globalThis as Record<string, unknown>;
     let rafId = 0;
     const rafQueue = new Map<number, FrameRequestCallback>();
+    let timerId = 0;
+    const timerQueue = new Map<number, () => void>();
     const flushFrames = async () => {
       for (let pass = 0; pass < 4 && rafQueue.size > 0; pass += 1) {
         const pending = [...rafQueue.values()];
@@ -387,6 +389,16 @@ describe("TanStackTranscript chat-switch batch measurement & spacer sync", () =>
         await act(async () => {
           for (const cb of pending) cb(performance.now());
         });
+      }
+    };
+    const flushTimers = async () => {
+      for (let pass = 0; pass < 4 && timerQueue.size > 0; pass += 1) {
+        const pending = [...timerQueue.values()];
+        timerQueue.clear();
+        await act(async () => {
+          for (const cb of pending) cb();
+        });
+        await flushFrames();
       }
     };
     const replacements: Record<string, unknown> = {
@@ -408,6 +420,14 @@ describe("TanStackTranscript chat-switch batch measurement & spacer sync", () =>
       },
       cancelAnimationFrame: (id: number) => {
         rafQueue.delete(id);
+      },
+      setTimeout: (cb: () => void) => {
+        const id = ++timerId;
+        timerQueue.set(id, cb);
+        return id as unknown as ReturnType<typeof setTimeout>;
+      },
+      clearTimeout: (id: ReturnType<typeof setTimeout>) => {
+        timerQueue.delete(id as unknown as number);
       },
       IS_REACT_ACT_ENVIRONMENT: true,
     };
@@ -489,12 +509,13 @@ describe("TanStackTranscript chat-switch batch measurement & spacer sync", () =>
       const spacer = stage.querySelector<HTMLElement>(".acpmux-spacer")!;
       const initialHeight = parseFloat(spacer.style.height);
 
-      // Wait past TAIL_ROOM_QUIET_MS (600ms): if phantom tailRoomHold was created, the spacer
-      // would shrink and lower the transcript after the quiet timer expires.
-      await new Promise((resolve) => setTimeout(resolve, 750));
-      await flushFrames();
+      // Flush any scheduled quiet-drop timers (e.g. TAIL_ROOM_QUIET_MS): if phantom tailRoomHold
+      // was created, the spacer would shrink and lower the transcript once those timers fire.
+      await flushTimers();
       const settledHeight = parseFloat(spacer.style.height);
       expect(Math.abs(initialHeight - settledHeight)).toBeLessThanOrEqual(2);
+      // 13 rows x 32px real height + gaps/insets should stay compact, never padded by 100+ px of phantom hold.
+      expect(settledHeight).toBeLessThan(900);
     } finally {
       await act(async () => root.unmount());
       stage.remove();
