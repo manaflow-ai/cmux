@@ -91,6 +91,10 @@ const PENDING_BYTES: usize = 64 << 20;
 const CIRCUIT_WAIT: Duration = Duration::from_secs(30);
 /// The bound on that answer's line.
 const CIRCUIT_REPLY_BYTES: u64 = 64 * 1024;
+/// How long the daemon may take to say what it serves, before the circuit is asked for anyway.
+const HELLO_WAIT: Duration = Duration::from_secs(2);
+/// The bound on that hello's reply.
+const HELLO_REPLY_BYTES: u64 = 1024 * 1024;
 
 /// The one line a daemon sends before a held-pipe stream's bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -775,9 +779,43 @@ async fn carry_dial(
     }
 }
 
+/// Whether the daemon at `socket` says it serves no circuits: its capabilities name neither
+/// `remote-circuit-v1` nor, for a daemon from before that id, `remote-pipe-v1` (every build that
+/// has the method lists it). A daemon that gives no list is asked, as before the id.
+async fn serves_no_circuits(socket: &Path) -> bool {
+    use crate::capabilities::{REMOTE_CIRCUIT, REMOTE_PIPE};
+    let hello = async {
+        let mut conn = BufReader::new(UnixStream::connect(socket).await.ok()?);
+        let request = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": crate::rpc::method::INITIALIZE,
+            "params": {"protocolVersion": 1, "clientInfo": {"name": "acpmux-pipe-host"}},
+        });
+        conn.get_mut().write_all(format!("{request}\n").as_bytes()).await.ok()?;
+        let mut limited = conn.take(HELLO_REPLY_BYTES);
+        let mut line = Vec::new();
+        while limited.read_until(b'\n', &mut line).await.ok()? > 0 {
+            let said: serde_json::Value = serde_json::from_slice(&line).ok()?;
+            if said.get("id").and_then(serde_json::Value::as_u64) == Some(1) {
+                return said.pointer("/result/_meta/acpmux/capabilities")?.as_array().cloned();
+            }
+            line.clear();
+        }
+        None
+    };
+    match tokio::time::timeout(HELLO_WAIT, hello).await {
+        Ok(Some(ids)) => !ids.iter().any(|id| id == REMOTE_CIRCUIT || id == REMOTE_PIPE),
+        _ => false,
+    }
+}
+
 /// A new circuit stream for `dial`, from whichever daemon serves its socket now: the
 /// `_acpmux/remote.circuit` request, its one-line answer, then the stream's bytes.
 pub async fn circuit(dial: &Dial) -> Result<BufReader<UnixStream>, String> {
+    if serves_no_circuits(&dial.daemon).await {
+        return Err("the daemon does not serve circuits".into());
+    }
     let conn = tokio::time::timeout(CIRCUIT_WAIT, UnixStream::connect(&dial.daemon))
         .await
         .map_err(|_| "the daemon socket: no answer".to_string())?

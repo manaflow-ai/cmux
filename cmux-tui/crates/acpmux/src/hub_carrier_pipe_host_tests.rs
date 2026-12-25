@@ -659,3 +659,69 @@ async fn a_dialed_pipe_lives_through_its_dialing_daemon_restarting() {
     eprintln!("dial side: {seed} seeds, {} cut", cut.len());
     assert!(cut.is_empty(), "held pipes cut by their dialing daemon's restart: {}", cut.join("; "));
 }
+
+/// A daemon at `socket` that lists `ids` (None: it knows no `initialize`) and serves a circuit only
+/// if `serves`; the methods it was asked, in order.
+fn listing_daemon(
+    socket: &Path,
+    ids: Option<&'static [&'static str]>,
+    serves: bool,
+) -> Arc<StdMutex<Vec<String>>> {
+    let listener = UnixListener::bind(socket).unwrap();
+    let asked = Arc::new(StdMutex::new(Vec::new()));
+    let seen = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((conn, _)) = listener.accept().await {
+            let mut conn = BufReader::new(conn);
+            let mut line = String::new();
+            conn.read_line(&mut line).await.unwrap();
+            let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+            let method = request["method"].as_str().unwrap().to_owned();
+            let result = match (method.as_str(), ids) {
+                ("initialize", Some(ids)) => {
+                    Some(serde_json::json!({"_meta": {"acpmux": {"capabilities": ids}}}))
+                }
+                ("_acpmux/remote.circuit", _) if serves => Some(serde_json::json!({})),
+                _ => None,
+            };
+            seen.lock().unwrap().push(method);
+            let reply = match result {
+                Some(result) => serde_json::json!({"jsonrpc": "2.0", "id": 1, "result": result}),
+                None => serde_json::json!({
+                    "jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": "no"},
+                }),
+            };
+            conn.get_mut().write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+        }
+    });
+    asked
+}
+
+/// The dial host asks for a circuit only where the daemon announces it, still gets one from the
+/// daemons that serve it without the id (#85974 up to `remote-circuit-v1`), and asks a daemon that
+/// says nothing, as it always did.
+#[tokio::test]
+async fn a_circuit_is_asked_only_of_a_daemon_that_serves_them() {
+    const CIRCUIT: &str = "_acpmux/remote.circuit";
+    let cases: [(&str, Option<&'static [&'static str]>, bool, Result<(), &str>); 5] = [
+        ("announced", Some(&["acpmux-v1", "remote-pipe-v1", "remote-circuit-v1"]), true, Ok(())),
+        ("serves it unannounced", Some(&["acpmux-v1", "remote-pipe-v1"]), true, Ok(())),
+        ("no list", None, true, Ok(())),
+        (
+            "older than the method",
+            Some(&["acpmux-v1", "remote-pipe-v1"]),
+            false,
+            Err("the daemon refused the circuit: no"),
+        ),
+        ("no carrier", Some(&["acpmux-v1"]), true, Err("the daemon does not serve circuits")),
+    ];
+    for (name, ids, serves, want) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("d.sock");
+        let asked = listing_daemon(&socket, ids, serves);
+        let got = circuit(&Dial::new(socket, serde_json::json!({}))).await.map(|_| ());
+        assert_eq!(got, want.map_err(str::to_owned), "{name}");
+        let circuits = asked.lock().unwrap().iter().filter(|m| *m == CIRCUIT).count();
+        assert_eq!(circuits, usize::from(name != "no carrier"), "{name}");
+    }
+}
