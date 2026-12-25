@@ -123,6 +123,20 @@ import Testing
         #expect(read() == others[1].id, "kept \(read()) after the app's density changed")
     }
 
+    /// Only a change of scope arms a registration again; reads in the same scope keep the one they have.
+    @Test func onlyAChangeOfScopeArmsAgain() {
+        let app = DesignSettings.shared.densityTokens
+        let scoped = DensityPreset.allCases.map(\.tokens).first { $0.id != app.id }!
+        let memo = TokenMemo<String>()
+        let read = { memo.value { Metrics.tokens.id } }
+        for _ in 0..<10 { #expect(read() == app.id) }
+        #expect(memo.computes == 1 && memo.armings == 1)
+        DensityTokens.$scoped.withValue(scoped) { for _ in 0..<10 { #expect(read() == scoped.id) } }
+        #expect(memo.computes == 2 && memo.armings == 2)
+        for _ in 0..<10 { #expect(read() == app.id) }
+        #expect(memo.computes == 3 && memo.armings == 3)
+    }
+
     @Test func aScopedDensityIsNeverKept() {
         let memo = TokenMemo<String>()
         #expect(memo.value { Metrics.tokens.id } == DesignSettings.shared.densityTokens.id)
