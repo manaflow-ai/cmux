@@ -89,8 +89,94 @@ def _delta32(last: int, first: int) -> int:
     return (last - first) & 0xFFFFFFFF
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+try:
+    _PAGE_KIB = os.sysconf("SC_PAGESIZE") // 1024
+except (AttributeError, OSError, ValueError):
+    _PAGE_KIB = 4
+
+
+def _linux_process_table(proc: str = "/proc") -> list[tuple[int, int, str]] | None:
+    try:
+        entries = os.scandir(proc)
+    except OSError:
+        return None
+    rows: list[tuple[int, int, str]] = []
+    with entries as it:
+        for entry in it:
+            name = entry.name
+            if not name.isdigit():
+                continue
+            pdir = entry.path
+            try:
+                with open(os.path.join(pdir, "stat"), "rb") as fh:
+                    raw_stat = fh.read(512)
+            except OSError:
+                continue
+            lparen = raw_stat.find(b"(")
+            rparen = raw_stat.rfind(b")")
+            if lparen < 0 or rparen < 0:
+                continue
+            parts = raw_stat[rparen + 1:].split()
+            if len(parts) < 2:
+                continue
+            try:
+                ppid = int(parts[1])
+            except ValueError:
+                continue
+            cmd = ""
+            try:
+                with open(os.path.join(pdir, "cmdline"), "rb") as fh:
+                    raw_cmd = fh.read()
+                if raw_cmd:
+                    cmd = raw_cmd.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "surrogateescape").strip()
+            except OSError:
+                pass
+            if not cmd:
+                comm = raw_stat[lparen + 1:rparen].decode("utf-8", "surrogateescape")
+                cmd = f"[{comm}]" if comm else ""
+            if cmd:
+                rows.append((int(name), ppid, cmd))
+    return rows
+
+
+def _linux_resident_mb(proc: str = "/proc") -> dict[int, float] | None:
+    try:
+        entries = os.scandir(proc)
+    except OSError:
+        return None
+    found: dict[int, float] = {}
+    page_kib = _PAGE_KIB
+    with entries as it:
+        for entry in it:
+            name = entry.name
+            if not name.isdigit():
+                continue
+            try:
+                with open(os.path.join(entry.path, "stat"), "rb") as fh:
+                    raw_stat = fh.read(1024)
+            except OSError:
+                continue
+            rparen = raw_stat.rfind(b")")
+            if rparen < 0:
+                continue
+            parts = raw_stat[rparen + 1:].split()
+            if len(parts) < 22:
+                continue
+            try:
+                rss_pages = int(parts[21])
+            except ValueError:
+                continue
+            found[int(name)] = round((rss_pages * page_kib) / 1024, 1)
+    return found
+
+
 def process_table():
-    out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        rows = _linux_process_table()
+        if rows is not None:
+            return rows
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=10).stdout
     rows = []
     for line in out.splitlines():
         parts = line.strip().split(None, 2)
@@ -100,8 +186,12 @@ def process_table():
 
 
 def resident_mb() -> dict[int, float]:
-    """RSS in MB per pid, from one `ps` call (phys_footprint is the budgeted number; RSS is context)."""
-    out = subprocess.run(["ps", "-axo", "pid=,rss="], capture_output=True, text=True).stdout
+    """RSS in MB per pid, from /proc (Linux) or one `ps` call (macOS)."""
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        found = _linux_resident_mb()
+        if found is not None:
+            return found
+    out = subprocess.run(["ps", "-axo", "pid=,rss="], capture_output=True, text=True, timeout=10).stdout
     found = {}
     for line in out.splitlines():
         parts = line.split()

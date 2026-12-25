@@ -86,11 +86,21 @@ def dir_bytes(root: Path, rel: str) -> int:
     if base.is_file():
         return base.stat().st_size
     n = 0
-    for dirpath, _dirs, files in os.walk(base):
-        for f in files:
-            p = Path(dirpath) / f
-            if not p.is_symlink():
-                n += p.stat().st_size
+    stack = [os.fspath(base)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif not entry.is_symlink():
+                            n += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return n
 
 
