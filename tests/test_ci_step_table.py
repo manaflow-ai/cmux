@@ -4159,9 +4159,9 @@ class IosJobTest(unittest.TestCase):
                 self.assertFalse([v for v in ci_steps.EVENT_VARS if v in step.run])
         # The same inputs (bar the simulator leg's own helpers and the pool phone's script), so the macOS leg routes exactly when the simulator leg does; ios-kit also reads the
         # macOS leg's verdict through the helper, and runs its measured tests alone after the rest (T43).
-        self.assertEqual(set(kit.inputs) - set(macos.inputs), {"scripts/ci/ios_macos_leg.py", "scripts/ci/ios-sim-linux-test.sh",
-                                                               "scripts/ci/ios_kit_measured_alone.py"})
-        self.assertEqual(set(macos.inputs) - set(kit.inputs), set())
+        self.assertEqual(set(kit.inputs) - set(macos.inputs), {"scripts/ci/ios_macos_leg.py", "scripts/ci/github_refusal.py",
+                                                               "scripts/ci/ios-sim-linux-test.sh", "scripts/ci/ios_kit_measured_alone.py"})
+        self.assertEqual(set(macos.inputs) - set(kit.inputs), {"scripts/ci/hung_test_watchdog.py"})
         self.assertEqual(kit.ignore, macos.ignore)
         # The ordering rule both legs had in one step: a red macOS leg skips the simulator and fails ios-kit.
         self.assertEqual(kit.run.count("python3 -I scripts/ci/ios_macos_leg.py state"), 2)

@@ -89,15 +89,18 @@ public nonisolated struct AgentPaneRemoteApprovals: Sendable {
         /// That machine's cmux-tui answered `agent_session.needs_keyed_start` with
         /// `safe_to_restart` (cx-0w0jj): restart now.
         case daemonSaidSafe
+        /// It answered that agents run there: the app reads the acpmux status and hands them over to
+        /// a keyed run only when no other client's key is lost.
+        case agentsRunning
         /// A cmux-tui without `agent-session-start-keyed-reason-v1`: the app reads the acpmux
         /// status itself (cx-oa6ah). Remove when the oldest supported cmux-tui has the capability.
         case checkStatus
     }
 
-    /// The keyed restart before a new chat starts there, only when that machine's agent daemon
-    /// runs no agent (none to hand off, cx-oa6ah): true when this app's key is then bound. A
-    /// daemon with live agents is left as it is; its Allow then shows the restart notice, and only
-    /// the person's click restarts it. Nil where the app cannot tell.
+    /// The keyed restart before a new chat starts there: true when this app's key is then bound.
+    /// Live agents are handed over to the new run, as after an install. A daemon that holds another
+    /// client's key while agents run is left as it is; its Allow then shows the restart notice, and
+    /// only the person's click restarts it. Nil where the app cannot tell.
     public let prepare: (@Sendable (Preparation) async -> Bool)?
 
     public init(machineID: String, label: String, restart: @escaping @Sendable () async -> Failure?,

@@ -38,34 +38,80 @@ pub fn package_installs(command: &str) -> Vec<PackageInstall> {
     out
 }
 
+/// Fast sound pre-filter: returns `false` only when `src` provably cannot invoke
+/// any tracked package manager (`pip`, `uv`, `npm`, `pnpm`, `yarn`, `bun`, `cargo`,
+/// `go`, `apt`, `brew`, `gem`), skipping full shell lexing on ordinary commands.
+fn might_invoke_manager(src: &str) -> bool {
+    let bytes = src.as_bytes();
+    let mut i = 0usize;
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            b'\\' => return true,
+            b'\'' | b'"' => {
+                let prev_word = i
+                    .checked_sub(1)
+                    .and_then(|p| bytes.get(p))
+                    .is_some_and(|&c| !is_delim_or_space(c));
+                let next_word =
+                    bytes.get(i.saturating_add(1)).is_some_and(|&c| !is_delim_or_space(c));
+                if prev_word && next_word {
+                    return true;
+                }
+            }
+            b'p' if bytes.get(i..i.saturating_add(3)) == Some(b"pip") => return true,
+            b'u' if bytes.get(i..i.saturating_add(2)) == Some(b"uv") => return true,
+            b'n' if bytes.get(i..i.saturating_add(3)) == Some(b"npm") => return true,
+            b'y' if bytes.get(i..i.saturating_add(4)) == Some(b"yarn") => return true,
+            b'b' if bytes.get(i..i.saturating_add(3)) == Some(b"bun")
+                || bytes.get(i..i.saturating_add(4)) == Some(b"brew") =>
+            {
+                return true;
+            }
+            b'c' if bytes.get(i..i.saturating_add(5)) == Some(b"cargo") => return true,
+            b'g' if bytes.get(i..i.saturating_add(2)) == Some(b"go")
+                || bytes.get(i..i.saturating_add(3)) == Some(b"gem") =>
+            {
+                return true;
+            }
+            b'a' if bytes.get(i..i.saturating_add(3)) == Some(b"apt") => return true,
+            _ => {}
+        }
+        i = i.saturating_add(1);
+    }
+    false
+}
+
+#[inline]
+fn is_delim_or_space(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b';' | b'&' | b'|' | b'(' | b')' | b'<' | b'>')
+}
+
 fn script(src: &str, depth: usize, out: &mut Vec<PackageInstall>) {
-    if depth > MAX_DEPTH {
+    if depth > MAX_DEPTH || !might_invoke_manager(src) {
         return;
     }
     let Ok(tokens) = lex::lex(src) else { return };
-    let mut words: Vec<String> = Vec::new();
-    for token in tokens {
+    let mut argv: Vec<&str> = Vec::with_capacity(8);
+    for token in &tokens {
         match token {
             Token::Word(word) => {
                 for sub in &word.subs {
-                    script(sub, depth.saturating_add(1), out);
+                    script(sub.as_ref(), depth.saturating_add(1), out);
                 }
-                words.push(word.text);
+                argv.push(word.text.as_ref());
             }
             Token::Redirect { .. } => {}
             Token::Separator | Token::Background => {
-                simple(&words, depth, out);
-                words.clear();
+                if !argv.is_empty() {
+                    command(&argv, depth, out);
+                    argv.clear();
+                }
             }
         }
     }
-    simple(&words, depth, out);
-}
-
-/// One simple command: assignments and wrappers first, then the command.
-fn simple(words: &[String], depth: usize, out: &mut Vec<PackageInstall>) {
-    let argv: Vec<&str> = words.iter().map(String::as_str).collect();
-    command(&argv, depth, out);
+    if !argv.is_empty() {
+        command(&argv, depth, out);
+    }
 }
 
 fn command(argv: &[&str], depth: usize, out: &mut Vec<PackageInstall>) {
