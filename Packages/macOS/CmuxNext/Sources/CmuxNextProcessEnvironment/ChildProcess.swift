@@ -315,10 +315,12 @@ package enum ChildProcessError: Error, Sendable, CustomStringConvertible {
 }
 
 /// Splits a byte stream into newline-terminated UTF-8 lines.
-final class LineSplitter: Sendable {
+package final class LineSplitter: Sendable {
     private let buffer = Mutex(Data())
 
-    func append(_ data: Data) -> [String] {
+    package init() {}
+
+    package func append(_ data: Data) -> [String] {
         buffer.withLock { buffer in
             buffer.append(data)
             var lines: [String] = []

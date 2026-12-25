@@ -4,10 +4,6 @@ package import CmuxNextDaemon
 package import CmuxNextSettings
 import Foundation
 
-/// What ``AttentionBanners`` reads from the app's notification service: the `notifications.*`
-/// preferences, the shared sound gate, the system notifier, and the facts about a tab that only
-/// the app's windows and machines know.
-@MainActor
 /// One connected daemon's identity and store for attention banner lookup.
 package struct AttentionDaemonRef {
     package let machineID: String
@@ -19,6 +15,10 @@ package struct AttentionDaemonRef {
     }
 }
 
+/// What ``AttentionBanners`` reads from the app's notification service: the `notifications.*`
+/// preferences, the shared sound gate, the system notifier, and the facts about a tab that only
+/// the app's windows and machines know.
+@MainActor
 package protocol AttentionBannerHost: AnyObject {
     var preferences: NotificationPreferences { get }
     var soundGate: NotificationSoundGate { get }

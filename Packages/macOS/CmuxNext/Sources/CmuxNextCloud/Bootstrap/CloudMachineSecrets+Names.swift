@@ -1,4 +1,4 @@
-import CmuxNextCompat
+import CmuxNextCompat; public import CmuxNextProcessEnvironment
 public import Foundation
 
 extension CloudMachineSecrets {
