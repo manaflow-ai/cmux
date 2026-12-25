@@ -310,7 +310,12 @@ git -C "$O" add scripts/ci/ci_steps.py
 oc "land-gate router"
 tip=$(git -C "$O" rev-parse HEAD)
 git -C "$O" checkout -q --detach "$head"
-out=$( (cd "$O" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k /bin/bash "$SCRIPT" land-gates "$tip") 2>&1) || fail "land-gates failed: $out"
+# Keep lg_newer_tip offline (same insteadOf redirect as the unfetchable-BASE check above): $O has no origin remote,
+# so without this redirect lg_newer_tip resolves the default github.com/manaflow-ai/cmux.git and clones full history
+# into $O only to discard it when merge-base --is-ancestor fails.
+out=$( (cd "$O" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k \
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$TMP/no-such-repo/.insteadOf" GIT_CONFIG_VALUE_0=https://github.com/ \
+  /bin/bash "$SCRIPT" land-gates "$tip") 2>&1) || fail "land-gates failed: $out"
 checkout_commit=$(sed -n 's/^land-gate checkout: commit=\([0-9a-f]*\) .*/\1/p' < <(printf '%s\n' "$out"))
 [[ -n "$checkout_commit" ]] || fail "missing land-gate checkout identity: $out"
 checkout_tree=$(git -C "$O" rev-parse "${checkout_commit}^{tree}")
