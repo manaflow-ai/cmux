@@ -14,7 +14,7 @@ type Mode = "pass" | "dead" | { slowMs: number };
 let modes: Mode[] = [];
 let always: Mode = "pass";
 /** The machine connections since the last reset, and whether the control plane still keeps each. */
-let links: { socket: Socket; open: boolean }[] = [];
+let links: { socket: Socket; open: boolean; lost?: "toAgent" | "toPlane" }[] = [];
 const reset = (next: Mode[], rest: Mode = "pass") => {
   modes = next;
   always = rest;
@@ -28,7 +28,7 @@ const proxyTo = (port: number): Server =>
     c.on("close", () => up.destroy());
     c.once("data", (head: Buffer) => {
       up.write(head);
-      const link = { socket: c, open: true };
+      const link: (typeof links)[number] = { socket: c, open: true };
       const mode = /^GET \/v1\/machine[/?]/.test(head.toString("latin1")) ? (links.push(link), modes.shift() ?? always) : "pass";
       c.on("close", () => (link.open = false));
       if (mode === "dead") {
@@ -41,8 +41,8 @@ const proxyTo = (port: number): Server =>
         return;
       }
       const back = typeof mode === "object" ? mode.slowMs : 0;
-      c.on("data", (d) => up.write(d));
-      up.on("data", (d) => void (back ? setTimeout(() => c.write(d), back) : c.write(d)));
+      c.on("data", (d) => void (link.lost !== "toPlane" && up.write(d)));
+      up.on("data", (d) => void (link.lost === "toAgent" || (back ? setTimeout(() => c.write(d), back) : c.write(d))));
       up.on("close", () => void (back ? setTimeout(() => c.destroy(), back) : c.destroy()));
     });
   });
@@ -101,6 +101,21 @@ test("a path where every connection is slower than the first gap still links", a
   const t = await api.startThread({ prompt: `Reply with exactly: ${said}` });
   await settled(t.id, 1, said);
 }, 60_000);
+
+// A machine that wakes may dial twice in a moment: a message that went out on the first link reached nobody. `toPlane`:
+// the message arrived and only the agent's word for it was lost, so what is sent again must not run a second turn.
+for (const lost of ["toAgent", "toPlane"] as const)
+  test(`a message sent on a link that is then replaced is answered, once (lost: ${lost})`, async () => {
+    reset([]);
+    const t = await api.startThread({ prompt: "Reply with exactly: one" });
+    const link = links.findLast((l) => l.open)!;
+    link.lost = lost;
+    await api.call("POST", `/v1/threads/${t.id}/prompt`, { text: "Reply with exactly: two" });
+    await Bun.sleep(200); // it is on the link
+    link.socket.destroy();
+    await until(async () => (await count(t.id, "turn_end")) === 2, 15_000);
+    await settled(t.id, 2, "onetwo");
+  }, 60_000);
 
 test("a link lost in the middle of a turn, then one that opens and carries nothing: no message is lost or doubled", async () => {
   reset([]);

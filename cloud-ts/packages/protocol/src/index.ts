@@ -185,7 +185,9 @@ export type LinkSeq = [epoch: string, n: number];
 
 // ---- machine agent -> control plane ----
 export type FromMachine =
-  | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[] }
+  // `promptOnce`: this agent takes a prompt id once and says so (`session.prompt.got`), so a prompt may be sent again.
+  | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[]; promptOnce?: boolean }
+  | { op: "session.prompt.got"; promptId: string }
   | { op: "warm"; warm: Partial<Record<AgentKind, number>>; harnesses?: HarnessInfo[] }
   // `cwd`: the folder the session works in on the machine (a chat with no folder gets one of its own).
   | { op: "session.ready"; sessionId: string; warmHit: boolean; ms: number; acpSessionId?: string; cwd?: string; options?: SessionOptions; resumed?: boolean; seq?: LinkSeq }

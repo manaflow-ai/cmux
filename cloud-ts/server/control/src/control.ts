@@ -34,6 +34,8 @@ type Link = {
   harnesses?: HarnessInfo[];
   /** When the machine last sent anything on this link. */
   lastRx?: number;
+  /** Its agent takes a prompt id once and says when it has it: a prompt sent on this link may be sent again. */
+  promptOnce?: boolean;
   /** Close the socket (a link gone silent). */
   close?(): void;
 };
@@ -142,6 +144,8 @@ export type ResumeMarks = Partial<Record<"vm_started" | "provider_resumed" | "li
 /** What asked for the wake: a prompt, a person typing in a chat, another chat action, or the machine itself (exec, terminal, files, API). */
 export type ResumeVia = "prompt" | "typing" | "thread" | "machine";
 export type ResumeSample = { at: number; machineId: string; threadId: string | null; via: ResumeVia; ready_ms: number; marks: ResumeMarks };
+/** How long after it was sent a prompt no agent took is still sent again on the machine's next link. */
+const PROMPT_AGAIN_MS = 120_000;
 type Wake = { at: number; t0: number; via: ResumeVia; threadId: string | null; promptId?: string; marks: ResumeMarks };
 /** A wake not done in this long is not a resume time (the prompt failed, the machine never came back): dropped. */
 const WAKE_SAMPLE_MAX_MS = 10 * 60_000;
@@ -185,6 +189,16 @@ export class Control {
    * is not lost.
    */
   private pendingStart = new Map<string, { machineId: string; msg: Extract<ToMachine, { op: "session.start" }>; sends: number }>();
+  /**
+   * The prompts sent on a link and not yet taken by the machine's agent, by prompt id. Memory only. An agent that wakes
+   * may dial twice in a moment (its clock is set forward just after its first dial, and that link then looks old), and
+   * what went out on the first link reached nobody: the chat waited for an answer that never came. So the link that
+   * comes next gets them again. Only for an agent that takes a prompt id once (`Link.promptOnce`).
+   */
+  private pendingPrompt = new Map<
+    string,
+    { threadId: string; machineId: string; on: Link; at: number; msg: Extract<ToMachine, { op: "session.prompt" }>; sends: number }
+  >();
   private startSweep: (() => void) | null = null;
   private threads = new Map<string, ThreadInfo>();
   private bySession = new Map<string, string>(); // sessionId -> threadId
@@ -747,6 +761,7 @@ export class Control {
     this.lastHarnesses.delete(id);
     this.o.store.sql.run("DELETE FROM link_seq WHERE machine_id = ?", id);
     for (const [tid, p] of this.pendingStart) if (p.machineId === id) this.pendingStart.delete(tid);
+    for (const [pid, p] of this.pendingPrompt) if (p.machineId === id) this.pendingPrompt.delete(pid);
     this.setMachine(m, { state: "deleted" });
     this.machines.delete(id);
     // Its chats ended with it: each says so, where the person reads it when they open the chat again.
@@ -1110,6 +1125,7 @@ export class Control {
     switch (msg.op) {
       case "hello": {
         link.warm = msg.warm;
+        link.promptOnce = msg.promptOnce === true;
         if (msg.harnesses) this.heardHarnesses(machineId, link, msg.harnesses);
         this.log(`machine ${machineId} link up${msg.bootMs !== undefined ? ` (agent up ${msg.bootMs} ms)` : ""}`);
         this.links.set(machineId, link);
@@ -1125,8 +1141,12 @@ export class Control {
             o.on = link;
           }
         this.resendStarts(machineId, link);
+        this.resendPrompts(machineId, link);
         return;
       }
+      case "session.prompt.got":
+        this.pendingPrompt.delete(msg.promptId);
+        return;
       case "warm":
         link.warm = msg.warm;
         if (msg.harnesses) this.heardHarnesses(machineId, link, msg.harnesses);
@@ -1674,6 +1694,22 @@ export class Control {
     }
   }
 
+  /** A machine linked (again): the prompts that went out on an earlier link and were not taken go again, in order. */
+  private resendPrompts(machineId: string, link: Link) {
+    for (const [pid, p] of this.pendingPrompt) {
+      if (p.machineId !== machineId || p.on === link) continue;
+      // Too old: the person has long seen no answer, and a turn that starts by itself now would surprise them.
+      if (!link.promptOnce || p.sends >= 4 || Date.now() - p.at > PROMPT_AGAIN_MS) {
+        this.pendingPrompt.delete(pid);
+        continue;
+      }
+      p.sends++;
+      p.on = link;
+      this.log(`machine ${machineId} linked again before it took prompt ${pid}: sent again`);
+      link.send(p.msg);
+    }
+  }
+
   /** Threads whose session start was sent by an earlier life of this plane and never answered. */
   private lostStarts(): ThreadInfo[] {
     const out: ThreadInfo[] = [];
@@ -1784,7 +1820,9 @@ export class Control {
     const link = await this.threadLink(t, "prompt", promptId);
     const content = extra.content?.length ? extra.content : undefined;
     this.append(threadId, { t: "user", text, id: promptId, ...(content ? { content } : {}), ...(extra.steer ? { steer: true } : {}) });
-    link.send({ op: "session.prompt", sessionId: t.sessionId, text, content, promptId, steer: extra.steer || undefined, resume: this.resumeOf(t) });
+    const msg = { op: "session.prompt" as const, sessionId: t.sessionId, text, content, promptId, steer: extra.steer || undefined, resume: this.resumeOf(t) };
+    if (link.promptOnce && t.machineId) this.pendingPrompt.set(promptId, { threadId, machineId: t.machineId, on: link, at: Date.now(), msg, sends: 1 });
+    link.send(msg);
     return promptId;
   }
 
@@ -1838,6 +1876,7 @@ export class Control {
 
   /** Drops a prompt that is still queued behind the running turn. */
   unqueue(threadId: string, promptId: string) {
+    this.pendingPrompt.delete(promptId);
     const t = this.threads.get(threadId);
     if (t) this.threadSend(t, { op: "session.unqueue", sessionId: t.sessionId, promptId });
   }
@@ -1889,6 +1928,7 @@ export class Control {
   cancel(threadId: string) {
     const t = this.threads.get(threadId);
     if (!t) return;
+    for (const [pid, p] of this.pendingPrompt) if (p.threadId === threadId) this.pendingPrompt.delete(pid);
     // Before the session start has gone out there is nothing on a machine to cancel yet: remember it.
     if (t.status === "starting" && t.marks.session_sent === undefined) return void this.cancelledStart.add(threadId);
     this.threadSend(t, { op: "session.cancel", sessionId: t.sessionId });

@@ -395,6 +395,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
           warm: warmCounts(),
           harnesses: harnesses(),
           bootMs: Math.round(Date.now() - bootT0),
+          promptOnce: true,
         } satisfies FromMachine),
       );
       helloAt = performance.now();
@@ -613,6 +614,10 @@ function sessionFor(sessionId: string, hint?: SessionResume): Promise<AgentSessi
   });
 }
 
+/** The last prompts this process took, by id, oldest first. */
+const promptsTaken = new Set<string>();
+const PROMPTS_TAKEN_MAX = 500;
+
 async function handle(m: ToMachine) {
   switch (m.op) {
     case "ping":
@@ -652,6 +657,14 @@ async function handle(m: ToMachine) {
       return;
     }
     case "session.prompt": {
+      // Said at once, before the session is even up: the control plane sends a prompt again on the next link until it
+      // hears this. One that comes again was taken already, and only its word was lost.
+      if (m.promptId) {
+        send({ op: "session.prompt.got", promptId: m.promptId });
+        if (promptsTaken.has(m.promptId)) return;
+        promptsTaken.add(m.promptId);
+        if (promptsTaken.size > PROMPTS_TAKEN_MAX) promptsTaken.delete(promptsTaken.values().next().value!);
+      }
       const session = await sessionFor(m.sessionId, m.resume);
       if (!session) return;
       await session.prompt(m.text, { content: m.content, promptId: m.promptId, steer: m.steer });
