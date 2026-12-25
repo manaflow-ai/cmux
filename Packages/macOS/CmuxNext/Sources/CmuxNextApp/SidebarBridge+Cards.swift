@@ -1,20 +1,14 @@
-import CmuxNextCompat
-import Foundation
-import CmuxNextActions
-import CmuxNextAgentLanes; import CmuxNextAgentPane
-import CmuxNextDaemonService
-public import CmuxNextNowPlaying
-import CmuxNextPages
-import CmuxNextSettings
-public import CmuxNextSidebar
-import CmuxNextUpdater
-import Observation
+import CmuxNextActions; import CmuxNextAgentLanes; import CmuxNextAgentPane; import CmuxNextCompat; import CmuxNextDaemonService
+public import CmuxNextNowPlaying; import CmuxNextPages; import CmuxNextSettings; public import CmuxNextSidebar; import CmuxNextUpdater; import Foundation; import Observation; import os
 
 extension SidebarBridge {
     func observeCards() {
         cardsObservation?.cancel()
         let requests = services.cache.pageRequests
-        let nowPlaying = model.followNowPlaying(requests.sidebarSources, dismissal: requests.nowPlayingCard, settings: { [weak services] in services?.settings }, registry: services.registry, player: .agentPane(.shared))
+        NewTabNowPlaying.page = NewTabNowPlaying.Page(
+            setShown: { [weak services] shown in guard let s = services?.settings else { return }; Task { do { try await s.setSetting(at: NowPlayingSettings.newTabPath, to: shown ? nil : .bool(false), by: .caller("page")) } catch { Logger(subsystem: "com.cmuxterm.app.next", category: "nowplaying").error("new tab now playing write failed: \(String(describing: error), privacy: .public)") } } },
+            openSettings: { [weak registry = services.registry] in _ = registry?.perform("openSettings", invocation: ActionInvocation(arguments: ["section": .string("general"), "setting": .string(NowPlayingSettings.newTabPath.joined(separator: "."))])) })
+        let nowPlaying = model.followNowPlaying(requests.sidebarSources, dismissal: requests.nowPlayingCard, enabled: { [weak services] in services?.settings?.snapshot.nowPlaying.enabled ?? NowPlayingSettings.enabledDefault }, onNewTab: { [weak services] in services?.settings?.snapshot.nowPlaying.newTab ?? NowPlayingSettings.newTabDefault }, player: .agentPane(.shared))
         // The Priority view (`sidebar.priorityView.*`) ends with the cards.
         let priority = SidebarPriorityFeed(services: services).start(container.sidebarView, approvals: SidebarApprovals(environment: QuitAgents.environment(services)))
         let updateButton = SidebarCardFeed.followAvailableUpdate(container.sidebarView, updater: services.updater)
@@ -69,11 +63,7 @@ extension NewTabNowPlayingPlayer {
         return Task { [weak view] in for await button in later { view?.showUpdateAvailable(button?.label) } }
     }
 
-    /// The bottom-left cards' intents (UPDATE-CARD, BOTTOM-LEFT-CARDS K1): the
-    /// update card's button installs and relaunches (the relaunch keeps every
-    /// session), its checkbox writes the setting, a popover link opens; a
-    /// notice's buttons go to its owner (the update status, a tip's Try It),
-    /// its x hides it.
+    /// Bottom-left card intents (UPDATE-CARD, BOTTOM-LEFT-CARDS K1).
     static func handle(_ intent: SidebarIntent, services: AppServices) {
         switch intent {
         case .installUpdate: services.updater.installClicked()
@@ -104,12 +94,7 @@ extension NewTabNowPlayingPlayer {
         }
     }
 
-    /// The "cmux Updated!" card (cx-7py7): its See What's New opens the What's New tab for the
-    /// span this update crossed and marks it seen, as the update island's button does
-    /// (``UpdaterService/openWhatsNewForLastUpdate()``). Not the palette's `updates.whatsNew`:
-    /// that entry stays a Labs preview, and the card shows with Labs off (user 13935), so its
-    /// button did nothing (Leo 2026-10-29). Its x marks this version seen, so the card and the
-    /// What's New dot go together. Share cmux is the palette's (`app.shareCmux`).
+    /// The "cmux Updated!" card (cx-7py7): opens What's New or dismisses.
     static func route(_ intent: SidebarIntent, registry: ActionRegistry, updater: UpdaterService) {
         switch intent {
         case .openWhatsNew: _ = updater.openWhatsNewForLastUpdate()
