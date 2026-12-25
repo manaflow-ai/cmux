@@ -3482,8 +3482,15 @@ let linuxTargetNames: Set<String> = [
 // shape's targets at it.
 let linuxAppFFI: Target = .systemLibrary(name: "CCmuxAppFFILinux", path: "LinuxAppFFI")
 
+// CmuxNextTestSupport is AppKit, so the Linux shape has no such target, and a dependency on it stopped the whole
+// package from loading. The tests that use it are behind `#if canImport(AppKit)`.
 let linuxTargets: [Target] = !targetsLinux ? [] : packageTargets.filter {
     linuxTargetNames.contains($0.name) && $0.name != appFFI.name
+}.map { target in
+    target.dependencies.removeAll {
+        if case .byNameItem(name: "CmuxNextTestSupport", condition: _) = $0 { true } else { false }
+    }
+    return target
 } + [linuxAppFFI]
 
 let linuxPackageDependencies: [Package.Dependency] = [
