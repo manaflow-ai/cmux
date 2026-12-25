@@ -8,7 +8,10 @@ Usage: python3 tests/test_cmux_next_pr_swift_suites.py
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -77,6 +80,29 @@ class PullRequestSwiftSuites(unittest.TestCase):
         dispatch = self.context(**{"github.event_name": "workflow_dispatch", "needs.push-head-preflight.outputs.current": "true"})
         self.assertFalse(evaluate(job["if"], dispatch))
         self.assertTrue(evaluate(job["if"], {**dispatch, "vars.CI_CMUX_NEXT_SWIFT_TEST_STEP": "1"}))
+
+    def test_the_routers_own_outputs_schedule_the_land_heads_suites(self):
+        """The test above gives the job swift=true, which no pull request's route ends with: the router's last blocks
+        write swift=false (cmux#54763), so the job never ran (runs 51694069928, 51692629904, 2026-12-25)."""
+        from cmux_next_expr import evaluate  # noqa: E402
+        jobs = yaml.safe_load(WORKFLOW)["jobs"]
+        text = (ROOT / "scripts/ci/cmux-next-steps/classify-pull-request-paths.sh").read_text(encoding="utf-8")
+        last = text[text.index('if [[ "$EVENT_NAME" == pull_request && "${PR_BASE_REF:-}" == feat-cmux-next'):]
+        for labels, runs in (("ready-to-land", True), ("risk:normal", False)):
+            with self.subTest(labels=labels), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp, "out")
+                out.write_text("swift=true\n")
+                script = f"set -euo pipefail\nlabels={labels}\nhead_tier=cheap\nroute_swift=true\n{last}"
+                subprocess.run(["bash", "-c", script], check=True, capture_output=True, stdin=subprocess.DEVNULL, env={
+                    "PATH": os.environ["PATH"], "EVENT_NAME": "pull_request", "PR_BASE_REF": "feat-cmux-next",
+                    "PR_FAST_ONLY": "true", "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(Path(tmp, "s"))})
+                step = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
+                # Only what path_route exports reaches the job.
+                routed = {f"needs.path_route.outputs.{name}": step[name] for name in jobs["path_route"]["outputs"] if name in step}
+                self.assertEqual(routed["needs.path_route.outputs.swift"], "false")
+                self.assertEqual(bool(evaluate(jobs["swift-test-fleet"]["if"], self.context(**routed))), runs)
+                self.assertFalse(evaluate(jobs["swift-test"]["if"], self.context(**routed)))
+
 
 if __name__ == "__main__":
     unittest.main()
