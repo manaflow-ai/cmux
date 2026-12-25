@@ -209,7 +209,7 @@ export function cloudV2MachinesCall(
   now: () => number = Date.now,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 ): Call {
-  let last: { at: number; rows: CloudV2MachineRow[] } | undefined;
+  let last: { at: number; rows: CloudV2MachineRow[] | undefined } | undefined;
   let running: Promise<CloudV2MachineRow[] | undefined> | undefined;
   let failed: number | undefined;
   /// The bridge's reason its last list could not be read; a signed-out account must not read as signed in.
@@ -230,7 +230,7 @@ export function cloudV2MachinesCall(
   };
   // What the bridge tells of the machines; undefined when it said nothing (an older bridge, Cloud v2 unreachable).
   const read = (fresh: boolean): Promise<CloudV2MachineRow[] | undefined> => {
-    if (!fresh && last && now() - last.at < CLOUD_V2_MACHINES_FRESH_MS) return Promise.resolve(last.rows);
+    if (!fresh && last?.rows && now() - last.at < CLOUD_V2_MACHINES_FRESH_MS) return Promise.resolve(last.rows);
     if (running) return running;
     if (failed !== undefined && now() - failed < CLOUD_V2_MACHINES_RETRY_MS) return Promise.resolve(last?.rows);
     const before = last;
@@ -276,6 +276,11 @@ export function cloudV2MachinesCall(
       if (rows) keep(rows);
       else last = undefined;
       return {};
+    } catch (error) {
+      // Drop cached progress, but keep the snapshot identity so a list already in flight
+      // can publish its answer. Only a newer snapshot supersedes that read.
+      if (wakes.get(id) === answer && last) last.rows = undefined;
+      throw error;
     } finally {
       if (wakes.get(id) === answer) wakes.delete(id);
     }
