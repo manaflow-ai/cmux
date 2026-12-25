@@ -244,6 +244,8 @@ fi
 # head's app compile reads them (app_compile_land, last block).
 route_native="$(grep -E '^native=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2- || true)"
 route_mac_release="$(grep -E '^mac_release=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2- || true)"
+# The route's own swift, for the land head's changed suites (swift_suites, last block).
+route_swift="$(grep -E '^swift=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2- || true)"
 # A draft head, a ready head without ready-to-land (the land rule), or a base merge into a PR idle 24 h runs
 # the cheap tier: no Mac tier, and no cargo fast tier (set again after its route below; a later line of an
 # output wins). scripts/ci/head_tier.py decides.
@@ -329,4 +331,14 @@ if [[ "$EVENT_NAME" == pull_request && "${PR_BASE_REF:-}" == feat-cmux-next && "
   && "${route_native:-}" == true && "${route_mac_release:-}" == true ]]; then
   echo "app_compile_land=true" >> "$GITHUB_OUTPUT"
   echo "- land head: the build fleet's app compile runs here (the route reached native and mac_release), so a missing target dependency or import is caught before the merge." >> "$GITHUB_STEP_SUMMARY"
+fi
+# The land head's changed Swift suites (cmux docs/ci/cmux-next-workflow-notes/2026-12-06-pr-swift-suites.md). cmux#76118
+# made swift-test-fleet run them on a pull request when the route says swift, but the cheap tier and the PR fast tier
+# above had written swift=false last on every pull request since cmux#54763 (11-24), so the job was skipped every time
+# and each broken suite was first red on the tip. swift stays false for the Mac jobs that read it; this output is for
+# those suites alone, at the head handed to land (ready-to-land), as app_compile_land is.
+if [[ "$EVENT_NAME" == pull_request && "${PR_BASE_REF:-}" == feat-cmux-next && "${route_swift:-}" == true \
+  && ",$labels," == *,ready-to-land,* ]]; then
+  echo "swift_suites=true" >> "$GITHUB_OUTPUT"
+  echo "- land head: the Swift suites this change touches or names run on the build fleet (swift-test-fleet)." >> "$GITHUB_STEP_SUMMARY"
 fi
