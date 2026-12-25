@@ -135,7 +135,7 @@ async fn an_off_push_waits_for_adoption_when_the_chats_could_not_be_listed() {
 async fn an_off_push_its_daemon_did_not_finish_holds_from_the_next_start() {
     for crash in [false, true] {
         let tag = if crash { "rfencecrash" } else { "rfencestop" };
-        let (mut daemon, session, _) = an_answer_queued_in_its_host(tag).await;
+        let (mut daemon, session, harness_pid) = an_answer_queued_in_its_host(tag).await;
         let host_pid = daemon.host_record(&session)["host_pid"].as_i64().unwrap();
         daemon.env.push(("ACPMUX_TEST_DELAY_LOAD_LOGS_MS".into(), "10000".into()));
         daemon.start();
@@ -158,6 +158,7 @@ async fn an_off_push_its_daemon_did_not_finish_holds_from_the_next_start() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert_eq!(kept()["promptSuggestionsManaged"], false, "kept after the wait: {}", kept());
+        assert_eq!(kept()["fullAccessOffUnfinished"], true, "{}", kept());
         if crash {
             daemon.sigkill();
             push.abort();
@@ -172,5 +173,45 @@ async fn an_off_push_its_daemon_did_not_finish_holds_from_the_next_start() {
         daemon.start();
 
         assert!(gone_within(host_pid, Duration::from_secs(10)), "the next daemon forgot the off");
+        the_queued_answer_never_arrives(&daemon, &session, harness_pid).await;
+        // The turn that waited for the answer says that it was cut.
+        let cut = daemon.wait_event(&session, "the cut turn's end", |e| e["kind"] == "turn_result");
+        assert_eq!(cut["msg"]["status"], "failed", "{cut}");
+        assert_eq!(cut["msg"]["stopCause"], "restart", "{cut}");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while kept().get("fullAccessOffUnfinished").is_some() {
+            assert!(Instant::now() < deadline, "the off stays unfinished: {}", kept());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
+}
+
+/// An off that was carried out long before a restart ends nothing at the next start: the agent
+/// waits on with its question, and the person's answer reaches it.
+#[tokio::test]
+async fn a_finished_off_leaves_an_open_question_running_across_a_restart() {
+    let mut daemon = Daemon::new("rfencedone", "ask");
+    let mut client = daemon.rpc().await;
+    let pushed = client.call("_acpmux/chat_settings", mdm_off_push()).await;
+    assert_eq!(pushed["applied"], true, "{pushed}");
+    let session = new_session(&daemon).await;
+    let prompt = json!({"sessionId": session, "prompt": [{"type": "text", "text": "ask: deploy"}]});
+    client.send("session/prompt", prompt).await;
+    let asked =
+        daemon.wait_event(&session, "permission_request", |e| e["kind"] == "permission_request");
+    let permission_id = asked["msg"]["permissionId"].clone();
+    let harness_pid = daemon.host_record(&session)["harness_pid"].as_i64().unwrap();
+    drop(client);
+
+    daemon.sigterm();
+    daemon.start();
+
+    daemon.wait_event(&session, "permission_reissued", |e| {
+        e["kind"] == "permission_reissued" && e["msg"]["permissionId"] == permission_id
+    });
+    // A deny: this client is not the person (`hub/person.rs`), and the answer still arrives.
+    let answer = json!({"sessionId": session, "permissionId": permission_id, "optionId": "no"});
+    daemon.rpc().await.call("_acpmux/permission_respond", answer).await;
+    daemon.wait_event(&session, "the answer at its agent", |e| chunk(e, "chose no"));
+    assert!(alive(harness_pid), "the restart ended an agent the off had nothing against");
 }

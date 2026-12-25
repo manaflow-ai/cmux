@@ -52,6 +52,10 @@ pub(crate) struct StartModeState {
     /// The `sessions.allowFullAccess` MDM or the team policy forces, as the app pushed it
     /// (`false` for a forced value that is not `true`). Only `false` acts: an upper bound.
     pub full_access_managed: Option<bool>,
+    /// That off is kept and not carried out yet: its push still waits, or its daemon ended first.
+    /// The next start then carries it out, with no push (`finish_kept_off`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub full_access_off_unfinished: bool,
     /// The `agents.promptSuggestions` MDM or the team policy forces, as the app pushed it
     /// (`claude_stdio::prompt_suggestions::set_managed`); `None` when nothing forces it.
     pub prompt_suggestions_managed: Option<bool>,
@@ -199,6 +203,8 @@ impl Hub {
         let _one = self.full_access_pushes.lock().await;
         let path = state_file(&*self.config.read().await);
         let (before, after) = self.update_start_mode_state(path.as_deref(), |state| {
+            state.full_access_off_unfinished = managed == Some(false)
+                && (state.full_access_off_unfinished || !state.full_access_off());
             state.full_access_managed = managed;
         });
         if before.full_access_managed != after.full_access_managed {
@@ -212,10 +218,36 @@ impl Hub {
         // Every push of the off crosses the permission barrier, not only the one that changed
         // it: a second push may otherwise return while an ask still decides under the old bound.
         if after.full_access_managed == Some(false) {
-            self.full_access_turned_off(before.full_access_managed != Some(false)).await;
-            return !self.shutting_down();
+            let changed = before.full_access_managed != Some(false);
+            return self.carry_out_full_access_off(path.as_deref(), changed).await;
         }
         true
+    }
+
+    /// Carries out the kept off and keeps that it was; false when the daemon stops first.
+    async fn carry_out_full_access_off(&self, path: Option<&Path>, changed: bool) -> bool {
+        self.full_access_turned_off(changed).await;
+        if self.shutting_down() {
+            return false;
+        }
+        self.update_start_mode_state(path, |state| state.full_access_off_unfinished = false);
+        true
+    }
+
+    /// Whether the off this daemon started with, or was pushed since, is not carried out yet.
+    pub(super) fn full_access_off_unfinished(&self) -> bool {
+        let cell = self.start_mode_state.0.lock().unwrap_or_else(|e| e.into_inner());
+        cell.as_ref().is_some_and(|s| s.full_access_off_unfinished)
+    }
+
+    /// At the start, once the hosts are adopted: an off the last daemon kept and did not carry out
+    /// is carried out now, as its push would have been.
+    pub(crate) async fn finish_kept_off(&self) {
+        let _one = self.full_access_pushes.lock().await;
+        if self.full_access_off_unfinished() {
+            let path = state_file(&*self.config.read().await);
+            self.carry_out_full_access_off(path.as_deref(), false).await;
+        }
     }
 
     /// The `agents.promptSuggestions` MDM or the team policy forces (`None`: nothing forces it),
