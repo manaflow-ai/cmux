@@ -18,10 +18,12 @@ pub const ANON_AUTHORIZATION: &str = "Basic Y211eC1naXQtY2FjaGUtYW5vbjp4";
 
 /// True when `value` turns the cache off (`0`, `off`, `false`, `no`).
 pub fn off_value(value: &[u8]) -> bool {
-    matches!(
-        std::str::from_utf8(value).unwrap_or("").trim().to_ascii_lowercase().as_str(),
-        "0" | "off" | "false" | "no"
-    )
+    let Ok(s) = std::str::from_utf8(value) else { return false };
+    let s = s.trim();
+    s == "0"
+        || s.eq_ignore_ascii_case("off")
+        || s.eq_ignore_ascii_case("false")
+        || s.eq_ignore_ascii_case("no")
 }
 
 /// This process's switch (the helper's, which is the chat's git's).
@@ -34,13 +36,26 @@ pub fn env_off() -> bool {
 /// The helper's answer with the switch off: the off marker, carrying the person's own
 /// credential (`USER:PASSWORD`) as its password so the proxy can hand it to github.com.
 pub fn off_answer(filled: Option<&str>) -> String {
-    let field = |key: &str| filled?.lines().find_map(|l| l.strip_prefix(key).map(str::to_owned));
-    match (field("username="), field("password=")) {
-        (user, Some(password)) => format!(
-            "username={OFF_USER}\npassword={}:{password}\n",
-            user.unwrap_or_else(|| "x-access-token".to_owned())
-        ),
-        _ => marker(OFF_USER),
+    let Some(text) = filled else { return marker(OFF_USER) };
+    let mut user = None;
+    let mut password = None;
+    for l in text.lines() {
+        if user.is_none()
+            && let Some(u) = l.strip_prefix("username=")
+        {
+            user = Some(u);
+        } else if password.is_none()
+            && let Some(p) = l.strip_prefix("password=")
+        {
+            password = Some(p);
+        }
+    }
+    match password {
+        Some(password) => {
+            let user = user.unwrap_or("x-access-token");
+            format!("username={OFF_USER}\npassword={user}:{password}\n")
+        }
+        None => marker(OFF_USER),
     }
 }
 
@@ -49,19 +64,54 @@ pub fn off_answer(filled: Option<&str>) -> String {
 pub fn off_upstream(authorization: &[u8]) -> Option<String> {
     use base64::Engine as _;
     let b64 = base64::engine::general_purpose::STANDARD;
-    let encoded = std::str::from_utf8(authorization).ok()?.strip_prefix("Basic ")?;
-    let decoded = String::from_utf8(b64.decode(encoded.trim()).ok()?).ok()?;
+    let encoded = std::str::from_utf8(authorization).ok()?.strip_prefix("Basic ")?.trim();
+    let mut stack = [0u8; 256];
+    let heap;
+    let decoded_bytes: &[u8] = match b64.decode_slice(encoded, &mut stack) {
+        Ok(n) => stack.get(..n)?,
+        Err(base64::DecodeSliceError::OutputSliceTooSmall) => {
+            heap = b64.decode(encoded).ok()?;
+            &heap
+        }
+        Err(base64::DecodeSliceError::DecodeError(_)) => return None,
+    };
+    let decoded = std::str::from_utf8(decoded_bytes).ok()?;
     let inner = decoded.strip_prefix(OFF_USER)?.strip_prefix(':')?;
-    inner.contains(':').then(|| format!("Basic {}", b64.encode(inner)))
+    if !inner.contains(':') {
+        return None;
+    }
+    let mut out = String::with_capacity(6 + inner.len().div_ceil(3) * 4);
+    out.push_str("Basic ");
+    b64.encode_string(inner.as_bytes(), &mut out);
+    Some(out)
 }
 
 fn is_off(authorization: &[u8]) -> bool {
     use base64::Engine as _;
-    std::str::from_utf8(authorization)
-        .ok()
-        .and_then(|v| v.strip_prefix("Basic "))
-        .and_then(|e| base64::engine::general_purpose::STANDARD.decode(e.trim()).ok())
-        .is_some_and(|d| d.starts_with(format!("{OFF_USER}:").as_bytes()))
+    if authorization == OFF_AUTHORIZATION.as_bytes() {
+        return true;
+    }
+    let Ok(v) = std::str::from_utf8(authorization) else { return false };
+    let Some(encoded) = v.strip_prefix("Basic ") else { return false };
+    let trimmed = encoded.trim();
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let mut stack = [0u8; 256];
+    let heap;
+    let decoded: &[u8] = match b64.decode_slice(trimmed, &mut stack) {
+        Ok(n) => match stack.get(..n) {
+            Some(s) => s,
+            None => return false,
+        },
+        Err(base64::DecodeSliceError::OutputSliceTooSmall) => match b64.decode(trimmed) {
+            Ok(v) => {
+                heap = v;
+                &heap
+            }
+            Err(_) => return false,
+        },
+        Err(base64::DecodeSliceError::DecodeError(_)) => return false,
+    };
+    decoded.starts_with(OFF_USER.as_bytes()) && decoded.get(OFF_USER.len()) == Some(&b':')
 }
 
 /// The credential-helper answer for a marker user.
@@ -91,8 +141,8 @@ pub enum Caller {
 pub fn classify(authorization: Option<&[u8]>) -> Caller {
     match authorization {
         None => Caller::Unasked,
-        Some(v) if is_off(v) => Caller::Off,
         Some(v) if v == ANON_AUTHORIZATION.as_bytes() => Caller::Anon,
+        Some(v) if is_off(v) => Caller::Off,
         Some(_) => Caller::Credential,
     }
 }

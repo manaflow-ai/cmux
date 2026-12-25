@@ -5,7 +5,9 @@
 //! itself is never kept.
 
 use sha2::{Digest, Sha256};
+use std::borrow::Borrow;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -22,9 +24,71 @@ pub fn short(key: &str) -> &str {
     key.get(..key.floor_char_boundary(key.len().min(12))).unwrap_or_default()
 }
 
+#[derive(Eq)]
+struct AuthKey {
+    caller: String,
+    tenant: String,
+    repo: String,
+}
+
+trait AuthKeyRef {
+    fn parts(&self) -> (&str, &str, &str);
+}
+
+impl AuthKeyRef for AuthKey {
+    #[inline]
+    fn parts(&self) -> (&str, &str, &str) {
+        (&self.caller, &self.tenant, &self.repo)
+    }
+}
+
+impl AuthKeyRef for (&str, &str, &str) {
+    #[inline]
+    fn parts(&self) -> (&str, &str, &str) {
+        *self
+    }
+}
+
+impl<'a> Borrow<dyn AuthKeyRef + 'a> for AuthKey {
+    #[inline]
+    fn borrow(&self) -> &(dyn AuthKeyRef + 'a) {
+        self
+    }
+}
+
+impl PartialEq for AuthKey {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.parts() == other.parts()
+    }
+}
+
+impl Hash for AuthKey {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.parts().hash(state);
+    }
+}
+
+impl PartialEq for dyn AuthKeyRef + '_ {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.parts() == other.parts()
+    }
+}
+
+impl Eq for dyn AuthKeyRef + '_ {}
+
+impl Hash for dyn AuthKeyRef + '_ {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.parts().hash(state);
+    }
+}
+
 pub struct AuthCache {
     ttl: Duration,
-    map: Mutex<HashMap<(String, String, String), Instant>>,
+    map: Mutex<HashMap<AuthKey, Instant>>,
 }
 
 impl AuthCache {
@@ -32,17 +96,14 @@ impl AuthCache {
         Self { ttl, map: Mutex::new(HashMap::new()) }
     }
 
-    fn key(caller: &str, tenant: &str, repo: &str) -> (String, String, String) {
-        (caller.to_owned(), tenant.to_owned(), repo.to_owned())
-    }
-
     pub fn allowed(&self, caller: &str, tenant: &str, repo: &str) -> bool {
         let mut map = self.map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let key = Self::key(caller, tenant, repo);
-        match map.get(&key) {
+        let lookup = (caller, tenant, repo);
+        let lookup_ref: &dyn AuthKeyRef = &lookup;
+        match map.get(lookup_ref) {
             Some(until) if *until > Instant::now() => true,
             Some(_) => {
-                map.remove(&key);
+                map.remove(lookup_ref);
                 false
             }
             None => false,
@@ -52,15 +113,26 @@ impl AuthCache {
     pub fn grant(&self, caller: &str, tenant: &str, repo: &str) {
         let mut map = self.map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let now = Instant::now();
+        let lookup = (caller, tenant, repo);
+        let lookup_ref: &dyn AuthKeyRef = &lookup;
+        if let Some(until) = map.get_mut(lookup_ref) {
+            *until = now + self.ttl;
+            return;
+        }
         if map.len() > 4096 {
             map.retain(|_, until| *until > now);
         }
-        map.insert(Self::key(caller, tenant, repo), now + self.ttl);
+        map.insert(
+            AuthKey { caller: caller.to_owned(), tenant: tenant.to_owned(), repo: repo.to_owned() },
+            now + self.ttl,
+        );
     }
 
     pub fn revoke(&self, caller: &str, tenant: &str, repo: &str) {
         let mut map = self.map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        map.remove(&Self::key(caller, tenant, repo));
+        let lookup = (caller, tenant, repo);
+        let lookup_ref: &dyn AuthKeyRef = &lookup;
+        map.remove(lookup_ref);
     }
 }
 
