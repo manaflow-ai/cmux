@@ -9,13 +9,18 @@ a machine on a listed build leaves it for the channel's build at its next check,
           both rings at 0, so only machines on a listed build move. The file is `held`: until `lift`, neither a new
           build nor the ring gate replaces it (web-ota-pointer.py newer), because the next merge's build would drop
           the list within minutes, often with the same fault still in it.
-  lift    the same file without the hold: the next build moves the channel again, from the first share.
+  lift    the same file without the hold: the next build moves the channel again, from the first share. Never a build
+          that was taken back: the file is dated past the newest of them, and `newer` refuses a listed commit or its
+          bytes under a later commit, so a heal (cmux-machine-channel.yml) cannot bring one back.
 
 --to is the channel's current build, the proven one (--proven, cloud-machine-proven.json) or any earlier commit with a
 signed cmux-tui/<commit>/release.json. Every source is a file CI signed: nothing is taken from the bucket on trust.
 The list holds each bad build's commit and the sha256 of its cmux-tui (the shipped copy and the channel's machine/
 copy), so a machine whose image brought the build, which records no commit, is found by its bytes. cmux-tui-hook is
 left out: it is often the same bytes in good builds.
+
+  ahead   a published build goes on the channel now, past the one still on its way to the customers, with the reason
+          in the file. Otherwise a later build waits (web-ota-pointer.py waits_for).
 
 Run by .github/workflows/cloud-machine-take-back.yml; docs/cloud-guest-upgrades.md.
 """
@@ -102,7 +107,7 @@ def good_build(args, known):
 
 
 def builds_of(commit, args, known):
-    """The sha256 of every cmux-tui a machine may run of COMMIT."""
+    """The sha256 of every cmux-tui a machine may run of COMMIT, and the signed files that name them."""
     found = set()
     if commit in known:
         found |= {files["cmux-tui"]["sha256"] for files in known[commit]["targets"].values()}
@@ -122,13 +127,14 @@ def builds_of(commit, args, known):
             os.remove(path)
     if not found:
         fail(f"{commit[:12]} published no Linux build: a machine cannot run it")
-    return found
+    return found, [f for f in (known.get(commit), release) if f]
 
 
-def write(args, value, over):
-    """VALUE as the channel's next file: past OVER's commit time, the one order the channel and the machines keep."""
+def write(args, value, committed_at):
+    """VALUE as the channel's next file, at COMMITTED_AT: the one order the channel and the machines keep. A take-back
+    is past every file it takes back, a lift past the take-back, and a build put ahead at its own commit's time."""
     now = int(time.time())
-    value |= {"schema": 1, "purpose": PURPOSE, "channel": CHANNEL, "committed_at": int(over["committed_at"]) + 1,
+    value |= {"schema": 1, "purpose": PURPOSE, "channel": CHANNEL, "committed_at": committed_at,
               "published_at": now, "expires_at": now + LIFETIME}
     with open(args.out, "wb") as out:
         out.write(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
@@ -149,9 +155,11 @@ def revoke(args):
         fail(f"{args.to[:12]} is on the list already")
     os.makedirs(args.work, exist_ok=True)
     targets, key = good_build(args, known)
-    listed = list(current.get("revoked") or [])
+    listed, over = list(current.get("revoked") or []), [current]
     for commit in args.bad:
-        listed += [commit, *sorted(builds_of(commit, args, known))]
+        found, files = builds_of(commit, args, known)
+        listed += [commit, *sorted(found)]
+        over += files
     listed = list(dict.fromkeys(listed))
     # The machine refuses a file that lists its own build (updater/channel.rs), for every machine at once.
     own = {b["sha256"] for files in targets.values() for b in files.values()}
@@ -160,23 +168,47 @@ def revoke(args):
     if len(listed) > MAX_REVOKED:
         fail(f"{len(listed)} entries on the list, over {MAX_REVOKED}")
     write(args, {"commit": args.to, "key": key, "targets": targets, "revoked": listed, "held": True,
-                 "rollout": {"pct": 0, "rings": {"internal": {"pct": 0}}}}, current)
+                 "rollout": {"pct": 0, "rings": {"internal": {"pct": 0}}}}, max(int(o["committed_at"]) for o in over) + 1)
     print(f"the channel goes to {args.to[:12]} for machines on {', '.join(c[:12] for c in args.bad)} only; "
           f"{len(listed)} entries on the list; held until lift")
+
+
+def ahead(args):
+    """A published build put on the channel now, past the one that is still on its way to the customers
+    (web-ota-pointer.py waits_for). It starts at the first shares like any other build."""
+    if not COMMIT.fullmatch(args.to):
+        fail(f"{args.to!r} is not a full commit")
+    if not args.reason.strip():
+        fail("say why this build goes ahead (--reason)")
+    current = verified(args.current, args.keys)
+    if current.get("held") is True:
+        fail(f"the channel ({current['commit'][:12]}) is held by a take-back; lift that first")
+    os.makedirs(args.work, exist_ok=True)
+    release = release_of(args.to, args)
+    if release is None:
+        fail(f"{args.to[:12]} has no signed release file")
+    if release["committed_at"] <= current["committed_at"]:
+        fail(f"{args.to[:12]} is not newer than the channel's {current['commit'][:12]}; to go back, use revoke")
+    targets, key = good_build(args, {})
+    write(args, {"commit": args.to, "key": key, "targets": targets, "urgent": args.reason.strip(),
+                 "rollout": {"pct": args.first_pct, "rings": {"internal": {"pct": args.internal_pct}}}},
+          release["committed_at"])
+    print(f"{args.to[:12]} goes ahead of {current['commit'][:12]} at {args.first_pct}% of customers "
+          f"(internal {args.internal_pct}%): {args.reason.strip()}")
 
 
 def lift(args):
     current = verified(args.current, args.keys)
     if current.get("held") is not True:
         fail(f"the channel ({current['commit'][:12]}) is not held")
-    write(args, current | {"held": False}, current)
+    write(args, current | {"held": False}, int(current["committed_at"]) + 1)
     print(f"the channel ({current['commit'][:12]}) takes new builds again")
 
 
 def main(argv):
     p = argparse.ArgumentParser(prog=argv[0])
     sub = p.add_subparsers(dest="command", required=True)
-    for name, run in (("revoke", revoke), ("lift", lift)):
+    for name, run in (("revoke", revoke), ("lift", lift), ("ahead", ahead)):
         c = sub.add_parser(name)
         c.set_defaults(run=run)
         for flag in ("--current", "--keys", "--out"):
@@ -185,6 +217,12 @@ def main(argv):
             c.add_argument("--bad", action="append", required=True, help="a build to take back: its full commit")
             c.add_argument("--to", required=True, help="the build its machines go to: a full commit")
             c.add_argument("--proven", help="cloud-machine-proven.json")
+            c.add_argument("--work", required=True, help="a scratch directory for downloads")
+        if name == "ahead":
+            c.add_argument("--to", required=True, help="the build to put on the channel now: a full commit")
+            c.add_argument("--reason", required=True)
+            c.add_argument("--first-pct", type=int, default=0)
+            c.add_argument("--internal-pct", type=int, default=10)
             c.add_argument("--work", required=True, help="a scratch directory for downloads")
     args = p.parse_args(argv[1:])
     args.run(args)

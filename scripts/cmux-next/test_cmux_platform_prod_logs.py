@@ -1647,6 +1647,33 @@ class CountTests(unittest.TestCase):
             self.assertNotIn(leak, text)
         self.assertEqual(set(json.loads(out)), {"row_count", "pointer"})
 
+    def test_count_says_whose_plan_paid_included_calls_by_word_only(self):
+        paid = "model route: included call paid by"
+        self.assertTrue(logs.count_needle_ok(paid))
+        self.assertFalse(logs.count_needle_ok(paid + ": own"))
+
+        def said(text, eid, at="message"):
+            e = event({}, status=200)
+            for k in ("message", "source"):
+                e.pop(k, None)
+            e["$metadata"].pop("message", None)
+            if at == "message":
+                e["$metadata"]["message"] = text
+            else:
+                e["source"] = text
+            e["timestamp"], e["$metadata"]["id"] = self.T0 + 5, eid
+            return e
+        evs = [said(f"{paid}: own", "a"), said(f"{paid}: own", "b", "source"), said(f"{paid}: owner's", "c"),
+               said(f"{paid}: unknown", "d"),
+               # Any other word, or anything after it, is not our line: nothing of it leaves.
+               said(f"{paid}: {TEAM}", "e"), said(f"{paid}: own {VM}", "f")]
+        head, rows = logs.count_totals({paid: (evs, 1, 0)}, 1)
+        self.assertEqual({r["paid_by"]: r["n"] for r in rows}, {"own": 2, "owner's": 1, "unknown": 1})
+        self.assertEqual(head["per_needle"][paid], {"events": 4, "other_text": 2, "reads": 1, "chunks_cut": 0})
+        self.assertEqual({k for r in rows for k in r}, {"day", "needle", "msg", "paid_by", "n"})
+        for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM)):
+            self.assertNotIn(leak, json.dumps([head, rows]))
+
     def test_vm_log_keeps_a_resent_start_with_its_state(self):
         # A slow resume read: whether the 1 s hedge sent the start again, and at which VM state (hedgedStart).
         msg = "cmux-vm start resent: the first start is unanswered and the VM has not started"
