@@ -4,8 +4,9 @@
 //! once it runs there (`agent-transfer-history-later-v1`, the daemon's
 //! `agent_transfer/history_later.rs`).
 //!
-//! Off unless asked. Asked, it runs only when both daemons serve the
-//! capability and both acpmux daemons can (`agent-transfer-history-ready`);
+//! On by default (`DEFAULT_TURNS = 4` turns; pass `--history-later 0` or
+//! `ACPMUX_MOVE_HISTORY_LATER=0` to disable). Runs only when both daemons serve
+//! the capability and both acpmux daemons can (`agent-transfer-history-ready`);
 //! anything short of a finished stage leaves the move exactly as it is
 //! without it. A history that fails to follow leaves the chat running on the
 //! machine and its history on the source, said on stderr.
@@ -22,9 +23,24 @@ use cmux_tui_core::server::agent_transfer::AGENT_TRANSFER_HISTORY_LATER_CAPABILI
 /// gives acpmux 120 s).
 const HISTORY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(150);
 
-/// The turns to keep: the flag's, else the env's; none (off) for 0 or a word.
+/// Default tail turns kept before the chat goes live when neither `--history-later` nor
+/// `ACPMUX_MOVE_HISTORY_LATER` is set.
+pub(super) const DEFAULT_TURNS: u64 = 4;
+
+/// The turns to keep: the flag's, else the env's, else [`DEFAULT_TURNS`]; none (off) for `0`,
+/// `off`, `false`, or an unrecognized word.
 pub(super) fn turns(flag: Option<u64>, env: Option<&str>) -> Option<u64> {
-    flag.or_else(|| env?.trim().parse().ok()).filter(|turns| *turns > 0)
+    match flag {
+        Some(0) => None,
+        Some(n) => Some(n),
+        None => match env.map(str::trim).filter(|raw| !raw.is_empty()) {
+            None => Some(DEFAULT_TURNS),
+            Some(raw) if raw.eq_ignore_ascii_case("off") || raw.eq_ignore_ascii_case("false") => {
+                None
+            }
+            Some(raw) => raw.parse::<u64>().ok().filter(|turns| *turns > 0),
+        },
+    }
 }
 
 /// A prefix of the chat's last turns staged on the machine before the freeze.
