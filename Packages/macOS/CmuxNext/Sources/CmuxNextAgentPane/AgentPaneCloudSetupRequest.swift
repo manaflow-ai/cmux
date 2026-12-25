@@ -2,8 +2,8 @@ import CmuxNextCloud
 import Foundation
 
 /// Decode the Cloud picker's setup, readiness and connection requests with the same placement checks.
-nonisolated enum AgentPaneCloudSetupRequest {
-    static func decode(_ method: String, params: [String: Any]?) -> AgentPaneRequest {
+extension AgentPaneRequest {
+    nonisolated static func cloudSetupRequest(_ method: String, params: [String: Any]?) -> AgentPaneRequest {
         let environment = params?["environment"] as? String
         guard params?["environment"] == nil || environment.map(CloudSetup.isConnectionID) == true else {
             return .unsupported(method)

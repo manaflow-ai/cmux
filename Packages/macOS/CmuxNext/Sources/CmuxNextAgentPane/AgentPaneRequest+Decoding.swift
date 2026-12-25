@@ -283,7 +283,7 @@ extension AgentPaneRequest {
             // Only the plans the cards may name; anything else is refused here.
             if let plan = params?["plan"] as? String, AgentPaneCloudMachines.Plan.subscribable.contains(plan) { self = .cloudPlanSubscribe(plan: plan) } else { self = .unsupported(method) }
         case "cloud.setUp", "cloud.setup.state", "cloud.connect":
-            self = AgentPaneCloudSetupRequest.decode(method, params: params)
+            self = Self.cloudSetupRequest(method, params: params)
         case "cloud.inference.status", "cloud.inference.verify":
             guard object["params"] == nil || params?.isEmpty == true, let action = AgentPaneInferenceAction(rawValue: method) else {
                 self = .unsupported(method)

@@ -9,8 +9,8 @@ extension AgentCatalog {
     ///
     /// As the Mac's New Agent Chat: terminal harnesses (they run in a terminal tab) are not chat agents;
     /// a launcher that can't run (`unavailable`) is Unavailable with its reason, a failed probe alone is
-    /// not. A local router that requires a billing and retention choice can't be started by the
-    /// phone yet. The Mac identifies it because only the Mac knows the destination of a profile.
+    /// not. Only the Mac knows whether a profile requires a separate billing and retention choice.
+    /// Keep custom endpoints and other profiles available even if their names match a hosted model.
     public init(harnesses reply: JSONValue, models: JSONValue? = nil) {
         guard case .object(let entries)? = reply["harnesses"] else {
             self.init(harnesses: [])
@@ -39,7 +39,6 @@ extension AgentCatalog {
             if entry["kind"]?.stringValue == "terminal" { continue }
             // acpmux `pickerHidden`: the cmux model router profile, Claude's automatic fallback.
             if case .bool(true)? = entry["pickerHidden"] { continue }
-            // Neither a Particle model nor a profile named "cmux" implies a hosted endpoint.
             if entry["requiresInferenceMode"] == .bool(true) { continue }
             let family = entry["family"]?.stringValue ?? id
             let reason = Self.launcherReason(entry["unavailable"])
@@ -71,7 +70,17 @@ extension AgentCatalog {
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
         let needsMode = defaultID.flatMap { entries[$0]?["requiresInferenceMode"] } == .bool(true)
-        self.init(harnesses: choices, lastPicks: Self.lastPicks(reply["lastPicks"]), defaultRequiresInferenceMode: needsMode)
+        self.init(harnesses: choices, lastPicks: Self.lastPicks(reply["lastPicks"]),
+                  newChatTrio: Self.newChatTrio(reply["newChatTrio"]), defaultRequiresInferenceMode: needsMode)
+    }
+
+    /// acpmux `newChatTrio` (`[String]`, 0-3 harness ids, most used first): nil when the Mac did not
+    /// send one (an older daemon), empty when it says show none.
+    static func newChatTrio(_ value: JSONValue?) -> [String]? {
+        guard let rows = value?.arrayValue else { return nil }
+        var ids: [String] = []
+        for id in rows.compactMap(\.stringValue) where !id.isEmpty && !ids.contains(id) { ids.append(id) }
+        return Array(ids.prefix(3))
     }
 
     /// One reported config option (ACP `configOptions[]`: a `select` with its choices, flat or in
@@ -105,7 +114,7 @@ extension AgentCatalog {
     }
 
     /// acpmux `lastPicks` (`{lastAgent?, global?: {harness, model}, folders: [{folder, harness, model}],
-    /// harnesses?: [{harness, model}]}`).
+    /// harnesses?: [{harness, model}], startedFolder?, modes?: [{harness, mode}]}`).
     static func lastPicks(_ value: JSONValue?) -> AgentLastPicks? {
         guard let value, case .object = value else { return nil }
         func pick(_ v: JSONValue?) -> AgentLastPicks.Pick? {
@@ -120,10 +129,19 @@ extension AgentCatalog {
         for row in value["harnesses"]?.arrayValue ?? [] {
             if let p = pick(row), let model = p.model, !model.isEmpty { harnesses[p.harness] = model }
         }
+        var modes: [String: String] = [:]
+        for row in value["modes"]?.arrayValue ?? [] {
+            if let harness = row["harness"]?.stringValue, let mode = row["mode"]?.stringValue, !harness.isEmpty, !mode.isEmpty {
+                modes[harness] = mode
+            }
+        }
+        let started = value["startedFolder"]?.stringValue.flatMap { $0.hasPrefix("/") ? $0 : nil }
         let picks = AgentLastPicks(
-            lastAgent: value["lastAgent"]?.stringValue, global: pick(value["global"]), folders: folders, harnesses: harnesses
+            lastAgent: value["lastAgent"]?.stringValue, global: pick(value["global"]), folders: folders, harnesses: harnesses,
+            startedFolder: started, modes: modes
         )
-        return picks.lastAgent == nil && picks.global == nil && picks.folders.isEmpty && picks.harnesses.isEmpty ? nil : picks
+        return picks.lastAgent == nil && picks.global == nil && picks.folders.isEmpty && picks.harnesses.isEmpty
+            && picks.startedFolder == nil && picks.modes.isEmpty ? nil : picks
     }
 
     static func launcherReason(_ value: JSONValue?) -> String? {

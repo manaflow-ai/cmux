@@ -31,10 +31,21 @@ import Testing
         #expect(agents.resolve(.init(harness: "cmux")) == nil)
         #expect(agents.resolve(.init(model: "particle-ai/particle-1")) == nil)
         #expect(AgentNewChatChoices(catalog: agents, harness: "cmux-models") == nil)
-        let choices = try #require(AgentNewChatChoices(catalog: agents, harness: nil))
-        #expect(choices.harness.id == "claude")
+        let choices = try #require(AgentNewChatChoices(catalog: agents, harness: nil, folder: "/app"))
+        // The unavailable folder pick falls through to the last usable Mac pick, including its model.
+        #expect(choices.harness.id == "codex")
         #expect(choices.switched(to: "cmux") == nil)
+        #expect(choices.start(.macDefault) == AgentChatStart(harness: "codex", model: "gpt-5.5"))
+    }
+
+    @Test func hiddenDefaultWithNoSavedPickStartsTheVisibleAgent() throws {
+        let agents = try catalog("""
+        {"defaultHarness":"cmux","harnesses":{
+          "cmux":{"requiresInferenceMode":true},"claude":{"family":"claude"}}}
+        """)
+        let choices = try #require(AgentNewChatChoices(catalog: agents, harness: nil))
         // A bare app-tab start would otherwise ask the Mac for its hidden default again.
+        #expect(choices.harness.id == "claude")
         #expect(choices.start(.macDefault) == AgentChatStart(harness: "claude"))
     }
 
