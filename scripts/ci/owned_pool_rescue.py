@@ -626,6 +626,15 @@ OWNED_EVERY_ATTEMPT_PATHS = frozenset({
     ".github/workflows/cmux-rd-windows.yml",
     ".github/workflows/macos-cross-parity.yml",
 })
+# Push workflows whose run answers every push since their last success, not one commit: an unfinished run of them is
+# never cancelled here (rescue()). The same list as shed_superseded_runs.BASE_RANGE_PATHS, which learned it on
+# 2026-11-24; tests/test_ci_owned_pool_rescue.py keeps the two equal. cmux-next base autofix runs ten to twelve jobs for
+# half an hour, then its Mac exports wait for a gui runner. With a push every few minutes a newer run always exists, so
+# after 30 s of waiting this rescue cancelled the run and never re-ran it ("a newer push run ... covers the branch
+# instead"), and the newer run met the same end (run 51826818624, 2026-12-25; three more that day ended the same way
+# while their Mac exports waited). Nor can a re-run help: its Mac jobs take the same label on every attempt
+# (OWNED_EVERY_ATTEMPT_PATHS), at the back of the queue.
+BASE_RANGE_PATHS = frozenset({".github/workflows/cmux-next-base-autofix.yml"})
 # cmux-next is the side lane whose placement and retry route are minis-first;
 # other side workflows keep their existing fallback policy.
 CMUX_NEXT_WORKFLOW_PATH = ".github/workflows/cmux-next.yml"
@@ -5466,6 +5475,12 @@ def rescue(api: GitHub, target: Target, *, now: Callable[[], dt.datetime], sleep
         run = read(lambda: api.run(target.run_id), sleep, log) or {}
         if run.get("status") != "completed":
             return NIGHTLY_NEVER_CANCELLED
+    if target.push_branch and target.path in BASE_RANGE_PATHS:
+        # A finished run goes on below: its refused jobs are re-run unless a newer push run exists.
+        run = read(lambda: api.run(target.run_id), sleep, log) or {}
+        if run.get("status") != "completed":
+            return (f"not rescued: run {target.run_id} answers every push to {target.push_branch} since its last "
+                    "success, so it is never cancelled; its job keeps its place in the queue")
     moved = "" if keep_main else pull_moved(api, target, sleep, log)
     if moved and target.push_branch and target.path == CMUX_NEXT_WORKFLOW_PATH:
         # cmux-next.yml queues each push Mac job in a group per branch (one
