@@ -1,4 +1,3 @@
-public import CmuxNextSettings
 public import Foundation
 
 /// What a page call carries besides its op and params. The host fills it, never the page.
