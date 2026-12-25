@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "build": "5171380667101",
+  "notes": "notes/5171380667101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88607,
+      "title": "perf(swift): decouple WorkspaceNaming, Favicons, AgentUpdates, Accounts, Keys, MacScreen (wave 12)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88657,
+      "title": "perf(cmux-usage-patterns): zero-alloc Rollup::add/merge/peak, civil-date fast path, single-pass clean_key, and reused read_dir buffer",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88652,
+      "title": "perf(webviews): rAF-coalesce ComposerListLayer, useSummaryColumn, and composerRowFit observers",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88652/hv-29d30cbb4026-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88633,
+      "title": "perf(acpmux): drop per-session static caches on close/eviction and cap unbounded maps",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88633/hv-2d20ba341051-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88656,
+      "title": "perf(scripts): non-Rust syscall wave 7 (0-fork /proc + final 7 CI check scandir)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88642,
+      "title": "perf(webviews): make remaining scroll listeners passive, dedupe ChiefWeb CSS vars, and drop JSON.stringify pinch dedupe",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88642/hv-8dcb6b359c0c-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87800,
+      "title": "Classic update: agents resume in every shell and after an interrupted update",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87800/hv-29840927a264-flow-after.mp4",
+      "source": "manual",
+      "note": "5 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88639,
+      "title": "perf(cmux-url-input): zero-alloc host/intranet/pairing/scheme/chromium checks, byte-level RFC 3986 validation, single-pass url_parts (Wave 19)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87763,
+      "title": "Open Chief from the New Tab dropdown",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87763/hv-5d75e33f879e-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88638,
+      "title": "perf(scripts): non-Rust syscall wave 6 (0-fork /proc, statm/stat, 10x CI check scandir)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86731,
+      "title": "Allow Full access for keyed SSH agent starts",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86731/hv-5ba45e1134e8-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88635,
+      "title": "perf(cmux-command-class): byte-sliced zero-Vec<char> lexer/sed/awk, Cow zero-copy words/heredocs/substitutions (Wave 18)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88635/hv-ae3f7be46202-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88631,
+      "title": "perf(cmux-bookmarks-core): O(N+K) import splice, zero-clone subtree_height/into_listing/PartialEq, fast from_listing (Wave 17)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88586,
+      "title": "ci(cmux-next): swift test starts from the base seed, as daemon tests do",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88632,
+      "title": "perf(scripts): non-Rust syscall wave 5 (0-fork /proc, Mach-O lipo, scandir)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88583,
+      "title": "ci(steps): Wave 23 — close ios-kit, ios-kit-macos, and ios-roaming-headless Swift/Cargo/helper false-hit gaps",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88593,
+      "title": "perf(macos): mark bookmarks, daemon, files, journal, remote-fetch, and updater async I/O helpers @concurrent",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88593/hv-3d3584913997-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88630,
+      "title": "perf(tests): fork-parallelize and cache 5 slow Linux Python test suites (Wave 5)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88626,
+      "title": "perf(webviews): cut redundant DOM style reads/writes and unscoped scroll/transition observers in chat overlays",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88626/hv-a69848153399-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88573,
+      "title": "perf(swift): decouple Pages, Control, NowPlaying, Screenshots, AppInstallLink, TerminalSharing (wave 11)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88573/hv-b1adb34f4800-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
