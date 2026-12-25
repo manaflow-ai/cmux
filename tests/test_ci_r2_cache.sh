@@ -561,6 +561,27 @@ CACHE_REQUIRED=true output_of save "$WORK/src" required-two >/dev/null && fail "
 rm -f "$WORK/store/fail-pointer"
 echo "PASS: a required save fails when it saved nothing a reader finds, and passes when it did"
 
+# A staging directory an old restore left inside the cache is neither saved nor, from an archive that has one, restored.
+left="$WORK/leftover"; mkdir -p "$left/registry.r2-restoring.30onaS/index" "$left/cache"
+echo keep > "$left/cache/crate"; echo junk > "$left/registry.r2-restoring.30onaS/index/big"
+output_of save "$left" leftover-new >/dev/null
+output_of restore "$WORK/leftover-out" leftover-new >/dev/null
+[[ "$(cat "$WORK/leftover-out/cache/crate")" == keep ]] || fail "the cache itself must come back"
+for f in "$NS/objects/leftover-new".*; do
+  case "$f" in *.zst) list="$(zstd -dc "$f" | tar -tf -)";; *) list="$(tar -tzf "$f")";; esac
+done
+grep -q 'cache/crate' <<<"$list" || fail "the archive must hold the cache: $list"
+! grep -q 'r2-restoring' <<<"$list" || fail "a save must leave the staging directory out: $list"
+for ext in tar.gz tar.zst; do
+  if [[ "$ext" == tar.zst ]]; then command -v zstd >/dev/null 2>&1 || continue
+    tar -cf - -C "$left" . | zstd -q -o "$NS/objects/leftover-old-zst.$ext"; k=leftover-old-zst
+  else tar -czf "$NS/objects/leftover-old-gz.$ext" -C "$left" .; k=leftover-old-gz; fi
+  output_of restore "$WORK/$k" "$k" >/dev/null
+  [[ "$(cat "$WORK/$k/cache/crate")" == keep ]] || fail "$k must restore the cache"
+  [[ -z "$(find "$WORK/$k" -name '*.r2-restoring.*')" ]] || fail "$k must restore without the staging directory"
+done
+echo "PASS: a restore's leftover staging directory is neither saved nor restored"
+
 bg_fail=0
 for spec in \
   "stall-retry:$BG_STALL_RETRY:$WORK/bg-stall-retry.stdout" \

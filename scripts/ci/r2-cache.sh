@@ -243,18 +243,24 @@ rename_dir() { # <from> <to>; fails, changing nothing, where rename(2) fails
   python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$1" "$2" 2>/dev/null
 }
 
+# A restore's own staging names are never cache content. Before rename_dir, `mv` put the staging directory INTO a
+# directory that had come back meanwhile; the next save packed it, and every restore and save since carried it on
+# (2026-12-25: one 7 GiB registry.r2-restoring.30onaS from 12-09 in the Cargo registries of four hosts). Left out of
+# both unpack and save, so an archive that has one is clean from its next save.
+not_staging='*.r2-restoring.*'
+
 unpack() { # <extension> <archive> <into>
   if [[ "$1" == "tar.zst" ]]; then
     # Consume padding through EOF, otherwise bsdtar exits early and zstd
     # receives SIGPIPE, turning a valid restore into a miss under pipefail.
     zstd -dc "$2" | {
       local tar_status=0
-      tar -xf - -C "$3" || tar_status=$?
+      tar -xf - --exclude="$not_staging" -C "$3" || tar_status=$?
       cat > /dev/null
       return "$tar_status"
     }
   else
-    tar -xzf "$2" -C "$3"
+    tar -xzf "$2" --exclude="$not_staging" -C "$3"
   fi
 }
 
@@ -758,9 +764,9 @@ save() {
   fi
   if [[ "$status" == 404 ]]; then
     if [[ "$extension" == "tar.zst" ]]; then
-      tar -cf - -C "$dir" . | zstd -T0 -3 -q -o "$work/archive"
+      tar -cf - --exclude="$not_staging" -C "$dir" . | zstd -T0 -3 -q -o "$work/archive"
     else
-      tar -cf - -C "$dir" . | gzip -1 > "$work/archive"
+      tar -cf - --exclude="$not_staging" -C "$dir" . | gzip -1 > "$work/archive"
     fi
     echo "r2-cache: archive is $(du -m "$work/archive" | cut -f1) MB"
     # A dropped connection (HTTP 000: no response, which curl's own --retry does not retry) or a 5xx
