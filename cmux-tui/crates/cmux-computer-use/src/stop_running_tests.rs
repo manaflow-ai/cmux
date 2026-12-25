@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::desktop::fake::{Event, FakeDesktop, Single};
-use crate::engine::{ANTHROPIC_TYPING_DELAY, CallContext, Engine, EngineParts, Origin};
+use crate::engine::{
+    ANTHROPIC_TYPING_DELAY, CallContext, Engine, EngineParts, Origin, PersonActivity,
+};
 use crate::gesture::Drag;
 
 /// What the person does while a call runs.
@@ -29,9 +31,20 @@ enum When {
     Event(usize),
     /// In a pause of this length.
     Pause(Duration),
-    /// After the permission check, before the first event.
+    /// After the permission check, before the first event: the call waits there until the
+    /// person lets go of the mouse and keyboard.
     Permitted,
     Never,
+}
+
+/// The person uses the mouse when the call waits for them, and stops it.
+struct AtTheMouse(Arc<OnceLock<Weak<Engine>>>, Person);
+
+impl PersonActivity for AtTheMouse {
+    fn wait_idle(&self, _limit: Duration) -> bool {
+        act(&self.0, self.1);
+        true
+    }
 }
 
 struct Bench {
@@ -50,9 +63,14 @@ fn act(engine: &OnceLock<Weak<Engine>>, person: Person) {
 }
 
 fn bench(person: Person, when: When) -> Bench {
-    let desktop = Arc::new(FakeDesktop::standard());
-    let mut parts = EngineParts::new(desktop.clone());
     let slot: Arc<OnceLock<Weak<Engine>>> = Arc::default();
+    let mut desktop = FakeDesktop::standard();
+    if matches!(when, When::Permitted) {
+        // The window the person is in: a call waits for them before it acts there.
+        desktop.windows.iter_mut().for_each(|w| w.focused = w.id == "1");
+    }
+    let desktop = Arc::new(desktop);
+    let mut parts = EngineParts::new(desktop.clone());
     let now = Arc::new(AtomicU64::new(0));
     let (ahead, engine) = (now.clone(), slot.clone());
     parts.sleep = Arc::new(move |time| {
@@ -63,8 +81,8 @@ fn bench(person: Person, when: When) -> Bench {
     });
     parts.clock = Arc::new(move || Duration::from_millis(now.load(Ordering::SeqCst)));
     if matches!(when, When::Permitted) {
-        let engine = slot.clone();
-        parts.targets = Some(Arc::new(move |_, _, _| act(&engine, person)));
+        parts.config.pause_on_takeover = true;
+        parts.takeover = Arc::new(AtTheMouse(slot.clone(), person));
     }
     if let When::Event(at) = when {
         let engine = slot.clone();
@@ -203,9 +221,9 @@ fn a_call_that_was_just_allowed_sends_nothing() {
         for (tool, args) in &calls {
             let b = bench(person, When::Permitted);
             let out = b.call("r", tool, args);
+            assert_eq!(b.desktop.events(), vec![], "{person:?} {tool}: {:?}", out.body);
+            assert_eq!(b.singles(), vec![], "{person:?} {tool}: {:?}", out.body);
             assert_stopped(&out, person, false);
-            assert_eq!(b.desktop.events(), vec![], "{person:?} {tool}");
-            assert_eq!(b.singles(), vec![], "{person:?} {tool}");
         }
     }
 }

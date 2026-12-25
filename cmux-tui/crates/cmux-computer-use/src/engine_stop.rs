@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{CallContext, Engine, ToolOutput, safe_label, set_key, tools};
 use crate::cursor::{CursorEvent, CursorSink};
@@ -101,4 +101,19 @@ impl Engine {
         }
         stopped
     }
+}
+
+/// Which step stopped a batch, and why.
+pub(super) fn stop_entry(index: usize, name: &Value, out: &ToolOutput) -> Value {
+    let mut entry = json!({
+        "step": index,
+        "action": name,
+        "code": out.code,
+        "reason": out.body.get("error").or_else(|| out.body.get("message")).cloned(),
+    });
+    // A step the person stopped halfway: the batch's answer needs to know.
+    if let Some(acted) = out.body.get("acted_before_stop") {
+        set_key(&mut entry, "acted_before_stop", acted.clone());
+    }
+    entry
 }
