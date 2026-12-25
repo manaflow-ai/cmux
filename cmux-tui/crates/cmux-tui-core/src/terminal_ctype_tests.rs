@@ -20,8 +20,7 @@ fn a_child_that_names_a_locale_keeps_it() {
     }
 }
 
-/// The empty launch values hide any locale this test process runs in, so a
-/// rule that read only the process's environment would fail here.
+/// The empty launch values hide any locale this test process runs in.
 #[test]
 fn the_launch_environment_wins_over_this_process() {
     let launch = |lang: &str| {

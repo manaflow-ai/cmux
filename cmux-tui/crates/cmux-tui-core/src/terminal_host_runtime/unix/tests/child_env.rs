@@ -16,7 +16,7 @@ fn child_ctype(ctype: &str) -> String {
     let bootstrapped =
         crate::terminal_host::bootstrap_stdio_once(&mut request.as_slice(), &mut Vec::new())
             .unwrap();
-    // Its directory doesn't exist, so the host writes no exit record.
+    // The record's directory doesn't exist, so the host writes no exit record.
     let record = std::env::temp_dir()
         .join(format!("cmux-host-child-env-{}", bootstrapped.terminal_id.to_hex()))
         .join("host.json");
@@ -59,8 +59,6 @@ fn child_ctype(ctype: &str) -> String {
     }
 }
 
-/// A program whose launch and host name no locale gets a UTF-8 `LC_CTYPE`,
-/// and one the launch names stays (#86640).
 #[test]
 fn host_children_without_a_locale_get_a_utf8_ctype() {
     let ctype = child_ctype("");

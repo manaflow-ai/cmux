@@ -260,9 +260,7 @@ fn child_env_colorterm_yields_to_extra_env() {
     );
 }
 
-/// A child with no locale gets a UTF-8 `LC_CTYPE`, and one the caller names
-/// stays. Empty values stand in for a daemon started by launchd, whatever
-/// locale this test runs in.
+/// Empty values hide the locale this test runs in, as if the daemon had none.
 #[cfg(target_os = "macos")]
 #[test]
 fn child_env_without_a_locale_gets_a_utf8_ctype() {

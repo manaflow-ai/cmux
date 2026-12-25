@@ -60,10 +60,8 @@ fn holder_children_identify_as_cmux() {
     assert_eq!(environment.get(OsStr::new("COLORTERM")), Some(&OsString::from("truecolor")));
 }
 
-/// A shell whose launch and daemon both name no locale ran in the C locale,
-/// where `pbcopy` garbles or drops non-ASCII text (#86640). `LANG` stays unset
-/// for the shell's startup files, and a locale the launch or daemon names stays
-/// as it is.
+/// `LANG` stays unset for the shell's startup files, and a locale the launch or
+/// daemon names stays as it is (#86640).
 #[cfg(target_os = "macos")]
 #[test]
 fn holder_children_without_a_locale_get_a_utf8_ctype() {

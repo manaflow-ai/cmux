@@ -48,9 +48,7 @@ fn launch_env_keeps_only_named_keys() {
     assert_eq!(record.cwd.as_deref(), Some("/tmp"));
 }
 
-/// A restored shell keeps the locale the app gave it. Without it the shell
-/// took the daemon's, or none, so its dates, sort order and messages could
-/// change (#86640).
+/// A restored shell keeps the locale the app gave it (#86640).
 #[test]
 fn launch_env_keeps_the_locale() {
     let env = [("LANG", "ko_KR.UTF-8"), ("LC_CTYPE", "en_US.UTF-8"), ("LC_TIME", "C")]

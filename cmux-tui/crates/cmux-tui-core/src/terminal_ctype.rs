@@ -1,15 +1,11 @@
 //! The `LC_CTYPE` a terminal child gets when it would start with no locale.
 //!
-//! The app gives each terminal it creates the login shell's locale, if that
-//! shell has one: bash sets none itself, and zsh gets one from `/etc/zprofile`
-//! only since macOS 26. A terminal whose launch names no locale (also one from
-//! the CLI, or restored from an older record) has only the daemon's, and
-//! launchd can start the daemon without one. The child then runs in the C
-//! locale, where `pbcopy` garbles or drops non-ASCII text and zsh counts a
-//! prompt symbol's bytes as columns.
+//! A launch can name no locale, and launchd can start the daemon without one.
+//! Unless a startup file sets a locale, the child then runs in the C locale,
+//! where `pbcopy` garbles or drops non-ASCII text.
 //!
 //! `LC_CTYPE` and not `LANG`: a startup file that sets `LANG` only when it is
-//! empty still does, and dates, messages and sort order do not change.
+//! empty still does so, and dates, messages and sort order do not change.
 
 use std::ffi::OsString;
 
@@ -25,8 +21,7 @@ pub(crate) fn default_ctype(child_env: impl Fn(&str) -> Option<OsString>) -> Opt
     (!names_a_locale).then(utf8_locale)
 }
 
-/// [`default_ctype`] for a child that gets `launch_env` over this process's
-/// own environment.
+/// [`default_ctype`] for `launch_env` over this process's own environment.
 pub(crate) fn default_ctype_over_own_env(launch_env: &[(String, String)]) -> Option<&'static str> {
     default_ctype_over(launch_env, |key| std::env::var_os(key))
 }
@@ -45,8 +40,7 @@ fn default_ctype_over(
     })
 }
 
-/// `C.UTF-8`, the locale `/etc/zprofile` gives a login zsh since macOS 26;
-/// `en_US.UTF-8` on a macOS without that locale.
+/// `C.UTF-8`, or `en_US.UTF-8` on a macOS without it.
 fn utf8_locale() -> &'static str {
     if std::path::Path::new("/usr/share/locale/C.UTF-8").is_dir() {
         "C.UTF-8"
