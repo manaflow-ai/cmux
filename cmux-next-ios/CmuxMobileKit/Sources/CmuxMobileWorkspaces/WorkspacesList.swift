@@ -186,6 +186,10 @@ public struct WorkspacesList: View {
     var inbox: WorkspaceInbox {
         // Rows a busy Mac changed in place since the last inbox: the memo updates those alone.
         let changed = inboxMemo.revision.flatMap { since in store.rowsChanged(since: since).map { (since, $0) } }
+        // Rows that came or went, for the Metal list's whole model (`WorkspacesListSplicePatch`); the UIKit list's asks none.
+        let metal = metalSwitch == "on" || WorkspacesMetalList.isOn
+        if store.notesRowSplices != metal { store.notesRowSplices = metal }
+        let splice = metal ? inboxMemo.revision.flatMap { store.rowSplice(since: $0) } : nil
         #if DEBUG
         let (whole, patches) = (inboxMemo.wholeBuilds, inboxMemo.patches)
         defer {
@@ -197,7 +201,7 @@ public struct WorkspacesList: View {
                                               workspacesRevision: store.workspacesRevision, query: query,
                                               context: WorkspaceInbox.Context(pending: store.pendingWorkspaceIDs, seenAt: store.seenAt,
                                                                               phases: phases),
-                                              changedRows: changed)
+                                              changedRows: changed, splice: splice)
         #if DEBUG
         return ListApplyProbe.shared.phase("ws.inbox") { inboxMemo.inbox(input) }
         #else
@@ -782,6 +786,7 @@ public struct WorkspacesList: View {
                   last.inboxBuild == input.inboxBuild - 1 else { return false }
             var same = last
             same.inboxBuild = input.inboxBuild
+            if patch.spliced { return spliced(patch, into: &model, inbox, input, same: same, version: version, pages: pages) }
             // A fold moves this phone's fold revision too (`AppStore.setGroupCollapsed`).
             if patch.folded { same.groupFolds = input.groupFolds }
             guard same == input else { return false }
@@ -869,6 +874,39 @@ public struct WorkspacesList: View {
             model.serial = WorkspacesListModel.nextSerial()
             return model
         }
+    }
+
+    /// The Metal list's whole model with the rows the store spliced in and out (`WorkspacesListSplicePatch`), when
+    /// nothing else the model reads changed; false: build it whole (the UIKit list's always does).
+    private func spliced(_ patch: WorkspaceInbox.Memo.Patch, into model: inout WorkspacesListModel, _ inbox: WorkspaceInbox,
+                         _ input: ListModelInput, same: ListModelInput, version: Int, pages: Range<Int>) -> Bool {
+        guard same == input, metalSwitch == "on" || WorkspacesMetalList.isOn, !input.searching, pages.lowerBound == 0,
+              pages.upperBound >= WorkspacesListPages.wholeListPages else { return false }
+        let canArchive = creator.archiveTest()
+        guard let change = WorkspacesListSplicePatch.apply(
+            to: &model, inbox: inbox, placed: patch.rows, removed: patch.removed, runEnds: patch.runEnds,
+            row: { ws in
+                rowModel(ws, inbox, input.names, rights: input.rights[ws.macID] ?? .none, pending: input.pending,
+                         tracks: input.tracks, canArchive: canArchive)
+            },
+            header: { section, group in
+                let canEdit = section.workspaces.first.map { !input.pending.contains($0.id) && input.rights[$0.macID]?.group == true }
+                    ?? (input.rights[section.macID]?.group == true)
+                return WorkspaceGroupHeaderModel(group: group, macID: section.macID, count: section.workspaces.count, canEdit: canEdit)
+            }) else { return false }
+        model.patchedFrom = model.version
+        model.version = version
+        model.derivedFrom = model.serial
+        model.serial = WorkspacesListModel.nextSerial()
+        model.patchedItems = change.items
+        model.patchedMoves = [WorkspacesListRowReuse.structural]
+        rowReuse.patched(change.items, from: model.patchedFrom, to: version)
+        #if DEBUG
+        ListApplyProbe.shared.count("ws.model.splice")
+        ListApplyProbe.shared.count("ws.model.rowsMade", change.rowsMade)
+        ListApplyProbe.shared.count("ws.model.rowsRead", change.rowsMade)
+        #endif
+        return true
     }
 
     /// Puts `rows` of `section` (the list's rows after any title) where they are in `list`, the

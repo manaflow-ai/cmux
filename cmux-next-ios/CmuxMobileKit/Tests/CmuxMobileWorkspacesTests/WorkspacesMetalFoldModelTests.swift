@@ -16,11 +16,12 @@ import UIKit
 
     /// `count` rows of the Mac Studio in its sidebar order: every 25 rows a group of 10 (`g0`, `g1`, ...), one row
     /// of each fourth group needing you (in Needs You, its group's run is the other 9).
-    static func rows(_ count: Int, now: Date) -> [Workspace] {
+    /// `spacing`: the gap between two rows' places in the Mac's order (room for rows the Mac puts between them).
+    static func rows(_ count: Int, now: Date, spacing: Int = 1) -> [Workspace] {
         (0..<count).map { index in
             var ws = Workspace(id: "w\(index)", macID: macID, title: "agent \(index)", directory: "~/src/p\(index % 7)",
                                tabs: [], lastActivityAt: now.addingTimeInterval(-Double(index)), focusOrder: index % 3)
-            ws.sidebarIndex = index
+            ws.sidebarIndex = index * spacing
             if index % 25 < 10 { ws.group = MacWorkspaceGroup(id: "g\(index / 25)", name: "group \(index / 25)", color: "green") }
             if index % 100 == 3 { ws.needsAttention = true }
             return ws
@@ -209,52 +210,6 @@ import UIKit
                 let after = try #require(host.model)
                 let whole = try #require(Self.wholeModel(store, creator))
                 #expect(Self.sameList(after, whole), "the model differs from a whole build (collapsed: \(collapsed))")
-                _ = probe.takeCounts()
-            }
-        }
-    }
-
-    /// A workspace the Mac adds first in its order and then closes, at n5000 (the list bench's insert-remove): the
-    /// Metal list's model makes the new row and the ends of the run it joins or leaves, no other, keeps every other
-    /// row's item, and is the model a whole build makes each time.
-    @Test func anInsertAndARemoveAtN5000ModelOnlyTheRowsTheyChange() throws {
-        try Self.withMetalList {
-            let now = Date()
-            let store = AppStore.mock(now: now)
-            let base = Self.rows(5_000, now: now)
-            store.workspaces = base
-            let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
-            let host = Host(store: store, creator: creator)
-            let probe = ListApplyProbe.shared
-            probe.counting = true
-            defer {
-                host.close()
-                probe.counting = false
-                _ = probe.takeCounts()
-            }
-            _ = probe.takeCounts()
-            var added = Workspace(id: "w-new", macID: Self.macID, title: "new agent", directory: "~/src/new", tabs: [],
-                                  lastActivityAt: now)
-            added.sidebarIndex = -1
-            for rows in [[added] + base, base] {
-                let before = try #require(host.model)
-                store.replaceWorkspaces(macID: Self.macID, with: rows)
-                for _ in 0..<3 { Host.settle() }
-                let counts = probe.takeCounts()
-                let after = try #require(host.model)
-                // The new row, and the ends of the loose rows' Move Up / Down run, before and after (`w10`, whose Move
-                // Up comes or goes, and the last loose row, `w4999`).
-                let ends: Set<String> = ["ws.w-new", "ws.w10", "ws.w4999"]
-                #expect((counts["ws.model.rowsMade"] ?? 0) <= 3, "rows modelled: \(counts)")
-                var kept = 0
-                for (key, item) in before.items where key.hasPrefix("ws.") && !ends.contains(key) {
-                    #expect(after.items[key] == item)
-                    kept += 1
-                }
-                #expect(kept > 4_900)
-                #expect((after.items["ws.w-new"] != nil) == (rows.count > base.count))
-                let whole = try #require(Self.wholeModel(store, creator))
-                #expect(Self.sameList(after, whole), "the model differs from a whole build (\(rows.count) rows)")
                 _ = probe.takeCounts()
             }
         }

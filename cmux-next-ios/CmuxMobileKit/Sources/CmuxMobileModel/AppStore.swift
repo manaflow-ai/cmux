@@ -42,8 +42,12 @@ public final class AppStore {
             } else {
                 inPlace = nil
             }
+            // Rows that came or went, for the Metal list's model (`RowSplice`): read before the rows are replaced.
+            let splice = inPlace == nil && notesRowSplices
+                ? RowSplice.between(workspaceStorage, newValue, revision: workspacesRevision &+ 1) : nil
             withMutation(keyPath: \.workspaces) { workspaceStorage = newValue }
             workspacesRevision &+= 1
+            lastRowSplice = splice
             noteRowChange(inPlace)
             if inPlace != nil {
                 // Rows changed where they were: the badge moves by theirs alone.
@@ -64,6 +68,10 @@ public final class AppStore {
     /// The newest in-place changes, oldest first, with consecutive revisions; emptied by any
     /// other change. A few frames' worth: a reader further behind rebuilds.
     @ObservationIgnored public private(set) var rowChanges: [RowChange] = []
+    /// Whether a change of `workspaces` that inserts or removes rows notes them (`rowSplice(since:)`): the Metal
+    /// Workspaces list asks it; with no reader the change costs no comparison of the rows.
+    @ObservationIgnored public var notesRowSplices = false
+    @ObservationIgnored private(set) var lastRowSplice: RowSplice?
 
     private func noteRowChange(_ ids: Set<String>?) {
         guard let ids else {
