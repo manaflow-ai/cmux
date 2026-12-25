@@ -113,54 +113,67 @@ impl Packetizer {
             MAX_SHARDS.saturating_sub(data_shards)
         };
         let blocks = if parity == 0 { 1 } else { fec_blocks(data_shards as u16, parity as u16) };
-        let mut shards: Vec<Vec<u8>> = bytes.chunks(shard_len).map(<[u8]>::to_vec).collect();
-        if shards.is_empty() {
-            shards.push(Vec::new());
-        }
-        // Shards of one frame share one length (the reassembler refuses
-        // others, and parity needs it); a lone shard without parity keeps its
-        // own length, so a small frame (an Opus packet) costs its bytes only.
-        if (shards.len() > 1 || parity > 0)
-            && let Some(last) = shards.last_mut()
-        {
-            last.resize(shard_len, 0);
+        let pad_last = data_shards > 1 || parity > 0;
+        let mut padded_last: Vec<u8> = Vec::new();
+        let mut refs: Vec<&[u8]> = Vec::with_capacity(data_shards);
+        if bytes.is_empty() {
+            if pad_last {
+                padded_last.resize(shard_len, 0);
+                refs.push(padded_last.as_slice());
+            } else {
+                refs.push(&[]);
+            }
+        } else {
+            let full_len = (data_shards - 1) * shard_len;
+            let (full, tail) = bytes.split_at(full_len);
+            for chunk in full.chunks_exact(shard_len) {
+                refs.push(chunk);
+            }
+            // Shards of one frame share one length (the reassembler refuses
+            // others, and parity needs it); a lone shard without parity keeps its
+            // own length, so a small frame (an Opus packet) costs its bytes only.
+            if pad_last && tail.len() < shard_len {
+                padded_last.reserve_exact(shard_len);
+                padded_last.extend_from_slice(tail);
+                padded_last.resize(shard_len, 0);
+                refs.push(padded_last.as_slice());
+            } else {
+                refs.push(tail);
+            }
         }
         let parity_shards = if parity == 0 {
             Vec::new()
         } else {
-            let refs: Vec<&[u8]> = shards.iter().map(Vec::as_slice).collect();
             fec::encode_blocks(&refs, parity, blocks).map_err(PacketizeError::Fec)?
         };
         let count = data_shards as u16;
         let fec_count = parity as u16;
         let first_transport_seq = self.reserve_transport_seq(count + fec_count);
-        let datagrams = shards
-            .iter()
-            .chain(parity_shards.iter())
-            .enumerate()
-            .map(|(index, payload)| {
-                let header = DatagramHeader {
-                    flags,
-                    kind: if self.upstream {
-                        DatagramKind::UpMedia
-                    } else if index < data_shards {
-                        DatagramKind::Video
-                    } else {
-                        DatagramKind::Fec
-                    },
-                    stream: self.stream,
-                    frame,
-                    index: index as u16,
-                    count,
-                    fec_count,
-                    transport_seq: first_transport_seq.wrapping_add(index as u16),
-                };
-                let mut out = Vec::with_capacity(HEADER_LEN + payload.len());
-                header.encode_into(&mut out);
-                out.extend_from_slice(payload);
-                out
-            })
-            .collect();
+        let mut datagrams = Vec::with_capacity(data_shards + parity);
+        for (index, payload) in
+            refs.iter().copied().chain(parity_shards.iter().map(Vec::as_slice)).enumerate()
+        {
+            let header = DatagramHeader {
+                flags,
+                kind: if self.upstream {
+                    DatagramKind::UpMedia
+                } else if index < data_shards {
+                    DatagramKind::Video
+                } else {
+                    DatagramKind::Fec
+                },
+                stream: self.stream,
+                frame,
+                index: index as u16,
+                count,
+                fec_count,
+                transport_seq: first_transport_seq.wrapping_add(index as u16),
+            };
+            let mut out = Vec::with_capacity(HEADER_LEN + payload.len());
+            header.encode_into(&mut out);
+            out.extend_from_slice(payload);
+            datagrams.push(out);
+        }
         Ok(PacketizedFrame {
             frame,
             datagrams,

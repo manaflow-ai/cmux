@@ -88,6 +88,12 @@ struct Pending {
     /// Received payload bytes counted against [`MAX_PENDING_BYTES`] (shards
     /// rebuilt from parity are not counted).
     held: usize,
+    /// Number of received shards (data + parity) in `shards`.
+    received_shards: usize,
+    /// Number of received data shards (`0..count`) in `shards`.
+    received_data_shards: usize,
+    /// Latched once `check_decodable` holds (shards are never removed).
+    decodable_cached: bool,
     /// The rebuilt body once the frame is decodable (`Err`: it did not
     /// rebuild or parse). Kept so a frame is rebuilt once.
     body: Option<Result<FrameBody, ()>>,
@@ -128,6 +134,8 @@ pub struct Reassembler {
     repair_rtt: RttEstimator,
     /// Recent gaps between the first shards of new frames (the frame interval).
     frame_gaps: VecDeque<u64>,
+    /// Cached clamped median of `frame_gaps`, refreshed only when `frame_gaps` changes.
+    cached_frame_interval_us: u64,
     /// The newest frame seen so far and when its first shard arrived.
     newest_started: Option<(u32, u64)>,
     pending: BTreeMap<u32, Pending>,
@@ -234,9 +242,20 @@ pub fn repair_window_us(rtt_us: Option<u64>, frame_interval_us: u64, ceiling_us:
 }
 
 fn median(samples: &VecDeque<u64>) -> Option<u64> {
-    let mut sorted: Vec<u64> = samples.iter().copied().collect();
-    sorted.sort_unstable();
-    sorted.get(sorted.len() / 2).copied()
+    let n = samples.len();
+    if n == 0 {
+        return None;
+    }
+    let mut buf = [0u64; TIMING_SAMPLES];
+    let len = n.min(TIMING_SAMPLES);
+    if let Some(slice) = buf.get_mut(..len) {
+        for (dst, &src) in slice.iter_mut().zip(samples.iter()) {
+            *dst = src;
+        }
+        slice.sort_unstable();
+        return slice.get(len / 2).copied();
+    }
+    None
 }
 
 fn push_sample(samples: &mut VecDeque<u64>, sample: u64) {
@@ -266,6 +285,7 @@ impl Reassembler {
             path_rtt_us: None,
             repair_rtt: RttEstimator::default(),
             frame_gaps: VecDeque::new(),
+            cached_frame_interval_us: DEFAULT_FRAME_INTERVAL_US,
             newest_started: None,
             pending: BTreeMap::new(),
             last_released: 0,
@@ -311,9 +331,7 @@ impl Reassembler {
 
     /// The interval between frames, from recent first-shard arrivals.
     pub fn frame_interval_us(&self) -> u64 {
-        median(&self.frame_gaps)
-            .unwrap_or(DEFAULT_FRAME_INTERVAL_US)
-            .clamp(MIN_FRAME_INTERVAL_US, MAX_FRAME_INTERVAL_US)
+        self.cached_frame_interval_us
     }
 
     /// How long a frame waits for its NACKed shards before it is given up.
@@ -390,15 +408,19 @@ impl Reassembler {
             || too_far
             || no_room
         {
-            self.expire(now_us);
             return self.release_ready(now_us);
         }
         let total = usize::from(header.count) + usize::from(header.fec_count);
+        let mut timing_changed = false;
         match self.newest_started {
             Some((frame, _)) if header.frame <= frame => {}
             Some((_, at)) => {
                 if now_us > at {
                     push_sample(&mut self.frame_gaps, now_us - at);
+                    self.cached_frame_interval_us = median(&self.frame_gaps)
+                        .unwrap_or(DEFAULT_FRAME_INTERVAL_US)
+                        .clamp(MIN_FRAME_INTERVAL_US, MAX_FRAME_INTERVAL_US);
+                    timing_changed = true;
                 }
                 self.newest_started = Some((header.frame, now_us));
             }
@@ -418,6 +440,9 @@ impl Reassembler {
             shard_len: None,
             shards: vec![None; total],
             held: 0,
+            received_shards: 0,
+            received_data_shards: 0,
+            decodable_cached: header.count == 0,
             body: None,
         });
         // Every shard of a frame has the same length (the session's shard size); a shard
@@ -454,15 +479,25 @@ impl Reassembler {
             entry.held += payload.len();
             if let Some(slot) = entry.shards.get_mut(index) {
                 *slot = Some(payload.to_vec());
+                entry.received_shards += 1;
+                if index < usize::from(entry.count) {
+                    entry.received_data_shards += 1;
+                }
             }
-            if entry.complete_us.is_none() && Self::decodable(entry) {
+            if !entry.decodable_cached && Self::check_decodable(entry) {
+                entry.decodable_cached = true;
+            }
+            if entry.complete_us.is_none() && entry.decodable_cached {
                 entry.complete_us = Some(now_us);
             }
         }
         if let Some(sample) = repair_sample {
             self.repair_rtt.sample(sample);
+            timing_changed = true;
         }
-        self.expire(now_us);
+        if timing_changed {
+            self.expire(now_us);
+        }
         self.release_ready(now_us)
     }
 
@@ -481,8 +516,9 @@ impl Reassembler {
                 now_us.saturating_sub(p.first_seen_us) >= after_us && !Self::decodable(p)
             })
             .map(|(&frame, p)| {
-                let missing =
-                    (0..p.count).filter(|&i| p.shards[usize::from(i)].is_none()).collect();
+                let missing = (0..p.count)
+                    .filter(|&i| p.shards.get(usize::from(i)).is_some_and(Option::is_none))
+                    .collect();
                 (frame, missing)
             })
             .collect()
@@ -671,15 +707,20 @@ impl Reassembler {
         }
     }
 
+    #[inline]
     fn decodable(p: &Pending) -> bool {
+        p.decodable_cached
+    }
+
+    fn check_decodable(p: &Pending) -> bool {
         let count = usize::from(p.count);
-        if p.shards.iter().filter(|s| s.is_some()).count() < count {
+        if p.received_shards < count {
             return false;
         }
         // A frame over one FEC block needs enough shards in every block (design D6).
         let blocks = Self::blocks(p);
         blocks == 1
-            || p.shards.get(..count).is_some_and(|data| data.iter().all(Option::is_some))
+            || p.received_data_shards == count
             || fec::decodable_blocks(&p.shards, count, blocks)
     }
 
@@ -690,26 +731,45 @@ impl Reassembler {
     }
 
     fn expire(&mut self, now_us: u64) {
+        if self.pending.is_empty() {
+            return;
+        }
         let t = self.timing_at(now_us);
-        let expired: Vec<u32> = self
-            .pending
-            .iter()
-            .filter(|(_, p)| {
-                let at = Self::give_up_at(p, &t);
-                !Self::decodable(p) && now_us > at && !self.silence_may_be_outage(at, now_us)
-            })
-            .map(|(&f, _)| f)
-            .collect();
+        let repair_span = t.window_us.saturating_mul(REPAIR_WINDOWS);
+        let mut expired: Vec<u32> = Vec::new();
+        for (&f, p) in &self.pending {
+            if Self::decodable(p) {
+                continue;
+            }
+            // Exact O(1) lower bound: `from >= tail_nack`, so `give_up_at >= at_lower`.
+            let paused = t.away_us.saturating_sub(p.away_base_us).min(OUTAGE_FREEZE_MAX_US);
+            let at_lower = p
+                .last_seen_us
+                .saturating_add(t.nack_after_us)
+                .saturating_add(repair_span)
+                .max(p.first_seen_us.saturating_add(t.outage_us))
+                .min(p.first_seen_us.saturating_add(t.deadline_us))
+                .saturating_add(paused);
+            if now_us <= at_lower {
+                continue;
+            }
+            let at = Self::give_up_at(p, &t);
+            if now_us > at && !self.silence_may_be_outage(at, now_us) {
+                expired.push(f);
+            }
+        }
         for frame in expired {
             self.take_pending(&frame);
             self.lose(frame);
         }
         // Frames older than a finished frame can never be released in order.
-        let stale: Vec<u32> =
-            self.pending.range(..=self.finished_through).map(|(&f, _)| f).collect();
-        for frame in stale {
-            self.take_pending(&frame);
-            self.lose(frame);
+        if self.pending.keys().next().is_some_and(|&f| f <= self.finished_through) {
+            let stale: Vec<u32> =
+                self.pending.range(..=self.finished_through).map(|(&f, _)| f).collect();
+            for frame in stale {
+                self.take_pending(&frame);
+                self.lose(frame);
+            }
         }
     }
 
@@ -748,7 +808,17 @@ impl Reassembler {
         let shards = &mut p.shards;
         p.body.get_or_insert_with(|| {
             fec::reconstruct_blocks(shards, count, blocks).map_err(|_| ())?;
-            let bytes: Vec<u8> = shards[..count].iter().flatten().flatten().copied().collect();
+            let data_shards = shards.get(..count).unwrap_or_default();
+            if count == 1
+                && let Some(Some(single)) = data_shards.first()
+            {
+                return FrameBody::decode(single).map_err(|_| ());
+            }
+            let total: usize = data_shards.iter().flatten().map(Vec::len).sum();
+            let mut bytes = Vec::with_capacity(total);
+            for shard in data_shards.iter().flatten() {
+                bytes.extend_from_slice(shard);
+            }
             FrameBody::decode(&bytes).map_err(|_| ())
         })
     }
@@ -780,10 +850,12 @@ impl Reassembler {
     fn release_ready(&mut self, now_us: u64) -> Vec<CompleteFrame> {
         let mut out = Vec::new();
         while let Some(frame) = self.next_candidate() {
-            let older: Vec<u32> = self.pending.range(..frame).map(|(&f, _)| f).collect();
-            for f in older {
-                self.take_pending(&f);
-                self.lose(f);
+            if self.pending.keys().next().is_some_and(|&f| f < frame) {
+                let older: Vec<u32> = self.pending.range(..frame).map(|(&f, _)| f).collect();
+                for f in older {
+                    self.take_pending(&f);
+                    self.lose(f);
+                }
             }
             let Some(mut p) = self.take_pending(&frame) else { break };
             Self::assemble(&mut p);

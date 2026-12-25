@@ -378,6 +378,17 @@ impl Pacer {
     /// `repairs` less the video and parity shards already in the queue (or earlier in
     /// `repairs`). One pass over the queue's headers; other datagrams always stay.
     fn without_queued_shards(&mut self, repairs: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+        if repairs.is_empty() {
+            return repairs;
+        }
+        if let [single] = repairs.as_slice() {
+            let Some(key) = shard_key(single) else { return repairs };
+            if self.queue.iter().any(|q| shard_key(&q.datagram) == Some(key)) {
+                self.repairs_already_queued += 1;
+                return Vec::new();
+            }
+            return repairs;
+        }
         if repairs.iter().all(|d| shard_key(d).is_none()) {
             return repairs;
         }
@@ -402,24 +413,53 @@ impl Pacer {
     /// more bytes fit under `max_queue_bytes` or no unstarted frame is left. Repairs
     /// and the rest of a frame that has started to leave stay.
     fn make_room(&mut self, incoming: usize, max_queue_bytes: usize) {
-        while self.queued_bytes.saturating_add(incoming) > max_queue_bytes {
-            let started = self.started_frame;
-            let Some(oldest) = self.queue.iter().map(|d| d.frame).find(|&frame| frame > started)
-            else {
-                return;
-            };
-            let mut kept = VecDeque::with_capacity(self.queue.len());
-            for d in self.queue.drain(..) {
-                if d.frame == oldest {
-                    self.queued_bytes = self.queued_bytes.saturating_sub(d.datagram.len());
-                    self.dropped.push(d.datagram);
-                } else {
-                    kept.push_back(d);
-                }
-            }
-            self.queue = kept;
-            self.frames_dropped += 1;
+        if self.queued_bytes.saturating_add(incoming) <= max_queue_bytes {
+            return;
         }
+        let started = self.started_frame;
+        // Unstarted frames sit in strictly non-decreasing `frame` order in `queue`.
+        // Find the cutoff frame to drop in a single pass, then filter once.
+        let mut remaining = self.queued_bytes;
+        let mut drop_through: Option<u64> = None;
+        let mut dropped_frames: u64 = 0;
+        let mut cur_frame: u64 = 0;
+        let mut cur_bytes: usize = 0;
+        for d in &self.queue {
+            if d.frame <= started {
+                continue;
+            }
+            if d.frame != cur_frame {
+                if cur_frame != 0 {
+                    remaining = remaining.saturating_sub(cur_bytes);
+                    drop_through = Some(cur_frame);
+                    dropped_frames += 1;
+                    if remaining.saturating_add(incoming) <= max_queue_bytes {
+                        cur_frame = 0;
+                        break;
+                    }
+                }
+                cur_frame = d.frame;
+                cur_bytes = d.datagram.len();
+            } else {
+                cur_bytes = cur_bytes.saturating_add(d.datagram.len());
+            }
+        }
+        if cur_frame != 0 && remaining.saturating_add(incoming) > max_queue_bytes {
+            drop_through = Some(cur_frame);
+            dropped_frames += 1;
+        }
+        let Some(cutoff) = drop_through else { return };
+        let mut kept = VecDeque::with_capacity(self.queue.len());
+        for d in self.queue.drain(..) {
+            if d.frame > started && d.frame <= cutoff {
+                self.queued_bytes = self.queued_bytes.saturating_sub(d.datagram.len());
+                self.dropped.push(d.datagram);
+            } else {
+                kept.push_back(d);
+            }
+        }
+        self.queue = kept;
+        self.frames_dropped += dropped_frames;
     }
 
     /// Whole frames the strict queue dropped at its limit (D2), since the pacer began.

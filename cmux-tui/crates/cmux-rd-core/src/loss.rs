@@ -14,7 +14,7 @@
 //! and RFC 3708) that undoes the repair, so path loss and the FEC it sizes
 //! track what the path dropped, not how much it reorders.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 const MAX_TRACKED: usize = 8192;
 // Feedback is emitted every 50 ms. Allow that cadence plus up to 25 ms of
@@ -26,6 +26,178 @@ const REORDER_GRACE_US: u64 = 100_000;
 // not settled as repaired before the duplicate that proves it arrived.
 const REPAIR_FEEDBACK_US: u64 = 60_000;
 const MAX_REPAIR_WAIT_US: u64 = 400_000;
+
+/// Compact open-addressed `u16 -> u64` table with Fibonacci hashing and backward-shift
+/// deletion (zero SipHash, zero tombstones). Stores `ordinal + 1` so `0` marks an empty slot.
+#[derive(Debug, Default)]
+struct OrdinalMap {
+    keys: Vec<u16>,
+    vals: Vec<u64>,
+    len: usize,
+    shift: u32,
+}
+
+impl OrdinalMap {
+    #[inline]
+    fn slot_for(&self, seq: u16) -> usize {
+        let mask = self.vals.len().saturating_sub(1);
+        ((usize::from(seq).wrapping_mul(0x9e37_79b9)) >> self.shift) & mask
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn clear(&mut self) {
+        if self.len > 0 {
+            self.vals.fill(0);
+            self.len = 0;
+        }
+    }
+
+    fn grow(&mut self, new_cap: usize) {
+        let new_cap = new_cap.max(64).next_power_of_two();
+        let new_bits = new_cap.trailing_zeros();
+        let old_keys = std::mem::replace(&mut self.keys, vec![0u16; new_cap]);
+        let old_vals = std::mem::replace(&mut self.vals, vec![0u64; new_cap]);
+        self.shift = 32u32.saturating_sub(new_bits);
+        self.len = 0;
+        for (k, v) in old_keys.into_iter().zip(old_vals) {
+            if v != 0 {
+                self.insert_raw(k, v);
+            }
+        }
+    }
+
+    fn insert_raw(&mut self, seq: u16, encoded: u64) {
+        let mask = self.vals.len().saturating_sub(1);
+        let mut idx = self.slot_for(seq);
+        loop {
+            let v = self.vals.get(idx).copied().unwrap_or(0);
+            if v == 0 {
+                if let Some(ks) = self.keys.get_mut(idx) {
+                    *ks = seq;
+                }
+                if let Some(vs) = self.vals.get_mut(idx) {
+                    *vs = encoded;
+                }
+                self.len += 1;
+                return;
+            }
+            if self.keys.get(idx).copied() == Some(seq) {
+                if let Some(vs) = self.vals.get_mut(idx) {
+                    *vs = encoded;
+                }
+                return;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, seq: u16, ordinal: u64) {
+        let cap = self.vals.len();
+        if cap == 0 || (self.len + 1) * 2 > cap {
+            self.grow(cap.saturating_mul(2).max(64));
+        }
+        self.insert_raw(seq, ordinal.wrapping_add(1));
+    }
+
+    #[inline]
+    fn get(&self, seq: u16) -> Option<u64> {
+        let cap = self.vals.len();
+        if cap == 0 {
+            return None;
+        }
+        let mask = cap - 1;
+        let mut idx = self.slot_for(seq);
+        loop {
+            let v = self.vals.get(idx).copied().unwrap_or(0);
+            if v == 0 {
+                return None;
+            }
+            if self.keys.get(idx).copied() == Some(seq) {
+                return Some(v.wrapping_sub(1));
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    fn delete_at(&mut self, mut hole: usize) {
+        let mask = self.vals.len().saturating_sub(1);
+        self.len = self.len.saturating_sub(1);
+        let mut cur = (hole + 1) & mask;
+        loop {
+            let cv = self.vals.get(cur).copied().unwrap_or(0);
+            if cv == 0 {
+                if let Some(vs) = self.vals.get_mut(hole) {
+                    *vs = 0;
+                }
+                break;
+            }
+            let ck = self.keys.get(cur).copied().unwrap_or(0);
+            let home = self.slot_for(ck);
+            if (hole.wrapping_sub(home) & mask) < (cur.wrapping_sub(home) & mask) {
+                if let Some(ks) = self.keys.get_mut(hole) {
+                    *ks = ck;
+                }
+                if let Some(vs) = self.vals.get_mut(hole) {
+                    *vs = cv;
+                }
+                hole = cur;
+            }
+            cur = (cur + 1) & mask;
+        }
+    }
+
+    fn remove(&mut self, seq: u16) -> Option<u64> {
+        let cap = self.vals.len();
+        if cap == 0 {
+            return None;
+        }
+        let mask = cap - 1;
+        let mut idx = self.slot_for(seq);
+        loop {
+            let v = self.vals.get(idx).copied().unwrap_or(0);
+            if v == 0 {
+                return None;
+            }
+            if self.keys.get(idx).copied() == Some(seq) {
+                self.delete_at(idx);
+                return Some(v.wrapping_sub(1));
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    fn remove_if_eq(&mut self, seq: u16, expected_ordinal: u64) {
+        let cap = self.vals.len();
+        if cap == 0 {
+            return;
+        }
+        let expected = expected_ordinal.wrapping_add(1);
+        let mask = cap - 1;
+        let mut idx = self.slot_for(seq);
+        loop {
+            let v = self.vals.get(idx).copied().unwrap_or(0);
+            if v == 0 {
+                return;
+            }
+            if self.keys.get(idx).copied() == Some(seq) {
+                if v == expected {
+                    self.delete_at(idx);
+                }
+                return;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+}
 
 #[derive(Debug)]
 struct Sent {
@@ -44,7 +216,7 @@ struct Sent {
 #[derive(Debug, Default)]
 pub struct LossMeter {
     order: VecDeque<Sent>,
-    ordinals: HashMap<u16, u64>,
+    ordinals: OrdinalMap,
     next_ordinal: u64,
     exposed_through: Option<u64>,
     sample_started_us: Option<u64>,
@@ -90,7 +262,7 @@ impl LossMeter {
     /// duplicate can still undo the repair.
     pub fn on_resent(&mut self, seq: u16, now_us: u64, rtt_us: Option<u64>) {
         let first_ordinal = self.next_ordinal - self.order.len() as u64;
-        let Some(&ordinal) = self.ordinals.get(&seq) else { return };
+        let Some(ordinal) = self.ordinals.get(seq) else { return };
         if let Some(packet) = self.order.get_mut((ordinal - first_ordinal) as usize) {
             packet.resends = packet.resends.saturating_add(1);
             if !packet.arrived {
@@ -107,7 +279,7 @@ impl LossMeter {
     /// queue emptied after an outage, D12): its missing receipt is not loss.
     pub fn forget(&mut self, seq: u16) {
         let first_ordinal = self.next_ordinal - self.order.len() as u64;
-        let Some(ordinal) = self.ordinals.remove(&seq) else { return };
+        let Some(ordinal) = self.ordinals.remove(seq) else { return };
         if let Some(packet) = self.order.get_mut((ordinal - first_ordinal) as usize) {
             packet.retired = true;
         }
@@ -116,9 +288,7 @@ impl LossMeter {
     fn pop_front(&mut self) -> Option<Sent> {
         let ordinal = self.next_ordinal - self.order.len() as u64;
         let packet = self.order.pop_front()?;
-        if self.ordinals.get(&packet.seq) == Some(&ordinal) {
-            self.ordinals.remove(&packet.seq);
-        }
+        self.ordinals.remove_if_eq(packet.seq, ordinal);
         Some(packet)
     }
 
@@ -150,7 +320,7 @@ impl LossMeter {
         let first_ordinal = self.next_ordinal - self.order.len() as u64;
         let mut newest = self.exposed_through;
         for seq in seqs {
-            let Some(&ordinal) = self.ordinals.get(&seq) else { continue };
+            let Some(ordinal) = self.ordinals.get(seq) else { continue };
             let Some(packet) = self.order.get_mut((ordinal - first_ordinal) as usize) else {
                 continue;
             };
@@ -166,9 +336,10 @@ impl LossMeter {
                 self.exposed_through.map_or(first_ordinal, |last| last + 1).max(first_ordinal);
             if newest >= first_unexposed {
                 let offset = (first_unexposed - first_ordinal) as usize;
-                let count = (newest - first_unexposed + 1) as usize;
-                for packet in self.order.iter_mut().skip(offset).take(count) {
-                    packet.settle_due_us = Some(now_us.saturating_add(REORDER_GRACE_US));
+                let end = offset + (newest - first_unexposed + 1) as usize;
+                let due = Some(now_us.saturating_add(REORDER_GRACE_US));
+                for packet in self.order.range_mut(offset..end) {
+                    packet.settle_due_us = due;
                 }
                 self.exposed_through = Some(newest);
             }
