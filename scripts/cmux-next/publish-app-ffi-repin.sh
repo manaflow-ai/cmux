@@ -357,6 +357,9 @@ pin_on_base() { # pin_on_base SHA CHECKSUM [PROVEN_PIN]: sets base_result
   echo "$base_out"
   git checkout --quiet --force "$start"
 }
+# What the head still waits for on the build fleet (1: its app compile or its fast tier), for held_pr below: neither
+# is a check-run, so the head's checks alone read as finished while its proof sits in the fleet's queue.
+fleet_waiting=0
 # The re-pin PR's head proves its pin when the build fleet's compile of that head passed (the tip check's Release
 # compile, scripts/ci/fleet_compile_result.py: no GitHub quota, and no --pr, which would submit a compile) and its
 # fast tier, which runs HandlerCoverageTests, passed: a cmux-next fast tier check at the head with none of its jobs
@@ -370,6 +373,7 @@ proven_pr_pin() {
   verdict="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$previous" --repo "$GITHUB_REPOSITORY" \
     --wait 45 --no-record 0)" || verdict=none
   if [[ "$verdict" != pass ]]; then
+    [[ "$verdict" == pending ]] && fleet_waiting=1
     echo "the re-pin branch's head ${previous:0:12} has no passing app compile (${verdict:-none}); its pin stays on the pull request"
     return 1
   fi
@@ -400,6 +404,7 @@ proven_pr_pin() {
   fast="$(python3 -I scripts/ci/fleet_fast_tier_result.py --sha "$previous" --repo "$GITHUB_REPOSITORY" --ffi-repin \
     --wait "${REPIN_FAST_TIER_WAIT_S:-600}" --queue-wait 300 --no-record 120)" || fast=unavailable
   if [[ "$fast" != pass ]]; then
+    [[ "$fast" == queued || "$fast" == running ]] && fleet_waiting=1
     echo "the re-pin branch's head ${previous:0:12} has no passing fast tier yet (build fleet: ${fast:-unavailable}); its pin stays on the pull request"
     return 1
   fi
@@ -547,6 +552,10 @@ held_pr() {
   running="$(jq '[.[] | select(.status != "completed" and .conclusion == null)
     | select(.name | test("\\(advisory\\)$") | not)] | length' < <(printf '%s\n' "$head_runs"))" || return 2
   [[ "$running" =~ ^[0-9]+$ ]] || return 2
+  # The build fleet's compile and fast tier of this head count as running. 2026-12-25: #88606's heads 4f31e34b and
+  # f5c8c37d passed every check, their fast tier (the pin's last proof) was still queued for a Mac at 90 min, and
+  # each was moved as "0 failed, 0 running"; the new head queued again from the back, and the pin stood 9 hours.
+  running=$((running + fleet_waiting))
   # A head with checks still queued or running keeps them past hold_min until hold_running_max, failed check or not: the
   # move cancels every check still waiting for a runner, and a re-pin head's required checks (pr pipeline / linux, the
   # fleet compile) queue for an hour on a saturated cmux-linux pool. 2026-12-06: #75338 was moved at 90 min (9d79a2a2),

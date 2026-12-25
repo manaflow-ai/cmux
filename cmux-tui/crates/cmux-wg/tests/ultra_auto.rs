@@ -12,6 +12,10 @@
 //! The server's underlay drops one data datagram early in a download, while
 //! the window is still growing. The clock is Tokio's paused clock, so
 //! durations are simulated.
+//!
+//! Every test here runs on Cubic. The first-loss test's control (off loses
+//! more than a round trip) needs a window that loss cuts, which the default
+//! BBR keeps.
 
 use std::io;
 use std::net::SocketAddr;
@@ -21,8 +25,8 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use cmux_transport::{PathId, PathKind, SelectorConfig};
-use cmux_wg::testing::config_pair;
 use cmux_wg::testing::sim::{LinkProfile, SimNet};
+use cmux_wg::testing::{config_pair, pin_loss_based_congestion};
 use cmux_wg::{
     Multipath, Origin, ProbeConfig, Received, SocketPath, UltraChoice, UltraStats, Underlay, WgNet,
 };
@@ -123,6 +127,7 @@ async fn download(choice: UltraChoice, drop: Option<usize>) -> (Duration, UltraS
     });
     let client_path = SocketPath::new(sim.bind(addr(CLIENT)).unwrap(), Some(addr(SERVER)));
     let client = WgNet::start_with_choice(configs.client, client_path, choice).unwrap();
+    assert!(client.uses_loss_based_congestion() && server.uses_loss_based_congestion());
     let mut stream = client.connect(SocketAddr::new(configs.server_v4, 7000)).await.unwrap();
 
     let started = Instant::now();
@@ -141,20 +146,12 @@ async fn download(choice: UltraChoice, drop: Option<usize>) -> (Duration, UltraS
     (took, stats)
 }
 
-/// Every test here runs on Cubic. The first-loss test's control (off loses
-/// more than a round trip) needs a window that loss cuts, which the default
-/// BBR keeps; the pin is process-wide, so all of them take it before their
-/// first tunnel, and none sees the controller change mid-test.
-fn pin_loss_based_congestion() {
-    cmux_wg::testing::pin_loss_based_congestion();
-}
-
 /// The 30th data datagram: the third round trip of slow start.
 const EARLY: usize = 30;
 
 #[tokio::test(start_paused = true)]
 async fn auto_adds_nothing_on_a_clean_link() {
-    pin_loss_based_congestion();
+    let _cubic = pin_loss_based_congestion();
     let (clean_off, _) = download(UltraChoice::Off, None).await;
     let (clean_auto, stats) = download(UltraChoice::AUTO, None).await;
     eprintln!("clean 1 MiB at 300 ms: off {clean_off:?}, auto {clean_auto:?}, auto {stats:?}");
@@ -177,7 +174,7 @@ async fn auto_adds_nothing_on_a_clean_link() {
 
 #[tokio::test(start_paused = true)]
 async fn the_first_loss_costs_auto_about_one_round_trip() {
-    pin_loss_based_congestion();
+    let _cubic = pin_loss_based_congestion();
     let (clean, _) = download(UltraChoice::Off, None).await;
     let (always, _) = download(UltraChoice::ALWAYS, Some(EARLY)).await;
     let (off, _) = download(UltraChoice::Off, Some(EARLY)).await;
@@ -236,6 +233,7 @@ async fn download_beside_a_dead_candidate(choice: UltraChoice) -> (UltraStats, U
     });
     let (client_paths, _client_control) = paths((CLIENT, SERVER), (CLIENT_DEAD, SERVER_DEAD));
     let client = WgNet::start_with_choice(configs.client, client_paths, choice).unwrap();
+    assert!(client.uses_loss_based_congestion() && server.uses_loss_based_congestion());
     let mut stream = client.connect(SocketAddr::new(configs.server_v4, 7000)).await.unwrap();
     stream.write_all(&[1]).await.expect("request");
     let mut body = vec![0u8; DOWNLOAD];
@@ -257,7 +255,7 @@ async fn download_beside_a_dead_candidate(choice: UltraChoice) -> (UltraStats, U
 /// as long as the candidate is probed.
 #[tokio::test(start_paused = true)]
 async fn probes_on_a_dead_candidate_leave_auto_off() {
-    pin_loss_based_congestion();
+    let _cubic = pin_loss_based_congestion();
     let (client, server, dead_sent) = download_beside_a_dead_candidate(UltraChoice::AUTO).await;
     eprintln!("dead candidate: {dead_sent} datagrams on it; client {client:?}; server {server:?}");
     assert!(dead_sent >= 20, "the dead candidate was probed throughout: {dead_sent}");
@@ -385,7 +383,7 @@ impl<U: Underlay> Underlay for SmallFirst<U> {
 /// relayed path that grew to about 14 000 hellos a second each way.
 #[tokio::test(start_paused = true)]
 async fn small_datagrams_that_overtake_large_ones_turn_auto_on_once() {
-    pin_loss_based_congestion();
+    let _cubic = pin_loss_based_congestion();
     let sim = SimNet::new();
     let link = LinkProfile { latency: Duration::from_millis(30), ..LinkProfile::default() };
     sim.set_link(addr(CLIENT_CLASSES), addr(SERVER_CLASSES), link);
@@ -430,6 +428,7 @@ async fn small_datagrams_that_overtake_large_ones_turn_auto_on_once() {
         fresh: Vec::new(),
     };
     let client = WgNet::start_with_choice(configs.client, client_path, UltraChoice::AUTO).unwrap();
+    assert!(client.uses_loss_based_congestion() && server.uses_loss_based_congestion());
     let to = SocketAddr::new(configs.server_v4, 7000);
     let mut pings = client.connect(to).await.unwrap();
     let mut upload = client.connect(to).await.unwrap();

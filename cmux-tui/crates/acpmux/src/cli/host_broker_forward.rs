@@ -359,31 +359,33 @@ pub(crate) async fn serve_watching(
             }
         });
     }
-    let inflight = Arc::new(AtomicUsize::new(0));
+    let (inflight, drained) = (Arc::new(AtomicUsize::new(0)), Arc::new(tokio::sync::Notify::new()));
     loop {
         let accepted =
             tokio::time::timeout(crate::exe_handover::EXE_CHECK, listener.accept()).await;
         let replaced = watch.is_some_and(crate::exe_handover::ExeWatch::replaced);
         if let Ok(accepted) = accepted {
             let (conn, _) = accepted.context("accept")?;
-            let owners = owners.clone();
-            let daemon = daemon.clone();
-            let inflight = inflight.clone();
+            let (owners, daemon, inflight, drained) =
+                (owners.clone(), daemon.clone(), inflight.clone(), drained.clone());
             inflight.fetch_add(1, Ordering::SeqCst);
             tasks.spawn_until_cancelled("broker-forward connection", async move {
                 if let Err(e) = carry_any(conn, &owners, &daemon).await {
                     eprintln!("broker-forward: {e:#}");
                 }
-                inflight.fetch_sub(1, Ordering::SeqCst);
+                if inflight.fetch_sub(1, Ordering::SeqCst) == 1 {
+                    drained.notify_one();
+                }
             });
         }
         if replaced {
-            // No more accepts here: the calls in flight finish on this build, and the
-            // connections that come meanwhile wait in the queue for the next one.
-            let deadline = Instant::now() + DRAIN_BOUND;
-            while inflight.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
+            // Drain calls in flight on this build; new connections queue for the next one.
+            let _ = tokio::time::timeout(DRAIN_BOUND, async {
+                while inflight.load(Ordering::SeqCst) > 0 {
+                    drained.notified().await;
+                }
+            })
+            .await;
             return Ok(listener);
         }
     }

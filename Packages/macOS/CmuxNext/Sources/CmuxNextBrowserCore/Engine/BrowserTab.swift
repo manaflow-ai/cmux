@@ -167,6 +167,7 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
     /// desktop, https://github.com/manaflow-ai/cmux/issues/66910). The default is false.
     var hidesToolbar: Bool { get }
     var hasMachineStore: Bool { get }
+    var needsAgentRenderWindow: Bool { get }
     func scrollOnLoad(to y: Double)
 }
 
@@ -183,6 +184,7 @@ extension BrowserTab {
     /// engine can fetch through the tab's own context (a Chromium tab, cx-d0d.8).
     public func fetchFavicon(_ url: URL) async -> NSImage? { nil }
     public var hasMachineStore: Bool { false }
+    public var needsAgentRenderWindow: Bool { false }
     public func scrollOnLoad(to y: Double) {}
 
     public func markAgentDriven() {}

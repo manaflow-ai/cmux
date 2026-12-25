@@ -1,5 +1,5 @@
 public import Foundation
-import CmuxNextSettings
+public import CmuxNextSettings
 
 /// One React page the app hosts (plans/cmux-next/react-pages.md 1, pane-protocol.md "Pages"):
 /// its id (also the origin host, `cmux-page://<id>`), its bundled resource directory, and what it

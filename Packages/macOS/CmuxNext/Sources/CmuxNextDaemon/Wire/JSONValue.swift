@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// Lossless JSON value for opaque payloads: frontend projections, unknown
 /// events, and fields this client does not model yet.
@@ -79,7 +80,7 @@ public enum JSONValue: Sendable, Hashable, Codable {
     }
 
     public static func parse(_ data: Data) throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: data)
+        try JSONCoders.decode(JSONValue.self, from: data)
     }
 }
 
