@@ -1353,6 +1353,16 @@ def feed_timeouts(api: "GitHub", target: "Target", jobs: Sequence[Mapping[str, A
 DISK_FULL = "disk_full"
 # classify_failures.SIGNATURES' name for that line ("No space left on device", ld's errno=28 among them).
 DISK_FULL_SIGNATURE = "disk-full"
+# A Mac too overloaded to answer the step wrapper: the same mark, the same re-run.
+STALLED_SIGNATURE = "machine-stalled"
+LOG_FAULTS = {DISK_FULL_SIGNATURE: "ran out of disk", STALLED_SIGNATURE: "stopped answering"}
+
+
+def log_fault_says(evidence: str) -> str:
+    """What the runner did, for the log line disk_full() found."""
+    import classify_failures
+    return next((LOG_FAULTS[sig.name] for sig in classify_failures.SIGNATURES
+                 if sig.name in LOG_FAULTS and sig.pattern.search(evidence)), LOG_FAULTS[DISK_FULL_SIGNATURE])
 
 
 def disk_full_candidate(job: Mapping[str, Any]) -> bool:
@@ -1366,14 +1376,14 @@ def disk_full_candidate(job: Mapping[str, Any]) -> bool:
 
 
 def disk_full(lines: Sequence[str]) -> str:
-    """The line of a finished job's log that says its failed step ran the disk out, or "" (classify_failures.py's
-    disk-full signature, matched only in a step that printed `##[error]`, as its classify_text() does)."""
+    """The line of a finished job's log that says its failed step ran the disk out or that its Mac stalled, or ""
+    (classify_failures.py's LOG_FAULTS signatures, matched only in a step that printed `##[error]`, as its classify_text() does)."""
     import classify_failures  # its imports are heavier than this module's; only a failed owned job needs it
-    signature = next(sig for sig in classify_failures.SIGNATURES if sig.name == DISK_FULL_SIGNATURE)
+    signatures = [sig for sig in classify_failures.SIGNATURES if sig.name in LOG_FAULTS]
     for _command, failed, output in classify_failures.log_sections("".join(lines)):
         if failed:
             for line in output:
-                if signature.pattern.search(line):
+                if any(signature.pattern.search(line) for signature in signatures):
                     return line.strip()[:200]
     return ""
 
@@ -1830,7 +1840,7 @@ def assess(jobs: Sequence[Mapping[str, Any]], *, now: dt.datetime, budget_second
         names = ", ".join(sorted(str(job.get("name") or job.get("id")) for job in turned_away))
         full = [job for job in turned_away if job.get(DISK_FULL)]
         if full and len(full) == len(turned_away):
-            return Look("refused", f"{names} ran out of disk on {route(full[0]) or refusal_route(full[0])} "
+            return Look("refused", f"{names} {log_fault_says(str(full[0].get(DISK_FULL)))} on {route(full[0]) or refusal_route(full[0])} "
                                    f"({full[0].get(DISK_FULL)}): "
                                    "the runner's fault, re-run on another runner")
         return Look("refused", f"{names} refused by {route(turned_away[0]) or refusal_route(turned_away[0])} "
