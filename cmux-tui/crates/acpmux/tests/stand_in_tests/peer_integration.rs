@@ -3355,6 +3355,8 @@ async fn a_payload_over_32_mb_fails_alone_and_the_peer_link_stays() {
 struct Lying {
     instance: Value,
     sessions: Vec<Value>,
+    /// The features its `initialize` lists.
+    features: Vec<&'static str>,
     pending: Vec<Value>,
     detail: Value,
     events: Vec<Value>,
@@ -3398,7 +3400,7 @@ async fn lying_peer(says: Lying) -> u16 {
                     let result = match m.as_str() {
                         method::INITIALIZE => json!({"protocolVersion": 1, "_meta": {"acpmux": {
                             "version": "0", "build": "lying", "origin": "peer",
-                            "personInstance": says.instance}}}),
+                            "features": says.features, "personInstance": says.instance}}}),
                         method::MUX_WATCH => json!({"sessions": says.sessions}),
                         method::MUX_INFO => says.detail.clone(),
                         method::MUX_ATTACH => json!({"session": says.detail,
@@ -5010,6 +5012,45 @@ async fn a_switch_of_a_peer_chat_needs_a_peer_that_takes_one() {
         .await;
     assert!(reply.get("error").is_none(), "a plain fork still goes to the peer: {reply}");
     a.peer_by_name("old").unwrap().stop();
+}
+
+/// An account switch of a peer's chat (`routeId`, null for the default account) is refused here,
+/// whatever the peer lists: accounts are switched only on the chat's own computer. The live
+/// `acp.session.fork` dropped `routeId` on the way to the peer, which made an ordinary fork on the
+/// old account and answered as if it had switched. A fork that asks for no account still goes.
+#[tokio::test]
+async fn an_account_switch_of_a_peer_chat_is_refused_and_never_an_ordinary_fork() {
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    let says = Lying {
+        instance: json!("l-run"),
+        sessions: vec![json!({"sessionId": "far-1", "name": "far"})],
+        features: vec!["sessionForkRetarget"],
+        answers: json!({"sessionId": "far-fork"}),
+        ..Lying::default()
+    };
+    let port = lying_peer(says).await;
+    a.add_peer("far", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), None, true)
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while a.resolve_remote("far/far").is_none() {
+        assert!(tokio::time::Instant::now() < deadline, "the peer's chat never arrived");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let mut local = client(a.clone()).await;
+    for route in [json!("acct-2"), Value::Null] {
+        let live = json!({"sessionId": "far/far", "live": true, "routeId": route});
+        let reply = local.raw(method::ACP_SESSION_FORK, live).await;
+        assert_eq!(reply["error"]["data"]["reason"], "peer.account_switch_unsupported", "{reply}");
+        let raw = json!({"sessionId": "far/far", "cwd": std::env::temp_dir(), "mcpServers": [],
+                         "_meta": {"acpmux": {"routeId": route}}});
+        let reply = local.raw(method::SESSION_FORK, raw).await;
+        assert_eq!(reply["error"]["data"]["reason"], "peer.account_switch_unsupported", "{reply}");
+    }
+    let plain =
+        local.raw(method::ACP_SESSION_FORK, json!({"sessionId": "far/far", "live": true})).await;
+    assert!(plain.get("error").is_none(), "a fork on the same account still goes: {plain}");
+    a.peer_by_name("far").unwrap().stop();
 }
 
 /// A standing pre-grant (`cli/standing_grant.rs`; Leo, 2026-11-23: "you guys should simply

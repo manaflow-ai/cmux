@@ -97,13 +97,28 @@ pub(super) fn start_unsupported(peer: &str) -> RpcError {
     .with_data(serde_json::json!({"reason": "peer.fork_subagent_unsupported", "peer": peer}))
 }
 
-/// Whether `session/fork` params ask for a switch onto another harness or account route.
+/// Whether `session/fork` params ask for a switch onto another harness.
 pub(super) fn asks_retarget(params: &Value) -> bool {
     params.pointer("/_meta/acpmux/harness").is_some_and(|v| !v.is_null())
-        || params
-            .pointer("/_meta/acpmux")
-            .and_then(Value::as_object)
-            .is_some_and(|m| m.contains_key("routeId"))
+}
+
+/// Whether `session/fork` params ask for a switch onto another account (`routeId`; null is the
+/// default account).
+pub(super) fn asks_account(params: &Value) -> bool {
+    params
+        .pointer("/_meta/acpmux")
+        .and_then(Value::as_object)
+        .is_some_and(|m| m.contains_key("routeId"))
+}
+
+/// Why an account switch of a peer's chat goes to no peer: a current build refuses one that does
+/// not come from its own computer (`retarget_for`), and a build from before `routeId` forks on the
+/// old account without a word.
+pub(super) fn account_switch_unsupported(peer: &str) -> RpcError {
+    RpcError::invalid_params(format!(
+        "this chat runs on {peer}: its account can be switched only on that computer"
+    ))
+    .with_data(serde_json::json!({"reason": "peer.account_switch_unsupported", "peer": peer}))
 }
 
 /// The harness a `session/fork` forks onto (`_meta.acpmux.harness`, with `model`): a pick of
@@ -269,6 +284,11 @@ async fn to_session_fork(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
             if let Some(value) = params.get(key).filter(|v| v.is_string()) {
                 mux.insert(key.into(), value.clone());
             }
+        }
+        // Carried so the forward refuses it (`account_switch_unsupported`), null (the default
+        // account) too: dropped, that machine forked on the old account and nobody was told.
+        if let Some(route) = params.get("routeId") {
+            mux.insert("routeId".into(), route.clone());
         }
         mux.insert("startLater".into(), json!(true));
         return Ok(json!({"sessionId": key, "_meta": {"acpmux": mux}}));
