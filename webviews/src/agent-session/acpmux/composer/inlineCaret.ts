@@ -126,11 +126,21 @@ export function inlineCaretPlugin(): Plugin {
       caret.setAttribute("aria-hidden", "true");
       let field: HTMLElement | null = null;
       let stopFieldEvents: (() => void) | undefined;
-      let last = "";
+      let caretWidth = 0;
+      let lastLeft = Number.NaN;
+      let lastTop = Number.NaN;
+      let lastHeight = Number.NaN;
+      let lastBg = "";
+      const resetLast = () => {
+        lastLeft = Number.NaN;
+        lastTop = Number.NaN;
+        lastHeight = Number.NaN;
+        lastBg = "";
+      };
       const hide = () => {
         if (caret.hidden) return;
         caret.hidden = true;
-        last = "";
+        resetLast();
       };
       caret.hidden = true;
       // The field and every chip drawn on a caret line (`draw`); a chip gone from the editor is
@@ -149,7 +159,7 @@ export function inlineCaretPlugin(): Plugin {
           field?.append(caret);
           if (field) {
             const redraw = () => {
-              last = "";
+              resetLast();
               draw();
             };
             field.addEventListener("scroll", redraw, { passive: true });
@@ -180,18 +190,22 @@ export function inlineCaretPlugin(): Plugin {
         const place = caretPlace(view, block, scale);
         if (!place) return hide();
         // In the field's scrolled content, so a scroll carries the caret with the text.
-        const width = parseFloat(getComputedStyle(caret).width) || 2;
+        if (!(caretWidth > 0)) caretWidth = parseFloat(getComputedStyle(caret).width) || 2;
         // Viewport px back to the field's own CSS px, where its absolute children are placed.
-        const left = (place.x - box.left) / scale - width / 2 - field.clientLeft + field.scrollLeft;
+        const left = (place.x - box.left) / scale - caretWidth / 2 - field.clientLeft + field.scrollLeft;
         const top = (place.top - box.top) / scale - field.clientTop + field.scrollTop;
         const height = (place.bottom - place.top) / scale;
-        const color = getComputedStyle(view.dom).caretColor;
-        const key = `${left}:${top}:${height}:${color}`;
-        if (key === last && !caret.hidden) return;
-        last = key;
-        caret.style.transform = `translate(${left}px, ${top}px)`;
-        caret.style.height = `${height}px`;
-        caret.style.backgroundColor = color === "auto" ? getComputedStyle(view.dom).color : color;
+        const viewStyle = getComputedStyle(view.dom);
+        const color = viewStyle.caretColor;
+        const bg = color === "auto" ? viewStyle.color : color;
+        if (left === lastLeft && top === lastTop && height === lastHeight && bg === lastBg && !caret.hidden) return;
+        if (left !== lastLeft || top !== lastTop) caret.style.transform = `translate(${left}px, ${top}px)`;
+        if (height !== lastHeight) caret.style.height = `${height}px`;
+        if (bg !== lastBg) caret.style.backgroundColor = bg;
+        lastLeft = left;
+        lastTop = top;
+        lastHeight = height;
+        lastBg = bg;
         caret.hidden = false;
         // A caret that moved shows at once and starts its blink again, as the native one does.
         for (const blink of caret.getAnimations()) {
@@ -199,7 +213,13 @@ export function inlineCaretPlugin(): Plugin {
           blink.play();
         }
       };
-      observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => draw()) : undefined;
+      observer =
+        typeof ResizeObserver === "function"
+          ? new ResizeObserver(() => {
+              caretWidth = 0;
+              draw();
+            })
+          : undefined;
       observer?.observe(view.dom);
       // Each attachment's node too: a chip changes its width with no transaction and, beside other
       // chips or text, without changing the field's size (its React chip portals in after the
@@ -231,7 +251,8 @@ export function inlineCaretPlugin(): Plugin {
       // The page becoming the key one again: the field's caret color comes back from transparent
       // (composerStates.css), so the bar takes it again.
       const stopKey = watchPageKey(() => {
-        last = "";
+        caretWidth = 0;
+        resetLast();
         draw();
       }, view.dom.ownerDocument);
       // A chip's picture loading grows its line without a transaction.

@@ -216,6 +216,19 @@ fn unsupported_or_malformed_file_rules_fail_closed() {
         r#"(allow file-write* (regex #"/\w+$"))"#,
         r#"(allow file-write* (regex #"(?i)/a$"))"#,
         r#"(allow file-write* (regex #"[a-z]"))"#,
+        r#"(allow file-write* (regex #"/[^a]*$"))"#,
+        r#"(allow file-write* (regex #"/[/]*$"))"#,
+        r#"(allow file-write* (regex #"/[^/a]*$"))"#,
+        r#"(allow file-write* (regex #"/[^a/]*$"))"#,
+        r#"(allow file-write* (regex #"/[]^/]$"))"#,
+        r#"(allow file-write* (regex #"/[^/"))"#,
+        r#"(allow file-write* (regex #"/[^"))"#,
+        r#"(allow file-write* (regex #"/["))"#,
+        r#"(allow file-write* (regex #"/a]"))"#,
+        r#"(allow file-write* (regex #"/[^/]+$"))"#,
+        r#"(allow file-write* (regex #"/[^/]?$"))"#,
+        r#"(allow file-write* (regex #"/[^/]**$"))"#,
+        r#"(allow file-write* (regex #"/[^/]*?$"))"#,
         r#"(allow file-write* (regex #"/a.*?$"))"#,
         r#"(allow file-write* (regex #"/a{2}$"))"#,
         r#"(allow file-write* (regex #"("))"#,
@@ -238,6 +251,20 @@ fn unsupported_or_malformed_file_rules_fail_closed() {
     let mut missing = params();
     missing.remove("CWD");
     assert!(WritePolicy::from_profile(PROFILE, &missing).is_err());
+}
+
+/// `[^/]` stays within one path component: what an allow rule names with it never reaches deeper.
+#[test]
+fn a_component_bracket_never_matches_a_slash() {
+    let sb = r#"(allow file-write* (regex #"^/a/config(\.[^/]*)?$"))
+            (allow file-write* (regex #"^/b/[^/]$"))"#;
+    let policy = WritePolicy::from_profile(sb, &params()).unwrap();
+    for path in ["/a/config", "/a/config.", "/a/config.lock", "/a/config.a.b", "/b/x"] {
+        assert!(policy.check(Path::new(path)).is_ok(), "{path}");
+    }
+    for path in ["/a/config.lock/x", "/a/config.d/x/y", "/a/x/config.lock", "/b/x/y", "/b/xy"] {
+        assert!(policy.check(Path::new(path)).is_err(), "{path}");
+    }
 }
 
 #[test]

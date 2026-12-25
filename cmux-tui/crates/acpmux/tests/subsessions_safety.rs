@@ -563,7 +563,8 @@ async fn a_family_prompt_from_an_agent_after_a_web_turn_runs_as_a_web_turn() {
     let child = p.ok(START, json!({"prompt": "echo from the web turn"})).await;
     let child = child["sessionId"].as_str().unwrap().to_owned();
     app.wait_ready(&child).await;
-    assert_eq!(app.turn_controls(&child).await, ["web"]);
+    // The child is a fork of its caller's chat: the caller's Web turn, then its own start prompt.
+    assert_eq!(app.turn_controls(&child).await, ["web", "web"]);
 }
 
 #[tokio::test]
@@ -613,8 +614,14 @@ async fn an_agent_a_web_turn_drove_cannot_send_files_with_a_message() {
     let e = p.refused(SEND, check).await;
     assert_eq!(e["data"]["reason"], "attach.remote", "{e}");
     let events = app.events(&child).await;
-    let sent: Vec<_> = events.iter().filter(|e| e["kind"] == "user_message").collect();
-    assert_eq!(sent.len(), 1, "only its start prompt reached the child: {sent:?}");
+    let sent: Vec<_> = events
+        .iter()
+        .filter(|e| e["kind"] == "user_message")
+        .map(|e| (e["msg"]["text"].as_str().unwrap(), e["msg"]["control"].as_str().unwrap()))
+        .collect();
+    // The child is a fork of its caller's chat: the caller's Web prompt, then its own start prompt,
+    // both under the Web's rules, and none of the three refused sends.
+    assert_eq!(sent, [("echo web", "web"), ("echo child", "web")]);
 }
 
 /// The same agent's own shell: `acpmux send --attach` (now or `--no-wait`) and the

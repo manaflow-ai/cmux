@@ -132,3 +132,137 @@ fn breakdown() {
         }
     });
 }
+
+fn build_full_screen_tui_chunk() -> Vec<u8> {
+    let mut chunk = Vec::with_capacity(65_536);
+    let mut row = 1u32;
+    while chunk.len() < 65_536 {
+        let line = format!(
+            "\x1b[{row};1H\x1b[38;2;140;210;255m\u{2502}\x1b[0m \x1b[38;2;220;220;220mfn optimize_hot_path(bytes: &[u8]) -> OutputSkim // streaming token {row}\x1b[0m\x1b[K"
+        );
+        chunk.extend_from_slice(line.as_bytes());
+        row = (row % 22) + 1;
+    }
+    chunk
+}
+
+fn build_osc_media_chunk() -> Vec<u8> {
+    let mut chunk = Vec::with_capacity(65_536);
+    let osc = b"\x1b]8;;https://github.com/manaflow-ai/cmux/pull/88844\x07link-label-text-0123456789\x1b]8;;\x07 \x1b]52;c;YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXowMTIzNDU2Nzg5\x1b\\\r\n";
+    while chunk.len() < 65_536 {
+        chunk.extend_from_slice(osc);
+    }
+    chunk
+}
+
+/// Multi-workload throughput benchmark for interleaved before/after comparison.
+#[test]
+#[ignore = "throughput benchmark; run with --release --ignored --nocapture"]
+fn bench_workloads() {
+    let log_chunk = build_log_chunk();
+    let tui_chunk = build_full_screen_tui_chunk();
+    let osc_chunk = build_osc_media_chunk();
+
+    // W1: Primary screen idle build log (4 MiB)
+    let w1_us = {
+        let mut eng = engine();
+        let start = Instant::now();
+        for i in 0..(CHUNKS * 4) {
+            black_box(eng.observed_output(black_box(&log_chunk), Duration::from_millis(i)));
+        }
+        start.elapsed().as_secs_f64() * 1e6 / 4.0
+    };
+
+    // W2: Primary screen build log after a keystroke (4 MiB)
+    let w2_us = {
+        let mut eng = engine();
+        eng.typed(Some(b'a'), Duration::ZERO);
+        let start = Instant::now();
+        for i in 0..(CHUNKS * 4) {
+            black_box(eng.observed_output(black_box(&log_chunk), Duration::from_millis(i + 1)));
+        }
+        start.elapsed().as_secs_f64() * 1e6 / 4.0
+    };
+
+    // W3: Full-screen TUI truecolor streaming output, idle (4 MiB)
+    let w3_us = {
+        let cfg = PredictionConfiguration {
+            predict_in_full_screen_apps: true,
+            ..PredictionConfiguration::default()
+        };
+        let mut eng = TerminalPredictionEngine::new(cfg, true, true);
+        eng.observed_output(b"\x1b[?1049h\x1b[24;1H> \x1b[24;3H", Duration::ZERO);
+        let start = Instant::now();
+        for i in 0..(CHUNKS * 4) {
+            black_box(eng.observed_output(black_box(&tui_chunk), Duration::from_millis(i + 1)));
+        }
+        start.elapsed().as_secs_f64() * 1e6 / 4.0
+    };
+
+    // W4: Full-screen TUI streaming output with active predicted keys on input row (4 MiB)
+    let w4_us = {
+        let cfg = PredictionConfiguration {
+            predict_in_full_screen_apps: true,
+            ..PredictionConfiguration::default()
+        };
+        let mut eng = TerminalPredictionEngine::new(cfg, true, true);
+        eng.observed_output(b"\x1b[?1049h\x1b[24;1H> \x1b[24;3H", Duration::ZERO);
+        eng.typed(Some(b'a'), Duration::from_millis(1));
+        eng.observed_output(b"\x1b[24;3Ha\x1b[24;4H", Duration::from_millis(100));
+        eng.typed(Some(b'b'), Duration::from_millis(101));
+        eng.observed_output(b"\x1b[24;4Hb\x1b[24;5H", Duration::from_millis(200));
+        eng.typed(Some(b'c'), Duration::from_millis(201));
+        eng.typed(Some(b'd'), Duration::from_millis(202));
+        let start = Instant::now();
+        for i in 0..(CHUNKS * 4) {
+            black_box(eng.observed_output(black_box(&tui_chunk), Duration::from_millis(210 + i)));
+        }
+        start.elapsed().as_secs_f64() * 1e6 / 4.0
+    };
+
+    // W5: TerminalOutputScanner::skim on OSC/hyperlink/clipboard heavy stream (4 MiB)
+    let w5_us = {
+        let mut scanner = TerminalOutputScanner::new();
+        let start = Instant::now();
+        for _ in 0..(CHUNKS * 4) {
+            black_box(scanner.skim(black_box(&osc_chunk)));
+        }
+        start.elapsed().as_secs_f64() * 1e6 / 4.0
+    };
+
+    // W6: TerminalOutputScanner::scan on ANSI colored build log (2 MiB)
+    let w6_us = {
+        let mut scanner = TerminalOutputScanner::new();
+        let start = Instant::now();
+        for _ in 0..(CHUNKS * 2) {
+            black_box(scanner.scan(black_box(&log_chunk)));
+        }
+        start.elapsed().as_secs_f64() * 1e6 / 2.0
+    };
+
+    // W7: Active typing + echo + glyphs() + presented_frame() (20,000 keystrokes)
+    let w7_us = {
+        let mut eng = engine();
+        let start = Instant::now();
+        let mut now_ms = 0u64;
+        for step in 0..20_000u64 {
+            let ch = b'a' + (step % 26) as u8;
+            now_ms += 5;
+            black_box(eng.typed(Some(ch), Duration::from_millis(now_ms)));
+            black_box(eng.glyphs());
+            now_ms += 80;
+            black_box(eng.observed_output(&[ch], Duration::from_millis(now_ms)));
+            black_box(eng.glyphs());
+            black_box(eng.presented_frame(Duration::from_millis(now_ms + 1)));
+        }
+        start.elapsed().as_secs_f64() * 1e6
+    };
+
+    println!("BENCH_ROW W1_primary_build_log_idle_us_per_mib {w1_us:.2}");
+    println!("BENCH_ROW W2_primary_build_log_after_key_us_per_mib {w2_us:.2}");
+    println!("BENCH_ROW W3_fullscreen_tui_idle_us_per_mib {w3_us:.2}");
+    println!("BENCH_ROW W4_fullscreen_tui_active_pred_us_per_mib {w4_us:.2}");
+    println!("BENCH_ROW W5_scanner_skim_osc_us_per_mib {w5_us:.2}");
+    println!("BENCH_ROW W6_scanner_scan_build_log_us_per_mib {w6_us:.2}");
+    println!("BENCH_ROW W7_active_typing_20k_us {w7_us:.2}");
+}

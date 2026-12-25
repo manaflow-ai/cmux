@@ -5867,8 +5867,27 @@ def collect_predictable_tmp_extra_findings(repo_root: pathlib.Path) -> list[Find
     for folder in folders:
         if folder in skip or any(parent in skip for parent in folder.parents) or not folder.is_dir():
             continue
-        for path in sorted(p for p in folder.rglob("*") if p.is_file()):
-            rel_posix = path.relative_to(repo_root).as_posix()
+        folder_rel = folder.relative_to(repo_root).as_posix()
+        init_prefix = "" if folder_rel == "." else f"{folder_rel}/"
+        found_pairs: list[tuple[str, str]] = []
+        stack = [(os.fspath(folder), init_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append((entry.path, f"{rel_prefix}{entry.name}/"))
+                            elif entry.is_file(follow_symlinks=True):
+                                found_pairs.append((f"{rel_prefix}{entry.name}", entry.path))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        found_pairs.sort(key=lambda pair: pair[0].split("/"))
+        for rel_posix, full_path in found_pairs:
+            path = pathlib.Path(full_path)
             if is_ignored_path(rel_posix) or _predictable_tmp_scope(rel_posix) is None:
                 continue
             text = path.read_text(encoding="utf-8", errors="replace")
@@ -6029,27 +6048,38 @@ def collect_isolated_import_findings(repo_root: pathlib.Path, roots: Iterable[st
         root_path = repo_root / root
         if not root_path.is_dir():
             continue
-        for dirpath, dirnames, filenames in os.walk(str(root_path)):
-            dirnames[:] = [d for d in dirnames if d not in _IGNORED_DIR_NAMES]
-            for fname in filenames:
-                if not fname.endswith(".py"):
-                    continue
-                full = os.path.join(dirpath, fname)
-                if full.startswith(prefix):
-                    rel_posix = full[prefix_len:].replace(os.sep, "/")
-                else:
-                    rel_posix = pathlib.Path(full).relative_to(repo_root).as_posix()
-                if is_ignored_path(rel_posix) or not _looks_like_test_file(rel_posix, root):
-                    continue
-                if changed_set is not None and rel_posix in changed_set:
-                    candidates.add(rel_posix)
-                else:
-                    try:
-                        with open(full, "rb") as handle:
-                            if b"git_fixture_env" in handle.read():
-                                candidates.add(rel_posix)
-                    except OSError:
-                        pass
+        r_clean = str(root).strip("/")
+        r_prefix = "" if not r_clean or r_clean == "." else f"{r_clean}/"
+        stack = [(os.fspath(root_path), r_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        fname = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if fname not in _IGNORED_DIR_NAMES:
+                                    stack.append((entry.path, f"{rel_prefix}{fname}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if not fname.endswith(".py"):
+                            continue
+                        rel_posix = f"{rel_prefix}{fname}"
+                        if is_ignored_path(rel_posix) or not _looks_like_test_file(rel_posix, root):
+                            continue
+                        if changed_set is not None and rel_posix in changed_set:
+                            candidates.add(rel_posix)
+                        else:
+                            try:
+                                with open(entry.path, "rb") as handle:
+                                    if b"git_fixture_env" in handle.read():
+                                        candidates.add(rel_posix)
+                            except OSError:
+                                pass
+            except OSError:
+                pass
     sorted_candidates = sorted(candidates)
     if not sorted_candidates:
         return []

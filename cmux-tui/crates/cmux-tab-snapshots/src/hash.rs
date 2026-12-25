@@ -1,6 +1,6 @@
 //! Blob identity (sha256 of the bytes) and the blob mime id.
 
-use serde::de::{self, Deserializer};
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -21,6 +21,14 @@ impl BlobHash {
         hex::encode(self.0)
     }
 
+    /// Encodes lowercase hex into a stack buffer without heap allocation.
+    #[inline]
+    fn to_hex_bytes(self) -> [u8; 64] {
+        let mut out = [0u8; 64];
+        let _ = hex::encode_to_slice(self.0, &mut out);
+        out
+    }
+
     /// Parses 64 hex characters (either case). Anything else is `None`.
     pub fn from_hex(text: &str) -> Option<Self> {
         let mut out = [0u8; 32];
@@ -31,27 +39,46 @@ impl BlobHash {
 
 impl fmt::Debug for BlobHash {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let hex = self.to_hex();
-        write!(f, "BlobHash({})", hex.get(..12).unwrap_or(&hex))
+        let buf = self.to_hex_bytes();
+        let hex = std::str::from_utf8(&buf).unwrap_or("");
+        write!(f, "BlobHash({})", hex.get(..12).unwrap_or(hex))
     }
 }
 
 impl fmt::Display for BlobHash {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.to_hex())
+        let buf = self.to_hex_bytes();
+        let hex = std::str::from_utf8(&buf).unwrap_or("");
+        f.write_str(hex)
     }
 }
 
 impl Serialize for BlobHash {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.to_hex())
+        let buf = self.to_hex_bytes();
+        let hex = std::str::from_utf8(&buf).unwrap_or("");
+        serializer.serialize_str(hex)
     }
 }
 
 impl<'de> Deserialize<'de> for BlobHash {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        Self::from_hex(&text).ok_or_else(|| de::Error::custom("hash is not 64 hex characters"))
+        struct HashVisitor;
+
+        impl Visitor<'_> for HashVisitor {
+            type Value = BlobHash;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a 64-character hex blob hash")
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                BlobHash::from_hex(v)
+                    .ok_or_else(|| de::Error::custom("hash is not 64 hex characters"))
+            }
+        }
+
+        deserializer.deserialize_str(HashVisitor)
     }
 }
 
@@ -124,14 +151,54 @@ impl Serialize for Mime {
 
 impl<'de> Deserialize<'de> for Mime {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = serde_json::Value::deserialize(deserializer)?;
-        Ok(match value {
-            serde_json::Value::Number(n) => n
-                .as_u64()
-                .and_then(|id| u8::try_from(id).ok())
-                .map_or(Self::OctetStream, Self::from_id),
-            serde_json::Value::String(s) => Self::from_str_lossy(&s),
-            _ => Self::OctetStream,
-        })
+        struct MimeVisitor;
+
+        impl<'de> Visitor<'de> for MimeVisitor {
+            type Value = Mime;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a mime id or string")
+            }
+
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(u8::try_from(v).map_or(Mime::OctetStream, Mime::from_id))
+            }
+
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(u8::try_from(v).map_or(Mime::OctetStream, Mime::from_id))
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(Mime::from_str_lossy(v))
+            }
+
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(Mime::OctetStream)
+            }
+
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(Mime::OctetStream)
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(Mime::OctetStream)
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(Mime::OctetStream)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(Mime::OctetStream)
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(Mime::OctetStream)
+            }
+        }
+
+        deserializer.deserialize_any(MimeVisitor)
     }
 }

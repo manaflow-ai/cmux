@@ -1,6 +1,6 @@
 import CmuxNextCompat
 public import CmuxNextPages
-import CmuxNextSettings
+public import CmuxNextSettings
 import CmuxNextWakeups
 import Foundation
 

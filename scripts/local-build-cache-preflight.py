@@ -174,15 +174,46 @@ def unpack_worker(archive, extension, destination, deadline):
             process.wait()
 
 
+def _scandir_tree_size(root: Path) -> int:
+    total = 0
+    stack = [os.fspath(root)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif not entry.is_symlink() and entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return total
+
+
 def writable_tree(path, writable):
-    for root, directories, files in os.walk(path):
-        for name in directories + files:
-            item = Path(root) / name
-            if not item.is_symlink():
-                mode = item.stat().st_mode & 0o777
-                item.chmod((mode | 0o200) if writable else (mode & ~0o222))
-        directory = Path(root)
-        directory.chmod((directory.stat().st_mode & 0o777) | 0o700 if writable else 0o555)
+    if not os.path.isdir(path):
+        return
+    stack = [os.fspath(path)]
+    while stack:
+        cur = stack.pop()
+        subdirs = []
+        with os.scandir(cur) as it:
+            for entry in it:
+                if entry.is_symlink():
+                    continue
+                is_dir = entry.is_dir(follow_symlinks=False)
+                mode = entry.stat(follow_symlinks=False).st_mode & 0o777
+                os.chmod(entry.path, (mode | 0o200) if writable else (mode & ~0o222))
+                if is_dir:
+                    subdirs.append(entry.path)
+        cur_mode = os.stat(cur).st_mode & 0o777
+        os.chmod(cur, (cur_mode | 0o700) if writable else 0o555)
+        for d in reversed(subdirs):
+            stack.append(d)
 
 
 def clone(source, destination, deadline):
@@ -220,7 +251,7 @@ def internal_worker(arguments):
         unpack_worker(Path(paths[0]), paths[1], Path(paths[2]), deadline)
     elif operation == "copy":
         source, destination = map(Path, paths)
-        size = sum(p.stat().st_size for p in source.rglob("*") if p.is_file() and not p.is_symlink())
+        size = _scandir_tree_size(source)
         if shutil.disk_usage(destination.parent).free < size + DISK_RESERVE:
             raise RuntimeError("insufficient disk headroom to copy build cache")
         shutil.copytree(source, destination, symlinks=True)

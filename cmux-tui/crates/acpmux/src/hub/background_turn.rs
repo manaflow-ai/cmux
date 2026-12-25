@@ -437,17 +437,23 @@ impl Hub {
                 if e.dir == "mux"
                     && e.kind == "stopping"
                     && marker.is_none()
-                    && e.msg["promptScoped"] == true
-                    && let (Some(turn), Some(prompt)) =
-                        (e.msg["turnId"].as_str(), e.msg["promptId"].as_str())
+                    && e.msg.get("promptScoped").and_then(Value::as_bool) == Some(true)
+                    && let (Some(turn), Some(prompt)) = (
+                        e.msg.get("turnId").and_then(Value::as_str),
+                        e.msg.get("promptId").and_then(Value::as_str),
+                    )
                 {
-                    marker = Some((turn.to_owned(), prompt.to_owned(), e.msg["mainOnly"] == true));
+                    let main_only = e.msg.get("mainOnly").and_then(Value::as_bool) == Some(true);
+                    marker = Some((turn.to_owned(), prompt.to_owned(), main_only));
                 }
                 if e.dir == "mux" && matches!(e.kind.as_str(), "turn_started" | "turn_result") {
                     open = e.kind == "turn_started"
                         || e.msg.get("carriedTo").is_some_and(|c| !c.is_null());
-                    let active =
-                        if e.kind == "turn_started" { &e.msg } else { &e.msg["carriedTo"] };
+                    let active = if e.kind == "turn_started" {
+                        &e.msg
+                    } else {
+                        e.msg.get("carriedTo").unwrap_or(&Value::Null)
+                    };
                     if open
                         && let Some((turn, prompt, main_only)) = marker.take()
                         && active["turnId"] == turn

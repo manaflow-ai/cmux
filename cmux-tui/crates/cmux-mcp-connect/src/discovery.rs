@@ -53,12 +53,16 @@ pub fn challenge_scopes(www_authenticate: &str) -> Vec<String> {
 }
 
 fn param(header: &str, name: &str) -> Option<String> {
-    let lower = header.to_ascii_lowercase();
+    let needle = name.as_bytes();
+    let bytes = header.as_bytes();
     let mut from = 0;
-    while let Some(at) = lower.get(from..)?.find(&format!("{name}=")) {
-        let start = from + at;
-        let before = lower.get(..start)?.chars().last();
-        from = start + name.len() + 1;
+    while let Some(rel) = bytes.get(from..)?.windows(needle.len() + 1).position(|w| {
+        w.last() == Some(&b'=')
+            && w.get(..needle.len()).is_some_and(|head| head.eq_ignore_ascii_case(needle))
+    }) {
+        let start = from + rel;
+        let before = header.get(..start)?.chars().last();
+        from = start + needle.len() + 1;
         if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
             continue;
         }
@@ -248,5 +252,9 @@ pub fn choose_scopes(
     if !challenge.is_empty() {
         return challenge.to_vec();
     }
-    supported.iter().filter(|s| !s.to_ascii_lowercase().contains("admin")).cloned().collect()
+    supported
+        .iter()
+        .filter(|s| !s.as_bytes().windows(5).any(|w| w.eq_ignore_ascii_case(b"admin")))
+        .cloned()
+        .collect()
 }

@@ -1,6 +1,7 @@
 import CmuxNextBrowserCore
 public import CmuxNextSettings
 import Foundation
+import CmuxNextCompat
 
 /// The `page` family (`cmux.page.*`): reader mode and link hints for extensions, in the browser tabs
 /// the app draws (WebKit or CEF), which the daemon cannot script (`browser_rendered_by_app`). Each op
@@ -193,8 +194,8 @@ public nonisolated struct PageAppOps: AppHostCapabilityHandler {
     static func targets(_ json: String) -> [(target: LinkHintTarget, text: String)] {
         nonisolated struct Named: Decodable { var text: String? }
         let data = Data(json.utf8)
-        guard let targets = try? JSONDecoder().decode([LinkHintTarget].self, from: data),
-              let names = try? JSONDecoder().decode([Named].self, from: data), names.count == targets.count else { return [] }
+        guard let targets = try? JSONCoders.decode([LinkHintTarget].self, from: data),
+              let names = try? JSONCoders.decode([Named].self, from: data), names.count == targets.count else { return [] }
         return zip(targets, names).map { (target: $0.0, text: $0.1.text ?? "") }
     }
 

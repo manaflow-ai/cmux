@@ -13,7 +13,7 @@ extension BrowserChromeView {
     /// The page info bubble for the omnibar's leading button, made by its first use (`pageInfo`);
     /// the chrome wires the button at init.
     func makePageInfoController() -> PageInfoController {
-        let controller = PageInfoController(tab: { [weak self] in self?.tab }, anchor: { [weak self] in self?.addressBar.pageInfoAnchor })
+        let controller = PageInfoController(tab: { [weak self] in self?.tab }, anchor: { [weak self] in self?.addressBar.pageInfoAnchor }, makeWebContent: makePageInfoWebContent)
         controller.onReturnFocus = { [weak self] in self?.returnFocusToPage() }
         return controller
     }

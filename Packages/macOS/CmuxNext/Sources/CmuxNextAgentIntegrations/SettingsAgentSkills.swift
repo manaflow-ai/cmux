@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextCompat
-public import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
 

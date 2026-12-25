@@ -37,6 +37,12 @@ struct RemoteLayerApplicationTests {
 
         #expect(RemoteLayerApplication.adopt(plain))
         #expect(plain is RemoteLayerApplication)
+        // A field reads as focused only if the application names it: refused, both of two fields read as not focused
+        // to a tool while the focus moved (80 of 80 live, 2026-12-23).
+        let focused = NSSelectorFromString("accessibilityFocusedUIElement")
+        let answers = class_getMethodImplementation(object_getClass(plain), focused)
+        #expect(answers == class_getMethodImplementation(RemoteLayerApplication.self, focused))
+        #expect(answers != class_getMethodImplementation(NSApplication.self, focused))
         plain.addObserver(late, forKeyPath: key, options: [], context: nil)
         change()
         #expect(early.seen == 1)

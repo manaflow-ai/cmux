@@ -108,4 +108,51 @@ import Testing
         #expect(fake.answers.isEmpty)
         #expect(fake.confirms == 0)
     }
+
+    @Test func consentWatchIgnoresUnrelatedFilesInConsentFolder() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "cn-read-grants-watch-\(UUID().uuidString)")
+        let folder = root.appending(path: "machine-consent")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let watched = folder.appending(path: "read-grants.json")
+        try Data("{}".utf8).write(to: watched)
+
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var n = 0
+            func inc() { lock.lock(); n += 1; lock.unlock() }
+            var value: Int { lock.lock(); defer { lock.unlock() }; return n }
+        }
+        let yields = Counter()
+        let stream = await MachineConsentChanges(folder: folder, files: ["read-grants.json"]).events()
+        let watching = Task {
+            for await _ in stream { yields.inc() }
+        }
+        defer { watching.cancel() }
+
+        let initialDeadline = ContinuousClock.now + .seconds(5)
+        while yields.value == 0, ContinuousClock.now < initialDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(yields.value == 1, "initial armed snapshot yields once")
+
+        // Write and replace unrelated files in the same consent folder (e.g. refusal.json, grantor-ask.json).
+        let refusal = folder.appending(path: "refusal.json")
+        try Data("{\"at\":1}".utf8).write(to: refusal)
+        let refusalTmp = folder.appending(path: ".refusal.json.tmp")
+        try Data("{\"at\":2}".utf8).write(to: refusalTmp)
+        _ = try FileManager.default.replaceItemAt(refusal, withItemAt: refusalTmp)
+        try Data("{\"at\":3}".utf8).write(to: folder.appending(path: "grantor-ask.json"))
+
+        // Now modify the watched file itself; only this should trigger a yield (yields == 2).
+        let watchedTmp = folder.appending(path: ".read-grants.json.tmp")
+        try Data("{\"asks\":[1]}".utf8).write(to: watchedTmp)
+        _ = try FileManager.default.replaceItemAt(watched, withItemAt: watchedTmp)
+
+        let updateDeadline = ContinuousClock.now + .seconds(5)
+        while yields.value < 2, ContinuousClock.now < updateDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(yields.value == 2, "unrelated writes should not cause spurious read_grants_get wakeups")
+    }
 }
