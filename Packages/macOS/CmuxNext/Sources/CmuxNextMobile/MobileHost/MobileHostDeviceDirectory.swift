@@ -33,7 +33,7 @@ public struct MobileHostDeviceDirectory: Sendable {
     }
 
     /// The account's phones, grouped (link and presence ids under one name), newest first.
-    public func phones(token: String) async throws -> [MobileHostKnownPhone] {
+    @concurrent public func phones(token: String) async throws -> [MobileHostKnownPhone] {
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/me/devices"))
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         try buildSpace.apply(to: &request)
@@ -45,7 +45,7 @@ public struct MobileHostDeviceDirectory: Sendable {
     }
 
     /// Removes every id of `phone` on the service (404, already gone, counts as removed).
-    public func remove(_ phone: MobileHostKnownPhone, token: String) async throws {
+    @concurrent public func remove(_ phone: MobileHostKnownPhone, token: String) async throws {
         for id in phone.deviceIDs {
             var request = URLRequest(url: baseURL.appendingPathComponent("v1/devices/\(id)"))
             request.httpMethod = "DELETE"
