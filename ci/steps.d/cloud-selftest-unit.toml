@@ -4,18 +4,27 @@
 job = "linux"
 # reads_diff = false: pure-tree Bun unit tests over scripts/cmux-next/cloud-selftest*; never reads git diff or HEAD^1.
 reads_diff = false
-tier = "push"
+# No tier: a push-tier step stays out of the landing check (ci_steps.controller_land_gates), and this one costs seconds.
 land_gate = true
 pr_scope = false
 timeout = 300
 title = "Cloud self-test unit tests"
 about = "bun test scripts/cmux-next/cloud-selftest.test.ts"
-needs = ["bun"]
 inputs = [
   "ci/steps.d/cloud-selftest-unit.toml",
   "scripts/cmux-next/cloud-selftest/**",
   "scripts/cmux-next/cloud-*.ts",
   "scripts/cmux-next/claude-login-pool.ts",
+  "scripts/ci/ensure-bun.sh",
 ]
 ignore = ["**/*.md"]
-run = "bun test scripts/cmux-next/cloud-selftest.test.ts"
+run = '''
+set -euo pipefail
+export CI_TOOLS="${CI_TOOLS:-${RUNNER_TEMP:-/tmp}/ci-tools}"
+mkdir -p "$CI_TOOLS/bin"
+if [ ! -x "$CI_TOOLS/bin/bun" ]; then
+  flock "$CI_TOOLS/bun-setup.lock" bash -c '[ -x "$1/bin/bun" ] || scripts/ci/ensure-bun.sh 1.4.4 "$1/bin"' _ "$CI_TOOLS"
+fi
+case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;; esac
+bun test scripts/cmux-next/cloud-selftest.test.ts
+'''
