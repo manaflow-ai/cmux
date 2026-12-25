@@ -20,6 +20,7 @@ import type { StringKey } from "./i18n";
 import { providerMarkId } from "../shared/harnessIcons";
 import { releaseFlagOn } from "../../experiments/releaseFlags";
 import { subscribeExperimentSwitches } from "../../experiments/switches";
+import { sameJson } from "./sameJson";
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -583,7 +584,7 @@ export class CloudInferenceStore {
       const { key, newValue } = event as StorageEvent;
       if (key !== CLOUD_INCLUDED_KEPT_KEY || newValue === null) return;
       const tiers = lastKept();
-      if (!tiers || JSON.stringify(tiers) === JSON.stringify(this.tiers)) return;
+      if (!tiers || sameJson(tiers, this.tiers)) return;
       this.tiers = tiers;
       this.revision++;
       this.heardAt = Date.now();
@@ -726,7 +727,7 @@ export class CloudInferenceStore {
       else this.closeConsent();
       return;
     }
-    if (JSON.stringify(fresh) === JSON.stringify(shown.tiers)) return;
+    if (sameJson(fresh, shown.tiers)) return;
     this.asked = { ...shown, tiers: fresh };
     this.changed();
   }
