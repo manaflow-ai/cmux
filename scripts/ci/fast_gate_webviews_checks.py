@@ -165,6 +165,9 @@ def advisory_class(check: str, lines: list[str]) -> bool:
     """Whether a failed CHECK is reported and fixed forward on the nightly instead of failing it."""
     return CHECK_CLASSES[check][0] == "lint" or (check == "typecheck" and outside_the_app(lines))
 LINE_REF = re.compile(r"(\S):\d+(?::\d+)?\b")
+# A ratchet names a file's findings by count and then by place: `conversation.css: 2 raw z-index, baseline 0 (lines
+# 2748, 9015)`. cmux#89103 deleted 32 lines above the base's own two and was charged with them. The count stays.
+LINE_LIST = re.compile(r"\(lines? \d+(?:, \d+)*\)")
 TIMING = re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s)\b")
 # Vite bundles its config to `node_modules/.vite-temp/vite.config.ts.timestamp-<ms>-<hash>.mjs` on every run, so a
 # config that fails to load prints stack frames that differ between the base's run and the merge's (#46890's fast
@@ -395,11 +398,11 @@ def run_check_now(webviews: Path, check: str, fixit: bool = False) -> tuple[int,
 
 
 def key(line: str, root: str = "") -> str:
-    """A line as a finding: stripped, its checkout root, `path:line[:col]` numbers, timings, process ids, Vite's
-    temp config stamp and a mktemp dir's suffix dropped."""
+    """A line as a finding: stripped, its checkout root, `path:line[:col]` numbers, a `(lines N, M)` list, timings,
+    process ids, Vite's temp config stamp and a mktemp dir's suffix dropped."""
     text = VITE_TEMP.sub(r".timestamp.\1", PID.sub(r"\1<pid>", unroot(line, root).strip()))
     text = untemp(text)
-    return TIMING.sub("<time>", LINE_REF.sub(r"\1", text))
+    return TIMING.sub("<time>", LINE_LIST.sub("(lines)", LINE_REF.sub(r"\1", text)))
 
 
 def unroot(text: str, root: str) -> str:

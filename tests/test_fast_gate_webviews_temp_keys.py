@@ -63,6 +63,15 @@ class TempKeys(unittest.TestCase):
         self.assertEqual(checks.added("read /srv/tmpk3j_x9ab/a\n", "read /srv/tmpq81zzr0c/a\n"),
                          ["read /srv/tmpk3j_x9ab/a"])
 
+    def test_findings_that_only_moved_are_the_bases(self):
+        # cmux#89103: 32 lines deleted above the base's own two findings.
+        def red(count: int, lines: str) -> str:
+            return f"conversation.css: {count} raw z-index, baseline 0 (lines {lines})\n"
+        self.assertEqual(checks.added(red(2, "2748, 9015"), red(2, "2780, 9047")), [])
+        # One more in the same file changes the count, so it is still this change's.
+        self.assertEqual(checks.added(red(3, "2748, 3000, 9015"), red(2, "2780, 9047")),
+                         ["conversation.css: 3 raw z-index, baseline 0 (lines 2748, 3000, 9015)"])
+
 
 
 class ParallelBaseReruns(unittest.TestCase):
