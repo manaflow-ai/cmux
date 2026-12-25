@@ -339,8 +339,7 @@ def gh_api(path: str, *, method: str = "GET", fields: dict | None = None, run=su
                 out = run(argv, input=data, capture_output=True, text=True, env=env)
             if not out.returncode:
                 return json.loads(out.stdout) if out.stdout.strip() else None
-            from github_refusal import gh_reason  # noqa: PLC0415 - only a failure needs it
-            text = gh_reason(out.stderr) if out.stderr and out.stderr.strip() else (out.stdout or "").strip()
+            text = _gh_reason(out.stderr) if out.stderr and out.stderr.strip() else (out.stdout or "").strip()
             if not RATE_LIMITED.search(text):
                 raise RuntimeError(f"gh api {method} {path}: {text[-400:]}")
             if i + 1 < len(tokens):
@@ -440,6 +439,21 @@ def push_branch(url: str, refspec: str, run=git, sleep=time.sleep, waits: tuple[
             if wait is None or "due to timeout" not in str(error):
                 raise
             sleep(wait)
+
+
+def _gh_reason(stderr: str) -> str:
+    """GitHub's refusal in gh's stderr (scripts/ci/github_refusal.py), or the stderr itself without that sibling.
+
+    main's cmux-next-post-merge-dispatch.yml checks out this file from feat-cmux-next with a sparse list; a
+    sibling it leaves out must not turn a failed read into ModuleNotFoundError (tick run 46639864699 on
+    12-01 died that way; the import came with #68518 on 11-29). .github/standalone-files.json
+    holds the set that list ships (its consumer names the workflow); tests/test_ci_standalone_files.py runs it alone.
+    """
+    try:
+        from github_refusal import gh_reason  # noqa: PLC0415 - only a failure needs it
+    except ImportError:
+        return stderr.strip()
+    return gh_reason(stderr)
 
 
 def piece_swap():
