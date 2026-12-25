@@ -28,6 +28,7 @@ FAKE_CARGO = """#!/usr/bin/env bash
 [[ "$1 $2" == "nextest --version" ]] && { [[ -n "${FAKE_NEXTEST:-}" ]]; exit; }
 [[ "$1" == "metadata" ]] && exit 0
 printf '%s|%s\\n' "$PWD" "$*" >> "$CARGO_LOG"
+[[ "$*" == *--no-tests=fail* ]] && exit "${FAKE_KNOWN_RED:-0}"
 if [[ "$1" == "${FAIL_SUBCOMMAND:-none}" ]]; then
   [[ -n "${STALE_LOCK:-}" ]] && echo "error: cannot update the lock file $PWD/Cargo.lock because --locked was passed to prevent this" >&2
   exit 101
@@ -214,7 +215,7 @@ class RustWorkspacesTests(unittest.TestCase):
         # term: uses the ghostty-vt-sys crate.
         write("term/Cargo.toml", '[package]\nname = "term"\n\n[dependencies]\nghostty-vt-sys = { path = "../gvs" }\n')
         write("gvs/Cargo.toml", '[package]\nname = "ghostty-vt-sys"\n\n[workspace]\n')
-        write(".github/workflows/ws.yml", "# lints ws\n")
+        write(".github/workflows/ws.yml", "on:\n  pull_request:\n# lints ws\n")
         write(".github/rust-workspaces.toml", LIST + '\n[[workspace]]\nroot = "gvs"\nskip = "test"\n')
         def tgit(*args: str) -> str:
             return subprocess.run(
@@ -328,6 +329,32 @@ class RustWorkspacesTests(unittest.TestCase):
         result = self.script("check")
         self.assertEqual(result.returncode, 1)
         self.assertIn("ws: .github/workflows/ws.yml does not exist or does not name ws", result.stdout)
+
+    def covered(self, on: str, caller: str = "") -> str:
+        self.write(".github/workflows/ws.yml", f"on:\n{on}\njobs: {{}}  # ws\n")
+        self.change(".github/workflows/caller.yml",
+                    f"on:\n{caller}\njobs:\n  ws:\n    uses: ./.github/workflows/ws.yml\n" if caller else "on: push\n")
+        return self.script("check").stdout
+
+    @_fork_case("RustWorkspacesTests")
+    def test_a_workflow_only_a_person_starts_covers_nothing(self) -> None:
+        # cmux-tui's `cargo test --workspace` was in a dispatch-only workflow: 6,700 tests ran nowhere for months.
+        by_hand = "runs only when a person starts it"
+        self.assertIn(by_hand, self.covered("  workflow_dispatch:\n    inputs:\n      push:\n        type: string"))
+        self.assertIn(by_hand, self.covered("  workflow_call:\n  workflow_dispatch:"))
+        self.assertIn(by_hand, self.covered("  workflow_call:", caller="  workflow_dispatch:"))
+        self.assertNotIn(by_hand, self.covered("  workflow_call:", caller="  push:\n    branches: [main]"))
+        self.assertNotIn(by_hand, self.covered("  workflow_dispatch:\n  schedule:\n    - cron: '0 1 * * *'"))
+
+    @_fork_case("RustWorkspacesTests")
+    def test_a_skip_reason_may_not_lean_on_a_workflow_only_a_person_starts(self) -> None:
+        listed = self.repo / ".github/rust-workspaces.toml"
+        self.write(".github/workflows/hand.yml", "on: workflow_dispatch\n")
+        self.change(".github/rust-workspaces.toml",
+                    listed.read_text().replace('skip = "vendored"', 'skip = "vendored; hand.yml runs its tests"'))
+        result = self.script("check")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("ws/vendor/up: its reason names hand.yml, which runs only when", result.stdout)
 
     @_fork_case("RustWorkspacesTests")
     def test_an_entry_needs_exactly_one_way_of_being_checked(self) -> None:
@@ -681,7 +708,7 @@ class RustWorkspacesTests(unittest.TestCase):
     def test_a_workspace_using_ghostty_vt_sys_is_planned_with_ghostty(self) -> None:
         self.change("gvs/src/lib.rs")
         result = self.script("plan", "--base", self.base)
-        self.assertEqual(json.loads(result.stdout), [{"root": "term", "ghostty": True, "apt": "", "packages": ""}])
+        self.assertEqual(json.loads(result.stdout), [{"root": "term", "name": "term", "shard": "", "ghostty": True, "apt": "", "packages": ""}])
 
     # run
 
@@ -722,6 +749,117 @@ class RustWorkspacesTests(unittest.TestCase):
             ("own", "nextest run --locked --workspace --no-tests=pass"),
             ("own", "test --locked --workspace --doc"),
         ])
+
+    RED = '[[test]]\npackage = "p"\nname = "m::red"\nwhy = "w"\nowner = "o"\nsince = "2026-12-25"\n'
+
+    def parts(self, red: str = "") -> None:
+        """mw in three parts, with RED as its known reds."""
+        self.mw()
+        listed = self.repo / ".github/rust-workspaces.toml"
+        self.write("mw/red.toml", red)
+        self.write("mw/Cargo.lock", "# lock\n")
+        self.change(".github/rust-workspaces.toml", listed.read_text().replace(
+            'root = "mw"\nrun = true\n',
+            'root = "mw"\nrun = true\nclippy = false\nshards = 3\nprofile = "fast-test"\nknown_red = "mw/red.toml"\n'))
+        self.base = self.head()
+
+    def planned_parts(self, *flags: str) -> list[tuple[str, str, str]]:
+        result = self.script("plan", "--base", self.base, *flags)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [(job["name"], job["shard"], job["packages"]) for job in json.loads(result.stdout)
+                if job["root"] == "mw"]
+
+    @_fork_case("RustWorkspacesTests")
+    def test_a_pull_request_tests_the_packages_it_changes_and_their_users_in_parts(self) -> None:
+        self.parts()
+        self.change("mw/p/src/lib.rs")
+        self.assertEqual(self.planned_parts("--reads-only"), [
+            ("mw:1-of-3", "1/3", "p q t"), ("mw:2-of-3", "2/3", "p q t"), ("mw:3-of-3", "3/3", "p q t")])
+        # After the merge: every package.
+        self.assertEqual(self.planned_parts(), [("mw:1-of-3", "1/3", ""), ("mw:2-of-3", "2/3", ""),
+                                                ("mw:3-of-3", "3/3", "")])
+
+    @_fork_case("RustWorkspacesTests")
+    def test_a_changed_lock_tests_every_package_and_an_unrelated_file_none(self) -> None:
+        self.parts()
+        self.change("mw/Cargo.lock", "# newer\n")
+        self.assertEqual([part[2] for part in self.planned_parts("--reads-only")], ["", "", ""])
+        self.base = self.head()
+        self.change("docs/other.md")
+        self.assertEqual(self.planned_parts("--reads-only"), [])
+        self.assertEqual(self.planned_parts(), [])
+
+    @_fork_case("RustWorkspacesTests")
+    def test_a_package_built_from_another_ones_folder_owns_those_sources(self) -> None:
+        # cmux-tui-lib's sources are in crates/cmux-tui/src: a change there tested the binaries, not the library.
+        self.parts()
+        self.write("mw/lib/Cargo.toml", '[package]\nname = "lib"\n\n[lib]\npath = "../r/src/main.rs"\n')
+        self.write("mw/r/src/main.rs", "")
+        self.write("mw/r/Cargo.toml", '[package]\nname = "r"\n\n[dependencies]\nlib = { path = "../lib" }\n')
+        self.change("mw/Cargo.toml", '[package]\nname = "mw"\n\n[workspace]\nmembers = ["p", "q", "r", "t", "lib"]\n')
+        for path, packages in (("mw/r/src/main.rs", "lib r"), ("mw/r/tests/t.rs", "r")):
+            self.base = self.head()
+            self.change(path)
+            self.assertEqual({part[2] for part in self.planned_parts("--reads-only")}, {packages})
+
+    @_fork_case("RustWorkspacesTests")
+    def test_a_new_member_is_in_the_parts_without_an_entry(self) -> None:
+        self.parts()
+        self.write("mw/new/Cargo.toml", '[package]\nname = "new"\n')
+        self.write("mw/new/src/lib.rs", "")
+        self.change("mw/Cargo.toml", '[package]\nname = "mw"\n\n[workspace]\nmembers = ["p", "q", "r", "t", "new"]\n')
+        self.base = self.head()
+        self.change("mw/new/src/lib.rs")
+        self.assertEqual({part[2] for part in self.planned_parts("--reads-only")}, {"new"})
+
+    @_fork_case("RustWorkspacesTests")
+    def test_a_part_runs_its_share_without_the_known_reds_and_the_first_checks_those(self) -> None:
+        self.parts(self.RED)
+        env = {**self.env, "FAKE_NEXTEST": "1", "FAKE_KNOWN_RED": "100"}
+        share = ("nextest run --locked --workspace --cargo-profile fast-test --profile ci --partition hash:{}/3 "
+                 "--no-tests=pass -E not ((package(=p) & test(=m::red)))")
+        listed = ("nextest run --locked -p p --cargo-profile fast-test --profile ci --no-tests=fail "
+                  "-E (package(=p) & test(=m::red))")
+        result = self.script("run", "mw", "--shard", "2/3", env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [("mw", share.format(2))])
+        self.log.unlink()
+        result = self.script("run", "mw", "--shard", "1/3", env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [("mw", share.format(1)), ("mw", "test --locked --workspace --profile fast-test --doc"),
+                                        ("mw", listed)])
+
+    @_fork_case("RustWorkspacesTests")
+    def test_a_known_red_that_passes_again_or_is_gone_fails_the_first_part(self) -> None:
+        self.parts(self.RED)
+        for code, says, runs in (("0", "passes again, 3 times in a row: take it off the list (o)", 3),
+                                 ("4", "does not exist any more", 1), ("101", "gave no verdict", 1)):
+            with self.subTest(code=code):
+                self.log.unlink(missing_ok=True)
+                result = self.script("run", "mw", "--shard", "1/3",
+                                     env={**self.env, "FAKE_NEXTEST": "1", "FAKE_KNOWN_RED": code})
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(says, result.stdout)
+                self.assertEqual(sum("--no-tests=fail" in args for _, args in self.calls()), runs)
+
+    @_fork_case("RustWorkspacesTests")
+    def test_a_part_without_nextest_is_red(self) -> None:
+        self.parts()
+        result = self.script("run", "mw", "--shard", "1/3")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    @_fork_case("RustWorkspacesTests")
+    def test_the_known_reds_only_get_fewer_and_each_says_why_and_who(self) -> None:
+        self.parts(self.RED)
+        self.change("mw/red.toml", self.RED + self.RED.replace("m::red", "m::other"))
+        result = self.script("check", "--base", self.base)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("mw/red.toml: m::other is new on the list, which only gets shorter", result.stdout)
+        self.change("mw/red.toml", self.RED.replace('owner = "o"', 'owner = ""'))
+        self.assertIn("mw/red.toml: m::red needs owner", self.script("check").stdout)
+        self.change("mw/red.toml", "")
+        self.assertEqual(self.script("check", "--base", self.base).returncode, 0)
 
     @_fork_case("RustWorkspacesTests")
     def test_run_is_locked_when_the_workspace_tracks_a_lockfile(self) -> None:

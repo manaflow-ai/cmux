@@ -19,8 +19,16 @@
 #                          that many at once; vars.CI_RUST_WORKSPACES_PARALLEL_TESTS=0
 #                          turns it off). Without a tracked Cargo.lock the dependencies
 #                          resolve fresh each run.
+#                          `clippy = false` (another workflow lints it), `profile`
+#                          (the cargo profile of a sharded entry's tests), `shards`
+#                          (that many jobs, each a share of the tests: a pull request
+#                          runs them for the packages it touches and their users, the
+#                          post-merge batch for every package), `known_red` (the file
+#                          that names its red tests: they do not fail a run, one that
+#                          passes again does, and the file only gets shorter).
 #   covered_by = "FILE"    another workflow runs clippy --all-targets and the tests
-#                          on its own paths; FILE must name the root.
+#                          on its own paths; FILE must name the root and start without
+#                          a person.
 #   skip = "why"           nothing checks it, for the reason given.
 
 [[workspace]]
@@ -29,7 +37,11 @@ skip = "standalone screen host on LiveKit's prebuilt libwebrtc; not linked into 
 
 [[workspace]]
 root = "cmux-tui"
-covered_by = ".github/workflows/cmux-tui-spec.yml"
+run = true
+clippy = false
+shards = 8
+profile = "fast-test"
+known_red = "cmux-tui/known-red-tests.toml"
 
 [[workspace]]
 root = "Native/DiffSidecar"
@@ -155,11 +167,14 @@ run = true
 
 [[workspace]]
 root = "cmux-tui/vendor/crossterm"
-skip = "vendored upstream crate with cmux's patch; cmux-tui.yml runs its tests"
+run = true
+clippy = false
 
 [[workspace]]
 root = "cmux-tui/vendor/smoltcp"
-skip = "vendored upstream crate with cmux's patch; cmux-tui.yml runs its tests"
+run = true
+clippy = false
+args = ["--features", "socket-tcp-cubic,socket-tcp-bbr"]
 
 [[workspace]]
 root = "scripts/cmux-next/rust-change-class"

@@ -2,9 +2,9 @@
 """Pull-request clippy and tests for every Cargo workspace outside the cmux-tui one.
 
 Usage:
-  rust-workspaces.py check [--repo ROOT]
+  rust-workspaces.py check [--repo ROOT] [--base SHA]
   rust-workspaces.py plan [--repo ROOT] [--base SHA] [--own-only | --reads-only]
-  rust-workspaces.py run ROOT [--repo ROOT]
+  rust-workspaces.py run ROOT [--repo ROOT] [--shard K/N]
 
 Only cmux-tui's own workspace had PR clippy (cmux-tui-spec.yml), and the
 workspaces beside it (optchat-chief, the cmux-tui FFI and host crates with a
@@ -38,6 +38,14 @@ scripts/ci/install-nextest.sh's) the tests are `cargo nextest run --workspace`, 
 `cargo test --workspace --doc` for the doctests nextest does not run; without it, `cargo test --workspace`.
 `cargo test` runs one test binary at a time: cmux-next-ios/rust spent 19.6 of its 23.9 min there, answer_latency
 (253 s) and roaming (130 s) each holding every other binary back (cmux#54206, job 141235613712, 2026-11-29).
+
+A `covered_by` or `skip` workflow that only a person starts (its only trigger is workflow_dispatch, or a
+workflow_call nobody makes) fails `check`: cmux-tui's own workspace said cmux-tui-spec.yml covers it, that one runs
+the acpmux crates, and the workflow with `cargo test --workspace` was dispatch-only, so 6,700 of cmux-tui-core's
+6,900 tests ran nowhere and 19 of them were red (2026-12-25). An entry with `shards` runs in that many jobs, on a
+pull request only for the packages a change touches and the packages that use them. Its `known_red` file names the
+tests that are red today, each with a reason and an owner: they do not fail a run, a listed test that passes again
+does, and `check --base` refuses a list longer than the base's.
 """
 
 from __future__ import annotations
@@ -355,8 +363,56 @@ class Tree:
         members = self.members(root)
         hit = {d for d in members
                if any(under(path, read) for path in paths for read in self.read_paths({d}, inner=members))}
-        if not hit:
-            return None
+        return self.with_users(members, hit) if hit else None
+
+    def touched(self, root: str, paths: list[str]) -> list[str] | None:
+        """The packages of the workspace at `root` a change to `paths` can fail: each member that owns or reads a
+        changed path, or uses a package outside the workspace that does, and every member that depends on one of
+        those. [] when there is none; None (the whole workspace) also when its lock, manifest, toolchain or
+        test settings change."""
+        members = self.members(root)
+        shared = [f"{root}/{name}" for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", ".config")]
+        homes: dict[str, set[str]] = {}
+        for member in members:
+            for home in self.source_homes(member):
+                homes.setdefault(home, set()).add(member)
+        hit = set()
+        for path in paths:
+            if any(under(path, name) for name in shared):
+                return None
+            # The nearest one: a member inside another member's directory owns its files alone.
+            home = max((d for d in homes if self.owns(d, path)), key=len, default=None)
+            hit |= homes.get(home, set())
+        for member in members - hit:
+            outside = {d for d in self.reach_of(member) if d not in members}
+            if any(self.owns(d, path) for d in outside for path in paths) \
+                    or any(under(path, read) for path in paths for read in self.read_paths({member}, inner=members)):
+                hit.add(member)
+        return self.with_users(members, hit) if hit else []
+
+    def source_homes(self, member: str) -> set[str]:
+        """The directories that hold the package's sources: its own, and the one of a target whose `path` is in
+        another package's (cmux-tui-lib builds crates/cmux-tui/src)."""
+        manifest = self.manifests.get(member, {})
+        targets = [manifest.get("lib", {})]
+        for kind in ("bin", "test", "bench", "example"):
+            targets += manifest.get(kind, [])
+        return {member} | {os.path.dirname(os.path.normpath(f"{member}/{target['path']}")) for target in targets
+                           if str(target.get("path", "")).startswith("../")}
+
+    def reach_of(self, directory: str) -> set[str]:
+        """The package at `directory` and every path dependency of its normal and build dependencies."""
+        found, queue = {directory}, [directory]
+        while queue:
+            package = queue.pop()
+            kinds = DEPENDENCY_TABLES if package == directory else ("dependencies", "build-dependencies")
+            for dependency in self.path_dependencies(package, kinds) - found:
+                found.add(dependency)
+                queue.append(dependency)
+        return found
+
+    def with_users(self, members: set[str], hit: set[str]) -> list[str] | None:
+        """The names of the packages in `hit` and of every member that depends on one, None for all of them."""
         users: dict[str, set[str]] = {d: set() for d in members}
         for member in members:
             for dependency in self.path_dependencies(member, DEPENDENCY_TABLES):
@@ -381,7 +437,63 @@ def load_list(repo: Path) -> list[dict]:
     return tomllib.loads((repo / LIST).read_text(encoding="utf-8")).get("workspace", [])
 
 
-def check(repo: Path) -> list[str]:
+# A test job a person never starts: `on:` with nothing but workflow_dispatch, or a workflow_call no workflow makes.
+TRIGGER = re.compile(r"^  ([a-z_]+):", re.M)
+WORKFLOW_FILE = re.compile(r"\b([\w.-]+\.yml)\b")
+
+
+def triggers(text: str) -> set[str]:
+    """The events in a workflow's `on:` block."""
+    block = re.search(r"^on:[ \t]*(.*)\n((?:[ \t#].*\n|\n)*)", text, re.M)
+    if not block:
+        return set()
+    return set(re.findall(r"[a-z_]+", block[1].split("#")[0])) | set(TRIGGER.findall(block[2]))
+
+
+def runs_by_itself(repo: Path, name: str, seen: frozenset[str] = frozenset()) -> bool:
+    """Whether the workflow file `name` starts without a person: on an event, or called by one that does."""
+    folder = repo / ".github/workflows"
+    try:
+        events = triggers((folder / name).read_text(encoding="utf-8"))
+    except OSError:
+        return False
+    if events - {"workflow_dispatch", "workflow_call"}:
+        return True
+    if "workflow_call" not in events:
+        return False
+    call = f"uses: ./.github/workflows/{name}"
+    return any(runs_by_itself(repo, other.name, seen | {name}) for other in sorted(folder.glob("*.yml"))
+               if other.name not in seen | {name} and call in other.read_text(encoding="utf-8"))
+
+
+def known_red(repo: Path, entry: dict) -> list[dict]:
+    """The tests the entry's `known_red` file lists."""
+    path = entry.get("known_red")
+    return tomllib.loads((repo / path).read_text(encoding="utf-8")).get("test", []) if path else []
+
+
+def known_red_problems(repo: Path, entry: dict, base: str) -> list[str]:
+    path = entry["known_red"]
+    if not (repo / path).is_file():
+        return [f"{path} (known_red of {entry['root']}) does not exist"]
+    tests = known_red(repo, entry)
+    problems = [f"{path}: {test.get('name') or 'a test'} needs {key}" for test in tests
+                for key in ("package", "name", "why", "owner", "since") if not str(test.get(key, "")).strip()]
+    names = [(test.get("package"), test.get("name")) for test in tests]
+    problems += [f"{path}: {name} is listed more than once" for name in sorted({n for p, n in names
+                                                                               if names.count((p, n)) > 1})]
+    if base:
+        try:
+            before = tomllib.loads(git(repo, "show", f"{base}:{path}")).get("test", [])
+        except (subprocess.CalledProcessError, tomllib.TOMLDecodeError):
+            return problems
+        added = set(names) - {(test.get("package"), test.get("name")) for test in before}
+        problems += [f"{path}: {name} is new on the list, which only gets shorter: fix the test, or what it found"
+                     for _, name in sorted(added)]
+    return problems
+
+
+def check(repo: Path, base: str = "") -> list[str]:
     """What is wrong with the list, one line each."""
     tree = Tree(repo)
     entries = load_list(repo)
@@ -405,6 +517,14 @@ def check(repo: Path) -> list[str]:
             workflow = repo / entry["covered_by"]
             if not workflow.is_file() or root not in workflow.read_text(encoding="utf-8"):
                 problems.append(f"{root}: {entry['covered_by']} does not exist or does not name {root}")
+            elif not runs_by_itself(repo, workflow.name):
+                problems.append(f"{root}: {entry['covered_by']} runs only when a person starts it, so nothing checks "
+                                f"{root}")
+        elif kinds == ["skip"]:
+            problems += [f"{root}: its reason names {name}, which runs only when a person starts it"
+                         for name in WORKFLOW_FILE.findall(entry["skip"]) if not runs_by_itself(repo, name)]
+        if "known_red" in entry:
+            problems += known_red_problems(repo, entry, base)
     return problems
 
 
@@ -431,8 +551,10 @@ def plan(
     own_only: bool = False,
     reads_only: bool = False,
     only_root: str | None = None,
+    shards: bool = False,
 ) -> list[dict]:
-    return plan_paths(repo, changed(repo, base), own_only=own_only, reads_only=reads_only, only_root=only_root)
+    return plan_paths(repo, changed(repo, base), own_only=own_only, reads_only=reads_only, only_root=only_root,
+                      shards=shards)
 
 
 def plan_paths(
@@ -441,13 +563,17 @@ def plan_paths(
     own_only: bool = False,
     reads_only: bool = False,
     only_root: str | None = None,
+    shards: bool = False,
 ) -> list[dict]:
     """The `run = true` workspaces these changed paths reach (None: every one). scripts/ci/affected_tests.py
     plans the same workspaces for a change, so `cmux-ci test --affected` runs what this workflow would.
     OWN_ONLY: a workspace counts only when a path is its own (its packages, what they read, its `inputs`), not a
     path dependency's; the build still uses the whole reach.
     READS_ONLY: a workspace counts only when a path is a file its own packages read from outside their tree (not its
-    own files, its `inputs` or the planner's own files): the workspaces a pull request into feat-cmux-next tests."""
+    own files, its `inputs` or the planner's own files): the workspaces a pull request into feat-cmux-next tests.
+    SHARDS: also the entries with `shards`, one job for each part. On a pull request (OWN_ONLY or READS_ONLY) those
+    test the packages the change touches and their users; a caller that plans cmux-tui's crates itself
+    (affected_tests.py) leaves them out."""
     tree = Tree(repo)
     if paths is not None and not reads_only and any(path in EVERYTHING for path in paths):
         paths = None
@@ -457,6 +583,15 @@ def plan_paths(
             continue
         root = entry["root"]
         if only_root and root != only_root:
+            continue
+        if entry.get("shards"):
+            packages = None
+            if shards and paths is not None:
+                packages = tree.touched(root, paths)
+                if packages is not None and not (own_only or reads_only):
+                    packages = packages and None
+            if shards and packages != []:
+                jobs += shard_jobs(job(tree, entry, tree.reach(root), packages), entry["shards"])
             continue
         reach = tree.reach(root)
         if paths is not None:
@@ -488,10 +623,18 @@ def job(tree: Tree, entry: dict, reach: set[str], packages: list[str] | None = N
     """One matrix entry. `packages`: the packages `run --packages` checks, space-separated; empty, the workspace."""
     return {
         "root": entry["root"],
+        "name": entry["root"],
+        "shard": "",
         "ghostty": tree.uses_package(reach, "ghostty-vt-sys"),
         "apt": " ".join(entry.get("apt", [])),
         "packages": " ".join(packages or []),
     }
+
+
+def shard_jobs(whole: dict, count: int) -> list[dict]:
+    """`whole` in `count` parts. No space in a part's name: the post-merge batch probes a red job by it."""
+    return [{**whole, "name": f"{whole['root']}:{part}-of-{count}", "shard": f"{part}/{count}"}
+            for part in range(1, count + 1)]
 
 
 # The words every spelling of cargo's stale-lock refusal ends with (scripts/cmux-next/cargo-locks.py knows them all).
@@ -744,6 +887,46 @@ def test_commands(locked: list[str], args: list[str], *, nextest: bool, doctests
     return commands
 
 
+def nextest_name(test: dict) -> str:
+    """The nextest filter of one listed test."""
+    return f"(package(={test['package']}) & test(={test['name']}))"
+
+
+def shard_commands(locked: list[str], entry: dict, packages: list[str], shard: str, red: list[dict],
+                   doctests: bool) -> list[tuple[str, list[str]]]:
+    """The commands of one part (`K/N`) of a sharded entry: its share of the tests, without the known reds, and in
+    the first part the doctests, which nextest does not run."""
+    chosen = selection(packages)
+    profile = ["--cargo-profile", entry["profile"]] if entry.get("profile") else []
+    without = ["-E", "not (" + " | ".join(map(nextest_name, red)) + ")"] if red else []
+    commands = [("test", ["cargo", "nextest", "run", *locked, *chosen, *profile, "--profile", "ci",
+                          "--partition", f"hash:{shard}", "--no-tests=pass", *entry.get("args", []), *without])]
+    if doctests and shard.startswith("1/"):
+        cargo_profile = ["--profile", entry["profile"]] if entry.get("profile") else []
+        commands.append(("doctest", ["cargo", "test", *locked, *chosen, *cargo_profile, "--doc",
+                                     *entry.get("args", [])]))
+    return commands
+
+
+# nextest's exit codes: a test failed, and no test matched the filter.
+NEXTEST_RED, NEXTEST_NO_TESTS = 100, 4
+# A listed test that passes only sometimes is still red: it leaves the list when it passes this often in a row.
+KNOWN_RED_RUNS = 3
+
+
+def known_red_verdict(test: dict, run) -> str:
+    """What is wrong with a listed test's entry, "" while it is still red. RUN(test) is nextest's exit code."""
+    for _ in range(KNOWN_RED_RUNS):
+        code = run(test)
+        if code == NEXTEST_RED:
+            return ""
+        if code == NEXTEST_NO_TESTS:
+            return f"{test['name']} does not exist any more: take it off the list"
+        if code:
+            return f"{test['name']} gave no verdict (nextest exit {code})"
+    return f"{test['name']} passes again, {KNOWN_RED_RUNS} times in a row: take it off the list ({test['owner']})"
+
+
 def has_nextest() -> bool:
     """True when `cargo nextest` runs here (the workflow puts the pinned one on PATH; a local run may not have it)."""
     try:
@@ -770,7 +953,7 @@ def has_lib(cwd: Path, locked: list[str], chosen: list[str] = ()) -> bool:
                for t in pkg.get("targets", []))
 
 
-def run(repo: Path, root: str, packages: list[str] = ()) -> int:
+def run(repo: Path, root: str, packages: list[str] = (), shard: str = "") -> int:
     entry = next((entry for entry in load_list(repo) if entry.get("root") == root and entry.get("run") is True), None)
     if entry is None:
         print(f"::error title=rust-workspaces::{root} has no run = true entry in {LIST}")
@@ -778,14 +961,20 @@ def run(repo: Path, root: str, packages: list[str] = ()) -> int:
     locked = ["--locked"] if git(repo, "ls-files", "--", f"{root}/Cargo.lock").strip() else []
     args = list(entry.get("args", []))
     packages = list(packages)
-    if packages:
+    if packages and not shard:
         print(f"{root}: only {', '.join(packages)} (the packages that read the change and the members using them)",
               flush=True)
-    commands = [
+    if shard and not has_nextest():
+        print(f"::error title={root}::a part of a workspace needs cargo-nextest, which is not installed here")
+        return 2
+    known = [test for test in known_red(repo, entry) if not packages or test["package"] in packages]
+    if shard:
+        print(f"{root}: part {shard} of {', '.join(packages) or 'every package'}, {len(known)} known red", flush=True)
+    doctests = has_lib(repo / root, locked, packages)
+    commands = shard_commands(locked, entry, packages, shard, known, doctests) if shard else [
         ("clippy", ["cargo", "clippy", *locked, *selection(packages), "--all-targets", *args, "--", "-D", "warnings"]),
-        *test_commands(locked, args, nextest=has_nextest(), doctests=has_lib(repo / root, locked, packages),
-                       packages=packages),
-    ]
+        *test_commands(locked, args, nextest=has_nextest(), doctests=doctests, packages=packages),
+    ][0 if entry.get("clippy", True) else 1:]
     red = []
     # Tests that bind Unix sockets under TMPDIR need a path shorter than SUN_LEN.
     with short_tmpdir() as short_tmp:
@@ -826,7 +1015,17 @@ def run(repo: Path, root: str, packages: list[str] = ()) -> int:
                           "the fix is above)")
                 else:
                     print(f"::error title={root} {name}::`{' '.join(command)}` failed in {root}")
-    print(f"rust-workspaces: {root}: " + (f"red ({', '.join(red)})" if red else "clippy and tests green"))
+        if shard.startswith("1/") and "test" not in red:
+            for test in known:
+                command = ["cargo", "nextest", "run", *locked, "-p", test["package"],
+                           *(["--cargo-profile", entry["profile"]] if entry.get("profile") else []),
+                           "--profile", "ci", "--no-tests=fail", *args, "-E", nextest_name(test)]
+                wrong = known_red_verdict(test, lambda _: run_cargo(command, repo / root, env)[0])
+                if wrong:
+                    red.append("known red")
+                    print(f"::error file={entry['known_red']},title={root} known red::{wrong}")
+    green = "tests green" if shard or not entry.get("clippy", True) else "clippy and tests green"
+    print(f"rust-workspaces: {root}: " + (f"red ({', '.join(dict.fromkeys(red))})" if red else green))
     return 1 if red else 0
 
 
@@ -842,6 +1041,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="plan: a workspace only for a change to a file its own packages read from elsewhere")
     parser.add_argument("--packages", default="",
                         help="run: only these packages (space-separated, plan's `packages`); empty: the workspace")
+    parser.add_argument("--shard", default="", help="run: one part of an entry with `shards`, K/N (plan's `shard`)")
     args = parser.parse_args(argv)
     repo = (args.repo or Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip())).resolve()
     try:
@@ -856,18 +1056,19 @@ def main(argv: list[str] | None = None) -> int:
 
 def dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace, repo: Path) -> int:
     if args.command == "check":
-        problems = check(repo)
+        problems = check(repo, args.base.strip())
         for problem in problems:
             print(f"::error title=rust-workspaces list::{problem}")
         if not problems:
             print(f"rust-workspaces: {LIST} lists every Cargo workspace")
         return 1 if problems else 0
     if args.command == "plan":
-        print(json.dumps(plan(repo, args.base.strip(), own_only=args.own_only, reads_only=args.reads_only, only_root=args.root)))
+        print(json.dumps(plan(repo, args.base.strip(), own_only=args.own_only, reads_only=args.reads_only, only_root=args.root,
+                              shards=True)))
         return 0
     if not args.root:
         parser.error("run needs a workspace root")
-    return run(repo, args.root, args.packages.split())
+    return run(repo, args.root, args.packages.split(), args.shard.strip())
 
 
 if __name__ == "__main__":
