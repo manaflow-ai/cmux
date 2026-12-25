@@ -816,6 +816,52 @@ export class Control {
     return m;
   }
 
+  /**
+   * Spares a chat was given before its thread exists (`machineForChat`): its start says `pool`, as one that took the
+   * spare itself does, so whoever hands a spare over at that start (the host's plan, its meter) still does.
+   */
+  private chatSpares = new Set<string>();
+
+  /**
+   * The machine a chat that is about to start will run on, for who must ask that machine something first (a move asks
+   * whether its harness answers, before the chat stops here). It is the one `place` would take: a waiting spare, else a
+   * new one. A move that made its own waited for a whole machine while a spare stood by (production 2026-12-25: 30 and
+   * 33 s of a 45 s move, where a start on a waiting spare takes 4 s).
+   */
+  async machineForChat(o: { size?: MachineSize; agent: AgentKind; teamId: string | null }, principal: Principal | null): Promise<Machine> {
+    const size = o.size ?? "sm";
+    const ownerId = principal?.userId ?? null;
+    for (const f of this.features) {
+      try {
+        const r = await f.placeThread?.({ agent: o.agent, size }, principal && { ...principal, teamId: o.teamId ?? principal.teamId }, this.ctx);
+        const m = r && this.machines.get(r.machineId);
+        if (m) return m;
+      } catch (e) {
+        // "No model login": the chat brings the person's with its start, which asks again. Any other no is the answer.
+        if (!(e instanceof Refused && e.code === "cloud_setup_required")) throw e;
+      }
+    }
+    const spare = this.claimPooled(size, o.teamId, ownerId);
+    if (spare) {
+      this.chatSpares.add(spare.id);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("the machine did not connect")), this.o.linkWaitMs ?? 60_000);
+      });
+      try {
+        await Promise.race([this.startLink(spare.id), late]);
+        return spare;
+      } catch (e) {
+        // Taken while it was still being made, and its making failed: the chat gets its own, as in `place`.
+        if (!(e instanceof NotMade)) throw e;
+        this.chatSpares.delete(spare.id);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return this.createMachine({ size, teamId: o.teamId, ownerId });
+  }
+
   /** Machines whose quiet link is being asked now, and who waits for each one's `pong`. */
   private probing = new Map<string, Promise<Link>>();
   private pongWaiters = new Map<string, Array<() => void>>();
@@ -1474,7 +1520,7 @@ export class Control {
     } else if (req.machineId) {
       m = this.machines.get(req.machineId) ?? null;
       if (!m || !visibleTo(principal, m.teamId)) throw new Error(`no machine ${req.machineId}`);
-      path = m.state === "paused" ? "resume" : "warm";
+      path = this.chatSpares.delete(m.id) ? "pool" : m.state === "paused" ? "resume" : "warm";
       if (m.state === "paused") await this.resumeMachine(m.id, { timed: false });
     } else if (req.usePool !== false && (m = this.claimPooled(size, principal?.teamId ?? null, principal?.userId ?? null))) {
       path = "pool";

@@ -410,14 +410,14 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           const m = ctx.control.getMachine(b.machineId);
           if (m && !visibleTo(rc.principal, m.teamId)) throw new Error(`no machine ${b.machineId}`); // same check as to-cloud
           if (!m || m.state === "deleted" || m.state === "error") {
-            const made = await ctx.control.createMachine({ size: b.size ?? "sm", teamId: r.team_id });
-            machineId = made.id;
+            machineId = (await ctx.control.machineForChat({ size: b.size, agent: r.agent, teamId: r.team_id }, rc.principal)).id;
           } else {
             if (m.state === "paused") await ctx.control.resumeMachine(m.id);
             machineId = m.id;
           }
         } else {
-          machineId = (await ctx.control.createMachine({ size: b.size ?? "sm", teamId: r.team_id })).id;
+          // The machine a start would take: a waiting spare first. This step is most of what a person waits for.
+          machineId = (await ctx.control.machineForChat({ size: b.size, agent: r.agent, teamId: r.team_id }, rc.principal)).id;
         }
         const probe = await ctx.requestMachine<MachineReadyResponse>(machineId, MOVE_NS, "ready", { agent: r.agent }, 15_000);
         if (!probe.ok) return fail(422, probe.code, probe.message, probe.details);
