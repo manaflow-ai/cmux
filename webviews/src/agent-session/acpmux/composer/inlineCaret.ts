@@ -8,6 +8,7 @@
 // (markdownField.css .acpmux-md-caret-line) and a bar of the text's line height stands where the
 // caret is, in the field's own caret color, blinking as the native one does. Every other line keeps
 // the native caret.
+import { createSharedResizeObserver, type SharedResizeObserverHandle } from "../../../ui/sharedResizeObserver";
 import type { Node as ProseNode } from "@milkdown/kit/prose/model";
 import { type EditorState, Plugin, PluginKey, TextSelection } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
@@ -145,7 +146,7 @@ export function inlineCaretPlugin(): Plugin {
       caret.hidden = true;
       // The field and every chip drawn on a caret line (`draw`); a chip gone from the editor is
       // let go by the observer with its node.
-      let observer: ResizeObserver | undefined;
+      let observer: SharedResizeObserverHandle | undefined;
       const observed = new WeakSet<Element>();
       // perf-hot: one caret layout read per selection change, only on a line with an attachment composer-draft-typing
       const draw = () => {
@@ -213,14 +214,11 @@ export function inlineCaretPlugin(): Plugin {
           blink.play();
         }
       };
-      observer =
-        typeof ResizeObserver === "function"
-          ? new ResizeObserver(() => {
-              caretWidth = 0;
-              draw();
-            })
-          : undefined;
-      observer?.observe(view.dom);
+      observer = createSharedResizeObserver(() => {
+        caretWidth = 0;
+        draw();
+      });
+      observer.observe(view.dom);
       // Each attachment's node too: a chip changes its width with no transaction and, beside other
       // chips or text, without changing the field's size (its React chip portals in after the
       // transaction that placed the node, its picture or its ready chip comes in later), and the bar

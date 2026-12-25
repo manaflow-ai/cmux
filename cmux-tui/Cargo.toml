@@ -724,7 +724,7 @@ flate2 = "1"
 # Journal segments at rest (`zstd-json-v1`). No dictionary builder: whole-segment
 # frames compress the repeated records better than per-record dictionaries.
 zstd = { version = "0.13", default-features = false }
-bindgen = "0.72"
+bindgen = { version = "0.72", default-features = false, features = ["runtime"] }
 smallvec = "1"
 getrandom = "0.3"
 glob = "0.3"

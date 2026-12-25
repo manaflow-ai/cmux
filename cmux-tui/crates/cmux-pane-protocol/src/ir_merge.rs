@@ -5,7 +5,8 @@
 //! only the JSON Schema subset every generator supports (TS lane wire
 //! decision 9): codegen refuses anything else, so the merge does too.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt::Write as _;
 
 use serde_json::{Map, Value};
 
@@ -78,61 +79,146 @@ pub trait FragmentValidator {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ShapeValidator;
 
-/// Check that `schema` uses only supported keywords and `#/types/<Name>` refs.
-pub fn schema_keywords_supported(schema: &Value, at: &str) -> Result<(), String> {
+#[derive(Clone, Copy)]
+enum SchemaPath<'a> {
+    Root(&'a str),
+    ListField { key: &'a str, index: usize, field: &'a str },
+    TypeName(&'a str),
+    Slash(&'a SchemaPath<'a>, &'a str),
+    Index(&'a SchemaPath<'a>, usize),
+}
+
+impl SchemaPath<'_> {
+    fn write_to(&self, out: &mut String) {
+        match *self {
+            Self::Root(s) => out.push_str(s),
+            Self::ListField { key, index, field } => {
+                let _ = write!(out, "{key}[{index}].{field}");
+            }
+            Self::TypeName(name) => {
+                out.push_str("types.");
+                out.push_str(name);
+            }
+            Self::Slash(parent, seg) => {
+                parent.write_to(out);
+                out.push('/');
+                out.push_str(seg);
+            }
+            Self::Index(parent, idx) => {
+                parent.write_to(out);
+                let _ = write!(out, "/{idx}");
+            }
+        }
+    }
+
+    fn format_err(&self, msg: impl std::fmt::Display) -> String {
+        let mut out = String::with_capacity(64);
+        self.write_to(&mut out);
+        let _ = write!(out, ": {msg}");
+        out
+    }
+}
+
+fn is_allowed_keyword(key: &str) -> bool {
+    matches!(
+        key,
+        "type"
+            | "$ref"
+            | "properties"
+            | "required"
+            | "additionalProperties"
+            | "items"
+            | "enum"
+            | "const"
+            | "anyOf"
+            | "oneOf"
+            | "allOf"
+            | "minimum"
+            | "maximum"
+            | "exclusiveMinimum"
+            | "exclusiveMaximum"
+            | "minLength"
+            | "maxLength"
+            | "pattern"
+            | "minItems"
+            | "maxItems"
+            | "format"
+            | "x-cmux-secret"
+            | "$schema"
+            | "$id"
+            | "$comment"
+            | "title"
+            | "description"
+            | "default"
+            | "examples"
+            | "deprecated"
+            | "readOnly"
+            | "writeOnly"
+    )
+}
+
+fn schema_keywords_supported_path(schema: &Value, path: &SchemaPath<'_>) -> Result<(), String> {
     let Value::Object(map) = schema else {
         return if schema.is_boolean() {
             Ok(())
         } else {
-            Err(format!("{at}: a schema must be an object or a boolean"))
+            Err(path.format_err("a schema must be an object or a boolean"))
         };
     };
     for (key, value) in map {
-        let here = format!("{at}/{key}");
-        if !SUPPORTED_KEYWORDS.contains(&key.as_str())
-            && !ANNOTATION_KEYWORDS.contains(&key.as_str())
-        {
-            return Err(format!("{here}: keyword {key:?} is outside the supported subset"));
+        let key_str = key.as_str();
+        let here = SchemaPath::Slash(path, key_str);
+        if !is_allowed_keyword(key_str) {
+            return Err(
+                here.format_err(format_args!("keyword {key:?} is outside the supported subset"))
+            );
         }
-        match key.as_str() {
+        match key_str {
             "$ref" => {
                 let target =
                     value.as_str().and_then(|r| r.strip_prefix("#/types/")).unwrap_or_default();
                 if !is_identifier(target) {
-                    return Err(format!("{here}: only #/types/<Name> refs are supported"));
+                    return Err(here.format_err("only #/types/<Name> refs are supported"));
                 }
             }
             "properties" => {
                 let properties =
-                    value.as_object().ok_or_else(|| format!("{here}: must be an object"))?;
+                    value.as_object().ok_or_else(|| here.format_err("must be an object"))?;
                 for (name, property) in properties {
-                    schema_keywords_supported(property, &format!("{here}/{name}"))?;
+                    let prop_path = SchemaPath::Slash(&here, name.as_str());
+                    schema_keywords_supported_path(property, &prop_path)?;
                 }
             }
-            "items" | "additionalProperties" => schema_keywords_supported(value, &here)?,
+            "items" | "additionalProperties" => schema_keywords_supported_path(value, &here)?,
             "allOf" if value.as_array().is_none_or(|branches| branches.len() != 1) => {
-                return Err(format!("{here}: only a single-schema allOf is supported"));
+                return Err(here.format_err("only a single-schema allOf is supported"));
             }
             "x-cmux-secret" if !value.is_boolean() => {
-                return Err(format!("{here}: must be a boolean"));
+                return Err(here.format_err("must be a boolean"));
             }
             "pattern" => {
-                let pattern = value.as_str().ok_or_else(|| format!("{here}: must be a string"))?;
-                portable_pattern(pattern).map_err(|reason| format!("{here}: {reason}"))?;
+                let pattern = value.as_str().ok_or_else(|| here.format_err("must be a string"))?;
+                portable_pattern(pattern).map_err(|reason| here.format_err(reason))?;
             }
             "anyOf" | "oneOf" | "allOf" => {
                 let branches = value
                     .as_array()
                     .filter(|b| !b.is_empty())
-                    .ok_or_else(|| format!("{here}: must be a non-empty array"))?;
+                    .ok_or_else(|| here.format_err("must be a non-empty array"))?;
                 for (index, branch) in branches.iter().enumerate() {
-                    schema_keywords_supported(branch, &format!("{here}/{index}"))?;
+                    let branch_path = SchemaPath::Index(&here, index);
+                    schema_keywords_supported_path(branch, &branch_path)?;
                 }
             }
             _ => {}
         }
     }
     Ok(())
+}
+
+/// Check that `schema` uses only supported keywords and `#/types/<Name>` refs.
+pub fn schema_keywords_supported(schema: &Value, at: &str) -> Result<(), String> {
+    schema_keywords_supported_path(schema, &SchemaPath::Root(at))
 }
 
 /// A regex inside the subset RE2 and ECMA-262 agree on (decision 19): no
@@ -190,12 +276,17 @@ pub const MAX_MCP_TOOL_NAME: usize = 48;
 
 /// `^[a-z][a-z0-9-]*( [a-z][a-z0-9-]*){0,2}$`: one to three words.
 pub fn valid_cli_path(path: &str) -> bool {
-    let words: Vec<&str> = path.split(' ').collect();
-    words.len() <= 3
-        && words.iter().all(|word| {
-            word.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-                && word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        })
+    let mut count = 0usize;
+    for word in path.split(' ') {
+        count = count.saturating_add(1);
+        if count > 3
+            || !word.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            || !word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// Whether any schema reachable from `schema` (through `#/types/` refs)
@@ -204,7 +295,7 @@ pub fn secret_output(schema: &Value, types: &Map<String, Value>) -> bool {
     fn walk<'a>(
         value: &'a Value,
         types: &'a Map<String, Value>,
-        seen: &mut BTreeSet<&'a str>,
+        seen: &mut Option<BTreeSet<&'a str>>,
     ) -> bool {
         match value {
             Value::Object(map) => {
@@ -213,10 +304,13 @@ pub fn secret_output(schema: &Value, types: &Map<String, Value>) -> bool {
                 }
                 if let Some(name) =
                     map.get("$ref").and_then(Value::as_str).and_then(|r| r.strip_prefix("#/types/"))
-                    && seen.insert(name)
-                    && types.get(name).is_some_and(|target| walk(target, types, seen))
                 {
-                    return true;
+                    let set = seen.get_or_insert_with(BTreeSet::new);
+                    if set.insert(name)
+                        && types.get(name).is_some_and(|target| walk(target, types, seen))
+                    {
+                        return true;
+                    }
                 }
                 map.values().any(|child| walk(child, types, seen))
             }
@@ -224,60 +318,67 @@ pub fn secret_output(schema: &Value, types: &Map<String, Value>) -> bool {
             _ => false,
         }
     }
-    walk(schema, types, &mut BTreeSet::new())
+    walk(schema, types, &mut None)
 }
 
 const MCP_EXPOSE: &[&str] = &["default", "opt_in", "never"];
 
-fn check_mcp_and_cli(op: &Map<String, Value>, at: &str) -> Vec<String> {
-    let mut problems = Vec::new();
+fn check_mcp_and_cli(op: &Map<String, Value>, key: &str, index: usize, problems: &mut Vec<String>) {
     if let Some(mcp) = op.get("mcp") {
-        let Some(mcp) = mcp.as_object() else { return vec![format!("{at}.mcp must be an object")] };
+        let Some(mcp) = mcp.as_object() else {
+            problems.push(format!("{key}[{index}].mcp must be an object"));
+            return;
+        };
         if !text(mcp, "expose").is_some_and(|expose| MCP_EXPOSE.contains(&expose)) {
-            problems.push(format!("{at}.mcp.expose must be default, opt_in or never"));
+            problems.push(format!("{key}[{index}].mcp.expose must be default, opt_in or never"));
         }
         if mcp.contains_key("group") && text(mcp, "group").is_none() {
-            problems.push(format!("{at}.mcp.group must be a non-empty string"));
+            problems.push(format!("{key}[{index}].mcp.group must be a non-empty string"));
         }
-        if let Some(key) = mcp.keys().find(|key| !["expose", "group"].contains(&key.as_str())) {
-            problems.push(format!("{at}.mcp has unknown key {key:?}"));
+        if let Some(k) = mcp.keys().find(|k| !matches!(k.as_str(), "expose" | "group")) {
+            problems.push(format!("{key}[{index}].mcp has unknown key {k:?}"));
         }
     }
     if let Some(cli) = op.get("cli") {
-        let Some(cli) = cli.as_object() else { return vec![format!("{at}.cli must be an object")] };
+        let Some(cli) = cli.as_object() else {
+            problems.push(format!("{key}[{index}].cli must be an object"));
+            return;
+        };
         if !text(cli, "path").is_some_and(valid_cli_path) {
-            problems.push(format!("{at}.cli.path must be one to three lowercase words"));
+            problems.push(format!("{key}[{index}].cli.path must be one to three lowercase words"));
         }
         if !cli.get("visible").is_some_and(Value::is_boolean) {
-            problems.push(format!("{at}.cli.visible must be a boolean"));
+            problems.push(format!("{key}[{index}].cli.visible must be a boolean"));
         }
-        if cli.contains_key("positional") && strings(cli.get("positional")).is_none() {
-            problems.push(format!("{at}.cli.positional must be an array of strings"));
+        if cli.contains_key("positional") && !is_string_array(cli.get("positional")) {
+            problems.push(format!("{key}[{index}].cli.positional must be an array of strings"));
         }
-        if let Some(key) =
-            cli.keys().find(|key| !["path", "visible", "positional"].contains(&key.as_str()))
+        if let Some(k) =
+            cli.keys().find(|k| !matches!(k.as_str(), "path" | "visible" | "positional"))
         {
-            problems.push(format!("{at}.cli has unknown key {key:?}"));
+            problems.push(format!("{key}[{index}].cli has unknown key {k:?}"));
         }
     }
     if !text(op, "risk").is_some_and(|risk| crate::op::RISKS.contains(&risk)) {
-        problems.push(format!("{at}.risk must be one of {}", crate::op::RISKS.join(", ")));
+        problems
+            .push(format!("{key}[{index}].risk must be one of {}", crate::op::RISKS.join(", ")));
     }
     if !op.get("gesture").is_some_and(Value::is_boolean) {
-        problems.push(format!("{at}.gesture must be a boolean"));
+        problems.push(format!("{key}[{index}].gesture must be a boolean"));
     }
     for derived in ["scope_class", "server_only"] {
         if op.contains_key(derived) {
-            problems.push(format!("{at}.{derived} is derived by emit-ir and may not be declared"));
+            problems.push(format!(
+                "{key}[{index}].{derived} is derived by emit-ir and may not be declared"
+            ));
         }
     }
-    if op.contains_key("paths") && strings(op.get("paths")).is_none() {
-        problems.push(format!("{at}.paths must be an array of strings"));
+    if op.contains_key("paths") && !is_string_array(op.get("paths")) {
+        problems.push(format!("{key}[{index}].paths must be an array of strings"));
     }
     if op.contains_key("secret_output") && !op.get("secret_output").is_some_and(Value::is_boolean) {
-        problems.push(format!("{at}.secret_output must be a boolean"));
+        problems.push(format!("{key}[{index}].secret_output must be a boolean"));
     }
-    problems
 }
 
 /// The IR without the fields emit-ir derives, as a fragment the merge can
@@ -316,19 +417,12 @@ fn param_properties<'a>(
     target.get("properties").and_then(Value::as_object)
 }
 
-/// The top-level property names of a params schema (one `$ref` deep).
-fn param_names<'a>(params: &'a Value, types: &'a Map<String, Value>) -> Vec<&'a str> {
-    param_properties(params, types)
-        .map(|p| p.keys().map(String::as_str).collect())
-        .unwrap_or_default()
-}
-
 /// Decision 21 over the merged ops: fill `mcp` (never) and `secret_output`,
 /// and refuse duplicate MCP tool names, duplicate CLI paths per owner, and
 /// positional names that are not params.
 fn normalize_ops(ops: &mut [Value], types: &Map<String, Value>, problems: &mut Vec<String>) {
-    let mut tools: BTreeMap<String, String> = BTreeMap::new();
-    let mut cli_paths: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut tools: HashMap<String, String> = HashMap::with_capacity(ops.len());
+    let mut cli_paths: HashMap<(String, String), String> = HashMap::new();
     for op in ops.iter_mut() {
         let name = name_of(op);
         if op.get("mcp").is_none() {
@@ -358,33 +452,41 @@ fn normalize_ops(ops: &mut [Value], types: &Map<String, Value>, problems: &mut V
                 "op {name}: MCP tool name {tool} is longer than {MAX_MCP_TOOL_NAME}"
             ));
         }
-        if let Some(other) = tools.insert(tool.clone(), name.clone()) {
+        if let Some(other) = tools.get(&tool) {
             problems.push(format!("ops {other} and {name} share the MCP tool name {tool}"));
         }
+        tools.insert(tool, name.clone());
         if op.get("paths").is_none() {
             op["paths"] = serde_json::json!([]);
         }
         let properties = param_properties(&op["params"], types);
-        for path in strings(op.get("paths")).unwrap_or_default() {
-            let is_string = properties.and_then(|p| p.get(path)).is_some_and(|schema| {
-                let ty = &schema["type"];
-                ty == "string" || ty.as_array().is_some_and(|all| all.iter().any(|t| t == "string"))
-            });
-            if !is_string {
-                problems.push(format!(
-                    "op {name}: path param {path:?} is not a top-level string param"
-                ));
+        if let Some(paths) = op.get("paths").and_then(Value::as_array) {
+            for path in paths.iter().filter_map(Value::as_str) {
+                let is_string = properties.and_then(|p| p.get(path)).is_some_and(|schema| {
+                    let ty = &schema["type"];
+                    ty == "string"
+                        || ty.as_array().is_some_and(|all| all.iter().any(|t| t == "string"))
+                });
+                if !is_string {
+                    problems.push(format!(
+                        "op {name}: path param {path:?} is not a top-level string param"
+                    ));
+                }
             }
         }
-        if let Some(path) = op.get("cli").and_then(|cli| cli.get("path")).and_then(Value::as_str) {
+        if let Some(cli) = op.get("cli")
+            && let Some(path) = cli.get("path").and_then(Value::as_str)
+        {
             let key = (op["owner"].as_str().unwrap_or_default().to_owned(), path.to_owned());
             if let Some(other) = cli_paths.insert(key, name.clone()) {
                 problems.push(format!("ops {other} and {name} share the CLI path {path:?}"));
             }
-            let params = param_names(&op["params"], types);
-            for positional in strings(op["cli"].get("positional")).unwrap_or_default() {
-                if !params.contains(&positional) {
-                    problems.push(format!("op {name}: positional {positional:?} is not a param"));
+            if let Some(positionals) = cli.get("positional").and_then(Value::as_array) {
+                for positional in positionals.iter().filter_map(Value::as_str) {
+                    if !properties.is_some_and(|p| p.contains_key(positional)) {
+                        problems
+                            .push(format!("op {name}: positional {positional:?} is not a param"));
+                    }
                 }
             }
         }
@@ -392,7 +494,7 @@ fn normalize_ops(ops: &mut [Value], types: &Map<String, Value>, problems: &mut V
 }
 
 /// Checks one object of a list, appending problems.
-type Check<'a> = &'a dyn Fn(&Map<String, Value>, &str, &mut Vec<String>);
+type Check<'a> = &'a dyn Fn(&Map<String, Value>, &str, usize, &mut Vec<String>);
 
 fn text<'a>(object: &'a Map<String, Value>, field: &str) -> Option<&'a str> {
     object.get(field).and_then(Value::as_str).filter(|value| !value.is_empty())
@@ -402,8 +504,8 @@ fn valid_owner(owner: &str) -> bool {
     owner == "first-party" || owner.strip_prefix("app:").is_some_and(|app| !app.is_empty())
 }
 
-fn strings(value: Option<&Value>) -> Option<Vec<&str>> {
-    value?.as_array()?.iter().map(Value::as_str).collect()
+fn is_string_array(value: Option<&Value>) -> bool {
+    value.and_then(Value::as_array).is_some_and(|items| items.iter().all(Value::is_string))
 }
 
 impl FragmentValidator for ShapeValidator {
@@ -421,78 +523,86 @@ impl FragmentValidator for ShapeValidator {
             None => problems.push(format!("{key} must be an array")),
             Some(items) => {
                 for (index, item) in items.iter().enumerate() {
-                    let at = format!("{key}[{index}]");
                     match item.as_object() {
-                        Some(object) => each(object, &at, problems),
-                        None => problems.push(format!("{at} must be an object")),
+                        Some(object) => each(object, key, index, problems),
+                        None => problems.push(format!("{key}[{index}] must be an object")),
                     }
                 }
             }
         };
-        check_list("namespaces", &mut problems, &|ns, at, problems| {
+        check_list("namespaces", &mut problems, &|ns, key, index, problems| {
             if text(ns, "name").is_none() {
-                problems.push(format!("{at}.name must be a non-empty string"));
+                problems.push(format!("{key}[{index}].name must be a non-empty string"));
             }
             if !text(ns, "owner").is_some_and(valid_owner) {
-                problems.push(format!("{at}.owner must be first-party or app:<id>"));
+                problems.push(format!("{key}[{index}].owner must be first-party or app:<id>"));
             }
         });
-        check_list("ops", &mut problems, &|op, at, problems| {
+        check_list("ops", &mut problems, &|op, key, index, problems| {
             if text(op, "name").is_none_or(|name| crate::envelope::check_name(name).is_err()) {
-                problems.push(format!("{at}.name must be <ns>.<family>.<verb>"));
+                problems.push(format!("{key}[{index}].name must be <ns>.<family>.<verb>"));
             }
             if !text(op, "kind").is_some_and(|kind| OP_KINDS.contains(&kind)) {
-                problems.push(format!("{at}.kind must be read, mutation or stream"));
+                problems.push(format!("{key}[{index}].kind must be read, mutation or stream"));
             }
             if text(op, "scope").is_none() {
-                problems.push(format!("{at}.scope must be a non-empty string"));
+                problems.push(format!("{key}[{index}].scope must be a non-empty string"));
             }
             if !text(op, "owner").is_some_and(valid_owner) {
-                problems.push(format!("{at}.owner must be first-party or app:<id>"));
+                problems.push(format!("{key}[{index}].owner must be first-party or app:<id>"));
             }
-            if op.contains_key("aliases") && strings(op.get("aliases")).is_none() {
-                problems.push(format!("{at}.aliases must be an array of strings"));
+            if op.contains_key("aliases") && !is_string_array(op.get("aliases")) {
+                problems.push(format!("{key}[{index}].aliases must be an array of strings"));
             }
             if op.contains_key("aliases")
                 && text(op, "owner").is_some_and(|owner| owner.starts_with("app:"))
             {
-                problems.push(format!("{at}.aliases: third-party ops may not declare aliases"));
+                problems.push(format!(
+                    "{key}[{index}].aliases: third-party ops may not declare aliases"
+                ));
             }
-            problems.extend(check_mcp_and_cli(op, at));
-            if strings(op.get("errors")).is_none() {
-                problems.push(format!("{at}.errors must be an array of strings"));
+            check_mcp_and_cli(op, key, index, problems);
+            if !is_string_array(op.get("errors")) {
+                problems.push(format!("{key}[{index}].errors must be an array of strings"));
             }
             for field in ["params", "result"] {
                 match op.get(field) {
-                    Some(schema) => problems
-                        .extend(schema_keywords_supported(schema, &format!("{at}.{field}")).err()),
-                    None => problems.push(format!("{at}.{field} is missing")),
+                    Some(schema) => {
+                        let path = SchemaPath::ListField { key, index, field };
+                        if let Err(err) = schema_keywords_supported_path(schema, &path) {
+                            problems.push(err);
+                        }
+                    }
+                    None => problems.push(format!("{key}[{index}].{field} is missing")),
                 }
             }
         });
-        check_list("events", &mut problems, &|event, at, problems| {
+        check_list("events", &mut problems, &|event, key, index, problems| {
             if text(event, "name").is_none_or(|name| crate::envelope::check_name(name).is_err()) {
-                problems.push(format!("{at}.name must be <ns>.<family>.<event>"));
+                problems.push(format!("{key}[{index}].name must be <ns>.<family>.<event>"));
             }
             if text(event, "scope").is_none() {
-                problems.push(format!("{at}.scope must be a non-empty string"));
+                problems.push(format!("{key}[{index}].scope must be a non-empty string"));
             }
             match event.get("data") {
                 Some(schema) => {
-                    problems.extend(schema_keywords_supported(schema, &format!("{at}.data")).err());
+                    let path = SchemaPath::ListField { key, index, field: "data" };
+                    if let Err(err) = schema_keywords_supported_path(schema, &path) {
+                        problems.push(err);
+                    }
                 }
-                None => problems.push(format!("{at}.data is missing")),
+                None => problems.push(format!("{key}[{index}].data is missing")),
             }
         });
-        check_list("interfaces", &mut problems, &|interface, at, problems| {
+        check_list("interfaces", &mut problems, &|interface, key, index, problems| {
             if !text(interface, "name").is_some_and(|name| name.contains('/')) {
-                problems.push(format!("{at}.name must be <name>/<major>"));
+                problems.push(format!("{key}[{index}].name must be <name>/<major>"));
             }
             if !interface.get("methods").is_some_and(Value::is_object) {
-                problems.push(format!("{at}.methods must be an object"));
+                problems.push(format!("{key}[{index}].methods must be an object"));
             }
-            if strings(interface.get("events")).is_none() {
-                problems.push(format!("{at}.events must be an array of strings"));
+            if !is_string_array(interface.get("events")) {
+                problems.push(format!("{key}[{index}].events must be an array of strings"));
             }
         });
         if let Some(types) = map.get("types") {
@@ -503,9 +613,10 @@ impl FragmentValidator for ShapeValidator {
                         if !is_identifier(name) {
                             problems.push(format!("type name {name:?} is not an identifier"));
                         }
-                        problems.extend(
-                            schema_keywords_supported(schema, &format!("types.{name}")).err(),
-                        );
+                        let path = SchemaPath::TypeName(name.as_str());
+                        if let Err(err) = schema_keywords_supported_path(schema, &path) {
+                            problems.push(err);
+                        }
                     }
                 }
             }
@@ -518,21 +629,36 @@ fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value.get(key).and_then(Value::as_array).map_or(&[], Vec::as_slice)
 }
 
-fn name_of(item: &Value) -> String {
-    item.get("name").and_then(Value::as_str).unwrap_or_default().to_owned()
+fn name_str(item: &Value) -> &str {
+    item.get("name").and_then(Value::as_str).unwrap_or_default()
 }
 
-fn collect_refs(value: &Value, out: &mut BTreeSet<String>) {
+fn name_of(item: &Value) -> String {
+    name_str(item).to_owned()
+}
+
+fn collect_unresolved_refs<'a>(
+    value: &'a Value,
+    types: &Map<String, Value>,
+    missing: &mut BTreeSet<&'a str>,
+) {
     match value {
         Value::Object(map) => {
             if let Some(target) =
                 map.get("$ref").and_then(Value::as_str).and_then(|r| r.strip_prefix("#/types/"))
+                && !types.contains_key(target)
             {
-                out.insert(target.to_owned());
+                missing.insert(target);
             }
-            map.values().for_each(|child| collect_refs(child, out));
+            for child in map.values() {
+                collect_unresolved_refs(child, types, missing);
+            }
         }
-        Value::Array(items) => items.iter().for_each(|child| collect_refs(child, out)),
+        Value::Array(items) => {
+            for child in items {
+                collect_unresolved_refs(child, types, missing);
+            }
+        }
         _ => {}
     }
 }
@@ -550,8 +676,8 @@ pub fn merge(
     let mut problems = Vec::new();
     let mut namespaces: BTreeMap<String, Value> = BTreeMap::new();
     for ns in array(base, "namespaces").iter().chain(array(fragment, "namespaces")) {
-        let name = name_of(ns);
-        match namespaces.get(&name) {
+        let name = name_str(ns);
+        match namespaces.get(name) {
             Some(existing) if existing["owner"] != ns["owner"] => {
                 problems.push(format!(
                     "namespace {name} is owned by {} and {}",
@@ -560,35 +686,42 @@ pub fn merge(
             }
             Some(_) => {}
             None => {
-                namespaces.insert(name, ns.clone());
+                namespaces.insert(name.to_owned(), ns.clone());
             }
         }
     }
     let owner_of = |name: &str| {
         namespaces
-            .values()
-            .filter(|ns| within(name, ns["name"].as_str().unwrap_or_default()))
-            .max_by_key(|ns| name_of(ns).len())
-            .map(|ns| ns["owner"].clone())
+            .iter()
+            .filter(|(ns, _)| within(name, ns))
+            .max_by_key(|(ns, _)| ns.len())
+            .and_then(|(_, val)| val.get("owner"))
     };
-    let mut taken: BTreeSet<String> = BTreeSet::new();
-    let mut claim = |name: String, problems: &mut Vec<String>| {
-        if !taken.insert(name.clone()) {
+    let base_ops = array(base, "ops");
+    let frag_ops = array(fragment, "ops");
+    let base_events = array(base, "events");
+    let frag_events = array(fragment, "events");
+    let mut taken: HashSet<&str> = HashSet::with_capacity(
+        base_ops.len() + frag_ops.len() + base_events.len() + frag_events.len(),
+    );
+    let mut ops = Vec::with_capacity(base_ops.len() + frag_ops.len());
+    for op in base_ops.iter().chain(frag_ops) {
+        let name = name_str(op);
+        if !taken.insert(name) {
             problems.push(format!("name {name} is declared twice"));
         }
-    };
-    let mut ops = Vec::new();
-    for op in array(base, "ops").iter().chain(array(fragment, "ops")) {
-        let name = name_of(op);
-        claim(name.clone(), &mut problems);
-        for alias in strings(op.get("aliases")).unwrap_or_default() {
-            claim(alias.to_owned(), &mut problems);
+        if let Some(aliases) = op.get("aliases").and_then(Value::as_array) {
+            for alias in aliases.iter().filter_map(Value::as_str) {
+                if !taken.insert(alias) {
+                    problems.push(format!("name {alias} is declared twice"));
+                }
+            }
         }
-        if let Some(problem) = short_name(&name, &namespaces) {
+        if let Some(problem) = short_name(name, &namespaces) {
             problems.push(problem);
         }
-        match owner_of(&name) {
-            Some(owner) if owner == op["owner"] => {}
+        match owner_of(name) {
+            Some(owner) if owner == &op["owner"] => {}
             Some(owner) => problems.push(format!(
                 "op {name} has owner {} but its namespace is owned by {owner}",
                 op["owner"]
@@ -597,25 +730,27 @@ pub fn merge(
         }
         ops.push(op.clone());
     }
-    let mut events = Vec::new();
-    for event in array(base, "events").iter().chain(array(fragment, "events")) {
-        let name = name_of(event);
-        claim(name.clone(), &mut problems);
-        if owner_of(&name).is_none() {
+    let mut events = Vec::with_capacity(base_events.len() + frag_events.len());
+    for event in base_events.iter().chain(frag_events) {
+        let name = name_str(event);
+        if !taken.insert(name) {
+            problems.push(format!("name {name} is declared twice"));
+        }
+        if owner_of(name).is_none() {
             problems.push(format!("event {name} is outside every declared namespace"));
         }
         events.push(event.clone());
     }
     let mut interfaces: BTreeMap<String, Value> = BTreeMap::new();
     for interface in array(base, "interfaces").iter().chain(array(fragment, "interfaces")) {
-        let name = name_of(interface);
-        match interfaces.get(&name) {
+        let name = name_str(interface);
+        match interfaces.get(name) {
             Some(existing) if existing != interface => {
                 problems.push(format!("interface {name} differs between catalogs"));
             }
             Some(_) => {}
             None => {
-                interfaces.insert(name, interface.clone());
+                interfaces.insert(name.to_owned(), interface.clone());
             }
         }
     }
@@ -632,21 +767,19 @@ pub fn merge(
         }
     }
     normalize_ops(&mut ops, &types, &mut problems);
-    let mut refs = BTreeSet::new();
+    let mut missing = BTreeSet::new();
     for item in ops.iter().chain(&events).chain(types.values()) {
-        collect_refs(item, &mut refs);
+        collect_unresolved_refs(item, &types, &mut missing);
     }
-    problems.extend(
-        refs.iter()
-            .filter(|name| !types.contains_key(*name))
-            .map(|name| format!("ref #/types/{name} does not resolve")),
-    );
+    for name in missing {
+        problems.push(format!("ref #/types/{name} does not resolve"));
+    }
     if !problems.is_empty() {
         return Err(MergeError { problems });
     }
     let version =
         base.get("version").cloned().unwrap_or_else(|| Value::String(crate::ir::IR_VERSION.into()));
-    Ok(crate::ir::canonical(&serde_json::json!({
+    Ok(crate::ir::canonical_owned(serde_json::json!({
         "version": version,
         "namespaces": namespaces.into_values().collect::<Vec<_>>(),
         "ops": ops,

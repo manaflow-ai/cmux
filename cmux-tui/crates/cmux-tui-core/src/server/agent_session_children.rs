@@ -267,7 +267,7 @@ pub(super) fn list(attachment: &Attachment) -> Result<Value, Refusal> {
     let mut listed = Vec::new();
     let mut bytes = 0;
     for summary in found {
-        bytes += serde_json::to_string(&summary).map_or(0, |text| text.len());
+        bytes += crate::json_bytes::serialized_bytes(&summary).unwrap_or(0);
         if listed.len() >= MAX_CHILDREN || bytes > MAX_PAGE_BYTES {
             break;
         }

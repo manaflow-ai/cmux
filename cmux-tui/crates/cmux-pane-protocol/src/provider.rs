@@ -107,12 +107,14 @@ pub async fn confine(roots: &[String], path: &str) -> Result<String, ErrorBody> 
     }
     let canonical =
         tokio::fs::canonicalize(requested).await.map_err(|_| forbidden("does not resolve"))?;
-    let mut inside = false;
-    for root in roots {
-        let root = tokio::fs::canonicalize(root).await.unwrap_or_else(|_| root.into());
-        if canonical.starts_with(root) {
-            inside = true;
-            break;
+    let mut inside = roots.iter().any(|root| canonical.starts_with(std::path::Path::new(root)));
+    if !inside {
+        for root in roots {
+            let root = tokio::fs::canonicalize(root).await.unwrap_or_else(|_| root.into());
+            if canonical.starts_with(root) {
+                inside = true;
+                break;
+            }
         }
     }
     if !inside {
