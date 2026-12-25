@@ -70,8 +70,8 @@ export type PromptExtras = { content?: PromptPart[]; steer?: boolean };
 export type Machine = MachineInfo & { providerId: string; token: string; ownerId?: string | null; held?: { by: string; until: number }; wakeAt?: number };
 /** How long a spare is held for a chat that asked about it: a move's upload, and no longer if none follows. */
 const SPARE_HOLD_MS = 3 * 60_000;
-/** How long a wake may go without its agent's link or its provider's answer. Production, 2026-12-25: 17 wakes in 24 h, the
- * slowest 11.5 s; so five times that, and as long as the link was waited for before. */
+/** How long a wake may go without its agent's link or its provider's answer. Five times the
+ * slowest wake seen in use, and as long as the link was waited for before. */
 const WAKE_LIMIT_MS = 60_000;
 /** A wake an earlier life of the plane left this long ago is started again without being asked: someone was waiting for it. */
 const WAKE_WANTED_MS = 2 * 60_000;
@@ -296,8 +296,6 @@ export class Control {
       });
     // A start whose session was sent by an earlier life of this plane has nothing here that could send it again.
     this.startSweep = this.rt.timers.every(15_000, () => this.endLostStarts(), { when: () => this.lostStarts().length > 0 });
-    // Needed while a machine wakes or pauses, so an edge object that is restarted in the middle comes back for it.
-    this.wakeSweep = this.rt.timers.every(60_000, () => this.takeUpLeft(), { when: () => [...this.machines.values()].some((m) => m.state === "resuming" || m.state === "pausing") });
     if (o.idlePauseMs)
       this.idleTimer = this.rt.timers.every(Math.min(o.idlePauseMs, 30_000), () => this.pauseIdle(), {
         when: () => [...this.machines.values()].some((m) => m.state === "ready" && !m.pooled && !m.keep),
@@ -308,6 +306,9 @@ export class Control {
   async init() {
     for (const f of this.features) await f.init?.(this.ctx);
     this.takeUpLeft();
+    // Needed while a machine wakes or pauses, so an edge object that is restarted in the middle comes back for it.
+    const between = () => [...this.machines.values()].some((m) => m.state === "resuming" || m.state === "pausing");
+    this.wakeSweep = this.rt.timers.every(60_000, () => this.takeUpLeft(), { when: between });
   }
 
   // ---------- machines ----------
