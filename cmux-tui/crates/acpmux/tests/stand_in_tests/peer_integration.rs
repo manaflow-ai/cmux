@@ -56,6 +56,7 @@ impl C {
         self.next += 1;
         let id = self.next;
         self.tx.send(Message::request(id, m, p).to_line()).await.unwrap();
+        let _slow = SlowCall(std::time::Instant::now(), m.to_owned());
         loop {
             let line = tokio::time::timeout(Duration::from_secs(20), self.rx.recv())
                 .await
@@ -76,6 +77,7 @@ impl C {
         self.next += 1;
         let id = self.next;
         self.tx.send(Message::request(id, m, p).to_line()).await.unwrap();
+        let _slow = SlowCall(std::time::Instant::now(), m.to_owned());
         loop {
             let line = tokio::time::timeout(Duration::from_secs(20), self.rx.recv())
                 .await
@@ -5116,4 +5118,15 @@ async fn a_standing_grant_allows_a_local_tool_ask_once_and_never_a_lasting_allow
     let e = tool.call(method::MUX_PERMISSION_RESPOND, respond(&next, "yes", Some(fresh))).await;
     assert!(e.unwrap_err().contains("approve this on the Mac app"));
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// DIAG: names a request that took over 500 ms.
+struct SlowCall(std::time::Instant, String);
+impl Drop for SlowCall {
+    fn drop(&mut self) {
+        let ms = self.0.elapsed().as_millis();
+        if ms > 500 {
+            eprintln!("DIAG slow call {} {ms} ms", self.1);
+        }
+    }
 }

@@ -63,6 +63,7 @@ impl C {
         self.next += 1;
         let id = self.next;
         self.tx.send(Message::request(id, m, p).to_line()).await.unwrap();
+        let _slow = SlowCall(std::time::Instant::now(), m.to_owned());
         loop {
             let line = tokio::time::timeout(Duration::from_secs(20), self.rx.recv())
                 .await
@@ -633,4 +634,15 @@ async fn an_owner_approve_all_start_without_cwd_uses_a_durable_host_folder() {
     a.shutdown_all().await;
     std::fs::remove_dir_all(&cwd).unwrap();
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// DIAG: names a request that took over 500 ms.
+struct SlowCall(std::time::Instant, String);
+impl Drop for SlowCall {
+    fn drop(&mut self) {
+        let ms = self.0.elapsed().as_millis();
+        if ms > 500 {
+            eprintln!("DIAG slow call {} {ms} ms", self.1);
+        }
+    }
 }

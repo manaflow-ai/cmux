@@ -303,7 +303,9 @@ fn cmux_next_daemon_threads_do_not_grow_per_terminal() {
     // The app's event subscription.
     let events = open_stream(&daemon.socket, serde_json::json!({"id": 3, "cmd": "subscribe"}));
     let _ = events.wait_for("\"ok\":true", test_timeout(Duration::from_secs(10)));
+    let names_first = thread_names(pid);
     let baseline = settled_thread_count(pid);
+    eprintln!("DIAG first: {names_first}\nDIAG after window: {}", thread_names(pid));
 
     for index in 1..TERMINALS {
         request(
