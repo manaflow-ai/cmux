@@ -74,16 +74,13 @@ fn a_build_taken_back_is_left_once_and_never_taken_again() {
     with_host_id(&paths, crate::config::MACHINE_ID_FILE, "machine-a");
     store::build_profile(&paths, 1, 2, &[(OLD_TUI.to_owned(), bad_tui.clone())]).unwrap();
     store::flip(&paths, 2).unwrap();
-    let on_bad = State {
-        applied_commit: Some(bad_commit.clone()),
-        applied_committed_at: 2_000,
-        ..State::default()
-    };
+    let on_bad =
+        State { applied_commit: Some(bad_commit), applied_committed_at: 2_000, ..State::default() };
     let Decision::Update(plan) = decide(&paths, &on_bad, &back, TARGET).unwrap() else {
         panic!("a machine on the bad build stays there")
     };
     assert_eq!((plan.from, plan.to), (2, 3));
-    assert_eq!(plan.replacements(), vec![(bad_tui.clone(), OLD_TUI.to_owned())]);
+    assert_eq!(plan.replacements(), vec![(bad_tui, OLD_TUI.to_owned())]);
     store::build_profile(&paths, 2, 3, &plan.replacements()).unwrap();
     store::flip(&paths, 3).unwrap();
     let returned = State {
