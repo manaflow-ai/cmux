@@ -29,8 +29,23 @@ Record each step that is slow, wrong, unclear or off-style here, with a screensh
 
 ## Journey test
 
-Planned: `UpdateRelaunchJourneyTests` (CmuxNextAppTests) drives steps 2 to 7 against a saved layout fixture and a
-changed settings file. It asserts that the restored tree equals the saved one, that focus matches, and that each changed setting
-reads back on the first frame. A GUI matrix run on cmux-ci covers the real quit and relaunch.
+`UpdateRelaunchJourneyTests` (CmuxNextAppTests) covers steps 5 to 7 in one run, on a real same-tree daemon that outlives
+the app, the way an update's relaunch finds it:
+
+- **Session 1:** the person changes `appearance.inactiveWindowDim` and `ui.animationSpeed`. They lay out two windows,
+  each with a split. They focus the older pane of the second window, which stays in front. The quit path's flush runs.
+- **Session 2** reads the settings file before the first window, as `AppDelegate` does. It then asserts:
+  - every window comes back at its frame, on its workspace, with the same split tree and tabs;
+  - the same window is in front, and every window has the same pane focused;
+  - the values read when the first window's content appeared are the changed ones.
+
+Run it with:
+
+```
+cmux-ci run --class light --script scripts/ci/package-test-lane.sh --ref SHA \
+  --arg=suite --arg=Packages/macOS/CmuxNext --arg=CmuxNextAppTests.UpdateRelaunchJourneyTests
+```
+
+The real Sparkle install, quit and relaunch (steps 1 to 4) is covered by the walk above, not by this test.
 
 Related open work: cmux#67067 (cached first frame kept), cmux#69002 (perf relaunch bench keeps its daemon).
