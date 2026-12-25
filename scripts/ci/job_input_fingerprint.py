@@ -130,6 +130,8 @@ SWIFT_TEST = (
     # The fleet step and the package, control and main-thread-heavy suite steps source it for their
     # debug-info and --jobs flags (#8775): a change to it changes what the job builds.
     "scripts/ci/swift-test-debug-info.sh",
+    # Names the one test bundle a suite run builds (#10428): a change to it changes which tests run.
+    "scripts/ci/swift_test_product.py",
 ) + route.SWIFT_JOB_INPUTS + route.BUNDLE_INPUTS
 # generated-files-linux.sh: the generated-files steps' bodies, moved out of the workflow. toolchain-r2.sh
 # restores the bun and node both jobs build the web bundles with.
