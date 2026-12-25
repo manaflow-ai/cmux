@@ -1,4 +1,9 @@
 package import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// The conversation text of a Claude Code or Codex session that runs in a
 /// terminal on this Mac, read from the agent's transcript file. A TUI agent
@@ -34,14 +39,50 @@ package nonisolated struct AgentTranscriptText {
     /// Off the main actor: it reads and parses up to `readBytes` of a file.
     @concurrent package static func lines(of session: Session, environment: [String: String] = ProcessInfo.processInfo.environment) async -> [String]? {
         guard let url = transcript(of: session, environment: environment), let data = tail(of: url) else { return nil }
+        return parseLines(from: data, harness: session.harness)
+    }
+
+    /// Parses JSONL transcript bytes into non-empty trimmed lines (oldest first, capped at `maxLines`).
+    /// Scans lines in place without copying per-line `Data` or building `NSDictionary` trees on the hot path,
+    /// falling back to `JSONSerialization` for any unusual JSON constructs.
+    package static func parseLines(from data: Data, harness: String) -> [String] {
+        let isCodex = harness == "codex"
         var lines: [String] = []
-        for line in data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: true) where line.count <= maxLineBytes {
-            guard let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
-            for text in session.harness == "codex" ? codexTexts(object) : claudeTexts(object) {
-                for row in text.split(whereSeparator: \.isNewline) {
-                    let trimmed = row.trimmingCharacters(in: .whitespaces)
-                    if !trimmed.isEmpty { lines.append(trimmed) }
+        data.withUnsafeBytes { rawBuf in
+            guard let rawBase = rawBuf.baseAddress else { return }
+            let base = rawBase.assumingMemoryBound(to: UInt8.self)
+            let total = rawBuf.count
+            var offset = 0
+            while offset < total {
+                let remaining = total - offset
+                let lineEnd: Int
+                if let nl = memchr(base + offset, Int32(0x0A), remaining) {
+                    lineEnd = base.distance(to: nl.assumingMemoryBound(to: UInt8.self))
+                } else {
+                    lineEnd = total
                 }
+                let lineLen = lineEnd - offset
+                if lineLen > 0 && lineLen <= maxLineBytes {
+                    let linePtr = base + offset
+                    let texts: [String]
+                    switch AgentTranscriptJSONL.parseLine(base: linePtr, length: lineLen, isCodex: isCodex) {
+                    case .matched(let extracted):
+                        texts = extracted
+                    case .rejected:
+                        texts = []
+                    case .fallback:
+                        let sliceData = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: linePtr), count: lineLen, deallocator: .none)
+                        if let object = try? JSONSerialization.jsonObject(with: sliceData) as? [String: Any] {
+                            texts = isCodex ? codexTexts(object) : claudeTexts(object)
+                        } else {
+                            texts = []
+                        }
+                    }
+                    for text in texts {
+                        GlobalSearchText.appendTrimmedLines(from: text, into: &lines)
+                    }
+                }
+                offset = lineEnd + 1
             }
         }
         return lines.count > maxLines ? Array(lines.suffix(maxLines)) : lines
@@ -54,7 +95,6 @@ package nonisolated struct AgentTranscriptText {
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser
         let id = session.sessionID
-        // A session id names a file: refuse one that could leave its folder.
         guard !id.isEmpty, !id.contains("/"), !id.hasPrefix(".") else { return nil }
         if session.harness == "codex" {
             let root = (environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) } ?? home.appendingPathComponent(".codex"))
@@ -89,13 +129,11 @@ package nonisolated struct AgentTranscriptText {
         return nil
     }
 
-    /// Subfolders, newest name first (Codex folders are dates).
     private static func children(of url: URL) -> [URL] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
         return names.filter { !$0.hasPrefix(".") }.sorted(by: >).map { url.appendingPathComponent($0) }
     }
 
-    /// The last `readBytes` of the file, from its first whole line.
     private static func tail(of url: URL) -> Data? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
@@ -128,7 +166,7 @@ package nonisolated struct AgentTranscriptText {
         } else {
             texts = []
         }
-        return texts.filter { text in !claudeWrappers.contains { text.hasPrefix($0) } }
+        return texts.filter { !isClaudeWrapper($0) }
     }
 
     /// A Codex rollout line's user or assistant message text; the injected
@@ -139,8 +177,20 @@ package nonisolated struct AgentTranscriptText {
               let blocks = payload["content"] as? [[String: Any]] else { return [] }
         return blocks.compactMap { block -> String? in
             guard let type = block["type"] as? String, type == "input_text" || type == "output_text",
-                  let text = block["text"] as? String, !codexWrappers.contains(where: { text.hasPrefix($0) }) else { return nil }
+                  let text = block["text"] as? String, !isCodexWrapper(text) else { return nil }
             return text
         }
+    }
+
+    @inline(__always)
+    static func isClaudeWrapper(_ text: String) -> Bool {
+        guard text.utf8.first == 0x3C else { return false }
+        return claudeWrappers.contains { text.hasPrefix($0) }
+    }
+
+    @inline(__always)
+    static func isCodexWrapper(_ text: String) -> Bool {
+        guard let first = text.utf8.first, first == 0x3C || first == 0x23 else { return false }
+        return codexWrappers.contains { text.hasPrefix($0) }
     }
 }
