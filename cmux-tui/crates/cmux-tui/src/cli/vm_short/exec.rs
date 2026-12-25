@@ -5,11 +5,16 @@ use std::io::{IsTerminal, Write};
 
 use serde_json::Value;
 
-use super::super::{GlobalArgs, cloud_start_chat, wire};
+use super::super::{GlobalArgs, cloud_start_chat, vm_words, wire};
 
 /// Starts the VM `id` when the list says it is paused, and says so on stderr before the wait: a running VM uses the
 /// plan's machine time, so a person sees that it was woken. `Err` is the exit code of a start that failed; nothing runs.
 pub(super) fn wake(global: &GlobalArgs, id: &str, listed: &Value) -> Result<(), i32> {
+    // `cloud exec` runs as a step of this command, a second process that reads the list again. The start was this
+    // command's: a list that still says paused must not start the VM a second time.
+    if std::env::var_os(vm_words::STEP_ENV).is_some() {
+        return Ok(());
+    }
     let rows = listed.get("machines").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     let text = |row: &Value, key: &str| row.get(key).and_then(Value::as_str).map(str::to_owned);
     let Some(row) = rows.iter().find(|row| text(row, "machine_id").as_deref() == Some(id)) else {
