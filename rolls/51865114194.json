@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51865114194",
+  "recorded_at": "2026-12-25T23:52:38Z",
+  "reason": "cmux-tui 62df26c0c56e changes the image's cmux-tui (pinned 1419bf08dbfb)",
+  "dry_run": false,
+  "cmux_tui": "62df26c0c56e9e60ce4729c7f0bde2a4e6c2ff4a",
+  "fixes": [
+    {
+      "sha": "62df26c0c56e9e60ce4729c7f0bde2a4e6c2ff4a",
+      "mergedAt": "2026-12-25T23:12:54Z",
+      "subject": "live-sync: keep a save made while a round is under way (#88974)"
+    },
+    {
+      "sha": "c6363bbbbccf253c4026e67427b8f981eb0c6ede",
+      "mergedAt": "2026-12-25T15:03:57-08:00",
+      "subject": "perf(cmux-mobile-workspaces-list): 20x steady diff, 11x reorder/natural_cmp, 5x store prepare & zero-alloc log replay (#89293)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T23:52:38Z",
+    "snapshot_id": "sh-4eb07e1e0b66454982fca38cee5f89ac",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51865114194): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d2b79971ce365f95e1066308d3ec54e9153e9196",
+    "image": "cloud-native-auto-62df26c0-51865114194-1",
+    "revision": "ci-51865114194-1",
+    "at": "2026-12-25T23:52:38Z"
+  },
+  "rolled_back": false
+}
