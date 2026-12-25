@@ -1,6 +1,7 @@
 public import CmuxNextDaemon
 public import Foundation
 public import Observation
+import CmuxNextCompat
 
 /// The lineage parent this Mac recorded for a session when an agent opened its workspace
 /// (`agent.openSessionWorkspace` with a caller session). The identity includes the acpmux host:
@@ -33,7 +34,7 @@ public final class AgentSessionParents {
     /// `defaults` nil keeps the records in memory only (tests).
     public init(defaults: UserDefaults?) {
         self.defaults = defaults
-        let saved = defaults?.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([Saved].self, from: $0) } ?? []
+        let saved = defaults?.data(forKey: Self.key).flatMap { try? JSONCoders.decode([Saved].self, from: $0) } ?? []
         for entry in saved.suffix(Self.limit) {
             let child = Self.identity(host: entry.childHost, session: entry.childSession)
             let parent = Self.identity(host: entry.parentHost, session: entry.parentSession)
@@ -112,6 +113,6 @@ public final class AgentSessionParents {
             guard let parent = parents[child], let childSession = child.session, let parentSession = parent.session else { return nil }
             return Saved(childHost: child.host, childSession: childSession, parentHost: parent.host, parentSession: parentSession)
         }
-        if let data = try? JSONEncoder().encode(entries) { defaults.set(data, forKey: Self.key) }
+        if let data = try? JSONCoders.encode(entries) { defaults.set(data, forKey: Self.key) }
     }
 }

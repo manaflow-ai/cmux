@@ -164,6 +164,7 @@ import {
   shareReadAhead,
   hostTailOf,
   type TailHandOver,
+  trimTailCacheForHidden,
 } from "./tailCache";
 import { HOVER_RECENT, HoverPrefetch, type HoverOptions } from "./hoverPrefetch";
 import { type PeerCopy, PEER_COPY_READ_MS, peerBack, peerCopyTail, peerDown, sameGeneration } from "./peerCopy";
@@ -394,7 +395,8 @@ import {
   withRecipient,
 } from "./direct/toolItems";
 import { permissionFromMessage } from "./direct/permissions";
-import { SealedPages, type SealedPageAsk } from "./direct/sealedPages";
+import { HIDDEN_SEALED_PAGES_MAX_BYTES, SealedPages, type SealedPageAsk } from "./direct/sealedPages";
+import { trimTurnRenderCacheForHidden } from "./conversation/turnRenderCache";
 import { ownQueue } from "./conversation/queuedMessages";
 import {
   queuedEntry,
@@ -5295,6 +5297,28 @@ export class AcpmuxDirectClient {
     this.listChangedWhileHidden = true;
   }
 
+  /// Releases speculative off-chat V8 caches when this tab goes hidden in a shared CEF renderer,
+  /// keeping the active chat's DOM, rows, events, and scroll position untouched so returning is instant.
+  private trimHiddenMemory(): void {
+    if (this.warmIdle) {
+      this.warmIdle();
+      this.warmIdle = undefined;
+    }
+    if (this.readAheadTimer !== undefined) {
+      clearTimeout(this.readAheadTimer);
+      this.readAheadTimer = undefined;
+      this.readAheadOwed = true;
+    }
+    this.readAheadQueue = [];
+    this.warmedRows.clear();
+    this.warmedTails.clear();
+    this.leftRows.clear();
+    this.turnPreviewCache = undefined;
+    this.sealedPages.trimTo(HIDDEN_SEALED_PAGES_MAX_BYTES, this.selectedSessionId);
+    trimTailCacheForHidden(this.selectedSessionId);
+    trimTurnRenderCacheForHidden();
+  }
+
   private addSessions = (more: Session[]): void => {
     this.sessions = [...this.sessions, ...more];
     this.recheckSenders(more);
@@ -5311,6 +5335,7 @@ export class AcpmuxDirectClient {
         this.hiddenDraw = undefined;
       }
       this.pauseListWhileHidden();
+      this.trimHiddenMemory();
     }
     if (this.listPausedWhileHidden && pageShown() && !this.closed) {
       this.listPausedWhileHidden = false;
@@ -7844,8 +7869,8 @@ export class AcpmuxDirectClient {
       peer: session.peer,
     });
     const rebuilt = added && this.recheckSenders([session]);
-    // A read-ahead chat ran on: reread once the list settles (``readAhead`` throttles).
-    if (this.readAheadAt.has(session.sessionId)) this.scheduleReadAhead(READ_AHEAD_DELAY_MS);
+    // A read-ahead chat ran on: reread once the list settles (skip bookkeeping/streaming ticks).
+    if (this.shouldRescheduleReadAhead(session)) this.scheduleReadAhead(READ_AHEAD_DELAY_MS);
     if (session.sessionId === this.selectedSessionId) {
       this.retryOwedLagRead();
       // Changes are complete summaries; an older daemon omitting composerStatus means no status items.
@@ -16421,12 +16446,36 @@ export class AcpmuxDirectClient {
         return;
       }
       const recent = [...this.sessions]
-        .filter((session) => session.sessionId && session.sessionId !== this.selectedSessionId && !session.coldArchive)
+        .filter((session) => this.isBackgroundReadAheadEligible(session))
         .sort((a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0))
         .slice(0, READ_AHEAD_RECENT)
         .map((session) => session.sessionId);
       this.queueReadAhead(recent, false);
     }, delayMs);
+  }
+
+  /// Background (non-hover) read-ahead stays local to this pane's host and skips spawned subagent
+  /// sessions so a fleet of remote agents does not generate continuous cross-mesh `_acpmux/events`
+  /// traffic. Explicit hover/host prefetch (`queueReadAhead(..., true)`) still reads any chat.
+  private isBackgroundReadAheadEligible(session: Session): boolean {
+    if (!session.sessionId || session.sessionId === this.selectedSessionId || session.coldArchive) return false;
+    if (session.peer && session.peer !== this.host.peer) return false;
+    if (session.spawnedBy) return false;
+    return true;
+  }
+
+  /// Avoids arming a 600 ms timer and re-sorting the full session list on bookkeeping-only or
+  /// mid-stream updates that `queueReadAhead` will immediately discard.
+  private shouldRescheduleReadAhead(session: Session): boolean {
+    if (!this.readAheadAt.has(session.sessionId) || !this.isBackgroundReadAheadEligible(session)) return false;
+    const hasTail = Boolean(keptTail(session.sessionId));
+    if (session.status === "running" && hasTail) return false;
+    const seq = transcriptSeq(session);
+    const nothingAt = this.readAheadNothing.get(session.sessionId);
+    if (nothingAt !== undefined && seq === nothingAt) return false;
+    const seen = this.readAheadSeq.get(session.sessionId);
+    if (hasTail && seq !== undefined && seen !== undefined && seq === seen) return false;
+    return true;
   }
 
   /// A chat whose log is in acpmux's cold archive: any log read brings it back (hub/cold_archive.rs),
@@ -16519,8 +16568,10 @@ export class AcpmuxDirectClient {
       read &&
       read.createdAt === asked?.createdAt &&
       read.peer === asked?.peer &&
-      // A log that went back (peer restored from an older copy) is read whole again.
-      (askedSeq === undefined || seen === undefined || askedSeq >= seen) &&
+      // A log that went back (peer restored from an older copy) or jumped past a full page
+      // (`KEPT_EVENTS`) skips the forward delta (which would hit `hasMore: true` and be discarded).
+      (askedSeq === undefined ||
+        ((seen === undefined || askedSeq >= seen) && askedSeq - read.through <= KEPT_EVENTS)) &&
       (await this.readAheadOn(sessionId, connection, asked, askedSeq, read.through))
     )
       return;

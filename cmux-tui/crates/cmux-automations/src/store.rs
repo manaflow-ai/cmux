@@ -436,6 +436,12 @@ impl Store {
 
     /// By id, by name (any case), or by a unique id prefix.
     pub fn find(&self, query: &str) -> Result<Automation, StoreError> {
+        if is_automation_id(query)
+            && !self.dir(query).join("moved.json").exists()
+            && let Ok(a) = self.get(query)
+        {
+            return Ok(a);
+        }
         let all = self.list()?;
         if let Some(a) = all.iter().find(|a| a.id == query) {
             return Ok(a.clone());
@@ -727,11 +733,17 @@ impl Store {
 
     fn parse_runs(text: &str) -> Vec<Run> {
         let mut out: Vec<Run> = Vec::new();
+        let mut by_id: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         for line in text.lines() {
             let Ok(run) = serde_json::from_str::<Run>(line) else { continue };
-            match out.iter_mut().find(|r| r.id == run.id) {
-                Some(slot) => *slot = run,
-                None => out.push(run),
+            if let Some(&idx) = by_id.get(&run.id) {
+                if let Some(slot) = out.get_mut(idx) {
+                    *slot = run;
+                }
+            } else {
+                let idx = out.len();
+                by_id.insert(run.id.clone(), idx);
+                out.push(run);
             }
         }
         out
@@ -752,7 +764,26 @@ impl Store {
 
     /// One run by id.
     pub fn run(&self, automation: &str, run: &str) -> Result<Option<Run>, StoreError> {
-        Ok(self.runs(automation)?.into_iter().find(|r| r.id == run))
+        let file = match File::open(self.dir(automation).join("runs.jsonl")) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let mut lock = Flock::shared(file)?;
+        let mut text = String::new();
+        lock.0.read_to_string(&mut text)?;
+        let can_prefilter = !run.contains(['"', '\\']);
+        for line in text.lines().rev() {
+            if can_prefilter && !line.contains(run) {
+                continue;
+            }
+            if let Ok(parsed) = serde_json::from_str::<Run>(line)
+                && parsed.id == run
+            {
+                return Ok(Some(parsed));
+            }
+        }
+        Ok(None)
     }
 
     fn append_locked(lock: &mut Flock, run: &Run) -> Result<(), StoreError> {
@@ -780,7 +811,11 @@ impl Store {
         let mut text = String::new();
         lock.0.seek(SeekFrom::Start(0))?;
         lock.0.read_to_string(&mut text)?;
-        if Self::parse_runs(&text).iter().any(|r| r.id == run.id) {
+        let can_prefilter = !run.id.contains(['"', '\\']);
+        if text.lines().rev().any(|line| {
+            (!can_prefilter || line.contains(&run.id))
+                && serde_json::from_str::<Run>(line).is_ok_and(|parsed| parsed.id == run.id)
+        }) {
             return Ok(false);
         }
         Self::append_locked(&mut lock, run)?;

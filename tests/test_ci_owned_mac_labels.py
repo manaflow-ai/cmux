@@ -104,6 +104,13 @@ class OwnedMacLabels(unittest.TestCase):
                          "(cmux-need-mac26-6c), or list it in OWNED_MAC with why it needs our Mac")
         self.assertEqual(sorted(set(OWNED_MAC) - found), [], "OWNED_MAC lists a job that no longer names an owned-Mac label")
 
+    def test_stable_smoke_27_stays_on_the_gui_pool_on_a_re_run(self) -> None:
+        text = (ROOT / ".github" / "workflows" / "stable-next.yml").read_text(encoding="utf-8")
+        job = re.search(r"^  smoke-27:\n(.*?)^  [a-z0-9-]+:\n", text, re.M | re.S)
+        runs_on = re.findall(r"^    runs-on: (.*)$", job.group(1), re.M)
+        self.assertEqual(runs_on, ["${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'mac-gui' }}"],
+                         "smoke-27 needs macOS 27 and a GUI session: a re-run on another pool met macOS 26 or no session")
+
 
 if __name__ == "__main__":
     unittest.main()

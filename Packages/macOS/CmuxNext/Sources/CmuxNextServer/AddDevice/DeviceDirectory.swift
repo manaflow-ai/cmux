@@ -1,6 +1,7 @@
 public import Foundation
 public import Observation
 import CmuxNextWakeups
+import CmuxNextCompat
 
 /// Every device that can reach this computer, for Settings > Devices and the Add Device card
 /// (plans/cmux-next/add-device-DESIGN.md 2.4-2.6): `cmux device list` (acpmux peers and pairings,
@@ -251,9 +252,7 @@ public final class DeviceDirectory {
                                 fullAccess: $0.fullAccess, fullAccessHelp: $0.fullAccessHelp)
             },
             activity: activityRows.map { DevicesPage.Activity(time: $0.time, what: $0.what, subject: $0.subject) })
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        return (try? encoder.encode(page)) ?? Data("null".utf8)
+        return (try? JSONCoders.encodeSnakeCase(page)) ?? Data("null".utf8)
     }
 }
 
