@@ -32,19 +32,46 @@ pub struct CursorShape {
     pub ph: f64,
 }
 
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
+#[inline]
+fn format_u64_hex_lower(mut v: u64) -> String {
+    if v == 0 {
+        return "0".to_owned();
+    }
+    let mut buf = [0u8; 16];
+    let mut pos = 16usize;
+    while v != 0 && pos > 0 {
+        pos -= 1;
+        let digit = HEX_LOWER.get((v & 0xf) as usize).copied().unwrap_or(b'0');
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = digit;
+        }
+        v >>= 4;
+    }
+    let slice = buf.get(pos..).unwrap_or_default();
+    let mut out = String::with_capacity(slice.len());
+    for &b in slice {
+        out.push(b as char);
+    }
+    out
+}
+
 /// A shape's id: FNV-1a 64 over its PNG, then the little endian bits of the
 /// hotspot's x and y as doubles, in lowercase hex without padding.
 pub fn shape_id(png: &[u8], hotspot_x: f64, hotspot_y: f64) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut mix = |byte: u8| {
+    for &byte in png {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    };
-    png.iter().copied().for_each(&mut mix);
-    for value in [hotspot_x, hotspot_y] {
-        value.to_bits().to_le_bytes().into_iter().for_each(&mut mix);
     }
-    format!("{hash:x}")
+    for value in [hotspot_x, hotspot_y] {
+        for byte in value.to_bits().to_le_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    format_u64_hex_lower(hash)
 }
 
 impl CursorShape {
@@ -84,15 +111,31 @@ pub fn viewer_capabilities(t: &str, s: Option<&str>) -> Vec<String> {
 
 /// Whether a viewer's `caps` says it draws pointers itself.
 pub fn viewer_draws_pointers(t: &str, s: Option<&str>) -> bool {
-    viewer_capabilities(t, s).iter().any(|c| c == TELEPOINTERS_CAPABILITY)
+    if t != CAPABILITIES_TYPE {
+        return false;
+    }
+    s.unwrap_or("").split(',').any(|c| c.trim_matches([' ', '\t']) == TELEPOINTERS_CAPABILITY)
 }
 
 /// Whether a viewer's `caps` says it draws the Mac's cursor image (only
 /// beside telepointers).
 pub fn viewer_draws_cursor_shapes(t: &str, s: Option<&str>) -> bool {
-    let caps = viewer_capabilities(t, s);
-    caps.iter().any(|c| c == TELEPOINTERS_CAPABILITY)
-        && caps.iter().any(|c| c == CURSOR_SHAPE_CAPABILITY)
+    if t != CAPABILITIES_TYPE {
+        return false;
+    }
+    let mut has_telepointers = false;
+    let mut has_cursor_shape = false;
+    for part in s.unwrap_or("").split(',') {
+        match part.trim_matches([' ', '\t']) {
+            TELEPOINTERS_CAPABILITY => has_telepointers = true,
+            CURSOR_SHAPE_CAPABILITY => has_cursor_shape = true,
+            _ => continue,
+        }
+        if has_telepointers && has_cursor_shape {
+            return true;
+        }
+    }
+    false
 }
 
 /// The shape ids a host remembers sending, newest last: a shape that left
@@ -105,11 +148,21 @@ pub struct SentCursorShapes {
 impl SentCursorShapes {
     pub const CAPACITY: usize = 64;
 
+    /// Promotes `id` to newest if already present; returns `true` when found.
+    #[inline]
+    fn touch_existing(&mut self, id: &str) -> bool {
+        let Some(index) = self.ids.iter().position(|i| i == id) else {
+            return false;
+        };
+        if let Some(tail) = self.ids.get_mut(index..) {
+            tail.rotate_left(1);
+        }
+        true
+    }
+
     /// Records `id`; true when the viewer needs it sent first.
     pub fn needs_send(&mut self, id: &str) -> bool {
-        if let Some(index) = self.ids.iter().position(|i| i == id) {
-            let id = self.ids.remove(index);
-            self.ids.push(id);
+        if self.touch_existing(id) {
             return false;
         }
         self.ids.push(id.to_owned());
@@ -143,9 +196,7 @@ pub struct CursorShapeDelivery {
 }
 
 impl CursorShapeDelivery {
-    /// Step one of a sample: takes what the reader saw (`None`: unchanged)
-    /// on `display`, and returns the message to try sending, if any.
-    pub fn prepare(&mut self, read: Option<&CursorShape>, display: Rect) -> Option<String> {
+    fn prepare_ref(&mut self, read: Option<&CursorShape>, display: Rect) -> Option<&str> {
         if self.display != Some(display) {
             // Sizes are fractions of the display: another display's shapes are new ones.
             self.display = Some(display);
@@ -154,15 +205,20 @@ impl CursorShapeDelivery {
             self.pending = None;
         }
         if let Some(read) = read {
-            if self.sent.ids.contains(&read.id) {
-                self.sent.needs_send(&read.id);
+            if self.sent.touch_existing(&read.id) {
                 self.pending = None;
                 self.shape = Some(read.id.clone());
             } else {
                 self.pending = Some(PendingShape { id: read.id.clone(), text: read.message() });
             }
         }
-        self.pending.as_ref().map(|p| p.text.clone())
+        self.pending.as_ref().map(|p| p.text.as_str())
+    }
+
+    /// Step one of a sample: takes what the reader saw (`None`: unchanged)
+    /// on `display`, and returns the message to try sending, if any.
+    pub fn prepare(&mut self, read: Option<&CursorShape>, display: Rect) -> Option<String> {
+        self.prepare_ref(read, display).map(str::to_owned)
     }
 
     /// Step two: whether the link took the prepared message. Returns the id
@@ -182,8 +238,8 @@ impl CursorShapeDelivery {
         display: Rect,
         mut send_text: impl FnMut(&str) -> bool,
     ) -> Option<String> {
-        let delivered = match self.prepare(read, display) {
-            Some(text) => send_text(&text),
+        let delivered = match self.prepare_ref(read, display) {
+            Some(text) => send_text(text),
             None => false,
         };
         self.finish(delivered)

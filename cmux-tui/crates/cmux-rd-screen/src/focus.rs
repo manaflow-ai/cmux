@@ -4,6 +4,8 @@
 //! event per message, coordinates in the streamed display's pixels, origin
 //! top left, `t_us` the host's monotonic clock in microseconds (an input).
 
+use std::fmt::Write as _;
+
 use crate::geometry::{Point, Rect, Size};
 use serde::{Deserialize, Serialize};
 
@@ -55,9 +57,10 @@ impl FocusGeometry {
     /// none of it is on it. A zero-width rect (a caret) keeps its height.
     pub fn rect(&self, global: Rect) -> Option<Rect> {
         let d = self.display;
-        let finite = [global.min_x(), global.min_y(), global.width(), global.height()]
-            .iter()
-            .all(|v| v.is_finite());
+        let finite = global.min_x().is_finite()
+            && global.min_y().is_finite()
+            && global.width().is_finite()
+            && global.height().is_finite();
         if !(d.width() > 0.0 && d.height() > 0.0 && finite) {
             return None;
         }
@@ -83,8 +86,14 @@ impl FocusGeometry {
         if !(captured.w > 0.0 && captured.h > 0.0) || rect.is_empty() {
             return None;
         }
-        let sx = self.pixels.w / captured.w;
-        let sy = self.pixels.h / captured.h;
+        self.captured_scaled(rect, self.pixels.w / captured.w, self.pixels.h / captured.h)
+    }
+
+    #[inline]
+    fn captured_scaled(&self, rect: Rect, sx: f64, sy: f64) -> Option<Rect> {
+        if rect.is_empty() {
+            return None;
+        }
         let scaled =
             Rect::new(rect.min_x() * sx, rect.min_y() * sy, rect.width() * sx, rect.height() * sy);
         let clipped = scaled.intersection(&Rect::new(0.0, 0.0, self.pixels.w, self.pixels.h))?;
@@ -120,43 +129,81 @@ pub struct FocusEvent {
     pub signal: FocusSignal,
 }
 
+#[inline]
+fn write_number(out: &mut String, value: f64) {
+    if !value.is_finite() {
+        out.push('0');
+        return;
+    }
+    let tenth = ((value * 10.0).round() / 10.0).clamp(-1e9, 1e9);
+    if tenth == tenth.round() {
+        let _ = write!(out, "{}", tenth as i64);
+    } else {
+        // Rust's shortest round-trip text equals Swift's for |v| in [0.1, 1e9).
+        let _ = write!(out, "{tenth}");
+    }
+}
+
+#[inline]
+fn write_rect_fields(out: &mut String, r: &Rect) {
+    out.push_str(r#""x":"#);
+    write_number(out, r.min_x());
+    out.push_str(r#","y":"#);
+    write_number(out, r.min_y());
+    out.push_str(r#","w":"#);
+    write_number(out, r.width());
+    out.push_str(r#","h":"#);
+    write_number(out, r.height());
+}
+
 impl FocusEvent {
     /// The message: `t_us`, the `kind` tag, then its fields.
     pub fn json(&self) -> String {
-        let n = Self::number;
-        let rect = |r: &Rect| {
-            format!(
-                r#""x":{},"y":{},"w":{},"h":{}"#,
-                n(r.min_x()),
-                n(r.min_y()),
-                n(r.width()),
-                n(r.height())
-            )
-        };
-        let head = format!(r#"{{"t_us":{},"kind":"#, self.t_us);
-        let tail = match &self.signal {
-            FocusSignal::Source { w, h } => format!(r#""source","w":{},"h":{}}}"#, n(*w), n(*h)),
-            FocusSignal::Pointer { x, y } => format!(r#""pointer","x":{},"y":{}}}"#, n(*x), n(*y)),
-            FocusSignal::Caret(r) => format!(r#""caret",{}}}"#, rect(r)),
-            FocusSignal::Window { id, rect: r } => format!(r#""window","id":{},{}}}"#, id, rect(r)),
-            FocusSignal::Damage(r) => format!(r#""damage",{}}}"#, rect(r)),
-            FocusSignal::Cut => r#""cut"}"#.to_string(),
-        };
-        head + &tail
+        let mut out = String::with_capacity(96);
+        let _ = write!(out, r#"{{"t_us":{},"kind":"#, self.t_us);
+        match &self.signal {
+            FocusSignal::Source { w, h } => {
+                out.push_str(r#""source","w":"#);
+                write_number(&mut out, *w);
+                out.push_str(r#","h":"#);
+                write_number(&mut out, *h);
+                out.push('}');
+            }
+            FocusSignal::Pointer { x, y } => {
+                out.push_str(r#""pointer","x":"#);
+                write_number(&mut out, *x);
+                out.push_str(r#","y":"#);
+                write_number(&mut out, *y);
+                out.push('}');
+            }
+            FocusSignal::Caret(r) => {
+                out.push_str(r#""caret","#);
+                write_rect_fields(&mut out, r);
+                out.push('}');
+            }
+            FocusSignal::Window { id, rect: r } => {
+                let _ = write!(out, r#""window","id":{id},"#);
+                write_rect_fields(&mut out, r);
+                out.push('}');
+            }
+            FocusSignal::Damage(r) => {
+                out.push_str(r#""damage","#);
+                write_rect_fields(&mut out, r);
+                out.push('}');
+            }
+            FocusSignal::Cut => {
+                out.push_str(r#""cut"}"#);
+            }
+        }
+        out
     }
 
     /// A coordinate to a tenth, clamped to ±1e9, never in exponent form or
     /// non-finite (non-finite is "0"); integral values print as integers.
     pub fn number(value: f64) -> String {
-        if !value.is_finite() {
-            return "0".to_string();
-        }
-        let tenth = ((value * 10.0).round() / 10.0).clamp(-1e9, 1e9);
-        if tenth == tenth.round() {
-            return (tenth as i64).to_string();
-        }
-        // Rust's shortest round-trip text equals Swift's for |v| in [0.1, 1e9).
-        format!("{tenth}")
+        let mut out = String::with_capacity(16);
+        write_number(&mut out, value);
+        out
     }
 }
 
@@ -201,10 +248,15 @@ impl FocusDamage {
     }
 
     pub fn add(&mut self, rects: &[Rect]) {
-        for rect in rects {
-            if !rect.is_empty() && rect.width().is_finite() && rect.height().is_finite() {
-                self.insert(*rect);
-            }
+        for &rect in rects {
+            self.add_one(rect);
+        }
+    }
+
+    #[inline]
+    fn add_one(&mut self, rect: Rect) {
+        if !rect.is_empty() && rect.width().is_finite() && rect.height().is_finite() {
+            self.insert(rect);
         }
     }
 
@@ -306,10 +358,15 @@ impl FocusProducer {
     /// One captured picture's changed rects, in that picture's pixels.
     pub fn damage(&mut self, geometry: Option<&FocusGeometry>, rects: &[Rect], captured: Size) {
         let Some(geometry) = geometry else { return };
-        let converted: Vec<Rect> =
-            rects.iter().filter_map(|r| geometry.captured(*r, captured)).collect();
-        if !converted.is_empty() {
-            self.damage.add(&converted);
+        if !(captured.w > 0.0 && captured.h > 0.0) || rects.is_empty() {
+            return;
+        }
+        let sx = geometry.pixels.w / captured.w;
+        let sy = geometry.pixels.h / captured.h;
+        for &rect in rects {
+            if let Some(converted) = geometry.captured_scaled(rect, sx, sy) {
+                self.damage.add_one(converted);
+            }
         }
     }
 
@@ -323,17 +380,26 @@ impl FocusProducer {
         let geometry = sample.geometry?;
         let state = self.sent;
         let mut next = state;
-        let mut signals = Vec::new();
+        let mut messages = Vec::with_capacity(7);
+        let mut push = |signal: FocusSignal| {
+            messages.push(FocusEvent { t_us: now_us, signal }.json());
+        };
         if full || state.source != Some(geometry.pixels) {
-            signals.push(FocusSignal::Source { w: geometry.pixels.w, h: geometry.pixels.h });
+            push(FocusSignal::Source { w: geometry.pixels.w, h: geometry.pixels.h });
             next.source = Some(geometry.pixels);
         }
         if let Some(pointer) = sample.pointer.and_then(|p| geometry.point(p)) {
             let moved = state.pointer.is_none_or(|last| {
-                (last.x - pointer.x).hypot(last.y - pointer.y) >= Self::POINTER_STEP
+                let dx = last.x - pointer.x;
+                let dy = last.y - pointer.y;
+                if dx.abs() < 1e100 && dy.abs() < 1e100 {
+                    dx * dx + dy * dy >= Self::POINTER_STEP * Self::POINTER_STEP
+                } else {
+                    dx.hypot(dy) >= Self::POINTER_STEP
+                }
             });
             if full || moved {
-                signals.push(FocusSignal::Pointer { x: pointer.x, y: pointer.y });
+                push(FocusSignal::Pointer { x: pointer.x, y: pointer.y });
                 next.pointer = Some(pointer);
             }
         }
@@ -342,7 +408,7 @@ impl FocusProducer {
             && let Some(rect) = geometry.rect(window.frame)
             && (full || state.window.is_none_or(|(id, r)| id != window.id || r != rect))
         {
-            signals.push(FocusSignal::Window { id: window.id, rect });
+            push(FocusSignal::Window { id: window.id, rect });
             next.window = Some((window.id, rect));
         }
         if full || tick.is_multiple_of(Self::CARET_EVERY) {
@@ -350,20 +416,15 @@ impl FocusProducer {
             if let Some(c) = caret
                 && (full || caret != state.caret)
             {
-                signals.push(FocusSignal::Caret(c));
+                push(FocusSignal::Caret(c));
             }
             next.caret = caret;
         }
         if tick.is_multiple_of(Self::DAMAGE_EVERY) {
-            signals.extend(
-                self.damage
-                    .drain(Self::DAMAGE_REGIONS_PER_SEND)
-                    .into_iter()
-                    .map(FocusSignal::Damage),
-            );
+            for r in self.damage.drain(Self::DAMAGE_REGIONS_PER_SEND) {
+                push(FocusSignal::Damage(r));
+            }
         }
-        let messages =
-            signals.into_iter().map(|signal| FocusEvent { t_us: now_us, signal }.json()).collect();
         Some(FocusTick { messages, next })
     }
 

@@ -270,6 +270,8 @@ PLATFORM_MSGS = frozenset({
     # A create refused for a taken key and what the key's first create left (CloudCore.ts createOnce); a lost create the
     # Scaler's sweep asked again and was refused (Scaler.ts refusedForGood): fixed words and a count.
     "cloud.create.conflict",
+    # A Cloud machine's refused edge sign-in: why, and whether its install key is refused too (MachineEdgeSigninRoute.ts).
+    "cloud.edge_signin.refused",
     "machines.sweep.intent_refused",
     # Why the platform made no Cloud v2 machine, for a chat or for a spare (platform.ts createRefused): fixed words.
     "cloud.v2.create_refused",
@@ -1733,6 +1735,24 @@ def create_refused(j):
 CONFLICT_LEFT = ("provisioning", "starting", "running", "pausing", "paused", "deleting", "failed", "deleted", "none")
 
 
+EDGE_SIGNIN_WHY = frozenset("""
+    no_token invalid expired team_off no_machine not_running not_bound no_edge no_grant token api unknown
+""".split())
+
+
+def edge_signin_refused(j):
+    """cloud.edge_signin.refused's typed projection: why, from a fixed list, whether the machine's install key is
+    refused too, and the machine as a hash (window_totals counts the distinct ones and prints none)."""
+    why = j.get("why")
+    out = {"msg": "cloud.edge_signin.refused",
+           "why": why if isinstance(why, str) and why in EDGE_SIGNIN_WHY else "other"}
+    if isinstance(j.get("key_refused"), bool):
+        out["key_refused"] = j["key_refused"]
+    if isinstance(j.get("machine"), str):
+        out["machine"] = base.tag(j["machine"])
+    return out
+
+
 def create_conflict(j):
     """cloud.create.conflict's typed projection: who asked, why the key is taken and what its first create left, each
     from a fixed list ("other" for any other)."""
@@ -1777,6 +1797,8 @@ def public_log(j):
         return http_request(j), None
     if msg == "cloud.v2.create_refused":
         return create_refused(j), None
+    if msg == "cloud.edge_signin.refused":
+        return edge_signin_refused(j), None
     if msg == "cloud.create.conflict":
         return create_conflict(j), None
     if msg == "machines.sweep.intent_refused":
@@ -1977,6 +1999,22 @@ VM_CAUSE_CLASSES = frozenset({
     "retryable", "other", "unknown",
 })
 
+# cloud-ts server/control/src/features/model-route.ts payerOf: whose plan paid an answered model call on the included
+# models. A plain text line with one fixed word and nothing else; only that whole line is read, only the word leaves.
+INCLUDED_PAID = "model route: included call paid by"
+INCLUDED_PAID_LINE = re.compile(re.escape(INCLUDED_PAID) + r": (own|owner's|unknown)")
+
+
+def included_paid(e):
+    """The included-call payer line's fields, or None for any other event."""
+    for cand in (base.dig(e, "$metadata", "message"), base.dig(e, "message"), base.dig(e, "source", "message"),
+                 base.dig(e, "source")):
+        m = INCLUDED_PAID_LINE.fullmatch(cand) if isinstance(cand, str) else None
+        if m:
+            return {"msg": INCLUDED_PAID, "paid_by": m.group(1)}
+    return None
+
+
 UNLISTED_NAMED_MAX = 24
 
 
@@ -2021,6 +2059,10 @@ def line(e, counts=None):
         j = vm_event_line(e)
     if j is None:
         j = forum_line(e)
+    paid = included_paid(e) if j is None else None
+    if paid is not None:
+        rec["log"] = paid
+        return rec
     text = vm_text_line(e) if j is None else None
     if j is not None or text is not None:
         log, why = public_log(j) if j is not None else vm_log(text)
@@ -2132,6 +2174,7 @@ def window_totals(events, needles):
     totals = {}
     cpu = {}
     shapes = {}
+    machines = {}
     for e in events:
         rec = line(e, counts)
         when = rec.get("t", "?")
@@ -2149,6 +2192,8 @@ def window_totals(events, needles):
         if log is not None:
             key["log"] = {k: v for k, v in log.items()
                           if PUBLIC_FIELDS.get(k) != ID and WORK_MACHINE_FIELDS.get(k) != ID}
+            if isinstance(log.get("machine"), str):
+                machines.setdefault(json.dumps(key["log"], sort_keys=True), set()).add(log["machine"])
         k = json.dumps(key, sort_keys=True)
         totals[k] = totals.get(k, 0) + 1
         spent = cpu.setdefault(k, [0.0, 0.0, 0.0])
@@ -2171,6 +2216,11 @@ def window_totals(events, needles):
     rows = [r for r in rows if base.matches(r, needles)]
     head = {"needles": [base.tag(n) for n in needles], "events_scanned": len(events), "kept_any": bool(rows),
             "rows_cut": len(rows) > MAX_ROWS, **counts}
+    # How many different machines each kind of line came from over the whole window: the number only.
+    distinct = [{"log": json.loads(k), "machines": len(v)} for k, v in sorted(machines.items())]
+    distinct = [r for r in distinct if base.matches(r, needles)]
+    if distinct:
+        head["distinct_machines"] = distinct[:MAX_ROWS]
     return head, rows[:MAX_ROWS]
 
 
@@ -2212,7 +2262,7 @@ COUNT_SPLIT_MIN_MINUTES = 5
 def count_needle_ok(needle):
     """A count asks the query for each needle's events, so each must be one of the reader's own msg literals."""
     return (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
-            or needle in CENSUS_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS)
+            or needle in CENSUS_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS or needle == INCLUDED_PAID)
 
 
 def count_chunks(frm, to, minutes=COUNT_CHUNK_MINUTES):

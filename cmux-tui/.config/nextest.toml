@@ -87,7 +87,7 @@ filter = '''
 | (binary_id(cmux-tui::it) & test(=terminal_host_recovery::restart_with_many_live_terminals_answers_within_budget))
 | (binary_id(cmux-tui-core) & test(=state::group_update_latency_tests::a_persons_requests_answer_while_busy_sessions_saturate_the_registry))
 | (binary_id(cmux-tui-core) & test(=state::group_update_latency_tests::ordinary_registry_writers_progress_while_personal_writes_stay_queued))
-| (binary_id(cmux-remote::interactive_latency_e2e) & test(=interactive_echo_stays_responsive_during_bidirectional_bulk_transfer))
+| (binary_id(cmux-remote::it) & test(=interactive_latency_e2e::interactive_echo_stays_responsive_during_bidirectional_bulk_transfer))
 | (binary_id(acpmux::start_mode) & test(=the_policy_gate_round_trip_under_approve_all_is_measured))
 | (binary_id(cmux-projection) & test(=overlay::names_tests::stress_bench_rename_beside_a_build_tree))
 | binary_id(acpmux::stop_watchdog)
