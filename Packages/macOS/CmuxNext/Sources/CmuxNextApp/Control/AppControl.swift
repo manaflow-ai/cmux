@@ -147,7 +147,7 @@ final class AppControl {
         ])
         // Frames, hangs, layout counters and switch times in Release too, off by default (PerfProbes):
         // `perf.probes.enable {"on": true}` opens them for `cmux perf profile --frames`.
-        service.router.register(perfProbes.methods())
+        service.router.register(perfProbes.methods(following: settings)) // + Record Performance Detail, the person's standing opt-in
         keyDriver.focusComposer = { [weak services] in services?.windows.active?.focusedPane?.shownChat.map { $0.focusComposer(); return true } ?? false }
         // A browser tab's and its popups' pending prompts (BrowserPromptsControl) and `window.record` (WindowRecordControl) in Release too.
         service.router.register(BrowserPromptsControl.methods(services) + [WindowRecordControl { [weak services] in services?.windows.controllers.compactMap(\.window) ?? [] }.method()]); DebugTimings.markLaunch("control.release_methods")
