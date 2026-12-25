@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import pathlib
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -45,8 +46,19 @@ class ClippyColdResaveTest(unittest.TestCase):
         self.steps = clippy_steps()
 
     def test_a_cold_run_marks_the_build_cold(self) -> None:
+        # Each step runs with the job's budget already spent: it says "no verdict", ends red and marks the build cold.
         for step in (step_id(self.steps, "frame-work"), named(self.steps, "Cloud host identity tests")):
-            self.assertIn('echo "CLIPPY_BUILD_COLD=true" >> "$GITHUB_ENV"', step["run"], step["name"])
+            with self.subTest(step=step["name"]), tempfile.TemporaryDirectory() as folder:
+                marks = pathlib.Path(folder) / "env"
+                env = {**os.environ, "GITHUB_ENV": str(marks), "RUNNER_TEMP": folder, "GITHUB_WORKSPACE": str(ROOT),
+                       "EVENT_NAME": "workflow_dispatch", "BASE_SHA": "", "CLIPPY_JOB_STARTED": "1",
+                       "CLIPPY_JOB_MINUTES": "40", "CARGO_BUILD_JOBS": "1"}
+                env.pop("GITHUB_STEP_SUMMARY", None)
+                ran = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=ROOT, env=env, text=True,
+                                     capture_output=True)
+                self.assertEqual(ran.returncode, 3, ran.stdout + ran.stderr)
+                self.assertIn("::no verdict: ", ran.stdout)
+                self.assertIn("CLIPPY_BUILD_COLD=true\n", marks.read_text())
 
     def test_a_cold_run_saves_a_partial_key_not_the_exact_one(self) -> None:
         save = named(self.steps, "Save the cargo build to R2")
@@ -87,8 +99,13 @@ class ClippyColdResaveTest(unittest.TestCase):
         self.assertEqual(restore["with"]["restore-keys"], "${{ steps.r2-cargo-key.outputs.target-prefix }}")
 
     def test_a_base_run_builds_both_frame_work_test_binaries(self) -> None:
-        run = step_id(self.steps, "frame-work")["run"]
-        self.assertIn('if [[ "$EVENT_NAME" == pull_request && "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]', run)
+        # Whatever it changed: here nothing did. The step tells the script which event it is.
+        self.assertIn('--event "$EVENT_NAME"', step_id(self.steps, "frame-work")["run"])
+        ask = ("import pathlib, sys; sys.path.insert(0, 'scripts/ci'); import cmux_tui_unit_checks as unit; "
+               "print(*(check.package for check in unit.needed(pathlib.Path('.'), [], False)))")
+        ran = subprocess.run([sys.executable, "-c", ask], cwd=ROOT, capture_output=True, text=True, check=True)
+        self.assertEqual(ran.stdout.split()[:1] + ran.stdout.split()[-1:], ["acpmux-tui", "cmux-host"])
+        self.assertEqual(len(ran.stdout.split()), 3)
 
 
 if __name__ == "__main__":

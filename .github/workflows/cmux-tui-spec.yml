@@ -2587,7 +2587,9 @@ jobs:
       - name: Seed the clippy target from the base's clippy build
         id: clippy-seed
         if: ${{ steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true' }}
-        timeout-minutes: 6
+        # The slowest load that finished took 371 s, the median 1 min (74 runs, 2026-12-21 to 25). At 6 min 5 of 41 base
+        # runs were cut in the last seconds, and clippy then took a median 42 min instead of 15.
+        timeout-minutes: 10
         continue-on-error: true
         run: |
           set -uo pipefail
@@ -2697,53 +2699,14 @@ jobs:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          set -o pipefail
-          run_acpmux=1 run_tui=1
-          # A base run builds both test binaries whatever it changed: its R2 save is the tree pull requests build
-          # these tests on, and a base run that skipped them saved the exact key without them.
-          if [[ "$EVENT_NAME" == pull_request && "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] \
-            && changed=$(git diff --no-renames --name-only "$BASE_SHA" HEAD); then
-            { python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/acpmux-tui <<<"$changed" \
-              || python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/acpmux <<<"$changed"; } || run_acpmux=0
-            python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/cmux-tui <<<"$changed" || run_tui=0
-          fi
-          cd cmux-tui
-          # The budget: this step's cold test build (627 crates, ~20 min) ran the job into its 40-minute cap
-          # in 11 of 20 pull request runs (05:31-07:01Z 2026-11-28) and in the post-merge batch, which then
-          # never saved the cargo cache this build needs, so every run built cold again. It stops at the
-          # budget instead (red by name), leaving the R2 save its minutes.
+          # One build for the three test steps (scripts/ci/cmux_tui_unit_checks.py). It stops at the job's budget with
+          # "no verdict", leaving the R2 save its minutes; the save then keys the tree as partial (CLIPPY_BUILD_COLD).
           reserve=150
           [[ "$EVENT_NAME" == pull_request ]] || reserve=480
           deadline=$(( ${CLIPPY_JOB_STARTED:-$(date +%s)} + ${CLIPPY_JOB_MINUTES:-40} * 60 - reserve ))
-          check() {
-            local name=$1; shift
-            local log="$RUNNER_TEMP/frame-work-$name.log" start=$SECONDS rc=0
-            local left=$(( deadline - $(date +%s) ))
-            (( left > 1 )) || left=1
-            timeout -k 20 "$left" cargo test --locked "$@" 2>&1 | tee "$log" || rc=$?
-            echo "frame work contracts ($name): $((SECONDS - start)) s" >> "$GITHUB_STEP_SUMMARY"
-            if (( rc == 124 || rc == 137 )); then
-              # The R2 save below keys a cold tree as partial, so the next run continues this build.
-              echo "CLIPPY_BUILD_COLD=true" >> "$GITHUB_ENV"
-              echo "::error title=visible-only frame work contracts::$name ran out of the job's time budget (cold build); the post-merge batch saves the cache that makes it fast"
-              exit 1
-            fi
-            if ! grep -qE 'test result: ok\. [1-9][0-9]* passed' "$log"; then
-              echo "::error title=visible-only frame work contracts::$name selected no frame_work test"
-              exit 1
-            fi
-          }
-          if [[ $run_acpmux == 1 ]]; then check acpmux-tui -p acpmux-tui --lib frame_work; fi
-          # The cmux_tui library is the cmux-tui-lib package's since #60340, and cmux-tui's before it. A probe
-          # or replay checks out an older tree with this run's steps (run 46204386392 probed 0c898483ac, which
-          # predates the split: "package ID specification `cmux-tui-lib` did not match any packages"), so the
-          # package is the one the checked-out tree has.
-          tui_lib=cmux-tui-lib
-          [[ -f crates/cmux-tui-lib/Cargo.toml ]] || tui_lib=cmux-tui
-          if [[ $run_tui == 1 ]]; then check cmux-tui -p "$tui_lib" --lib frame_work; fi
-          if [[ $run_acpmux == 0 && $run_tui == 0 ]]; then
-            echo "No acpmux or cmux-tui input changed; skipping the frame work contracts." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          source scripts/ci/cargo-mem-env.sh
+          python3 -I scripts/ci/cmux_tui_unit_checks.py --step frame-work --state "$RUNNER_TEMP/cmux-tui-unit-checks.json" \
+            --base "$BASE_SHA" --event "$EVENT_NAME" --deadline "$deadline"
 
       # The cmux_tui library (cmux-tui-lib) builds cmux-tui/crates/cmux-tui/src, and its unit tests ran in no check
       # before the merge: clippy only compiles them and the cargo tier waits for the feat-cmux-next push run, so two
@@ -2756,10 +2719,14 @@ jobs:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
+          # One build for the three test steps (scripts/ci/cmux_tui_unit_checks.py). It stops at the job's budget with
+          # "no verdict", leaving the R2 save its minutes; the save then keys the tree as partial (CLIPPY_BUILD_COLD).
           reserve=150
           [[ "$EVENT_NAME" == pull_request ]] || reserve=480
           deadline=$(( ${CLIPPY_JOB_STARTED:-$(date +%s)} + ${CLIPPY_JOB_MINUTES:-40} * 60 - reserve ))
-          python3 -I scripts/ci/cmux_tui_lib_changed_tests.py --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" --deadline "$deadline"
+          source scripts/ci/cargo-mem-env.sh
+          python3 -I scripts/ci/cmux_tui_unit_checks.py --step changed-modules --state "$RUNNER_TEMP/cmux-tui-unit-checks.json" \
+            --base "$BASE_SHA" --event "$EVENT_NAME" --deadline "$deadline"
 
       # The host's clone/enrollment and root-peer IPC invariants must execute,
       # not only compile. Reuse this job's Rust setup and warm target directory.
@@ -2769,41 +2736,14 @@ jobs:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          set -o pipefail
-          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] \
-            && changed=$(git diff --no-renames --name-only "$BASE_SHA" HEAD); then
-            if ! python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/cmux-host <<<"$changed"; then
-              echo "No Cloud host test input changed; skipping identity tests." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-          fi
-          # The job's time budget (as the frame work contracts step): on a cold build this step started a cargo test after
-          # the budget was spent, the job was cancelled before the R2 save, and the next run built cold again (cmux-tui-spec
-          # clippy, post-merge batch, 2026-12-08). Past the budget it stops and leaves the save its minutes.
+          # One build for the three test steps (scripts/ci/cmux_tui_unit_checks.py). It stops at the job's budget with
+          # "no verdict", leaving the R2 save its minutes; the save then keys the tree as partial (CLIPPY_BUILD_COLD).
           reserve=150
           [[ "$EVENT_NAME" == pull_request ]] || reserve=480
           deadline=$(( ${CLIPPY_JOB_STARTED:-$(date +%s)} + ${CLIPPY_JOB_MINUTES:-40} * 60 - reserve ))
-          left=$(( deadline - $(date +%s) ))
-          if (( left < 60 )); then
-            echo "CLIPPY_BUILD_COLD=true" >> "$GITHUB_ENV"
-            echo "::warning title=Cloud host identity tests::skipped: the job's time budget is spent (cold build); the R2 save runs next so the next run is warm"
-            exit 0
-          fi
-          cd cmux-tui
-          log="$RUNNER_TEMP/cmux-host-identity-tests.log"
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          rc=0
-          timeout -k 20 "$left" cargo test --locked -p cmux-host --lib identity 2>&1 | tee "$log" || rc=$?
-          if (( rc == 124 || rc == 137 )); then
-            echo "CLIPPY_BUILD_COLD=true" >> "$GITHUB_ENV"
-            echo "::error title=Cloud host identity tests::ran out of the job's time budget (cold build); the post-merge batch saves the cache that makes it fast"
-            exit 1
-          fi
-          (( rc == 0 )) || exit "$rc"
-          if ! grep -qE 'test result: ok\. [1-9][0-9]* passed' "$log"; then
-            echo "::error title=Cloud host identity tests::identity selected no test"
-            exit 1
-          fi
+          source scripts/ci/cargo-mem-env.sh
+          python3 -I scripts/ci/cmux_tui_unit_checks.py --step host-identity --state "$RUNNER_TEMP/cmux-tui-unit-checks.json" \
+            --base "$BASE_SHA" --event "$EVENT_NAME" --deadline "$deadline"
 
       # feat-cmux-next's build for the R2 restore above, red or green (as rust-cache's cache-on-failure): dependencies
       # only, as rust-cache keeps (scripts/ci/cargo_target_strip.py; cmux-next.yml's fast-tier-cargo does the same).
