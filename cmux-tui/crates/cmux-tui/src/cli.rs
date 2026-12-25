@@ -98,6 +98,8 @@ mod cloud_connect;
 #[cfg(unix)]
 mod cloud_environment;
 #[cfg(unix)]
+mod cloud_flags_relay;
+#[cfg(unix)]
 mod cloud_hands;
 mod cloud_help;
 mod cloud_host_call;
@@ -1217,6 +1219,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_api::run_if_requested(args))
         .or_else(|| cloud_hands::run_if_requested(args))
         .or_else(|| cloud_apps_relay::run_if_requested(args))
+        .or_else(|| cloud_flags_relay::run_if_requested(args))
         .or_else(|| cloud_automation_relay::run_if_requested(args))
         .or_else(|| cloud_watch::run_if_requested(args))
         .or_else(|| cloud_auth_handoff_relay::run_if_requested(args))

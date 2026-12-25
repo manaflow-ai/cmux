@@ -1,5 +1,5 @@
-import CmuxEgress
 public import CmuxNextCloud
+public import CmuxNextDaemon
 public import Foundation
 import Observation
 import CmuxNextCompat
@@ -22,19 +22,48 @@ public nonisolated struct StaffFlagsSnapshot: Sendable, Hashable, Codable {
     public func normalized() -> Self { staffEligible ? self : Self(effective: effective, staffEligible: false, personalOverrides: [:], definitions: definitions, sources: nil) }
 }
 /// Server-verified `@cmux.com` Staff Flags state (`/v1/me/flags`). Trusts only server `staff_eligible == true`.
+/// The calls themselves are Rust's: the bundled `cmux cloud flags-relay` (cmux-tui `cli/cloud_flags_relay.rs`), which
+/// checks the origin, follows no redirect and keeps the token out of its errors.
 @MainActor @Observable
 public final class StaffFlagsService {
-    public nonisolated struct Credentials: Sendable { public let baseURL: URL, bearer: String, team: String?, extraHeaders: [String: String]; public init(baseURL: URL, bearer: String, team: String?, extraHeaders: [String: String] = [:]) { self.baseURL = baseURL; self.bearer = bearer; self.team = team; self.extraHeaders = extraHeaders } }
-    public typealias Transport = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
-    public typealias CredentialsProvider = @MainActor () async throws -> Credentials?
-    private nonisolated final class NoRedirect: NSObject, URLSessionTaskDelegate, Sendable { func urlSession(_ s: URLSession, task: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse, newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) } }
-    private nonisolated struct PatchBody: Encodable, Sendable {
-        let overrides: [String: StaffFlagValue?]
-        func encode(to encoder: any Encoder) throws { var root = encoder.container(keyedBy: Root.self); var map = root.nestedContainer(keyedBy: DK.self, forKey: .overrides); for (k, v) in overrides { if let v { try map.encode(v, forKey: DK(stringValue: k)) } else { try map.encodeNil(forKey: DK(stringValue: k)) } } }
-        private nonisolated enum Root: String, CodingKey { case overrides }
-        private nonisolated struct DK: CodingKey { var stringValue: String; var intValue: Int? { nil }; init(stringValue: String) { self.stringValue = stringValue }; init?(intValue: Int) { nil } }
+    public nonisolated struct Credentials: Sendable {
+        public let baseURL: URL, bearer: String, team: String?
+        public init(baseURL: URL, bearer: String, team: String?) { self.baseURL = baseURL; self.bearer = bearer; self.team = team }
     }
-    private nonisolated struct APIErr: Decodable, Sendable { let code: String?, message: String? }
+    /// Hands one JSON request to `cmux cloud flags-relay` and gives its one JSON answer line.
+    public typealias Relay = @Sendable (Data) async throws -> Data
+    public typealias CredentialsProvider = @MainActor () async throws -> Credentials?
+    /// The relay's stdin. The credential goes there, never in argv.
+    private nonisolated struct Envelope: Encodable, Sendable {
+        let api: String, credential: String, team: String?, request: Request
+    }
+    nonisolated enum Request: Encodable, Sendable {
+        case list, set([String: StaffFlagValue?]), reset
+        private nonisolated enum Keys: String, CodingKey { case op, overrides }
+        private nonisolated struct Flag: CodingKey {
+            var stringValue: String
+            var intValue: Int? { nil }
+            init(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { nil }
+        }
+        func encode(to encoder: any Encoder) throws {
+            var root = encoder.container(keyedBy: Keys.self)
+            switch self {
+            case .list: try root.encode("list", forKey: .op)
+            case .reset: try root.encode("reset", forKey: .op)
+            case let .set(overrides):
+                try root.encode("set", forKey: .op)
+                var map = root.nestedContainer(keyedBy: Flag.self, forKey: .overrides)
+                for (key, value) in overrides {
+                    if let value { try map.encode(value, forKey: Flag(stringValue: key)) } else { try map.encodeNil(forKey: Flag(stringValue: key)) }
+                }
+            }
+        }
+    }
+    private nonisolated struct Answer: Decodable, Sendable {
+        struct Refusal: Decodable, Sendable { let message: String?, status: Int }
+        let value: StaffFlagsSnapshot?, error: Refusal?
+    }
     private nonisolated enum WireOutcome: Sendable { case ok(StaffFlagsSnapshot), refused(Int, String) }
     public private(set) var snapshot: StaffFlagsSnapshot?
     public private(set) var isLoading = false
@@ -42,48 +71,48 @@ public final class StaffFlagsService {
     public private(set) var errorMessage: String?
     @ObservationIgnored public var onChange: (@MainActor () -> Void)?
     @ObservationIgnored private let credentials: CredentialsProvider
-    @ObservationIgnored private let transport: Transport
+    @ObservationIgnored private let relay: Relay
     @ObservationIgnored private var refreshGen = 0
     @ObservationIgnored private var saveGen = 0
     @ObservationIgnored private var activeSaves = 0
     public var isVisible: Bool { snapshot?.staffEligible == true }; public var definitions: [StaffFlagsSnapshot.Definition] { isVisible ? (snapshot?.definitions ?? []) : [] }; public var overrideCount: Int { isVisible ? (snapshot?.personalOverrides.count ?? 0) : 0 }
     public func effectiveValue(for key: String) -> StaffFlagValue? { snapshot?.effective[key] }; public func personalOverride(for key: String) -> StaffFlagValue? { isVisible ? snapshot?.personalOverrides[key] : nil }
     public func source(for key: String) -> String? { isVisible ? snapshot?.sources?[key] : nil }; public func isKillSwitched(_ key: String) -> Bool { source(for: key) == "kill_switch" }
-    public init(credentials: @escaping CredentialsProvider, transport: @escaping Transport = StaffFlagsService.defaultTransport) { self.credentials = credentials; self.transport = transport }
-    public static func live(auth: CloudAuth, configuration: CloudConfiguration) -> StaffFlagsService { StaffFlagsService(credentials: { [weak auth] in guard let auth, auth.isSignedIn else { return nil }; return Credentials(baseURL: configuration.relayAPIBaseURL(), bearer: try await auth.tokens().access, team: try? auth.accessTokenTeam(requested: nil), extraHeaders: try configuration.buildSpace.headers()) }) }
-    public static let defaultTransport: Transport = { let cfg = URLSessionConfiguration.ephemeral; cfg.timeoutIntervalForRequest = 15; cfg.requestCachePolicy = .reloadIgnoringLocalCacheData; let s = CmuxEgress.session(site: "CmuxNextCloudUI.StaffFlagsService", configuration: cfg, delegate: NoRedirect()); return { req in let (stream, res) = try await s.bytes(for: req); guard let h = res as? HTTPURLResponse else { throw URLError(.badServerResponse) }; if h.expectedContentLength > 262_144 { throw URLError(.dataLengthExceedsMaximum) }; var data = Data(); for try await b in stream { if data.count >= 262_144 { throw URLError(.dataLengthExceedsMaximum) }; data.append(b) }; return (data, h) } }()
+    public init(credentials: @escaping CredentialsProvider, relay: @escaping Relay) { self.credentials = credentials; self.relay = relay }
+    public static func live(auth: CloudAuth, configuration: CloudConfiguration, cli: BundledExecutable) -> StaffFlagsService {
+        let call = CloudCLICall(cli: cli)
+        return StaffFlagsService(credentials: { [weak auth] in
+            guard let auth, auth.isSignedIn else { return nil }
+            return Credentials(baseURL: configuration.relayAPIBaseURL(), bearer: try await auth.tokens().access, team: try? auth.accessTokenTeam(requested: nil))
+        }, relay: { try await call.run(["cloud", "flags-relay"], stdin: $0, timeout: .seconds(20)) })
+    }
     public func clear() { refreshGen &+= 1; saveGen &+= 1; activeSaves = 0; snapshot = nil; errorMessage = nil; isLoading = false; isSaving = false; onChange?() }
     public func refresh() async {
         guard activeSaves == 0 else { return }; refreshGen &+= 1; let rGen = refreshGen, sGen = saveGen; isLoading = true; onChange?()
         defer { if refreshGen == rGen { isLoading = false; onChange?() } }
         do {
             guard let c = try await credentials() else { if refreshGen == rGen && saveGen == sGen && activeSaves == 0 { snapshot = nil; errorMessage = nil }; return }
-            let outcome = try await Self.perform(method: "GET", creds: c, overrides: nil, transport: transport)
+            let outcome = try await Self.perform(.list, creds: c, relay: relay)
             guard refreshGen == rGen && saveGen == sGen && activeSaves == 0 else { return }
             if case let .ok(loaded) = outcome { snapshot = loaded.staffEligible ? loaded : nil; errorMessage = nil } else { snapshot = nil; errorMessage = nil }
         } catch { if refreshGen == rGen && saveGen == sGen && activeSaves == 0 { snapshot = nil; errorMessage = nil } }
     }
-    public func setOverride(key: String, value: StaffFlagValue?) async { await mutate("PATCH", overrides: [key: value]) }; public func resetAll() async { await mutate("DELETE", overrides: nil) }
-    private func mutate(_ method: String, overrides: [String: StaffFlagValue?]?) async {
+    public func setOverride(key: String, value: StaffFlagValue?) async { await mutate(.set([key: value])) }; public func resetAll() async { await mutate(.reset) }
+    private func mutate(_ request: Request) async {
         saveGen &+= 1; refreshGen &+= 1; let sGen = saveGen; activeSaves += 1; isSaving = true; isLoading = false; errorMessage = nil; onChange?()
         defer { activeSaves = max(0, activeSaves - 1); if activeSaves == 0 { isSaving = false }; onChange?() }
-        var token = ""
         do {
-            guard let c = try await credentials() else { if saveGen == sGen { snapshot = nil }; return }; token = c.bearer
-            let outcome = try await Self.perform(method: method, creds: c, overrides: overrides, transport: transport)
+            guard let c = try await credentials() else { if saveGen == sGen { snapshot = nil }; return }
+            let outcome = try await Self.perform(request, creds: c, relay: relay)
             guard saveGen == sGen else { return }
             switch outcome { case let .ok(loaded): snapshot = loaded.staffEligible ? loaded : nil; errorMessage = nil; case let .refused(s, m): if s == 403 { snapshot = nil }; errorMessage = m }
-        } catch { if saveGen == sGen { errorMessage = Self.redact(error.localizedDescription, bearer: token) } }
+        } catch { if saveGen == sGen { errorMessage = (error as? CloudCLICall.NoAnswer)?.description ?? error.localizedDescription } }
     }
-    nonisolated private static func redact(_ text: String, bearer: String) -> String { bearer.isEmpty ? text : text.replacingOccurrences(of: bearer, with: "[redacted]") }
-    @concurrent nonisolated private static func perform(method: String, creds: Credentials, overrides: [String: StaffFlagValue?]?, transport: Transport) async throws -> WireOutcome {
-        let raw = creds.baseURL.absoluteString
-        guard !raw.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f }), let p = URLComponents(url: creds.baseURL, resolvingAgainstBaseURL: false), let host = p.host?.lowercased(), !host.trimmingCharacters(in: CharacterSet(charactersIn: ".")).isEmpty, p.user == nil, p.password == nil, p.query == nil, p.fragment == nil, (p.path.isEmpty || p.path == "/"), let sch = p.scheme?.lowercased(), (sch == "https" || (sch == "http" && ["127.0.0.1", "localhost", "::1"].contains(host))) else { throw URLError(.badURL) }
-        var req = URLRequest(url: creds.baseURL.appending(path: "v1/me/flags")); req.httpMethod = method; req.setValue("Bearer \(creds.bearer)", forHTTPHeaderField: "Authorization"); req.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let t = creds.team?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { req.setValue(t, forHTTPHeaderField: "x-cmux-team") }; for (k, v) in creds.extraHeaders { req.setValue(v, forHTTPHeaderField: k) }
-        if let overrides { req.httpBody = try JSONCoders.encode(PatchBody(overrides: overrides)); req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        let (data, http) = try await transport(req)
-        guard (200..<300).contains(http.statusCode) else { return .refused(http.statusCode, redact((try? JSONCoders.decode(APIErr.self, from: data))?.message ?? String(localized: "staffFlags.error.http", defaultValue: "Request failed (HTTP \(http.statusCode))", table: "Cloud", bundle: .localizedModule), bearer: creds.bearer)) }
-        return .ok(try JSONCoders.decode(StaffFlagsSnapshot.self, from: data).normalized())
+    @concurrent nonisolated private static func perform(_ request: Request, creds: Credentials, relay: Relay) async throws -> WireOutcome {
+        let stdin = try JSONCoders.encode(Envelope(api: creds.baseURL.absoluteString, credential: creds.bearer, team: creds.team, request: request))
+        let answer = try JSONCoders.decode(Answer.self, from: try await relay(stdin))
+        if let value = answer.value { return .ok(value.normalized()) }
+        let status = answer.error?.status ?? 0
+        return .refused(status, answer.error?.message ?? String(localized: "staffFlags.error.http", defaultValue: "Request failed (HTTP \(status))", table: "Cloud", bundle: .localizedModule))
     }
 }

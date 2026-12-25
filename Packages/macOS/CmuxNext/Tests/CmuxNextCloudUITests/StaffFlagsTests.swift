@@ -5,9 +5,16 @@ import Testing
 @Suite @MainActor struct StaffFlagsTests {
     private let baseURL = URL(string: "https://api.cmux.com")!
 
-    nonisolated private func response(_ status: Int, _ json: String) -> (Data, HTTPURLResponse) {
-        let http = HTTPURLResponse(url: baseURL.appending(path: "v1/me/flags"), statusCode: status, httpVersion: nil, headerFields: nil)!
-        return (Data(json.utf8), http)
+    /// `cmux cloud flags-relay`'s answer line.
+    nonisolated private func answer(_ value: String) -> Data { Data(#"{"ok":true,"value":\#(value)}"#.utf8) }
+    nonisolated private func refusal(_ status: Int, _ code: String, _ message: String) -> Data {
+        Data(#"{"ok":false,"error":{"code":"\#(code)","message":"\#(message)","status":\#(status)}}"#.utf8)
+    }
+    /// What the app put on the relay's stdin.
+    nonisolated private struct Sent: Decodable, Sendable {
+        struct Request: Decodable, Sendable { let op: String, overrides: [String: String?]? }
+        let api: String, credential: String, team: String?, request: Request
+        init(_ stdin: Data) throws { self = try JSONDecoder().decode(Self.self, from: stdin) }
     }
 
     private let staffPayload = """
@@ -39,12 +46,13 @@ import Testing
     @Test func staffEligibleShowsSectionAndExposesKillSwitchAndOverrides() async {
         let service = StaffFlagsService(
             credentials: { .init(baseURL: self.baseURL, bearer: "tok_staff", team: "team_1") },
-            transport: { req in
-                #expect(req.httpMethod == "GET")
-                #expect(req.url?.path() == "/v1/me/flags")
-                #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer tok_staff")
-                #expect(req.value(forHTTPHeaderField: "x-cmux-team") == "team_1")
-                return self.response(200, self.staffPayload)
+            relay: { stdin in
+                let sent = try Sent(stdin)
+                #expect(sent.request.op == "list")
+                #expect(sent.api == "https://api.cmux.com")
+                #expect(sent.credential == "tok_staff")
+                #expect(sent.team == "team_1")
+                return self.answer(self.staffPayload)
             }
         )
         await service.refresh()
@@ -70,7 +78,7 @@ import Testing
         """
         let svc1 = StaffFlagsService(
             credentials: { .init(baseURL: self.baseURL, bearer: "tok_user", team: nil) },
-            transport: { _ in self.response(200, nonStaff) }
+            relay: { _ in self.answer(nonStaff) }
         )
         await svc1.refresh()
         #expect(!svc1.isVisible)
@@ -79,14 +87,14 @@ import Testing
 
         let svc2 = StaffFlagsService(
             credentials: { nil },
-            transport: { _ in Issue.record("signed-out must not send HTTP"); return self.response(200, "{}") }
+            relay: { _ in Issue.record("signed-out must not call the relay"); return self.answer(self.staffPayload) }
         )
         await svc2.refresh()
         #expect(!svc2.isVisible)
 
         let svc3 = StaffFlagsService(
             credentials: { .init(baseURL: self.baseURL, bearer: "tok", team: nil) },
-            transport: { _ in self.response(503, #"{"code":"flags.unavailable","message":"retry"}"#) }
+            relay: { _ in self.refusal(503, "flags.unavailable", "retry") }
         )
         await svc3.refresh()
         #expect(!svc3.isVisible)
@@ -94,12 +102,8 @@ import Testing
 
     @Test func setUnsetResetAndRefusalHandling() async {
         actor Recorder {
-            var methods: [String] = []
-            var bodies: [String] = []
-            func record(_ req: URLRequest) {
-                methods.append(req.httpMethod ?? "")
-                bodies.append(req.httpBody.map { String(decoding: $0, as: UTF8.self) } ?? "")
-            }
+            var sent: [Sent.Request] = []
+            func record(_ stdin: Data) throws { sent.append(try Sent(stdin).request) }
         }
         let rec = Recorder()
         let clearedPayload = """
@@ -113,30 +117,27 @@ import Testing
         """
         let service = StaffFlagsService(
             credentials: { .init(baseURL: self.baseURL, bearer: "tok_staff", team: nil) },
-            transport: { req in
-                await rec.record(req)
-                switch req.httpMethod {
-                case "PATCH": return self.response(200, self.staffPayload)
-                case "DELETE": return self.response(200, clearedPayload)
-                default: return self.response(200, self.staffPayload)
-                }
+            relay: { stdin in
+                try await rec.record(stdin)
+                return self.answer(try Sent(stdin).request.op == "reset" ? clearedPayload : self.staffPayload)
             }
         )
         await service.setOverride(key: "cloud_backend", value: .string("v3"))
         await service.setOverride(key: "cloud_backend", value: nil)
         await service.resetAll()
-        let methods = await rec.methods
-        let bodies = await rec.bodies
-        #expect(methods == ["PATCH", "PATCH", "DELETE"])
-        #expect(bodies[0].contains(#""cloud_backend":"v3""#))
-        #expect(bodies[1].contains(#""cloud_backend":null"#))
+        let sent = await rec.sent
+        #expect(sent.map(\.op) == ["set", "set", "reset"])
+        #expect(sent[0].overrides == ["cloud_backend": "v3"])
+        let cleared: [String: String?] = ["cloud_backend": nil] // the key is sent, with null
+        #expect(sent[1].overrides == cleared)
+        #expect(sent[2].overrides == nil)
         #expect(service.isVisible)
         #expect(service.overrideCount == 0)
 
         // 403 staff_required fails closed and clears visibility; clear() resets cleanly.
         let forbidden = StaffFlagsService(
             credentials: { .init(baseURL: self.baseURL, bearer: "tok_user", team: nil) },
-            transport: { _ in self.response(403, #"{"code":"flags.staff_required","message":"staff only"}"#) }
+            relay: { _ in self.refusal(403, "flags.staff_required", "staff only") }
         )
         await forbidden.setOverride(key: "cloud_backend", value: .string("v3"))
         #expect(!forbidden.isVisible)
@@ -149,9 +150,9 @@ import Testing
         let gate = AsyncStream.makeStream(of: Void.self)
         let service = StaffFlagsService(
             credentials: { .init(baseURL: self.baseURL, bearer: "tok_staff", team: nil) },
-            transport: { req in
-                if req.httpMethod == "GET" { for await _ in gate.stream { break } }
-                return self.response(200, self.staffPayload)
+            relay: { stdin in
+                if try Sent(stdin).request.op == "list" { for await _ in gate.stream { break } }
+                return self.answer(self.staffPayload)
             }
         )
         let load = Task { await service.refresh() }
@@ -164,31 +165,33 @@ import Testing
         #expect(service.isVisible)
     }
 
-    @Test func rejectsUnsafeOriginsBeforeSendingBearerAndRedactsTokenFromErrors() async {
-        for bad in ["http://example.com", "https://api.cmux.com/prefix", "https://user:pw@api.cmux.com", "https://api.cmux.com?a=1"] {
-            let svc = StaffFlagsService(
-                credentials: { .init(baseURL: URL(string: bad)!, bearer: "secret_tok_999", team: nil) },
-                transport: { _ in Issue.record("unsafe origin must not invoke transport"); return self.response(200, "{}") }
-            )
-            await svc.setOverride(key: "cloud_backend", value: .string("v3"))
-            #expect(!svc.isVisible)
-        }
-        let redacted = StaffFlagsService(
+    /// The origin rules and the token's redaction are the relay's (cmux-tui `cloud_flags_relay_tests.rs`); here a
+    /// refusal and a relay that does not answer show their own words and send the token nowhere else.
+    @Test func aRefusalAndADeadRelayShowTheirWordsAndNeverTheToken() async {
+        let refused = StaffFlagsService(
             credentials: { .init(baseURL: self.baseURL, bearer: "secret_tok_999", team: nil) },
-            transport: { _ in self.response(400, #"{"code":"flags.invalid","message":"bad token secret_tok_999"}"#) }
+            relay: { _ in self.refusal(400, "flags.invalid", "origin must be bare https (or loopback http)") }
         )
-        await redacted.setOverride(key: "cloud_backend", value: .string("v3"))
-        #expect(redacted.errorMessage?.contains("secret_tok_999") == false)
-        #expect(redacted.errorMessage?.contains("[redacted]") == true)
+        await refused.setOverride(key: "cloud_backend", value: .string("v3"))
+        #expect(refused.errorMessage == "origin must be bare https (or loopback http)")
+        #expect(!refused.isVisible)
+        struct NoAnswer: LocalizedError { var errorDescription: String? { "no answer" } }
+        let dead = StaffFlagsService(
+            credentials: { .init(baseURL: self.baseURL, bearer: "secret_tok_999", team: nil) },
+            relay: { _ in throw NoAnswer() }
+        )
+        await dead.setOverride(key: "cloud_backend", value: .string("v3"))
+        #expect(dead.errorMessage == "no answer")
+        #expect(!dead.isSaving)
     }
 
     @Test func concurrentRefreshDoesNotPreemptInFlightOverride() async {
         let gate = AsyncStream.makeStream(of: Void.self)
         let service = StaffFlagsService(
             credentials: { .init(baseURL: self.baseURL, bearer: "tok_staff", team: nil) },
-            transport: { req in
-                if req.httpMethod == "PATCH" { for await _ in gate.stream { break } }
-                return self.response(200, self.staffPayload)
+            relay: { stdin in
+                if try Sent(stdin).request.op == "set" { for await _ in gate.stream { break } }
+                return self.answer(self.staffPayload)
             }
         )
         let save = Task { await service.setOverride(key: "cloud_backend", value: .string("v3")) }
@@ -206,9 +209,9 @@ import Testing
         let gate = AsyncStream.makeStream(of: Void.self)
         let service = StaffFlagsService(
             credentials: { .init(baseURL: self.baseURL, bearer: "tok_staff", team: nil) },
-            transport: { _ in
+            relay: { _ in
                 for await _ in gate.stream { break }
-                return self.response(200, self.staffPayload)
+                return self.answer(self.staffPayload)
             }
         )
         let view = StaffFlagsSettingsView(service: service)
