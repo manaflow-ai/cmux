@@ -164,7 +164,7 @@ final class AgentPageHibernation: HiddenChatPagesHost {
     func pageClock() -> ContinuousClock.Instant { now() }
     func pagePinned(_ key: String) -> Bool { isPinned(key) }
     func pageTurnsKnown() -> Bool { turnsWatched() }
-    func pageTurnBusy(_ key: String) -> Bool { chat(key).map { AgentTurnState.isWorking(turns.state(for: $0), detail: turns.detail(for: $0)) } ?? false }
+    func pageTurnBusy(_ key: String) -> Bool { chat(key).map { AgentTurnState.needsPage(turns.state(for: $0), detail: turns.detail(for: $0)) } ?? false }
     func pageArchived(_ key: String) -> Bool { chat(key).flatMap(turns.detail(for:))?.archived == true }
     func freezeControl(of page: AgentPaneView) -> (any BrowserFreezing)? { freezer(page) }
     func setFrozen(_ control: any BrowserFreezing, _ frozen: Bool) -> Bool { control.setFrozen(frozen) }
