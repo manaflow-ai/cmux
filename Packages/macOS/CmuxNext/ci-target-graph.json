@@ -2786,7 +2786,8 @@
         "CmuxNextSignposts",
         "CmuxNextTerminal",
         "CmuxNextTerminalFind",
-        "CmuxNextTestSupport"
+        "CmuxNextTestSupport",
+        "CmuxNextWakeupsTestSupport"
       ],
       "packages": [],
       "reads": [
