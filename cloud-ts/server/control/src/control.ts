@@ -21,6 +21,7 @@ import { LIMIT_CODES } from "@cloud-ts/protocol/ext/pricing";
 import { compact, type Store } from "./db.ts";
 import type { MachineBoot, MachineDriver, MachineOwner } from "./drivers/types.ts";
 import type { Feature, FeatureCtx, LiveClient, MachineAdmission } from "./features/types.ts";
+import { type PoolClock, PoolRetry } from "./pool-retry.ts";
 import { refusalFields, Refused } from "./refusal.ts";
 import { processRuntime, type Runtime } from "./runtime.ts";
 
@@ -61,8 +62,11 @@ type TermOwner = {
 export type ThreadConfig = { model?: string; effort?: string; mode?: string; config?: Record<string, string> };
 export type PromptExtras = { content?: PromptPart[]; steer?: boolean };
 
-/** `ownerId`: the person the machine was made for (null: a pool spare, an internal caller). Never sent to clients. */
-export type Machine = MachineInfo & { providerId: string; token: string; ownerId?: string | null };
+/** `ownerId`: the person the machine was made for (null: a pool spare, an internal caller). `held`: the
+ * chat a spare is kept for until then (`machineForChat`). Never sent to clients. */
+export type Machine = MachineInfo & { providerId: string; token: string; ownerId?: string | null; held?: { by: string; until: number } };
+/** How long a spare is held for a chat that asked about it: a move's upload, and no longer if none follows. */
+const SPARE_HOLD_MS = 3 * 60_000;
 
 export type ControlOpts = {
   store: Store;
@@ -73,6 +77,8 @@ export type ControlOpts = {
   idlePauseMs: number; // pause a non-pooled machine idle this long; 0: never
   /** How long a request for a thread waits for its machine to dial in before it is refused (default 60 s). */
   linkWaitMs?: number;
+  /** How long a spare is held for a chat about to start (`machineForChat`). */
+  spareHoldMs?: number;
   features?: Feature[];
   env?: Record<string, string | undefined>;
   /** Timers and keep-alive of the host runtime. Default: a long-lived process. */
@@ -99,6 +105,13 @@ export type ControlOpts = {
   socketNames?: boolean;
   /** `FeatureCtx.localFetch`. */
   localFetch?: (req: Request) => Promise<Response>;
+  /**
+   * For a driver that acts as the person asking: a mark of the sign-in the current request carries, never the sign-in
+   * itself; undefined outside a person's request. A pool a refusal stopped is tried again with a new one.
+   */
+  signIn?: () => string | undefined;
+  /** The clock of the pool's retries (the tests'). */
+  poolClock?: PoolClock;
 };
 
 export type CreateMachineOpts = {
@@ -200,6 +213,7 @@ export class Control {
     this.features = o.features ?? [];
     for (const f of this.features) if (f.binNs) this.binFeatures.set(f.binNs, f);
     this.rt = o.runtime ?? processRuntime;
+    this.poolRetry = new PoolRetry(() => this.refillPool(), o.signIn, o.poolClock);
     for (const m of o.store.machines()) if (m.state !== "deleted") this.machines.set(m.id, m as Machine);
     for (const t of o.store.threads(1000)) {
       this.threads.set(t.id, t);
@@ -361,8 +375,8 @@ export class Control {
     } catch (e) {
       this.making.delete(m.id);
       // A machine whose create failed is gone (the driver deletes what it made of it): a pool
-      // spare stuck in "creating" would hold its place in the pool for ever. The pool tries
-      // again a little later, not in a tight loop against a provider that is failing.
+      // spare stuck in "creating" would hold its place in the pool for ever. Whether and when
+      // the pool tries again is pool-retry.ts's.
       this.log(`machine ${m.id} create failed: ${(e as Error).message}`);
       this.machines.delete(m.id);
       this.lastHarnesses.delete(m.id);
@@ -371,14 +385,16 @@ export class Control {
       for (const w of this.linkWaiters.get(m.id) ?? []) w.rej(new NotMade(e));
       this.linkWaiters.delete(m.id);
       this.setMachine(m, { state: "deleted" });
-      if (m.pooled) (setTimeout(() => this.refillPool(), 10_000) as { unref?: () => void }).unref?.();
+      if (m.pooled) this.poolRetry.failed(e);
       throw e;
     }
     this.making.delete(m.id);
+    if (m.pooled) this.poolRetry.made();
     // Its minute to dial in (`claimPooled`, `nudgeUnlinked`) counts from now, when the VM exists, not from the record.
     if (!this.links.has(m.id)) this.unlinkedSince.set(m.id, Date.now());
     this.log(`machine ${m.id} created (${providerId})${m.pooled ? " for the pool" : ""}`);
     this.setMachine(m, { providerId, state: this.links.has(m.id) ? "ready" : "booting" });
+    if (!m.pooled) this.poolChanged();
     return m;
   }
 
@@ -476,7 +492,7 @@ export class Control {
   }
 
   machineInfo(m: Machine): MachineInfo {
-    const { providerId: _p, token: _t, ownerId: _o, ...info } = m;
+    const { providerId: _p, token: _t, ownerId: _o, held: _h, ...info } = m;
     return info;
   }
 
@@ -735,7 +751,7 @@ export class Control {
     this.machines.delete(id);
     // Its chats ended with it: each says so, where the person reads it when they open the chat again.
     for (const t of [...this.threads.values()]) if (t.machineId === id) this.endWithMachine(t);
-    this.refillPool();
+    this.poolChanged();
   }
 
   /** The thread's machine is gone: said once in the chat, and the thread is in its end state. */
@@ -756,8 +772,23 @@ export class Control {
     return this.o.driver.snapshot(m.providerId, this.ownerOf(m));
   }
 
+  /** When a spare whose create failed is made again (pool-retry.ts). */
+  private readonly poolRetry: PoolRetry;
+
+  /** A person's request reached this plane: a pool a final refusal stopped tries their sign-in, if it is a new one. */
+  poolAsked() {
+    this.poolRetry.asked();
+  }
+
+  /** A machine was made, taken or deleted: a pool a final refusal stopped may be filled now. */
+  private poolChanged() {
+    this.poolRetry.changed();
+    this.refillPool();
+  }
+
   /** Keep `pool[size]` booted, linked, agent-warm machines waiting. */
   refillPool() {
+    if (!this.poolRetry.open) return;
     for (const [size, want] of Object.entries(this.o.pool) as [MachineSize, number][]) {
       const have = [...this.machines.values()].filter((m) => m.pooled && m.size === size && m.state !== "deleted").length;
       for (let i = have; i < want; i++) void this.createMachine({ size, pooled: true, name: `pool-${size}` }).catch(() => {});
@@ -767,7 +798,18 @@ export class Control {
   /** Machines whose provider create is in flight in this life of the plane (`createMachine`). */
   private making = new Set<string>();
 
-  private claimPooled(size: MachineSize, teamId: string | null, ownerId: string | null = null): Machine | null {
+  /** `by`: the chat that starts, if it may hold a spare. */
+  private claimPooled(size: MachineSize, teamId: string | null, ownerId: string | null = null, by?: string): Machine | null {
+    const m = this.freeSpare(size, by);
+    if (!m) return null;
+    // A spare a chat took is that chat's machine: it is named as one made for the chat would be.
+    this.setMachine(m, { pooled: false, held: undefined, name: this.nextMachineName(), teamId, ownerId });
+    this.poolChanged();
+    return m;
+  }
+
+  /** The spare a start gets now, none held for another chat; for `by`, the one it holds already comes first. */
+  private freeSpare(size: MachineSize, by?: string): Machine | null {
     // Prefer one whose link is up and whose agents are warm; else any booting one.
     // One with no link is taken only while it can still be booting: a spare that has not dialed in for a minute
     // (its VM gone, or one this plane found in its store after a restart) would hold the chat on "machine" forever.
@@ -780,14 +822,63 @@ export class Control {
     // A spare that was paused is nobody's to take: its old link answers nothing, and what is sent on it would wake
     // it unasked. Whoever paused it wakes it, and it is taken once it has dialed in again.
     const asleep = (m: Machine) => m.state === "paused" || m.state === "pausing";
-    const cands = [...this.machines.values()].filter((m) => m.pooled && m.size === size && m.state !== "deleted" && !asleep(m) && (this.links.has(m.id) || booting(m)));
-    cands.sort((a, b) => Number(this.links.has(b.id)) - Number(this.links.has(a.id)));
-    const m = cands[0];
-    if (!m) return null;
-    // A spare a chat took is that chat's machine: it is named as one made for the chat would be.
-    this.setMachine(m, { pooled: false, name: this.nextMachineName(), teamId, ownerId });
-    this.refillPool();
-    return m;
+    /** Held for `by` (true), for another chat (false), or for nobody. */
+    const mine = (m: Machine) => (m.held && m.held.by === by ? true : m.held && m.held.until > now ? false : undefined);
+    const cands = [...this.machines.values()].filter((m) => m.pooled && m.size === size && m.state !== "deleted" && !asleep(m) && mine(m) !== false && (this.links.has(m.id) || booting(m)));
+    cands.sort((a, b) => Number(mine(b) ?? false) - Number(mine(a) ?? false) || Number(this.links.has(b.id)) - Number(this.links.has(a.id)));
+    return cands[0] ?? null;
+  }
+
+  /**
+   * The machine a chat that is about to start will run on, for who must ask that machine something first (a move asks
+   * whether its harness answers, before the chat stops here). It is the one `place` would take: a waiting spare, else a
+   * new one. A move that made its own waited for a whole machine while a spare stood by (production 2026-12-25: 30 and
+   * 33 s of a 45 s move, where a start on a waiting spare takes 4 s).
+   *
+   * The spare is held for `by`, not taken: it stays the pool's (nobody's plan, its own expiry), no other start gets it
+   * for `spareHoldMs`, and the chat's own start (`createThread` with `by`) takes it where any start takes its spare, after
+   * every check of a start. A chat that never starts, or whose start is refused, leaves nothing to give back.
+   */
+  async machineForChat(
+    o: { by: string; size?: MachineSize; agent: AgentKind; teamId: string | null; ownerId: string | null },
+    principal: Principal | null,
+  ): Promise<{ machine: Machine; spare: boolean }> {
+    const size = o.size ?? "sm";
+    for (const f of this.features) {
+      try {
+        const r = await f.placeThread?.({ agent: o.agent, size }, principal && { ...principal, teamId: o.teamId ?? principal.teamId }, this.ctx);
+        const m = r && this.machines.get(r.machineId);
+        if (m) return { machine: m, spare: false };
+      } catch (e) {
+        // "No model login": the chat brings the person's with its start, which asks again. Any other no is the answer.
+        if (!(e instanceof Refused && e.code === "cloud_setup_required")) throw e;
+      }
+    }
+    const spare = this.freeSpare(size, o.by);
+    if (spare) {
+      this.setMachine(spare, { held: { by: o.by, until: Date.now() + (this.o.spareHoldMs ?? SPARE_HOLD_MS) } });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("the machine did not connect")), this.o.linkWaitMs ?? 60_000);
+      });
+      try {
+        await Promise.race([this.startLink(spare.id), late]);
+        return { machine: spare, spare: true };
+      } catch (e) {
+        this.releaseSpare(spare.id, o.by);
+        // Held while it was still being made, and its making failed: the chat gets its own, as in `place`.
+        if (!(e instanceof NotMade)) throw e;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return { machine: await this.createMachine({ size, teamId: o.teamId, ownerId: o.ownerId }), spare: false };
+  }
+
+  /** `by` will not start on the spare it holds: any start may take it now. */
+  releaseSpare(id: string, by: string) {
+    const m = this.machines.get(id);
+    if (m?.pooled && m.held?.by === by) this.setMachine(m, { held: undefined });
   }
 
   /** Machines whose quiet link is being asked now, and who waits for each one's `pong`. */
@@ -1375,8 +1466,9 @@ export class Control {
    * The start path. Answers as soon as the thread exists (the page can render and subscribe),
    * then places the machine and starts the agent with the first prompt pipelined into the
    * same message, so no round trip separates "agent ready" from "prompt sent".
+   * `by`: who held a spare for this start (`machineForChat`); it gets that one first.
    */
-  createThread(req: CreateThreadRequest, principal: Principal | null = null): ThreadInfo {
+  createThread(req: CreateThreadRequest, principal: Principal | null = null, by?: string): ThreadInfo {
     // A chat is one thread: a start sent twice under the same `clientRef` by the same person (a client that
     // retried a request whose answer it lost) answers the thread the first one made, and makes no second
     // machine. One that failed does not count: starting the chat again is how a person retries it.
@@ -1418,7 +1510,7 @@ export class Control {
     for (const s of this.globalSubs) if (visibleTo(s.principal, t.teamId)) s.send({ op: "thread", thread: t });
     for (const f of this.features) f.onThreadCreated?.(t, principal, this.ctx);
     this.rt.waitUntil(
-      this.place(t, req, principal, promptId).catch((e) => {
+      this.place(t, req, principal, promptId, by).catch((e) => {
         // A start something already ended (a host's own limit on a start, say) has said why.
         if (t.status === "error") return;
         this.append(id, { t: "error", message: (e as Error).message, ...refusalFields(e) });
@@ -1428,7 +1520,7 @@ export class Control {
     return t;
   }
 
-  private async place(t: ThreadInfo, req: CreateThreadRequest, principal: Principal | null, promptId?: string) {
+  private async place(t: ThreadInfo, req: CreateThreadRequest, principal: Principal | null, promptId?: string, by?: string) {
     const size = req.size ?? "sm";
     let m: Machine | null = null;
     let path: StartMarks["path"];
@@ -1450,7 +1542,7 @@ export class Control {
       if (!m || !visibleTo(principal, m.teamId)) throw new Error(`no machine ${req.machineId}`);
       path = m.state === "paused" ? "resume" : "warm";
       if (m.state === "paused") await this.resumeMachine(m.id, { timed: false });
-    } else if (req.usePool !== false && (m = this.claimPooled(size, principal?.teamId ?? null, principal?.userId ?? null))) {
+    } else if (req.usePool !== false && (m = this.claimPooled(size, principal?.teamId ?? null, principal?.userId ?? null, by))) {
       path = "pool";
     } else {
       m = await this.createMachine({ size, teamId: principal?.teamId ?? null, ownerId: principal?.userId ?? null });
@@ -1969,6 +2061,7 @@ export class Control {
     this.idleTimer?.();
     this.pingTimer?.();
     this.startSweep?.();
+    this.poolRetry.stop();
     for (const f of this.features) f.shutdown?.(this.ctx);
     this.o.store.flush();
   }

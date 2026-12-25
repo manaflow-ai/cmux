@@ -14,6 +14,9 @@ inputs = [
   "cmux-tui/Cargo.toml",
   "cmux-tui/Cargo.lock",
   "cmux-tui/rust-toolchain.toml",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
   "tests/test_ci_daemon_pr_member_steps.py",
   "cmux-tui/crates/cmux-tui-fs-ops/*",
   "cmux-tui/crates/cmux-tui-fs-ops/src/*",
@@ -42,6 +45,7 @@ if [ ! -f "$fs_manifest" ] || [ ! -f "$git_manifest" ]; then
   exit 1
 fi
 python3 -I tests/test_ci_daemon_pr_member_steps.py ExtractedCrateTests
+source scripts/ci/cargo-mem-env.sh
 cd cmux-tui
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal
