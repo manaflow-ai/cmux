@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51712249047",
+  "recorded_at": "2026-12-25T03:09:53Z",
+  "reason": "cmux-tui 0c9f6a11457e changes the image's cmux-tui (pinned 0f8e6fca1aa2)",
+  "dry_run": false,
+  "cmux_tui": "0c9f6a11457e8bfe06e7929020e16fd7afd90d0c",
+  "fixes": [
+    {
+      "sha": "0c9f6a11457e8bfe06e7929020e16fd7afd90d0c",
+      "mergedAt": "2026-12-24T18:27:07-08:00",
+      "subject": "Allow Full access for keyed SSH agent starts (#86731)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T03:09:53Z",
+    "snapshot_id": "sh-9dcfe7b2d2c54085aaf864d11e53f2c5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51712249047): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "05429a73e10d83fc4163421a0d85bac326ef0ccf",
+    "image": "cloud-native-auto-0c9f6a11-51712249047-1",
+    "revision": "ci-51712249047-1",
+    "at": "2026-12-25T03:09:53Z"
+  },
+  "rolled_back": false
+}
