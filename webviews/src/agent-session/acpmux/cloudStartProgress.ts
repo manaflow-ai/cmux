@@ -298,8 +298,20 @@ export function cloudStartBegun(
 
 /// A Cloud send held back because the account has no Cloud plan (`cloudMachine.list` `plan.state` `none`): nothing
 /// went to the host; the card shows plans (CloudStartView), as for the platform's `cloud_plan_required`.
-export function cloudStartPlanHeld(key: string, task: string, cwd: string | undefined): CloudStartProgress {
-  return { ...cloudStartBegun(key, task, cwd), state: "failed", code: "cloud_plan_required", refusedHere: true };
+/// `v2Team` is the team picked on Cloud v2, where the plan read is the person's own: a shared one has the card say so.
+export function cloudStartPlanHeld(
+  key: string,
+  task: string,
+  cwd: string | undefined,
+  v2Team?: { personal: boolean },
+): CloudStartProgress {
+  return {
+    ...cloudStartBegun(key, task, cwd),
+    state: "failed",
+    code: "cloud_plan_required",
+    refusedHere: true,
+    ...(v2Team?.personal === false ? { ownPlan: true as const } : {}),
+  };
 }
 
 /// A setup stays the held send's while the panel waits on Settings.
