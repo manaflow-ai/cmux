@@ -139,7 +139,9 @@ SWIFT_VIEW = re.compile(r":\s*(?:some\s+)?(?:View|NSView|NSViewController|NSWind
 # A markdown list marker or bold/italic wrap around the label ("**Visual:** none", "- *Visual: none*") is the same
 # declaration: cmux#68796's "**Visual:** none (...)" read as undeclared and stopped its land twice (2026-11-30).
 _MD = r"^\s*(?:[-*+]\s+)?[*_]{0,2}"
-DECLARED_NONE = re.compile(_MD + r"Visual:[*_]{0,2}\s*none(?![A-Za-z0-9])[*_]{0,2}[\s:(—-]*(?P<why>.*)$", re.M | re.I)
+# The reason is on the declaration's own line: a bare "Visual: none" took the body's next line for it, the PR footer
+# with its robot emoji, and GitHub refuses that status (HTTP 422), so the check stayed pending (cmux#88618, #88719).
+DECLARED_NONE = re.compile(_MD + r"Visual:[*_]{0,2}[ \t]*none(?![A-Za-z0-9])[*_]{0,2}[ \t:(—-]*(?P<why>[^\r\n]*)", re.M | re.I)
 DECLARED_COMPLETE = re.compile(_MD + r"Visible-UI:[*_]{0,2}\s*complete(?![A-Za-z0-9])", re.M | re.I)
 # Leo, 2026-11-28 (ask c-601949839a): don't wait for screenshots when a fix logically does what you expect, and
 # don't hold a fix as "UI". A PR titled as a fix that adds no new view lands without a look; a failed look still fails.
@@ -1527,6 +1529,8 @@ def api(path: str, token: str, method: str = "GET", body: dict | None = None):
 
 
 def post_status(state: str, description: str, repo: str, sha: str, tokens: list[str], target_url: str = "") -> bool:
+    # GitHub refuses a description with a character past U+FFFF ("doesn't accept 4-byte Unicode").
+    description = " ".join(re.sub(r"[^\u0000-\uffff]", "", description).split())
     body = {"state": state, "context": STATUS_CONTEXT, "description": description[:140],
             **({"target_url": target_url} if target_url else {})}
     # A rate limit refuses before the call runs, so asking again cannot double the post (the rule of

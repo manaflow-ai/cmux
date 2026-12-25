@@ -448,6 +448,21 @@ class SwiftDrawsTest(unittest.TestCase):
         self.assertTrue(u.DECLARED_COMPLETE.search("**Visible-UI:** complete"))
         self.assertTrue(u.DECLARED_NOT_NEW.search("- **Visible-UI: none** (a fix)"))
 
+    def test_a_bare_visual_none_does_not_take_the_next_line_for_its_reason(self):
+        # cmux#88618, #88719 (2026-12-25): the footer's emoji became the status text and GitHub refused it.
+        for end in ("\n\n", "\r\n\r\n"):
+            state, desc = u.verdict("app", f"Visual: none{end}\U0001f916 Generated with [Claude Code](x)", {}, [], 7)
+            self.assertEqual((state, desc), ("success", "Declared no visual change: no reason given"))
+
+    def test_a_status_is_posted_without_the_characters_github_refuses(self):
+        sent = []
+        real, u.api = u.api, lambda path, token, method="GET", body=None: sent.append(body)
+        try:
+            self.assertTrue(u.post_status("success", "Declared no visual change: \U0001f916 copy \u2014 only", "o/r", "a", ["t"]))
+        finally:
+            u.api = real
+        self.assertEqual(sent[0]["description"], "Declared no visual change: copy \u2014 only")
+
     def test_declared_none_still_passes_a_drawing_file(self) -> None:
         state, why = u.verdict("app", "Visual: none (logging only)", {}, [], 7)
         self.assertEqual(state, "success")
