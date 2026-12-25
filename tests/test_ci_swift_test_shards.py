@@ -430,7 +430,7 @@ class Hangs(unittest.TestCase):
                                       "final class Old: XCTestCase {\n    func testD() {}\n}\n"
                                       "struct Lost {\n    @Test func e() {}\n}\n")
         (self.root / "Tests" / "T1" / "Free.swift").write_text('@Test("free") func freeOne() {}\n@Test func freeTwo() {}\n')
-        (self.root / "Tests" / "T1" / "Helper.swift").write_text("private actor NoSuite {\n    let a = 1\n}\n\n@MainActor @Test func freeThree() {}\n")
+        (self.root / "Tests" / "T1" / "Helper.swift").write_text("private actor NoSuite {\n    let a = 1\n}\n\n@MainActor @Test func freeThree() {}\nfunc testHelper() -> Int { 1 }\n")
         (self.root / "Tests" / "T1" / "Bench.swift").write_text("#if CMUX_BENCH && !DEBUG\n#if canImport(Darwin)\n#endif\nstruct Bench {\n    @Test func f() {}\n}\n#endif\n")
         (self.root / "Tests" / "T2").mkdir()
         planned = shards.plan(self.root / "Tests", self.root / "Package.swift", "all", 1, measured={})[0]

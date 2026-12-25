@@ -124,7 +124,7 @@ def suites_to_run(target_dir: Path) -> dict[str, str]:
                 if suite:  # none: a type whose attributes SUITE does not read; its name is not known
                     shown = TITLE.search(suite.group(0))
                     names[suite.group(1)] = shown.group(1) if shown else names.get(suite.group(1), suite.group(1))
-            elif func := FUNC.search(text, m.start()):
+            elif m.group(0) == "@Test" and (func := FUNC.search(text, m.start())):  # not a helper `func testHub()`
                 shown = FREE_TITLE.match(text, m.start())
                 names[func.group(1)] = shown.group(1) if shown else func.group(1)
     return names
