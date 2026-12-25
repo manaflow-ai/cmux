@@ -44,18 +44,26 @@ public struct CloudMachineDiscovery {
     private let scope: @MainActor () -> Scope
     private let appOp: CloudAppOp
     private let teamCall: @MainActor (_ team: String) -> CloudApprovalAnswer.Call
+    private let exec: CloudExec
+    private let held: @MainActor (ActionInvocation, String) -> String?
     private let rules: CloudHandlerRules
     private let errorText: @MainActor (any Error) -> String
 
+    /// One command on a machine, as the signed-in person in the team the machine is in; nil is the personal one.
+    /// A person who holds the machine's computer keeps an agent's commands out (`held`).
+    public typealias CloudExec = @MainActor (_ machine: String, _ command: String, _ team: String?) async throws -> CloudExecResult
+
     public init(listWait: Duration = .seconds(25), changeWait: Duration = .seconds(30), restore: @escaping @MainActor () async -> Void, scope: @escaping @MainActor () -> Scope,
                 appOp: @escaping CloudAppOp, teamCall: @escaping @MainActor (_ team: String) -> CloudApprovalAnswer.Call,
-                rules: CloudHandlerRules, errorText: @escaping @MainActor (any Error) -> String) {
+                exec: @escaping CloudExec, held: @escaping @MainActor (ActionInvocation, String) -> String?, rules: CloudHandlerRules, errorText: @escaping @MainActor (any Error) -> String) {
         self.listWait = listWait
         self.changeWait = changeWait
         self.restore = restore
         self.scope = scope
         self.appOp = appOp
         self.teamCall = teamCall
+        self.exec = exec
+        self.held = held
         self.rules = rules
         self.errorText = errorText
     }
@@ -101,6 +109,29 @@ public struct CloudMachineDiscovery {
         }
         bindChange("cloudPauseMachine", Change(op: "cloud.machine.pause", doing: "pausing", done: .paused), registry, unavailable)
         bindChange("cloudResumeMachine", Change(op: "cloud.machine.start", doing: "starting", done: .running), registry, unavailable)
+        registry.bindEffect("cloudExec", unavailable: unavailable) { [weak registry] invocation in
+            guard let target = invocation.target, target.kind == .machine else { return .refused(CloudStrings.noMachine) }
+            let byPerson = invocation.origin == .user
+            guard case .string(let command)? = invocation.arguments["command"], !command.isEmpty else { return .refused(CloudStrings.failedTitle) }
+            // task-owner: the registry tracks this action until the command ends or its own time limit passes.
+            let answer: ActionResultWork = Task {
+                let list = await read()
+                guard let machines = list.machines else {
+                    return .failure(ActionWorkFailure(refusal: .unavailable, reason: list.error ?? CloudStrings.signInFirst))
+                }
+                guard let machine = Self.machine(target.id, in: machines), let team = list.team(of: machine) else {
+                    return .failure(ActionWorkFailure(refusal: .notFound, reason: CloudStrings.noMachine))
+                }
+                if let reason = held(invocation, machine.id) { return .failure(ActionWorkFailure(refusal: .unavailable, reason: reason)) }
+                do {
+                    let ran = try await exec(machine.id, command, team.id)
+                    if byPerson { show(machine.title, command, ran.stdout + ran.stderr) }
+                    return .success(["machine_id": .string(machine.id), "exit_code": .int(ran.exitCode),
+                                     "stdout": .string(ran.stdout), "stderr": .string(ran.stderr)])
+                } catch { return .failure(ActionWorkFailure(errorText(error))) }
+            }
+            return track(answer, in: registry)
+        }
         registry.bindEffect("cloudDiagnostics", unavailable: { nil }) { [weak registry] invocation in
             let byPerson = invocation.origin == .user
             // task-owner: the registry tracks this action until its network read resolves.

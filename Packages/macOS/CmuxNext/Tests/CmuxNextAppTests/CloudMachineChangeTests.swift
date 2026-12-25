@@ -6,7 +6,7 @@ import CmuxNextDaemonService
 import Foundation
 import Testing
 
-/// `cmux vm pause` and `vm resume`.
+/// `cmux vm pause`, `vm resume` and `vm exec`.
 @MainActor @Suite
 struct CloudMachineChangeTests {
     typealias Value = CmuxNextDaemon.JSONValue
@@ -16,9 +16,12 @@ struct CloudMachineChangeTests {
         var asked: [String] = []
         var keys: Set<String> = []
         var answer: @MainActor (_ attempt: Int) async throws -> Void = { _ in }
+        /// Why an agent's command is kept out, when a person holds the machine's computer.
+        var held: String?
         let registry = ActionRegistry(catalog: [
             ActionDescriptor(id: "cloudPauseMachine", title: "Pause", category: .cloud),
             ActionDescriptor(id: "cloudResumeMachine", title: "Resume", category: .cloud),
+            ActionDescriptor(id: "cloudExec", title: "Exec", category: .cloud),
         ])
 
         func change(_ who: String, _ op: String, _ args: Value?, _ key: String?) async throws {
@@ -54,12 +57,15 @@ struct CloudMachineChangeTests {
                     }
                     return try JSONEncoder().encode(Value.object(["ok": .bool(true), "value": .object([:])]))
                 }
-            }, rules: CloudHandlerRules(), errorText: CloudStrings.errorText)
+            }, exec: { [unowned self] machine, command, team in
+                asked.append("\(team ?? "install") exec \(machine) \(command)")
+                return CloudExecResult(exitCode: 3, stdout: "out", stderr: "err")
+            }, held: { [unowned self] _, _ in held }, rules: CloudHandlerRules(), errorText: CloudStrings.errorText)
                 .install(into: registry, unavailable: { nil }, words: CloudHandlerRules.text) { _, _, _ in }
         }
 
-        func run(_ id: ActionID, _ machine: String) async throws -> [String: ActionResultValue] {
-            let invocation = ActionInvocation(target: .init(kind: .machine, id: machine), origin: .cli)
+        func run(_ id: ActionID, _ machine: String, command: String? = nil) async throws -> [String: ActionResultValue] {
+            let invocation = ActionInvocation(target: .init(kind: .machine, id: machine), arguments: command.map { ["command": .string($0)] } ?? [:], origin: .cli)
             let captured = registry.capturingRun { _ = registry.perform(id, invocation: invocation) }
             return try await #require(captured.results.first).value.get()
         }
@@ -76,6 +82,18 @@ struct CloudMachineChangeTests {
             "install cloud.machine.pause vm-up", "platform_fixture cloud.machine.pause vm-team", "install cloud.machine.start vm-down",
         ])
         #expect(fixture.keys.count == 3 && !fixture.keys.contains("-"))
+    }
+
+    @Test func aCommandRunsInTheTeamTheMachineIsInAndAnswersItsExitCode() async throws {
+        let fixture = Fixture()
+        #expect(try await fixture.run("cloudExec", "vm-up", command: "make test") == [
+            "machine_id": .string("vm-up"), "exit_code": .int(3), "stdout": .string("out"), "stderr": .string("err"),
+        ])
+        #expect(try await fixture.run("cloudExec", "vm-team", command: "ls")["exit_code"] == .int(3))
+        await #expect(throws: ActionWorkFailure.self) { try await fixture.run("cloudExec", "vm-other", command: "ls") }
+        fixture.held = "A person has the computer."
+        await #expect(throws: ActionWorkFailure.self) { try await fixture.run("cloudExec", "vm-up", command: "ls") }
+        #expect(fixture.asked == ["install exec vm-up make test", "platform_fixture exec vm-team ls"])
     }
 
     @Test func nothingIsAskedForWhatIsAlreadySoNorForAnUnknownMachine() async throws {
