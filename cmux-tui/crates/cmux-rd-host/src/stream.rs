@@ -15,7 +15,7 @@ use crate::wire::Control;
 use crate::Res;
 use cmux_rd_core::cc::PathKind;
 use cmux_rd_core::flow::Rect;
-use cmux_rd_core::pacer::{Pacer, StrictWireBudget};
+use cmux_rd_core::pacer::{Pacer, PacerPolicy, StrictWireBudget};
 use cmux_rd_core::policy::Principal;
 use cmux_rd_core::profile::EncodeProfile;
 use cmux_rd_core::resolution::{LadderConfig, Picture};
@@ -43,6 +43,8 @@ pub struct SessionCfg {
     pub max_fps: u32,
     /// `--encode-profile`: standard (default) or ultra (the engine marks every frame with it).
     pub encode_profile: cmux_rd_core::profile::EncodeProfile,
+    /// Automatic Ultra is allowed to use this ceiling after a direct-path measurement.
+    pub auto_ultra_max_kbps: Option<u32>,
     pub start_kbps: u32,
     pub max_kbps: u32,
     /// `--pin-kbps N` (bench builds): the controller's floor, equal to its start and ceiling,
@@ -145,6 +147,8 @@ pub struct MediaSession {
     /// `CMUX_RD_PACE=0`, for comparison): a keyframe written as one burst of hundreds of
     /// datagrams is queued or dropped by a Wi-Fi radio or the kernel.
     pacer: Option<Pacer>,
+    /// Last observed route generation, present only when automatic Ultra is enabled.
+    auto_ultra_route_generation: Option<u64>,
     frame_interval_us: u64,
     /// Frames still in the pacer that a timing line or the ledger waits on.
     paced: PacedFrames,
@@ -218,11 +222,11 @@ fn is_probe(datagram: &[u8]) -> bool {
 /// wire budget (D10), released at the engine's pacing rate (the probed capacity, over the
 /// held rate the encoder targets); standard keeps the balanced pacer, which paces at a
 /// multiple of the target.
-fn new_pacer(profile: EncodeProfile, wire_bps: u64) -> Pacer {
+fn pacer_policy(profile: EncodeProfile, wire_bps: u64) -> PacerPolicy {
     if profile.is_ultra() {
-        Pacer::strict(StrictWireBudget::new(wire_bps))
+        PacerPolicy::Strict(StrictWireBudget::new(wire_bps))
     } else {
-        Pacer::new()
+        PacerPolicy::Balanced
     }
 }
 
@@ -551,7 +555,6 @@ impl MediaSession {
         sink: Box<dyn UpstreamSink>,
     ) -> Res<Self> {
         let (w, h) = desktop.size();
-        // Phase 1 has no path events from the link yet; the VPC path is the deployed case.
         let mut engine = MediaEngine::new(
             EngineConfig {
                 width: w,
@@ -578,7 +581,13 @@ impl MediaSession {
             negotiated_caps.iter().any(|c| c == cmux_rd_core::service::caps::FEC_BLOCKS),
         );
         engine.set_profile(cfg.encode_profile);
-        let pacer = pacing_enabled().then(|| new_pacer(cfg.encode_profile, engine.pacing_bps()));
+        let pacer = pacing_enabled()
+            .then(|| Pacer::with_policy(pacer_policy(cfg.encode_profile, engine.pacing_bps())));
+        let auto_ultra_route_generation =
+            cfg.auto_ultra_max_kbps.filter(|_| pacer.is_some()).map(|max| {
+                engine.enable_auto_ultra(u64::from(max) * 1_000);
+                0
+            });
         Ok(Self {
             desktop,
             encoder: EncodeThread::spawn(frames)?,
@@ -600,6 +609,7 @@ impl MediaSession {
             cursor: wants_cursor(negotiated_caps).then(CursorChannel::new),
             clipboard: crate::clipboard::open(negotiated_caps, &cfg.display, now_us()),
             pacer,
+            auto_ultra_route_generation,
             frame_interval_us: 1_000_000 / u64::from(cfg.max_fps.max(1)),
             paced: PacedFrames::default(),
             ledger: negotiated_caps.iter().any(|c| c == cmux_rd_core::service::caps::LEDGER),
@@ -722,6 +732,7 @@ impl MediaSession {
             if let Err(reason) = carrier.receive(&mut incoming) {
                 return reason;
             }
+            self.sync_auto_ultra_route(carrier);
             // Departures before the feedback that answers them.
             self.take_departures(carrier);
             self.engine.update_frames_in_flight_from_rtt(carrier.path_rtt_us());
@@ -946,10 +957,11 @@ impl MediaSession {
             _ => None,
         };
 
-        // LinkCarrier owns the bounded whole-frame queue. Do not put a second
-        // pacer queue in front of it: hand over the complete frame and let the
-        // link drain/replacement policy decide what can wait.
-        if carrier.media_queue_stats().is_some() || self.pacer.is_none() {
+        // Standard link sessions hand over whole frames to the link's bounded queue.
+        // Automatic Ultra sends at the strict pacer's rate over the direct link.
+        let auto_ultra =
+            self.auto_ultra_route_generation.is_some() && self.engine.profile().is_ultra();
+        if (carrier.media_queue_stats().is_some() && !auto_ultra) || self.pacer.is_none() {
             return Ok(self.send_whole_frame(carrier, out.datagrams, times, &req, line)?);
         }
         let Some(pacer) = self.pacer.as_mut() else { return Ok(()) };
@@ -1008,6 +1020,33 @@ impl MediaSession {
             timing.frame_sent(line, &times);
         }
         Ok(())
+    }
+
+    fn sync_auto_ultra_route(&mut self, carrier: &dyn Carrier) {
+        let (Some(previous), Some((generation, direct))) =
+            (&mut self.auto_ultra_route_generation, carrier.auto_ultra_route())
+        else {
+            return;
+        };
+        if *previous == generation {
+            return;
+        }
+        *previous = generation;
+        let before = self.engine.profile();
+        self.engine.auto_ultra_path_changed(direct);
+        self.sync_auto_ultra_pacer(before, now_us());
+    }
+
+    fn sync_auto_ultra_pacer(&mut self, before: EncodeProfile, now: u64) {
+        let profile = self.engine.profile();
+        let Some(pacer) = self.pacer.as_mut() else { return };
+        if before != profile {
+            pacer.set_policy(
+                pacer_policy(profile, self.engine.pacing_bps()),
+                self.engine.target_bps(),
+                now,
+            );
+        }
     }
 
     /// Sends the paced datagrams that are due, telling the engine when each left.
@@ -1114,7 +1153,10 @@ impl MediaSession {
             let _ = carrier.send_datagram(datagram);
             if is_probe(datagram) {
                 let now = now_us();
-                self.engine.datagram_sent(datagram, now);
+                // Automatic probes use the raw link's actual socket departure receipts.
+                if self.auto_ultra_route_generation.is_none() {
+                    self.engine.datagram_sent(datagram, now);
+                }
                 pacer.set_rate_bps(self.engine.pacing_bps());
                 pacer.charge(datagram.len(), now);
             }
@@ -1140,7 +1182,9 @@ impl MediaSession {
         if let Some(timing) = self.timing.as_mut() {
             timing.recv_us = Some(now);
         }
+        let before = self.engine.profile();
         let out = self.engine.on_datagram(datagram, may_inject, now);
+        self.sync_auto_ultra_pacer(before, now);
         self.apply(carrier, out, table, session, viewer);
         if let Some(timing) = self.timing.as_mut() {
             timing.recv_us = None;

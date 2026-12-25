@@ -264,6 +264,25 @@ impl Pacer {
         self.policy
     }
 
+    /// Changes pacing for a live stream while preserving queued frames and repairs.
+    pub fn set_policy(&mut self, policy: PacerPolicy, target_bps: u64, now_us: u64) {
+        match (self.policy, policy) {
+            (PacerPolicy::Balanced, PacerPolicy::Strict(_)) => {
+                self.strict_last_us = Some(now_us);
+                self.strict_credit_bytes = 0;
+                self.strict_remainder = 0;
+                self.strict_charged_until_us = 0;
+            }
+            (PacerPolicy::Strict(_), PacerPolicy::Balanced) => {
+                self.last_us = Some(now_us);
+                self.budget_bytes = 0.0;
+                self.set_rate(target_bps);
+            }
+            _ => {}
+        }
+        self.policy = policy;
+    }
+
     /// Updates the measured rate for a strict budget without disturbing queued
     /// datagrams or the current credit. Balanced pacing ignores this setter.
     pub fn set_rate_bps(&mut self, rate_bps: u64) {
@@ -295,6 +314,8 @@ impl Pacer {
         frame_interval_us: u64,
         now_us: u64,
     ) {
+        self.frame_interval_us = frame_interval_us;
+        self.last_frame += 1;
         if let PacerPolicy::Strict(config) = self.policy {
             let bytes = datagrams.iter().map(Vec::len).sum::<usize>();
             self.make_room(bytes, config.max_queue_bytes);
@@ -304,7 +325,6 @@ impl Pacer {
                 self.strict_credit_bytes = 0;
                 self.strict_remainder = 0;
             }
-            self.last_frame += 1;
             for datagram in datagrams {
                 let departure_id = wire_departure_id(&datagram);
                 self.queued_bytes = self.queued_bytes.saturating_add(datagram.len());
@@ -316,11 +336,13 @@ impl Pacer {
             return;
         }
 
-        self.frame_interval_us = frame_interval_us;
         self.wake(now_us);
         for datagram in datagrams {
             self.queued_bytes = self.queued_bytes.saturating_add(datagram.len());
-            self.queue.push_back(QueuedDatagram::new(datagram, 0, DatagramClass::Media));
+            self.queue.push_back(QueuedDatagram {
+                frame: self.last_frame,
+                ..QueuedDatagram::new(datagram, 0, DatagramClass::Media)
+            });
         }
         self.set_rate(target_bps);
     }
@@ -594,7 +616,7 @@ impl Pacer {
             return self.due_strict(now_us);
         }
 
-        let mut out = Vec::new();
+        let mut out = self.take_control();
         if self.queue.is_empty() {
             return out;
         }
@@ -608,6 +630,7 @@ impl Pacer {
             self.budget_bytes -= datagram.datagram.len() as f64;
             self.queued_bytes = self.queued_bytes.saturating_sub(datagram.datagram.len());
             self.count_departure(datagram.class);
+            self.started_frame = self.started_frame.max(datagram.frame);
             out.push(datagram.into_public());
         }
         if self.queue.is_empty() {
@@ -626,17 +649,14 @@ impl Pacer {
         }
     }
 
+    fn take_control(&mut self) -> Vec<PacedDatagram> {
+        self.control_queued_bytes = 0;
+        self.control_queue.drain(..).map(QueuedDatagram::into_public).collect()
+    }
+
     fn due_strict(&mut self, now_us: u64) -> Vec<PacedDatagram> {
-        let mut out = Vec::new();
-
-        // Control is deliberately bounded and never consumes the strict wire
-        // bucket. Drain it first so input/handshake remains responsive.
-        while let Some(datagram) = self.control_queue.pop_front() {
-            self.control_queued_bytes =
-                self.control_queued_bytes.saturating_sub(datagram.datagram.len());
-            out.push(datagram.into_public());
-        }
-
+        // Control is bounded and never consumes the strict wire bucket.
+        let mut out = self.take_control();
         if self.queue.is_empty() {
             return out;
         }
@@ -713,10 +733,10 @@ impl Pacer {
     /// strict rate has no budgeted progress). Control traffic is immediately
     /// due in strict mode and is bounded by `max_control_bytes`.
     pub fn next_deadline_us(&self) -> Option<u64> {
+        if !self.control_queue.is_empty() {
+            return Some(self.strict_last_us.unwrap_or(0));
+        }
         if let PacerPolicy::Strict(config) = self.policy {
-            if !self.control_queue.is_empty() {
-                return Some(self.strict_last_us.unwrap_or(0));
-            }
             let head = self.queue.front()?.datagram.len() as u64;
             let last = self.strict_last_us?;
             if self.strict_credit_bytes >= head {
