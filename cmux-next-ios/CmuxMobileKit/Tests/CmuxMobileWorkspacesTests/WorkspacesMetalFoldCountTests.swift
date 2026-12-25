@@ -52,7 +52,7 @@ import UIKit
         return model
     }
 
-    private func header(_ list: ListView) throws -> ListVisibleRow {
+    private func header(_ list: MetalListView) throws -> ListVisibleRow {
         try #require(list.engine.lastFrame.rows.first { $0.id == "group.g" })
     }
 
