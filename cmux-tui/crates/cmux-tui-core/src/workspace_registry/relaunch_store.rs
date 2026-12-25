@@ -26,7 +26,8 @@
 //!   again: the marker line only names it. It is not copied into the closed
 //!   history: reopen never runs a command again, so it has no use there.
 //! - `env`: values of the named keys in [`ENV_KEYS`] only, minus any key that
-//!   names a secret ([`names_secret`]).
+//!   names a secret ([`names_secret`]), and a classic import's history file
+//!   until a shell printed it ([`REPLAY_FILE_KEY`]).
 //! - `title`: the title the terminal showed last (`shown_title.rs`).
 //! - `agent` (`{harness, session_id, args?, env?}`: the session
 //!   the terminal's agent CLI runs, from its hooks, and how that CLI was
@@ -102,7 +103,19 @@ pub(crate) fn names_secret(key: &str) -> bool {
     SECRET_WORDS.iter().any(|word| key.contains(word))
 }
 
-fn keeps_env_key(key: &str) -> bool {
+/// The history file of a terminal imported from classic cmux: its shell prints
+/// it above its first prompt, then removes it. While it is there it was not
+/// printed, so a shell that takes the first one's place prints it instead.
+pub(crate) const REPLAY_FILE_KEY: &str = "CMUX_RESTORE_SCROLLBACK_FILE";
+
+fn keeps_env(key: &str, value: &str) -> bool {
+    if key == REPLAY_FILE_KEY {
+        let file = Path::new(value);
+        let folder = file.parent().and_then(Path::file_name);
+        return file.is_absolute()
+            && folder.is_some_and(|folder| folder == "cmux-next-scrollback")
+            && file.is_file();
+    }
     ENV_KEYS.contains(&key) && !names_secret(key)
 }
 
@@ -154,7 +167,8 @@ impl RelaunchRecord {
                 stored_argv(argv),
             ),
         };
-        let mut env = env.iter().filter(|(key, _)| keeps_env_key(key)).cloned().collect::<Vec<_>>();
+        let mut env =
+            env.iter().filter(|(key, value)| keeps_env(key, value)).cloned().collect::<Vec<_>>();
         env.sort();
         env.dedup_by(|later, earlier| later.0 == earlier.0);
         Self { cwd: cwd.and_then(absolute), kind, shell_path, program, argv, env }
@@ -404,7 +418,7 @@ impl WorkspaceRegistry {
             .as_object()
             .into_iter()
             .flatten()
-            .filter(|(key, _)| keeps_env_key(key))
+            .filter(|(key, value)| value.as_str().is_some_and(|value| keeps_env(key, value)))
             .filter_map(|(key, value)| value.as_str().map(|value| (key.clone(), value.into())))
             .collect();
         let agent = agent
@@ -449,7 +463,9 @@ impl WorkspaceRegistry {
                 let non_interactive = matches!(start, AgentStart::NonInteractive)
                     || stored.as_ref().is_some_and(|agent| agent[NON_INTERACTIVE] == true);
                 let kept = match start {
-                    AgentStart::Launch(launch) => Some(launch.clone()),
+                    AgentStart::Launch(launch) | AgentStart::Pending(launch) => {
+                        Some(launch.clone())
+                    }
                     _ => stored.as_ref().and_then(stored_agent_launch),
                 };
                 let mut record = json!({"harness": harness, "session_id": session_id});
@@ -470,6 +486,9 @@ impl WorkspaceRegistry {
                                 .collect(),
                         ),
                     );
+                }
+                if matches!(start, AgentStart::Pending(_)) {
+                    record[PENDING] = json!(true);
                 }
                 Some(record.to_string())
             }
@@ -498,12 +517,53 @@ pub(crate) enum AgentStart<'a> {
     Launch(&'a AgentLaunch),
     /// A non-interactive run (`claude -p`, `codex exec`): nothing to resume.
     NonInteractive,
+    /// A session imported from classic cmux, started like this, whose resume
+    /// is not typed yet.
+    Pending(&'a AgentLaunch),
 }
+
+/// The agent record field of [`AgentStart::Pending`]. The session's own hooks
+/// write a record without it.
+const PENDING: &str = "pending";
 
 /// The agent record field that marks a non-interactive run's session.
 const NON_INTERACTIVE: &str = "non_interactive";
 
 impl WorkspaceRegistry {
+    /// Whether the agent session of terminal `terminal_id` (its host id)
+    /// waits for its first resume ([`AgentStart::Pending`]).
+    pub(crate) fn relaunch_agent_is_pending(&self, terminal_id: &str) -> anyhow::Result<bool> {
+        let agent = self
+            .connection
+            .get()
+            .query_row(
+                "SELECT agent_json FROM terminal_relaunch WHERE terminal_id = ?1",
+                [terminal_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+        let agent = agent.and_then(|agent| serde_json::from_str::<Value>(&agent).ok());
+        Ok(agent.is_some_and(|agent| agent[PENDING] == true))
+    }
+
+    /// The resume of terminal `terminal_public_id`'s session was typed: it is
+    /// an ordinary record from now on. What its hooks wrote since stays.
+    pub(crate) fn settle_pending_relaunch_agent(
+        &mut self,
+        terminal_public_id: &str,
+    ) -> anyhow::Result<()> {
+        self.connection.get().execute(
+            "UPDATE terminal_relaunch SET agent_json = json_remove(agent_json, '$.pending')
+             WHERE terminal_id = (
+               SELECT terminal_id FROM resource_terminals
+               WHERE public_id = ?1 AND deleted_revision IS NULL
+             ) AND json_extract(agent_json, '$.pending')",
+            [terminal_public_id],
+        )?;
+        Ok(())
+    }
+
     /// The agent record stored for `harness` session `session_id` of terminal
     /// `terminal_public_id`, if that is the session its record names.
     fn stored_agent_of(
@@ -538,7 +598,10 @@ fn stored_agent_launch(agent: &Value) -> Option<AgentLaunch> {
     let args =
         args.iter().map(|arg| arg.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()?;
     if !resumable_harness(harness) {
-        return None;
+        // Only an import records a launch of another CLI: its fixed resume
+        // command, with no flags.
+        return cmux_classic_import::model::terminal_resume(harness)
+            .map(|_| AgentLaunch::default());
     }
     let args = kept_agent_args(harness, &args);
     let env = account_env_key(harness)
@@ -598,7 +661,7 @@ pub(crate) fn replay(tab: &Value) -> (Option<String>, Vec<(String, String)>) {
         env.get("TERMINFO").and_then(Value::as_str).is_none_or(|path| Path::new(path).is_dir());
     let env = env
         .into_iter()
-        .filter(|(key, _)| keeps_env_key(key))
+        .filter(|(key, value)| value.as_str().is_some_and(|value| keeps_env(key, value)))
         .filter(|(key, _)| key != "TERMINFO" || terminfo_usable)
         .filter(|(key, _)| key != "TERM" || terminfo_usable)
         .filter_map(|(key, value)| value.as_str().map(|value| (key, value.to_string())))

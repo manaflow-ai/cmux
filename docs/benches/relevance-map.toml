@@ -739,7 +739,7 @@ budget = "machine ready after create p95 at most 10,000 ms; resume availability 
 name = "Cloud sign-in"
 # Zero re-login in Cloud chat (goal cloud-zero-login).
 paths = [
-  "Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextCloud",
   "Packages/Shared/CmuxAuthRuntime",
 ]
 benches = ["cloud-chat-pro-no-relogin"]
@@ -2040,9 +2040,6 @@ name = "swift:CmuxNextCloud"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextCloud/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextCloudTests"]
 
-[[unit]]
-name = "swift:CmuxNextCloudCredentials"
-paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials/**"]
 
 [[unit]]
 name = "swift:CmuxNextCloudUI"
@@ -6893,28 +6890,8 @@ name = "Assets.xcassets:AppIconComposerLight.imageset"
 paths = ["Assets.xcassets/AppIconComposerLight.imageset/**"]
 
 [[unit]]
-name = "Assets.xcassets:AppIconDark.imageset"
-paths = ["Assets.xcassets/AppIconDark.imageset/**"]
-
-[[unit]]
-name = "Assets.xcassets:AppIconDebug.imageset"
-paths = ["Assets.xcassets/AppIconDebug.imageset/**"]
-
-[[unit]]
-name = "Assets.xcassets:AppIconLight.imageset"
-paths = ["Assets.xcassets/AppIconLight.imageset/**"]
-
-[[unit]]
 name = "Assets.xcassets:AppIconMono.imageset"
 paths = ["Assets.xcassets/AppIconMono.imageset/**"]
-
-[[unit]]
-name = "Assets.xcassets:AppIconNightly.imageset"
-paths = ["Assets.xcassets/AppIconNightly.imageset/**"]
-
-[[unit]]
-name = "Assets.xcassets:AppIconRC.imageset"
-paths = ["Assets.xcassets/AppIconRC.imageset/**"]
 
 [[unit]]
 name = "Assets.xcassets:AppIconTinted.imageset"

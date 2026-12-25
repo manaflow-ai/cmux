@@ -194,7 +194,7 @@ def swift(data):
     return """// Follows {src}: change the JSON first, then this copy;
 // scripts/cmux-next/check-surface-roles.py fails when the two differ.
 
-public import CoreGraphics
+import CoreGraphics
 
 /// The overlay surface roles: every popover, menu, card, toast, sheet and tooltip is one of these,
 /// native and web (the webviews' `--surface-<role>-*`). Glass, never opaque: each role is glass, and

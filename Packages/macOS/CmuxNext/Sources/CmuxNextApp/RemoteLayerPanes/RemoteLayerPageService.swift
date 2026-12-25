@@ -33,7 +33,7 @@ final class RemoteLayerPageService: InternalPageProvider, DaemonTabPage {
         // A helper's notification goes as `cmux notify`'s, on its tab (PROTOCOL.md, "Notifications and badges").
         panes.onNotify = { [weak services] key, name, title, body in guard let services else { return }; let pane = services.paneController(showingTab: key), note = RemoteLayerPanes.notification(name: name, title: title, body: body), surface = pane.flatMap { pane in services.pages.stripID(showing: key, in: pane).flatMap(pane.tab) }?.surface
             (pane?.daemon ?? services.daemon).send("helper notification") { _ = try await $0.notify(title: note.title, body: note.body, surface: surface, source: "cli") } }
-        panes.tabLink = { [weak services] in services?.linkText(DeepLink(.tab($0))) }
+        panes.openLink = { LinkRouter.shared.open($0, background: $1, source: LinkRouter.shared.sourceTab($2)) }; panes.tabLink = { [weak services] in services?.linkText(DeepLink(.tab($0))) }
         panes.isIncognito = { [weak services] key, workspace in guard let services else { return true }; return workspace.map(services.windows.isIncognito(workspace:)) ?? services.pages.windows[key].map { services.windows.isIncognito(window: $0.state.id) } ?? true }
         panes.findTabs = RemoteLayerPanes.findTabs(link: services.daemon.cloudAPILink)
         panes.prompt.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }

@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
 /// people to be able to reposition the images easily. the fast-actions need to be most accessible."):
 /// the Swift mirror matches the table the Rust spec writes, Adjust Background…'s gestures move and
 /// zoom as they should, and the art view draws a placement and gets its own look back without one.
+@Suite(.closesItsWindows)
 struct BackdropPlacementMathTests {
     struct Case: Decodable {
         let image: [Double]

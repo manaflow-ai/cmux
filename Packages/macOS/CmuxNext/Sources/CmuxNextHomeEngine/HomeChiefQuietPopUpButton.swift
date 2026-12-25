@@ -15,6 +15,26 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
     static let pillHeight: CGFloat = 26
     static let controlHeight: CGFloat = pillHeight + pillInset * 2
     static let leadingPadding: CGFloat = 9
+    private static let rightTruncatingStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .right
+        style.lineBreakMode = .byTruncatingTail
+        return style
+    }()
+    private static let darkControlShadow: NSShadow = {
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.32) // colour-allow: subtle black control drop shadow matching V3 --control-shadow
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        shadow.shadowBlurRadius = 2
+        return shadow
+    }()
+    private static let lightControlShadow: NSShadow = {
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.08) // colour-allow: subtle black control drop shadow matching V3 --control-shadow
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        shadow.shadowBlurRadius = 2
+        return shadow
+    }()
     static let textChevronGap: CGFloat = 5
     static let chevronSide: CGFloat = 12
     static let trailingPadding: CGFloat = 5
@@ -150,11 +170,7 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
             let path = NSBezierPath(roundedRect: pillRect, xRadius: radius, yRadius: radius)
             // Tactile drop shadow matching V3 `--control-shadow` (`0 1px 2px`).
             NSGraphicsContext.saveGraphicsState()
-            let shadow = NSShadow()
-            shadow.shadowColor = NSColor.black.withAlphaComponent(isDarkTheme ? 0.32 : 0.08) // colour-allow: subtle black control drop shadow matching V3 --control-shadow
-            shadow.shadowOffset = NSSize(width: 0, height: -1)
-            shadow.shadowBlurRadius = 2
-            shadow.set()
+            (isDarkTheme ? Self.darkControlShadow : Self.lightControlShadow).set()
             fill.setFill()
             path.fill()
             NSGraphicsContext.restoreGraphicsState()
@@ -194,13 +210,10 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
         let text = shownTitle
         guard !text.isEmpty else { return }
         let font = self.font ?? Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
-        let style = NSMutableParagraphStyle()
-        style.alignment = .right
-        style.lineBreakMode = .byTruncatingTail
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: titleInk,
-            .paragraphStyle: style,
+            .paragraphStyle: Self.rightTruncatingStyle,
         ]
         let trailing = Self.textChevronGap + Self.chevronSide + Self.trailingPadding
         let textRect = NSRect(

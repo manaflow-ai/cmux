@@ -1,10 +1,10 @@
 import CCmuxScreenKit
-import CmuxVNC
+public import CmuxVNC
 import CmuxVNCDemoServer
-import CmuxVNCWebRTC
-import CoreGraphics
-import Foundation
-import Observation
+public import CmuxVNCWebRTC
+public import CoreGraphics
+public import Foundation
+public import Observation
 import QuartzCore
 
 /// One live session to a computer's screen: connection state, input, quality

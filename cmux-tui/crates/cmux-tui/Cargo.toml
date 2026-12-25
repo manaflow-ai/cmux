@@ -125,6 +125,7 @@ cmux-cas = { path = "../cmux-cas", default-features = false, features = ["store"
 cmux-usage-patterns.workspace = true
 # `cmux ext dev`: the manifest validator the daemon runs, and the folder watch.
 cmux-app-manifest.workspace = true
+cmux-embed.workspace = true
 notify.workspace = true
 # `cmux agent hooks` and the hook paths the Claude wrapper reads.
 cmux-tui-hooks.workspace = true
@@ -163,7 +164,7 @@ libc.workspace = true
 cmux-tui-platform.workspace = true
 fs4.workspace = true
 smallvec.workspace = true
-zeroize.workspace = true
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 terminput.workspace = true
 terminput-crossterm.workspace = true
 parking_lot.workspace = true
@@ -257,7 +258,7 @@ cmux-rollout.workspace = true
 # helper's designated requirement, as the share host's staging checks it (cli/app/try_cmd/helper.rs).
 cmux-signed-bundle.workspace = true
 # Reads the enclosing app bundle's Info.plist (app_identity.rs).
-plist = "1.10"
+plist = { version = "1.10", default-features = false }
 cmux-host-budget.workspace = true
 cmux-proxy.workspace = true
 cmux-remote = { workspace = true, features = ["workspace", "ssh-artifacts"] }

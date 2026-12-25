@@ -55,6 +55,30 @@ import Testing
         }
     }
 
+    /// Buttons that do not fit on one line stack across the whole card, under the icon, each title in its button's
+    /// center. Before, they stacked in the text's column beside the icon, with the titles pushed left by their keycaps.
+    @Test func buttonsThatDoNotFitStackCenteredInTheCard() throws {
+        let icon = try #require(NSImage(size: NSSize(width: 8, height: 8), flipped: false) { $0.fill(); return true }.tiffRepresentation)
+        let spec = CmuxDialogSpec(title: "Cannot Connect", lines: ["The machine did not answer."], buttons: [
+            .cancel(), CmuxDialogButton(id: "long", title: "A choice whose words need most of the line"),
+            CmuxDialogButton(id: "retry", title: "Retry", role: .default),
+        ], icon: icon)
+        let (view, window) = Self.laidOut(spec)
+        defer { window.close() }
+        let card = view.convert(view.bounds, to: nil)
+        for id in ["retry", "long", "cancel"] {
+            let button = try #require(view.buttonView(id))
+            let frame = button.convert(button.bounds, to: nil)
+            #expect(abs(frame.midX - card.midX) <= 0.5, "\(id) \(frame) is off the center of \(card)")
+            #expect(abs(frame.width - (card.width - CmuxDialogMetrics.cardPadding * 2)) <= 0.5)
+            let title = button.attributedTitle
+            #expect(title.length > 0 && title.attribute(.kern, at: title.length - 1, effectiveRange: nil) == nil, "\(id)'s title is pushed left")
+        }
+        let image = try #require(Self.views(under: view).first { $0 is NSImageView && $0.frame.width == CmuxDialogMetrics.iconSize })
+        let retry = try #require(view.buttonView("retry"))
+        #expect(image.convert(image.bounds, to: nil).minY >= retry.convert(retry.bounds, to: nil).maxY, "the icon runs into the buttons")
+    }
+
     /// One clear primary (the accent fill, Return), the Always Allow choices as secondary grays with no key, and Deny
     /// as quiet red text with Escape: never a filled red block.
     @Test func oneFilledPrimaryAndAQuietDeny() throws {
@@ -184,6 +208,7 @@ import Testing
 /// A floating dialog never stays up with no content (Lawrence 2026-11-17, a stuck empty glass card): a card with no
 /// title and no lines is not shown, and showing one hides the panel.
 @MainActor
+@Suite(.closesItsWindows)
 struct CmuxFloatingDialogNeverEmptyTests {
     @Test func anEmptyCardIsNeverShown() {
         let panel = CmuxFloatingDialogPanel(identifier: "test.empty")

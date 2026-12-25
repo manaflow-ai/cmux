@@ -87,6 +87,7 @@ import base64
 import collections
 import contextlib
 import datetime as dt
+import fcntl
 import fnmatch
 import hashlib
 import http.server
@@ -366,6 +367,11 @@ def prune_missing_workspace_artifacts(pkg: Path) -> list[str]:
     os.replace(tmp, ws)
     return pruned
 SHOOT_SECONDS = 180
+# How long a shoot waits for another worker process on the same state (Worker.swift_tree_held), under PEER_SECONDS.
+TREE_WAIT_S = 5 * 60
+# In shots/swift/SHA/: the commit the tree was on when these shots were built. Shots without it, or naming another
+# commit, are not SHA's (Worker._swift_cached).
+BUILT_SHA = "built-sha"
 # A peer's /shoot: its fetch, checkout, incremental build and shoot of one side (a cold build answers past it, and that
 # look names the timeout; the next push finds the Mac's .build warm).
 PEER_SECONDS = 10 * 60
@@ -900,17 +906,33 @@ class Gallery:
         *.gallery.ts(x), else the file's first)."""
         ids = set()
         root = self.tree / "webviews" / "src"
-        for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d != "node_modules"]
-            for name in filenames:
-                if not re.search(r"\.gallery\.tsx?$", name):
-                    continue
-                with _suppress():
-                    text = (Path(dirpath) / name).read_text(errors="replace")
-                    at = text.find("export default")
-                    m = (ENTRY_ID.search(text[at:]) if at >= 0 else None) or ENTRY_ID.search(text)
-                    if m:
-                        ids.add(m.group(1))
+        if not root.is_dir():
+            return ids
+        stack = [os.fspath(root)]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name != "node_modules":
+                                    stack.append(entry.path)
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith((".gallery.ts", ".gallery.tsx")):
+                            continue
+                        with _suppress():
+                            with open(entry.path, "r", encoding="utf-8", errors="replace") as fh:
+                                text = fh.read()
+                            at = text.find("export default")
+                            m = (ENTRY_ID.search(text[at:]) if at >= 0 else None) or ENTRY_ID.search(text)
+                            if m:
+                                ids.add(m.group(1))
+            except OSError:
+                pass
         return ids
 
     def install(self) -> bool:
@@ -1471,6 +1493,28 @@ class Worker:
         return bool(out.strip())
 
     # The Swift shell.
+    @contextlib.contextmanager
+    def swift_tree_held(self, wait: float | None = None):
+        """The Swift tree and its .build, this process's alone from checkout to shot. swift_lock covers one process's
+        threads, but each standby `shoot` is a process of its own on one --state, and one whose asker gave up keeps
+        running beside the next. On 2026-12-24 two overlapped: the second's checkout moved the tree under the first's
+        build, and both commits got the second's picture. The kernel drops the lock when its holder exits."""
+        wait = TREE_WAIT_S if wait is None else wait
+        deadline = time.monotonic() + wait
+        with open(self.state / "swift-tree.lock", "a") as held:
+            while True:
+                try:
+                    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise LookError(f"another shoot held the Swift tree for {int(wait)} s: no picture") from None
+                    time.sleep(0.1)
+            yield
+
+    def tree_sha(self) -> str:
+        return git(self.swift_tree, "rev-parse", "HEAD")
+
     def shell_binary(self, product: str = SHELL_PRODUCT) -> Path:
         pkg = self.swift_tree / SHELL_PACKAGE
         out = run(["swift", "build", *SWIFT_BUILD_FLAGS, "--product", product, "--show-bin-path"], cwd=pkg, timeout=120,
@@ -1497,6 +1541,8 @@ class Worker:
             cold = True
         bound = COLD_BUILD_SECONDS if cold else BUILD_SECONDS
         log(f"swift build {product}{' (cold)' if cold else ''}: starting, bound {bound} s")
+        # The last commit's binary goes first, so the one that is shot was linked by this build or there is none.
+        (pkg / ".build" / "debug" / product).unlink(missing_ok=True)
         began = time.monotonic()
         run(["swift", "build", *SWIFT_BUILD_FLAGS, "--product", product], cwd=pkg,
             timeout=bound, what=f"the {product} swift build")
@@ -1551,6 +1597,8 @@ class Worker:
         out.mkdir(parents=True)
         pkg = self.swift_tree / SHELL_PACKAGE
         binary = self.shell_binary(product)
+        if not binary.is_file():
+            raise LookError(f"the {product} swift build left no binary: no picture")
         try:
             done = subprocess.run([str(binary), "--shoot", str(out), "--scene", ",".join(scenes),
                                    "--appearance", ",".join(SWIFT_APPEARANCES)], cwd=pkg,
@@ -1579,45 +1627,64 @@ class Worker:
         if want:
             fresh = cache.with_name(f".{sha}.{os.getpid()}.{threading.get_ident()}")
             if self.swift_peer and not self.swift_on:
-                shots = self.peer_shoot(sha, want, fresh, branch)
+                merged = self.keep_swift(cache, fresh, self.peer_shoot(sha, want, fresh, branch))
             else:
-                self.ensure_tree(self.swift_tree, SWIFT_SPARSE, sha)
-                if any(s in SHELL_SCENES for s in want):
-                    self.build_shell()
-                shots = self.shoot_shell(want, fresh)
-            merged = self._merge_appearance_shots(self._swift_cached(cache), shots)
-            cache.mkdir(parents=True, exist_ok=True)
-            for scene, names in shots.items():
-                for name in self.appearance_shots(names).values():
-                    os.replace(fresh / name, cache / name)
-            (cache / "index.json").write_text(json.dumps(merged))
-            shutil.rmtree(fresh, ignore_errors=True)
+                with self.swift_tree_held():
+                    self.ensure_tree(self.swift_tree, SWIFT_SPARSE, sha)
+                    if any(s in SHELL_SCENES for s in want):
+                        self.build_shell()
+                    shots = self.shoot_shell(want, fresh)
+                    built = self.tree_sha()
+                    if built != sha:
+                        shutil.rmtree(fresh, ignore_errors=True)
+                        raise LookError(f"the Swift tree was on {built[:12]} after the shoot of {sha[:12]}: no picture")
+                    merged = self.keep_swift(cache, fresh, shots)
             have = {s: {appearance: cache / name for appearance, name in names.items()}
                     for s, names in merged.items() if s in scenes}
         return have
 
+    def keep_swift(self, cache: Path, fresh: Path, shots: dict) -> dict:
+        """SHOTS, shot into FRESH from CACHE's commit, moved into CACHE: its index. BUILT_SHA is written last, so an
+        index from before it is never vouched for."""
+        merged = self._merge_appearance_shots(self._swift_cached(cache), shots)
+        cache.mkdir(parents=True, exist_ok=True)
+        for names in shots.values():
+            for name in self.appearance_shots(names).values():
+                os.replace(fresh / name, cache / name)
+        (cache / "index.json").write_text(json.dumps(merged))
+        (cache / BUILT_SHA).write_text(cache.name + "\n")
+        shutil.rmtree(fresh, ignore_errors=True)
+        return merged
+
     def peer_shoot(self, sha: str, scenes: list[str], out: Path, branch: str | None = None) -> dict:
-        """The --swift-peer Mac's shell shots of SCENES at SHA, written into OUT; {scene: file} as shoot_shell."""
+        """The --swift-peer Mac's shell shots of SCENES at SHA, written into OUT; {scene: file} as shoot_shell. An
+        answer that does not say its pictures were built from SHA is refused."""
         if out.exists():
             shutil.rmtree(out)
         out.mkdir(parents=True)
+        doc = self.peer_doc(sha, scenes, branch)
+        if doc.get("shots") and doc.get("built_sha") != sha:
+            raise LookError(f"the Swift peer's pictures are of {str(doc.get('built_sha') or 'an unnamed commit')[:40]}, "
+                            f"not {sha[:12]}: none kept")
+        return self._peer_shots(doc, scenes, out)
+
+    def peer_doc(self, sha: str, scenes: list[str], branch: str | None) -> dict:
         if self.swift_peer == PULL:
             job = {"sha": sha, "scenes": scenes, "branch": branch}
             if self.swift_reach and not self.pulls.fresh():
-                return self._peer_shots(self.reach_shoot(job), scenes, out)
-            return self._peer_shots(self.pulls.ask(job), scenes, out)
+                return self.reach_shoot(job)
+            return self.pulls.ask(job)
         body = json.dumps({"sha": sha, "scenes": scenes, "branch": branch}).encode()
         request = urllib.request.Request(self.swift_peer.rstrip("/") + "/shoot", data=body,
                                          headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(request, timeout=PEER_SECONDS) as answer:
-                doc = json.loads(answer.read())
+                return json.loads(answer.read())
         except urllib.error.HTTPError as err:
             raise LookError(f"the Swift peer {self.swift_peer} answered {err.code}: "
                             f"{tail(err.read().decode(errors='replace'))}") from None
         except (OSError, ValueError) as err:
             raise LookError(f"the Swift peer {self.swift_peer} did not answer: {err}") from None
-        return self._peer_shots(doc, scenes, out)
 
     def reach_shoot(self, job: dict) -> dict:
         """--swift-reach: run the standby command with the ask as base64 JSON; its last JSON line is the answer."""
@@ -1680,7 +1747,9 @@ class Worker:
         self.fetch(ask["sha"], branches=(branch,))
         with self.swift_lock:
             shots = self.swift_side(ask["sha"], scenes)
-        return {"sha": ask["sha"], "shots": {s: {appearance: base64.b64encode(Path(f).read_bytes()).decode()
+        # swift_side keeps only shots whose build was checked against the ask, and says so in BUILT_SHA.
+        built = self._built_sha(self.shot_dir("swift", ask["sha"]))
+        return {"sha": ask["sha"], "built_sha": built, "shots": {s: {appearance: base64.b64encode(Path(f).read_bytes()).decode()
                                                    for appearance, f in self.appearance_shots(names).items()}
                                                for s, names in shots.items()}}
 
@@ -1737,8 +1806,17 @@ class Worker:
             return {"system": shots}
         return {}
 
+    @staticmethod
+    def _built_sha(cache: Path) -> str | None:
+        try:
+            return (cache / BUILT_SHA).read_text().strip()
+        except OSError:
+            return None
+
     @classmethod
     def _swift_cached(cls, cache: Path) -> dict:
+        if cls._built_sha(cache) != cache.name:
+            return {}  # shot before builds were tied to their commit: it may show another one's
         try:
             index = json.loads((cache / "index.json").read_text())
         except (OSError, ValueError):
@@ -2149,7 +2227,7 @@ class Worker:
         prune_transforms(self.content, CONTENT_CACHE_MB)  # the content cache by the same rule (hits touch their file)
         if swift:
             try:
-                with stages("swift"):
+                with stages("swift"), self.swift_tree_held():
                     self.ensure_tree(self.swift_tree, SWIFT_SPARSE, tip)
                     self.build_shell(cold=True)
             except LookError as err:
@@ -2165,7 +2243,8 @@ class Worker:
                     errors.append(f"swift {product}: skipped: {slow}")
                     continue
                 try:
-                    with stages(f"swift_{product}"):
+                    with stages(f"swift_{product}"), self.swift_tree_held():
+                        self.ensure_tree(self.swift_tree, SWIFT_SPARSE, tip)  # a shoot may have moved it in between
                         self.build_shell(cold=True, product=product)
                 except LookError as err:
                     errors.append(f"swift {product}: {err}")
@@ -2296,7 +2375,7 @@ class Worker:
     def note_queued(self, req: dict, received: float) -> None:
         if req.get("branch"):
             with self.newest_lock:
-                if received >= self.newest.get(req["branch"], (0.0, ""))[0]:
+                if received >= self.newest.get(req["branch"], (float("-inf"), ""))[0]:
                     self.newest[req["branch"]] = (received, req["head_sha"])
 
     def superseded_by(self, req: dict, received: float, now: float | None = None) -> str | None:
@@ -2306,7 +2385,7 @@ class Worker:
         if not req.get("branch") or now - received <= SUPERSEDE_AGE_S:
             return None
         with self.newest_lock:
-            at, head = self.newest.get(req["branch"], (0.0, ""))
+            at, head = self.newest.get(req["branch"], (float("-inf"), ""))  # monotonic() starts near 0 at boot
         return head if at > received and head != req["head_sha"] else None
 
     def look(self, req: dict, received: float | None = None) -> dict:
@@ -2783,11 +2862,22 @@ def prune_transforms(folder: Path, cap_mb: int = TRANSFORM_CACHE_MB) -> int:
     if not folder.is_dir():
         return 0
     rows = []
-    for dirpath, _, filenames in os.walk(folder):
-        for name in filenames:
-            with _suppress():
-                st = (Path(dirpath) / name).stat()
-                rows.append((st.st_mtime, st.st_size, Path(dirpath) / name))
+    stack = [os.fspath(folder)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                            continue
+                        st = entry.stat(follow_symlinks=True)
+                        rows.append((st.st_mtime, st.st_size, Path(entry.path)))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     total = sum(r[1] for r in rows)
     if total <= cap_mb << 20:
         return 0

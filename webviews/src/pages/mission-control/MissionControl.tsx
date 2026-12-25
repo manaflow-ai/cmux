@@ -1,6 +1,7 @@
 // Mission control's grid (model.ts): a scroller of session tiles that mounts only the rows near the
 // viewport, between a sized stage that keeps the scroll bar true. Each tile reads its own entry, never
 // the list, so a change to one session re-renders one tile.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Button } from "../../ui/Button";
 import { Spinner } from "../../agent-session/acpmux/conversation/icons";
@@ -125,11 +126,10 @@ export function MissionControl({
     };
     measure();
     node.addEventListener("scroll", schedule, { passive: true });
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
-    observer?.observe(node);
+    const stopResize = observeElementResize(node, schedule);
     return () => {
       node.removeEventListener("scroll", schedule);
-      observer?.disconnect();
+      stopResize();
       if (frame) cancelAnimationFrame(frame);
     };
   }, []);

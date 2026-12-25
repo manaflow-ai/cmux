@@ -13,18 +13,20 @@ export const TEXT_CARD_WRAP_CHARS = 480;
 /// The first `lines` lines of `text` as the card draws them: leading blank lines skipped, each line
 /// cut to `chars` and its trailing space dropped. Reads only as far as it needs, so a paste of a
 /// megabyte costs the card no more than a short one.
+const PREVIEW_LINE_BREAK = new RegExp(PASTE_LINE_BREAK);
+
 export function textPreview(text: string, lines = TEXT_CARD_LINES, chars = TEXT_CARD_LINE_CHARS): string {
   const out: string[] = [];
   let at = 0;
-  const breaks = new RegExp(PASTE_LINE_BREAK);
   while (at < text.length && out.length < lines) {
-    breaks.lastIndex = at;
-    const found = breaks.exec(text);
+    PREVIEW_LINE_BREAK.lastIndex = at;
+    const found = PREVIEW_LINE_BREAK.exec(text);
     const stop = found ? found.index : text.length;
     const line = text.slice(at, Math.min(stop, at + chars)).replace(/\s+$/, "");
     if (out.length || line.trim()) out.push(line);
     at = found ? stop + found[0].length : text.length;
   }
+  PREVIEW_LINE_BREAK.lastIndex = 0;
   return out.join("\n");
 }
 

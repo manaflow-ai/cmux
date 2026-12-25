@@ -123,7 +123,7 @@ pub struct Turn {
     /// Notes logged since the message (why work ended).
     notes: Vec<String>,
     /// Tool calls started, not yet answered.
-    open_tools: Vec<String>,
+    open_tools: std::collections::VecDeque<String>,
     tools: u64,
 }
 
@@ -208,16 +208,13 @@ impl Turn {
                     "tool" => {
                         self.tools += 1;
                         let id = format!("unii-tool-{}", self.tools);
-                        self.open_tools.push(id.clone());
+                        self.open_tools.push_back(id.clone());
                         let title =
                             text.lines().next().unwrap_or("tool").chars().take(120).collect();
                         vec![Out::ToolStart { id, title }]
                     }
-                    "echo" => match self.open_tools.first().cloned() {
-                        Some(id) => {
-                            self.open_tools.remove(0);
-                            vec![Out::ToolDone { id, text: text.to_owned() }]
-                        }
+                    "echo" => match self.open_tools.pop_front() {
+                        Some(id) => vec![Out::ToolDone { id, text: text.to_owned() }],
                         None => Vec::new(),
                     },
                     "note" => {

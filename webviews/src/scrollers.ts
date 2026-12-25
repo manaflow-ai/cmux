@@ -16,6 +16,8 @@
 //
 // Libraries with their own scrollers (Monaco, @pierre/diffs, @pierre/trees) follow the same rule: hidden at rest and on hover, shown while scrolling.
 
+import { observeRootAttributes } from "./ui/rootAttributeObserver";
+import { observeElementsResize } from "./ui/sharedResizeObserver";
 export type ScrollerStyle = "overlay" | "legacy";
 
 /** On a scrolling element until `SCROLLING_HIDE_MS` after its last scroll. */
@@ -168,11 +170,10 @@ export function followShownScrollerFade(
   };
   const marks = new view.MutationObserver(fade);
   marks.observe(element, { attributes: true, attributeFilter: [SCROLLING_ATTRIBUTE, NEAR_ATTRIBUTE] });
-  const fadeSetting = new view.MutationObserver(fade);
-  fadeSetting.observe(root, { attributes: true, attributeFilter: [SCROLLER_FADE_ATTRIBUTE] });
+  const stopFadeSetting = observeRootAttributes(element.ownerDocument, [SCROLLER_FADE_ATTRIBUTE], fade);
   return () => {
     marks.disconnect();
-    fadeSetting.disconnect();
+    stopFadeSetting();
     settle();
     if (nearMotion === "thin") element.style.removeProperty("--cmux-shown-scroller-near-border");
   };
@@ -185,15 +186,19 @@ export function scrollerStyle(root: Element | null = globalThis.document?.docume
 
 /** Calls `onChange` when the host changes the style. Returns the stop function. */
 export function onScrollerStyleChange(onChange: (style: ScrollerStyle) => void, root: Element): () => void {
-  const view = root.ownerDocument.defaultView;
-  if (!view?.MutationObserver) return () => {};
   let last = scrollerStyle(root);
-  const observer = new view.MutationObserver(() => {
+  const check = () => {
     const next = scrollerStyle(root);
     if (next === last) return;
     last = next;
     onChange(next);
-  });
+  };
+  if (root === root.ownerDocument?.documentElement) {
+    return observeRootAttributes(root.ownerDocument, ["data-scrollers"], check);
+  }
+  const view = root.ownerDocument.defaultView;
+  if (!view?.MutationObserver) return () => {};
+  const observer = new view.MutationObserver(check);
   observer.observe(root, { attributes: true, attributeFilter: ["data-scrollers"] });
   return () => observer.disconnect();
 }
@@ -1098,22 +1103,27 @@ export function markSidewaysEdges(box: Element): void {
  * nothing to still. Returns the stop function.
  */
 export function installScrollEdges(element: HTMLElement): () => void {
+  let lastAbove = element.hasAttribute(MORE_ABOVE_ATTRIBUTE);
+  let lastBelow = element.hasAttribute(MORE_BELOW_ATTRIBUTE);
   const update = () => {
     const edges = scrollEdges(element);
-    element.toggleAttribute(MORE_ABOVE_ATTRIBUTE, edges.above);
-    element.toggleAttribute(MORE_BELOW_ATTRIBUTE, edges.below);
+    if (edges.above !== lastAbove) {
+      lastAbove = edges.above;
+      element.toggleAttribute(MORE_ABOVE_ATTRIBUTE, edges.above);
+    }
+    if (edges.below !== lastBelow) {
+      lastBelow = edges.below;
+      element.toggleAttribute(MORE_BELOW_ATTRIBUTE, edges.below);
+    }
   };
   update();
   element.addEventListener("scroll", update, { passive: true });
-  const Observer = element.ownerDocument.defaultView?.ResizeObserver;
-  const observer = Observer ? new Observer(update) : null;
-  if (observer) {
-    observer.observe(element);
-    for (const child of element.children) observer.observe(child);
-  }
+  const targets: Element[] = [element];
+  for (const child of element.children) targets.push(child);
+  const stopResize = observeElementsResize(targets, update);
   return () => {
     element.removeEventListener("scroll", update);
-    observer?.disconnect();
+    stopResize();
   };
 }
 

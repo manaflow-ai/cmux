@@ -49,7 +49,7 @@ import Testing
             _ = trail.record(location, at: Date(timeIntervalSince1970: TimeInterval(step) * 60))
         }
         let sections = trail.menuSections(.back, scope: .workspace, layout: .scopeThenWindow)
-        return TitlebarHistoryMenu.make(sections, closed: style.map { _ in .rows(closed) }, style: style ?? .inline, choose: { _ in },
+        return TitlebarHistoryMenu.make(sections, closed: style.map { _ in .rows(closed) }, style: style ?? .inline, iconPointSize: TypeScale.body, choose: { _ in },
                                         reopenRow: TitlebarHistoryMenuContentTests.reopenRow,
                                         showAll: NSMenuItem(title: "", action: nil, keyEquivalent: ""))
     }

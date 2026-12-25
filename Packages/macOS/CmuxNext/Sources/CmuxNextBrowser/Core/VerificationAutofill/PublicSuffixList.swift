@@ -45,9 +45,13 @@ public nonisolated struct PublicSuffixList: Sendable {
     /// (then email verification AutoFill offers nothing). Reads a ~200 KB
     /// file: build it once per owner, off the typing path.
     public static func bundled() -> PublicSuffixList? {
-        guard let url = Bundle.module.url(forResource: "PublicSuffixList", withExtension: "dat"),
-              // concurrency-allow: a bundled file read once when email verification AutoFill turns on.
-              let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        bundled(in: .module)
+    }
+
+    static func bundled(in bundle: Bundle) -> PublicSuffixList? {
+        guard let text = PackedBundleResource(bundle: bundle).string(forResource: "PublicSuffixList", withExtension: "dat") else {
+            return nil
+        }
         return PublicSuffixList(listText: text)
     }
 

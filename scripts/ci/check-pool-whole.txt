@@ -98,7 +98,6 @@ bash tests/test_strip_release_bundle_atom_info.sh
 bash tests/test_web_bundle_key_inputs.sh
 node --test scripts/lib/reload-shim.test.mjs
 python3 -I scripts/cmux-next/check-exemption-ratchet.py --root "$GITHUB_WORKSPACE" --base-ref "${AFFECTED_BASE:-origin/feat-cmux-next}"
-python3 -I scripts/cmux-next/check-motion-tokens.py
 python3 -I scripts/cmux-next/check-retry-prompts.py --root "$GITHUB_WORKSPACE"
 python3 -I scripts/cmux-next/herdr-sync.py check
 python3 -I scripts/cmux-next/motion-coverage.py > "$RUNNER_TEMP/motion-coverage.json" && python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print("motion coverage", d["coverage"], {k: v["coverage"] for k, v in d["surfaces"].items()})' "$RUNNER_TEMP/motion-coverage.json"

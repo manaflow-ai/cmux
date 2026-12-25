@@ -44,7 +44,7 @@ final class SpaceAndPaneTargetSource: PaletteTargetSource {
     func title(of target: ActionTargetRef) -> String? {
         switch target.kind {
         case .profile: spaces.first { $0.id.rawValue == target.id }?.name
-        case .pane: services?.activeDaemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).first { $0.id == target.id }?.name.flatMap { $0.isEmpty ? nil : $0 }
+        case .pane: services?.activeDaemon.store.pane(id: target.id)?.name.flatMap { $0.isEmpty ? nil : $0 }
         default: next.title(of: target)
         }
     }

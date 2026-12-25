@@ -1118,7 +1118,14 @@ def ensure_tool(lock: Path, tool: str) -> Path:
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         archive = absolute(Path(tmp)) / "tool.zip"
         download(url, archive)
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        with open(archive, "rb") as _afh:
+            if hasattr(hashlib, "file_digest"):
+                digest = hashlib.file_digest(_afh, "sha256").hexdigest()
+            else:
+                _h = hashlib.sha256()
+                for _chunk in iter(lambda: _afh.read(1 << 20), b""):
+                    _h.update(_chunk)
+                digest = _h.hexdigest()
         if digest != sha:
             raise CannotDecide(f"prepush-gate: {tool} download sha256 {digest} != pinned {sha}; refusing it")
         with zipfile.ZipFile(archive) as zf:
@@ -5753,17 +5760,47 @@ def main(argv: list[str] | None = None) -> int:
 GATE_LIMIT_SECONDS = 600.0  # a whole gate takes under a minute; a hang (a786, a796, a808: 28-30 min) stops here and warns
 
 
+_DEFAULT_SUBPROCESS_RUN_GATE = subprocess.run
+
+
+def _linux_pid_ppid(proc: str = "/proc") -> dict[int, list[int]]:
+    kids: dict[int, list[int]] = collections.defaultdict(list)
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    with open(f"{proc}/{name}/stat", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                rparen = raw.rfind(b")")
+                if rparen < 0:
+                    continue
+                fields = raw[rparen + 2:].split()
+                if len(fields) >= 2 and fields[1].isdigit():
+                    kids[int(fields[1])].append(int(name))
+    except OSError:
+        return kids
+    return kids
+
+
 def _descendants(pid: int) -> list[int]:
     """Every live process this gate started, children first (from `ps`; the gate is not a process-group leader)."""
-    try:
-        rows = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=10).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []
-    kids: dict[int, list[int]] = collections.defaultdict(list)
-    for row in rows.splitlines():
-        parts = row.split()
-        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-            kids[parse_tool_int(parts[1], "process parent PID")].append(parse_tool_int(parts[0], "process PID"))
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN_GATE:
+        kids = _linux_pid_ppid()
+    else:
+        try:
+            rows = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            return []
+        kids = collections.defaultdict(list)
+        for row in rows.splitlines():
+            parts = row.split()
+            if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+                kids[parse_tool_int(parts[1], "process parent PID")].append(parse_tool_int(parts[0], "process PID"))
     out, todo = [], [pid]
     while todo:
         for kid in kids.get(todo.pop(), []):

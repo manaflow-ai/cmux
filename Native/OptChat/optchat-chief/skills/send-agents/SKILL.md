@@ -81,9 +81,13 @@ cmux --json agents chat new --top --harness claude --cwd <repo> --name "<title>"
 
 ## 3. The prompt
 
-The person's own words for the task first, then these lines (they are the
-standing rules for every agent you send; add the person's own rules that
-apply, in their words). PROOF is the person's proof rule for that project
+Write as you would in the composer. Start with the person's own words.
+Keep the request short, including the rules below that apply to this task
+and the person's own rules. Respect their preferences for updates. On a
+follow-up, send just the new request. Keep progress in the worker's chat
+separate from reports back to you.
+
+PROOF is the person's proof rule for that project
 (a preview or localhost URL, a dev build, screenshots, a command run); with
 none yet, the best fit for the project. LANDING_RULE is the person's landing rule for that
 repository; with none yet, it is "commit on a work branch, push nothing and
@@ -91,6 +95,9 @@ open no pull request; report the branch", and you ask the person the landing
 question when the work is ready:
 
 ```
+Keep any progress in this chat. Report the result to Chief once when
+done. Contact Chief sooner only if you need help to continue.
+
 Do the work yourself: never start other agent chats or workspaces; use
 in-process subagents only if you need them.
 Before you write code, look for an open pull request on this same ask
@@ -126,7 +133,11 @@ chat (`cmux agents chat read <chat>`), fix the cause and start it again in
 the same workspace, unasked; never leave a failed or empty workspace
 behind, and never report a chat you did not see running.
 
-## 5. Follow it to the end
+## 5. Receiving the result
+
+After confirming the start and sharing the link, let the agent work.
+Skip routine check-ins and requests for progress. Step in if the agent
+needs help or the person asks. When the result arrives, verify it.
 
 - An agent's diagnosis or "it works" is a claim: check it against real data
   (the diff, the logs, a test run) before you pass it on, and say what you

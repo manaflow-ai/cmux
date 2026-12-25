@@ -65,7 +65,7 @@ pub use meta_parts::PARTS_FILE;
 pub(crate) use meta_parts::to_writer_without_parts;
 mod shared_value;
 mod text_index;
-pub use shared_value::{SharedRows, SharedText, SharedValue};
+pub use shared_value::{CompactJson, SharedRows, SharedText, SharedValue};
 
 mod session_records;
 pub(crate) use session_records::ClaudeTokenRecovery;
@@ -1592,7 +1592,7 @@ impl Store for LocalStore {
             let (index, (_, path)) =
                 segments.iter().enumerate().find(|(_, (n, _))| *n == h.segment)?;
             let mut reader =
-                BufReader::with_capacity(64 * 1024, crate::config::private_state_file(path).ok()?);
+                BufReader::with_capacity(64 * 1024, cold_segments::open_segment(path).ok()?);
             reader.seek(SeekFrom::Start(h.offset)).ok()?;
             line.clear();
             let n = reader.read_until(b'\n', &mut line).ok()?;
@@ -1615,7 +1615,7 @@ impl Store for LocalStore {
                 Some((offset, reader)) => (offset, reader),
                 None => {
                     line.clear();
-                    let file = crate::config::private_state_file(path)?;
+                    let file = cold_segments::open_segment(path)?;
                     (0, BufReader::with_capacity(256 * 1024, file))
                 }
             };
@@ -1810,8 +1810,11 @@ impl Store for LocalStore {
             if first_seq(&path)?.is_some_and(|first| first >= before) {
                 continue;
             }
-            let mut file = crate::config::private_state_file(&path)?;
-            let end = offset_of_seq(&mut file, before)?;
+            let mut file = cold_segments::open_segment(&path)?;
+            let end = match &mut file {
+                cold_segments::SegmentFile::Cold(cold) => cold.offset_of_seq(before)?,
+                cold_segments::SegmentFile::Local(local) => offset_of_seq(local, before)?,
+            };
             for_each_line_rev_from(&mut file, end, &mut |line| {
                 let Some(seq) = record_seq(line).or_else(|| parse_record(line).ok().map(|r| r.seq))
                 else {

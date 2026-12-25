@@ -7,8 +7,9 @@ Usage (stdlib only; run with `python3 -I`):
   language-packs.py measure APP [--keep LANG ...]
 
 Languages are APP/Contents/Info.plist CFBundleLocalizations minus "en", plus one per Chromium locale
-pak in APP/Contents/Resources/ChromiumLocales (minus --keep). Only the CmuxNext package's SwiftPM
-resource bundles (APP/Contents/Resources/CmuxNext_*.bundle) and those paks are split; every other
+pak in APP/Contents/Resources/ChromiumLocales (minus --keep). The CmuxNext, CmuxMessagesLab and CmuxHomeRender SwiftPM
+resource bundles (CmuxNext_*.bundle, CmuxMessagesLab_*.bundle, CmuxHomeRender_*.bundle) and those
+paks are split; every other
 bundle, framework, Sparkle and uBlock stays in the app. Inside those bundles it takes each L.lproj
 and each web page string table split per language (.../locales/L.js, the Settings page and the agent
 pane; English and loader.js stay).
@@ -56,6 +57,20 @@ import tarfile
 import time
 
 BUNDLE_GLOB = "CmuxNext_*.bundle"
+# Resource bundles whose non-English .lproj catalogs split into language packs:
+# - CmuxNext_*.bundle: native macOS modules read through Bundle.localizedModule (inAppLanguage).
+# - CmuxMessagesLab_MessagesLabHome.bundle: Home transcript/previews read through
+#   MessagesLabHomeView.useStrings(packageStrings.inAppLanguage) and HomeMarkdownPreview(strings:).
+# - CmuxHomeRender_CmuxHomeRender.bundle: its Localizable.strings catalogs are iOS-only (macOS
+#   imports CmuxHomeRender only for colors/diagrams/motion), while en.lproj stays bundled and
+#   non-English catalogs activate through Bundle.activateLanguagePack(root:).
+# CmuxMessagesLab_MessagesLabSidebar.bundle and CmuxSpinner_*.bundle remain bundled until their
+# views support live bundle switching (including cached bitmaps and header labels).
+BUNDLE_GLOBS = (
+    "CmuxNext_*.bundle",
+    "CmuxMessagesLab_MessagesLabHome.bundle",
+    "CmuxHomeRender_CmuxHomeRender.bundle",
+)
 # Web page string tables split one file per language (webviews/scripts/pages/split-strings.mjs):
 # BUNDLE/Contents/Resources/<...>/locales/<lang>.js. The page's loader asks for its language's file
 # and the app serves it from the active pack (Bundle.languagePackFile); English and loader.js stay.
@@ -117,9 +132,15 @@ def chromium_catalogs(app: Path) -> dict[str, Path]:
 
 
 def bundles(app: Path) -> list[Path]:
-    found = sorted((app / "Contents" / "Resources").glob(BUNDLE_GLOB))
-    if not found:
-        die(f"no {BUNDLE_GLOB} under {app}/Contents/Resources")
+    resources = app / "Contents" / "Resources"
+    cmux_next = sorted(resources.glob(BUNDLE_GLOB))
+    if not cmux_next:
+        die(f"no {BUNDLE_GLOB} under {resources}")
+    seen: dict[str, Path] = {}
+    for pattern in BUNDLE_GLOBS:
+        for bundle in sorted(resources.glob(pattern)):
+            seen[bundle.name] = bundle
+    found = [seen[name] for name in sorted(seen)]
     for bundle in found:
         if bundle.is_symlink() or not bundle.is_dir():
             die(f"{bundle} is not a directory")
@@ -132,16 +153,19 @@ def bundles(app: Path) -> list[Path]:
 def lproj_files(lproj: Path) -> list[Path]:
     """Every file under an .lproj, refusing symlinks and anything that is not a file or directory."""
     files = []
-    for root, dirs, names in os.walk(lproj):
-        for name in dirs + names:
-            path = Path(root) / name
-            if path.is_symlink():
-                die(f"{path} is a symlink; language packs carry none")
-        for name in names:
-            path = Path(root) / name
-            if not path.is_file():
-                die(f"{path} is not a regular file")
-            files.append(path)
+    stack = [os.fspath(lproj)]
+    while stack:
+        cur = stack.pop()
+        with os.scandir(cur) as it:
+            for entry in it:
+                if entry.is_symlink():
+                    die(f"{entry.path} is a symlink; language packs carry none")
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(entry.path)
+                elif entry.is_file(follow_symlinks=False):
+                    files.append(Path(entry.path))
+                else:
+                    die(f"{entry.path} is not a regular file")
     return sorted(files)
 
 
@@ -174,7 +198,25 @@ def selection(app: Path, keep: list[str]):
                 chosen[lang].append((bundle, lproj, lproj_files(lproj)))
             else:
                 left.add(lang)
-        for locales in sorted(p for p in resources.rglob(WEB_LOCALES_DIR) if p.is_dir() and not p.is_symlink()):
+        locale_dirs: list[Path] = []
+        lstack = [os.fspath(resources)]
+        while lstack:
+            lcur = lstack.pop()
+            try:
+                with os.scandir(lcur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                                continue
+                            if entry.name == WEB_LOCALES_DIR:
+                                locale_dirs.append(Path(entry.path))
+                            elif not entry.name.endswith(".lproj"):
+                                lstack.append(entry.path)
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        for locales in sorted(locale_dirs):
             for lang in chosen:
                 web = locales / f"{lang}.js"
                 if web.is_symlink():
@@ -220,7 +262,20 @@ def pack_entries(items, chromium: Path | None = None) -> list[tuple[str, Path | 
         directories = [d for d in [top, *top.parents] if d == bundle or bundle in d.parents]
         directories = [d for d in directories if d.is_dir()]
         if top.is_dir():
-            directories += [p for p in top.rglob("*") if p.is_dir() and not p.is_symlink()]
+            dstack = [os.fspath(top)]
+            while dstack:
+                dcur = dstack.pop()
+                try:
+                    with os.scandir(dcur) as it:
+                        for entry in it:
+                            try:
+                                if not entry.is_symlink() and entry.is_dir(follow_symlinks=False):
+                                    directories.append(Path(entry.path))
+                                    dstack.append(entry.path)
+                            except OSError:
+                                pass
+                except OSError:
+                    pass
         for directory in directories:
             entries[directory.relative_to(base).as_posix()] = None
         entries[f"{bundle.name}/Contents/Info.plist"] = bundle / "Contents" / "Info.plist"

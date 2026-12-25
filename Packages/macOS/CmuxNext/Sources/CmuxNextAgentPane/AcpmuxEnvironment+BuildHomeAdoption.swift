@@ -66,7 +66,7 @@ nonisolated enum BuildHomeAdoption {
     }
 
     /// Runs `cli __adopt-build-homes` and logs each line it prints.
-    static func adopt(cli: URL, environment: [String: String]) async {
+    @concurrent static func adopt(cli: URL, environment: [String: String]) async {
         let process = Process()
         process.executableURL = cli
         process.arguments = ["__adopt-build-homes"]

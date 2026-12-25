@@ -15,7 +15,7 @@ final class SplashHomepage: NSView, WKNavigationDelegate {
     private weak var tab: WebKitTab?
 
     @concurrent static func loadFallback() async -> CGImage? {
-        guard let url = Bundle.module.url(forResource: "TourHomepage", withExtension: "png"),
+        guard let url = Bundle.module.url(forResource: "TourHomepage", withExtension: "webp"),
               let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
@@ -43,9 +43,7 @@ final class SplashHomepage: NSView, WKNavigationDelegate {
 
     private init(frame: NSRect, tab: WebKitTab, image: CGImage?) {
         self.tab = tab
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        page = WKWebView(frame: .zero, configuration: config)
+        page = WebKitOverlayPage.make()
         super.init(frame: frame)
         autoresizingMask = [.width, .height]
         page.navigationDelegate = self

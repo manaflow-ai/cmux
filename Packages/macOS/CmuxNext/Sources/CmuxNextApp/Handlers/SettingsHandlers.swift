@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextAppCore
-import CmuxNextAppTry
+import CmuxNextAppTry; import CmuxNextDaemon
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextErrorJournal
@@ -75,7 +75,7 @@ enum SettingsHandlers {
         SessionMoveFromBuild.bind(into: registry, context: context)
         CLIInstallHandlers.bind(into: registry, context: context)
         LiveWebHandlers.bind(into: registry, context: context)
-        AppTryActions.bind(into: registry, bundled: context.services.bundledCLI, window: { context.activeWindow?.window }) { _ = CmuxToastCenter.shared.show(CmuxToast(id: $0, message: $1, duration: $2), in: $3) }
+        AppTryActions.bind(into: registry, resolveCLI: { [cli = context.services.bundledCLI] in await cli.resolve() }, knownCLI: { [cli = context.services.bundledCLI] in cli.known }, runCLI: { await BundledCLIRun.run($0, $1, timeout: $2).map { CLIRunOutput(status: $0.status, stdout: $0.stdout, stderr: $0.stderr) } }, window: { context.activeWindow?.window }) { _ = CmuxToastCenter.shared.show(CmuxToast(id: $0, message: $1, duration: $2), in: $3) }
         KeymapHandlers.bind(into: registry, context: context)
 
         registry.bind("palette.restartSocketListener", run: { [weak services = context.services] _ in
@@ -91,7 +91,7 @@ enum SettingsHandlers {
             try FeatureFlagsPage(services: services).open(invocation)
         })
         UpgradeToPro.bind(into: registry, context: context)
-        SettingsHistoryPage.bindUndo(into: registry, daemon: context.services.daemon) // Undo Settings Change
+        SettingsHistoryPage.bindUndo(into: registry, write: { [file = context.services.daemon.settingsFile] op, params, key, origin in try await file.historyWrite(op, params: params, idempotencyKey: key, origin: origin) }) // Undo Settings Change
     }
 
     private static func openEffect(_ url: URL, _ context: AppActionContext) -> ActionEffect {

@@ -1,8 +1,7 @@
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
 import CmuxNextCompat
 public import CmuxNextDaemon
 public import CmuxNextRemoteLocalhost
-public import CmuxNextSettings
 import CryptoKit
 public import Foundation
 import Observation
@@ -22,7 +21,7 @@ public final class RemoteLocalhostService {
     private var clients: [ObjectIdentifier: LoopbackForwardClient] = [:]
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "remote-localhost")
     /// cmux.json `browser.remoteLocalhost*`, live.
-    public var setting: RemoteLocalhostSetting = .fallback
+    public var setting: RemoteLocalhostPolicy = .fallback
     @ObservationIgnored private var observation: Task<Void, Never>?
 
     /// DEBUG builds: `CMUX_NEXT_REMOTE_LOCALHOST_DEBUG_SOCKET` names a second
@@ -50,10 +49,10 @@ public final class RemoteLocalhostService {
 
     private static let debugMachineName = "debug-remote"
 
-    public func follow(_ settings: SettingsController) {
+    public func follow(_ read: @escaping @MainActor @Sendable () -> RemoteLocalhostPolicy) {
         observation?.cancel()
         observation = Task { [weak self] in
-            for await value in ObservationStream({ settings.snapshot.remoteLocalhost }) {
+            for await value in ObservationStream(read) {
                 self?.setting = value
             }
         }
@@ -518,38 +517,32 @@ public final class RemoteLocalhostService {
     }
 
     /// Proxy port, counters and recent outcomes (`debug.remote-localhost`).
-    public func report() -> CmuxNextSettings.JSONValue {
-        typealias JSONValue = CmuxNextSettings.JSONValue
+    public func report() -> RemoteLocalhostReport {
         let stats = proxy.stats
         let counters: [String: Int] = [
             "accepted": stats.accepted, "unauthorized": stats.unauthorized, "tunnels": stats.tunnels,
             "direct": stats.direct, "refused_local": stats.refusedLocal, "failures": stats.failures, "open": stats.open,
         ]
-        let ports: [String: JSONValue] = proxy.machinePorts.mapValues { .number(Double($0)) }
-        let proxyCounters: [String: JSONValue] = counters.mapValues { .number(Double($0)) }
-        let debugSocketValue: JSONValue = debugSocket.map(JSONValue.string) ?? .null
         // Tabs bound to a chat's machine (a Cloud chat's sign-in page): tab id to that machine's name.
-        var bound: [String: JSONValue] = [:]
+        var bound: [String: String?] = [:]
         for (tab, binding) in boundTabs {
             guard let machine = binding.machine else {
-                bound[tab] = .null
+                bound.updateValue(nil, forKey: tab)
                 continue
             }
-            let name: String = machines.remoteDaemon(machine: machine).map(machineName(of:)) ?? machine
-            bound[tab] = .string(name)
+            bound[tab] = machines.remoteDaemon(machine: machine).map(machineName(of:)) ?? machine
         }
-        let fields: [String: JSONValue] = [
-            "ports": .object(ports),
-            "enabled": .bool(setting.enabled),
-            "machines": .number(Double(clients.count + debugClients.count)),
-            "debug_socket": debugSocketValue,
-            "proxy": .object(proxyCounters),
-            "recent": .array(proxy.recentEvents.map(JSONValue.string)),
-            "plans": .object(plans.mapValues(JSONValue.string)),
-            "bound": .object(bound),
-            "cloud_egress": .object(cloudEgressReport().mapValues(JSONValue.string)),
-        ]
-        return .object(fields)
+        return RemoteLocalhostReport(
+            ports: proxy.machinePorts,
+            enabled: setting.enabled,
+            machines: clients.count + debugClients.count,
+            debugSocket: debugSocket,
+            proxy: counters,
+            recent: proxy.recentEvents,
+            plans: plans,
+            bound: bound,
+            cloudEgress: cloudEgressReport()
+        )
     }
 
     /// Closes the forwarding connection of a machine that left the registry:

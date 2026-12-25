@@ -1150,26 +1150,31 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_discovered_cmux_model_preserves_isolation_in_real_chief_launches() {
     owner_models_fixture(false, false).await;
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_discovered_cmux_model_uses_the_owner_for_the_compactor_without_exporting_app_access() {
     owner_models_fixture(true, false).await;
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_saved_cmux_model_preserves_the_owner_on_a_regular_turn() {
     owner_models_fixture(false, true).await;
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_saved_cmux_model_pins_the_compactors_account() {
     owner_models_fixture(true, true).await;
 }
 
+#[cfg(unix)]
 async fn owner_models_fixture(compact: bool, saved: bool) {
     use crate::config::{CMUX_MODELS_PROFILE, add_cmux_models};
     use cmux_cloud_client::backend::Backend;
@@ -1284,10 +1289,14 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
         let file = home.join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         for key in ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"] {
-            let payload = json!({"env":{(key):"fixture-override"}});
             if path.ends_with(".plist") {
-                plist::to_file_binary(&file, &payload).unwrap();
+                let mut env = plist::Dictionary::new();
+                env.insert(key.to_owned(), plist::Value::String("fixture-override".to_owned()));
+                let mut root = plist::Dictionary::new();
+                root.insert("env".to_owned(), plist::Value::Dictionary(env));
+                plist::Value::Dictionary(root).to_file_binary(&file).unwrap();
             } else {
+                let payload = json!({"env":{(key):"fixture-override"}});
                 std::fs::write(&file, payload.to_string()).unwrap();
             }
             let result = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await;
@@ -1424,6 +1433,7 @@ async fn a_discovered_cmux_model_does_not_rewrite_a_custom_acp_adapter_named_cmu
     assert_eq!(launch.argv, profile.argv);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_discovered_cmux_model_merges_the_helper_with_claude_sandbox_settings() {
     use crate::config::{CMUX_MODELS_PROFILE, add_cmux_models};

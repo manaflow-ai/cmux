@@ -76,10 +76,14 @@ public nonisolated struct ScreenshotToChat: Sendable {
     }
 
     /// As macOS names its own screenshots, so two in one prompt differ.
+    private static let makeStampFormatter: @Sendable () -> DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = .autoupdatingCurrent
+        f.dateFormat = "yyyy-MM-dd HH.mm.ss"; return f
+    }
+
     static func stamp(_ taken: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let dict = Thread.current.threadDictionary, key = "cmux.ScreenshotToChat.stamp"
+        let formatter = (dict[key] as? DateFormatter) ?? { let f = makeStampFormatter(); dict[key] = f; return f }()
         return formatter.string(from: taken)
     }
 }

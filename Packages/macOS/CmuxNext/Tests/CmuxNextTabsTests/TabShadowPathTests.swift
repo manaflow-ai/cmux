@@ -1,9 +1,10 @@
 import AppKit
 import CmuxNextDesign
 @testable import CmuxNextTabs
+import CmuxNextTestSupport
 import Testing
 
-@MainActor @Suite(.serialized) struct TabShadowPathTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct TabShadowPathTests {
     @Test func liftedTabCellSetsAndUpdatesShadowPathWithBounds() throws {
         let item = TabItem(id: TabID("tab-1"), title: "Terminal")
         let cell = TabCell(item: item)
@@ -17,7 +18,9 @@ import Testing
         cell.frame = CGRect(x: 0, y: 0, width: 120, height: 30)
         let resizedPath = try #require(cell.backgroundLayer.shadowPath)
         #expect(resizedPath.boundingBoxOfPath == cell.backgroundLayer.bounds)
-        #expect(resizedPath.boundingBoxOfPath.width == 120)
+        // The pill is the 120 pt slot less its inset on each side.
+        #expect(resizedPath.boundingBoxOfPath.width == cell.metrics.pillFrame(slotWidth: 120, height: 30).width)
+        #expect(resizedPath.boundingBoxOfPath.width < liftedPath.boundingBoxOfPath.width)
     }
 
     @Test func verticalTabListSetsUpdatesAndClearsShadowPathOnHoverExpand() throws {
@@ -26,6 +29,7 @@ import Testing
         let view = VerticalTabListView(model: model)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 220, height: 400),
                               styleMask: [.borderless], backing: .buffered, defer: false)
+        defer { window.closeAfterTest() }
         window.contentView = view
         view.isCollapsed = true
         view.expandsOnHover = true

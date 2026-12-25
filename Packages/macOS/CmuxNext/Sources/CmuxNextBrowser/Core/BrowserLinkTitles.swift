@@ -34,7 +34,7 @@ public final class BrowserLinkTitles {
     func note(_ text: String, for url: URL) {
         guard let shown = Self.shown(text) else { return }
         let now = now(), key = Self.key(url.absoluteString)
-        titles = titles.filter { now - $0.value.at < Self.lifetime }
+        if titles.contains(where: { now - $0.value.at >= Self.lifetime }) { titles = titles.filter { now - $0.value.at < Self.lifetime } }
         if titles[key] == nil, titles.count >= Self.limit, let oldest = titles.min(by: { $0.value.at < $1.value.at })?.key {
             titles[oldest] = nil
         }
@@ -66,13 +66,15 @@ public final class BrowserLinkTitles {
 
 /// A browser tab's title that only stands in for its page's own: what Chromium titles a page that has none (its
 /// address without the scheme), its address, its host, or a blank page's address.
-enum BrowserAddressTitle {
+nonisolated enum BrowserAddressTitle {
+    private static let urlSchemeRegex = try? NSRegularExpression(pattern: "^[A-Za-z][A-Za-z0-9+.-]*://")
+
     static func isAddress(_ title: String, of url: String?) -> Bool {
         let lowered = title.lowercased()
         if ["about:blank", "chrome://newtab/", "chrome://newtab"].contains(lowered) { return true }
         guard let url, !title.isEmpty else { return false }
         if title == url { return true }
-        let bare = url.replacingOccurrences(of: "^[A-Za-z][A-Za-z0-9+.-]*://", with: "", options: .regularExpression)
+        let bare = urlSchemeRegex?.stringByReplacingMatches(in: url, range: NSRange(url.startIndex..., in: url), withTemplate: "") ?? url
         if title == bare || title + "/" == bare || bare + "/" == title { return true }
         return URL(string: url)?.host().map { $0 == title } ?? false
     }

@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 // HomeStore's client view state and durable cache. HomeClientViewCache owns
 // drafts, scroll anchors and the coalesced writes; the store restores the

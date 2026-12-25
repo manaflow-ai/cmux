@@ -1,5 +1,6 @@
 public import CmuxNextDaemon
 import Foundation
+import CmuxNextCompat
 
 private nonisolated extension JSONValue {
     var objectValue: [String: JSONValue]? { if case .object(let value) = self { return value }; return nil }
@@ -42,7 +43,7 @@ public nonisolated struct AgentPaneCloudRepositoryRequest: Equatable, Sendable {
         let raw = params ?? [:]
         guard Self.methods.contains(method),
               let data = try? JSONSerialization.data(withJSONObject: raw),
-              let value = try? JSONDecoder().decode(JSONValue.self, from: data),
+              let value = try? JSONCoders.decode(JSONValue.self, from: data),
               Self.valid(method: method, params: value) else { return nil }
         self.method = method
         self.params = value
@@ -68,8 +69,11 @@ public nonisolated struct AgentPaneCloudRepositoryRequest: Equatable, Sendable {
         }
     }
 
+    private static let sessionRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9_.:-]{1,128}$"#)
+
     private static func session(_ value: JSONValue?) -> String? {
-        guard let value, let string = value.stringValue, string.range(of: #"^[A-Za-z0-9_.:-]{1,128}$"#, options: .regularExpression) != nil else { return nil }
+        guard let value, let string = value.stringValue,
+              sessionRegex?.firstMatch(in: string, range: NSRange(string.startIndex..., in: string)) != nil else { return nil }
         return string
     }
 

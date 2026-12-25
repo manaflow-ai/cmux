@@ -1,3 +1,4 @@
+import { observeElementsResize } from "../../ui/sharedResizeObserver";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { useEscapingList } from "../../ui/popupHost";
 import { Listbox } from "../../ui/Listbox";
@@ -80,12 +81,8 @@ export function SlashMenu({
       }
     };
     measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
     const row = node.querySelector<HTMLElement>(".acpmux-slash-row");
-    if (row) observer.observe(row);
-    return () => observer.disconnect();
+    return observeElementsResize([node, row], measure);
   }, [virtual, matches.length]);
 
   useLayoutEffect(() => {

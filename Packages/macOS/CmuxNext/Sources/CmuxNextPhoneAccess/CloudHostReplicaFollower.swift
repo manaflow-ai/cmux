@@ -1,5 +1,4 @@
 import CmuxNextCompat
-public import CmuxNextDaemon
 public import Foundation
 import os
 
@@ -21,16 +20,12 @@ public final class CloudHostReplicaFollower {
     public typealias InstallToken = @Sendable () async throws -> (token: String, expiresAt: UInt64)
 
     nonisolated struct Want: Equatable, Sendable {
-        var connection: DaemonConnection?
+        var client: CloudHostReplicaClientHandle?
         /// The daemon process behind the connection: a restart on the same
         /// connection starts with no lease, so it is a new want.
         var daemon: Int32?
         var userID: String?
         var on: Bool
-
-        nonisolated static func == (lhs: Want, rhs: Want) -> Bool {
-            lhs.connection === rhs.connection && lhs.daemon == rhs.daemon && lhs.userID == rhs.userID && lhs.on == rhs.on
-        }
     }
 
     /// The defaults keys (`cmux-phone-core`'s `replica_keys`): the account whose copy may exist (set when a lease is
@@ -45,7 +40,7 @@ public final class CloudHostReplicaFollower {
     private let defaults: UserDefaults
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud.replica")
     private var observation: Task<Void, Never>?
-    private var want = Want(connection: nil, daemon: nil, userID: nil, on: false)
+    private var want = Want(client: nil, daemon: nil, userID: nil, on: false)
     /// The newest lease work; the next waits for it.
     private var work: Task<Void, Never>?
 
@@ -61,16 +56,16 @@ public final class CloudHostReplicaFollower {
 
     /// Follows the setting, the account and the local daemon connection.
     /// `account`: the signed-in user's id while Cloud may be called, else nil.
-    public func follow(local: any DaemonServiceEndpoint, waitForSettings: @escaping @Sendable () async -> Void,
+    public func follow(replicaConnection: @escaping @MainActor () -> (client: CloudHostReplicaClientHandle, daemonPID: Int32?)?,
+                       waitForSettings: @escaping @Sendable () async -> Void,
                        isEnabled: @escaping @MainActor () -> Bool, account: @escaping @MainActor () -> String?) {
         observation?.cancel()
         // task-owner: lives as long as the settings controller; event-driven (Observation)
         observation = Task { [weak self] in
             await waitForSettings()
             for await next in ObservationStream({ () -> Want in
-                let supported = local.supports(DaemonCapability.cloudHostReplica.rawValue)
-                return Want(connection: supported ? local.connection : nil, daemon: supported ? local.identity?.pid : nil,
-                            userID: account(), on: isEnabled())
+                let active = replicaConnection()
+                return Want(client: active?.client, daemon: active?.daemonPID, userID: account(), on: isEnabled())
             }) {
                 guard let self else { return }
                 self.want = next
@@ -87,8 +82,8 @@ public final class CloudHostReplicaFollower {
 
     /// `cloud-host-replica-needed`: the token expires soon or the cloud
     /// refused it. A purge in flight needs the new token too.
-    public func needed(_ needed: CloudHostReplicaNeeded) {
-        logger.info("host replica asks for a token: \(needed.reason, privacy: .public)")
+    public func needed(reason: String) {
+        logger.info("host replica asks for a token: \(reason, privacy: .public)")
         enqueue(renew: true)
     }
 
@@ -104,7 +99,7 @@ public final class CloudHostReplicaFollower {
 
     /// One piece of lease work; `cmux-phone-core`'s `replica_apply`, `replica_purge` and `replica_lease` decide each step.
     private func apply(_ want: Want, renew: Bool) async {
-        guard let connection = want.connection, let keys = Self.keys else { return }
+        guard let client = want.client, let keys = Self.keys else { return }
         var wanted: [String: Any] = ["connected": true, "on": want.on]
         if let user = want.userID { wanted["user_id"] = user }
         var fields: [String: Any] = ["want": wanted, "renew": renew]
@@ -113,10 +108,9 @@ public final class CloudHostReplicaFollower {
             logger.error("host replica: no rule answer")
             return
         }
-        let client = CloudHostReplicaClient(connection)
         do {
             switch step.action {
-            case "clear": _ = try await client.clear(purge: false)
+            case "clear": try await client.clear(false)
             case "lease":
                 if step.invalidate == true { await invalidate() }
                 if let user = want.userID { try await lease(client, user: user, keys: keys) }
@@ -131,7 +125,7 @@ public final class CloudHostReplicaFollower {
 
     /// The off switch with a copy that may exist: the status read, then `replica_purge` says forget, or lease (a
     /// purge needs a token) then purge.
-    private func purge(_ client: CloudHostReplicaClient, user: String, daemon: Int32?, renew: Bool, keys: ReplicaRules.Keys) async throws {
+    private func purge(_ client: CloudHostReplicaClientHandle, user: String, daemon: Int32?, renew: Bool, keys: ReplicaRules.Keys) async throws {
         let state = try await client.status()
         var status: [String: Any] = ["state": state.state]
         if let pending = state.purgePending { status["purge_pending"] = pending }
@@ -146,13 +140,13 @@ public final class CloudHostReplicaFollower {
         }
         if step.invalidate == true { await invalidate() }
         guard try await lease(client, user: user, keys: keys) else { return }
-        _ = try await client.clear(purge: true)
+        try await client.clear(true)
         if let mark = step.markPurgeAsked { defaults.set(Int(mark), forKey: keys.purgeAsked) }
     }
 
     /// Gives the daemon this account's install token; false when no lease went (`replica_lease` found no Cloud origin).
     @discardableResult
-    private func lease(_ client: CloudHostReplicaClient, user: String, keys: ReplicaRules.Keys) async throws -> Bool {
+    private func lease(_ client: CloudHostReplicaClientHandle, user: String, keys: ReplicaRules.Keys) async throws -> Bool {
         let (token, expiresAt) = try await installToken()
         var fields: [String: Any] = ["token": token, "expires_at": expiresAt, "computer_name": await MacName().computerName()]
         if let origin { fields["origin"] = origin }
@@ -160,9 +154,9 @@ public final class CloudHostReplicaFollower {
         guard let lease = ReplicaRules.ask(ReplicaRules.Lease.self, "replica_lease", fields)?.lease else { return false }
         defaults.set(user, forKey: keys.published)
         defaults.removeObject(forKey: keys.purgeAsked)
-        _ = try await client.set(CloudHostReplicaSetRequest(apiBaseURL: lease.apiBaseURL, installToken: lease.installToken,
-                                                            expiresAt: lease.expiresAt, clientVersion: lease.clientVersion,
-                                                            hostName: lease.hostName))
+        try await client.set(CloudHostReplicaLeaseRequest(apiBaseURL: lease.apiBaseURL, installToken: lease.installToken,
+                                                          expiresAt: lease.expiresAt, clientVersion: lease.clientVersion,
+                                                          hostName: lease.hostName))
         return true
     }
 }

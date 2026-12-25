@@ -60,7 +60,11 @@ async fn a_direct_agents_exit_ends_its_background_turn() {
     let seq = last_seq(&hub, &session);
     start_background(&hub, &session);
     session.harness_turn.store(true, Ordering::SeqCst);
-    send(&session, Inbound::Exited { pid: child.pid, code: None, host_seq: None }).await;
+    send(
+        &session,
+        Inbound::Exited { agent: child.generation, pid: child.pid, code: None, host_seq: None },
+    )
+    .await;
 
     let logged = marks(&hub, &session, seq);
     assert_eq!(logged.len(), 2, "a started and an ended record: {logged:?}");
@@ -92,6 +96,10 @@ async fn an_exit_with_no_background_turn_logs_none() {
     let (hub, session) = chat().await;
     let child = session.child.lock().await.clone().expect("the stand-in agent runs");
     let seq = last_seq(&hub, &session);
-    send(&session, Inbound::Exited { pid: child.pid, code: None, host_seq: None }).await;
+    send(
+        &session,
+        Inbound::Exited { agent: child.generation, pid: child.pid, code: None, host_seq: None },
+    )
+    .await;
     assert!(marks(&hub, &session, seq).is_empty());
 }

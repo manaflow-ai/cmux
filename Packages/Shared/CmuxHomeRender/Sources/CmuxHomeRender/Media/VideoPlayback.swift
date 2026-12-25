@@ -1,6 +1,6 @@
 public import AVFoundation
 public import CmuxHomeCore
-import Foundation
+public import Foundation
 import QuartzCore
 
 /// Where a video's original bytes come from for inline playback: a local

@@ -5,7 +5,7 @@
 # so landing gates and base Linux runs execute it through the step table.
 [step.intro-walk-check]
 job = "linux"
-# reads_diff = false: pure-tree gallery:build + Playwright onboarding intro walk over webviews/**.
+# reads_diff = false: pure-tree gallery:build + Playwright onboarding intro walk over webviews/** and its external build/gallery inputs.
 reads_diff = false
 tier = "push"
 land_gate = true
@@ -19,15 +19,39 @@ inputs = [
   "ci/steps.d/intro-walk-check.toml",
   "webviews/src/pages/onboarding/**",
   "webviews/**",
-  "Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
-  "schemas/settings/**",
   "webviews/scripts/intro-walk.mjs",
   "webviews/scripts/intro-walk-diff.mjs",
   "scripts/ci/playwright-install.sh",
+  # External inputs read by `bun run gallery:build` (gen-strings.mjs, gen-feature-tips.mjs,
+  # gen-design-scale.mjs, acpmux-protocol-codegen.ts, vite.config*.ts, dev-server/galleryHost.ts,
+  # and webviews/src/** including *.gallery.ts) — Wave 18 step-results false-hit closure.
+  ".node-version",
+  "config/vite-plus/**",
+  "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
+  "schemas/**",
+  "release-notes/next/highlights/*.md",
+  "examples/gallery/**",
+  "examples/looks/**",
+  "examples/setups/**",
+  "clients/ts/cloud/src/generated.ts",
+  "Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/WebTheme.swift",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextIcons/Resources/icon-catalog.json",
+  "Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/**",
+  "Resources/cmux-themes/**",
+  "Resources/ghostty/themes/**",
+  "Resources/markdown-viewer/**",
+  "scripts/cmux-next/build-agent-pane-web.sh",
+  "web/data/model-catalog/**",
+  "web/services/upstreamError.ts",
 ]
-# Keep webviews/test/latency/** (gallery/frame/* imports mock-host); ignore docs, benches, shots, and test suites.
+# Keep webviews/test/latency/** (gallery/frame/* imports mock-host) and release-notes/next/highlights/*.md
+# (gen-feature-tips.mjs compiles them into tips.generated.json); ignore other docs, benches, shots, and test suites.
 ignore = [
   "**/*.md",
+  "!release-notes/next/highlights/*.md",
   "webviews/bench/**",
   "webviews/shots/**",
   "webviews/test/**/*.test.*",

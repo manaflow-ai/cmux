@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// When this Mac last saw each workspace used (plans/cmux-next/auto-archive-DESIGN.md "Idle signal"),
 /// the workspaces auto-archive archived itself, and the suggestion card's snooze. A value: the
@@ -31,7 +32,7 @@ public final class AutoArchiveLedgerStore {
 
     /// The saved ledger, or an empty one.
     public func load() -> AutoArchiveLedger {
-        guard let data = defaults.data(forKey: key), let ledger = try? JSONDecoder().decode(AutoArchiveLedger.self, from: data) else {
+        guard let data = defaults.data(forKey: key), let ledger = try? JSONCoders.decode(AutoArchiveLedger.self, from: data) else {
             return AutoArchiveLedger()
         }
         return ledger
@@ -39,7 +40,7 @@ public final class AutoArchiveLedgerStore {
 
     /// Saves `ledger`.
     public func save(_ ledger: AutoArchiveLedger) {
-        guard let data = try? JSONEncoder().encode(ledger) else { return }
+        guard let data = try? JSONCoders.encode(ledger) else { return }
         defaults.set(data, forKey: key)
     }
 }

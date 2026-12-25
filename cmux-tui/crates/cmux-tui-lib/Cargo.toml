@@ -131,6 +131,7 @@ cmux-cloud-config.workspace = true
 cmux-api-compat.workspace = true
 # `cmux settings list|schema|validate`: the settings schema and owner state.
 cmux-config.workspace = true
+cmux-embed.workspace = true
 # `cmux pack`: theme packs read, checked, compiled and swapped.
 cmux-theme-pack.workspace = true
 cmux-customize.workspace = true
@@ -183,7 +184,7 @@ libc.workspace = true
 cmux-tui-platform.workspace = true
 fs4.workspace = true
 smallvec.workspace = true
-zeroize.workspace = true
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 terminput.workspace = true
 terminput-crossterm.workspace = true
 parking_lot.workspace = true
@@ -278,7 +279,7 @@ cmux-rollout.workspace = true
 # helper's designated requirement, as the share host's staging checks it (cli/app/try_cmd/helper.rs).
 cmux-signed-bundle.workspace = true
 # Reads the enclosing app bundle's Info.plist (app_identity.rs).
-plist = "1.10"
+plist = { version = "1.10", default-features = false }
 # The build identity reaches the library at run time from the binary
 # (src/build_identity.rs), so an edit does not recompile this library. Only
 # the dev-only hotpatch build, which has no wrapper binary, compiles it in.

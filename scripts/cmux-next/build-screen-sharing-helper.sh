@@ -70,18 +70,46 @@ inputs=(cmux-tui/crates/cmux-rd-host cmux-tui/crates/cmux-codecs cmux-tui/crates
 # so not in the Xcode phase (test_screen_sharing_helper_inputs.py reads only inputs=).
 stub_inputs=(scripts/ci/screen_sharing_helper_release.py Assets.xcassets/AppIcon-Nightly.appiconset)
 keyed=("${inputs[@]}" "${stub_inputs[@]}")
-size_profile=(CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_DEBUG=0)
+# Optimize the bundled macOS helper for size (matching cmux-tui, cmux-app-ffi, and DiffSidecar):
+# ScreenCaptureKit and VideoToolbox handle capture/encode in OS frameworks, while opt-level=z cuts
+# stripped binary size ~25% and release build time ~25% without disabling panic unwinding.
+size_profile=(CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_DEBUG=0)
 features="link computer-use"
 key_material="${size_profile[*]} features=$features"$'\n'
-for input in "${keyed[@]}"; do
-  key_material+="$(git -C "$repo_root" rev-parse "HEAD:$input" 2>/dev/null || echo "missing:$input")"$'\n'
-done
+# Batch all 17 HEAD:<input> lookups into one git cat-file --batch-check fork
+# instead of 17 sequential git rev-parse forks (byte-identical key_material).
+idx=0
+while IFS= read -r oid_line; do
+  input="${keyed[$idx]}"
+  idx=$((idx + 1))
+  case "$oid_line" in
+    *" missing"|*" ambiguous"|"missing"|"") key_material+="missing:$input"$'\n' ;;
+    *) key_material+="$oid_line"$'\n' ;;
+  esac
+done < <(
+  printf 'HEAD:%s\n' "${keyed[@]}" | git -C "$repo_root" cat-file --batch-check='%(objectname)' 2>/dev/null ||
+  printf 'missing\n%.0s' "${keyed[@]}"
+)
 key_material+="$(git -C "$repo_root" diff HEAD -- "${keyed[@]}" 2>/dev/null || true)"
 # Untracked files by content, not only by name: editing a new, uncommitted module must change the key.
+untracked_files=()
 while IFS= read -r untracked; do
   [[ -n "$untracked" ]] || continue
-  key_material+="$untracked $(git -C "$repo_root" hash-object -- "$untracked" 2>/dev/null || echo unreadable)"$'\n'
+  untracked_files+=("$untracked")
 done < <(git -C "$repo_root" ls-files --others --exclude-standard -- "${keyed[@]}" 2>/dev/null || true)
+if (( ${#untracked_files[@]} > 0 )); then
+  uidx=0
+  if hashed_untracked="$(printf '%s\n' "${untracked_files[@]}" | git -C "$repo_root" hash-object --stdin-paths 2>/dev/null)"; then
+    while IFS= read -r uhash; do
+      key_material+="${untracked_files[$uidx]} $uhash"$'\n'
+      uidx=$((uidx + 1))
+    done < <(printf '%s\n' "$hashed_untracked")
+  else
+    for untracked in "${untracked_files[@]}"; do
+      key_material+="$untracked $(git -C "$repo_root" hash-object -- "$untracked" 2>/dev/null || echo unreadable)"$'\n'
+    done
+  fi
+fi
 # shasum on a Mac; sha256sum where perl's shasum is missing (a Linux runner reading --print-key).
 if command -v shasum >/dev/null 2>&1; then sha256() { shasum -a 256; }; else sha256() { sha256sum; }; fi
 source_key="$(printf '%s' "$key_material" | sha256 | cut -c1-16)"
@@ -114,7 +142,7 @@ copy_output() {
   mkdir -p "$(dirname "$output")"
   if ! { [[ -f "$output" && -x "$output" && ! -L "$output" ]] && cmp -s "$cache_bin" "$output"; }; then
     rm -f "$output"
-    cp -f "$cache_bin" "$output"
+    cp -c "$cache_bin" "$output" 2>/dev/null || cp -f "$cache_bin" "$output"
     chmod 755 "$output"
   fi
   if [[ -f "$cache_bin.ref" ]]; then

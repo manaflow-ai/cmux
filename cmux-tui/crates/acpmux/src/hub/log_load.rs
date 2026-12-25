@@ -355,21 +355,11 @@ impl Hub {
             );
         }
         loaded.done();
-        // Warm live chats' inboxes in the background; closed chats stay lazy (`Session::inbox`).
-        if session.hub_ref.get().is_some()
-            && session.status() != SessionStatus::Closed
-            && !session.inbox_loaded.load(Ordering::Acquire)
-            && tokio::runtime::Handle::try_current().is_ok()
-        {
-            let session = session.clone();
-            tokio::task::spawn_blocking(move || {
-                crate::qos::background(|| drop(session.inbox()));
-            });
-        }
+        self.warm_inbox_in_background(session);
         self.resume_loaded(session, hosted);
         // Where the next adoption of a host started on it reads from; an adopted host's own
-        // adoption saves its own (`hosts.rs` `adopt_held`).
-        if !hosted {
+        // adoption saves its own (`hosts.rs` `adopt_held`). Closed chats have no host to adopt.
+        if !hosted && session.status() != SessionStatus::Closed {
             self.checkpoint_after_load(session);
         }
     }
@@ -895,7 +885,7 @@ impl Hub {
 
 /// Marks a chat's log read when its load ends, however it ends (`load_session_log`).
 /// The third field: the read is to be tried again, so it is not marked done.
-struct Loaded<'a>(std::sync::MutexGuard<'a, bool>, &'a AtomicBool, bool);
+struct Loaded<'a>(parking_lot::MutexGuard<'a, bool>, &'a AtomicBool, bool);
 
 impl Loaded<'_> {
     fn done(&mut self) {

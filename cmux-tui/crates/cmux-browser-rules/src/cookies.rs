@@ -8,7 +8,18 @@
 
 use serde::{Deserialize, Serialize};
 
-fn trim_dots(domain: &str) -> String {
+#[inline]
+fn ends_with_dot_domain_ascii(host: &str, domain: &str) -> bool {
+    let host_bytes = host.as_bytes();
+    let domain_bytes = domain.as_bytes();
+    let Some(dot_pos) = host_bytes.len().checked_sub(domain_bytes.len().saturating_add(1)) else {
+        return false;
+    };
+    host_bytes.get(dot_pos) == Some(&b'.')
+        && host_bytes.get(dot_pos + 1..).is_some_and(|tail| tail.eq_ignore_ascii_case(domain_bytes))
+}
+
+fn trim_dots_owned(domain: &str) -> String {
     domain.to_lowercase().trim_matches('.').to_owned()
 }
 
@@ -16,7 +27,16 @@ fn trim_dots(domain: &str) -> String {
 /// parent domains' (they are sent to the host), and its subdomains'. A sibling subdomain is not
 /// covered (`WebKitDriver.inScope`).
 pub fn in_scope(domain: &str, host: &str) -> bool {
-    let cookie_domain = trim_dots(domain);
+    let trimmed = domain.trim_matches('.');
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.is_ascii() && host.is_ascii() {
+        return trimmed.eq_ignore_ascii_case(host)
+            || ends_with_dot_domain_ascii(host, trimmed)
+            || ends_with_dot_domain_ascii(trimmed, host);
+    }
+    let cookie_domain = trim_dots_owned(domain);
     if cookie_domain.is_empty() {
         return false;
     }
@@ -49,9 +69,17 @@ pub struct CookieFacts {
 /// cookie's domain or a subdomain of it, a secure cookie needs https, and the path is the
 /// cookie's or under it.
 pub fn cookie_matches(cookie: &CookieFacts, url: &UrlParts) -> bool {
-    let Some(host) = url.host.as_ref().map(|host| host.to_lowercase()) else { return false };
-    let domain = trim_dots(&cookie.domain);
-    if !(host == domain || host.ends_with(&format!(".{domain}"))) {
+    let Some(raw_host) = url.host.as_deref() else { return false };
+    let trimmed_domain = cookie.domain.trim_matches('.');
+    let domain_matches = if raw_host.is_ascii() && trimmed_domain.is_ascii() {
+        raw_host.eq_ignore_ascii_case(trimmed_domain)
+            || ends_with_dot_domain_ascii(raw_host, trimmed_domain)
+    } else {
+        let host = raw_host.to_lowercase();
+        let domain = trim_dots_owned(&cookie.domain);
+        host == domain || host.ends_with(&format!(".{domain}"))
+    };
+    if !domain_matches {
         return false;
     }
     if cookie.secure && url.scheme.as_deref() != Some("https") {

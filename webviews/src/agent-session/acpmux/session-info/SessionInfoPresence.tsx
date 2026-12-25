@@ -1,3 +1,4 @@
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 import { createPortal, flushSync } from "react-dom";
@@ -109,11 +110,10 @@ function useDockHeight(shell: HTMLElement | null | undefined, on: boolean): numb
       last = next;
       flushSync(() => setHeight(next));
     };
-    const resize = new ResizeObserver(read);
+    let stopResize = () => {};
     const observe = () => {
-      resize.disconnect();
-      resize.observe(dock);
-      for (const child of dock.children) resize.observe(child);
+      stopResize();
+      stopResize = observeElementsResize([dock, ...Array.from(dock.children)], read);
     };
     observe();
     setHeight(last);
@@ -124,7 +124,7 @@ function useDockHeight(shell: HTMLElement | null | undefined, on: boolean): numb
     children.observe(dock, { childList: true });
     return () => {
       children.disconnect();
-      resize.disconnect();
+      stopResize();
     };
   }, [shell, on]);
   return height;
@@ -141,17 +141,13 @@ function usePaneRoom(shell: HTMLElement | null | undefined, live: boolean, besid
     if (!shell || !live) return;
     let last = paneRoom(shell);
     setRoom((current) => (samePaneRoom(current, last) ? current : last));
-    if (typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(() => {
+    const side = shell.querySelector<HTMLElement>(SIDE_PANEL);
+    return observeElementsResize([shell, side], () => {
       const next = paneRoom(shell);
       if (samePaneRoom(next, last)) return;
       last = next;
       flushSync(() => setRoom((current) => (samePaneRoom(current, next) ? current : next)));
     });
-    observer.observe(shell);
-    const side = shell.querySelector<HTMLElement>(SIDE_PANEL);
-    if (side) observer.observe(side);
-    return () => observer.disconnect();
   }, [shell, live, beside]);
   return room;
 }

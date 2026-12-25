@@ -6,11 +6,13 @@ import CmuxNextDesign
 final class BrowserContextMenuImages {
     /// Chrome's menu icon size (`gfx::kFaviconSize`).
     static let side: CGFloat = 16
+    private static let maxEntries = 128
     private var cache: [BrowserContextMenuIcon: NSImage] = [:]
 
     func image(for icon: BrowserContextMenuIcon) -> NSImage {
         if let image = cache[icon] { return image }
         let image = Self.make(icon)
+        if cache.count >= Self.maxEntries { cache.removeAll(keepingCapacity: true) }
         cache[icon] = image
         return image
     }

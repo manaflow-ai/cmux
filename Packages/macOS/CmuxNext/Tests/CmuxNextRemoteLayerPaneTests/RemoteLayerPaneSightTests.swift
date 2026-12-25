@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextCompat
 @testable import CmuxNextRemoteLayerPane
+import CmuxNextTestSupport
 import CmuxRemoteLayerWire
 import QuartzCore
 import Testing
@@ -11,7 +12,7 @@ import Testing
 ///
 /// The test process gets no reports from the window server, so each test sets its window's state, posts the report
 /// AppKit would post and says whether other windows hide it.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct RemoteLayerPaneSightTests {
     typealias Stand = RemoteLayerPaneSessionTests
 
@@ -88,6 +89,7 @@ struct RemoteLayerPaneSightTests {
 
     @Test func aWindowInPlainSightShowsItsHelperWhateverMacOSSays() async throws {
         let pane = try await Self.opened()
+        defer { pane.window.closeAfterTest() }
         defer { pane.runtime.stop() }
         #expect(!pane.window.occlusionState.contains(.visible))
         #expect(pane.told.first?.state != .hidden)
@@ -109,6 +111,7 @@ struct RemoteLayerPaneSightTests {
     /// that one would leave showing it to chance.
     @Test func aWindowNotShownYetTakesItsHelpersFrames() async throws {
         let pane = try await Self.opened(onScreen: false)
+        defer { pane.window.closeAfterTest() }
         defer { pane.runtime.stop() }
         #expect(!pane.window.isVisible && !pane.window.occlusionState.contains(.visible))
         #expect(pane.told.first?.state != .hidden)
@@ -127,6 +130,7 @@ struct RemoteLayerPaneSightTests {
     @Test func aWindowCoveredFromTheStartHidesItsHelperUntilItShows() async throws {
         let others = Others(hide: true)
         let pane = try await Self.opened(behind: others)
+        defer { pane.window.closeAfterTest() }
         defer { pane.runtime.stop() }
         #expect(pane.told.first?.state == .hidden)
         #expect(pane.told.first?.reason == .occluded)
@@ -138,6 +142,7 @@ struct RemoteLayerPaneSightTests {
     @Test func aCoveredWindowHidesItsHelperUntilItShowsAgain() async throws {
         let others = Others(hide: false)
         let pane = try await Self.opened(behind: others)
+        defer { pane.window.closeAfterTest() }
         defer { pane.runtime.stop() }
         Self.report([.visible], for: pane.window)
         #expect(!pane.session.surfaceHidden)
@@ -158,6 +163,7 @@ struct RemoteLayerPaneSightTests {
     @Test func framesNeverAskWhatIsInFront() async throws {
         let others = Others(hide: false)
         let pane = try await Self.opened(behind: others)
+        defer { pane.window.closeAfterTest() }
         defer { pane.runtime.stop() }
         let asked = others.asked
         for _ in 0..<50 { _ = RemoteLayerFrameNudge.isShown(pane.session.view) }
@@ -168,6 +174,7 @@ struct RemoteLayerPaneSightTests {
 
     @Test func anotherSpaceHidesItsHelper() async throws {
         let pane = try await Self.opened()
+        defer { pane.window.closeAfterTest() }
         defer { pane.runtime.stop() }
         pane.window.activeSpace = false
         Self.report([], for: pane.window)
@@ -180,6 +187,7 @@ struct RemoteLayerPaneSightTests {
         let workspace = NotificationCenter()
         panes.lifecycle.start(panes, presence: AppPresence(app: NotificationCenter(), workspace: workspace))
         let pane = try await Self.opened(in: panes)
+        defer { pane.window.closeAfterTest() }
         defer { pane.runtime.stop() }
         #expect(!pane.session.surfaceHidden)
         workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)

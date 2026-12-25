@@ -1,3 +1,4 @@
+import { observeRootAttributes } from "./ui/rootAttributeObserver";
 import { isAgentMotionOff } from "./agent-session/shared/motion";
 import { MOTION_MS } from "./motion/scale.generated";
 
@@ -189,22 +190,17 @@ export function createFilesPanelMotion(host: FilesPanelMotionHost): FilesPanelMo
   // covered by the root policy rule, but Web Animations need an explicit cancellation and the
   // panel must settle its layout state before the next paint. Observe the root once per controller
   // so a setting change cannot leave a canceled slide with stale motion markers or a narrow grid.
-  const motionRoot = typeof document !== "undefined" ? document.documentElement : null;
-  const motionObserver =
-    motionRoot && typeof MutationObserver !== "undefined"
-      ? new MutationObserver(() => {
-          if (!isAgentMotionOff()) return;
-          generation += 1;
-          stop();
-          const panel = host.panel();
-          host.body.dataset.filesHidden = visible ? "false" : "true";
-          if (panel != null) {
-            delete panel.dataset.filesMotion;
-            delete panel.dataset.filesMotionTarget;
-          }
-        })
-      : null;
-  motionObserver?.observe(motionRoot!, { attributes: true, attributeFilter: ["data-agent-motion"] });
+  observeRootAttributes(typeof document !== "undefined" ? document : undefined, ["data-agent-motion"], () => {
+    if (!isAgentMotionOff()) return;
+    generation += 1;
+    stop();
+    const panel = host.panel();
+    host.body.dataset.filesHidden = visible ? "false" : "true";
+    if (panel != null) {
+      delete panel.dataset.filesMotion;
+      delete panel.dataset.filesMotionTarget;
+    }
+  });
 
   return {
     set(next, options = {}) {
