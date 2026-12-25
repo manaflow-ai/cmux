@@ -8,6 +8,9 @@
 //! audit (`cloud-secrets.json`, `keys.json`), the machine's own VM and
 //! worktree state, an acpmux home's trust and sessions.
 
+use std::collections::HashSet;
+use std::fs::File;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -56,21 +59,27 @@ fn local(name: &str) -> bool {
 
 /// Regular files under `root` (or `root` itself), relative paths sorted.
 pub fn walk(root: &Path) -> Vec<PathBuf> {
+    walk_with_lens(root).into_iter().map(|(path, _)| path).collect()
+}
+
+fn walk_with_lens(root: &Path) -> Vec<(PathBuf, u64)> {
     let mut out = Vec::new();
     match std::fs::symlink_metadata(root) {
-        Ok(meta) if meta.is_file() => out.push(PathBuf::new()),
+        Ok(meta) if meta.is_file() => out.push((PathBuf::new(), meta.len())),
         Ok(meta) if meta.is_dir() => collect(root, Path::new(""), 0, &mut out),
         _ => {}
     }
-    out.sort();
+    out.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
     out
 }
 
-fn collect(root: &Path, relative: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+fn collect(root: &Path, relative: &Path, depth: usize, out: &mut Vec<(PathBuf, u64)>) {
     if depth > 8 {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(root.join(relative)) else { return };
+    let dir =
+        if relative.as_os_str().is_empty() { root.to_path_buf() } else { root.join(relative) };
+    let Ok(entries) = std::fs::read_dir(&dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if local(&name) {
@@ -80,14 +89,67 @@ fn collect(root: &Path, relative: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         let path = relative.join(&name);
         if kind.is_dir() {
             collect(root, &path, depth + 1, out);
-        } else if kind.is_file() && entry.metadata().is_ok_and(|meta| meta.len() <= MAX_FILE) {
-            out.push(path);
+        } else if kind.is_file()
+            && let Ok(meta) = entry.metadata()
+            && meta.len() <= MAX_FILE
+        {
+            out.push((path, meta.len()));
         }
     }
 }
 
+/// Streams `source` and `target` in 64 KiB chunks, stopping at the first differing byte.
+fn same_contents(source: &Path, target: &Path, expected_len: u64) -> bool {
+    let (Ok(mut a), Ok(mut b)) = (File::open(source), File::open(target)) else {
+        return false;
+    };
+    let chunk_size = usize::try_from(expected_len).unwrap_or(64 * 1024).clamp(1, 64 * 1024);
+    let mut buf_a = vec![0u8; chunk_size];
+    let mut buf_b = vec![0u8; chunk_size];
+    loop {
+        let na = match read_chunk(&mut a, &mut buf_a) {
+            Ok(n) => n,
+            Err(_) => return false,
+        };
+        let nb = match read_chunk(&mut b, &mut buf_b) {
+            Ok(n) => n,
+            Err(_) => return false,
+        };
+        if na != nb || buf_a.get(..na) != buf_b.get(..nb) {
+            return false;
+        }
+        if na == 0 {
+            return true;
+        }
+    }
+}
+
+fn read_chunk(file: &mut File, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        let Some(tail) = buf.get_mut(filled..) else { break };
+        match file.read(tail) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(filled)
+}
+
 /// The item for one file: add, same or differs.
 pub fn compare(category: Category, id: String, source: &Path, target: &Path) -> Item {
+    compare_with_len(category, id, source, None, target)
+}
+
+fn compare_with_len(
+    category: Category,
+    id: String,
+    source: &Path,
+    source_len: Option<u64>,
+    target: &Path,
+) -> Item {
     let action = match std::fs::symlink_metadata(target) {
         Err(_) => Action::Add,
         Ok(meta) if !meta.is_file() => {
@@ -96,10 +158,17 @@ pub fn compare(category: Category, id: String, source: &Path, target: &Path) -> 
             item.write = Write::None;
             return item;
         }
-        Ok(_) => match (std::fs::read(source), std::fs::read(target)) {
-            (Ok(a), Ok(b)) if a == b => Action::Same,
-            _ => Action::Differs,
-        },
+        Ok(target_meta) => {
+            let src_len = source_len.or_else(|| {
+                std::fs::metadata(source).ok().filter(|m| m.is_file()).map(|m| m.len())
+            });
+            match src_len {
+                Some(len) if len != target_meta.len() => Action::Differs,
+                Some(0) => Action::Same,
+                Some(len) if same_contents(source, target, len) => Action::Same,
+                _ => Action::Differs,
+            }
+        }
     };
     let mut item = Item::file(category, id, source, target, action);
     if action == Action::Same {
@@ -111,9 +180,9 @@ pub fn compare(category: Category, id: String, source: &Path, target: &Path) -> 
 /// Every file under `from/<name>` as items under `to/<name>`, ids `<prefix><name>/<rel>`.
 fn tree(category: Category, from: &Path, to: &Path, name: &str, prefix: &str) -> Vec<Item> {
     let (source_root, target_root) = (from.join(name), to.join(name));
-    walk(&source_root)
+    walk_with_lens(&source_root)
         .into_iter()
-        .map(|relative| {
+        .map(|(relative, len)| {
             let (source, target) = if relative.as_os_str().is_empty() {
                 (source_root.clone(), target_root.clone())
             } else {
@@ -124,7 +193,7 @@ fn tree(category: Category, from: &Path, to: &Path, name: &str, prefix: &str) ->
             } else {
                 format!("{prefix}{name}/{}", relative.display())
             };
-            compare(category, id, &source, &target)
+            compare_with_len(category, id, &source, Some(len), &target)
         })
         .collect()
 }
@@ -162,14 +231,16 @@ pub fn plan_chief_profile(from: &Path, to: &Path) -> Vec<Item> {
     let (from, to) = (from.join("optchat"), to.join("optchat"));
     CHIEF_PROFILE_FILES
         .iter()
-        .filter(|name| from.join(name).is_file())
-        .map(|name| {
-            compare(
+        .filter_map(|name| {
+            let source = from.join(name);
+            let meta = std::fs::metadata(&source).ok().filter(|m| m.is_file())?;
+            Some(compare_with_len(
                 Category::ChiefProfile,
                 format!("optchat/{name}"),
-                &from.join(name),
+                &source,
+                Some(meta.len()),
                 &to.join(name),
-            )
+            ))
         })
         .collect()
 }
@@ -186,14 +257,19 @@ pub fn plan_automations(from: &Path, to: &Path) -> Vec<Item> {
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .filter(|id| !id.starts_with('.'))
         .collect();
-    ids.sort();
+    ids.sort_unstable();
     ids.into_iter()
-        .filter(|id| from.join(id).join("automation.json").is_file())
-        .map(|id| {
-            let (source, target) =
-                (from.join(&id).join("automation.json"), to.join(&id).join("automation.json"));
-            let mut item =
-                compare(Category::Automations, format!("automations/{id}"), &source, &target);
+        .filter_map(|id| {
+            let source = from.join(&id).join("automation.json");
+            let meta = std::fs::metadata(&source).ok().filter(|m| m.is_file())?;
+            let target = to.join(&id).join("automation.json");
+            let mut item = compare_with_len(
+                Category::Automations,
+                format!("automations/{id}"),
+                &source,
+                Some(meta.len()),
+                &target,
+            );
             if item.action == Action::Add {
                 item.write = Write::CopyDisabled;
                 item.note = Some(
@@ -202,7 +278,7 @@ pub fn plan_automations(from: &Path, to: &Path) -> Vec<Item> {
             } else if item.action == Action::Differs {
                 item.write = Write::CopyDisabled;
             }
-            item
+            Some(item)
         })
         .collect()
 }
@@ -220,12 +296,12 @@ pub struct Profile {
 pub fn read_profiles(file: &Path) -> Vec<Profile> {
     let Ok(text) = std::fs::read_to_string(file) else { return Vec::new() };
     let Ok(value) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
-    let list = match &value {
-        Value::Array(list) => list.clone(),
+    let list: &[Value] = match &value {
+        Value::Array(list) => list.as_slice(),
         Value::Object(object) => {
-            object.get("profiles").and_then(Value::as_array).cloned().unwrap_or_default()
+            object.get("profiles").and_then(Value::as_array).map_or(&[], Vec::as_slice)
         }
-        _ => Vec::new(),
+        _ => &[],
     };
     let text = |entry: &Value, key: &str| entry.get(key).and_then(Value::as_str).map(str::to_owned);
     list.iter()
@@ -251,7 +327,7 @@ fn profiles_of(places: &Places) -> Vec<Profile> {
 /// A step per source profile this build has no profile of the same name
 /// for. The default profile always exists.
 pub fn plan_browser_profiles(from: &Places, to: &Places) -> Vec<Step> {
-    let have: Vec<String> =
+    let have: HashSet<String> =
         profiles_of(to).into_iter().map(|profile| profile.name.to_lowercase()).collect();
     profiles_of(from)
         .into_iter()
