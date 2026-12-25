@@ -65,6 +65,8 @@ EOF
 chmod +x "$TMP_DIR/bin/gh"
 export CMUX_TEST_CALL_LOG="$TMP_DIR/calls.log"
 export CMUX_TEST_RELEASE_JSON="$TMP_DIR/release.json"
+# Exercise all retry attempts on fake-gh HTTP 502 without burning 2s+4s of dead wall-clock sleep.
+export NIGHTLY_DELTA_FETCH_RETRY_DELAY_S="${NIGHTLY_DELTA_FETCH_RETRY_DELAY_S:-0}"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 run_tool() { PATH="$TMP_DIR/bin:$PATH" python3 "$TOOL" --repo o/r "$@"; }
 
