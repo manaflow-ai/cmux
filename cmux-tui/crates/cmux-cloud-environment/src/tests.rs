@@ -510,7 +510,7 @@ fn only_development_and_staging_addresses_are_known_as_such() {
         "preview-12",
         "staging",
         "https://api.s7.wdev.cmux.dev",
-        "https://dev-box.tail137216.ts.net:8443",
+        TAILNET,
     ] {
         let at = Environment::parse(name).unwrap().configuration();
         for origin in [&at.api_origin, &at.vm_origin, &at.platform_origin] {
