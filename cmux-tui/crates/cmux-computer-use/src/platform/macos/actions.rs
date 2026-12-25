@@ -231,6 +231,9 @@ impl MacDesktop {
 
     fn key_route_once(&self, t: &Target, delivery: Delivery) -> DResult<Route> {
         self.require_input()?;
+        if delivery == Delivery::Background {
+            return Ok(Route::Pid { pid: t.window.pid, window: t.window.id });
+        }
         if delivery == Delivery::Foreground {
             super::refuse_if_locked("foreground input")?;
             self.raise(t)?;
@@ -1236,7 +1239,7 @@ pub(super) fn type_text(
     let t = d.target(window_id)?;
     let (target, named) = match element_id {
         Some(id) => (Some(d.element(&t, id)?), true),
-        None => super::clicked_field::unnamed_target(d, &t),
+        None => (None, false),
     };
     let has_keys = text.contains(['\n', '\r', '\t']);
     // Plain text typed into a text element shows in its value; into

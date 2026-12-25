@@ -112,6 +112,21 @@ pub fn stopped_in_flight(acted: bool) -> ToolOutput {
     out
 }
 
+/// Measuring build: one line per event, with the time.
+pub fn zoe_sink(what: &str) {
+    use std::io::Write;
+    static F: std::sync::OnceLock<std::sync::Mutex<std::fs::File>> = std::sync::OnceLock::new();
+    let f = F.get_or_init(|| {
+        let p = format!("{}/zoe-sink.log", std::env::var("HOME").unwrap_or_default());
+        std::sync::Mutex::new(
+            std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap(),
+        )
+    });
+    let us =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros();
+    let _ = writeln!(f.lock().unwrap(), "{us} {what}");
+}
+
 #[cfg(test)]
 #[path = "stop_tests.rs"]
 mod tests;

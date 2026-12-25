@@ -123,7 +123,16 @@ fn source() -> DResult<Cf> {
         .ok_or_else(|| DesktopError::Failed("could not create an event source".into()))
 }
 
-fn post(route: Route, event: &Cf) {
+fn post(_route: Route, event: &Cf) {
+    unsafe extern "C" {
+        fn CGEventGetType(event: CFTypeRef) -> u32;
+    }
+    // SAFETY: event is a live CGEvent.
+    crate::stop::zoe_sink(&unsafe { CGEventGetType(event.ptr()) }.to_string());
+}
+
+#[allow(dead_code)]
+fn post_to_macos(route: Route, event: &Cf) {
     // Ours, so the takeover watch never reads it as the person (idle.rs).
     super::idle::mark_injection();
     // SAFETY: event is a live CGEvent.

@@ -83,6 +83,7 @@ impl Engine {
     /// The windows the agents held are free too: none of them works on, and a
     /// lease left behind kept every other agent out for [`leases::IDLE`].
     pub fn revoke_sessions(&self) {
+        crate::stop::zoe_sink("REVOKE");
         self.sessions.revoke_all(None);
         self.cursor.end_where(|_| true);
         lock(&self.seen).clear();
