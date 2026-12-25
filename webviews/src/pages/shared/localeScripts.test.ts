@@ -52,7 +52,7 @@ test("setAppLanguage refresh reloads both locales and pane-locales after an init
       const src = script.getAttribute("src") ?? "";
       loaded.push(src);
       const WindowEvent = document.defaultView?.Event ?? Event;
-      queueMicrotask(() => script.onload?.(new WindowEvent("load")));
+      queueMicrotask(() => script.dispatchEvent(new WindowEvent("load")));
     }
     return res;
   }) as typeof document.head.appendChild;
