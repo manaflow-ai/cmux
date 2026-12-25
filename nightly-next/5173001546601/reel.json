@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "build": "5173001546601",
+  "notes": "notes/5173001546601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88716,
+      "title": "nightly-fresh-launch test: the load settle runs on a fake clock",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88711,
+      "title": "test: the member tests OOM rerun test takes any job count over one",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88708,
+      "title": "perf(bundle): enable tree-shaking in cmux-extension-sdk to drop 296 KiB of dead scope/event JSON from shipped store widgets",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88698,
+      "title": "perf(webviews): FastDOM batch revealCover resizes and rAF-coalesce anchor and popupHost updates",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88698/hv-d48ba7559fcd-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88707,
+      "title": "perf(scripts): non-Rust syscall wave 11 finale (0-fork /proc, file_digest, scandir)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88649,
+      "title": "perf(cmux-critpath): O((N+E) log E) sweep-line drag, Kahn topo sort, and reused NDJSON line buffer",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
