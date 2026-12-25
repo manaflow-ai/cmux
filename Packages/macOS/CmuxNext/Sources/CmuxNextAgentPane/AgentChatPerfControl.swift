@@ -100,6 +100,52 @@ public struct AgentChatPerfControl: Sendable {
         return JSON.stringify(await bridge.perfCapture({ seconds }));
         """
 
+    @MainActor
+    private static func page(for tabID: String, find: @MainActor @Sendable (String) -> ChatPage) throws -> AgentPaneView {
+        switch find(tabID) {
+        case .missing: throw ControlError(code: "not_found", message: Text.noTab)
+        case .notAgentChat: throw ControlError.invalidParams(Text.notAgentChat)
+        case .notLoaded: throw ControlError(code: "unavailable", message: Text.pageNotLoaded)
+        case .notLoadedStamped(let log):
+            throw ControlError(code: "unavailable", message: Text.pageNotLoaded,
+                               data: .object(["page_stamps": .array(log.map(JSONValue.string))]))
+        case .page(let page): return page
+        }
+    }
+
+    private static func captureReport(from result: Any?) throws -> [String: JSONValue] {
+        guard let text = result as? String, case .object(let report)? = try? JSONValue.parse(Data(text.utf8)) else {
+            throw ControlError(code: "unavailable", message: Text.noCapture)
+        }
+        return report
+    }
+
+    /// Keep page lookup, capture invocation, and response decoding as separate typed stages so the async hot path
+    /// does not make the compiler solve the entire control dispatcher at once.
+    @MainActor
+    private static func capture(_ params: [String: JSONValue], find: @MainActor @Sendable (String) -> ChatPage) async throws -> JSONValue {
+        let seconds = try seconds(params)
+        guard let raw = params["tab"]?.stringValue, !raw.isEmpty else {
+            throw ControlError.invalidParams(Text.needsTab)
+        }
+        let tabID = normalizedControlTabID(raw)
+        let view = try page(for: tabID, find: find)
+        guard !view.pageIsFrozen else { throw ControlError(code: "unavailable", message: Text.pageAsleep) }
+        let stamps = view.model.pageStamps.json
+        let arguments: [String: Any] = ["seconds": seconds]
+        let timeout = Duration.seconds(seconds + 10)
+        let result = try await view.callPageScript(script, arguments: arguments, timeout: timeout)
+        var report = try captureReport(from: result)
+        switch report["error"]?.stringValue {
+        case "capture_running"?: throw ControlError(code: "conflict", message: Text.running)
+        case .some: throw ControlError(code: "unavailable", message: Text.noCapture)
+        case nil: break
+        }
+        report["tab"] = .string(tabID)
+        report["page_stamps"] = stamps
+        return .object(report)
+    }
+
     /// On the main actor: the tab is found, and a frozen page refused, in the same turn that sends the call.
     @MainActor
     static func run(_ params: [String: JSONValue], find: @MainActor @Sendable (String) -> ChatPage,
@@ -110,37 +156,7 @@ public struct AgentChatPerfControl: Sendable {
         if params["page_source"]?.boolValue == true {
             return pageSourceReport(sources(), reset: params["reset"]?.boolValue == true, pages: pages())
         }
-        let seconds = try seconds(params)
-        guard let raw = params["tab"]?.stringValue, !raw.isEmpty else {
-            throw ControlError.invalidParams(Text.needsTab)
-        }
-        let tabID = normalizedControlTabID(raw)
-        let view: AgentPaneView
-        switch find(tabID) {
-        case .missing: throw ControlError(code: "not_found", message: Text.noTab)
-        case .notAgentChat: throw ControlError.invalidParams(Text.notAgentChat)
-        case .notLoaded: throw ControlError(code: "unavailable", message: Text.pageNotLoaded)
-        case .notLoadedStamped(let log): throw ControlError(code: "unavailable", message: Text.pageNotLoaded, data: .object(["page_stamps": .array(log.map(JSONValue.string))]))
-        case .page(let page): view = page
-        }
-        // A hidden page the app froze runs no script, and any call would thaw it first: measuring
-        // must not wake it, and a frozen page has no frames to report.
-        guard !view.pageIsFrozen else { throw ControlError(code: "unavailable", message: Text.pageAsleep) }
-        // The capture awaits for `seconds` on purpose: Chromium's DevTools call would give up after
-        // its 5 s default, so it gets the capture's length and a margin (the control's own limit is +15 s).
-        let stamps = view.model.pageStamps.json
-        let result = try await view.callPageScript(script, arguments: ["seconds": seconds], timeout: .seconds(seconds + 10))
-        guard let text = result as? String, case .object(var report)? = try? JSONValue.parse(Data(text.utf8)) else {
-            throw ControlError(code: "unavailable", message: Text.noCapture)
-        }
-        switch report["error"]?.stringValue {
-        case "capture_running"?: throw ControlError(code: "conflict", message: Text.running)
-        case .some: throw ControlError(code: "unavailable", message: Text.noCapture)
-        case nil: break
-        }
-        report["tab"] = .string(tabID)
-        report["page_stamps"] = stamps // when its page was asked for, made, loaded, ready and first drawn
-        return .object(report)
+        return try await capture(params, find: find)
     }
 
     /// The refusals, in this package's Localizable.xcstrings (`agentPane.chatPerf.*`).
