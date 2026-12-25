@@ -94,7 +94,10 @@ impl Hub {
     /// sign-in: OpenCode's free models, and the providers routed through it.
     pub(super) fn record_probe_sign_in(&self, name: &str, family: &str, reported_models: usize) {
         if reported_models == 0
-            || matches!(family, "opencode" | "opencode-v2" | "github-copilot" | "openrouter" | "ollama")
+            || matches!(
+                family,
+                "opencode" | "opencode-v2" | "github-copilot" | "openrouter" | "ollama"
+            )
         {
             return;
         }
