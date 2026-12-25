@@ -24,10 +24,10 @@ extension SidebarBridge {
     }
 }
 
+extension SidebarModel: NowPlayingCardTarget {}
+extension NowPlayingSource { func handle(_ intent: SidebarIntent) { if case .nowPlaying(let command) = intent { perform(command) } } }
 extension NewTabNowPlayingPlayer {
-    static func agentPaneTrack(_ t: NewTabNowPlayingTrack) -> AgentPaneNowPlaying.Track {
-        .init(title: t.title, artist: t.artist, artwork: t.artwork, isPlaying: t.isPlaying, position: t.position, duration: t.duration, rate: t.rate, positionDate: t.positionDate, canPrevious: t.canPrevious, canNext: t.canNext, labels: t.labels, source: t.source)
-    }
+    static func agentPaneTrack(_ t: NewTabNowPlayingTrack) -> AgentPaneNowPlaying.Track { .init(title: t.title, artist: t.artist, artwork: t.artwork, isPlaying: t.isPlaying, position: t.position, duration: t.duration, rate: t.rate, positionDate: t.positionDate, canPrevious: t.canPrevious, canNext: t.canNext, labels: t.labels, source: t.source) }
     static func agentPane(_ player: AgentPaneNowPlaying) -> NewTabNowPlayingPlayer { NewTabNowPlayingPlayer(setTrack: { [weak player] t in player?.track = t.map(agentPaneTrack) }, setOnCommand: { [weak player] handler in player?.onCommand = { cmd in switch cmd { case .playPause: handler(.playPause); case .previous: handler(.previous); case .next: handler(.next); case .seek(let s): handler(.seek(s)); case .open: handler(.open); case .show(let on): handler(.show(on)); case .settings: handler(.settings) } } }) }
 }
 /// Bottom-left cards (UPDATE-CARD, Updated!, notice/tip; What's New is the top item). Actions go back to their owners.

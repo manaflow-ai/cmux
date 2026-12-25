@@ -1,3 +1,8 @@
+import AppKit
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+import CmuxNextWakeups
 public import CmuxNextCompat
 public import Foundation
 public import Observation
