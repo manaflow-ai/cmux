@@ -1692,6 +1692,17 @@ class CountTests(unittest.TestCase):
                          [(False, 2, 139), (True, 1, 61)])
         self.assertNotIn(VM, json.dumps(rows))
 
+    def test_a_wake_a_restart_cut_off_is_read_by_state_and_age(self):
+        self.assertEqual(logs.window_needle(["cv2.wake.left"]), "cv2.wake.left")
+        self.assertTrue(logs.count_needle_ok("cv2.wake.left"))
+        left = [event({"event": "cv2.wake.left", "state": state, "age_s": age})
+                for state, age in (("resuming", 4), ("resuming", 172_800), ("pausing", 7), ("Not A State", 1))]
+        for i, e in enumerate(left):
+            e["$metadata"]["id"] = f"e{i}"
+        _, rows = logs.count_totals({"cv2.wake.left": (left, 1, 0)}, 1)
+        self.assertEqual(sorted((r.get("state", ""), r["n"], r["sums"]["age_s"]) for r in rows),
+                         [("", 1, 1), ("pausing", 1, 7), ("resuming", 2, 172_804)])
+
     def test_count_says_whose_plan_paid_included_calls_by_word_only(self):
         paid = "model route: included call paid by"
         self.assertTrue(logs.count_needle_ok(paid))

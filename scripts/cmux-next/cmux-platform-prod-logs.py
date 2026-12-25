@@ -1646,9 +1646,10 @@ def machine_event(j):
 # move's first codex start was refused team-unreachable while the second passed (cloud-move-matrix run 48778368226),
 # and a claimed machine stayed up 360 s with no pause, and only these lines say how long the route took or what held it.
 CV2_EVENTS = frozenset({"cv2.model_access.refused", "cv2.model_access.edge_kick", "cv2.idle.held", "cv2.idle.paused",
-                        "cv2.idle.error", "cv2.before_session"})
-CV2_INTS = ("waited_ms", "retry_s", "idle_s", "failures", "ms", "limit_s")
-CV2_TOKENS = ("agent", "reason", "kick", "outcome", "code", "feature")
+                        "cv2.idle.error", "cv2.before_session", "cv2.wake.left"})
+# cv2.wake.left (wakeLeft.ts): a wake or a pause that a restart of the chat's controller cut off, its state and age.
+CV2_INTS = ("waited_ms", "retry_s", "idle_s", "failures", "ms", "limit_s", "age_s")
+CV2_TOKENS = ("agent", "reason", "kick", "outcome", "code", "feature", "state")
 CV2_DIGITS = re.compile(r"^[0-9]{1,6}$")
 CV2_WHY_MAX = 8
 
