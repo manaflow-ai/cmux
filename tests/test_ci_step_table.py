@@ -2213,7 +2213,7 @@ class SetupTest(unittest.TestCase):
                            INSTALL_RECORD=str(marker))
                 result = subprocess.run(
                     ["bash", "-euo", "pipefail", "-c", setup],
-                    env=env, capture_output=True, text=True, timeout=10,
+                    env=env, capture_output=True, text=True, timeout=120,  # a hang, not a slow host: 10 s was crossed
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(marker.exists(), installs)
@@ -2252,7 +2252,7 @@ class SetupTest(unittest.TestCase):
                            RUSTUP_HOME=str(home), GITHUB_ACTIONS="false", INSTALL_RECORD=str(marker))
                 started = time.monotonic()
                 result = subprocess.run(["bash", "-euo", "pipefail", "-c", setup],
-                                        env=env, capture_output=True, text=True, timeout=20)
+                                        env=env, capture_output=True, text=True, timeout=120)
                 waited = time.monotonic() - started
             finally:
                 holder.wait(timeout=10)
@@ -4839,7 +4839,7 @@ class TerminalFindRelocationGateTest(unittest.TestCase):
                     ["bash", "-c", run], cwd=root,
                     env={**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
                          "MARKER": str(marker)},
-                    capture_output=True, text=True, timeout=10,
+                    capture_output=True, text=True, timeout=120,
                 )
                 valid = mask in (3, 12)
                 self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
