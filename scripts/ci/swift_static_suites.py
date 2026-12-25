@@ -29,9 +29,11 @@ CLI:
 from __future__ import annotations
 
 import argparse
+import multiprocessing
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 # The raw-string probe below looks no farther than eight characters, so
@@ -47,6 +49,41 @@ _COND_CALL_RE = re.compile(r"\b(canImport|os|arch|swift|compiler|targetEnvironme
 _COND_NOT_RE = re.compile(r"!(?!=)")
 _COND_WORD_RE = re.compile(r"[A-Za-z_]\w*")
 _COND_SAFE_RE = re.compile(r"[\sA-Za-z()]*")
+_SINGLE_STR_STOP = re.compile(r'["\\\n]')
+_TRIPLE_STR_STOP = re.compile(r'"""|\\')
+_DIRECTIVE_ANY = re.compile(r"(?:^|\n)[^\S\n]*#(?:if|elseif|else|endif)\b")
+_DEFAULT_TEST_MARK = TEST_MARK
+_POOL_PKG_DIR: Path | None = None
+_POOL_DEFINES: set[str] = set()
+_POOL_FILES: list[Path] = []
+
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _mask_preserving_newlines(segment: str, fill: str) -> str:
+    if "\n" not in segment:
+        return fill * len(segment)
+    return "\n".join(fill * len(part) for part in segment.split("\n"))
 
 
 def blank_comments_and_strings(text: str) -> str:
@@ -54,46 +91,96 @@ def blank_comments_and_strings(text: str) -> str:
     first = LEXICAL_START.search(text)
     if first is None:
         return text
-    out, i, n = list(text), first.start(), len(text)
+    chunks: list[str] = []
+    last = 0
+    i = first.start()
+    n = len(text)
     while i < n:
-        if text.startswith("//", i):
-            while i < n and text[i] != "\n":
-                out[i] = " "
-                i += 1
-        elif text.startswith("/*", i):
+        ch = text[i]
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            end = text.find("\n", i + 2)
+            if end < 0:
+                end = n
+            if i > last:
+                chunks.append(text[last:i])
+            chunks.append(" " * (end - i))
+            i = last = end
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
             end = text.find("*/", i + 2)
             end = n if end < 0 else end + 2
-            for j in range(i, end):
-                if text[j] != "\n":
-                    out[j] = " "
-            i = end
-        elif text[i] == '"' or text[i] == "#":
-            hashes = 0
-            while i < n and text[i] == "#":
-                hashes += 1
-                i += 1
-            if i >= n or text[i] != '"':
-                i += 1
+            if i > last:
+                chunks.append(text[last:i])
+            chunks.append(_mask_preserving_newlines(text[i:end], " "))
+            i = last = end
+        elif ch == '"' or ch == "#":
+            j_open = i
+            while j_open < n and text[j_open] == "#":
+                j_open += 1
+            hashes = j_open - i
+            if j_open >= n or text[j_open] != '"':
+                i = j_open + 1
             else:
-                quote = ('"""' if text.startswith('"""', i) else '"') + "#" * hashes
-                j = i + len(quote) - hashes
-                while j < n and not text.startswith(quote, j):
-                    if text[j] == "\\" and not hashes:
-                        out[j] = "x"
-                        j += 1
-                    if j < n and text[j] != "\n":
-                        out[j] = "x"
-                    j += 1
-                    if quote.rstrip("#") == '"' and j < n and text[j] == "\n":
-                        break
+                is_triple = text[j_open:j_open + 3] == '"""'
+                quote = ('"""' if is_triple else '"') + "#" * hashes
+                body_start = j_open + (3 if is_triple else 1)
+                if hashes:
+                    end = text.find(quote, body_start)
+                    j = n if end < 0 else end
+                    if not is_triple and body_start < n:
+                        nl = text.find("\n", body_start + 1)
+                        if 0 <= nl < j:
+                            j = nl
+                elif not is_triple:
+                    j = body_start
+                    while j < n:
+                        m = _SINGLE_STR_STOP.search(text, j)
+                        if m is None:
+                            j = n
+                            break
+                        pos = m.start()
+                        hit = m.group(0)
+                        if hit == '"':
+                            j = pos
+                            break
+                        if hit == "\n":
+                            if pos > body_start:
+                                j = pos
+                                break
+                            j = pos + 1
+                            if j < n and text[j] == "\n":
+                                break
+                            continue
+                        j = pos + 2
+                        if j < n and text[j] == "\n":
+                            break
+                else:
+                    j = body_start
+                    while j < n:
+                        m = _TRIPLE_STR_STOP.search(text, j)
+                        if m is None:
+                            j = n
+                            break
+                        if m.group(0) == '"""':
+                            j = m.start()
+                            break
+                        j = m.start() + 2
+                if j > n:
+                    j = n
+                if body_start > last:
+                    chunks.append(text[last:body_start])
+                if j > body_start:
+                    chunks.append(_mask_preserving_newlines(text[body_start:j], "x"))
                 i = j + len(quote)
+                last = j
         else:
             i += 1
         start = LEXICAL_START.search(text, i)
         if start is None:
             break
         i = start.start()
-    return "".join(out)
+    if last < n:
+        chunks.append(text[last:])
+    return "".join(chunks)
 
 
 def package_defines(package_dir: Path, configuration: str) -> set[str]:
@@ -189,7 +276,8 @@ def compiled_lines(text: str, defines: set[str]) -> list[str]:
 def scan(text: str, defines: set[str]) -> tuple[set[str], set[str]]:
     """(type names declared in compiled code, type names that hold a compiled test). An `extension X`
     holding a test marks X."""
-    code = "\n".join(compiled_lines(blank_comments_and_strings(text), defines))
+    masked = blank_comments_and_strings(text)
+    code = masked if ("#" not in masked or _DIRECTIVE_ANY.search(masked) is None) else "\n".join(compiled_lines(masked, defines))
     declared: set[str] = set()
     holding: set[str] = set()
     # Brace scopes: each a type name or None. A declaration's name applies to the next `{`.
@@ -255,11 +343,16 @@ def has_test_mark(text: str) -> bool:
     return ("@Test" in text or "test" in text) and TEST_MARK.search(text) is not None
 
 
-def suites(package_dir: Path, configuration: str = "debug", files: list[Path] | None = None) -> dict[str, set[str]]:
-    """{suite name: test targets it is in}, for every type that holds a compiled test."""
-    defines = package_defines(package_dir, configuration)
+def _scan_suite_slice(args: tuple[int, int]) -> dict[str, set[str]]:
+    offset, stride = args
+    package_dir = _POOL_PKG_DIR
+    defines = _POOL_DEFINES
+    files = _POOL_FILES
+    if package_dir is None:
+        return {}
     holding_by_target: dict[str, set[str]] = {}
-    for path in files if files is not None else package_files(package_dir):
+    for idx in range(offset, len(files), stride):
+        path = files[idx]
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -267,7 +360,57 @@ def suites(package_dir: Path, configuration: str = "debug", files: list[Path] | 
         if not has_test_mark(text):
             continue
         _, holding = scan(text, defines)
-        holding_by_target.setdefault(target_of(package_dir, path), set()).update(holding)
+        if holding:
+            holding_by_target.setdefault(target_of(package_dir, path), set()).update(holding)
+    return holding_by_target
+
+
+def suites(package_dir: Path, configuration: str = "debug", files: list[Path] | None = None) -> dict[str, set[str]]:
+    """{suite name: test targets it is in}, for every type that holds a compiled test."""
+    defines = package_defines(package_dir, configuration)
+    file_list = files if files is not None else package_files(package_dir)
+    holding_by_target: dict[str, set[str]] = {}
+    workers = min(8, _available_cpus(), len(file_list) // 32)
+    if (
+        workers >= 2
+        and TEST_MARK is _DEFAULT_TEST_MARK
+        and os.environ.get("SWIFT_STATIC_SUITES_SERIAL") != "1"
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and "fork" in multiprocessing.get_all_start_methods()
+    ):
+        global _POOL_PKG_DIR, _POOL_DEFINES, _POOL_FILES
+        _POOL_PKG_DIR = package_dir
+        _POOL_DEFINES = defines
+        _POOL_FILES = file_list
+        try:
+            ctx = multiprocessing.get_context("fork")
+            pool = ctx.Pool(processes=workers)
+            try:
+                for part in pool.map(_scan_suite_slice, [(idx, workers) for idx in range(workers)]):
+                    for target, names in part.items():
+                        holding_by_target.setdefault(target, set()).update(names)
+            except BaseException:
+                pool.terminate()
+                pool.join()  # bounded: fork workers scan finite slices of file_list
+                raise
+            else:
+                pool.close()
+                pool.join()  # bounded: fork workers scan finite slices of file_list
+        finally:
+            _POOL_PKG_DIR = None
+            _POOL_DEFINES = set()
+            _POOL_FILES = []
+    else:
+        for path in file_list:
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if not has_test_mark(text):
+                continue
+            _, holding = scan(text, defines)
+            holding_by_target.setdefault(target_of(package_dir, path), set()).update(holding)
     found: dict[str, set[str]] = {}
     for target, names in holding_by_target.items():
         for name in names:
