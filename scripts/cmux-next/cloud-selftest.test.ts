@@ -151,8 +151,8 @@ describe("matching", () => {
   });
 });
 
-/** A fake API: sessions by token, one shared team with roles, a member removable live. */
-function fakeApi() {
+/** A fake API: sessions by token, one shared team with roles, a member removable live; `more` answers other ops. */
+function fakeApi(more?: (op: string, params: any) => unknown) {
   const users = new Map<string, string>(); // token -> user
   const roles = new Map<string, string>(); // user -> role in TEAM
   let TEAM = "";
@@ -173,6 +173,8 @@ function fakeApi() {
         return Response.json({ ok: true, value: { teams: [{ id: `personal_${user}`, kind: "personal", role: "owner" }, ...(roles.has(user) ? [{ id: TEAM, kind: "stack", role: roles.get(user) }] : [])] } });
       if (url.pathname === "/v1/read" && body.op === "team.members.list") return Response.json({ ok: true, value: { members: [...roles].map(([u, role]) => ({ user: u, role })) } });
       if (url.pathname === "/v1/read" && body.op === "cloud.machine.list") return Response.json({ ok: true, value: { machines: [] } });
+      const value = more?.(body.op, body.params);
+      if (value !== undefined) return Response.json({ ok: true, value });
       return deny(404, "not.found");
     },
   });
@@ -276,6 +278,43 @@ describe("runner against a fake API", () => {
     expect(rec.outcome).toBe("fail");
     expect(rec.steps[0]!.detail).toContain("failed team.not_member");
     expect(rec.steps[1]!.outcome).toBe("skip");
+  });
+
+  test("automation.exit_code: passes when a run ends with its command's code, fails when ~/.bash_logout replaces it, and cleans up both ways", async () => {
+    const scenario = SCENARIOS.find((s) => s.name === "automation.exit_code")!;
+    /** The scheduler and one machine: `replaced` is the code a login shell's logout file left behind (null: the command's own). */
+    const run = async (replaced: number | null) => {
+      const automations = new Map<string, any[]>();
+      const machines = new Set<string>();
+      const left = { automations, machines };
+      const fake = fakeApi((op, p) => {
+        if (op === "cloud.machine.create") return machines.add("vm_1"), { id: "vm_1" };
+        if (op === "cloud.machine.get") return { status: "running" };
+        if (op === "cloud.machine.delete") return machines.delete(p.machine), {};
+        if (op === "automation.create") {
+          const id = `auto_${p.body.steps.length}`;
+          return automations.set(id, p.body.steps), { id };
+        }
+        if (op === "automation.delete") return automations.delete(p.automation), { automation: p.automation };
+        if (op === "automation.run") return { id: `run_${p.automation}`, state: "queued" };
+        if (op !== "run.get") return undefined;
+        const steps = automations.get(p.run.slice(4))!;
+        const own = Number(/exit (\d+)$/.exec(steps.at(-1).command)![1]);
+        const code = replaced ?? own;
+        return code === 0 ? { state: "succeeded" } : { state: "failed", error: { code: "machine.exit", message: `step ${steps.length - 1}: exit ${code}: ` } };
+      });
+      try {
+        return { rec: await runScenario(scenario, ctxFor(fake.url, fake.fixtures), { ...ALL, machine: true }), left };
+      } finally {
+        fake.server.stop(true);
+      }
+    };
+    const kept = await run(null);
+    expect({ outcome: kept.rec.outcome, reason: kept.rec.reason }).toEqual({ outcome: "pass", reason: "" });
+    const lost = await run(1);
+    expect(lost.rec.outcome).toBe("fail");
+    expect(lost.rec.steps.find((s) => s.outcome === "fail")!.label).toBe("owner: `set -e; exit 0` counts as succeeded");
+    for (const { left } of [kept, lost]) expect([left.automations.size, left.machines.size]).toEqual([0, 0]);
   });
 
   test("simultaneous steps run at once and join", async () => {
