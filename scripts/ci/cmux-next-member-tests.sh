@@ -72,10 +72,10 @@ args=("${selected[@]}" "${targets[@]}")
 lone=1
 [[ " ${targets[*]} " == *" --lib "* || " ${targets[*]} " == *" --bins "* ]] && [[ ${#selected[@]} -gt 2 ]] && lone=0
 member_tests() {
-  if [ "$lone" -eq 1 ]; then cargo test "${cmux_next_gate_args[@]}" "${args[@]}" --locked "$filter"; return; fi
+  if [ "$lone" -eq 1 ]; then cargo test "${args[@]}" --locked "$filter"; return; fi
   local built rc=0
   built="$(mktemp /tmp/cmux-next-member-build.XXXXXX.json)"
-  cargo test "${cmux_next_gate_args[@]}" "${args[@]}" --locked --no-run --message-format=json-render-diagnostics >"$built" || rc=$?
+  cargo test "${args[@]}" --locked --no-run --message-format=json-render-diagnostics >"$built" || rc=$?
   if [ "$rc" -eq 0 ]; then
     while IFS=$'\t' read -r version name exe; do
       echo "     Running $exe"
@@ -105,11 +105,6 @@ if [[ -f "$repo/scripts/ci/lib/rust-cache-env.sh" ]]; then
   source "$repo/scripts/ci/lib/rust-cache-env.sh"
   cmux_next_rust_cache_env
 fi
-# The gate's profile, linker flags and profile arguments: without them the restored target is never read, and the same
-# tests compile again beside it under target/debug.
-# shellcheck source=scripts/ci/lib/cmux-next-gate-cargo.sh
-source "$repo/scripts/ci/lib/cmux-next-gate-cargo.sh"
-cmux_next_gate_cargo
 # Two rustc at once, when the slot's memory holds 16 GiB for each: at a fixed -j2 a 24 GiB pool slot had both the
 # acpmux and cmux-tui-core rustc SIGKILLed (PR pipeline runs 46151362183, 46159118214). The job count is not part of
 # a fingerprint, so the saved target stays fresh.
@@ -159,7 +154,6 @@ for attempt in 1 2 3; do
   member_tests 2>&1 | tee "$log"
   status=${PIPESTATUS[0]}
   set -e
-  cmux_next_report_compiled "$log" "$repo/cmux-tui/target" "$member, attempt $attempt"
   if [ "$status" -ne 0 ] && python3 ../scripts/cmux-next/cargo-locks.py explain "$log"; then break; fi
   # OOM_RERUN_ONE_JOB: acpmux (936k lines) and cmux-tui-core (674k) compile at once when a change reaches both (a
   # Cargo.lock change does), and at CARGO_BUILD_JOBS=2 their two rustc outgrow a w4b pool slot's memory: the kernel

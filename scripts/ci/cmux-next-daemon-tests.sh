@@ -19,10 +19,19 @@ cd "$root/cmux-tui"
 # Match the cmux-tui-artifacts job environment so the extracted gate stays identical to CI.
 export CARGO_INCREMENTAL=0 CMUX_GHOSTTY_SRC="" GHOSTTY_ZIG_SOURCE=ghostty-next
 unset CMUX_ZIG ZIG
-# The profile, linker flags and profile arguments, shared with the member tests, which reuse this build.
-# shellcheck source=scripts/ci/lib/cmux-next-gate-cargo.sh
-source "$root/scripts/ci/lib/cmux-next-gate-cargo.sh"
-cmux_next_gate_cargo
+# Use lld on Linux when available and no linker override is already configured.
+if [[ "$(uname -s)" == Linux ]] && command -v ld.lld >/dev/null 2>&1 \
+  && [[ -z "${CARGO_ENCODED_RUSTFLAGS:-}" && "${RUSTFLAGS:-}" != *-fuse-ld* && "${RUSTFLAGS:-}" != *linker=* ]]; then
+  has_linker_override=0
+  while IFS= read -r var; do
+    [[ -n "$var" ]] || continue
+    if [[ "$var" == *_LINKER && -n "${!var:-}" ]]; then has_linker_override=1; break; fi
+    if [[ "$var" == *_RUSTFLAGS && ( "${!var:-}" == *-fuse-ld* || "${!var:-}" == *linker=* ) ]]; then has_linker_override=1; break; fi
+  done < <(compgen -v CARGO_TARGET_ || true)
+  if (( has_linker_override == 0 )); then
+    export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C link-arg=-fuse-ld=lld"
+  fi
+fi
 # A small VM disk (a 67 GB loop volume held 4.9 GB at start) fills with the test binaries' debug info: job 147935090938
 # (artifacts run 48195657000) had 62 GiB free at the floor check and lost its compile to "No space left on device"
 # 14 min in (rustc-LLVM IO failure, ld Bus error), so the daemon-tests marker for that tree never came. The tests
@@ -31,6 +40,8 @@ cmux_next_gate_cargo
 # an acpmux edit: 575 s with line tables, 533 s with none (cmux-ci jobs 2986a64e, 2026-12-13); full debug info, which
 # a runner with 100 GiB free used to keep, is slower and bigger still, and a target over the R2 cache's 28 GiB cap
 # is not saved (cmux-tui-test-target.sh), so the next run rebuilds cold. A caller's CARGO_PROFILE_DEV_DEBUG wins.
+export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
+export CARGO_PROFILE_FAST_TEST_DEBUG="${CARGO_PROFILE_FAST_TEST_DEBUG:-${CARGO_PROFILE_DEV_DEBUG}}"
 echo "cmux_next tests: building the test binaries with profile=fast-test debug=${CARGO_PROFILE_FAST_TEST_DEBUG}"
 # The acpmux lib test rustc alone peaked at 19.8 GiB (max RSS, `cargo test -p acpmux --no-run -j1`, run 46182122708),
 # past this job's memory.max of 14 GiB, so it was SIGKILLed at every job count (runs 46173475162, 46179078616: jobs
@@ -41,6 +52,10 @@ echo "cmux_next tests: building the test binaries with profile=fast-test debug=$
 # so the exports this script had (CARGO_PROFILE_DEV_PACKAGE_ACPMUX_*) never reached acpmux (rustc 1.95: the acpmux
 # units kept line tables and 256 codegen units; cmuxterm-hq docs/handbook/release-build-is-one-thread.md). The test
 # profile inherits the dev profile's package entries, so `cargo test` gets them.
+acpmux_profile_config=(
+  --config "profile.fast-test.package.acpmux.debug=${CARGO_PROFILE_DEV_PACKAGE_ACPMUX_DEBUG:-0}"
+  --config "profile.fast-test.package.acpmux.codegen-units=${CARGO_PROFILE_DEV_PACKAGE_ACPMUX_CODEGEN_UNITS:-16}"
+)
 log_dir="${RUNNER_TEMP:-$(mktemp -d)}"
 # Bound cargo's parallel rustc by memory, the rule scripts/ci/cargo-groups.sh uses: one job per
 # CARGO_GROUPS_GIB_PER_GROUP (4) GiB of the lesser of the cgroup's memory.max and MemAvailable, at least 1, at most
@@ -121,7 +136,7 @@ if [[ "$free_now" =~ ^[0-9]+$ ]] && ((free_now < ${CMUX_NEXT_TESTS_MIN_FREE_GIB:
 read -r -a members < <(printf '%s\n' "$(../scripts/ci/cmux-next-daemon-test-packages.sh)")
 echo "cmux_next_ test members: ${members[*]}"
 # The acpmux profile arguments ride with the package list into the one cargo test call below.
-members+=("${cmux_next_gate_args[@]}")
+members+=("${acpmux_profile_config[@]}")
 # Only the acpmux lib test shards that hold a cmux_next_ test (crates/acpmux/build.rs `test_shards`):
 # the lib test rustc compiled all ~305k lines of the crate's test modules with the lib and peaked
 # past a 16 GiB machine; the cmux_next_ tests sit in one shard. Prints nothing when it cannot place a
@@ -162,8 +177,7 @@ for attempt in 1 2 3; do
   # cmux-tui before the real run (2m39s, run 38014219284). The filter
   # must still match tests: a run that passed none is red.
   status=0
-  cargo test "${members[@]}" --locked cmux_next_ 2>&1 | tee "$log" || status=$?
-  cmux_next_report_compiled "$log" target "gate, attempt $attempt"
+  cargo test --profile fast-test "${members[@]}" --locked cmux_next_ 2>&1 | tee "$log" || status=$?
   # A stale Cargo.lock: named with its fix (cargo-locks.py explain), never retried.
   if [[ "$status" -ne 0 ]] && python3 ../scripts/cmux-next/cargo-locks.py explain "$log"; then
     exit "$status"

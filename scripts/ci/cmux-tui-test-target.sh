@@ -22,10 +22,7 @@
 # never holds). A pull request restores into its own checkout's cmux-tui/target, which the runner wipes after the job, and
 # nothing it builds is ever read by a later job.
 #
-# Key: cmux-next-daemon-tests-cargo-v2-<gate profile>-<build environment>-<hour>. v2 names the profile and a save must hold
-# that profile's build: under v1 the first saver of an hour won whatever it had built, and three of the four newest saves of
-# one environment (2026-12-24 and 25) held target/debug only, 8 to 28 GiB that the gate unpacked and read nothing of before
-# compiling 777 crates. The environment is what cargo's fingerprints
+# Key: cmux-next-daemon-tests-cargo-v1-<build environment>-<hour>. The environment is what cargo's fingerprints
 # do not see (the pinned toolchain file, the host, its C compiler, the ghostty-next gitlink and the Zig pin) and the
 # workspace path (fingerprints hold absolute paths). A save happens at most once an hour (r2-cache.sh skips a key the
 # bucket has; a 4-hour window left pull requests 686-887 changed files behind, 28-40 min compiles, 2026-11-28), and a restore reads the newest save under the environment's prefix. r2_cache_prune.py keeps one day.
@@ -77,16 +74,6 @@ metric() {
 # realpath -m is GNU-only: macOS's realpath takes only -q, so a Mac fleet step died at its first path flag
 # (2026-11-30, step 5ca89cc230ba3684342d935c: "realpath: illegal option -- m"). Python's realpath resolves a
 # path that need not exist, as -m does, on both.
-# shellcheck source=scripts/ci/lib/cmux-next-gate-cargo.sh
-source "$repo/scripts/ci/lib/cmux-next-gate-cargo.sh"
-# A cargo build is under the gate's profile folder, under debug (acpmux's own build, below), or both. Only debug was
-# looked for, so a gate build that started without a cache counted as no build and was never saved.
-has_build() { [[ -d "$target/$cmux_next_gate_profile" || -d "$target/debug" ]]; }
-has_workspace_build() {
-  compgen -G "$target/$cmux_next_gate_profile/.fingerprint/acpmux-*" >/dev/null || compgen -G "$target/debug/.fingerprint/acpmux-*" >/dev/null
-}
-# The build a restore is for: the gate's own profile, with a workspace crate in it (third-party output alone is no gate build).
-has_gate_build() { compgen -G "$target/$cmux_next_gate_profile/.fingerprint/acpmux-*" >/dev/null; }
 realpath_m() { python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 
 # Only in GitHub Actions on this repository: a laptop or a lane keeps its own target.
@@ -122,7 +109,7 @@ environment="$( {
   sha256sum < "$repo/scripts/ci/zig-tarballs.sha256" 2>/dev/null || true
   echo "$repo"
 } | sha256sum | cut -c1-16)"
-prefix="cmux-next-daemon-tests-cargo-v2-$cmux_next_gate_profile-$environment-"
+prefix="cmux-next-daemon-tests-cargo-v1-$environment-"
 window="$(date -u +%Y%m%d)h$(date -u +%H)"
 key="$prefix$window"
 
@@ -190,8 +177,8 @@ restore() {
   # workspace's crates before saving, so keeping it skipped the R2 target and rebuilt all 91 of them (5m19s, job
   # 140315082442, 2026-11-27). Set it aside, take the R2 target, and put it back only on a miss.
   local aside=""
-  if has_build; then
-    if has_workspace_build; then
+  if [[ -d "$target/debug" ]]; then
+    if compgen -G "$target/debug/.fingerprint/acpmux-*" >/dev/null; then
       say "cmux-tui/target already holds a workspace build; kept, nothing restored"
       return 0
     fi
@@ -231,7 +218,7 @@ restore_r2() {
     rm -rf -- "$target"
     return 1
   fi
-  if ! has_build; then
+  if [[ ! -d "$target/debug" ]]; then
     say "miss ($prefix*): cold build"
     return 1
   fi
@@ -243,14 +230,13 @@ restore_r2() {
     metric warn restore_no_source_manifest "restore hit without the source manifest: the saved target was partial, so the workspace crates rebuild cold (a save over the size cap, scripts/ci/cmux-tui-test-target.sh)"
   fi
   rm -f -- "$manifest"
-  : > "$target/$cmux_next_restored_mark"  # cmux_next_report_compiled reads it
   return 0
 }
 
 pruned_target_fits() {
   # Called in a conditional: explicitly propagate failures instead of relying on errexit.
   find "$target" -mindepth 1 -maxdepth 3 -type d -name incremental -prune -exec rm -rf -- {} + || return 2
-  rm -f -- "$manifest" "$target/$cmux_next_restored_mark" || return 2
+  rm -f -- "$manifest" || return 2
   local size_kib size_gib
   size_kib="$(du -sxk "$target" | awk 'NR == 1 { print $1 }')" || return 2
   [[ "$size_kib" =~ ^(0|[1-9][0-9]*)$ ]] || return 2
@@ -273,12 +259,8 @@ save() {
     say "only a feat-cmux-next push saves; nothing saved"
     return 0
   fi
-  if ! has_build; then
+  if [[ ! -d "$target/debug" ]]; then
     say "no build in cmux-tui/target; nothing saved"
-    return 0
-  fi
-  if ! has_gate_build; then
-    metric warn save_refused_no_gate_build "cmux-tui/target holds no $cmux_next_gate_profile build of acpmux: nothing saved, so restores keep the last save that has one"
     return 0
   fi
   # The bucket keeps one save a window (r2-cache.sh skips a key it has): build nothing for a save that won't happen.

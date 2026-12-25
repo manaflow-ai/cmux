@@ -315,7 +315,7 @@ def test_cmux_next_daemon_artifact_fetch_retries_cargo_and_requeues_failures() -
     # reached by the workflow rather than requiring an inline shell copy.
     daemon_gate = (ROOT / "scripts/ci/cmux-next-daemon-tests.sh").read_text()
     assert "for attempt in 1 2 3" in daemon_gate
-    assert 'cargo test "${members[@]}" --locked cmux_next_' in daemon_gate
+    assert '"${members[@]}" --locked cmux_next_' in daemon_gate
     assert "scripts/ci/cmux-next-daemon-test-packages.sh" in daemon_gate
     assert "set -euo pipefail" in daemon_gate
     assert 'tee "$log" || status=$?' in daemon_gate
