@@ -150,7 +150,7 @@ import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMP
 import { collectGuestDiagnostics, guestFailedStep, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
 import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkJobReading, FORK_JOB, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
 import { parseRepoSeed, REPO_SEED_STEP, repoSeedDetail, repoSeedRuns, repoSeedScripts } from "./cloud-journey-repo-seed.ts";
-import { meshDaemonOf, readsMachineList, waitMeshPlace } from "./cloud-journey-asleep.ts";
+import { meshDaemonOf, meshListReader, readsMachineList, waitMeshPlace } from "./cloud-journey-asleep.ts";
 import { EXEC_CONFORMANCE_CARGO_CASE, EXEC_CONFORMANCE_STEP, execConformanceCargoStart, execConformanceCargoWait, execConformanceCase, execConformanceOn, execConformanceProbe, JOURNEY_ACPMUX_DIR, JOURNEY_ACPMUX_MAX_BYTES, journeyAcpmuxAssemble, journeyAcpmuxPieces, journeyAcpmuxWrite, parseCaseNames, parseRows, rowText, verdict } from "./cloud-journey-exec-conformance.ts";
 import { ChatClient, chaosProbeRow, countingTurnScript, feltTurnScript, macComesBack, runChaos, signInToFirstToolCall } from "./cloud-chaos.ts";
 import { pauseWithReconciliation, runnerNow, runWakeEcho, setupProbe, startWithRetry, wakeEchoMarkdown, summarize as wakeEchoSummary, type WakeCycle } from "./cloud-wake-echo.ts";
@@ -7896,11 +7896,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     installApi.bearer = activeInstall.token;
     installApi.expiresAt = expiresAtMs(activeInstall.expiresAt);
     let meshDaemon: string | null = null;
-    const meshList = async () => {
-      const r = await installApi.raw("GET", "/v1/mesh/sessions", undefined, 15_000);
-      if (r.status !== 200) throw new Error(`GET /v1/mesh/sessions: HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
-      return r.body;
-    };
+    const meshList = meshListReader(backend.name, async () => clientPlatformOrigin((await installApi.raw("GET", "/v1/client-config", undefined, 15_000)).body), async (origin, route) => {
+      await installApi.fresh();
+      const hub = new Api(origin, installApi.team);
+      hub.bearer = installApi.bearer;
+      return hub.raw("GET", route, undefined, 15_000);
+    });
     installApi.remint = async () => {
       const ch = await http("POST", `${backend.api}/v1/auth/challenge`, installChallengeParams(install.user, install.id, installApi.team), {});
       if (ch.status !== 200) throw new Error(`install token re-mint: challenge HTTP ${ch.status} ${short(ch.body)}`);
@@ -10338,10 +10339,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     } else J.skip("paused after idle", idleDefault || idlePauseS > 0 ? "--skip pause" : "--idle-pause SECONDS|default is not set");
     if (!only.has("pause")) {
       // The machine's own daemon in the mesh hub's list, which a computer reads to tell a paused machine from a deleted
-      // one (cloud-journey-asleep.ts). On staging only; record only: nothing after these steps needs them.
-      const onStaging = readsMachineList(backend.name);
-      const host = onStaging ? (await exec("hostname").catch(() => null))?.stdout.trim() : undefined;
-      const listed = onStaging ? await meshList().catch((e) => String((e as Error)?.message ?? e).slice(0, 200)) : "read on staging only";
+      // one (cloud-journey-asleep.ts). Never on production; record only: nothing after these steps needs them.
+      const readsList = readsMachineList(backend.name);
+      const host = readsList ? (await exec("hostname").catch(() => null))?.stdout.trim() : undefined;
+      const listed = readsList ? await meshList().catch((e) => String((e as Error)?.message ?? e).slice(0, 200)) : "not read on production";
       meshDaemon = host && typeof listed !== "string" ? meshDaemonOf(listed, host) : null;
       if (!meshDaemon) J.skip("asleep in the machine list", typeof listed === "string" ? listed : "the machine's daemon is not in the hub's list");
       await J.step("pause", async () => {
