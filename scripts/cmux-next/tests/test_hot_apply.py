@@ -288,13 +288,16 @@ class HotApplyRust(unittest.TestCase):
     def test_a_hung_daemon_status_changes_nothing(self):
         stub = self.tmp / "stub"
         stub.mkdir()
-        (stub / "ps").write_text(f"#!/bin/sh\necho '4242 {self.app}/Contents/Resources/bin/cmux-tui server'\n")
-        (stub / "lsof").write_text("#!/bin/sh\nprintf 'p4242\\nn/tmp/hung.sock\\n'\n")
+        # The daemon is a real process under the app's program name: hot-apply finds it by `ps` on macOS and in
+        # /proc on Linux. It ends when its input closes.
+        daemon = subprocess.Popen([f"{self.app}/Contents/Resources/bin/cmux-tui", "-c", "read _"],
+                                  executable="/bin/sh", stdin=subprocess.PIPE)
+        self.addCleanup(daemon.communicate)
+        (stub / "lsof").write_text(f"#!/bin/sh\nprintf 'p{daemon.pid}\\nn/tmp/hung.sock\\n'\n")
+        (stub / "lsof").chmod(0o755)
         # The app's own bin/cmux answers `server status` by hanging past find_socket's 10 s.
         self.cmux.write_bytes(b"#!/bin/sh\nexec sleep 30\n")
         self.old = self.sha()
-        for name in ("ps", "lsof"):
-            (stub / name).chmod(0o755)
         self.env["PATH"] = f"{stub}:{self.env['PATH']}"
         code, receipt, _ = self.hot("apply", FIX, "--app", str(self.app))
         self.assertEqual(code, 1)
