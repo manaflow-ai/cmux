@@ -190,6 +190,10 @@ public struct SetupFlow: View {
             Button("Sign out") { signOutFrom = page }
                 .fontWeight(.semibold)
                 .foregroundStyle(theme.colors.label)
+                // A 44 pt target (HIG): the bare text button was 16 pt tall, and the footer's
+                // padding around it took no taps. The footer's own padding moves into this frame.
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
                 .accessibilityIdentifier("setup.sign-out")
                 // On the button, so the confirmation opens from it. Each page's footer
                 // presents only its own, or the root page's would also present under
@@ -215,7 +219,6 @@ public struct SetupFlow: View {
         .font(theme.type.meta)
         .foregroundStyle(theme.colors.label2)
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
         .background(theme.colors.bg.color.ignoresSafeArea())
     }
 
