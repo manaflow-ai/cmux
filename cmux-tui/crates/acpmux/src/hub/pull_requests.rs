@@ -411,9 +411,9 @@ pub(super) fn record_closed(m: &mut SessionMeta, url: &str) {
         return;
     }
     if m.closed_pull_requests.len() >= MAX_PULL_REQUESTS {
-        m.closed_pull_requests.remove(0);
+        m.closed_pull_requests.pop_front();
     }
-    m.closed_pull_requests.push(url.to_owned());
+    m.closed_pull_requests.push_back(url.to_owned());
 }
 
 /// Follows one update of a `gh pr merge` or `gh pr close` call in `calls`: what it settled, once

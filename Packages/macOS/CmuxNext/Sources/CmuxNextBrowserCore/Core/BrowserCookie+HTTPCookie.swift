@@ -5,11 +5,13 @@ public import Foundation
 /// header, as the old app's `BrowserCookieBuilder` did (#10530). Parsing
 /// caps its expiry at 400 days from now (RFC 6265bis), as Chromium does.
 nonisolated extension BrowserCookie {
+    private static let dotSet = CharacterSet(charactersIn: ".")
+
     /// Nil when a field cannot be a cookie (or HttpOnly did not survive).
     public var httpCookie: HTTPCookie? {
         if let sameSite, !["lax", "strict", "none"].contains(sameSite) { return nil }
         guard Self.isHeaderSafe(name), Self.isHeaderSafe(value), Self.isHeaderSafe(domain), Self.isHeaderSafe(path) else { return nil }
-        let host = domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let host = domain.trimmingCharacters(in: Self.dotSet)
         guard !host.isEmpty, let url = URL(string: (secure ? "https://" : "http://") + host + "/") else { return nil }
         guard httpOnly else {
             var properties: [HTTPCookiePropertyKey: Any] = [.name: name, .value: value, .domain: domain, .path: path, .originURL: url]

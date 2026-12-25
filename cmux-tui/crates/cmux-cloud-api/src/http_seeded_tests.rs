@@ -35,6 +35,9 @@ fn seeded(auth: Auth, tag: &str) -> Request {
 #[test]
 fn seeded_secrets_go_only_where_the_rule_allows() {
     capture::install().unwrap();
+    // A client another test built before the install does not trust the capture server; one built
+    // from here on does.
+    super::SHARED_CLIENTS.lock().unwrap().clear();
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     for (auth, tag) in [(Auth::Owner, "owner-7d1e"), (Auth::Worker, "worker-3b9a")] {
         let request = seeded(auth, tag);

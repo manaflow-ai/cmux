@@ -22,6 +22,7 @@ import os
 import plistlib
 import re
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -273,6 +274,45 @@ SOCKET_ENV = ("HOME", "TMPDIR", "ACPMUX_HOME", "ACPMUX_SOCKET", "ACPMUX_BIN", "C
               "CMUX_NEXT_SOCKET_PATH", "CMUX_SOCKET_PATH", "CMUX_AGENTS_DISABLED", "ACPMUX_AGENT_LAUNCH")
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_USE_LINUX_PROC = sys.platform.startswith("linux")
+
+
+def _ps_is_system() -> bool:
+    return shutil.which("ps") in ("/bin/ps", "/usr/bin/ps")
+
+
+def _acpmux_ps_lines() -> list[str]:
+    if _USE_LINUX_PROC and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        matched: list[str] = []
+        try:
+            with os.scandir("/proc") as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.isdigit():
+                        continue
+                    try:
+                        fd = os.open(f"/proc/{name}/cmdline", os.O_RDONLY)
+                    except OSError:
+                        continue
+                    try:
+                        raw = os.read(fd, 65536)
+                    except OSError:
+                        raw = b""
+                    finally:
+                        os.close(fd)
+                    if not raw or (b"acpmux" not in raw and b"acp\x00daemon" not in raw and b"acp daemon" not in raw):
+                        continue
+                    cmd = raw.replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+                    if "acpmux" in cmd or "acp daemon" in cmd:
+                        matched.append(f"{name} {cmd}")
+            return matched
+        except OSError:
+            pass
+    ps = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, timeout=30).stdout
+    return [l for l in ps.splitlines() if "acpmux" in l or "acp daemon" in l]
+
+
 def diagnose(cli: str, env: dict, out: Path) -> None:
     """Why no chat started: the socket each side names, what listens, and the copy's own words (diagnose.txt)."""
     lines = ["# CLI env (socket-deciding names)"]
@@ -287,8 +327,7 @@ def diagnose(cli: str, env: dict, out: Path) -> None:
             lines += [f"# ls {folder}"] + sorted(p.name for p in folder.iterdir())
         except OSError as error:
             lines += [f"# ls {folder}: {error}"]
-    ps = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
-    lines += ["# acpmux processes"] + [l for l in ps.splitlines() if "acpmux" in l or "acp daemon" in l]
+    lines += ["# acpmux processes"] + _acpmux_ps_lines()
     for log in sorted((Path.home() / ".acpmux" / "builds").glob("*side-chatmove*/daemon.log")):
         lines += [f"# tail {log}"] + log.read_text(errors="replace").splitlines()[-60:]
     (out / "diagnose.txt").write_text("\n".join(lines) + "\n")

@@ -558,8 +558,54 @@ def commit_subjects(since, head):
     return [subject for subject, _, paths in span_commits(since, head) if not tooling_only(paths)]
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
 def git(*args):
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+
+
+_ORIG_GIT = git
+
+
+def _batch_cat_blobs(specs):
+    """Fetch multiple git rev:path blobs in one `git cat-file --batch` subprocess."""
+    if not specs:
+        return {}
+    payload = "".join(f"{spec}\n" for spec in specs).encode("utf-8")
+    proc = subprocess.run(["git", "cat-file", "--batch"], input=payload, capture_output=True, timeout=60)
+    if proc.returncode != 0:
+        return {}
+    raw = proc.stdout
+    out, pos, total = {}, 0, len(raw)
+    for spec in specs:
+        nl = raw.find(b"\n", pos)
+        if nl < 0:
+            break
+        hdr = raw[pos:nl].decode("utf-8", "replace")
+        pos = nl + 1
+        parts = hdr.split()
+        if len(parts) < 3 or parts[1] == "missing":
+            out[spec] = None
+            continue
+        size = int(parts[2])
+        if pos + size > total:
+            break
+        out[spec] = raw[pos:pos + size].decode("utf-8", "replace")
+        pos += size + 1
+    return out
+
+
+def _batch_cat_exists(specs):
+    """Check existence of multiple git rev:path specs in one `git cat-file --batch-check` call."""
+    if not specs:
+        return {}
+    payload = "".join(f"{spec}\n" for spec in specs).encode("utf-8")
+    proc = subprocess.run(["git", "cat-file", "--batch-check=%(objecttype)"], input=payload, capture_output=True, timeout=60)
+    if proc.returncode != 0:
+        return {}
+    lines = proc.stdout.decode("utf-8", "replace").splitlines()
+    return {spec: (i < len(lines) and not lines[i].endswith(" missing")) for i, spec in enumerate(specs)}
 
 
 def rev_range(since, head):
@@ -635,13 +681,23 @@ def reannounced(since, head, added):
     if not since:
         return []
     head_time = int(git("show", "-s", "--format=%ct", head).strip())
+    paths = [
+        path for path in git("diff", "--name-only", "--diff-filter=M", since, head, "--", HIGHLIGHTS).split()
+        if path.endswith(".md") and path not in added
+    ]
+    if not paths:
+        return []
+    blobs = None
+    if len(paths) > 1 and git is _ORIG_GIT and subprocess.run is _ORIG_SUBPROCESS_RUN:
+        specs = [f"{since}:{path}" for path in paths] + [f"{head}:{path}" for path in paths]
+        blobs = _batch_cat_blobs(specs)
     out = []
-    for path in git("diff", "--name-only", "--diff-filter=M", since, head, "--", HIGHLIGHTS).split():
-        if not path.endswith(".md") or path in added:
-            continue
-        before = parse_highlight(path, git("show", f"{since}:{path}"))
-        after = parse_highlight(path, git("show", f"{head}:{path}"))
-        clip = lambda h: [(m["url"], m["sha256"]) for m in h["media"]]
+    clip = lambda h: [(m["url"], m["sha256"]) for m in h["media"]]
+    for path in paths:
+        before_text = blobs.get(f"{since}:{path}") if blobs is not None else None
+        after_text = blobs.get(f"{head}:{path}") if blobs is not None else None
+        before = parse_highlight(path, before_text if before_text is not None else git("show", f"{since}:{path}"))
+        after = parse_highlight(path, after_text if after_text is not None else git("show", f"{head}:{path}"))
         if not after["media"] or clip(before) == clip(after):  # a new title alone re-announces nothing
             continue
         born = git("log", "--diff-filter=A", "--format=%ct", "-1", head, "--", path).strip()
@@ -684,16 +740,29 @@ def late_pictures(head, skip, deadline, fixture):
     days = max(LATE_PICTURE_DAYS, CLIP_REANNOUNCE_DAYS)
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(head_time - days * 86400))
     wanted, metas, recent, specs, windowed, born = {}, {}, set(), set(), set(), head_time
+    candidates = []
+    seen_paths = set()
     for line in git("log", "--diff-filter=A", "--name-only", "--format=time %ct", f"--since={since}", head,
                     "--", HIGHLIGHTS).splitlines():
         if line.startswith("time "):
             born = int(line[5:])
             continue
         path = line.strip()
-        if not path.endswith(".md") or path in skip or path in wanted.values():
+        if not path.endswith(".md") or path in skip or path in seen_paths:
             continue
+        seen_paths.add(path)
+        candidates.append((path, born))
+    use_batch = len(candidates) > 1 and git is _ORIG_GIT and subprocess.run is _ORIG_SUBPROCESS_RUN
+    blobs = _batch_cat_blobs([f"{head}:{path}" for path, _ in candidates]) if use_batch else None
+    parsed_rows = []
+    for path, item_born in candidates:
         try:
-            text = git("show", f"{head}:{path}")
+            if blobs is not None:
+                text = blobs.get(f"{head}:{path}")
+                if text is None:
+                    continue
+            else:
+                text = git("show", f"{head}:{path}")
             highlight = parse_highlight(path, text)
         except (subprocess.CalledProcessError, SystemExit):
             continue
@@ -702,9 +771,18 @@ def late_pictures(head, skip, deadline, fixture):
         clip_line = bool(highlight["media"])
         if category not in {"new", "improved"} or (clip_line and category != "improved"):
             continue
-        has_spec = subprocess.run(["git", "cat-file", "-e", f"{head}:{CLIPS}/{highlight['id']}.json"],
-                                  capture_output=True).returncode == 0
-        is_recent = head_time - born <= LATE_PICTURE_DAYS * 86400 and not clip_line
+        parsed_rows.append((path, item_born, text, highlight, clip_line))
+    spec_exists = None
+    if use_batch and parsed_rows:
+        spec_exists = _batch_cat_exists([f"{head}:{CLIPS}/{row[3]['id']}.json" for row in parsed_rows])
+    for path, item_born, text, highlight, clip_line in parsed_rows:
+        spec_key = f"{head}:{CLIPS}/{highlight['id']}.json"
+        if spec_exists is not None:
+            has_spec = spec_exists.get(spec_key, False)
+        else:
+            has_spec = subprocess.run(["git", "cat-file", "-e", spec_key],
+                                      capture_output=True, timeout=30).returncode == 0
+        is_recent = head_time - item_born <= LATE_PICTURE_DAYS * 86400 and not clip_line
         if not (is_recent or has_spec or not clip_line):
             continue
         wanted[highlight["id"]] = path

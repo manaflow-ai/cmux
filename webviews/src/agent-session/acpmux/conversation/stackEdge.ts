@@ -5,6 +5,8 @@
 // So each file's lines fade out where they pass under its name: the body that slides under a stuck name
 // carries `data-under` and `--stack-under` (how far it is under, px), and EditedFilesCard.css masks it there.
 
+import { createSharedResizeObserver } from "../../../ui/sharedResizeObserver";
+
 /// On a file's body while part of it lies under its file name.
 export const UNDER_ATTRIBUTE = "data-under";
 /// The px of the body under its file name's bottom edge.
@@ -48,12 +50,23 @@ export function installStackEdge(stack: HTMLElement): () => void {
     if (!frame) frame = requestAnimationFrame(update);
   };
   stack.addEventListener("scroll", schedule, { passive: true });
-  const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+  const resize = createSharedResizeObserver(schedule);
+  resize.observe(stack);
+  const observed = new Set<Element>();
   const watch = () => {
-    if (!resize) return;
-    resize.disconnect();
-    resize.observe(stack);
-    for (const section of Array.from(stack.children)) resize.observe(section);
+    const next = new Set<Element>(Array.from(stack.children));
+    for (const prev of observed) {
+      if (!next.has(prev)) {
+        resize.unobserve(prev);
+        observed.delete(prev);
+      }
+    }
+    for (const section of next) {
+      if (!observed.has(section)) {
+        resize.observe(section);
+        observed.add(section);
+      }
+    }
   };
   watch();
   const sections =
@@ -67,8 +80,12 @@ export function installStackEdge(stack: HTMLElement): () => void {
   schedule();
   return () => {
     stack.removeEventListener("scroll", schedule);
-    resize?.disconnect();
+    resize.disconnect();
+    observed.clear();
     sections?.disconnect();
-    if (frame) cancelAnimationFrame(frame);
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
   };
 }

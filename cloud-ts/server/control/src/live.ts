@@ -1,9 +1,21 @@
-import type { ToControl } from "@cloud-ts/protocol";
+import type { ToControl, TypedAt, TypedFrom } from "@cloud-ts/protocol";
 import { type Control, type Subscriber, visibleTo } from "./control.ts";
 
 /** Two sockets of one signed-in person in one team (a socket with no principal is nobody's). */
 function samePerson(a: Subscriber["principal"], b: Subscriber["principal"]): boolean {
   return !!a && !!b && a.kind === b.kind && a.userId === b.userId && a.teamId === b.teamId;
+}
+
+/** A viewer's numbering of what it types, as far as it is one: nothing else of a client's goes along to the machine. */
+const place = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+const viewerId = (w: unknown): w is string => typeof w === "string" && w.length > 0 && w.length <= 64;
+function typedFrom(t: TypedFrom | undefined): TypedFrom | undefined {
+  if (!t || !viewerId(t.w) || !place(t.from)) return undefined;
+  return { w: t.w, from: t.from, ...(t.known === true ? { known: true } : {}), ...(viewerId(t.instead) ? { instead: t.instead } : {}) };
+}
+function typedAt(t: TypedAt | undefined): TypedAt | undefined {
+  if (!t || !viewerId(t.w) || !place(t.at)) return undefined;
+  return { w: t.w, at: t.at, age: place(t.age) ? t.age : 0, ...(t.again === true ? { again: true } : {}) };
 }
 
 /** Handle one client socket message. Runtime-neutral: the Bun server and the edge object both call it. */
@@ -49,14 +61,14 @@ export function handleLive(control: Control, sub: Subscriber, m: ToControl) {
       if (held && held !== sub && !samePerson(held.principal, sub.principal)) return sub.send({ op: "error", message: "terminal id taken" });
       // A chat named with it places the terminal; one the caller may not see places nothing (and says nothing).
       const chat = typeof m.threadId === "string" ? control.getThread(m.threadId) : undefined;
-      return void control.termOpen(m.machineId, m.termId, m.cols, m.rows, sub, chat && visibleTo(sub.principal, chat.teamId) ? chat.id : undefined).catch((e) => sub.send({ op: "error", message: (e as Error).message }));
+      return void control.termOpen(m.machineId, m.termId, m.cols, m.rows, sub, chat && visibleTo(sub.principal, chat.teamId) ? chat.id : undefined, typedFrom(m.typed)).catch((e) => sub.send({ op: "error", message: (e as Error).message }));
     }
     case "term.input":
       if (!myTerm(m.termId)) return;
-      return control.termInput(m.termId, m.data);
+      return control.termInput(m.termId, m.data, typedAt(m.typed));
     case "term.resize":
       if (!myTerm(m.termId)) return;
-      return control.termResize(m.termId, m.cols, m.rows);
+      return control.termResize(m.termId, m.cols, m.rows, m.wake !== false);
     case "term.close":
       if (!myTerm(m.termId)) return;
       return control.termClose(m.termId);

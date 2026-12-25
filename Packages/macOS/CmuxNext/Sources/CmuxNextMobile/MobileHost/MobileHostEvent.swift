@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// One status line `cmux-mobile-host` writes on stdout when the app supervises it
 /// (`CMUX_MOBILE_CONTROL=stdio`, cmux-next-ios/rust/crates/cmux-mobile-host/src/control.rs).
@@ -61,9 +62,7 @@ public enum MobileHostEvent: Sendable, Equatable {
 
     /// Parses one stdout line; nil for anything that is not a known event.
     public init?(line: some StringProtocol) {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard let wire = try? decoder.decode(Wire.self, from: Data(String(line).utf8)) else { return nil }
+        guard let wire = try? JSONCoders.decodeSnakeCase(Wire.self, from: Data(String(line).utf8)) else { return nil }
         switch wire.type {
         case "connecting":
             self = .connecting

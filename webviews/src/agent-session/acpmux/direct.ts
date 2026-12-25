@@ -77,7 +77,16 @@ import {
   type AcpmuxSince,
   type AcpmuxTurnRetry,
 } from "./model";
-import { addSplit, callTokenSplit, NO_TOKENS, resultTokenSplit } from "./tokenSplit";
+import {
+  addSplit,
+  antigravityOutputTokens,
+  antigravityTokenSplit,
+  antigravityTurnUsage,
+  callTokenSplit,
+  maxSplit,
+  NO_TOKENS,
+  resultTokenSplit,
+} from "./tokenSplit";
 import { continuesTurn } from "./turnStart";
 import { hostIsReconnecting, jitteredDelay, lostRetryDelay } from "./hostRetry";
 import { KeptRowKeys } from "./rows/keptKeys";
@@ -164,6 +173,7 @@ import {
   shareReadAhead,
   hostTailOf,
   type TailHandOver,
+  trimTailCacheForHidden,
 } from "./tailCache";
 import { HOVER_RECENT, HoverPrefetch, type HoverOptions } from "./hoverPrefetch";
 import { type PeerCopy, PEER_COPY_READ_MS, peerBack, peerCopyTail, peerDown, sameGeneration } from "./peerCopy";
@@ -394,7 +404,8 @@ import {
   withRecipient,
 } from "./direct/toolItems";
 import { permissionFromMessage } from "./direct/permissions";
-import { SealedPages, type SealedPageAsk } from "./direct/sealedPages";
+import { HIDDEN_SEALED_PAGES_MAX_BYTES, SealedPages, type SealedPageAsk } from "./direct/sealedPages";
+import { trimTurnRenderCacheForHidden } from "./conversation/turnRenderCache";
 import { ownQueue } from "./conversation/queuedMessages";
 import {
   queuedEntry,
@@ -3309,10 +3320,7 @@ export class AcpmuxDirectClient {
     for (const [settle, sessionId] of this.resendWaits) if (sessionId !== this.selectedSessionId) settle();
     // Stop watching its children.
     this.offerChildren.reset(this.socket?.readyState === WebSocket.OPEN);
-    this.stopAfterSeq = undefined;
-    this.stopSuperseded = false;
-    this.stopOpenerSeen = false;
-    this.stopTurnId = undefined;
+    this.clearStop();
     this.runningTurnId = undefined;
     this.stoppingEnded();
     this.events = [];
@@ -4097,10 +4105,7 @@ export class AcpmuxDirectClient {
     this.permissions.disconnected();
     this.rejectPending();
     // Delivery unobservable: no inherited Stop.
-    this.stopAfterSeq = undefined;
-    this.stopSuperseded = false;
-    this.stopOpenerSeen = false;
-    this.stopTurnId = undefined;
+    this.clearStop();
     this.stoppingEnded();
     this.emit("disconnected");
     if (!this.hasConnected || this.closed) return;
@@ -4373,7 +4378,8 @@ export class AcpmuxDirectClient {
     if (this.stoppingAfterSeq === undefined) return;
     if (typeof params.turnId === "string" && this.stoppedTurnId !== undefined && params.turnId !== this.stoppedTurnId)
       return;
-    this.stopAfterSeq = undefined;
+    this.clearStop();
+    this.interrupting = undefined;
     this.stoppingEnded();
     // acpmux's English goes to the log; the toast only uses reasons the pane words.
     const reason = knownRefusalText({ reason: params.reason, code: params.code });
@@ -5295,6 +5301,28 @@ export class AcpmuxDirectClient {
     this.listChangedWhileHidden = true;
   }
 
+  /// Releases speculative off-chat V8 caches when this tab goes hidden in a shared CEF renderer,
+  /// keeping the active chat's DOM, rows, events, and scroll position untouched so returning is instant.
+  private trimHiddenMemory(): void {
+    if (this.warmIdle) {
+      this.warmIdle();
+      this.warmIdle = undefined;
+    }
+    if (this.readAheadTimer !== undefined) {
+      clearTimeout(this.readAheadTimer);
+      this.readAheadTimer = undefined;
+      this.readAheadOwed = true;
+    }
+    this.readAheadQueue = [];
+    this.warmedRows.clear();
+    this.warmedTails.clear();
+    this.leftRows.clear();
+    this.turnPreviewCache = undefined;
+    this.sealedPages.trimTo(HIDDEN_SEALED_PAGES_MAX_BYTES, this.selectedSessionId);
+    trimTailCacheForHidden(this.selectedSessionId);
+    trimTurnRenderCacheForHidden();
+  }
+
   private addSessions = (more: Session[]): void => {
     this.sessions = [...this.sessions, ...more];
     this.recheckSenders(more);
@@ -5311,6 +5339,7 @@ export class AcpmuxDirectClient {
         this.hiddenDraw = undefined;
       }
       this.pauseListWhileHidden();
+      this.trimHiddenMemory();
     }
     if (this.listPausedWhileHidden && pageShown() && !this.closed) {
       this.listPausedWhileHidden = false;
@@ -7844,8 +7873,8 @@ export class AcpmuxDirectClient {
       peer: session.peer,
     });
     const rebuilt = added && this.recheckSenders([session]);
-    // A read-ahead chat ran on: reread once the list settles (``readAhead`` throttles).
-    if (this.readAheadAt.has(session.sessionId)) this.scheduleReadAhead(READ_AHEAD_DELAY_MS);
+    // A read-ahead chat ran on: reread once the list settles (skip bookkeeping/streaming ticks).
+    if (this.shouldRescheduleReadAhead(session)) this.scheduleReadAhead(READ_AHEAD_DELAY_MS);
     if (session.sessionId === this.selectedSessionId) {
       this.retryOwedLagRead();
       // Changes are complete summaries; an older daemon omitting composerStatus means no status items.
@@ -10404,10 +10433,7 @@ export class AcpmuxDirectClient {
       (this.stopTurnId === undefined || turnId === this.stopTurnId);
     if (event.kind !== "turn_result" && !legacyEnd) return;
     if (this.stopTurnId !== undefined && turnId !== this.stopTurnId) return;
-    this.stopAfterSeq = undefined;
-    this.stopSuperseded = false;
-    this.stopOpenerSeen = false;
-    this.stopTurnId = undefined;
+    this.clearStop();
   }
 
   /// Post-Stop openings are new, unless Stop preceded the first (`stoppedTurnOpener`, replays too).
@@ -10428,10 +10454,22 @@ export class AcpmuxDirectClient {
     else if (this.stoppedTurnOpener === undefined || event.seq > this.stoppedTurnOpener) this.stoppingEnded();
   }
 
+  private clearStop(): void {
+    this.stopAfterSeq = undefined;
+    this.stopSuperseded = false;
+    this.stopOpenerSeen = false;
+    this.stopTurnId = undefined;
+  }
+
   private stoppingEnded(): void {
     this.stoppingAfterSeq = undefined;
     this.stoppedTurnOpener = undefined;
     this.stoppedTurnId = undefined;
+    if (this.stopStallTimer !== undefined) {
+      clearTimeout(this.stopStallTimer);
+      this.stopStallTimer = undefined;
+    }
+    this.stopStallOwed = undefined;
   }
 
   /// A decided question stays as a compact record (choice or unanswered), redrawn on reload.
@@ -10781,7 +10819,8 @@ export class AcpmuxDirectClient {
       // input became 500K, not 5K output). Reads stay apart in the split, for "in" and its hover.
       const timed = isCallUsage(update) ? modelCallTiming(update) : undefined;
       if (timed) this.timeModelCall(timed);
-      if (isCallUsage(update) || update?._meta?.antigravity?.turnUsage !== undefined) {
+      const agUsage = isCallUsage(update) ? undefined : antigravityTurnUsage(update);
+      if (isCallUsage(update) || agUsage !== undefined) {
         if (this.streamingAssistant !== undefined) {
           const row = this.rows.get(this.streamingAssistant);
           if (row?.streaming === true) {
@@ -10804,6 +10843,12 @@ export class AcpmuxDirectClient {
         if (output !== undefined) this.turnTokens += output;
         const split = callTokenSplit(update, output);
         this.turnTokenSplit = split && this.turnTokenSplit ? addSplit(this.turnTokenSplit, split) : undefined;
+      } else if (agUsage !== undefined && (this.turnTokens !== undefined || this.turnOpen)) {
+        const output = antigravityOutputTokens(agUsage);
+        if (output !== undefined) this.turnTokens = Math.max(this.turnTokens ?? 0, output);
+        const split = antigravityTokenSplit(update, agUsage, output);
+        if (split) this.turnTokenSplit = this.turnTokenSplit ? maxSplit(this.turnTokenSplit, split) : split;
+        else if (output !== undefined) this.turnTokenSplit = undefined;
       }
       if (Number.isFinite(used) && Number.isFinite(size) && size > 0) {
         const setup = usageSetup(update, used);
@@ -12462,6 +12507,9 @@ export class AcpmuxDirectClient {
     this.turnCompacts = false;
     this.turnTokens = undefined;
     this.turnTokenSplit = undefined;
+    this.clearStop();
+    this.interrupting = undefined;
+    this.stoppingEnded();
     this.pauseAssistantSegment();
     this.streamingActivity = undefined;
     this.rows.delete("typing");
@@ -15457,15 +15505,17 @@ export class AcpmuxDirectClient {
       (edit.op === "interrupt" || (edit.op === "steer" && this.summary?.steering === false));
     const stopSeq = optimisticStop ? this.lastSeq : undefined;
     if (optimisticStop) {
+      const turnId = this.runningTurnId ?? this.summary?.turn?.turnId;
       this.interrupting = promptId;
       this.stoppingAfterSeq = stopSeq;
+      this.stoppedTurnId = typeof turnId === "string" && turnId ? turnId : undefined;
       this.emit();
     }
     const rollbackStop = () => {
       if (!optimisticStop || this.selectedSessionId !== sessionId) return;
       let changed = false;
-      if (this.stoppingAfterSeq === stopSeq) {
-        this.stoppingAfterSeq = undefined;
+      if (this.stoppingAfterSeq === stopSeq && !this.stopAffectsRunningTurn()) {
+        this.stoppingEnded();
         changed = true;
       }
       if (this.interrupting === promptId) {
@@ -16421,12 +16471,36 @@ export class AcpmuxDirectClient {
         return;
       }
       const recent = [...this.sessions]
-        .filter((session) => session.sessionId && session.sessionId !== this.selectedSessionId && !session.coldArchive)
+        .filter((session) => this.isBackgroundReadAheadEligible(session))
         .sort((a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0))
         .slice(0, READ_AHEAD_RECENT)
         .map((session) => session.sessionId);
       this.queueReadAhead(recent, false);
     }, delayMs);
+  }
+
+  /// Background (non-hover) read-ahead stays local to this pane's host and skips spawned subagent
+  /// sessions so a fleet of remote agents does not generate continuous cross-mesh `_acpmux/events`
+  /// traffic. Explicit hover/host prefetch (`queueReadAhead(..., true)`) still reads any chat.
+  private isBackgroundReadAheadEligible(session: Session): boolean {
+    if (!session.sessionId || session.sessionId === this.selectedSessionId || session.coldArchive) return false;
+    if (session.peer && session.peer !== this.host.peer) return false;
+    if (session.spawnedBy) return false;
+    return true;
+  }
+
+  /// Avoids arming a 600 ms timer and re-sorting the full session list on bookkeeping-only or
+  /// mid-stream updates that `queueReadAhead` will immediately discard.
+  private shouldRescheduleReadAhead(session: Session): boolean {
+    if (!this.readAheadAt.has(session.sessionId) || !this.isBackgroundReadAheadEligible(session)) return false;
+    const hasTail = Boolean(keptTail(session.sessionId));
+    if (session.status === "running" && hasTail) return false;
+    const seq = transcriptSeq(session);
+    const nothingAt = this.readAheadNothing.get(session.sessionId);
+    if (nothingAt !== undefined && seq === nothingAt) return false;
+    const seen = this.readAheadSeq.get(session.sessionId);
+    if (hasTail && seq !== undefined && seen !== undefined && seq === seen) return false;
+    return true;
   }
 
   /// A chat whose log is in acpmux's cold archive: any log read brings it back (hub/cold_archive.rs),
@@ -16519,8 +16593,10 @@ export class AcpmuxDirectClient {
       read &&
       read.createdAt === asked?.createdAt &&
       read.peer === asked?.peer &&
-      // A log that went back (peer restored from an older copy) is read whole again.
-      (askedSeq === undefined || seen === undefined || askedSeq >= seen) &&
+      // A log that went back (peer restored from an older copy) or jumped past a full page
+      // (`KEPT_EVENTS`) skips the forward delta (which would hit `hasMore: true` and be discarded).
+      (askedSeq === undefined ||
+        ((seen === undefined || askedSeq >= seen) && askedSeq - read.through <= KEPT_EVENTS)) &&
       (await this.readAheadOn(sessionId, connection, asked, askedSeq, read.through))
     )
       return;
@@ -20046,9 +20122,7 @@ export class AcpmuxDirectClient {
     this.peerRowsRead = undefined;
     clearTimeout(this.missingRecheck);
     this.missingRecheck = undefined;
-    this.stopAfterSeq = undefined;
-    this.stopSuperseded = false;
-    this.stopOpenerSeen = false;
+    this.clearStop();
     this.stoppingEnded();
     this.stopPageListeners();
     if (this.reconnectTimer !== undefined) window.clearTimeout(this.reconnectTimer);

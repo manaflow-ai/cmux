@@ -84,12 +84,13 @@ public nonisolated struct ExternalOpenRouter: Sendable {
 
     /// The sign-in callback in any form auth accepts: `<scheme>://auth-callback`,
     /// `<scheme>:auth-callback` and `<scheme>:///auth-callback`.
+    private nonisolated static let slashSet = CharacterSet(charactersIn: "/")
+
     public static func isSignInCallback(_ url: URL) -> Bool {
-        let slashes = CharacterSet(charactersIn: "/")
-        if let host = url.host(percentEncoded: false)?.trimmingCharacters(in: slashes), !host.isEmpty {
+        if let host = url.host(percentEncoded: false)?.trimmingCharacters(in: Self.slashSet), !host.isEmpty {
             return host.lowercased() == authCallbackTarget
         }
-        return url.path.trimmingCharacters(in: slashes).lowercased() == authCallbackTarget
+        return url.path.trimmingCharacters(in: Self.slashSet).lowercased() == authCallbackTarget
     }
 
     public init(

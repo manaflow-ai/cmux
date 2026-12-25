@@ -1,5 +1,6 @@
 public import CMUXAuthCore
 public import Foundation
+import CmuxNextCompat
 
 /// POSTs install-auth JSON to the API Worker at `baseURL` through the bundled cmux's `cmux cloud install-post`
 /// (cmux-tui `cli/cloud_install_post.rs`), which sends it: redirects refused, nothing cached, a read hedged and a
@@ -38,7 +39,7 @@ public struct InstallHTTPTransport: InstallAuthTransport {
         }
         struct Answer: Decodable { var ok: Bool; var status: Int?; var body: String?; var error: [String: String]?; var resent: Bool? }
         guard let line = output.split(separator: UInt8(ascii: "\n")).last(where: { !$0.isEmpty }),
-              let answer = try? JSONDecoder().decode(Answer.self, from: Data(line)) else { throw URLError(.badServerResponse) }
+              let answer = try? JSONCoders.decode(Answer.self, from: Data(line)) else { throw URLError(.badServerResponse) }
         guard answer.ok, let status = answer.status else { throw URLError(answer.error?["kind"] == "timeout" ? .timedOut : .cannotConnectToHost) }
         return (status, Data((answer.body ?? "").utf8), answer.resent == true)
     }

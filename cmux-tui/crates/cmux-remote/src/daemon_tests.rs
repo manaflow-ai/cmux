@@ -3,6 +3,8 @@ use tempfile::tempdir;
 use tokio::net::UnixListener;
 
 use super::*;
+#[cfg(unix)]
+use crate::unix_socket::tests::{passes_in_its_own_process, use_up_file_descriptors};
 
 #[test]
 fn trusted_carrier_scope_admits_only_loopback_and_private_peers() {
@@ -91,13 +93,41 @@ async fn trusted_carrier_off_loopback_needs_the_explicit_opt_in() {
 #[cfg(unix)]
 #[test]
 fn unix_listener_retries_recoverable_accept_errors() {
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "daemon::tests::unix_listener_accept_exhaustion_fixture", "--nocapture"])
-        .env("CMUX_TEST_UNIX_ACCEPT_EXHAUSTION", "1")
-        .status()
-        .unwrap();
+    passes_in_its_own_process(
+        "daemon::tests::unix_listener_accept_exhaustion_fixture",
+        "CMUX_TEST_UNIX_ACCEPT_EXHAUSTION",
+    );
+}
 
-    assert!(status.success(), "Unix listener stopped after a recoverable accept error");
+#[cfg(unix)]
+#[tokio::test]
+async fn unix_listener_accept_exhaustion_fixture() {
+    if std::env::var_os("CMUX_TEST_UNIX_ACCEPT_EXHAUSTION").is_none() {
+        return;
+    }
+    let directory = tempdir().unwrap();
+    let state = tempdir().unwrap();
+    let auth = AuthDatabase::load_or_create(state.path(), "accept-retry-unix", false).unwrap();
+    let (daemon, _accepted) = RemoteDaemon::new(auth, SessionLimits::default());
+    let socket = directory.path().join("link.sock");
+    let server = serve_unix(daemon, &socket, 65_535).await.unwrap();
+    // The listener's task first runs at the sleep below: its first accept is a refused one.
+    let queued = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+    let held = use_up_file_descriptors();
+    tokio::time::sleep(Duration::from_millis(75)).await;
+    assert!(!server.task.as_ref().unwrap().is_finished(), "a refused accept ended the listener");
+    drop(held);
+
+    queued.set_nonblocking(true).unwrap();
+    let mut queued = tokio::net::UnixStream::from_std(queued).unwrap();
+    // Only an accepted peer is answered: a prelude the daemon cannot read closes the connection.
+    tokio::io::AsyncWriteExt::write_all(&mut queued, &[0xff; 64]).await.unwrap();
+    let mut answer = Vec::new();
+    let read = tokio::io::AsyncReadExt::read_to_end(&mut queued, &mut answer);
+    let _ = tokio::time::timeout(Duration::from_secs(10), read)
+        .await
+        .expect("the Unix listener never accepted again");
+    server.shutdown().await.unwrap();
 }
 
 #[cfg(unix)]

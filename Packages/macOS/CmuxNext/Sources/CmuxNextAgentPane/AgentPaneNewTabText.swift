@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// The part of a New Tab context (``AgentPaneNewTab``) that the New Tab pages of this Mac have in common at one
 /// time: the kinds' chords, the project folders, the design, the last picks, the warm chat list and each list of
@@ -49,7 +50,7 @@ extension AgentPaneNewTab {
         var page = self
         (page.hotkeys, page.projects, page.layout, page.lastPicks, page.warm) = ([:], [], nil, nil, nil)
         page.omnibar = AgentPaneOmnibar(tabs: omnibar.tabs)
-        guard let data = try? JSONEncoder().encode(page),
+        guard let data = try? JSONCoders.encode(page),
               var tree = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         tree.removeValue(forKey: "hotkeys")
         tree.removeValue(forKey: "projects")
@@ -84,7 +85,7 @@ extension AgentPaneNewTab {
             kept.insert(entry, at: 0)
             return (entry.text, entry.generation)
         }
-        guard let data = try? JSONEncoder().encode(part), let text = String(data: data, encoding: .utf8) else { return nil }
+        guard let data = try? JSONCoders.encode(part), let text = String(data: data, encoding: .utf8) else { return nil }
         encodes += 1
         kept.insert((part, text, encodes), at: 0)
         if kept.count > Self.capacity { kept.removeLast() }

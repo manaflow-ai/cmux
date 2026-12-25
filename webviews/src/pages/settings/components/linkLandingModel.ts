@@ -2,6 +2,7 @@
 // line a missed link shows. Landing illuminates the target row or card with a non-blocking
 // spotlight (surrounding groups and sibling rows softly dim while the target stays crisp and warm)
 // and dissolves cleanly on auto-timeout, outside click, wheel scroll, or Escape.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useEffect, useRef, useState } from "react";
 
 /** How long the page waits for a target that draws after its reads arrive. */
@@ -93,17 +94,16 @@ export function useLinkLanding(
     // screen. While the page settles the target is scrolled back each time the page's size changes,
     // until the person wheels, clicks or presses a key, or LINK_HOLD_MS passes.
     const hold = (element: HTMLElement) => {
-      if (typeof ResizeObserver !== "function" || !(root instanceof Element)) return;
+      if (!(root instanceof Element)) return;
       const block: ScrollLogicalPosition = scroll || !element.hasAttribute("data-row-key") ? "start" : "center";
-      const observer = new ResizeObserver(() => {
+      const stopResize = observeElementResize(root, () => {
         if (element.isConnected) element.scrollIntoView?.({ block });
       });
-      observer.observe(root);
       const release = () => stopHold();
       const until = setTimeout(release, LINK_HOLD_MS);
       for (const type of HOLD_RELEASES) document.addEventListener(type, release, { capture: true, passive: true });
       stopHold = () => {
-        observer.disconnect();
+        stopResize();
         clearTimeout(until);
         for (const type of HOLD_RELEASES) document.removeEventListener(type, release, true);
         stopHold = () => {};

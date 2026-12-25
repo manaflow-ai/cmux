@@ -105,7 +105,7 @@ nonisolated public struct ArchiveSignature: Sendable, Equatable, Decodable {
             return .failed(reason)
         case .data(let data):
             do {
-                return .found(try JSONDecoder().decode(ArchiveSignature.self, from: data))
+                return .found(try JSONCoders.decode(ArchiveSignature.self, from: data))
             } catch {
                 return .failed("invalid signature sidecar JSON: \(error.localizedDescription)")
             }
@@ -145,7 +145,7 @@ nonisolated public struct ArchiveSignature: Sendable, Equatable, Decodable {
     static func published(for archive: URL,
                           fetch: @Sendable (URL) async -> Data? = PulledBuildWatch.download) async -> ArchiveSignature? {
         guard let url = sidecar(for: archive), let data = await fetch(url) else { return nil }
-        return try? JSONDecoder().decode(ArchiveSignature.self, from: data)
+        return try? JSONCoders.decode(ArchiveSignature.self, from: data)
     }
 
     /// Nil when `file` holds the archive this signs under `publicKey` (`SUPublicEDKey`, raw base64)
