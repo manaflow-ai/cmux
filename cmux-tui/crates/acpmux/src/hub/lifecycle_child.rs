@@ -247,6 +247,7 @@ impl Hub {
         if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
             return Err(crate::hub::transfer_out::moved_error(&to));
         }
+        self.refuse_in_cloud(session)?;
         if session.status() == SessionStatus::Closed && !self.reopen(session, stops) {
             return Err(stopped_while_starting());
         }
@@ -580,6 +581,7 @@ impl Hub {
         session: &Arc<Session>,
         stops: u64,
     ) -> Result<Arc<ChildAgent>, RpcError> {
+        self.refuse_in_cloud(session)?;
         // A live full-access harness may execute tools without permission RPCs.
         // Wait before handing it a new prompt, including the already-live path; one that gates
         // every tool on the sync itself gets its prompt at the repository's head (repo_sync.rs).
