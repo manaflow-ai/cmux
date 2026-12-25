@@ -97,6 +97,56 @@ import Testing
         #expect(comeBack(to: changed, from: start).order == want, "\(change)")
     }
 
+    /// A group's new name or color while its space is hidden: every number stays on its row. With one member, the name
+    /// also decides whether the group is one row or a header over a row.
+    @Test(arguments: ["three", "Renamed"], [GroupColor.red, .green]) func aGroupRenamedOrRecolouredKeepsItsRowsNumbers(_ name: String, _ color: GroupColor) {
+        for members in [[Self.row("two"), Self.row("three")], [Self.row("three")]] {
+            let group = SidebarNode.group(SidebarGroup(id: Self.work, name: name, color: color, isCollapsed: false, workspaces: members))
+            let start = Self.sections([.workspace(Self.row("one")), Self.group(members), .workspace(Self.row("four"))])
+            let changed = Self.sections([.workspace(Self.row("one")), group, .workspace(Self.row("four"))])
+            #expect(comeBack(to: changed, from: start).order == fresh(changed), "\(name), \(color), \(members.count) member(s)")
+        }
+    }
+
+    /// A workspace moved from one space to the other is numbered in the space it is in now, and in no other.
+    @Test func aWorkspaceMovedToTheOtherSpaceIsNumberedOnlyThere() {
+        let (one, four, other) = (Self.row("one"), Self.row("four"), Self.row("other"))
+        let model = SidebarModel(sections: Self.sections([.workspace(one), .workspace(four)]))
+        model.profiles = [SidebarProfile(id: Self.first, name: "A"), SidebarProfile(id: Self.second, name: "B")]
+        func rows(_ space: ProfileKey, _ shown: [SidebarWorkspace]) -> [SidebarItem] {
+            model.activeProfileID = space
+            model.sections = Self.sections(shown.map { .workspace($0) })
+            return model.itemOrder.rows
+        }
+        func want(_ shown: [SidebarWorkspace]) -> [SidebarItem] { shown.map { .workspace($0.id) } }
+        #expect(rows(Self.first, [one, four]) == want([one, four]))
+        #expect(rows(Self.second, [other]) == want([other]))
+        #expect(rows(Self.first, [one]) == want([one]), "the space the workspace left still numbers it")
+        #expect(rows(Self.second, [four, other]) == want([four, other]), "the space it moved to does not number it")
+        #expect(rows(Self.first, [one, four]) == want([one, four]), "moved back")
+        #expect(rows(Self.second, [other]) == want([other]), "moved back: the other space still numbers it")
+    }
+
+    /// A machine that disconnects while the other space shows: its rows stay as saved ones, turn into placeholders (no
+    /// stops) or go. Connected again, the numbers are those of its live rows.
+    @Test(arguments: [SidebarRowState.stale, .placeholder, nil] as [SidebarRowState?])
+    func aMachineDisconnectedWhileTheOtherSpaceShowedIsNumberedAsItDraws(_ state: SidebarRowState?) {
+        let local = Self.sections([.workspace(Self.row("one")), .workspace(Self.row("two"))])
+        func remote(_ state: SidebarRowState, _ connection: SidebarMachine.Status) -> SidebarSection {
+            let rows = ["far-1", "far-2"].map { id in
+                var row = Self.row(id)
+                (row.rowState, row.machineID) = (state, MachineID("far"))
+                return SidebarNode.workspace(row)
+            }
+            return SidebarSection(kind: .machine(SidebarMachine(id: MachineID("far"), name: "Far", kind: .ssh, status: connection)), nodes: rows)
+        }
+        let live = local + [remote(.live, .connected)]
+        let gone = local + (state.map { [remote($0, .offline)] } ?? [])
+        #expect(comeBack(to: gone, from: live).order == fresh(gone), "disconnected (\(String(describing: state)))")
+        #expect(comeBack(to: live, from: gone).order == fresh(live), "connected again (\(String(describing: state)))")
+        if state != .stale { #expect(fresh(gone) != fresh(live)) }
+    }
+
     /// A workspace that turns Done leaves for the "Done (N)" row.
     @Test func aRowThatTurnedDoneWhileItsSpaceWasHiddenIsNoStop() {
         var done = Self.row("four")
