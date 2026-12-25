@@ -11,6 +11,9 @@ cargo fmt --all "$@"
 for it_main in crates/*/tests/it/main.rs; do
   [[ -f "$it_main" ]] || continue
   crate="${it_main%/tests/it/main.rs}"
+  # A crate with a [workspace] of its own is no member here, and `cargo fmt -p` on it exits 1. cmux-app-ffi got an
+  # `it` binary on 2026-12-21, and no base autofix pushed a repair in the four days after.
+  if grep -q '^\[workspace\]' "$crate/Cargo.toml"; then continue; fi
   pkg="$(awk '/^\[/{p=($0=="[package]")} p&&/^name *=/{gsub(/^name *= *"|".*$/,"");print;exit}' "$crate/Cargo.toml")"
   [[ -n "$pkg" ]] || { echo "cmux-tui-fmt: no [package] name in $crate/Cargo.toml" >&2; exit 1; }
   cargo fmt -p "$pkg" "$@" -- "$crate"/tests/*.rs
