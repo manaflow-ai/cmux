@@ -10,7 +10,8 @@ import Glibc
 ///
 /// Every ASCII fast path falls back verbatim to Swift/Foundation Unicode semantics whenever
 /// any non-ASCII byte (or `\r` where `\r\n` grapheme clustering could differ) is present.
-package nonisolated enum GlobalSearchText {
+package nonisolated struct GlobalSearchText {
+    package nonisolated init() {}
     /// True when every byte is `< 0x80` and neither NUL (`0x00`) nor CR (`0x0D`).
     /// Safe for byte-level `memmem`/`memchr` against NUL-delimited flat buffers with exact
     /// parity to Swift `String.contains` (no `\r\n` grapheme cluster, no NUL collision).
