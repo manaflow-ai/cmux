@@ -95,9 +95,8 @@ open no pull request; report the branch", and you ask the person the landing
 question when the work is ready:
 
 ```
-In this chat, say what you'll check first if the task takes time, then
-share brief updates as you learn something useful. Send a separate
-message to Chief only when ready or blocked.
+Keep any progress in this chat. Report the result to Chief once when
+done. Contact Chief sooner only if you need help to continue.
 
 Do the work yourself: never start other agent chats or workspaces; use
 in-process subagents only if you need them.
@@ -134,7 +133,11 @@ chat (`cmux agents chat read <chat>`), fix the cause and start it again in
 the same workspace, unasked; never leave a failed or empty workspace
 behind, and never report a chat you did not see running.
 
-## 5. Follow it to the end
+## 5. Receiving the result
+
+After confirming the start and sharing the link, let the agent work.
+Skip routine check-ins and requests for progress. Step in if the agent
+needs help or the person asks. When the result arrives, verify it.
 
 - An agent's diagnosis or "it works" is a claim: check it against real data
   (the diff, the logs, a test run) before you pass it on, and say what you

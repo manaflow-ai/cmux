@@ -85,9 +85,10 @@ fn the_worker_prompt_keeps_progress_in_the_chat_the_person_opens() {
         .split_once("```")
         .unwrap()
         .0;
-    assert!(prompt.contains("In this chat, say what you'll check first"));
-    assert!(prompt.contains("share brief updates as you learn something useful"));
-    assert!(prompt.contains("Send a separate message to Chief only when ready or blocked"));
+    assert!(prompt.contains("Keep any progress in this chat."));
+    assert!(prompt.contains("Report the result to Chief once when done."));
+    assert!(prompt.contains("Contact Chief sooner only if you need help to continue."));
+    assert!(text.contains("Skip routine check-ins and requests for progress."));
 }
 
 /// One ask, one pull request. Leo's banner and composer-flash asks each got a second pull request
