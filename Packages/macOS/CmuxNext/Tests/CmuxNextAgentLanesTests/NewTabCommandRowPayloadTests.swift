@@ -1,5 +1,5 @@
 import CmuxNextAgentLanes
-import CmuxNextAgentPane
+@testable import CmuxNextAgentPane
 import CmuxNextPalette
 import Foundation
 import Testing
