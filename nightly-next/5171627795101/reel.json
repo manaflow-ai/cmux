@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "build": "5171627795101",
+  "notes": "notes/5171627795101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88609,
+      "title": "perf(acpmux,cmux-wg): remove 1Hz mesh_relay shutdown poll and 10Hz wait_for_handshake poll",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88662,
+      "title": "perf(scripts): non-Rust syscall wave 8 (0-fork /proc, top-level CI/release scandir)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88664,
+      "title": "perf(webviews): rAF-coalesce crownFit observers and SessionInfoGroup 120Hz drag layout",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88664/hv-f36fde2c69c9-flow-before.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88634,
+      "title": "perf(bundle): split MessagesLabHome and CmuxHomeRender non-English .lproj into language packs (-616 KiB blocks)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88660,
+      "title": "perf(cmux-history): ASCII fold fast path, zero-alloc query::apply with partial selection, and prepared-statement SearchIndex",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
