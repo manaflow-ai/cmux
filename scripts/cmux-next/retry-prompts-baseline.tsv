@@ -22,7 +22,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentHarnesses/AgentHarnessHandlers.
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserHits/BrowserHitStrings.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserProfiles/BrowserProfileAppStrings.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Chief/CloudChiefs.swift	1
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStrings+Errors.swift	3
+Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudStrings+Errors.swift	3
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppBrowserPage+AgentDriven.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppBrowserPage+Cookies.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppBrowserPage+Screenshot.swift	2

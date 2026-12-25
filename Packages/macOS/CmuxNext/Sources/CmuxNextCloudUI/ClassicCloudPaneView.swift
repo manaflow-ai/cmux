@@ -25,7 +25,7 @@ struct ClassicCloudPaneView: View {
     private var header: some View {
         HStack(spacing: 8) {
             Text(ClassicCloudStrings.title).font(palette.header).foregroundStyle(palette.text)
-            if case .loading = inventory.load { ProgressView().controlSize(.small) }
+            if case .loading = inventory.load { ThemedSpinner(size: 12) }
             Spacer(minLength: 0)
             iconButton("arrow.clockwise", ClassicCloudStrings.refresh) { inventory.reload() }
             iconButton("plus", ClassicCloudStrings.newMachine) { run { await controller.newMachineReporting() } }
@@ -42,16 +42,14 @@ struct ClassicCloudPaneView: View {
             switch inventory.load {
             case .failed(let error): failure(error)
             case .loaded: empty
-            case .idle, .loading: ProgressView().controlSize(.small).padding(24)
+            case .idle, .loading: ThemedSpinner(size: 16).padding(24)
             }
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if case .failed(let error) = inventory.load { failure(error) }
-                    ForEach(Array(inventory.sessions), id: \.machineID) { session in
-                        ClassicCloudMachineRow(session: session, controller: controller, palette: palette, isFolded: folded.contains(session.machineID)) {
-                            if folded.remove(session.machineID) == nil { folded.insert(session.machineID) }
-                        }
+                    ForEach(inventory.sessions.map(ClassicCloudMachineRow.Machine.init)) { machine in
+                        ClassicCloudMachineRow(machine: machine, palette: palette, isFolded: folded.contains(machine.id), act: act)
                     }
                 }
                 .padding(.vertical, 4)
@@ -83,7 +81,24 @@ struct ClassicCloudPaneView: View {
 
     private func iconButton(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol).foregroundStyle(palette.secondary).frame(width: 24, height: 24).contentShape(Rectangle()) }
-            .buttonStyle(.plain).help(label).accessibilityLabel(label)
+            .buttonStyle(.cmuxPressFill).help(label).accessibilityLabel(label)
+    }
+
+    private func act(_ action: ClassicCloudMachineRow.Action, _ id: String) {
+        switch action {
+        case .fold: if folded.remove(id) == nil { folded.insert(id) }
+        case .open: run { await controller.openReporting(id) }
+        case .newWorkspace: run { await controller.openReporting(id, create: true) }
+        case .show(let workspace): controller.show(workspace: workspace, on: id)
+        case .pause: on(id, controller.pause)
+        case .rename: on(id, controller.rename)
+        case .delete: on(id, controller.delete)
+        }
+    }
+
+    private func on(_ id: String, _ work: @escaping @MainActor (ClassicCloudMachineSession) async -> Void) {
+        guard let session = inventory.sessions[key: id] else { return }
+        run { await work(session) }
     }
 
     /// One click's work; its failure is a toast.
@@ -92,37 +107,47 @@ struct ClassicCloudPaneView: View {
 
 /// One machine: its state and name (a click wakes, connects and opens it), its workspaces, and its menu.
 private struct ClassicCloudMachineRow: View {
-    let session: ClassicCloudMachineSession
-    let controller: ClassicCloudController
+    /// What the row shows, read above the list.
+    struct Machine: Identifiable, Equatable {
+        struct Workspace: Identifiable, Equatable { let id, name: String }
+        let id, name: String
+        let state: ClassicCloudMachineSession.State
+        let workspaces: [Workspace]
+
+        @MainActor init(_ session: ClassicCloudMachineSession) {
+            (id, name, state) = (session.machineID, session.name, session.state)
+            workspaces = state == .connected ? ClassicCloudController.workspaces(of: session).map { Workspace(id: $0.id, name: $0.displayName) } : []
+        }
+    }
+
+    enum Action { case fold, open, newWorkspace, show(String), pause, rename, delete }
+
+    let machine: Machine
     let palette: AutomationsPalette
     let isFolded: Bool
-    let fold: () -> Void
+    let act: (Action, String) -> Void
     @State private var hovers = false
 
-    private var id: String { session.machineID }
-    private var workspaces: [WorkspaceModel] { session.state == .connected ? ClassicCloudController.workspaces(of: session) : [] }
-
     var body: some View {
-        let workspaces = workspaces
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Button(action: fold) {
+                Button { send(.fold) } label: {
                     Image(systemName: isFolded ? "chevron.right" : "chevron.down").font(palette.caption).foregroundStyle(palette.tertiary)
                         .frame(width: 16, height: 24).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).opacity(workspaces.isEmpty ? 0 : 1).disabled(workspaces.isEmpty)
-                .accessibilityLabel(session.name)
-                Button { run { await controller.openReporting(id) } } label: {
+                .buttonStyle(.cmuxPressFill).opacity(machine.workspaces.isEmpty ? 0 : 1).disabled(machine.workspaces.isEmpty)
+                .accessibilityLabel(machine.name)
+                Button { send(.open) } label: {
                     HStack(spacing: 6) {
                         Circle().fill(dot).frame(width: 7, height: 7)
-                        Text(session.name).font(palette.emphasized).foregroundStyle(palette.text).lineLimit(1)
+                        Text(machine.name).font(palette.emphasized).foregroundStyle(palette.text).lineLimit(1)
                         Spacer(minLength: 4)
-                        Text(ClassicCloudStrings.state(session.state)).font(palette.caption).foregroundStyle(palette.tertiary).lineLimit(1)
+                        Text(ClassicCloudStrings.state(machine.state)).font(palette.caption).foregroundStyle(palette.tertiary).lineLimit(1)
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).disabled(session.state == .connecting)
-                .accessibilityIdentifier("cmux.classicCloud.machine.\(id)")
+                .buttonStyle(.cmuxPressFill).disabled(machine.state == .connecting)
+                .accessibilityIdentifier("cmux.classicCloud.machine.\(machine.id)")
                 Menu { menu } label: { Image(systemName: "ellipsis").foregroundStyle(palette.secondary) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .accessibilityLabel(ClassicCloudStrings.more)
@@ -132,32 +157,32 @@ private struct ClassicCloudMachineRow: View {
             .onHover { hovers = $0 }
             .contextMenu { menu }
             if !isFolded {
-                ForEach(workspaces, id: \.id) { workspace in
-                    Button { controller.show(workspace: workspace.id, on: id) } label: {
-                        Text(workspace.displayName).font(palette.body).foregroundStyle(palette.secondary).lineLimit(1)
+                ForEach(machine.workspaces) { workspace in
+                    Button { send(.show(workspace.id)) } label: {
+                        Text(workspace.name).font(palette.body).foregroundStyle(palette.secondary).lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 43).padding(.trailing, 8).padding(.vertical, 3)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.cmuxPressFill)
                 }
             }
         }
     }
 
     @ViewBuilder private var menu: some View {
-        Button(ClassicCloudStrings.newWorkspace) { run { await controller.openReporting(id, create: true) } }
-        if session.state != .paused {
-            Button(ClassicCloudStrings.pause) { run { await controller.pause(session) } }
+        Button(ClassicCloudStrings.newWorkspace) { send(.newWorkspace) }
+        if machine.state != .paused {
+            Button(ClassicCloudStrings.pause) { send(.pause) }
         } else {
-            Button(ClassicCloudStrings.resume) { run { await controller.openReporting(id) } }
+            Button(ClassicCloudStrings.resume) { send(.open) }
         }
-        Button(ClassicCloudStrings.rename) { run { await controller.rename(session) } }
+        Button(ClassicCloudStrings.rename) { send(.rename) }
         Divider()
-        Button(ClassicCloudStrings.delete, role: .destructive) { run { await controller.delete(session) } }
+        Button(ClassicCloudStrings.delete, role: .destructive) { send(.delete) }
     }
 
     private var dot: Color {
-        switch session.state {
+        switch machine.state {
         case .connected, .ready: palette.success
         case .connecting, .starting: palette.attention
         case .failed, .unreachable: palette.danger
@@ -165,7 +190,7 @@ private struct ClassicCloudMachineRow: View {
         }
     }
 
-    private func run(_ work: @escaping @MainActor () async -> Void) { Task { await work() } } // task-owner: one click, bounded by Classic's own deadlines
+    private func send(_ action: Action) { act(action, machine.id) }
 }
 
 /// The pane's AppKit view: it draws in its window's theme and again when that changes (``AutomationsHostingView``'s rule).

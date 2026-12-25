@@ -1,4 +1,13 @@
+import AppKit
 import CmuxNextActions
+import CmuxNextAgentPane
+import CmuxNextAppCore
+import CmuxNextCloudUI
+import CmuxNextCompat
+import CmuxNextDaemon
+import CmuxNextDaemonService
+import CmuxNextDesign
+import CmuxNextPages
 
 /// The Cloud page as a pane tab: `palette.openCloudPane` (the palette, the Window menu,
 /// `cmux pane open-cloud-as` and MCP) shows the active window's Cloud tab or opens one. A user run
@@ -12,5 +21,71 @@ enum CloudPageHandlers {
         registry.bind("palette.openCloudPane", run: { invocation in
             try context.services.settingsWindow.show(section: nil, focus: invocation.allowsViewChange, route: "#/settings/cloud")
         })
+    }
+}
+
+/// The Cloud v1 pane's tab (``ClassicCloudHostingView``).
+private final class ClassicCloudPage: InternalPageProvider {
+    private weak var services: AppServices?
+    init(services: AppServices) { self.services = services }
+    var page: InternalPageID { .cloudV1 }
+    var title: String { ClassicCloudController.title }
+    var symbol: String { "cloud" }
+    var icon: IconName? { .cloud }
+
+    func makeView(for key: String, in window: WindowController?) -> NSView {
+        guard let services else { return NSView() }
+        let scope = window?.themeScope ?? .app
+        return ClassicCloudHostingView(controller: ClassicCloudController(services: services, in: window?.state),
+                                       tokens: { [weak scope] in scope?.tokens ?? ThemeScope.app.tokens })
+    }
+}
+
+extension ClassicCloudController {
+    /// The Classic machines' actions for the window of `state` (the active one when nil).
+    init(services: AppServices, in state: WindowState?) {
+        let shown: () -> WindowState? = { [weak services, weak state] in state ?? services?.windows.active?.state }
+        self.init(inventory: services.machines.classicInventory, host: .init(
+            window: { [weak services] in shown().flatMap { services?.windows.controller(for: $0.id)?.window } },
+            currentMachine: { shown()?.machineID },
+            show: { [weak services] id in shown().map { services?.windows.show(workspaceID: id, in: $0, from: .thisWindow) } },
+            createWorkspace: { [weak services] daemon in
+                guard let services else { throw CancellationError() }
+                return try await services.windows.createWorkspace(WorkspaceSpawn(), on: daemon, into: shown()?.id)
+            },
+            errorText: { ($0 as? AgentPaneCloudMachines.ClassicRefusal)?.message ?? CloudStrings.errorText($0) },
+            nextCloudOpen: { AgentPaneCloudEnvironmentsFlag.cloudReleased }))
+    }
+}
+
+extension ClassicCloudDock {
+    /// `window`'s sidebar cloud button: there only for a paid Classic account, and it toggles the dock's Cloud v1 tab.
+    static func install(in window: WindowController) {
+        let services = window.services, button = window.sidebar.container.sidebarView.cloudV1
+        // A docked workspace draws while another one is the window's content.
+        let pane: @MainActor (PaneModel) -> PaneController? = { [weak window] model in
+            window?.mountedContents.lazy.compactMap { $0.controller(for: model) }.first
+        }
+        let dock = ClassicCloudDock(daemon: services.daemon, host: .init(
+            frame: { [weak window] in window }, workspace: { [weak services] in services?.workspace(id: $0) },
+            selectedTab: { pane($0)?.selectedTab }, isMounted: { [weak services] in _ = services?.paneMounts.generation; return pane($0) != nil },
+            select: { [weak services] tab, model in pane(model).map { services?.pages.reveal(tab, in: $0) } },
+            openTab: { [weak services, weak window] model in
+                guard let services, let window else { return }
+                _ = services.pages.openStoreTab(.cloudV1, in: model, of: services.daemon(for: model), services: services, controller: pane(model), window: window, focus: true)
+            },
+            fillFirstTab: { [weak services] key, body in
+                guard let services else { return }
+                try await services.emptyWorkspaces.fillFirstTab(key, body)
+            },
+            showPage: { [weak services, weak window] in _ = services?.pages.show(.cloudV1, in: window, focus: true) }))
+        button.onPress = { dock.toggle() }
+        // task-owner: this window's button; it ends with the button.
+        Task { [weak button, inventory = services.machines.classicInventory] in
+            for await entitled in ObservationStream({ inventory.isClassicEntitled }) {
+                guard let button else { return }
+                button.isAvailable = entitled
+            }
+        }
     }
 }

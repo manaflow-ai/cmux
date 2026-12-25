@@ -404,7 +404,7 @@ public struct CloudDaemon: Sendable {
         let session: Session
         do { session = try await tokens() } catch { throw CloudAPIError.notSignedIn }
         var request: [String: any Sendable] = ["call": call, "api": baseURL.absoluteString, "auth": auth, "credential": session.access,
-                                               "app_version": appVersion, "args": args].merging(classicSession(session, call: call)) { $1 }
+                                               "app_version": appVersion, "args": args].merging(classicSession(session, auth: auth, call: call)) { $1 }
         if let team = await teamID() { request["team"] = team }
         if let backend = Self.debugCloudBackend(cloudBackend) { request["cloud_backend"] = backend.rawValue }
         let output: Data

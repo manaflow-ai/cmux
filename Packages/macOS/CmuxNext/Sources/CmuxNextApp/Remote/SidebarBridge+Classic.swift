@@ -16,7 +16,7 @@ import CmuxNextSidebar
         ClassicCloudSidebarActions(model: bridge.model).classicIntentHandler(fallback: { [weak bridge] in bridge?.handle($0) }) {
             [weak bridge] id, create in
             guard let services = bridge?.services, let state = bridge?.state else { return }
-            await services.classicCloud(in: state).openReporting(id, create: create)
+            await ClassicCloudController(services: services, in: state).openReporting(id, create: create)
         }
     }
 }

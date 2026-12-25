@@ -18,20 +18,19 @@ public final class SidebarCloudButton {
         button.isHidden = true
         button.onPress = { [weak self] in self?.onPress?() }
     }
+
+    /// Adds the footer line's buttons after the profile avatar: Cloud v1, then Live.
+    func installFooter() {
+        guard let host else { return }
+        host.addSubview(button)
+        host.liveButton.setAccessibilityIdentifier("cmux.sidebar.live")
+        host.liveButton.showsLabelToolTip = false
+        host.liveButton.onPress = { [weak host] in host?.onLiveToggle?() }
+        host.liveButton.menuProvider = { [weak host] in host?.liveMenu() }
+        host.addSubview(host.liveButton)
+    }
 }
 
 extension Strings {
     static var cloudV1: String { String(localized: "sidebar.cloudV1", defaultValue: "Cloud v1", bundle: .localizedModule) }
-}
-
-extension SidebarView {
-    /// Adds the footer line's buttons after the profile avatar: Cloud v1, then Live.
-    func installLeadingButtons() {
-        addSubview(cloudV1.button)
-        liveButton.setAccessibilityIdentifier("cmux.sidebar.live")
-        liveButton.showsLabelToolTip = false
-        liveButton.onPress = { [weak self] in self?.onLiveToggle?() }
-        liveButton.menuProvider = { [weak self] in self?.liveMenu() }
-        addSubview(liveButton)
-    }
 }

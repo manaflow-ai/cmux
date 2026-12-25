@@ -1977,7 +1977,7 @@ CmuxNextApp	enum	ClassicMigrationFailure	0	LOGIC	100	0	Packages/macOS/CmuxNext/S
 CmuxNextApp	enum	ClipboardReadStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/ClipboardReads/ClipboardReadStrings.swift	localized string table
 CmuxNextApp	enum	CloudAccessCard	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudAccessCard.swift	from struct CloudAccessAsk:6: Ask card model with answer rules
 CmuxNextApp	enum	CloudAccessStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudAccessStrings.swift	Localized string accessors
-CmuxNextApp	enum	CloudAppLinks	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudAppLinks.swift	Cloud app server link source: apps-run ops, link state machine
+CmuxNextCloudUI	enum	CloudAppLinks	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudAppLinks.swift	Cloud app server link source: apps-run ops, link state machine
 CmuxNextApp	enum	CloudBringBackStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudBringBackStrings.swift	Localized string accessors
 CmuxNextApp	enum	CloudChiefStatus	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Chief/CloudChiefStatus.swift	from enum CloudChiefStatus:11: CloudChiefStatus rule: message older than threshold means not answering
 CmuxNextApp	enum	CloudChiefs	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Chief/CloudChiefs.swift	from enum CloudChiefs:12: CloudChiefs cloud client list (V-12)
@@ -2691,7 +2691,7 @@ CmuxNextApp	extension	CloudStartRunKey	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sou
 CmuxNextApp	extension	CloudStartSession	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStartChat.swift	state/decision code: 21 branch lines, 6 funcs, 2 of 57 lines framework
 CmuxNextApp	extension	CloudStartSessionRuns.Key	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStartSession.swift	from struct CloudStartSession:20: `cmux cloud start-session`: machine take/create and session start
 CmuxNextApp	extension	CloudStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStrings+CLI.swift	Localized string accessors
-CmuxNextApp	extension	CloudStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStrings+Errors.swift	Localized string accessors
+CmuxNextCloudUI	extension	CloudStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudStrings+Errors.swift	Localized string accessors
 CmuxNextApp	extension	CloudStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStrings+GitHub.swift	Localized string accessors
 CmuxNextApp	extension	CloudStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStrings+Progress.swift	Localized string accessors
 CmuxNextApp	extension	CloudStrings	1	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStrings+CLI.swift	Localized string accessors

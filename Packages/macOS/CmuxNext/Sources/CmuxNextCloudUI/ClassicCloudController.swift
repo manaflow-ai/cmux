@@ -32,6 +32,8 @@ public struct ClassicCloudController {
         }
     }
 
+    /// The pane's name: "Cloud v1".
+    public static var title: String { ClassicCloudStrings.title }
     public let inventory: CloudClassicAppWiring
     let host: Host
 
@@ -207,4 +209,11 @@ public struct ClassicCloudController {
     }
 
     private func toast(_ title: String, _ body: String) { CloudPresenter.show(title, body, in: host.window()) }
+}
+
+extension CloudClassicAppWiring {
+    /// The actions that run on Classic machines: a paid Classic account keeps them while NEXT Cloud's gate is closed.
+    public static let actionIDs: Set<ActionID> = ["newCloudWorkspace", "newCloudMachine"]
+
+    public func keeps(_ action: ActionID) -> Bool { isClassicEntitled && Self.actionIDs.contains(action) }
 }

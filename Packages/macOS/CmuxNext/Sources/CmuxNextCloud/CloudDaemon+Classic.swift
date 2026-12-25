@@ -17,7 +17,7 @@ extension CloudDaemon {
     typealias Session = (access: String, refresh: String)
 
     /// Classic's API also reads the Stack refresh token; no other call carries it.
-    func classicSession(_ session: Session, call: String) -> [String: any Sendable] {
+    func classicSession(_ session: Session, auth: String, call: String) -> [String: any Sendable] {
         sendsStackSession && auth == "stack" && call == "classic.vm" ? ["refresh": session.refresh] : [:]
     }
 }

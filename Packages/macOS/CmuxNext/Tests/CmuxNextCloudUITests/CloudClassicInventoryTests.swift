@@ -7,12 +7,12 @@ import Testing
 @MainActor @Suite struct CloudClassicInventoryTests {
     @Test func onlyActiveClassicPaidPlansListMachines() {
         typealias Plan = AgentPaneCloudMachines.Plan
-        for id in ["go", "pro", "max", "founders", "team"] {
+        for id in ["go", "plus", "pro", "max", "team"] {
             #expect(Plan(state: .active, id: id).includesClassicCloud)
             #expect(!Plan(state: .noPlan, id: id).includesClassicCloud)
             #expect(!Plan(state: .unknown, id: id).includesClassicCloud)
         }
-        for id in ["free", "next_plus", "next_pro", "next_max", "unknown", ""] {
+        for id in ["free", "founders", "next_plus", "next_pro", "next_max", "unknown", ""] {
             #expect(!Plan(state: .active, id: id).includesClassicCloud)
         }
         #expect(!Plan(state: .active).includesClassicCloud)
@@ -20,15 +20,15 @@ import Testing
 
     @Test func legacyPaidPlanWithoutPlanStateEnablesClassicOnly() {
         typealias Plan = AgentPaneCloudMachines.Plan
-        let legacyTeam = JSONValue.object([
-            "plan_id": .string("team"),
+        let legacyPro = JSONValue.object([
+            "plan_id": .string("pro"),
             "limits": .object(["max_active": .null]),
             "usage": .object(["active": .number(0)])
         ])
-        #expect(Plan(classicPlanGet: legacyTeam).includesClassicCloud)
-        #expect(Plan(planGet: legacyTeam) == .unknown)
+        #expect(Plan(classicPlanGet: legacyPro).includesClassicCloud)
+        #expect(Plan(planGet: legacyPro) == .unknown)
         #expect(!Plan(classicPlanGet: .object(["plan_id": .string("free"), "limits": .object(["max_active": .number(0)])])).includesClassicCloud)
-        #expect(!Plan(classicPlanGet: .object(["plan_state": .string("none"), "plan_id": .string("team")])).includesClassicCloud)
+        #expect(!Plan(classicPlanGet: .object(["plan_state": .string("none"), "plan_id": .string("pro")])).includesClassicCloud)
     }
 
     /// ⌘Y's machine: the shown one, the last opened, a running one, then any that has not failed.

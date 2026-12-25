@@ -7,10 +7,11 @@ public import Observation
 import os
 
 extension AgentPaneCloudMachines.Plan {
-    /// Classic billing identifiers (CloudPlanName). NEXT subscriptions do not grant classic access.
+    /// Plus (`go`), Pro, Max and Team, by Classic billing's ids (`CloudPlanName`; Austin 2026-12-24). Free, Founders and
+/// NEXT plans see no Cloud v1.
     public nonisolated var includesClassicCloud: Bool {
         guard state == .active, let id else { return false }
-        return ["go", "pro", "max", "team", "founders"].contains(id.lowercased())
+        return ["go", "plus", "pro", "max", "team"].contains(id.lowercased())
     }
 }
 

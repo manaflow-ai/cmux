@@ -10,7 +10,7 @@ import CmuxNextDesign
 /// page's own job or the titlebar's Go Back (SidebarFooterHasNoBackTests).
 @MainActor
 final class SidebarFooterBand {
-    private weak var host: SidebarView?
+    weak var host: SidebarView?
     /// Opens the profile menu over its anchor (tests swap it).
     lazy var profileMenuPresenter: @MainActor (NSMenu, NSView?) -> Void = { [weak self] in self?.popUpProfileMenu($0, from: $1) }
     /// The account menu open now on the glass (``GlassMenu``): a second click on the control closes it.
