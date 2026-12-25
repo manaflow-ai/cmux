@@ -277,7 +277,7 @@
     "cloud.machine.personal_change": {
       "source": "local",
       "class": "mutation",
-      "digest": "0d0121e12659932c"
+      "digest": "2588d095e8a838aa"
     },
     "cloud.machine.personal_read": {
       "source": "local",

@@ -478,11 +478,43 @@ fn a_call_without_a_route_on_v3_says_so_and_sends_nothing() {
     assert!(seen.lock().unwrap().is_empty());
 
     // A released build has no such choice, and a build that chose nothing is not asked.
-    assert!(refused_on_cloud_v3_with_gate(Some("v3"), "machine.io", false).is_none());
+    assert!(refused_on_cloud_v3_with_gate(Some("v3"), &origin, "machine.io", false).is_none());
     for chosen in [None, Some(""), Some("v1")] {
-        assert!(refused_on_cloud_v3(chosen, "machine.io").is_none(), "{chosen:?}");
+        assert!(refused_on_cloud_v3(chosen, &origin, "machine.io").is_none(), "{chosen:?}");
     }
-    assert!(refused_on_cloud_v3(Some("v3"), "owner.handoffs").is_none());
+    assert!(refused_on_cloud_v3(Some("v3"), &origin, "owner.handoffs").is_none());
+}
+
+/// A call with a route on v3, at an address no backend is named to: the choice would be dropped and
+/// the call would run on the default backend, so it is refused and the address is the reason.
+#[test]
+fn a_call_on_v3_to_an_address_that_is_told_no_backend_is_refused() {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    for call in ON_CLOUD_V3 {
+        for (api, named) in [
+            ("https://cloud-api.cmux.dev", "https://cloud-api.cmux.dev"),
+            ("https://user:secret@api.cmux.com/a", "https://api.cmux.com"),
+            ("not-a-url", "this address"),
+        ] {
+            let request = Request {
+                call: (*call).into(),
+                args: json!({"action": "list"}),
+                ..test_request(api, Some("v3"))
+            };
+            let (answer, _) =
+                rt.block_on(perform_with_diagnostics(&request, Zeroizing::new(vec![])));
+            let failure = answer.unwrap_err();
+            assert!(matches!(&failure, Failure::Http { status: 501, .. }), "{call}: {failure:?}");
+            let said = failure.to_string();
+            assert!(said.contains(&format!("but {named} is not an address")), "{call}: {said}");
+            assert!(said.contains("Nothing was sent") && !said.contains("secret"), "{said}");
+            // The same call by a build that chose nothing, or released, is not held.
+            for (chosen, gate) in [(None, true), (Some("v1"), true), (Some("v3"), false)] {
+                assert!(refused_on_cloud_v3_with_gate(chosen, api, call, gate).is_none());
+            }
+        }
+        assert!(refused_on_cloud_v3(Some("v3"), "http://127.0.0.1:7338", call).is_none());
+    }
 }
 
 /// The same for one file operation or command on a machine, asked without the daemon.

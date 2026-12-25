@@ -192,26 +192,44 @@ pub fn effective_cloud_backend(raw: Option<&str>, api: &str, call: &str) -> Opti
 /// The machine calls with a route on Cloud v3: a call joins this list with its route.
 const ON_CLOUD_V3: &[&str] = &[machines_v3::READ, machines_v3::CHANGE];
 
-/// The refusal of a machine call that has no route on Cloud v3, for a development build that chose
-/// v3: without it the call runs on the default backend and nobody is told. None for a build that
-/// chose no backend, and for a released build, which has no such choice.
-pub fn refused_on_cloud_v3(raw: Option<&str>, call: &str) -> Option<Failure> {
-    refused_on_cloud_v3_with_gate(raw, call, allows_debug_cloud_backend_override())
+/// The refusal of a machine call that would not reach Cloud v3 though a development build chose it:
+/// the call has no route there, or `api` is an address no backend is named to. Without it the call
+/// runs on the default backend and nobody is told. None for a build that chose no backend, and for
+/// a released build, which has no such choice.
+pub fn refused_on_cloud_v3(raw: Option<&str>, api: &str, call: &str) -> Option<Failure> {
+    refused_on_cloud_v3_with_gate(raw, api, call, allows_debug_cloud_backend_override())
 }
 
 fn refused_on_cloud_v3_with_gate(
     raw: Option<&str>,
+    api: &str,
     call: &str,
     allow_debug_override: bool,
 ) -> Option<Failure> {
     let chosen = allow_debug_override && parse_cloud_backend(raw) == Some("v3");
-    (chosen && is_cloud_vm_call(call) && !ON_CLOUD_V3.contains(&call)).then(|| {
-        Failure::http(
-            501,
-            Some("cloud.not_available".to_owned()),
-            Some(format!("This is not available on Cloud v3 yet ({call}). Nothing was sent.")),
+    if !chosen || !is_cloud_vm_call(call) {
+        return None;
+    }
+    let (code, message) = if !ON_CLOUD_V3.contains(&call) {
+        (
+            "cloud.not_available",
+            format!("This is not available on Cloud v3 yet ({call}). Nothing was sent."),
         )
-    })
+    } else if effective_cloud_backend_with_gate(raw, api, call, allow_debug_override).is_none() {
+        // The origin alone: an address may carry a name and password.
+        let address = reqwest::Url::parse(api.trim())
+            .map_or_else(|_| "this address".to_owned(), |url| url.origin().ascii_serialization());
+        (
+            "cloud.backend_not_for_address",
+            format!(
+                "Cloud v3 was chosen, but {address} is not an address a development build may name \
+                 it to. Nothing was sent."
+            ),
+        )
+    } else {
+        return None;
+    };
+    Some(Failure::http(501, Some(code.to_owned()), Some(message)))
 }
 
 pub(crate) fn diagnostics_from_headers(
@@ -293,7 +311,9 @@ pub async fn perform_with_diagnostics(
     request: &Request,
     tail: Zeroizing<Vec<u8>>,
 ) -> (Result<Value, Failure>, Option<CloudBackendDiagnostics>) {
-    if let Some(refusal) = refused_on_cloud_v3(request.cloud_backend.as_deref(), &request.call) {
+    if let Some(refusal) =
+        refused_on_cloud_v3(request.cloud_backend.as_deref(), &request.api, &request.call)
+    {
         return (Err(refusal), None);
     }
     // The GitHub App status, repository list and clone token send Authorization alone: their team

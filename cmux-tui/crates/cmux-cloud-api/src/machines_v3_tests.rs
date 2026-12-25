@@ -170,6 +170,22 @@ fn a_machine_is_started_stopped_paused_and_resumed_by_its_id() {
     }
 }
 
+/// v3 serves a stop as a pause. The answer says so, or the next list would contradict it.
+#[test]
+fn a_stop_that_paused_the_machine_says_so() {
+    for (action, status, told) in
+        [("stop", "paused", true), ("stop", "stopped", false), ("pause", "paused", false)]
+    {
+        let vm = json!({"id": "m-1", "status": status, "provider": "v3"});
+        let (origin, _) = api(200, Some("v3"), &vm);
+        let answer = change(&origin, json!({"action": action, "id": "m-1"})).unwrap();
+        assert_eq!(answer["machine"], vm);
+        let message = answer.get("message").and_then(Value::as_str);
+        assert_eq!(message.is_some(), told, "{action} {status}: {answer}");
+        assert!(message.is_none_or(|said| said.contains("paused, not stopped")), "{answer}");
+    }
+}
+
 /// A delete is told as done only when the API says so.
 #[test]
 fn a_delete_names_the_machine_that_is_gone() {

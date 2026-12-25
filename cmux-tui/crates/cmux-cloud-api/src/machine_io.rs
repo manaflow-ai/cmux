@@ -496,7 +496,7 @@ pub async fn perform_with(
     progress: &(dyn Fn(&str) + Sync),
 ) -> (Route, Answer) {
     if let Some(refusal) =
-        crate::refused_on_cloud_v3(request.cloud_backend.as_deref(), "machine.io")
+        crate::refused_on_cloud_v3(request.cloud_backend.as_deref(), &request.api, "machine.io")
     {
         // Not route `none`: a caller takes that as leave to send the request itself.
         return (Route::Proxy, Answer::error(501, "cloud.not_available", &refusal.to_string()));

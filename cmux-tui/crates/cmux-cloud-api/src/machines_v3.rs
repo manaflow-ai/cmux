@@ -8,7 +8,8 @@
 //!
 //! `machine.personal_change` (`action`), each answer with `backend`:
 //! - `create` (optional `name`, `image`, `vcpus`, `memMib`): `machine`.
-//! - `start`, `stop`, `pause`, `resume` (`id`): `machine`, as it is afterwards.
+//! - `start`, `stop`, `pause`, `resume` (`id`): `machine`, as it is afterwards. Cloud v3 has no stop
+//!   of its own and pauses the machine; the answer to `stop` then has a `message` that says so.
 //! - `delete` (`id`): `deleted`, the id.
 //! - `exec` (`id`, `command`, optional `timeoutMs`): `exitCode`, `stdout`, `stderr`. It wakes a
 //!   paused machine.
@@ -35,6 +36,9 @@ const MOUNT: [&str; 8] = ["v1", "cloud", "v2", "v1", "cloud-v3", "gui", "api", "
 const READ_TIMEOUT: Duration = Duration::from_secs(20);
 /// A machine that is made or woken answers when it runs.
 const CHANGE_TIMEOUT: Duration = Duration::from_secs(120);
+/// For a caller to show as it is: a list right after the stop says `paused`.
+const PAUSED_NOT_STOPPED: &str =
+    "The machine is paused, not stopped: Cloud v3 has no separate stop. Start it to go on.";
 /// What the API takes and what it does without one.
 const EXEC_MS: std::ops::RangeInclusive<u64> = 100..=300_000;
 const EXEC_DEFAULT_MS: u64 = 30_000;
@@ -73,7 +77,12 @@ pub(crate) async fn change(http: &Http, args: &Map<String, Value>) -> Result<Val
         }
         action @ ("start" | "stop" | "pause" | "resume") => {
             let rest = [machine_id(args)?, action];
-            one_machine(asked(http, Method::POST, &rest, None, CHANGE_TIMEOUT).await?)
+            let mut answer =
+                one_machine(asked(http, Method::POST, &rest, None, CHANGE_TIMEOUT).await?)?;
+            if action == "stop" && answer["machine"]["status"] == "paused" {
+                answer["message"] = PAUSED_NOT_STOPPED.into();
+            }
+            Ok(answer)
         }
         "delete" => {
             let id = machine_id(args)?;
