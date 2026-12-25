@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51845548812",
+  "recorded_at": "2026-12-25T21:03:46Z",
+  "reason": "cmux-tui 769c3feea5ea changes the image's cmux-tui (pinned 46c31cdfa51b)",
+  "dry_run": false,
+  "cmux_tui": "769c3feea5ead6dc846051faf7e56d3776e0ac03",
+  "fixes": [
+    {
+      "sha": "776099a89c3efba9a9d13f0ff00e3a3d782698e2",
+      "mergedAt": "2026-12-25T20:15:46Z",
+      "subject": "perf(acpmux-book): SWAR json, zero-alloc narration, single-buf codec, fast row & coalesced folds/blobs IO (#89216)"
+    },
+    {
+      "sha": "3393a5732b15c84f4028fc42e7175054d3181367",
+      "mergedAt": "2026-12-25T20:15:33Z",
+      "subject": "fix(cmux-tui-core): hand-off waits leave the short connections (#89163)"
+    },
+    {
+      "sha": "2c5b2476cf1064af4204d15f25de4513e6912e67",
+      "mergedAt": "2026-12-25T20:01:39Z",
+      "subject": "acpmux wire files: routeId on a fork, three conditional steer and stop features, remote.circuit (#89122)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T21:03:46Z",
+    "snapshot_id": "sh-6bbc4627d3df434f8e48f1722749f262",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51845548812): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "08aeefc33496c155820c68af78e44e0c078aba68",
+    "image": "cloud-native-auto-769c3fee-51845548812-1",
+    "revision": "ci-51845548812-1",
+    "at": "2026-12-25T21:03:46Z"
+  },
+  "rolled_back": false
+}
