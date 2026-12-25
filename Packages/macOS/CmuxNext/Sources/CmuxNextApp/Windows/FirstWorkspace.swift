@@ -32,7 +32,9 @@ struct FirstWorkspaceLaunch {
         }, listed: { home.homeWorkspace?.id })
         switch opens {
         case let .home(id)?: return id
-        case .newTab?: return await manager.createWorkspace(newTabPage: opensComposer)
+        case .newTab?:
+            guard let id = await manager.createWorkspace(newTabPage: opensComposer) else { return nil }
+            return await FirstWorkspaceLanding().made(id) { store.workspaces.contains { $0.id == id } }
         case nil: return nil
         }
     }

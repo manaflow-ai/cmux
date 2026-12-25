@@ -82,9 +82,23 @@ public struct FirstWorkspaceLanding: Sendable {
     /// nil, and the launch makes a New Tab workspace as before.
     @MainActor
     public func home(listed: @escaping @MainActor @Sendable () -> String?) async -> String? {
+        await once(listed: listed, owner: "first-workspace.home")
+    }
+
+    /// The New Tab workspace the launch made, once the store lists it: the create's reply can come before the
+    /// store's delta. Without this wait the restore ended with nothing to land on, the window's repair showed Home,
+    /// and Home stayed. `id` comes back at `deadline` too, listed or not, as before.
+    @MainActor
+    public func made(_ id: String, listed: @escaping @MainActor @Sendable () -> Bool) async -> String {
+        _ = await once(listed: { listed() ? id : nil }, owner: "first-workspace.made")
+        return id
+    }
+
+    @MainActor
+    private func once(listed: @escaping @MainActor @Sendable () -> String?, owner: String) async -> String? {
         if let id = listed() { return id }
         let expired = DeadlineFlag()
-        let timer = DemandTimer(owner: "first-workspace.home")
+        let timer = DemandTimer(owner: owner)
         timer.schedule(after: deadline) { @MainActor in expired.passed = true }
         defer { timer.cancel() }
         for await (id, passed) in ObservationStream({ (listed(), expired.passed) }) {
