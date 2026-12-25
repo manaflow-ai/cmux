@@ -146,8 +146,7 @@ fn run(global: &GlobalArgs, words: &[String]) -> i32 {
         return failure(global, "accounts.no_helper", &message, 3);
     };
     // In place of this process: the helper has the terminal, Ctrl-C and the exit code.
-    use std::os::unix::process::CommandExt as _;
-    let error = std::process::Command::new(&helper).args(args).exec();
+    let error = cmux_process::exec_replace(&helper, &args, std::env::vars_os());
     let message = format!("could not run {}: {error}", helper.display());
     failure(global, "accounts.helper_failed", &message, 1)
 }
