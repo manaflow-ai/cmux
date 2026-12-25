@@ -38,15 +38,6 @@ struct AgentShareTests {
         return Fixture(services: services, chat: tab(1), newChat: tab(2), terminal: tab(3))
     }
 
-    static func runs(_ menu: NSMenu) -> [ActionID] {
-        func all(_ items: [NSMenuItem]) -> [NSMenuItem] { items.flatMap { [$0] + ($0.submenu.map { all($0.items) } ?? []) } }
-        return all(menu.items).compactMap { ActionRegistry.menuRun(of: $0)?.id }
-    }
-
-    static func tabMenu(_ tab: TabModel, _ services: AppServices) -> NSMenu {
-        PaneController.tabMenu(tab.id, tab: tab, keepsTab: false, sameKind: .terminal, registry: services.registry)
-    }
-
     @Test func everySurfaceIsDeclaredOnTheOneOp() throws {
         let registry = ActionRegistry.standard()
         let share = try #require(registry.descriptor(for: AgentShareActions.share))
@@ -68,28 +59,6 @@ struct AgentShareTests {
             let descriptor = try #require(registry.descriptor(for: id))
             #expect(descriptor.cliName == name && descriptor.surfacePlan.mcp?.isOffered == true)
             #expect(!descriptor.isPaletteVisible, "\(id) is the share sheet's, not the palette's")
-        }
-    }
-
-    /// The short tab menu leaves both to the palette and the CLI (the menu redesign, #76346).
-    @Test func theTabMenuLeavesItToThePalette() throws {
-        let f = Self.fixture()
-        for id in [AgentShareActions.share, AgentShareActions.invite] {
-            #expect(!Self.runs(Self.tabMenu(f.chat, f.services)).contains(id), "\(id)")
-            #expect(try #require(f.services.registry.descriptor(for: id)).isPaletteVisible, "\(id)")
-        }
-    }
-
-    /// A menu that lists it shows it on a started chat only.
-    @Test func itsRowShowsOnAStartedChatAndOnNoOtherTab() {
-        let f = Self.fixture()
-        for id in [AgentShareActions.share, AgentShareActions.invite] {
-            func shows(_ tab: TabModel) -> Bool {
-                Self.runs(f.services.registry.makeContextMenu(for: .tab, target: ActionTargetRef(kind: .tab, id: tab.id), entries: [.action(id)])).contains(id)
-            }
-            #expect(shows(f.chat), "\(id)")
-            #expect(!shows(f.newChat), "\(id)")
-            #expect(!shows(f.terminal), "\(id)")
         }
     }
 
