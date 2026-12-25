@@ -299,8 +299,8 @@ final class AgentPageHibernation: HiddenChatPagesHost {
 
 extension AgentPageHibernation: RendererPackingHost {
     func packingMayMove(_ key: String, _ page: AgentPaneView) -> Bool {
-        guard AgentTabKey(relaunchStorageKey: key).machine.isEmpty, page.pageDrawsOverCovers, page.model.hasPainted,
-              AgentPaneHibernationCapture(view: page).isOnScreen, pageTurnsKnown(), !pageTurnBusy(key) else { return false }
+        guard AgentTabKey(relaunchStorageKey: key).machine.isEmpty, page.pageDrawsOverCovers, page.model.hasPainted, pageTurnsKnown(), !pageTurnBusy(key),
+              RendererPacking.mayRebuildShownChat(onScreen: AgentPaneHibernationCapture(view: page).isOnScreen, inSight: AgentPaneHibernationCapture(view: page).isInSight) else { return false }
         return pageMayRelease(key, onScreen: false)
     }
     func packingBrowser(_ page: AgentPaneView) -> Int32? { browserID(page) }
