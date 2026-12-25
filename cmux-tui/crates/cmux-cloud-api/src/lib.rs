@@ -141,28 +141,6 @@ pub fn parse_cloud_backend(raw: Option<&str>) -> Option<&'static str> {
     }
 }
 
-/// Whether `api` targets a production cmux origin (including trailing-dot FQDNs) or fails to parse.
-pub fn is_production_api_origin(raw: &str) -> bool {
-    let Some(raw_host) = reqwest::Url::parse(raw.trim())
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
-    else {
-        return true;
-    };
-    let host = raw_host.trim_end_matches('.');
-    host.is_empty()
-        || host == "cmux.com"
-        || host.ends_with(".cmux.com")
-        || matches!(
-            host,
-            "cloud-api.cmux.dev"
-                | "api.cmux.dev"
-                | "vm.cmux.dev"
-                | "platform.cmux.dev"
-                | "cmux-platform-production.debussy.workers.dev"
-        )
-}
-
 pub fn is_cloud_vm_call(call: &str) -> bool {
     call.starts_with("machine.") || call.starts_with("vm.")
 }
@@ -171,13 +149,22 @@ pub fn allows_debug_cloud_backend_override() -> bool {
     cfg!(debug_assertions) || matches!(cmux_build_space::process(), Ok(Some(_)))
 }
 
+/// The backend a machine call names to `api`. Only an address known as development or staging is
+/// told one; production, and any address this build does not know, gets the request without it.
 pub fn effective_cloud_backend_with_gate(
     raw: Option<&str>,
     api: &str,
     call: &str,
     allow_debug_override: bool,
 ) -> Option<&'static str> {
-    (allow_debug_override && is_cloud_vm_call(call) && !is_production_api_origin(api))
+    // The API's address may carry a path prefix, which says nothing about the backend.
+    let known = || {
+        reqwest::Url::parse(api.trim()).is_ok_and(|url| {
+            let origin = url.origin().ascii_serialization();
+            cmux_cloud_environment::is_development_or_staging_origin(&origin)
+        })
+    };
+    (allow_debug_override && is_cloud_vm_call(call) && known())
         .then(|| parse_cloud_backend(raw))
         .flatten()
 }
