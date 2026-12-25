@@ -99,7 +99,7 @@ extension TerminalSurfaceView: NSMenuItemValidation {
         }
         guard let surface, let text = TerminalPasteboard.pasteText(from: sender.draggingPasteboard) else { return false }
         text.withCString { pointer in
-            ghostty_surface_text(surface, pointer, UInt(text.utf8.count))
+            typing { ghostty_surface_text(surface, pointer, UInt(text.utf8.count)) }
         }
         window?.makeFirstResponder(self)
         return true

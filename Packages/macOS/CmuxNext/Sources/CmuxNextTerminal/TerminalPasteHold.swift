@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 
 /// What waits behind a file or image paste that still uploads to this terminal: typed keys and pasted text, so
@@ -7,11 +8,14 @@ import Foundation
 nonisolated struct TerminalPasteHold {
     /// What the writer does next, in order.
     enum Step {
-        case write(Data)
+        /// `echoes`: predictive local echo hears of these bytes only now (``TerminalOutgoing/keysBehindPaste(_:)``).
+        case write(Data, echoes: Bool)
         /// Starts this paste; it ends with ``ended(_:failed:)`` and the same number.
         case start(TerminalOutgoing, id: Int)
         /// Ends the running paste: its end is not reported any more.
         case cancel
+        /// This many pastes are over: done, failed, cancelled or dropped (``TerminalPastesUnderway``).
+        case over(Int)
         /// The typed tail no longer says what the program's input holds.
         case forgetTyped
     }
@@ -23,30 +27,29 @@ nonisolated struct TerminalPasteHold {
     /// Whether a paste uploads: without one, bytes go straight out.
     var isHolding: Bool { running != nil }
 
-    /// Bytes for the program (``TerminalOutgoing/bytes(_:)``) or a paste.
+    /// Typed bytes for the program, or a paste.
     mutating func take(_ item: TerminalOutgoing) -> [Step] {
         guard running != nil else { return begin(item) }
-        if case .bytes(let data) = item {
-            if TerminalInputBytes.isReport(data) { return [.write(data)] }
-            if TerminalInputBytes.isInterrupt(data) {
-                // As a person expects of Ctrl-C: the upload and everything typed behind it are gone.
-                running = nil
-                held = []
-                return [.cancel, .forgetTyped, .write(data)]
-            }
+        if let (data, echoes) = item.typed, TerminalKeyBytes.isInterrupt(data) {
+            // As a person expects of Ctrl-C: the upload and everything typed behind it are gone.
+            let pastes = 1 + held.count(where: { $0.typed == nil })
+            running = nil
+            held = []
+            return [.cancel, .over(pastes), .forgetTyped, .write(data, echoes: echoes)]
         }
         held.append(item)
         return []
     }
 
-    /// Paste `id` ended. After a failed one the held keys go out without their Returns: a line whose file never came
-    /// must not run.
+    /// Paste `id` ended. After a failed one only the text up to the first Return goes out: the line whose file never
+    /// came must not run, and what was typed after it was for whatever that line would have left behind.
     mutating func ended(_ id: Int, failed: Bool) -> [Step] {
         guard id == running else { return [] }
         running = nil
-        let waiting = failed ? TerminalInputBytes.withoutReturns(held) : held
+        let waiting = failed ? TerminalKeyBytes.beforeReturn(held) : held
+        var steps: [Step] = [.over(1 + held.count(where: { $0.typed == nil }) - waiting.count(where: { $0.typed == nil }))]
+        if failed { steps.append(.forgetTyped) }
         held = []
-        var steps: [Step] = failed && !waiting.isEmpty ? [.forgetTyped] : []
         for item in waiting {
             if running == nil { steps += begin(item) } else { held.append(item) }
         }
@@ -54,40 +57,36 @@ nonisolated struct TerminalPasteHold {
     }
 
     private mutating func begin(_ item: TerminalOutgoing) -> [Step] {
-        if case .bytes(let data) = item { return [.write(data)] }
+        if let (data, echoes) = item.typed { return [.write(data, echoes: echoes)] }
         lastID += 1
         running = lastID
         return [.start(item, id: lastID)]
     }
 }
 
-/// Reads what Ghostty encoded for the program, only while a paste uploads.
-nonisolated enum TerminalInputBytes {
-    /// A mouse report (X10, SGR, urxvt) or a focus report, alone: nothing a person typed.
-    static func isReport(_ data: Data) -> Bool {
-        var rest = Array(data)[...]
-        guard !rest.isEmpty else { return false }
-        while !rest.isEmpty {
-            guard rest.starts(with: [0x1B, 0x5B]) else { return false }
-            rest = rest.dropFirst(2)
-            switch rest.first {
-            case UInt8(ascii: "I"), UInt8(ascii: "O"): rest = rest.dropFirst()
-            case UInt8(ascii: "M"):
-                guard rest.count >= 4 else { return false }
-                rest = rest.dropFirst(4)
-            default:
-                let sgr = rest.first == UInt8(ascii: "<")
-                if sgr { rest = rest.dropFirst() }
-                let numbers = rest.prefix { $0 == UInt8(ascii: ";") || digits.contains($0) }
-                rest = rest.dropFirst(numbers.count)
-                guard numbers.split(separator: UInt8(ascii: ";")).count == 3, let end = rest.first,
-                      end == UInt8(ascii: "M") || (sgr && end == UInt8(ascii: "m")) else { return false }
-                rest = rest.dropFirst()
-            }
-        }
-        return true
-    }
+/// How many pastes this terminal was handed that are not over. Read on the main thread, where keys and pastes both
+/// start, so a key typed after a paste sees it; the session's writer counts down.
+nonisolated final class TerminalPastesUnderway: Sendable {
+    private let count = Atomic<Int>(0)
 
+    var any: Bool { count.load(ordering: .relaxed) > 0 }
+    func began() { _ = count.add(1, ordering: .relaxed) }
+    func over(_ pastes: Int) { _ = count.subtract(pastes, ordering: .relaxed) }
+}
+
+private nonisolated extension TerminalOutgoing {
+    /// What a person typed or pasted as text, and whether local echo has yet to hear of it; nil for a paste.
+    var typed: (data: Data, echoes: Bool)? {
+        switch self {
+        case .bytes(let data): (data, false)
+        case .keysBehindPaste(let data): (data, true)
+        default: nil
+        }
+    }
+}
+
+/// Reads typed keys as Ghostty encoded them, only while a paste uploads.
+nonisolated enum TerminalKeyBytes {
     /// Ctrl-C alone, as the program asked for its keys: a control byte, the Kitty protocol, or xterm's
     /// `modifyOtherKeys`.
     static func isInterrupt(_ data: Data) -> Bool {
@@ -110,36 +109,57 @@ nonisolated enum TerminalInputBytes {
         }
     }
 
-    /// `items` with no Return left that would run a line. One inside a bracketed paste is text and stays.
-    static func withoutReturns(_ items: [TerminalOutgoing]) -> [TerminalOutgoing] {
+    /// `items` up to the first Return that would run a line, without it and without what follows, pastes included. A
+    /// Return inside a bracketed paste is text and stays.
+    static func beforeReturn(_ items: [TerminalOutgoing]) -> [TerminalOutgoing] {
         var bracketed = false
-        return items.compactMap { item in
-            guard case .bytes(let data) = item else { return item }
-            var kept = Data()
-            var rest = Array(data)[...]
-            while let byte = rest.first {
-                var length = 1, isReturn = byte == 0x0D || byte == 0x0A
-                if let (key, end) = sequence(rest) {
-                    length = key.length
-                    let first = key.fields.first?.first ?? nil
-                    switch end {
-                    case UInt8(ascii: "~"):
-                        if first == 200 { bracketed = true }
-                        if first == 201 { bracketed = false }
-                        isReturn = first == 27 && key.fields.count == 3 && key.fields[2] == [13]
-                    case UInt8(ascii: "u"): isReturn = first == 13 || first == 57414 // Return, keypad Enter
-                    default: isReturn = false
-                    }
-                } else if rest.starts(with: [0x1B, 0x0D]) || rest.starts(with: [0x1B, 0x0A]) {
-                    (length, isReturn) = (2, true) // Option-Return
-                } else if rest.starts(with: [0x1B, 0x4F, 0x4D]) {
-                    (length, isReturn) = (3, true) // keypad Enter, application mode
-                }
-                if !isReturn || bracketed { kept.append(contentsOf: rest.prefix(length)) }
-                rest = rest.dropFirst(length)
+        var kept: [TerminalOutgoing] = []
+        for item in items {
+            guard let data = item.typed?.data else {
+                kept.append(item)
+                continue
             }
-            return kept.isEmpty ? nil : .bytes(kept)
+            guard let end = returnOffset(in: Array(data), bracketed: &bracketed) else {
+                kept.append(item)
+                continue
+            }
+            if end > 0 {
+                let text = data.prefix(end)
+                if case .bytes = item { kept.append(.bytes(text)) } else { kept.append(.keysBehindPaste(text)) }
+            }
+            break
         }
+        return kept
+    }
+
+    /// Where the first Return outside a bracketed paste starts.
+    private static func returnOffset(in bytes: [UInt8], bracketed: inout Bool) -> Int? {
+        var rest = bytes[...]
+        while let byte = rest.first {
+            var length = 1, isReturn = byte == 0x0D || byte == 0x0A
+            if let (key, end) = sequence(rest) {
+                length = key.length
+                let first = key.fields.first?.first ?? nil
+                switch end {
+                case UInt8(ascii: "~"):
+                    if first == 200 { bracketed = true }
+                    if first == 201 { bracketed = false }
+                    isReturn = first == 27 && key.fields.count == 3 && key.fields[2] == [13]
+                case UInt8(ascii: "u"):
+                    // Return or the keypad's Enter: a press or a repeat (the second field's second number), no release.
+                    let modifiers = key.fields.dropFirst().first ?? []
+                    isReturn = (first == 13 || first == 57414) && (modifiers.count < 2 || modifiers[1] != 3)
+                default: isReturn = false
+                }
+            } else if rest.starts(with: [0x1B, 0x0D]) || rest.starts(with: [0x1B, 0x0A]) {
+                (length, isReturn) = (2, true) // Option-Return
+            } else if rest.starts(with: [0x1B, 0x4F, 0x4D]) {
+                (length, isReturn) = (3, true) // keypad Enter, application mode
+            }
+            if isReturn, !bracketed { return rest.startIndex }
+            rest = rest.dropFirst(length)
+        }
+        return nil
     }
 
     private static let digits = UInt8(ascii: "0")...UInt8(ascii: "9")

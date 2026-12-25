@@ -227,8 +227,8 @@ public final class TerminalSession {
         localEcho?.adopt(self)
 
         let onPasteFailure: @MainActor @Sendable () -> Void = { [weak self] in self?.filePasteFailed() }
-        writerTask = Task.detached(priority: .userInitiated) { [io, input] in
-            await TerminalOutgoingWriter.run(outgoing, to: io, input: input, onPasteFailure: onPasteFailure)
+        writerTask = Task.detached(priority: .userInitiated) { [io, input, engine = echo?.engine] in
+            await TerminalOutgoingWriter.run(outgoing, to: io, input: input, prediction: engine, onPasteFailure: onPasteFailure)
         }
 
         eventsTask = Self.consume(io.events, probeSource: io.typingProbeSource, changes: frameChanges, for: self)
@@ -342,7 +342,7 @@ public final class TerminalSession {
     public func sendText(_ text: String) {
         guard let surface = surfaceView.surface, !text.isEmpty else { return }
         text.withCString { pointer in
-            ghostty_surface_text(surface, pointer, UInt(text.utf8.count))
+            surfaceView.typing { ghostty_surface_text(surface, pointer, UInt(text.utf8.count)) }
         }
     }
 

@@ -33,7 +33,7 @@ extension TerminalOutgoing {
 /// (``TerminalPasteHold``). One paste uploads at a time.
 nonisolated enum TerminalOutgoingWriter {
     static func run(_ outgoing: AsyncStream<TerminalOutgoing>, to io: any TerminalIO, input: TerminalInputSink,
-                    onPasteFailure: @escaping @MainActor @Sendable () -> Void) async {
+                    prediction: TerminalEchoPrediction?, onPasteFailure: @escaping @MainActor @Sendable () -> Void) async {
         var hold = TerminalPasteHold()
         var paste: Task<Void, Never>?
         defer { paste?.cancel() }
@@ -43,7 +43,10 @@ nonisolated enum TerminalOutgoingWriter {
             case .bytes(let data) where !hold.isHolding:
                 await io.write(data)
                 continue
-            case .bytes, .filePaste, .filePasteEncoding: steps = hold.take(item)
+            case .report(let data):
+                await io.write(data)
+                continue
+            case .bytes, .keysBehindPaste, .filePaste, .filePasteEncoding: steps = hold.take(item)
             case .filePasteEnded(let id, let failed): steps = hold.ended(id, failed: failed)
             case .resize(let grid, let width, let height):
                 await io.resize(cols: grid.columns, rows: grid.rows, pixelWidth: width, pixelHeight: height)
@@ -63,8 +66,11 @@ nonisolated enum TerminalOutgoingWriter {
             }
             for step in steps {
                 switch step {
-                case .write(let data): await io.write(data)
+                case .write(let data, let echoes):
+                    if echoes { prediction?.sent(data) }
+                    await io.write(data)
                 case .cancel: paste?.cancel()
+                case .over(let pastes): input.pastes.over(pastes)
                 case .forgetTyped: input.typed.forget()
                 case .start(let item, let id):
                     paste = Task.detached(priority: .userInitiated) {
