@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "build": "5172401256101",
+  "notes": "notes/5172401256101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88682,
+      "title": "perf(scripts): non-Rust syscall wave 10 (seek-only Mach-O, 0-fork /proc, file_digest, scandir)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88693,
+      "title": "perf(webviews): rAF-coalesce and dedupe underSessionInfo, videoLengthFit, inlineCaret, and pointerMenuPosition",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88693/hv-bbe3e05ee0c3-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    }
+  ]
+}
