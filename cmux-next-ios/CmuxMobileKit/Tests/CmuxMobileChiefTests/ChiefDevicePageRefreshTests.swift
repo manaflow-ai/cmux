@@ -179,8 +179,16 @@ import Testing
                      questionChangesWhileSyncing: counts.questions, mainMsWhileSyncing: mainMs, syncedMessages: stored)
     }
 
-    /// Nothing more is asked of the Mac and nothing more changes in the store.
-    static func settle(_ mac: ScriptedChiefMac, _ counts: Counts) async throws {
+    /// Every photo and poster of the loaded messages shows, and then nothing more is asked of the Mac
+    /// or changes in the store. On a busy host one read outlasted the quiet spell below: a page was
+    /// judged with two of its ten attachments read, and the rest were counted to the next page.
+    static func settle(_ store: ConversationStore, _ mac: ScriptedChiefMac, _ counts: Counts, _ seeded: Seeded) async throws {
+        try await waitUntil("every photo and poster of the loaded messages to show") {
+            store.messages.allSatisfy { message in
+                let first = message.attachments.first
+                return seeded.attachments[message.seq ?? 0] == nil || first?.localData != nil || first?.video?.poster != nil
+            }
+        }
         var last = (-1, -1), quiet = 0
         while quiet < 3 {
             try await Task.sleep(for: .milliseconds(60))
@@ -228,7 +236,7 @@ import Testing
     /// Reads up `pages` pages from the phone's history, waiting after each for the Mac's copy of
     /// it to be read and applied.
     static func readUp(_ phone: Phone, mac: ScriptedChiefMac, transcripts: ConversationTranscriptCache, counts: Counts,
-                       seeded: Seeded, pages: Int, postersHeld: Int = 0) async throws -> [PageResult] {
+                       seeded: Seeded, pages: Int) async throws -> [PageResult] {
         let store = phone.session.store
         var results: [PageResult] = []
         for _ in 0..<pages {
@@ -243,15 +251,7 @@ import Testing
             // What the phone's history gave, before the Mac's copy: the page read back from it.
             let landed = Dictionary(uniqueKeysWithValues: onDevice.messages.map { ($0.id, $0) })
             try await waitUntil("the Mac's copy of the page to be asked for") { mac.daemon.count(of: "conversation-history") > asked }
-            // The Mac answers at once; its copy is decoded off the main actor and applied after
-            // that, which on a busy host outlasted `settle` (it watches the Mac and the store,
-            // not the decode): the first page was read before its posters had come.
-            if postersHeld > 0 {
-                try await waitUntil("the page's \(postersHeld) posters, held by this phone, to show with the Mac's copy") {
-                    store.messages.prefix(onDevice.messages.count).count { $0.attachments.first?.video?.poster != nil } == postersHeld
-                }
-            }
-            try await settle(mac, counts)
+            try await settle(store, mac, counts, seeded)
             let mainMs = Self.mainThreadMs() - mainBefore
             var changed = 0
             var fields: [String] = []
@@ -302,9 +302,9 @@ import Testing
         let phone = try await Self.open(mac, transcripts: transcripts, kept: kept, counts: counts)
         defer { phone.session.store.stop() }
         #expect(phone.syncedMessages == 230)
-        try await Self.settle(mac, counts)
+        try await Self.settle(phone.session.store, mac, counts, seeded)
 
-        let pages = try await Self.readUp(phone, mac: mac, transcripts: transcripts, counts: counts, seeded: seeded, pages: 3, postersHeld: 5)
+        let pages = try await Self.readUp(phone, mac: mac, transcripts: transcripts, counts: counts, seeded: seeded, pages: 3)
         Self.record("unchanged", pages)
         for page in pages {
             #expect(page.messages == 50)
@@ -347,7 +347,7 @@ import Testing
                                  questionChanges: phone.questionChangesWhileSyncing, mainThreadMs: phone.mainMsWhileSyncing))
         // The sync reads pages nobody draws: it tells the transcript nothing.
         #expect(phone.changesWhileSyncing.filter { $0.hasPrefix("prepended") || $0.hasPrefix("reset") }.isEmpty)
-        try await Self.settle(mac, counts)
+        try await Self.settle(phone.session.store, mac, counts, seeded)
 
         let pages = try await Self.readUp(phone, mac: mac, transcripts: transcripts, counts: counts, seeded: seeded, pages: 3)
         Self.record("first-visit", pages)
