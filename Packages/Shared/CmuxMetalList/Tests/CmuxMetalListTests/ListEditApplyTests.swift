@@ -327,6 +327,37 @@ struct EditListModel {
         #expect(engine.counters.snapshotsApplied == 1)
     }
 
+    /// Below a collapsed section (whose rows are not among the rows shown), an edit lands where the whole snapshot puts
+    /// it; an edit inside the collapsed section is applied whole. The edit's places once counted the collapsed rows.
+    @Test func anEditBelowACollapsedSectionLandsWhereTheWholeSnapshotPutsIt() throws {
+        var model = EditListModel(ListFixture.make(count: 300, seed: 6))
+        try #require(model.groups.count >= 2)
+        let rows = model.snapshot.sections[1].rows.filter { $0.kind == ListFixture.RowKind.workspace }
+        try #require(rows.count > 60)
+        var folded = ListSection(id: "folded", header: model.header(model.groups[0]), rows: Array(rows[0..<20]), isCollapsed: true)
+        var open = ListSection(id: "open", header: model.header(model.groups[1]), rows: Array(rows[20...]))
+        let whole = Self.engine(ListSnapshot(sections: [folded, open]))
+        let edited = Self.engine(ListSnapshot(sections: [folded, open]))
+        var time = 1.0
+        func step(_ name: String, _ edit: ListEdit, edits: Int) {
+            whole.apply(ListSnapshot(sections: [folded, open]), animated: true)
+            #expect(edited.apply(edit, animated: true), "\(name): the edit did not fit")
+            #expect(edited.counters.editsApplied == edits, "\(name): edits applied")
+            Self.expectSame(whole, edited, name)
+            for dt in [0.016, 0.1, 0.6] {
+                #expect(Self.drawn(whole.frame(at: time + dt)) == Self.drawn(edited.frame(at: time + dt)), "\(name) at +\(dt)")
+            }
+            time += 0.6
+        }
+        let fresh = EditListModel.row(model.fresh())
+        open.rows.insert(fresh, at: 5)
+        step("insert", ListEdit(inserted: [ListEdit.Insert(section: 1, index: 5, row: fresh)]), edits: 1)
+        let gone = open.rows.remove(at: 10)
+        step("remove", ListEdit(removed: [gone.id]), edits: 2)
+        let hidden = folded.rows.remove(at: 3)
+        step("inside the collapsed section", ListEdit(removed: [hidden.id]), edits: 2)
+    }
+
     /// At 5000 rows, a fold of a group of 10 and a row coming or going touch those rows alone: the whole snapshot's
     /// apply wrote and indexed all 5000.
     @Test func aFoldOfTenAndASpliceAtN5000TouchOnlyTheirRows() {
@@ -429,8 +460,8 @@ struct EditListModel {
         var serial = 0
         for step in 0..<2_000 {
             if rng.next() % 3 != 0 || items.count < 10 {
-                // Often at the same place (row 1), as new rows under a title.
-                let at = rng.next() % 4 == 0 ? 1 : Int(rng.next() % UInt64(items.count + 1))
+                // Often at the same place (row 1, or row 0 once a removal emptied the list), as new rows under a title.
+                let at = rng.next() % 4 == 0 ? min(1, items.count) : Int(rng.next() % UInt64(items.count + 1))
                 let new = (0..<Int(1 + rng.next() % 3)).map { _ -> ListItem in serial += 1; return item("n\(serial)") }
                 items.insert(contentsOf: new, at: at)
                 index.insert(new.map(\.row.id), at: at, order: items)
