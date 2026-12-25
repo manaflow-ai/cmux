@@ -1,6 +1,6 @@
-import AppKit
+import AppKit; public import CmuxNextBrowserCore
 
-extension WebKitTab: BrowserHibernationSource, BrowserHistoryStartTab {
+extension WebKitTab: BrowserHibernationSource, BrowserHistoryStartTab, BrowserAutomationWebKitTab {
     public var supportsHibernation: Bool { true }
     public var showsFormSubmission: Bool { restored.showsFormSubmission }
     public var hasNativeURL: Bool { webView.url != nil }
@@ -26,7 +26,7 @@ extension CEFTab: BrowserHibernationSource {
         return shim.navigationRestoreSupported() == 1 && shim.forkAPIVersion() >= Self.navigationRestoreForkAPI
     }
     public var showsFormSubmission: Bool { restored.showsFormSubmission }
-    public var allowsNotifications: Bool { false }
+    public var allowsNotifications: Bool { false }; public var needsAgentRenderWindow: Bool { agentRelay.needsRenderWindow }
     public var hasMachineStore: Bool { machineStore != nil }
     public func scrollOnLoad(to y: Double) { restored.scrollOnLoad(to: y) }
     public func hibernationState() -> BrowserRestoreState? {

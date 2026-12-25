@@ -1,3 +1,9 @@
+import {
+  createSharedResizeBatchObserver,
+  createSharedResizeObserver,
+  hasDeliveredInitialResize,
+  type SharedResizeObserverHandle,
+} from "../../../ui/sharedResizeObserver";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { Plugin } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
@@ -92,7 +98,7 @@ type Motion = {
   /** An attachment's move (`tileArm`); a retarget keeps its curve. */
   tile: boolean;
   /** The text's own size changes while it moves (a rewrap): retarget. */
-  observer: ResizeObserver | undefined;
+  observer: SharedResizeObserverHandle | undefined;
   /** Stops watching the motion gate (`watchMotionGate`). */
   unwatch: () => void;
   /** Stops holding the text on its edge (`holdBottom`, `holdTop`); nothing for a reveal. */
@@ -200,10 +206,10 @@ export function fieldGrowth(external: () => boolean): Plugin {
       // The height the field last drew at rest, kept as it changes for any reason (a rewrap, the
       // window's cap) by the field's own observer, which delivers after the edit that changes it.
       let shown = -1;
-      let restObserver: ResizeObserver | undefined;
-      // Each attachment tile's own size: a tile changes size with no edit (its header read, its
-      // picture arriving, its chip dropped before its node goes), which moves the field at rest.
-      let tileObserver: ResizeObserver | undefined;
+      // Shares the per-window ResizeObserver hub across tiles and field; tile entries are always
+      // processed before the field entry in the same delivery so `shown` still holds pre-change height.
+      let attachObserver: SharedResizeObserverHandle | undefined;
+      const watchedTiles = new Set<Element>();
       // The tiles the text held at its last edit, so an edit that drops one is told apart from typing.
       let tileCount = 0;
       const tileSizes = new WeakMap<Element, { width: number; height: number }>();
@@ -237,12 +243,16 @@ export function fieldGrowth(external: () => boolean): Plugin {
         growsDown = getComputedStyle(scroller).getPropertyValue("--acpmux-field-grows").trim() === "down";
         shown = scroller.getBoundingClientRect().height;
         const field = scroller;
-        // Made before the field's observer, so it is told first in a frame both see: `shown` is still
-        // the height drawn before the tile changed, and the move starts from it in that frame.
-        tileObserver = new ResizeObserver((entries) => {
+        // Process tile entries before the field entry in every shared delivery batch so `shown` is
+        // still the height drawn before the tile changed and the move starts from it in that frame.
+        attachObserver = createSharedResizeBatchObserver((entries) => {
           let changed = false;
+          let fieldResized = false;
           for (const entry of entries) {
-            // Only the tiles it watches: a resize of the field itself is the rest observer's.
+            if (entry.target === field) {
+              fieldResized = true;
+              continue;
+            }
             if (!entry.target.hasAttribute?.("data-inline-attachment")) continue;
             const { width, height } = entry.target.getBoundingClientRect();
             const before = tileSizes.get(entry.target);
@@ -255,24 +265,21 @@ export function fieldGrowth(external: () => boolean): Plugin {
           // paint the end height (29 px at once, composer-geometry-stable.test.ts). Its own observer
           // of the text retargets it.
           if (changed && !moving.has(field)) follow(undefined, true, true);
-        });
-        observeTiles();
-        restObserver = new ResizeObserver((entries) => {
-          if (moving.has(field)) return;
-          const entry = entries[0];
-          const measured = entry?.target === field ? field.getBoundingClientRect().height : undefined;
-          if (editWaitingForResize && measured !== undefined) {
+          if (!fieldResized || moving.has(field)) return;
+          const measured = field.getBoundingClientRect().height;
+          if (editWaitingForResize) {
             endEditWait();
             follow(measured);
-          } else if (measured !== undefined) {
+          } else {
             shown = measured;
           }
         });
-        restObserver.observe(field);
+        observeTiles();
+        attachObserver.observe(field);
       };
       /** Watches the tiles the text holds now (observe is a no-op for one already watched). */
       const observeTiles = () => {
-        if (!tileObserver) return;
+        if (!attachObserver) return;
         const tiles = view.dom.querySelectorAll("[data-inline-attachment]");
         if (tiles.length && !tileMutations && typeof MutationObserver === "function") {
           tileMutations = new MutationObserver(tileDrew);
@@ -281,13 +288,23 @@ export function fieldGrowth(external: () => boolean): Plugin {
           tileMutations.disconnect();
           tileMutations = undefined;
         }
-        for (const tile of tiles) {
-          if (tileSizes.has(tile)) continue;
+        const live = new Set<Element>(tiles);
+        for (const prev of watchedTiles) {
+          if (!live.has(prev)) {
+            attachObserver.unobserve(prev);
+            watchedTiles.delete(prev);
+          }
+        }
+        for (const tile of live) {
+          if (watchedTiles.has(tile)) continue;
           // Its size when the text took it, read in the edit's own layout (follow read it just now): the
           // observer's first report comes a frame later, maybe after the tile already took its size.
-          const { width, height } = tile.getBoundingClientRect();
-          tileSizes.set(tile, { width, height });
-          tileObserver.observe(tile);
+          if (!tileSizes.has(tile)) {
+            const { width, height } = tile.getBoundingClientRect();
+            tileSizes.set(tile, { width, height });
+          }
+          watchedTiles.add(tile);
+          attachObserver.observe(tile);
         }
       };
       // A landed box drops its held scroll as it takes the height its text fits: that scroll is told in the
@@ -438,10 +455,10 @@ export function fieldGrowth(external: () => boolean): Plugin {
         if (running && reveal) field.scrollTop = scrolled;
         // The text rewrapped meanwhile (the actions beside it changed width): move to its height. Its
         // first call is the observation starting, with nothing changed.
-        let observed = false;
+        let observed = hasDeliveredInitialResize(view.dom);
         const observer =
           typeof ResizeObserver === "function"
-            ? new ResizeObserver(() => {
+            ? createSharedResizeObserver(() => {
                 if (!observed) {
                   observed = true;
                   // Its first report is the observation starting, unless the text already took another
@@ -514,14 +531,14 @@ export function fieldGrowth(external: () => boolean): Plugin {
           let tileChanged = tiles.length !== tileCount;
           for (const tile of tiles) if (!tileSizes.has(tile)) tileChanged = true;
           tileCount = tiles.length;
-          const newTile = tileObserver !== undefined && tileChanged;
+          const newTile = attachObserver !== undefined && tileChanged;
           // Keep the synchronous path for engines without ResizeObserver; the observer is the
           // signal that makes the deferred path safe on supported engines.
           const immediate =
             newTile ||
             external() ||
             moving.has(scroller!) ||
-            restObserver === undefined ||
+            attachObserver === undefined ||
             typeof requestAnimationFrame !== "function";
           if (immediate) {
             endEditWait();
@@ -543,10 +560,10 @@ export function fieldGrowth(external: () => boolean): Plugin {
         },
         destroy() {
           view.dom.removeEventListener(TILE_SHAPE_EVENT, shaped);
-          tileObserver?.disconnect();
+          attachObserver?.disconnect();
+          watchedTiles.clear();
           tileMutations?.disconnect();
           endEditWait();
-          restObserver?.disconnect();
           dropHold();
           if (scroller) land(scroller);
         },

@@ -362,7 +362,7 @@ fn cli_daemon_restart_refuses_unsaved_token_before_stopping() {
     let _daemon = start_custom_daemon(&dir, &["--token", "restart+a=&b#c"]);
     let _shutdown = Shutdown(&dir);
     let before: serde_json::Value =
-        serde_json::from_slice(&cli(&dir, &["--json", "daemon", "status"]).stdout)
+        serde_json::from_slice(&cli(&dir, &["--json", "daemon", "status", "--show-token"]).stdout)
             .expect("custom daemon status");
     let listen = before["listen"].as_str().expect("custom listen").to_owned();
     assert!(!listen.ends_with(":0"), "daemon did not report bound listener: {listen}");
@@ -374,7 +374,7 @@ fn cli_daemon_restart_refuses_unsaved_token_before_stopping() {
     assert!(!text(&restarted).contains("restart+a="), "token leaked");
     assert_eq!(fs::read(dir.join("config.json")).unwrap(), saved);
     let after: serde_json::Value =
-        serde_json::from_slice(&cli(&dir, &["--json", "daemon", "status"]).stdout)
+        serde_json::from_slice(&cli(&dir, &["--json", "daemon", "status", "--show-token"]).stdout)
             .expect("restarted daemon status");
     assert_eq!(after["pid"], before["pid"]);
     assert_eq!(after["listen"], listen);
@@ -520,11 +520,18 @@ fn cli_daemon_restart_preserves_bound_listener_with_saved_token() {
     let _daemon = start_custom_daemon(&dir, &[]);
     let _shutdown = Shutdown(&dir);
     let before: serde_json::Value =
-        serde_json::from_slice(&cli(&dir, &["--json", "daemon", "status"]).stdout).unwrap();
+        serde_json::from_slice(&cli(&dir, &["--json", "daemon", "status", "--show-token"]).stdout)
+            .unwrap();
+    let (web, token) = before["webUrl"].as_str().unwrap().split_once("#token=").expect("a token");
     let restarted = cli(&dir, &["--json", "daemon", "restart"]);
     assert!(restarted.status.success(), "restart: {}", text(&restarted));
+    // The status in its answer names the listener and keeps the token to itself.
+    assert!(!text(&restarted).contains(token), "daemon restart printed the token");
+    let answer: serde_json::Value = serde_json::from_slice(&restarted.stdout).unwrap();
+    assert_eq!(answer["status"]["webUrl"], web);
     let after: serde_json::Value =
-        serde_json::from_slice(&cli(&dir, &["--json", "daemon", "status"]).stdout).unwrap();
+        serde_json::from_slice(&cli(&dir, &["--json", "daemon", "status", "--show-token"]).stdout)
+            .unwrap();
     assert_ne!(after["pid"], before["pid"]);
     assert_eq!(after["listen"], before["listen"]);
     assert_eq!(after["webUrl"], before["webUrl"]);

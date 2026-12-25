@@ -11,6 +11,7 @@
 // the glyph and the length together, keeps its glyph). The length stays in the tile's label and
 // tooltip. On a tile under the glyph's and the badge's height together that means a narrow tile
 // shows no length; the gallery's `agent-pane.video-length-badge` compares this with the other looks.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { type RefObject, useLayoutEffect } from "react";
 
 /// The least room between the badge and the tile's edge, in px.
@@ -98,16 +99,14 @@ export function useVideoLengthFit(tile: RefObject<HTMLElement | null>, key: stri
       });
     };
     measure(true);
-    if (typeof ResizeObserver === "undefined") return;
-    const sizes = new ResizeObserver(schedule);
-    sizes.observe(element);
+    const stopResize = observeElementResize(element, schedule);
     // The badge's font may land after the first measure.
     let live = true;
     void document.fonts?.ready.then(() => live && measure(true));
     return () => {
       live = false;
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
-      sizes.disconnect();
+      stopResize();
     };
   }, [tile, key]);
 }

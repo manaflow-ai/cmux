@@ -105,35 +105,15 @@ struct NewAtPlacementTests {
         #expect(NewAtPlacement.direction("bottom") == .down)
     }
 
-    /// The pane menu's New ▸ holds a submenu per kind, beside New Column and Split Browser, each
-    /// with the ten places in Fork To's three sections (splits; columns and row; tab, workspace, window).
-    @Test func thePaneMenusNewFolderHasEachKindWithForkTosSections() throws {
+    /// The pane menu's redesign (#76346) dropped the 40-row New ▸ matrix: no kind's submenu and
+    /// no New row shows there; every New row stays a palette row and a CLI verb (above).
+    @Test func thePaneMenuHasNoNewMatrix() {
         let services = ForkConversationTests.services()
         AppActions.bind(services)
         let menu = services.registry.makeContextMenu(for: .pane, target: ActionTargetRef(kind: .pane, id: "p"))
-        for kind in Self.kinds {
-            let submenu = try #require(Self.submenu(of: kind, in: menu), "\(kind)")
-            #expect(Self.sections(submenu) == [4, 3, 3], "\(kind)")
-            let ids = submenu.items.compactMap { ActionRegistry.menuRun(of: $0)?.id }
-            #expect(ids == ActionID.newPlacementActions.filter { $0.newPlacement?.kind == kind }, "\(kind)")
-        }
-        // The New folder keeps its other rows.
-        let all = Self.allIDs(menu)
-        #expect(["newColumn", "newColumnLeft", "splitBrowserRight", "splitBrowserDown"].allSatisfy { all.contains(ActionID(rawValue: $0)) })
-    }
-
-    /// The pane's ••• shows the same New folder (``ContextMenuCatalog/newPlacementFolder()``).
-    @Test func theMoreMenuGetsTheSameNewFolder() throws {
-        let folder = try #require(ContextMenuCatalog.shared.newPlacementFolder())
-        guard case .folder(.new, let children) = folder else { Issue.record("not the New folder"); return }
-        #expect(children.compactMap { if case .submenu(let id, _) = $0 { id } else { nil } } == ActionID.newPlacementSubmenus)
-        let services = ForkConversationTests.services()
-        AppActions.bind(services)
-        let menu = services.registry.makeContextMenu(for: .pane, target: ActionTargetRef(kind: .pane, id: "p"), entries: [folder], customize: false)
-        for kind in Self.kinds {
-            let submenu = try #require(Self.submenu(of: kind, in: menu), "\(kind)")
-            #expect(Self.sections(submenu) == [4, 3, 3], "\(kind)")
-        }
+        for kind in Self.kinds { #expect(Self.submenu(of: kind, in: menu) == nil, "\(kind)") }
+        #expect(Self.allIDs(menu).allSatisfy { $0.newPlacement == nil && !ActionID.newPlacementSubmenus.contains($0) })
+        #expect(!Self.allIDs(menu).isEmpty)
     }
 
     /// The submenu whose rows open `kind`.
@@ -145,11 +125,6 @@ struct NewAtPlacementTests {
             if let found = Self.submenu(of: kind, in: submenu) { return found }
         }
         return nil
-    }
-
-    /// The row counts between separators.
-    static func sections(_ menu: NSMenu) -> [Int] {
-        menu.items.split(whereSeparator: \.isSeparatorItem).map(\.count)
     }
 
     static func allIDs(_ menu: NSMenu) -> [ActionID] {

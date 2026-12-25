@@ -49,6 +49,15 @@ from state_wait import wait_stable  # noqa: E402
 
 LINUX = platform.system() == "Linux"
 HZ = os.sysconf("SC_CLK_TCK") if LINUX else 100
+PAGE_KB = (os.sysconf("SC_PAGESIZE") // 1024) if LINUX else 4
+
+
+def _read_proc_bytes(path: str, limit: int = 4096) -> bytes:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        return os.read(fd, limit)
+    finally:
+        os.close(fd)
 
 
 class Connection:
@@ -143,20 +152,28 @@ def ps_threads(pid):
             return len(os.listdir(f"/proc/{pid}/task"))
         except OSError:
             return 0
-    out = subprocess.run(["ps", "-M", "-p", str(pid)], capture_output=True, text=True).stdout
+    out = subprocess.run(["ps", "-M", "-p", str(pid)], capture_output=True, text=True, timeout=15).stdout
     return max(0, len(out.strip().splitlines()) - 1)
 
 
-def ps_rss_kb(pid):
+def ps_rss_kb(pid, proc="/proc"):
     if LINUX:
         try:
-            for line in open(f"/proc/{pid}/status"):
-                if line.startswith("VmRSS:"):
-                    return int(line.split()[1])
-        except OSError:
+            parts = _read_proc_bytes(f"{proc}/{pid}/statm", 256).split()
+            if len(parts) >= 2:
+                return int(parts[1]) * PAGE_KB
+        except (OSError, ValueError):
+            pass
+        try:
+            raw = _read_proc_bytes(f"{proc}/{pid}/status", 8192)
+            idx = raw.find(b"\nVmRSS:")
+            if idx >= 0:
+                end = raw.find(b"\n", idx + 7)
+                return int(raw[idx + 7:end if end >= 0 else None].split()[0])
+        except (OSError, ValueError, IndexError):
             return 0
         return 0
-    out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True, timeout=15).stdout.strip()
     return int(out or 0)
 
 
@@ -165,49 +182,80 @@ def ps_pss_kb(pid):
     if not LINUX:
         return None
     try:
-        for line in open(f"/proc/{pid}/smaps_rollup"):
-            if line.startswith("Pss:"):
-                return int(line.split()[1])
+        raw = _read_proc_bytes(f"/proc/{pid}/smaps_rollup", 8192)
     except OSError:
         return None
+    idx = raw.find(b"\nPss:")
+    if idx < 0 and raw.startswith(b"Pss:"):
+        idx = -1
+    if idx >= 0:
+        end = raw.find(b"\n", idx + 5)
+        try:
+            return int(raw[idx + 5:end if end >= 0 else None].split()[0])
+        except (ValueError, IndexError):
+            return None
     return None
 
 
-def reaped_children_cpu(pid):
+def reaped_children_cpu(pid, proc="/proc"):
     """CPU seconds of a process's children it has waited for (Linux):
     terminal hosts that exited during a scenario count here."""
     if not LINUX:
         return 0.0
     try:
-        stat = open(f"/proc/{pid}/stat").read()
+        raw = _read_proc_bytes(f"{proc}/{pid}/stat", 4096)
     except OSError:
         return 0.0
-    fields = stat[stat.rfind(")") + 2:].split(" ")
+    rparen = raw.rfind(b")")
+    if rparen < 0:
+        return 0.0
+    fields = raw[rparen + 2:].split()
+    if len(fields) < 15:
+        return 0.0
     return (int(fields[13]) + int(fields[14])) / HZ
 
 
-def cpu_and_switches(pid):
+def cpu_and_switches(pid, proc="/proc"):
     """(cpu seconds, context switches) of a process, all threads."""
     if LINUX:
         try:
-            stat = open(f"/proc/{pid}/stat").read()
+            raw = _read_proc_bytes(f"{proc}/{pid}/stat", 4096)
         except OSError:
             return 0.0, 0
-        fields = stat[stat.rfind(")") + 2:].split(" ")
+        rparen = raw.rfind(b")")
+        if rparen < 0:
+            return 0.0, 0
+        fields = raw[rparen + 2:].split()
+        if len(fields) < 13:
+            return 0.0, 0
         cpu = (int(fields[11]) + int(fields[12])) / HZ
         switches = 0
         try:
-            for task in os.listdir(f"/proc/{pid}/task"):
-                try:
-                    for line in open(f"/proc/{pid}/task/{task}/status"):
-                        if "ctxt_switches:" in line:
-                            switches += int(line.split()[1])
-                except OSError:
-                    pass
+            with os.scandir(f"{proc}/{pid}/task") as it:
+                for entry in it:
+                    try:
+                        sraw = _read_proc_bytes(f"{entry.path}/status", 8192)
+                    except OSError:
+                        continue
+                    pos = 0
+                    while True:
+                        idx = sraw.find(b"ctxt_switches:", pos)
+                        if idx < 0:
+                            break
+                        end = sraw.find(b"\n", idx + 14)
+                        toks = sraw[idx + 14:end if end >= 0 else None].split()
+                        if toks:
+                            try:
+                                switches += int(toks[0])
+                            except ValueError:
+                                pass
+                        if end < 0:
+                            break
+                        pos = end + 1
         except OSError:
             pass
         return cpu, switches
-    out = subprocess.run(["ps", "-o", "cputime=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    out = subprocess.run(["ps", "-o", "cputime=", "-p", str(pid)], capture_output=True, text=True, timeout=15).stdout.strip()
     cpu = 0.0
     if out:
         parts = out.replace("-", ":").split(":")
@@ -216,20 +264,51 @@ def cpu_and_switches(pid):
     return cpu, 0
 
 
-def children(pid):
+def children(pid, proc="/proc"):
     if LINUX:
         found = []
-        for entry in os.listdir("/proc"):
-            if not entry.isdigit():
-                continue
-            try:
-                stat = open(f"/proc/{entry}/stat").read()
-            except OSError:
-                continue
-            if int(stat[stat.rfind(")") + 2:].split(" ")[1]) == pid:
-                found.append(int(entry))
+        seen = set()
+        used_children_file = False
+        try:
+            with os.scandir(f"{proc}/{pid}/task") as it:
+                for entry in it:
+                    try:
+                        raw = _read_proc_bytes(f"{entry.path}/children", 65536)
+                        used_children_file = True
+                    except OSError:
+                        continue
+                    for tok in raw.split():
+                        try:
+                            cpid = int(tok)
+                        except ValueError:
+                            continue
+                        if cpid not in seen:
+                            seen.add(cpid)
+                            found.append(cpid)
+        except OSError:
+            pass
+        if used_children_file:
+            return found
+        try:
+            with os.scandir(proc) as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.isdigit():
+                        continue
+                    try:
+                        raw = _read_proc_bytes(f"{proc}/{name}/stat", 4096)
+                    except OSError:
+                        continue
+                    rparen = raw.rfind(b")")
+                    if rparen < 0:
+                        continue
+                    fields = raw[rparen + 2:].split()
+                    if len(fields) >= 2 and int(fields[1]) == pid:
+                        found.append(int(name))
+        except OSError:
+            return []
         return found
-    out = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True).stdout.split()
+    out = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True, timeout=15).stdout.split()
     return [int(value) for value in out]
 
 
@@ -471,22 +550,32 @@ def scenario_s3(binary, terminals, workspaces):
         daemon.stop()
 
 
-def thread_times(pid):
+def thread_times(pid, proc="/proc"):
     """Per thread name (surface hosts folded): user, system ticks and minor faults (Linux)."""
     found = {}
     if not LINUX:
         return found
-    for tid in os.listdir(f"/proc/{pid}/task"):
-        try:
-            with open(f"/proc/{pid}/task/{tid}/stat") as handle:
-                fields = handle.read().rsplit(")", 1)[1].split()
-            with open(f"/proc/{pid}/task/{tid}/comm") as handle:
-                name = handle.read().strip()
-        except OSError:
-            continue
-        if name.startswith("surface-") and name.endswith("-host"):
-            name = "surface-*-host"
-        found[(tid, name)] = (int(fields[11]), int(fields[12]), int(fields[7]))
+    try:
+        with os.scandir(f"{proc}/{pid}/task") as it:
+            for entry in it:
+                tid = entry.name
+                try:
+                    raw = _read_proc_bytes(f"{entry.path}/stat", 4096)
+                except OSError:
+                    continue
+                lparen = raw.find(b"(")
+                rparen = raw.rfind(b")")
+                if lparen < 0 or rparen <= lparen:
+                    continue
+                fields = raw[rparen + 2:].split()
+                if len(fields) < 13:
+                    continue
+                name = raw[lparen + 1:rparen].decode("utf-8", "replace").strip()
+                if name.startswith("surface-") and name.endswith("-host"):
+                    name = "surface-*-host"
+                found[(tid, name)] = (int(fields[11]), int(fields[12]), int(fields[7]))
+    except OSError:
+        return found
     return found
 
 

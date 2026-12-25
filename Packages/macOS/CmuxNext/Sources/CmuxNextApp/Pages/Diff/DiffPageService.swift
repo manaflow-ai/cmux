@@ -434,7 +434,7 @@ final class DiffPageService: InternalPageProvider {
         native.anchor = { [weak page] in page }
         send?.window = { [weak page] in page?.window }
         provider.confirmRevert = { [weak page] prompt in await DiffPageService.confirmRevert(prompt, over: page) }
-        page.fileDrop = provider.folderDrop(page: page)
+        page.fileDrop = provider.folderDrop { [weak page] in page?.reload() }
         provider.timeline = timeline
         provider.connect(chat: { [weak self] in self?.tabs[key]?.chat }, acpmux: { [weak self] in self.flatMap { QuitAgents.environment($0.services) } })
         provider.startPreopen()

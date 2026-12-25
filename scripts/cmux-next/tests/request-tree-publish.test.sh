@@ -100,6 +100,15 @@ X86=1 run_case rc-published published
 [[ "$status" == 0 && -z "$dispatched" ]] || fail "a published universal tree dispatches nothing"
 X86=1 run_case rc-refused refuse
 [[ "$status" == 1 ]] || fail "the rc_dry=intel dispatch refused: exit 1"
+# A dry run publishes nothing, by no side door either.
+export CMUX_TUI_TREE_NO_REQUEST=true
+X86=1 run_case dry-universal
+[[ "$status" == 1 && -z "$dispatched" ]] || fail "a dry RC build dispatches no publishing run"
+run_case dry-plain
+[[ "$status" == 1 && -z "$dispatched" ]] || fail "a dry build requests no tree"
+X86=1 run_case dry-published published
+[[ "$status" == 0 && -z "$dispatched" ]] || fail "a dry build takes a published tree"
+unset CMUX_TUI_TREE_NO_REQUEST
 run_case bad-args
 status=0; bash "$ROOT/scripts/cmux-next/request-tree-publish.sh" nope nope >/dev/null 2>&1 || status=$?
 [[ "$status" == 2 ]] || fail "bad arguments exit 2"

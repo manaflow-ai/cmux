@@ -107,6 +107,7 @@ class IsolationExclusionTests(unittest.TestCase):
                 "_normalize_socket_path",
                 "is_non_gui_bundled_cli",
                 "is_fleet_nightly_cu_daemon",
+                "is_fleet_nightly_cloud_plugin",
                 "account_home_dir",
                 "is_fleet_acpmux_launch_agent",
                 "is_fleet_acpmux_pipe_host",
@@ -117,6 +118,7 @@ class IsolationExclusionTests(unittest.TestCase):
                 "preflight",
             ],
             assign_names=(
+                "_BUNDLE_RE",
                 "BUNDLE_ID",
                 "NIGHTLY_BUNDLE_ID",
                 "CANONICAL_NIGHTLY_APP",
@@ -135,6 +137,7 @@ class IsolationExclusionTests(unittest.TestCase):
             (104, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/acpmux machine broker-forward peer-b"),
             (105, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/cmux --headless --session cmux-app-nightly --socket /var/folders/x/T/cmux-tui-{uid}/cmux-app-nightly.sock"),
             (106, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/cmux-tui --headless --session=cmux-app-nightly"),
+            (111, 105, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/cmux-cloud-plugin"),
             (107, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/acpmux daemon run"),
             (108, 107, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host /Users/example/.acpmux/pipe-host-dial.sock"),
             (109, 107, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host /Users/example/.acpmux/pipe-host.sock"),
@@ -154,6 +157,8 @@ class IsolationExclusionTests(unittest.TestCase):
             f"{self.NIGHTLY}/Contents/Resources/bin/cmux --headless --session cmux-app-cmux-next",
             f"{self.NIGHTLY}/Contents/Resources/bin/cmux-tui --headless --session cmux-chief-abc",
             f"{self.EPHEMERAL}/Contents/Resources/bin/cmux --headless --session cmux-app-nightly",
+            f"{self.EPHEMERAL}/Contents/Resources/bin/cmux-cloud-plugin",
+            f"{self.NIGHTLY}/Contents/Resources/bin/cmux-cloud-plugin --extra",
             f"{self.NIGHTLY}/Contents/Resources/bin/acpmux daemon run --ready-fd 12",
             f"{self.NIGHTLY}/Contents/Resources/bin/acpmux daemon run --take-over",
             f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __agent-host",
@@ -206,7 +211,11 @@ class IsolationExclusionTests(unittest.TestCase):
                     302, 1, uid, 0.1, 1000,
                     f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host /Users/example/.acpmux/pipe-host-dial.sock",
                 )
-                self.api["ps_rows"] = lambda: [cu_row, pipe_host_row]
+                cloud_plugin_row = (
+                    303, 301, uid, 0.1, 1000,
+                    f"{self.NIGHTLY}/Contents/Resources/bin/cmux-cloud-plugin",
+                )
+                self.api["ps_rows"] = lambda: [cu_row, pipe_host_row, cloud_plugin_row]
                 self.api["subprocess"] = FakeSubprocess(f'"cmuxNext.daemonSocket.default" = "{cu_sock}";')
                 # Live fleet CU daemon + canonical acpmux __pipe-host + remembered unscoped socket -> preflight passes.
                 self.api["preflight"](self.api["NIGHTLY_BUNDLE_ID"], Path(tmpdir) / "run")
