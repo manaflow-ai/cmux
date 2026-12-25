@@ -1337,6 +1337,25 @@ class CloudMachineRevoke(unittest.TestCase):
         self.assert_ok(self.point(self.build("e" * 40, COMMITTED_AT + 900, "5" * 64), run_id="8"))
         self.assertEqual(self.now()["commit"], "e" * 40)
 
+    def test_a_build_taken_back_never_returns_after_the_lift(self):
+        """A heal builds the branch's tip again: the taken back commit itself, or a later one with the same tree, whose
+        build is the same bytes. Neither is a decision to bring it back."""
+        self.two_builds()
+        later = COMMITTED_AT + 600  # taken back before the channel named it: no channel file is as new as this build
+        self.assert_ok(self.point(self.build(self.NEXT, later, "4" * 64, purpose="cmux-linux-release"), run_id="1"))
+        self.assert_ok(self.point(self.revoke(self.GOOD, (self.NEXT,)), run_id="2"))
+        self.assert_ok(self.point(self.run_tool("lift"), run_id="3"))
+        lifted = self.now()
+        for commit, at, sha in ((self.NEXT, later, "4" * 64), (self.NEXT, later, "8" * 64), ("c" * 40, later + 60, "4" * 64)):
+            with self.subTest(commit=commit[0], sha=sha[0]):
+                self.assert_ok(self.point(self.build(commit, at, sha), run_id="4"))
+                self.assertEqual(self.now(), lifted)
+        # An older build that ends late does not clear the way for it either.
+        self.assert_ok(self.point(self.build("9" * 40, later - 60, "9" * 64), run_id="5"))
+        self.assertEqual(self.now(), lifted)
+        self.assert_ok(self.point(self.build("e" * 40, later + 120, "5" * 64), run_id="6"))
+        self.assertEqual(self.now()["commit"], "e" * 40)
+
     def test_it_names_itself_to_the_file_server(self):
         """files.cmux.com answers Python's default User-Agent with a 403, for a published file too."""
         class Server(http.server.BaseHTTPRequestHandler):
