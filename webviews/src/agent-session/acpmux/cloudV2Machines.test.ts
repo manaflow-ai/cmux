@@ -164,7 +164,7 @@ for (const [stages, reply, expected] of [
     first.resolve({ _meta: meta([{ ...sleeper, stage: reply }]) });
     await resume;
     expect(cloudV2MachineById(sleeper.id)?.stage).toBe(expected);
-    expect(cloudMachinesFromReply(await p.call("cloudMachine.list"))[0]?.stage).toBe(expected);
+    expect(cloudMachinesFromReply(await p.call("cloudMachine.list")).at(0)?.stage).toBe(expected);
   });
 }
 

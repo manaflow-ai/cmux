@@ -15,6 +15,7 @@
 import { CLOUD_SIZES } from "./cloudPlans";
 import { cloudV2ListSignedIn } from "./cloudV2";
 import { isCloudChatFolder, isCloudMirrorFolder } from "./folderlessCloud";
+import { machineWakePending } from "./machineCardModel";
 import type { CloudFolder } from "./sourcePickerModel";
 import { releaseFlagOn } from "../../experiments/releaseFlags";
 
@@ -220,7 +221,8 @@ export function cloudV2MachinesCall(
   const wakes = new Map<string, Promise<unknown>>();
   const keep = (rows: CloudV2MachineRow[]) => {
     for (const id of wakes.keys()) {
-      if (rows.find((row) => row.id === id)?.stage !== "paused") wakes.delete(id);
+      const machine = rows.find((row) => row.id === id);
+      if (!machineWakePending(machine?.stage)) wakes.delete(id);
     }
     last = { at: now(), rows };
     known = rows;

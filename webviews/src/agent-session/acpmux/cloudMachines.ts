@@ -7,6 +7,7 @@
 // or any kind of connectivity."
 import { useSyncExternalStore } from "react";
 import { environmentReady, type Environment } from "./environments";
+import { machineWakePending } from "./machineCardModel";
 import { postNative } from "./native";
 import { activeTeamFromReply, type ActiveTeamTag } from "./teamTagModel";
 import { cloudPlanFromReply, type CloudPlanView } from "./cloudPlans";
@@ -380,9 +381,8 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
         const list = cloudMachinesFromReply(reply);
         for (const [id, wake] of waking) {
           const row = list.find((machine) => machine.id === id);
-          if (row?.stage === "paused") row.stage = "requesting";
-          // A later read saw progress or removal. The old click no longer owns this row.
-          else if (turn > wake.afterRead) waking.delete(id);
+          if (turn > wake.afterRead && !machineWakePending(row?.stage)) waking.delete(id);
+          else if (row?.stage === "paused") row.stage = "requesting";
         }
         publishAccount(signedIn);
         const answer = reply as { team?: unknown; teams?: unknown } | null | undefined;

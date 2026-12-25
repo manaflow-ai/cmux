@@ -15,6 +15,12 @@ export type MachineCardStatus = "awake" | "paused" | "starting" | "failed";
 /// page's own `resuming` while a Resume it asked for runs).
 const STARTING = new Set(["requesting", "creating", "booting", "connecting", "resuming"]);
 
+/// While a wake is in flight, the list can repeat a cached pause or show progress.
+/// A terminal state or removal supersedes that wake's eventual reply.
+export function machineWakePending(stage: string | undefined): boolean {
+  return stage !== undefined && (stage === "paused" || STARTING.has(stage));
+}
+
 /// One usage row's reading. `fraction` (0...1) is the bar's fill; absent when the total is unknown,
 /// so the row says its number with no bar.
 export type MachineCardReading = { fraction?: number };

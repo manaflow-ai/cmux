@@ -98,7 +98,7 @@ await requireBrowserLane("session-info-location.test.ts", async () => {
           /* @vite-ignore */ url
         )) as typeof import("../src/agent-session/acpmux/cloudMachines");
         let stage = "paused";
-        let wake: PromiseWithResolvers<void>;
+        let wake: ReturnType<typeof Promise.withResolvers<void>>;
         machines.routeCloudMachines(async (method) => {
           if (method === "cloudMachine.resume") {
             wake = Promise.withResolvers<void>();
