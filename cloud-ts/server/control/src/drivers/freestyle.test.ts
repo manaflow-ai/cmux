@@ -199,7 +199,14 @@ test(
     const control = Bun.serve({
       port,
       fetch: (req, srv) => (srv.upgrade(req) ? undefined : new Response("no", { status: 400 })),
-      websocket: { message: (_ws, raw) => void hellos.push((JSON.parse(String(raw)) as { op: string }).op) },
+      websocket: {
+        message: (ws, raw) => {
+          const { op } = JSON.parse(String(raw)) as { op: string };
+          hellos.push(op);
+          // As every control plane does; a source left without an answer dials again.
+          if (op === "hello") ws.send(JSON.stringify({ op: "link.seq", seq: null }));
+        },
+      },
     });
     try {
       for (let i = 0; i < 800 && hellos.length === 0; i++) await Bun.sleep(10);
