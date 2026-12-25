@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51841005391",
+  "recorded_at": "2026-12-25T20:19:14Z",
+  "reason": "cmux-tui e2f4a645cada changes the image's cmux-tui (pinned ad4424bf3c80)",
+  "dry_run": false,
+  "cmux_tui": "e2f4a645cada2d7d88d1495990a192da8daa2b25",
+  "fixes": [
+    {
+      "sha": "e2f4a645cada2d7d88d1495990a192da8daa2b25",
+      "mergedAt": "2026-12-25T14:47:27-05:00",
+      "subject": "build(rust): consolidate cmux-layout-reducer-ffi, cmux-agent-screen-detection, cmux-vm, and ssh-terminal integration test binaries from 31 to 4 (wave 53) (#89208)"
+    },
+    {
+      "sha": "d25a9ed31703f1de9214073101c1507f4f43d1a1",
+      "mergedAt": "2026-12-25T19:39:20Z",
+      "subject": "perf(acpmux): zero-clone event append, direct stream fan-out, and shared session_patch shapes (#89186)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T20:19:14Z",
+    "snapshot_id": "sh-a202de8ab4f144be883e16e6460e6d11",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51841005391): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9cb732f26cc257f77aba438081f98635540e0b15",
+    "image": "cloud-native-auto-e2f4a645-51841005391-1",
+    "revision": "ci-51841005391-1",
+    "at": "2026-12-25T20:19:14Z"
+  },
+  "rolled_back": false
+}
