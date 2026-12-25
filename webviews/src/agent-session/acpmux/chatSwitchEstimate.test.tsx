@@ -369,4 +369,137 @@ describe("TanStackTranscript chat-switch batch measurement & spacer sync", () =>
       delete scope.__maxOffStats;
     }
   });
+
+  test("switching into a working chat whose real rows are shorter than estimates creates zero phantom tail room", async () => {
+    resetSessionHeights();
+    resetTranscriptDisclosure();
+    const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+      url: "http://localhost/",
+      virtualConsole: new VirtualConsole(),
+    });
+    const scope = globalThis as Record<string, unknown>;
+    let rafId = 0;
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    const flushFrames = async () => {
+      for (let pass = 0; pass < 4 && rafQueue.size > 0; pass += 1) {
+        const pending = [...rafQueue.values()];
+        rafQueue.clear();
+        await act(async () => {
+          for (const cb of pending) cb(performance.now());
+        });
+      }
+    };
+    const replacements: Record<string, unknown> = {
+      window: dom.window,
+      document: dom.window.document,
+      navigator: dom.window.navigator,
+      Node: dom.window.Node,
+      Element: dom.window.Element,
+      HTMLElement: dom.window.HTMLElement,
+      ResizeObserver: class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+      requestAnimationFrame: (cb: FrameRequestCallback) => {
+        const id = ++rafId;
+        rafQueue.set(id, cb);
+        return id;
+      },
+      cancelAnimationFrame: (id: number) => {
+        rafQueue.delete(id);
+      },
+      IS_REACT_ACT_ENVIRONMENT: true,
+    };
+    for (const key of Object.getOwnPropertyNames(dom.window)) {
+      if (/^(HTML|SVG|CSS|Shadow|Document|Mutation|WheelEvent|KeyboardEvent)/.test(key) && !(key in scope)) {
+        replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
+      }
+    }
+    const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
+    Object.assign(scope, replacements);
+
+    const VIEWPORT = 600;
+    const REAL_ROW_HEIGHT = 32;
+    const proto = dom.window.HTMLElement.prototype;
+    Object.defineProperty(proto, "clientWidth", { configurable: true, get: () => 760 });
+    installJsdomScroller(dom.window as never, () => VIEWPORT);
+    const box = (h: number) =>
+      ({ left: 0, top: 0, width: 760, height: h, right: 760, bottom: h, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    proto.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.classList.contains("acpmux-scroll")) return box(VIEWPORT);
+      if (this.classList.contains("acpmux-row")) return box(REAL_ROW_HEIGHT);
+      return box(0);
+    };
+    proto.getClientRects = function (this: HTMLElement) {
+      if (this.classList.contains("acpmux-row")) return [box(REAL_ROW_HEIGHT)] as unknown as DOMRectList;
+      return [] as unknown as DOMRectList;
+    };
+
+    const { VirtualTranscript } = await import("./VirtualTranscript");
+    const stage = dom.window.document.createElement("div");
+    dom.window.document.body.append(stage);
+    const root = createRoot(stage);
+    const expanded = new Set<string>();
+    const longEstimateText = Array.from(
+      { length: 12 },
+      (_, i) => `- item ${i} with enough words to estimate tall`,
+    ).join("\n");
+    const makeWorkingChat = (prefix: string): AcpmuxRow[] => [
+      { id: `${prefix}-u1`, kind: "user", text: "work on this", version: 1 },
+      ...Array.from({ length: 12 }, (_, i) => reply(`${prefix}-r${i}`, longEstimateText)),
+    ];
+    const rowsA = makeWorkingChat("a");
+    const rowsB = makeWorkingChat("b");
+
+    try {
+      await act(async () => {
+        root.render(
+          <KeepThoughtsContext.Provider value={true}>
+            <VirtualTranscript
+              streams
+              working
+              sessionId="chat-shrink-a"
+              rows={rowsA}
+              expanded={expanded}
+              onToggleActivity={() => {}}
+            />
+          </KeepThoughtsContext.Provider>,
+        );
+      });
+      await flushFrames();
+
+      // Switch to a cold working chat whose initial estimates are ~300px/row while real DOM is 32px/row.
+      await act(async () => {
+        root.render(
+          <KeepThoughtsContext.Provider value={true}>
+            <VirtualTranscript
+              streams
+              working
+              sessionId="chat-shrink-b"
+              rows={rowsB}
+              expanded={expanded}
+              onToggleActivity={() => {}}
+            />
+          </KeepThoughtsContext.Provider>,
+        );
+      });
+      await flushFrames();
+
+      const spacer = stage.querySelector<HTMLElement>(".acpmux-spacer")!;
+      const initialHeight = parseFloat(spacer.style.height);
+
+      // Wait past TAIL_ROOM_QUIET_MS (600ms): if phantom tailRoomHold was created, the spacer
+      // would shrink and lower the transcript after the quiet timer expires.
+      await new Promise((resolve) => setTimeout(resolve, 750));
+      await flushFrames();
+      const settledHeight = parseFloat(spacer.style.height);
+      expect(Math.abs(initialHeight - settledHeight)).toBeLessThanOrEqual(2);
+    } finally {
+      await act(async () => root.unmount());
+      stage.remove();
+      await teardownDom(saved, { window: dom.window, scope });
+      delete scope.__maxOffStats;
+    }
+  });
 });
