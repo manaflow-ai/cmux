@@ -159,18 +159,17 @@ test("ImageViewer copy feedback resets after COPIED_MS", async () => {
     });
 
     const copyButton = button(document, "Copy image");
-    expect(copyButton.getAttribute("title")).toBe("Copy image");
     await act(async () => {
       copyButton.click();
       await Promise.resolve();
     });
     expect(writes).toBe(1);
-    expect(button(document, "Copied").getAttribute("title")).toBe("Copied");
+    expect(button(document, "Copied").getAttribute("aria-label")).toBe("Copied");
 
     await act(async () => {
       jest.advanceTimersByTime(COPIED_MS);
     });
-    expect(button(document, "Copy image").getAttribute("title")).toBe("Copy image");
+    expect(button(document, "Copy image").getAttribute("aria-label")).toBe("Copy image");
   } finally {
     jest.useRealTimers();
     if (prevClipboardItem === undefined) delete scope.ClipboardItem;
