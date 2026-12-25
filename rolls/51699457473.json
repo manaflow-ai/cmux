@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51699457473",
+  "recorded_at": "2026-12-25T01:20:26Z",
+  "reason": "cmux-tui 8b52beb5e984 changes the image's cmux-tui (pinned 05b392f02714)",
+  "dry_run": false,
+  "cmux_tui": "8b52beb5e984110ef51e277aa39dc31a26372405",
+  "fixes": [
+    {
+      "sha": "dac47cfe391744f9923ccc6edfe74b76a1098824",
+      "mergedAt": "2026-12-25T00:43:39Z",
+      "subject": "perf(cmux-source-scan): parallelize syn scans (8.5x timing_ratio, 6.6x visible_only, -14s acpmux test_hooks) and cut rust_files statx 19,294x (Wave 12) (#88601)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T01:20:26Z",
+    "snapshot_id": "sh-f562c68671c84f57aafc52be08217eb1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51699457473): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "25e6f905c42d2c2bc4c295a10b0a147d32d44a90",
+    "image": "cloud-native-auto-8b52beb5-51699457473-1",
+    "revision": "ci-51699457473-1",
+    "at": "2026-12-25T01:20:26Z"
+  },
+  "rolled_back": false
+}
