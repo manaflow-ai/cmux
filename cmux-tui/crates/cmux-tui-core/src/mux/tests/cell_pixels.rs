@@ -1,6 +1,107 @@
-//! Cell pixel metrics during terminal spawn and spawn failure exit reasons.
+//! Cell pixel metrics during terminal spawn, client reports and failures.
 
 use super::*;
+
+// Model the server's prepared geometry-owner report. Lease selection itself
+// is covered by the server tests. The mux still has to arbitrate among clients.
+fn report_cell_pixels(
+    mux: &Mux,
+    surface: SurfaceId,
+    client: u64,
+    grid: (u16, u16),
+    cell: (u16, u16),
+) -> anyhow::Result<bool> {
+    let _lifecycle = mux.lock_client_sizing_lifecycle();
+    let previous = mux.client_surface_size(surface, client);
+    mux.resize_surface_for_prepared_control_client_with_metrics(
+        surface,
+        client,
+        grid,
+        None,
+        Some((previous != Some(grid), None, None, previous)),
+        Some(cell),
+    )
+    .map(|report| report.accepted)
+}
+
+#[test]
+fn owner_cell_pixels_update_at_constant_grid_and_deduplicate_the_whole_report() {
+    let mux = test_mux();
+    let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
+    let client = mux.clients.attach_test_stream(surface.id);
+    let report = |cell| report_cell_pixels(&mux, surface.id, client, (100, 30), cell).unwrap();
+    let revision = surface.terminal_stream_revision().unwrap();
+    assert!(report((13, 21)));
+    assert_eq!(surface.terminal_stream_revision().unwrap(), revision + 1);
+    let master = surface.test_master_size();
+    assert_eq!(
+        (master.cols, master.rows, master.pixel_width, master.pixel_height),
+        (100, 30, 1300, 630)
+    );
+    assert!(report((12, 20)));
+    assert!(!report((12, 20)));
+    assert_eq!(surface.terminal_stream_revision().unwrap(), revision + 2);
+    let master = surface.test_master_size();
+    assert_eq!((master.pixel_width, master.pixel_height), (1200, 600));
+    assert_eq!(mux.cell_pixel_size(), (8, 16));
+    assert!(mux.resize_surface_for_client(surface.id, client, 90, 25).unwrap());
+    assert_eq!(surface.test_cell_pixel_size(), (12, 20), "a legacy resize keeps the scale");
+}
+
+#[test]
+fn owner_cell_pixels_roll_back_the_report_and_pty_on_failure() {
+    let mux = test_mux();
+    let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
+    let client = mux.clients.attach_test_stream(surface.id);
+    let report = |grid, cell| report_cell_pixels(&mux, surface.id, client, grid, cell);
+    for grid in [(100, 30), (80, 24)] {
+        let before = mux.terminal_size_state(surface.id);
+        surface.fail_next_test_master_resize();
+        assert!(report(grid, (13, 21)).is_err());
+        assert_eq!(mux.terminal_size_state(surface.id), before);
+        assert_eq!(mux.client_surface_size(surface.id, client), None);
+        assert_eq!(surface.size(), (80, 24));
+        assert_eq!(surface.test_cell_pixel_size(), (8, 16));
+        let master = surface.test_master_size();
+        assert_eq!((master.pixel_width, master.pixel_height), (640, 384));
+    }
+    assert!(report((80, 24), (13, 21)).unwrap());
+    let before = mux.terminal_size_state(surface.id);
+    surface.fail_next_test_master_resize();
+    assert!(report((100, 30), (12, 20)).is_err());
+    assert_eq!(mux.terminal_size_state(surface.id), before);
+    assert_eq!(mux.client_surface_size(surface.id, client), Some((80, 24)));
+    assert_eq!(surface.test_cell_pixel_size(), (13, 21));
+    assert!(report((100, 30), (12, 20)).unwrap());
+}
+
+#[test]
+fn owner_cell_pixels_require_a_fresh_report_from_the_actual_owner() {
+    let mux = test_mux();
+    let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
+    mux.pin_latest_size_policy_for_test(surface.id);
+    let first = mux.clients.attach_test_stream(surface.id);
+    let second = mux.clients.attach_test_stream(surface.id);
+    let report =
+        |client, cell| report_cell_pixels(&mux, surface.id, client, (80, 24), cell).unwrap();
+    assert!(report(first, (9, 18)));
+    assert!(report(second, (13, 21)));
+    assert!(!report(first, (12, 20)), "the same grid does not confer ownership");
+    assert_eq!(surface.test_cell_pixel_size(), (13, 21));
+    assert_eq!(mux.claim_terminal_geometry(surface.id, first), Some(true));
+    assert_eq!(surface.test_cell_pixel_size(), (13, 21), "a claim cannot replay old metrics");
+    assert!(report(first, (12, 20)));
+
+    let policy = TerminalSizingPolicy::new(
+        crate::sizing_policy::TerminalSizingMode::Smallest,
+        Vec::new(),
+        None,
+    );
+    let state = mux.set_terminal_size_policy(surface.id, Some(policy)).unwrap();
+    assert_eq!(state.owners.len(), 2);
+    assert!(!report(first, (7, 14)), "joint owners have no single display scale");
+    assert_eq!(surface.test_cell_pixel_size(), (12, 20));
+}
 
 #[test]
 fn cell_pixel_metric_publishes_only_after_existing_surface_fanout() {

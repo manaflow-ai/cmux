@@ -38,7 +38,7 @@ public nonisolated protocol TerminalIO: Sendable {
     /// terminal before the motion ends; a key resize's grids with no extra frame). Returns false when the IO has no
     /// main-actor path; the session then sends `resize` in order. `window`: the view's window, whose
     /// full screen transition holds the grid.
-    @MainActor func resizeOnMain(cols: Int, rows: Int, window: NSWindow?) -> Bool
+    @MainActor func resizeOnMain(cols: Int, rows: Int, pixelWidth: Int, pixelHeight: Int, window: NSWindow?) -> Bool
 
     /// True when the owner keeps its own VT state and answers terminal
     /// queries (DA, DSR, OSC color queries). The cmux-tui daemon does, so the
@@ -99,7 +99,7 @@ public extension TerminalIO {
     nonisolated var answersTerminalQueries: Bool { true }
     @MainActor func appliesViewGrid(reporting: Bool) -> Bool { false }
     @MainActor var linkGrids: TerminalLinkGrids? { nil }
-    @MainActor func resizeOnMain(cols: Int, rows: Int, window: NSWindow?) -> Bool { false }
+    @MainActor func resizeOnMain(cols: Int, rows: Int, pixelWidth: Int, pixelHeight: Int, window: NSWindow?) -> Bool { false }
     func focusGained() async {}
     func takeOverSize(setLatest: Bool) async {}
     func reconnectRequested() async {}

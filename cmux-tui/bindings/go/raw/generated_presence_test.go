@@ -37195,6 +37195,58 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "view", true, "\"value\"")
 	})
+	t.Run("ResizeAttachedViewRequest.ViewCellHeight", func(t *testing.T) {
+		var missing ResizeAttachedViewRequest
+		if err := json.Unmarshal([]byte("{\"cols\":1,\"rows\":1,\"surface\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.ViewCellHeight.IsAbsent() {
+			t.Fatal("ViewCellHeight did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "view_cell_height", false, "")
+		var nullValue ResizeAttachedViewRequest
+		if err := json.Unmarshal([]byte("{\"cols\":1,\"rows\":1,\"surface\":1,\"view_cell_height\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.ViewCellHeight.IsNull() {
+			t.Fatal("ViewCellHeight did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "view_cell_height", true, "null")
+		var presentValue ResizeAttachedViewRequest
+		if err := json.Unmarshal([]byte("{\"cols\":1,\"rows\":1,\"surface\":1,\"view_cell_height\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.ViewCellHeight.Get(); !ok {
+			t.Fatal("ViewCellHeight did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "view_cell_height", true, "1")
+	})
+	t.Run("ResizeAttachedViewRequest.ViewCellWidth", func(t *testing.T) {
+		var missing ResizeAttachedViewRequest
+		if err := json.Unmarshal([]byte("{\"cols\":1,\"rows\":1,\"surface\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.ViewCellWidth.IsAbsent() {
+			t.Fatal("ViewCellWidth did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "view_cell_width", false, "")
+		var nullValue ResizeAttachedViewRequest
+		if err := json.Unmarshal([]byte("{\"cols\":1,\"rows\":1,\"surface\":1,\"view_cell_width\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.ViewCellWidth.IsNull() {
+			t.Fatal("ViewCellWidth did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "view_cell_width", true, "null")
+		var presentValue ResizeAttachedViewRequest
+		if err := json.Unmarshal([]byte("{\"cols\":1,\"rows\":1,\"surface\":1,\"view_cell_width\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.ViewCellWidth.Get(); !ok {
+			t.Fatal("ViewCellWidth did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "view_cell_width", true, "1")
+	})
 	t.Run("ResizeAttachedViewOptions.Identity", func(t *testing.T) {
 		var missing ResizeAttachedViewOptions
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -37272,6 +37324,58 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("View did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "view", true, "\"value\"")
+	})
+	t.Run("ResizeAttachedViewOptions.ViewCellHeight", func(t *testing.T) {
+		var missing ResizeAttachedViewOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.ViewCellHeight.IsAbsent() {
+			t.Fatal("ViewCellHeight did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "view_cell_height", false, "")
+		var nullValue ResizeAttachedViewOptions
+		if err := json.Unmarshal([]byte("{\"view_cell_height\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.ViewCellHeight.IsNull() {
+			t.Fatal("ViewCellHeight did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "view_cell_height", true, "null")
+		var presentValue ResizeAttachedViewOptions
+		if err := json.Unmarshal([]byte("{\"view_cell_height\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.ViewCellHeight.Get(); !ok {
+			t.Fatal("ViewCellHeight did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "view_cell_height", true, "1")
+	})
+	t.Run("ResizeAttachedViewOptions.ViewCellWidth", func(t *testing.T) {
+		var missing ResizeAttachedViewOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.ViewCellWidth.IsAbsent() {
+			t.Fatal("ViewCellWidth did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "view_cell_width", false, "")
+		var nullValue ResizeAttachedViewOptions
+		if err := json.Unmarshal([]byte("{\"view_cell_width\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.ViewCellWidth.IsNull() {
+			t.Fatal("ViewCellWidth did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "view_cell_width", true, "null")
+		var presentValue ResizeAttachedViewOptions
+		if err := json.Unmarshal([]byte("{\"view_cell_width\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.ViewCellWidth.Get(); !ok {
+			t.Fatal("ViewCellWidth did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "view_cell_width", true, "1")
 	})
 	t.Run("ResolveTerminalRequest.Tab", func(t *testing.T) {
 		var missing ResolveTerminalRequest
@@ -72521,8 +72625,8 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2054
-	generatedOptionalNullableFieldCount    = 1422
+	generatedFieldShapeCount               = 2058
+	generatedOptionalNullableFieldCount    = 1426
 	generatedRequiredNullableFieldCount    = 181
 	generatedOptionalNonnullableFieldCount = 451
 	generatedRequiredFieldCount            = 1689

@@ -19,14 +19,14 @@ struct TerminalAttachGridSentTests {
                                                     onGridSent: { size, expectsEcho in grids.append(size, expectsEcho) })
         var lines = log.makeAsyncIterator()
 
-        driver.resize(CellSize(cols: 100, rows: 30))  // no live link yet: nothing goes out
+        driver.resize(TerminalSizeReport(grid: CellSize(cols: 100, rows: 30)))  // no live link yet: nothing goes out
         driver.start()
         link.feed.yield(.replay(TerminalReplay(cols: 80, rows: 24, data: Data())))
         let afterReplay = await lines.next()
         #expect(afterReplay == "claim 100x30", "the replay brings the view's latest grid to the PTY")
 
-        driver.resize(CellSize(cols: 100, rows: 30))  // the grid it already holds: nothing goes out
-        driver.resize(CellSize(cols: 90, rows: 30))
+        driver.resize(TerminalSizeReport(grid: CellSize(cols: 100, rows: 30)))  // the grid it already holds: nothing goes out
+        driver.resize(TerminalSizeReport(grid: CellSize(cols: 90, rows: 30)))
         let resized = await lines.next()
         #expect(resized == "claim 90x30")
 
@@ -36,6 +36,18 @@ struct TerminalAttachGridSentTests {
         while let step = await driver.nextStep() {
             if case .grid(columns: 90, rows: 30) = step { break }
         }
+        let measured = TerminalSizeReport(grid: CellSize(cols: 90, rows: 30), cellPixels: TerminalCellPixels(width: 9, height: 18))
+        driver.resize(measured)
+        let passive = await lines.next()
+        #expect(passive == "cells 9x18")
+        let other = TerminalSizeState(generation: 1, cols: 90, rows: 30, owners: ["other"],
+                                      policy: TerminalSizePolicy(mode: "latest"), reason: "latest", participants: [])
+        let mine = TerminalSizeState(generation: 2, cols: 90, rows: 30, owners: ["me"],
+                                     policy: TerminalSizePolicy(mode: "latest"), reason: "latest", participants: [])
+        link.feed.yield(.sizeState(other, participant: "me"))
+        link.feed.yield(.sizeState(mine, participant: "me"))
+        let restored = await lines.next()
+        #expect(restored == "resend")
         driver.takeOver(setLatest: false)
         let tookOver = await lines.next()
         #expect(tookOver == "takeOver 90x30")
@@ -43,7 +55,7 @@ struct TerminalAttachGridSentTests {
         driver.setVisible(false)
         let hidden = await lines.next()
         #expect(hidden == "hide")
-        driver.resize(CellSize(cols: 70, rows: 30))  // hidden: nothing goes out
+        driver.resize(TerminalSizeReport(grid: CellSize(cols: 70, rows: 30)))  // hidden: nothing goes out
 
         driver.close()
         let closed = await lines.next()
@@ -74,8 +86,12 @@ nonisolated private final class FakeLink: TerminalAttachLink {
     }
 
     func sendInput(_ data: Data) {}
-    func sendClaim(reporting size: CellSize) { log.yield("claim \(size.cols)x\(size.rows)") }
-    func sendTakeOver(reporting size: CellSize, setLatest: Bool) { log.yield("takeOver \(size.cols)x\(size.rows)") }
+    func resendCellPixels() { log.yield("resend") }
+    func sendResize(_ report: TerminalSizeReport) {
+        log.yield("cells \(report.cellPixels?.width ?? 0)x\(report.cellPixels?.height ?? 0)")
+    }
+    func sendClaim(reporting size: TerminalSizeReport) { log.yield("claim \(size.grid.cols)x\(size.grid.rows)") }
+    func sendTakeOver(reporting size: TerminalSizeReport, setLatest: Bool) { log.yield("takeOver \(size.grid.cols)x\(size.grid.rows)") }
     func sendHidden(_ hidden: Bool) { log.yield(hidden ? "hide" : "unhide") }
     func sendSnapshotRequest(reason: SnapshotRequestReason) {}
     func detachNow() {

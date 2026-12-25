@@ -1017,11 +1017,9 @@ fn dispatch_command(
         Command::ResizeSurface { surface, cols, rows } => {
             cmd_sizing::resize_surface(mux, client, surface, cols, rows)
         }
-        Command::ResizeAttachedView { surface, lease, view, identity, cols, rows } => {
+        Command::ResizeAttachedView { surface, lease, view, identity, size } => {
             input_qos::note_view_resize();
-            cmd_sizing::resize_attached_view(
-                mux, client, surface, lease, view, identity, cols, rows,
-            )
+            cmd_sizing::resize_attached_view(mux, client, surface, lease, view, identity, size)
         }
         Command::ReleaseSurfaceSize { surface } => {
             cmd_sizing::release_surface_size(mux, client, surface)

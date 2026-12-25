@@ -18086,6 +18086,14 @@
       "/view": {
         "ty": "string",
         "nullable": true
+      },
+      "/view_cell_height": {
+        "ty": "uint16",
+        "nullable": true
+      },
+      "/view_cell_width": {
+        "ty": "uint16",
+        "nullable": true
       }
     },
     "request:resize-surface": {

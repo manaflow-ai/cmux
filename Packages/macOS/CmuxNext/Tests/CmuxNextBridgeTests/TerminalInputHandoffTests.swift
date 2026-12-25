@@ -60,8 +60,10 @@ struct TerminalInputHandoffTests {
 nonisolated private final class SilentLink: TerminalAttachLink {
     var events: AsyncStream<TerminalChannelEvent> { AsyncStream { $0.finish() } }
     func sendInput(_ data: Data) {}
-    func sendClaim(reporting size: CellSize) {}
-    func sendTakeOver(reporting size: CellSize, setLatest: Bool) {}
+    func resendCellPixels() {}
+    func sendResize(_ report: TerminalSizeReport) {}
+    func sendClaim(reporting size: TerminalSizeReport) {}
+    func sendTakeOver(reporting size: TerminalSizeReport, setLatest: Bool) {}
     func sendHidden(_ hidden: Bool) {}
     func sendSnapshotRequest(reason: SnapshotRequestReason) {}
     func detachNow() {}

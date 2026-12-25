@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8";
+pub const ir_sha256 = "d3cc3f36ad4d9e46d90f843cecf8d2eb3295abcdc8e0fbad23019cd9922be388";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -9839,6 +9839,8 @@ pub const ResizeAttachedViewRequest = struct {
     rows: u16,
     surface: Id,
     view: wire.Field([]const u8) = .absent,
+    view_cell_height: wire.Field(u16) = .absent,
+    view_cell_width: wire.Field(u16) = .absent,
 };
 
 pub const ResizeAttachedViewResult = AttachedViewResizeResult;
@@ -9854,6 +9856,8 @@ pub fn resizeAttachedView(client: anytype, request: ResizeAttachedViewRequest) !
             .fields = &.{
                 .{ .name = "identity", .since = 12, .capability = "shared-sizing-v1" },
                 .{ .name = "view", .since = 12, .capability = "shared-sizing-v1" },
+                .{ .name = "view_cell_height", .since = 12, .capability = "terminal-cell-pixels-v1" },
+                .{ .name = "view_cell_width", .since = 12, .capability = "terminal-cell-pixels-v1" },
             },
         },
         request,

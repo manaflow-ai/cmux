@@ -514,12 +514,16 @@ impl PtySurface {
 
     /// Resize both the PTY and the terminal state. Returns whether the
     /// final clamped size actually changed.
-    pub(super) fn resize(&self, cols: u16, rows: u16) -> anyhow::Result<bool> {
+    pub(super) fn resize(
+        &self,
+        cols: u16,
+        rows: u16,
+        cell_pixels: Option<(u16, u16)>,
+    ) -> anyhow::Result<bool> {
         #[cfg(test)]
         self.run_geometry_test_hook(PtyGeometryTestStep::ResizeStarted);
         let (cols, rows) = (cols.max(1), rows.max(1));
         let mut geometry = self.geometry.lock().unwrap();
-        let next = PtyGeometry { cols, rows, ..*geometry };
         #[cfg(any(unix, windows))]
         {
             let runtime = self.runtime.lock().unwrap();
@@ -535,6 +539,12 @@ impl PtySurface {
                 return Ok(false);
             }
         }
+        // Local and holder-backed terminals share the master and parser.
+        // One winsize and one parser transition must describe the same
+        // grid and cell metrics, including when only the font changed.
+        let (cell_width, cell_height) =
+            cell_pixels.unwrap_or((geometry.cell_width, geometry.cell_height));
+        let next = PtyGeometry { cols, rows, cell_width, cell_height };
         // A caller here may hold `Mux::state`: the event-bus side of a
         // viewport move is left to the PTY reader (see `GeometryCommit`).
         Ok(self.commit_geometry(&mut geometry, next, true)?.changed)

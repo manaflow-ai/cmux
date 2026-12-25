@@ -28295,12 +28295,14 @@ func (value *ReportFocusOptions) UnmarshalJSON(data []byte) error {
 
 // ResizeAttachedViewRequest is the exact resize-attached-view wire payload.
 type ResizeAttachedViewRequest struct {
-	Cols     uint16                   `json:"cols"`
-	Identity Presence[SizingIdentity] `json:"-"`
-	Lease    Presence[string]         `json:"-"`
-	Rows     uint16                   `json:"rows"`
-	Surface  ID                       `json:"surface"`
-	View     Presence[string]         `json:"-"`
+	Cols           uint16                   `json:"cols"`
+	Identity       Presence[SizingIdentity] `json:"-"`
+	Lease          Presence[string]         `json:"-"`
+	Rows           uint16                   `json:"rows"`
+	Surface        ID                       `json:"surface"`
+	View           Presence[string]         `json:"-"`
+	ViewCellHeight Presence[uint16]         `json:"-"`
+	ViewCellWidth  Presence[uint16]         `json:"-"`
 }
 
 func (value ResizeAttachedViewRequest) MarshalJSON() ([]byte, error) {
@@ -28349,6 +28351,30 @@ func (value ResizeAttachedViewRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["view"] = encodedField
 	}
+	if value.ViewCellHeight.IsAbsent() {
+		delete(object, "view_cell_height")
+	} else if value.ViewCellHeight.IsNull() {
+		object["view_cell_height"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.ViewCellHeight.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ResizeAttachedViewRequest.ViewCellHeight: %w", err)
+		}
+		object["view_cell_height"] = encodedField
+	}
+	if value.ViewCellWidth.IsAbsent() {
+		delete(object, "view_cell_width")
+	} else if value.ViewCellWidth.IsNull() {
+		object["view_cell_width"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.ViewCellWidth.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ResizeAttachedViewRequest.ViewCellWidth: %w", err)
+		}
+		object["view_cell_width"] = encodedField
+	}
 	return json.Marshal(object)
 }
 
@@ -28357,12 +28383,14 @@ func (value *ResizeAttachedViewRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ResizeAttachedViewRequest: expected object")
 	}
 	var fields struct {
-		Cols     *uint16                  `json:"cols"`
-		Identity Presence[SizingIdentity] `json:"identity"`
-		Lease    Presence[string]         `json:"lease"`
-		Rows     *uint16                  `json:"rows"`
-		Surface  *ID                      `json:"surface"`
-		View     Presence[string]         `json:"view"`
+		Cols           *uint16                  `json:"cols"`
+		Identity       Presence[SizingIdentity] `json:"identity"`
+		Lease          Presence[string]         `json:"lease"`
+		Rows           *uint16                  `json:"rows"`
+		Surface        *ID                      `json:"surface"`
+		View           Presence[string]         `json:"view"`
+		ViewCellHeight Presence[uint16]         `json:"view_cell_height"`
+		ViewCellWidth  Presence[uint16]         `json:"view_cell_width"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ResizeAttachedViewRequest: %w", err)
@@ -28384,6 +28412,8 @@ func (value *ResizeAttachedViewRequest) UnmarshalJSON(data []byte) error {
 	}
 	decoded.Surface = *fields.Surface
 	decoded.View = fields.View
+	decoded.ViewCellHeight = fields.ViewCellHeight
+	decoded.ViewCellWidth = fields.ViewCellWidth
 	*value = ResizeAttachedViewRequest(decoded)
 	return nil
 }
@@ -28391,9 +28421,11 @@ func (value *ResizeAttachedViewRequest) UnmarshalJSON(data []byte) error {
 type ResizeAttachedViewResult = AttachedViewResizeResult
 
 type ResizeAttachedViewOptions struct {
-	Identity Presence[SizingIdentity] `json:"-"`
-	Lease    Presence[string]         `json:"-"`
-	View     Presence[string]         `json:"-"`
+	Identity       Presence[SizingIdentity] `json:"-"`
+	Lease          Presence[string]         `json:"-"`
+	View           Presence[string]         `json:"-"`
+	ViewCellHeight Presence[uint16]         `json:"-"`
+	ViewCellWidth  Presence[uint16]         `json:"-"`
 }
 
 func (value ResizeAttachedViewOptions) MarshalJSON() ([]byte, error) {
@@ -28442,6 +28474,30 @@ func (value ResizeAttachedViewOptions) MarshalJSON() ([]byte, error) {
 		}
 		object["view"] = encodedField
 	}
+	if value.ViewCellHeight.IsAbsent() {
+		delete(object, "view_cell_height")
+	} else if value.ViewCellHeight.IsNull() {
+		object["view_cell_height"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.ViewCellHeight.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ResizeAttachedViewOptions.ViewCellHeight: %w", err)
+		}
+		object["view_cell_height"] = encodedField
+	}
+	if value.ViewCellWidth.IsAbsent() {
+		delete(object, "view_cell_width")
+	} else if value.ViewCellWidth.IsNull() {
+		object["view_cell_width"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.ViewCellWidth.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ResizeAttachedViewOptions.ViewCellWidth: %w", err)
+		}
+		object["view_cell_width"] = encodedField
+	}
 	return json.Marshal(object)
 }
 
@@ -28450,9 +28506,11 @@ func (value *ResizeAttachedViewOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ResizeAttachedViewOptions: expected object")
 	}
 	var fields struct {
-		Identity Presence[SizingIdentity] `json:"identity"`
-		Lease    Presence[string]         `json:"lease"`
-		View     Presence[string]         `json:"view"`
+		Identity       Presence[SizingIdentity] `json:"identity"`
+		Lease          Presence[string]         `json:"lease"`
+		View           Presence[string]         `json:"view"`
+		ViewCellHeight Presence[uint16]         `json:"view_cell_height"`
+		ViewCellWidth  Presence[uint16]         `json:"view_cell_width"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ResizeAttachedViewOptions: %w", err)
@@ -28462,6 +28520,8 @@ func (value *ResizeAttachedViewOptions) UnmarshalJSON(data []byte) error {
 	decoded.Identity = fields.Identity
 	decoded.Lease = fields.Lease
 	decoded.View = fields.View
+	decoded.ViewCellHeight = fields.ViewCellHeight
+	decoded.ViewCellWidth = fields.ViewCellWidth
 	*value = ResizeAttachedViewOptions(decoded)
 	return nil
 }

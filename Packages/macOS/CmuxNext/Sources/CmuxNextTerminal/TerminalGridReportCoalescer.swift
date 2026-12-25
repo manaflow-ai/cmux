@@ -52,7 +52,7 @@ final class TerminalGridReportCoalescer {
     let interval: Duration
 
     /// The grid the open window will send when it fires; nil while no window is open.
-    private(set) var pending: TerminalGridSize? {
+    private(set) var pending: TerminalGridReport? {
         didSet { if pending == nil { pendingIsJustShown = false } }
     }
 
@@ -61,7 +61,7 @@ final class TerminalGridReportCoalescer {
     private var pendingIsJustShown = false
 
     /// The last grid handed to `send`; nil before the first send.
-    private(set) var lastSent: TerminalGridSize?
+    private(set) var lastSent: TerminalGridReport?
 
     /// Whether a window's timer is open (a grid waits).
     var isWaiting: Bool { pending != nil }
@@ -74,7 +74,7 @@ final class TerminalGridReportCoalescer {
     /// a second one waits for the refresh, so a burst of retargets (scripted resizes) still sends at most two per refresh.
     private var replacedInRefresh = false
 
-    private let send: @MainActor (TerminalGridSize) -> Void
+    private let send: @MainActor (TerminalGridReport) -> Void
     private let timer: DemandTimer
     /// The refreshes of the view's window, nil out of a window: an open window ends at the next one.
     private let ticks: @MainActor () -> (any TerminalGridReportTicks)?
@@ -91,7 +91,7 @@ final class TerminalGridReportCoalescer {
     init(interval: Duration = TerminalGridReportCoalescer.defaultInterval,
          clock: any Clock<Duration> = ContinuousClock(),
          ticks: @escaping @MainActor () -> (any TerminalGridReportTicks)? = { nil },
-         send: @escaping @MainActor (TerminalGridSize) -> Void) {
+         send: @escaping @MainActor (TerminalGridReport) -> Void) {
         self.interval = interval
         self.send = send
         self.ticks = ticks
@@ -109,7 +109,7 @@ final class TerminalGridReportCoalescer {
     /// and the grid of the frame the next pass presents reaches it before that pass. Waiting for the next refresh made that
     /// frame, and each later one, show the program's picture of the previous grid (the refresh's send spent the next
     /// refresh too): px-keys-held-2-s1r on cmux21 (macOS 26, 1x 120 Hz, build bffa4140) failed 2-4 frames per press.
-    func viewSized(_ grid: TerminalGridSize, waitsForRefresh: Bool = false, replacesUnshown: Bool = false) {
+    func viewSized(_ grid: TerminalGridReport, waitsForRefresh: Bool = false, replacesUnshown: Bool = false) {
         if replacesUnshown, !replacedInRefresh, !waitsForRefresh, grid != lastSent, ticks() != nil {
             replacedInRefresh = true
             if pending != nil { close() }
@@ -163,7 +163,7 @@ final class TerminalGridReportCoalescer {
 
     /// The forced report: sends `grid` now even when it equals the last sent grid, and drops the open
     /// window (its grid is older than this one).
-    func reportNow(_ grid: TerminalGridSize) {
+    func reportNow(_ grid: TerminalGridReport) {
         close()
         lastSent = grid
         spendRefresh()
@@ -210,7 +210,7 @@ final class TerminalGridReportCoalescer {
 
     /// Sends `grid` unless it is the last sent grid. While frames run the send spends this refresh (`ticking`: the
     /// refresh's own tick, which keeps ticking by its return value).
-    private func deliver(_ grid: TerminalGridSize, ticking: Bool = false) {
+    private func deliver(_ grid: TerminalGridReport, ticking: Bool = false) {
         guard grid != lastSent else { return }
         lastSent = grid
         if ticking {

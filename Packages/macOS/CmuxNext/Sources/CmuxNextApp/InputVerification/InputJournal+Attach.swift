@@ -22,11 +22,14 @@ extension InputJournal {
             case .replayDelivered(let ref): (record.event, record.link) = ("replay", Self.linkID(ref.link))
             case .sustained(let ref): (record.event, record.link) = ("sustained", Self.linkID(ref.link))
             case .input(let data): (record.event, record.bytes) = ("input", data.count)
-            case .resize(let size): record.event = "resize:\(size.cols)x\(size.rows)"
+            case .resize(let report):
+                record.event = "resize:\(report.grid.cols)x\(report.grid.rows)"
+                if let cells = report.cellPixels { record.event += "@\(cells.width)x\(cells.height)" }
             case .visibility(let visible): record.event = visible ? "visible" : "hidden"
             case .focused: record.event = "focused"
             case .takeOver(let setLatest): record.event = setLatest ? "takeOver:latest" : "takeOver"
             case .gridAnnounced(let ref, let size): (record.event, record.link) = ("grid:\(size.cols)x\(size.rows)", Self.linkID(ref.link))
+            case .ownership(let ref, let ownership): (record.event, record.link) = ("ownership:\(ownership.rawValue)", Self.linkID(ref.link))
             case .ended(let ref, let reason):
                 (record.event, record.link) = ("ended:\(reason == .overflow ? "overflow" : "other")", Self.linkID(ref.link))
             case .reconnect: record.event = "reconnect"

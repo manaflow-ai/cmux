@@ -3518,6 +3518,10 @@ pub struct ResizeAttachedViewRequest {
     pub surface: T::Id,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub view: Optional<String>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub view_cell_height: Optional<u16>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub view_cell_width: Optional<u16>,
 }
 
 #[rustfmt::skip]
@@ -6130,6 +6134,14 @@ impl CmuxClient {
         if !request.view.is_missing() {
             self.require_protocol_field("resize-attached-view", 12)?;
             self.require_capability_field("resize-attached-view", "shared-sizing-v1")?;
+        }
+        if !request.view_cell_height.is_missing() {
+            self.require_protocol_field("resize-attached-view", 12)?;
+            self.require_capability_field("resize-attached-view", "terminal-cell-pixels-v1")?;
+        }
+        if !request.view_cell_width.is_missing() {
+            self.require_protocol_field("resize-attached-view", 12)?;
+            self.require_capability_field("resize-attached-view", "terminal-cell-pixels-v1")?;
         }
         self.execute(&RESIZE_ATTACHED_VIEW_METADATA, &request)
     }

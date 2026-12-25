@@ -63,6 +63,7 @@ impl Mux {
                 surface: id,
                 client,
                 requested,
+                cell_pixels: None,
                 completion: None,
                 terminal_runtime,
             },
@@ -116,6 +117,7 @@ impl Mux {
                     surface: id,
                     client,
                     requested,
+                    cell_pixels: None,
                     completion,
                     terminal_runtime,
                 },
@@ -140,6 +142,22 @@ impl Mux {
         completion: Option<SurfaceResizeCompletion>,
         attached: Option<ClientSizeUpdate>,
     ) -> anyhow::Result<ControlClientResize> {
+        self.resize_surface_for_prepared_control_client_with_metrics(
+            id, client, requested, completion, attached, None,
+        )
+    }
+
+    /// The caller holds the lifecycle lock from the geometry lease check
+    /// through this call. The runtime's sizing policy can still veto it.
+    pub(crate) fn resize_surface_for_prepared_control_client_with_metrics(
+        &self,
+        id: SurfaceId,
+        client: u64,
+        requested: (u16, u16),
+        completion: Option<SurfaceResizeCompletion>,
+        attached: Option<ClientSizeUpdate>,
+        cell_pixels: Option<(u16, u16)>,
+    ) -> anyhow::Result<ControlClientResize> {
         let requested = clamp_terminal_size(requested.0, requested.1);
         let terminal_runtime = self.surface(id).and_then(|surface| surface.terminal_runtime_id());
         let mut sizing = self.client_sizing.lock().unwrap();
@@ -150,6 +168,7 @@ impl Mux {
                     surface: id,
                     client,
                     requested,
+                    cell_pixels,
                     completion,
                     terminal_runtime,
                 },
@@ -166,10 +185,13 @@ impl Mux {
         sizing: &mut ClientSizingState,
         prepared: PreparedControlClientResize,
     ) -> anyhow::Result<ControlClientResize> {
-        let PreparedControlClientResize { request, attached } = prepared;
+        let PreparedControlClientResize { mut request, attached } = prepared;
         let id = request.surface;
         let client = request.client;
         let attached_clients = self.clients.attached_client_ids_for_surface(id);
+        if attached.is_none() || !attached_clients.contains(&client) {
+            request.cell_pixels = None;
+        }
         let result =
             self.resize_surface_for_client_locked(sizing, Some(&attached_clients), request);
         let result = result?;
@@ -196,12 +218,23 @@ impl Mux {
         attached_clients: Option<&HashSet<u64>>,
         request: ClientResizeRequest,
     ) -> anyhow::Result<AppliedClientSize> {
-        let ClientResizeRequest { surface: id, client, requested, completion, terminal_runtime } =
-            request;
-        let previous_geometry = self.surface(id).map(|surface| surface.size());
+        let ClientResizeRequest {
+            surface: id,
+            client,
+            requested,
+            cell_pixels,
+            completion,
+            terminal_runtime,
+        } = request;
+        let surface = self.surface(id).ok_or_else(|| anyhow::anyhow!("unknown surface {id}"))?;
+        anyhow::ensure!(
+            surface.terminal_runtime_id() == terminal_runtime,
+            "surface {id} changed terminal during resize"
+        );
+        let previous_geometry = Some(surface.size());
         // For a hosted terminal the mirror lags the host; compare decisions
         // with the size already requested of it.
-        let requested_geometry = self.surface(id).map(|surface| surface.requested_size());
+        let requested_geometry = surface.requested_size();
         if terminal_runtime.is_none()
             && sizing
                 .policies
@@ -218,7 +251,17 @@ impl Mux {
             viewers.insert(client, requested)
         };
         if let Some(runtime) = terminal_runtime {
-            sizing.terminal_runtime_by_placement.insert(id, runtime);
+            let cell_pixels = cell_pixels.filter(|_| !surface.resize_reports_asynchronously());
+            // A failed metrics report must also undo a provisional participant,
+            // its activity, policy and generation. Re-reporting the old grid
+            // alone would still publish a new sizing decision.
+            let checkpoint = cell_pixels.map(|_| {
+                (
+                    sizing.terminal_sizing.get(&runtime).cloned(),
+                    sizing.pending_size_states.contains(&runtime),
+                )
+            });
+            let old_runtime = sizing.terminal_runtime_by_placement.insert(id, runtime);
             self.sync_terminal_view_locked(sizing, runtime, id, client);
             let authoritative = sizing.owns_terminal_geometry(runtime, id, client);
             if !authoritative {
@@ -236,20 +279,31 @@ impl Mux {
                     },
                 ));
             }
-            let hold_snapshot =
-                sizing.terminal_sizing.get(&runtime).map(Self::terminal_grid_hold_snapshot);
-            let (target, applied) =
-                sizing.terminal_sizing.get(&runtime).map_or((requested, None), |entry| {
-                    let decided = (entry.engine.state().cols, entry.engine.state().rows);
-                    (self.terminal_grid_target(entry, runtime, decided), Some(&entry.applied))
-                });
-            if applied.is_some_and(|applied| applied.get() == Some(target))
-                || requested_geometry == Some(target)
+            let entry = sizing.terminal_sizing.get(&runtime);
+            let hold_snapshot = if checkpoint.is_none() {
+                entry.map(Self::terminal_grid_hold_snapshot)
+            } else {
+                None
+            };
+            let target = entry.map_or(requested, |entry| {
+                let state = entry.engine.state();
+                self.terminal_grid_target(entry, runtime, (state.cols, state.rows))
+            });
+            let already_applied = entry.is_some_and(|entry| entry.applied.get() == Some(target));
+            // Under smallest/largest two views can own one axis each. No
+            // participant can then unilaterally set the PTY's pixel scale.
+            let cell_pixels = cell_pixels.filter(|_| {
+                requested == target
+                    && entry.is_some_and(|entry| entry.engine.state().owners.len() == 1)
+            });
+            if (already_applied && requested_geometry != target)
+                || (requested_geometry == target && cell_pixels.is_none())
             {
-                // The owner's decision is already in effect. Re-applying it
-                // would override a resize this engine did not make.
-                if let Some(applied) = applied {
-                    applied.set(Some(target));
+                // Preserve a resize outside this engine. For an unchanged
+                // grid with metrics the PTY compares all four fields under
+                // its geometry lock instead.
+                if let Some(entry) = entry {
+                    entry.applied.set(Some(target));
                 }
                 return Ok((
                     (false, None),
@@ -262,9 +316,15 @@ impl Mux {
                     },
                 ));
             }
-            return match self.resize_surface_with_completion(id, target.0, target.1, completion) {
+            return match self.apply_surface_geometry(
+                &surface,
+                target.0,
+                target.1,
+                cell_pixels,
+                completion,
+            ) {
                 Ok(changed) => {
-                    if let Some(entry) = sizing.terminal_sizing.get(&runtime) {
+                    if let Some(entry) = entry {
                         entry.applied.set(Some(target));
                     }
                     Ok((
@@ -298,12 +358,28 @@ impl Mux {
                             sizing.report_order.remove(&(id, client));
                         }
                     }
-                    if let Some(snapshot) = hold_snapshot
-                        && let Some(entry) = sizing.terminal_sizing.get(&runtime)
-                    {
-                        Self::restore_terminal_grid_hold(entry, snapshot);
+                    if let Some((entry, pending)) = checkpoint {
+                        if let Some(entry) = entry {
+                            sizing.terminal_sizing.insert(runtime, entry);
+                        } else {
+                            sizing.terminal_sizing.remove(&runtime);
+                        }
+                        if !pending {
+                            sizing.pending_size_states.remove(&runtime);
+                        }
+                        if let Some(old_runtime) = old_runtime {
+                            sizing.terminal_runtime_by_placement.insert(id, old_runtime);
+                        } else {
+                            sizing.terminal_runtime_by_placement.remove(&id);
+                        }
+                    } else {
+                        if let Some(snapshot) = hold_snapshot
+                            && let Some(entry) = sizing.terminal_sizing.get(&runtime)
+                        {
+                            Self::restore_terminal_grid_hold(entry, snapshot);
+                        }
+                        self.sync_terminal_view_locked(sizing, runtime, id, client);
                     }
-                    self.sync_terminal_view_locked(sizing, runtime, id, client);
                     Err(error)
                 }
             };

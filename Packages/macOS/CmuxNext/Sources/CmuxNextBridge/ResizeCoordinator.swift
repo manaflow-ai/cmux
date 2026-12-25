@@ -5,7 +5,7 @@ import CmuxNextWakeups
 
 /// A view whose settled grid goes to the PTY owner (`DaemonTerminalIO`).
 @MainActor public protocol ResizeTarget: AnyObject {
-    func applySettled(_ size: CellSize)
+    func applySettled(_ size: TerminalSizeReport)
     /// The daemon has not echoed this view's last grid yet.
     var awaitsEcho: Bool { get }
 }
@@ -27,9 +27,9 @@ public final class ResizeCoordinator {
     public static var sent: UInt64 = 0
 
     /// Told each grid sent, with its terminal's identity (`debug.terminal_final_grid`, DEBUG builds).
-    public var onSend: ((ObjectIdentifier, CellSize) -> Void)?
+    public var onSend: ((ObjectIdentifier, TerminalSizeReport) -> Void)?
 
-    private var settle = ResizeSettle<ObjectIdentifier, CellSize>(stableFrames: 1)
+    private var settle = ResizeSettle<ObjectIdentifier, TerminalSizeReport>(stableFrames: 1)
     private var targets: [ObjectIdentifier: any ResizeTarget] = [:]
     private var windows: [ObjectIdentifier: WeakWindow] = [:]
     private var waited: [ObjectIdentifier: Int] = [:]
@@ -59,7 +59,7 @@ public final class ResizeCoordinator {
     ///   - io: The terminal's PTY owner.
     ///   - size: The grid.
     ///   - window: The terminal's window, for its full screen hold; nil holds nothing.
-    public func submit(_ io: any ResizeTarget, size: CellSize, window: NSWindow? = nil) {
+    public func submit(_ io: any ResizeTarget, size: TerminalSizeReport, window: NSWindow? = nil) {
         let key = ObjectIdentifier(io)
         targets[key] = io
         windows[key] = WeakWindow(window: window)
@@ -78,7 +78,7 @@ public final class ResizeCoordinator {
     ///   - io: The terminal's PTY owner.
     ///   - size: The grid.
     ///   - window: The terminal's window, for its full screen hold; nil holds nothing.
-    public func submitNow(_ io: any ResizeTarget, size: CellSize, window: NSWindow? = nil) {
+    public func submitNow(_ io: any ResizeTarget, size: TerminalSizeReport, window: NSWindow? = nil) {
         guard holds(window) || io.awaitsEcho else {
             let key = ObjectIdentifier(io)
             settle.cancel(key)

@@ -49,7 +49,7 @@ struct TerminalClosedSurfaceAttachTests {
 
         // Nothing the person does in the pane asks again, and its keys go nowhere.
         for event in [Machine.Event.focused, .input(Data("x".utf8)), .visibility(false), .visibility(true),
-                      .takeOver(setLatest: false), .resize(CellSize(cols: 90, rows: 30)), .processExited] {
+                      .takeOver(setLatest: false), .resize(TerminalSizeReport(grid: CellSize(cols: 90, rows: 30))), .processExited] {
             #expect(machine.reduce(event) == [], "\(event) made a closed terminal's view act")
             #expect(machine.phase == .gone && machine.status == Self.closed)
         }
@@ -87,7 +87,7 @@ struct TerminalClosedSurfaceAttachTests {
 
         let effects = machine.reduce(.reconnect)
         let again = try #require(opened(effects), "the connection came back and the view did not ask")
-        #expect(effects.contains(.open(attempt: again, size: CellSize(cols: 80, rows: 24))), "it waited out a backoff")
+        #expect(effects.contains(.open(attempt: again, size: TerminalSizeReport(grid: CellSize(cols: 80, rows: 24)))), "it waited out a backoff")
         // Still closed: one more refusal, and it stops again.
         #expect(opened(machine.reduce(.openRefused(attempt: again))) == nil)
         #expect(machine.phase == .gone && machine.status == Self.closed)
@@ -188,8 +188,10 @@ nonisolated private final class OpenCounter: Sendable {
 nonisolated private final class NeverLink: TerminalAttachLink {
     let events = AsyncStream<TerminalChannelEvent> { $0.finish() }
     func sendInput(_ data: Data) {}
-    func sendClaim(reporting size: CellSize) {}
-    func sendTakeOver(reporting size: CellSize, setLatest: Bool) {}
+    func resendCellPixels() {}
+    func sendResize(_ report: TerminalSizeReport) {}
+    func sendClaim(reporting size: TerminalSizeReport) {}
+    func sendTakeOver(reporting size: TerminalSizeReport, setLatest: Bool) {}
     func sendHidden(_ hidden: Bool) {}
     func sendSnapshotRequest(reason: SnapshotRequestReason) {}
     func detachNow() {}

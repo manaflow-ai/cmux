@@ -20,6 +20,9 @@ pub(super) struct ClientResizeRequest {
     pub(super) surface: SurfaceId,
     pub(super) client: u64,
     pub(super) requested: (u16, u16),
+    /// Valid for this report only. Never replay a previous view's metrics
+    /// after a lease, participant or geometry owner changes.
+    pub(super) cell_pixels: Option<(u16, u16)>,
     pub(super) completion: Option<SurfaceResizeCompletion>,
     pub(super) terminal_runtime: Option<SurfaceId>,
 }
@@ -67,6 +70,7 @@ pub(super) struct SurfaceClientSizing {
 /// Shared sizing state of one terminal runtime (one PTY grid). Every client
 /// view of every placement of the runtime and every relay sub-view is one
 /// participant of `engine`; see `docs/shared-terminal-sizing.md`.
+#[derive(Clone)]
 pub(super) struct TerminalSizingEntry {
     pub(super) engine: TerminalSizingEngine,
     /// Placements whose views joined this runtime. Size-state events fan out

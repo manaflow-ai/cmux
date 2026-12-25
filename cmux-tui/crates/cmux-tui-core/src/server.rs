@@ -2572,8 +2572,8 @@ enum Command {
         view: Option<String>,
         #[serde(default)]
         identity: Option<ClientIdentityWire>,
-        cols: u16,
-        rows: u16,
+        #[serde(flatten)]
+        size: cmd_sizing::ViewSize,
     },
     /// Stop this client from contributing a size for a surface while
     /// retaining its attach stream for cached rendering.

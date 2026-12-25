@@ -127,6 +127,17 @@ impl Mux {
         let Some(surface) = self.surface(id) else {
             anyhow::bail!("unknown surface {id}");
         };
+        self.apply_surface_geometry(&surface, cols, rows, None, completion)
+    }
+
+    pub(super) fn apply_surface_geometry(
+        &self,
+        surface: &Surface,
+        cols: u16,
+        rows: u16,
+        cell_pixels: Option<(u16, u16)>,
+        completion: Option<SurfaceResizeCompletion>,
+    ) -> anyhow::Result<(bool, Option<u64>)> {
         // Not recorded as a client size here: internal resizes (e.g. the
         // sidebar plugin surface tracking the TUI rect every frame) also land
         // in this method and must not become the default for new surfaces.
@@ -138,7 +149,7 @@ impl Mux {
             return Ok((reservation_id.is_some(), reservation_id));
         }
         let reports_asynchronously = surface.resize_reports_asynchronously();
-        if !surface.resize(cols, rows)? {
+        if !surface.resize_with_cell_pixels(cols, rows, cell_pixels)? {
             if let Some(completion) = completion {
                 let _ = completion.send(Ok(()));
             }
@@ -151,7 +162,7 @@ impl Mux {
             let _ = completion.send(Ok(()));
         }
         let (cols, rows) = surface.size();
-        self.emit_terminal_resized(id, cols, rows, None);
+        self.emit_terminal_resized(surface.id, cols, rows, None);
         Ok((true, None))
     }
 }

@@ -14,7 +14,7 @@ struct TerminalGridReportCoalescerTests {
     static let frame: Duration = .nanoseconds(8_333_333)
 
     @MainActor final class Sent {
-        var grids: [TerminalGridSize] = []
+        var grids: [TerminalGridReport] = []
         var times: [Duration] = []
     }
 
@@ -65,8 +65,21 @@ struct TerminalGridReportCoalescerTests {
         }
     }
 
-    static func grid(_ columns: Int, _ rows: Int = 24) -> TerminalGridSize {
-        TerminalGridSize(columns: columns, rows: rows)
+    static func grid(_ columns: Int, _ rows: Int = 24) -> TerminalGridReport {
+        TerminalGridReport(grid: TerminalGridSize(columns: columns, rows: rows), cellWidth: 9, cellHeight: 18)
+    }
+
+    @Test func aSameGridScaleChangeReplacesThePendingMeasurement() {
+        let rig = Rig(ticking: true)
+        let first = Self.grid(80)
+        let twice = TerminalGridReport(grid: first.grid, cellWidth: 18, cellHeight: 36)
+        rig.coalescer.viewSized(first)
+        rig.coalescer.viewSized(Self.grid(81))
+        rig.coalescer.viewSized(twice)
+        rig.ticks?.refresh()
+        rig.coalescer.viewSized(twice)
+        #expect(!rig.coalescer.isWaiting)
+        #expect(rig.sent.grids == [first, twice])
     }
 
     /// (1) The first new grid is not sent at once: nothing before 25 ms, exactly one send at 25 ms, that grid.
@@ -125,8 +138,8 @@ struct TerminalGridReportCoalescerTests {
     @Test func aChangeEveryFrameSendsAtMostEveryWindowAndAlwaysTheFinalGrid() async throws {
         let rig = Rig()
         // The newest grid at each send, in send order.
-        var newestAtSend: [TerminalGridSize] = []
-        var latest: TerminalGridSize?
+        var newestAtSend: [TerminalGridReport] = []
+        var latest: TerminalGridReport?
         var elapsed = Duration.zero
         var frames = 0
         while elapsed < .milliseconds(100) {
@@ -268,7 +281,7 @@ struct TerminalGridReportCoalescerTests {
     @Test func whileFramesRunEachWindowEndsAtTheNextRefresh() async throws {
         let rig = Rig(ticking: true)
         let ticks = try #require(rig.ticks)
-        var newest: [TerminalGridSize] = [Self.grid(102)]
+        var newest: [TerminalGridReport] = [Self.grid(102)]
         // No await between the refreshes: the timers' tasks get no turn, as on a busy main thread.
         for refresh in 1...4 {
             rig.coalescer.viewSized(Self.grid(100 + 2 * refresh))

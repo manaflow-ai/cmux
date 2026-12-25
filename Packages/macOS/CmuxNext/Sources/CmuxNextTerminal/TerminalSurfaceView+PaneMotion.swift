@@ -132,14 +132,14 @@ extension TerminalSurfaceView {
     /// key spring dropped it, the geometry already counted it as sent, and the PTY kept the older grid after the landing.
     func resendShownGrid(atRest: Bool) {
         guard resendsShownGrid, isShown else { return }
-        guard ownsGeometry, let grid = fittedGrid else {
+        guard ownsGeometry, let report = geometry.desiredReport else {
             resendsShownGrid = false
             return
         }
         let live = isFollowingResizeGesture || ((superview as? TerminalHostView)?.surfaceFollowsArea ?? false)
         guard atRest || live else { return }
         resendsShownGrid = false
-        gridReports.coalesced(grid)
+        gridReports.coalesced(report)
         if atRest { gridReports.flush() }
     }
 }

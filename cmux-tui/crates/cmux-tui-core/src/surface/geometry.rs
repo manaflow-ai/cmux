@@ -9,8 +9,17 @@ impl Surface {
     /// Returns whether a clamped size change was applied or accepted. Browser
     /// reconfiguration completes on its worker and emits the final size there.
     pub fn resize(&self, cols: u16, rows: u16) -> anyhow::Result<bool> {
+        self.resize_with_cell_pixels(cols, rows, None)
+    }
+
+    pub(crate) fn resize_with_cell_pixels(
+        &self,
+        cols: u16,
+        rows: u16,
+        cell_pixels: Option<(u16, u16)>,
+    ) -> anyhow::Result<bool> {
         match self {
-            Surface::Pty(pty) => pty.resize(cols, rows),
+            Surface::Pty(pty) => pty.resize(cols, rows, cell_pixels),
             Surface::Browser(browser) => browser.resize(cols, rows),
         }
     }
@@ -43,7 +52,7 @@ impl Surface {
         report: Box<dyn FnOnce(Option<u64>) + Send>,
     ) -> anyhow::Result<Option<u64>> {
         match self {
-            Surface::Pty(pty) => match pty.resize(cols, rows) {
+            Surface::Pty(pty) => match pty.resize(cols, rows, None) {
                 Ok(accepted) => {
                     report(accepted.then_some(0));
                     Ok(accepted.then_some(0))
@@ -65,7 +74,7 @@ impl Surface {
         completion: Option<BrowserResizeWaiter>,
     ) -> anyhow::Result<Option<u64>> {
         match self {
-            Surface::Pty(pty) => match pty.resize(cols, rows) {
+            Surface::Pty(pty) => match pty.resize(cols, rows, None) {
                 Ok(accepted) => {
                     report(accepted.then_some(0));
                     if let Some(completion) = completion {

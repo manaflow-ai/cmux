@@ -5227,6 +5227,8 @@ class ResizeAttachedViewRequest:
     identity: Union[SizingIdentity, None, MissingType] = field(default=MISSING)
     lease: Union[str, None, MissingType] = field(default=MISSING)
     view: Union[str, None, MissingType] = field(default=MISSING)
+    view_cell_height: Union[int, None, MissingType] = field(default=MISSING)
+    view_cell_width: Union[int, None, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)

@@ -96,6 +96,48 @@ fn app_output_reaches_the_parser_and_input_and_resize_reach_the_app() {
 }
 
 #[test]
+fn owner_cell_pixels_reach_the_local_master_and_ghostty_in_one_resize() {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+
+    let f = fixture("backend-terminal-cell-pixels");
+    let client = f.mux.clients.attach_test_stream(f.surface);
+    {
+        let _lifecycle = f.mux.lock_client_sizing_lifecycle();
+        f.mux
+            .resize_surface_for_prepared_control_client_with_metrics(
+                f.surface,
+                client,
+                (100, 30),
+                None,
+                Some((true, None, None, None)),
+                Some((13, 21)),
+            )
+            .unwrap();
+    }
+    {
+        let lines = f.lines.lock().unwrap();
+        let mut resizes = lines.iter().filter(|l| l["op"] == "cmux.terminal.backend.resize");
+        let data = &resizes.next().expect("a single master resize")["data"];
+        assert_eq!(data["cols"], 100);
+        assert_eq!(data["rows"], 30);
+        assert_eq!(data["cell_width_px"], 13);
+        assert_eq!(data["cell_height_px"], 21);
+        assert!(resizes.next().is_none(), "the master saw an intermediate geometry");
+    }
+    // Capability discovery must keep offering SGR pixels, including after a resize.
+    let queries = b"\x1b[?1016$p\x1b[14t\x1b[16t\x1b[18t\x1b[?1016h\x1b[?1016$p";
+    f.app_sends(FrameBody::Data { offset: queries.len() as u64, bytes: queries.to_vec() });
+    until("the parser reports the same geometry to the application", || {
+        let mut answers = Vec::new();
+        for line in f.lines.lock().unwrap().iter().filter(|line| line["t"] == "data") {
+            answers.extend(STANDARD.decode(line["bytes"].as_str().unwrap()).unwrap());
+        }
+        answers == b"\x1b[?1016;2$y\x1b[4;630;1300t\x1b[6;21;13t\x1b[8;30;100t\x1b[?1016;1$y"
+    });
+}
+
+#[test]
 fn the_apps_exit_ends_the_terminal_after_its_last_output() {
     let f = fixture("backend-terminal-exit");
     let surface = f.mux.surface(f.surface).unwrap();

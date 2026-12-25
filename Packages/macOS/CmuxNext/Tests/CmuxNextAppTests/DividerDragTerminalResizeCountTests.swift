@@ -123,8 +123,8 @@ struct DividerDragTerminalResizeCountTests {
         for (pane, terminal) in screen.terminals {
             let surface = terminal.session.surfaceView
             #expect(!surface.gridReports.isWaiting, "\(pane): its last drag grid still waits after the mouse-up (a refresh more)")
-            #expect(surface.gridReports.coalescer.lastSent == surface.fittedGrid,
-                    "\(pane): the program has \(String(describing: surface.gridReports.coalescer.lastSent)), the view fits \(String(describing: surface.fittedGrid))")
+            #expect(surface.gridReports.coalescer.lastSent?.grid == surface.fittedGrid,
+                    "\(pane): the program has \(String(describing: surface.gridReports.coalescer.lastSent?.grid)), the view fits \(String(describing: surface.fittedGrid))")
         }
         screen.root.syncWithModel()
         var moving = true

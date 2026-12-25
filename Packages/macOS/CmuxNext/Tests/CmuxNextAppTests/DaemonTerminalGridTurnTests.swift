@@ -20,28 +20,42 @@ import Testing
 
     @Test func aReportedGridReachesTheDaemonInTheReportsTurn() {
         let resizes = ResizeCoordinator(holds: { _ in false })
-        var sent: [CellSize] = []
+        let expected = TerminalSizeReport(grid: CellSize(cols: 100, rows: 30), cellPixels: TerminalCellPixels(width: 9, height: 18))
+        var sent: [TerminalSizeReport] = []
         resizes.onSend = { _, size in sent.append(size) }
         let io = Self.io(resizes)
-        #expect(io.resizeOnMain(cols: 100, rows: 30, window: nil))
-        #expect(sent == [CellSize(cols: 100, rows: 30)],
+        #expect(io.resizeOnMain(cols: 100, rows: 30, pixelWidth: 900, pixelHeight: 540, window: nil))
+        #expect(sent == [expected],
                 "the grid waited for the coordinator's next frame (sent in the report's turn: \(sent)): one refresh more per grid")
         _ = resizes.tick()
-        #expect(sent == [CellSize(cols: 100, rows: 30)], "the grid went \(sent.count) times")
+        #expect(sent == [expected], "the grid went \(sent.count) times")
+    }
+
+    @Test func orderedResizePreservesTheMeasurementUntilTheFrame() async {
+        let resizes = ResizeCoordinator(holds: { _ in false })
+        var sent: [TerminalSizeReport] = []
+        resizes.onSend = { _, report in sent.append(report) }
+        let io = Self.io(resizes)
+        await io.resize(cols: 100, rows: 30, pixelWidth: 900, pixelHeight: 540)
+        _ = resizes.tick()
+        let expected = TerminalSizeReport(grid: CellSize(cols: 100, rows: 30), cellPixels: TerminalCellPixels(width: 9, height: 18))
+        #expect(sent == [expected])
     }
 
     /// A full screen transition still holds the grid until it ends (PL-burst M6, fullscreen-lag).
     @Test func aFullScreenTransitionStillHoldsTheGrid() {
         var transitioning = true
         let resizes = ResizeCoordinator(holds: { _ in transitioning })
-        var sent: [CellSize] = []
+        var sent: [TerminalSizeReport] = []
         resizes.onSend = { _, size in sent.append(size) }
         let io = Self.io(resizes)
-        #expect(io.resizeOnMain(cols: 100, rows: 30, window: nil))
+        #expect(io.resizeOnMain(cols: 100, rows: 30, pixelWidth: 900, pixelHeight: 540, window: nil))
+        #expect(io.resizeOnMain(cols: 100, rows: 30, pixelWidth: 1800, pixelHeight: 1080, window: nil))
         #expect(resizes.tick(), "the frames stop while the transition holds the grid")
         #expect(sent.isEmpty, "a grid went mid-transition: \(sent)")
         transitioning = false
         _ = resizes.tick()
-        #expect(sent == [CellSize(cols: 100, rows: 30)], "the held grid went \(sent) at the transition's end")
+        let newest = TerminalSizeReport(grid: CellSize(cols: 100, rows: 30), cellPixels: TerminalCellPixels(width: 18, height: 36))
+        #expect(sent == [newest], "the held grid went \(sent) at the transition's end")
     }
 }

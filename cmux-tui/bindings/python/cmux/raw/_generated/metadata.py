@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8'
+IR_SHA256 = 'd3cc3f36ad4d9e46d90f843cecf8d2eb3295abcdc8e0fbad23019cd9922be388'
 
 
 @dataclass(frozen=True)
@@ -3189,6 +3189,8 @@ COMMANDS = {
             'rows': CommandFieldMetadata(None, None),
             'surface': CommandFieldMetadata(None, None),
             'view': CommandFieldMetadata(12, 'shared-sizing-v1'),
+            'view_cell_height': CommandFieldMetadata(12, 'terminal-cell-pixels-v1'),
+            'view_cell_width': CommandFieldMetadata(12, 'terminal-cell-pixels-v1'),
         },
     ),
     'resize-surface': CommandMetadata(

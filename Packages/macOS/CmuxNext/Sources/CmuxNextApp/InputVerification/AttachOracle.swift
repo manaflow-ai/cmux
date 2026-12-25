@@ -65,7 +65,8 @@ nonisolated struct AttachOracle<Link: Hashable & Sendable>: Sendable {
                 } else {
                     fail(.inputOrder, "sent \(data.count) bytes out of order or twice (next accepted: \(unsent.first?.count ?? -1) bytes)")
                 }
-            case .claim(let link, _), .takeOver(let link, _, _), .hide(let link), .unhide(let link):
+            case .report(let link, _), .resendCellPixels(let link), .claim(let link, _), .takeOver(let link, _, _),
+                 .hide(let link), .unhide(let link):
                 if detaches[link, default: 0] > 0 { fail(.liveLinkOnly, "geometry on a detached link") }
             case .detach(let link):
                 let count = detaches[link, default: 0] + 1
@@ -99,11 +100,12 @@ nonisolated struct AttachOracle<Link: Hashable & Sendable>: Sendable {
         case .replayDelivered: "replay"
         case .sustained: "sustained"
         case .input(let data): "input(\(data.count))"
-        case .resize(let size): "resize(\(size.cols)x\(size.rows))"
+        case .resize(let size): "resize(\(size.grid.cols)x\(size.grid.rows))"
         case .visibility(let visible): visible ? "visible" : "hidden"
         case .focused: "focused"
         case .takeOver(let setLatest): setLatest ? "takeOver(latest)" : "takeOver"
         case .gridAnnounced(_, let size): "grid(\(size.cols)x\(size.rows))"
+        case .ownership(_, let ownership): "ownership(\(ownership.rawValue))"
         case .ended(_, let reason): "ended(\(reason))"
         case .reconnect: "reconnect"
         case .processExited: "processExited"

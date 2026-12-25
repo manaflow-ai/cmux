@@ -6,6 +6,19 @@ import Testing
 @Suite struct TerminalGridPolicyHoldTests {
     private func grid(_ columns: Int, _ rows: Int) -> TerminalGridSize { TerminalGridSize(columns: columns, rows: rows) }
 
+    @Test func sameGridWithNewCellDimensionsIsReportedOnceAfterMotion() {
+        var policy = TerminalGridPolicy(ownsGeometry: true)
+        let first = TerminalGridReport(grid: grid(80, 24), cellWidth: 9, cellHeight: 18)
+        let twice = TerminalGridReport(grid: first.grid, cellWidth: 18, cellHeight: 36)
+        #expect(policy.viewSized(first) == first)
+        #expect(policy.viewSized(twice, holding: true) == nil)
+        #expect(policy.releaseHeld() == first.grid)
+        #expect(policy.desiredReport == twice)
+        #expect(policy.finalSized(twice) == nil)
+        #expect(policy.finalSized(first) == first)
+        #expect(policy.viewSized(first) == nil)
+    }
+
     @Test func heldSizesReportNothingUntilReleaseThenTheLastOnce() {
         var policy = TerminalGridPolicy(ownsGeometry: true)
         #expect(policy.viewSized(grid(80, 24)) == grid(80, 24))
