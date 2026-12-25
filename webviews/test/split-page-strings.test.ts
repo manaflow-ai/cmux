@@ -214,4 +214,18 @@ describe("followDocumentLanguage with split string tables", () => {
     expect(store.getSnapshot().categories[0]?.label).toBe("ja:all");
     expect(store.getSnapshot().layout.items[0]?.label).toBe("にっこり笑顔");
   });
+
+  test("build-pages-web.sh SPLIT_STRINGS and SPLIT_PANE_STRINGS are subsets of PAGES", () => {
+    const script = readFileSync(path.resolve(import.meta.dir, "../../scripts/cmux-next/build-pages-web.sh"), "utf8");
+    const pagesBlock = script.match(/^PAGES="\n([\s\S]*?)\n"/m)?.[1] ?? "";
+    const extraPages = [...script.matchAll(/^PAGES="\$PAGES ([^"]+)"/gm)].flatMap((m) => m[1].split(/\s+/));
+    const pages = new Set([...pagesBlock.trim().split(/\s+/), ...extraPages]);
+    const splitStrings = (script.match(/^SPLIT_STRINGS="([^"]+)"/m)?.[1] ?? "").split(/\s+/).filter(Boolean);
+    const splitPaneStrings = (script.match(/^SPLIT_PANE_STRINGS="([^"]+)"/m)?.[1] ?? "").split(/\s+/).filter(Boolean);
+
+    expect(splitStrings.length).toBeGreaterThan(20);
+    expect(splitPaneStrings.length).toBe(3);
+    for (const page of splitStrings) expect(pages.has(page)).toBe(true);
+    for (const page of splitPaneStrings) expect(pages.has(page)).toBe(true);
+  });
 });
