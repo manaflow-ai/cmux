@@ -1,6 +1,7 @@
 import CmuxNextCompat
 @testable import CmuxNextControl
 import CmuxNextSettings
+import Foundation
 import Testing
 
 /// A router's limits count the time in which the main thread could serve the request, and nothing else
@@ -43,6 +44,24 @@ import Testing
         #expect(code(result) == "timeout")
         guard case .failure(let error) = result else { return }
         #expect(error.message.contains("probe.hangs"))
+    }
+
+    /// The main thread is just as busy as in the first test, but with the request's own work: that is its time.
+    /// The step ends when the router answered, so a request that is not timed out holds for the whole bound.
+    @Test func aMethodThatHoldsTheMainThreadItselfTimesOutUnderLoadTolerant() async {
+        let queue = MainActorWorkQueue()
+        let answered = Mutex(false)
+        let router = ControlRouter(identity: testIdentity(), executor: RecordingExecutor(), configuration: .loadTolerant)
+        router.register([ControlMethod.async("probe.holds") { call in
+            try await queue.run(method: call.method, deadline: call.deadline, countingFrom: call.engineStartMark) {
+                let bound = ContinuousClock.now + .seconds(5)
+                while !answered.withLock({ $0 }), ContinuousClock.now < bound { usleep(1000) }
+                return .null
+            }
+        }.withLimit { _, _ in .milliseconds(100) }])
+        let result = await router.handle(ControlRequest(id: "1", method: "probe.holds", params: [:]))
+        answered.withLock { $0 = true }
+        #expect(code(result) == "timeout", "\(result)")
     }
 
     @Test func theAppsRouterCountsEverythingButChromiumsStart() {

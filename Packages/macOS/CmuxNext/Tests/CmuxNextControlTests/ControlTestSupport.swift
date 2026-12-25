@@ -148,7 +148,8 @@ extension ControlRouter.Configuration {
     ///
     /// Every limit, a method's own too (`browser.open_split`'s 20 s), counts only the time in which
     /// the main thread was free (``MainThreadQueue``): hundreds of tests wait for one main thread, and
-    /// that wait grows with every new test. A method that never answers still times out, by name.
+    /// that wait grows with every new test. A method that never answers still times out, by name, and so
+    /// does one that holds the main thread itself for too long.
     static let loadTolerant: ControlRouter.Configuration = {
         var configuration = ControlRouter.Configuration(requestDeadline: .seconds(30), terminalStartDeadline: .seconds(30))
         configuration.uncountedMainThreadTime = MainThreadQueue.time
@@ -162,7 +163,7 @@ enum MainThreadQueue {
     /// Counts from its first use to the process's end. The credit has no useful bound here: a main thread
     /// that never comes free is a hang, which the hang sampler names (scripts/cmux-next/swift-test-with-hang-sampler.sh).
     static let time: MainThreadEngineStart = {
-        let time = MainThreadEngineStart(credit: .seconds(24 * 3600))
+        let time = MainThreadEngineStart(credit: .seconds(24 * 3600), exceptOwnWork: true)
         Task.detached(priority: .high) {
             while true {
                 await time.counting { await MainActor.run {} }

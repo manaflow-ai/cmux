@@ -35,15 +35,57 @@ public final class MainThreadEngineStart: Sendable {
     public struct Mark: Sendable {
         public let clock: MainThreadEngineStart
         public let total: Duration
+        /// The request's own main-thread work, which its clock does not credit; nil on the app's clock.
+        let own: OwnWork?
 
         /// `deadline` moved out by the step time since this mark, at most the clock's ``credit``.
         public func movedDeadline(_ deadline: ContinuousClock.Instant) -> ContinuousClock.Instant {
-            clock.movedDeadline(deadline, countingFrom: total)
+            clock.movedDeadline(deadline, countingFrom: total + (own?.total ?? .zero))
         }
 
-        /// ``MainThreadEngineStart/waitPast(_:countingFrom:)`` from this mark.
+        /// Returns once `deadline`, moved out by the step time since this mark, has passed.
+        /// Throws `CancellationError` when the task is cancelled.
         public func waitPast(_ deadline: ContinuousClock.Instant) async throws {
-            try await clock.waitPast(deadline, countingFrom: total)
+            guard own != nil else { return try await clock.waitPast(deadline, countingFrom: total) }
+            var target = deadline
+            // wakeup-allow: each turn sleeps to the moved deadline; tests only (the app's clock has no own work)
+            while true {
+                // wakeup-allow: one-shot request deadline, cancelled when the request answers
+                try await Task.sleep(until: target, clock: .continuous)
+                let moved = movedDeadline(deadline)
+                guard moved > .now else { return }
+                target = max(moved, .now + .milliseconds(10))
+            }
+        }
+
+        /// Runs a step of the request's own main-thread work. A clock made with `exceptOwnWork` does
+        /// not credit it, so a request that holds the main thread itself still times out.
+        public func runningOwnWork<T, E: Error>(_ body: () throws(E) -> T) throws(E) -> T {
+            guard let own else { return try body() }
+            own.begin()
+            defer { own.end() }
+            return try body()
+        }
+    }
+
+    /// The main-thread time one request's own steps took so far, one that runs now included.
+    final class OwnWork: Sendable {
+        private struct Held {
+            var finished: Duration = .zero
+            var since: ContinuousClock.Instant?
+        }
+
+        private let state = Mutex(Held())
+
+        var total: Duration { state.withLock { $0.finished + ($0.since.map { .now - $0 } ?? .zero) } }
+
+        func begin() { state.withLock { $0.since = .now } }
+
+        func end() {
+            state.withLock { state in
+                state.finished += state.since.map { .now - $0 } ?? .zero
+                state.since = nil
+            }
         }
     }
 
@@ -52,12 +94,17 @@ public final class MainThreadEngineStart: Sendable {
     /// The most step time one request gets back from this clock.
     public let credit: Duration
 
-    public init(credit: Duration = MainThreadEngineStart.maxCredit) {
+    /// Whether a request's own main-thread steps are left out of what it gets back (``Mark/runningOwnWork(_:)``).
+    /// Off for the app: a request that starts Chromium itself still gets that time back.
+    private let exceptOwnWork: Bool
+
+    public init(credit: Duration = MainThreadEngineStart.maxCredit, exceptOwnWork: Bool = false) {
         self.credit = credit
+        self.exceptOwnWork = exceptOwnWork
     }
 
     /// ``total`` as of now, for a request that starts now.
-    public var mark: Mark { Mark(clock: self, total: total) }
+    public var mark: Mark { Mark(clock: self, total: total, own: exceptOwnWork ? OwnWork() : nil) }
 
     /// Runs `body`, a synchronous main-thread engine start step, and counts
     /// its time as step time.

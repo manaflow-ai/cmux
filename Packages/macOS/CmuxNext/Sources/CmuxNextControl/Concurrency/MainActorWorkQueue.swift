@@ -175,7 +175,7 @@ public final class MainActorWorkQueue: Sendable {
                 enqueuedAt: now,
                 body: {
                     do {
-                        continuation.resume(returning: try work())
+                        continuation.resume(returning: try mark.runningOwnWork { try work() })
                     } catch {
                         continuation.resume(throwing: error)
                     }
