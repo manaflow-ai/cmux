@@ -13,7 +13,7 @@ const root = tempDir("edge-two-links");
 type Mode = "pass" | "dead" | { slowMs: number };
 let modes: Mode[] = [];
 let always: Mode = "pass";
-/** The machine connections since the last reset, and whether each is still open. */
+/** The machine connections since the last reset, and whether the control plane still keeps each. */
 let links: { socket: Socket; open: boolean }[] = [];
 const reset = (next: Mode[], rest: Mode = "pass") => {
   modes = next;
@@ -33,7 +33,11 @@ const proxyTo = (port: number): Server =>
       c.on("close", () => (link.open = false));
       if (mode === "dead") {
         // The upgrade's answer comes through, and then nothing goes either way and nothing closes.
-        up.once("data", (d: Buffer) => c.write(d.subarray(0, d.indexOf("\r\n\r\n") + 4)));
+        up.once("data", (d: Buffer) => {
+          c.write(d.subarray(0, d.indexOf("\r\n\r\n") + 4));
+          // The control plane's close (4000 "replaced") cannot reach the agent here, so it is read on its own side.
+          up.on("data", (later: Buffer) => void (later.includes("replaced") && (link.open = false)));
+        });
         return;
       }
       const back = typeof mode === "object" ? mode.slowMs : 0;
