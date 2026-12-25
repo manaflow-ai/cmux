@@ -125,7 +125,8 @@ final class SidebarFooterBand {
     // MARK: Search button
 
     /// The Search button's side: the visible footer row's height, including the density's fill gain,
-    /// so its hit target matches the avatar row without adding footer padding.
+    /// so its hit target matches the avatar row without adding footer padding; less where the row's
+    /// line stands too near the resize band for that (``SidebarStyle/widestTrailingSide``).
     static var searchButtonSide: CGFloat { SidebarStyle.searchHeight }
 
     /// Resolves Search's horizontal placement. An empty or fitting pinned row stays on the shared

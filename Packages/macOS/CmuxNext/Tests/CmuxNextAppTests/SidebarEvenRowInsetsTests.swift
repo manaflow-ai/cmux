@@ -86,14 +86,12 @@ import Testing
                         "hovered: the last control (\(type(of: last)) \(last.frame)) centers at \(last.frame.midX), the column at \(column)")
                 continue
             }
-            if Metrics.densityToken("sidebarContentInset") != nil {
-                #expect(abs(last.frame.midX - SidebarStyle.trailingColumnCenterX(rowWidth: row.bounds.width)) <= Self.tolerance,
-                        "\(name): the last mark stays on the shared trailing column")
-            } else {
-                let trailing = row.bounds.width - last.frame.maxX
-                #expect(abs(trailing - leading) <= Self.tolerance,
-                        "\(name): the leading box starts \(leading) pt inside the fill, the last mark (\(type(of: last)) \(last.frame)) ends \(trailing) pt before its end")
-            }
+            #expect(abs(last.frame.midX - SidebarStyle.trailingColumnCenterX(rowWidth: row.bounds.width)) <= Self.tolerance,
+                    "\(name): the last mark stays on the shared trailing column")
+            // A status mark's box, centered where the mark is, ends that inset before the fill's end.
+            let trailing = row.bounds.width - last.frame.midX - SidebarStyle.statusGlyphSize / 2
+            #expect(abs(trailing - leading) <= Self.tolerance,
+                    "\(name): the leading box starts \(leading) pt inside the fill, the last mark (\(type(of: last)) \(last.frame)) ends \(trailing) pt before its end")
         }
     }
 
@@ -146,6 +144,9 @@ import Testing
                     #expect(abs(top - bottom) <= 0.75, "the title's capitals stay vertically centered")
                     #expect(abs(last.frame.midX - SidebarStyle.trailingColumnCenterX(rowWidth: row.bounds.width)) <= Self.tolerance,
                             "\(density.rawValue) \(name): the trailing content stays on the shared column")
+                    let markEnd = row.bounds.width - last.frame.midX - SidebarStyle.statusGlyphSize / 2
+                    #expect(abs(markEnd - left) <= 0.75,
+                            "\(density.rawValue) \(name): the title starts \(left) pt inside the fill, a status mark's box ends \(markEnd) pt before its end")
                 } else {
                     let sides = [("top", top), ("bottom", bottom), ("right", right)]
                     for (side, value) in sides {
@@ -167,6 +168,8 @@ import Testing
             if let inset = Metrics.densityToken("sidebarContentInset") {
                 #expect(abs(left - inset) <= Self.tolerance)
                 #expect(abs(last.frame.midX - SidebarStyle.trailingColumnCenterX(rowWidth: row.bounds.width)) <= Self.tolerance)
+                let markEnd = row.bounds.width - last.frame.midX - SidebarStyle.statusGlyphSize / 2
+                #expect(abs(markEnd - left) <= Self.tolerance, "expanded: the title starts \(left) pt in, a status mark's box ends \(markEnd) pt before the end")
             } else {
                 #expect(abs(left - right) <= Self.tolerance, "expanded: the content starts \(left) pt inside the left edge, ends \(right) before the right")
             }
