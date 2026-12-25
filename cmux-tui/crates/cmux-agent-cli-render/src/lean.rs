@@ -21,7 +21,11 @@
 
 use std::collections::HashMap;
 
+#[cfg(test)]
+use crate::Cell;
 use crate::Style;
+#[cfg(test)]
+use crate::hybrid::{Delta, Span};
 use crate::stream::Frame;
 use crate::vt::Cursor;
 use crate::wire::{Reader, put, put_shift, put_style, put_text};

@@ -104,10 +104,7 @@ impl FullScreenScan {
         while let Some(&byte) = bytes.get(i) {
             if self.state == State::Ground {
                 // Fast-skip plain output runs straight to the next ESC byte.
-                let Some(rel) = bytes.get(i..).and_then(|s| s.iter().position(|&b| b == 0x1b))
-                else {
-                    return None;
-                };
+                let rel = bytes.get(i..).and_then(|s| s.iter().position(|&b| b == 0x1b))?;
                 i += rel;
                 self.reset();
                 self.state = State::Escape;

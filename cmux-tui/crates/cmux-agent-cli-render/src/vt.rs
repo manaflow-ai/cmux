@@ -7,6 +7,8 @@
 //! fresh ghostty-vt terminal and checks every frame against the real screen. The phone's
 //! Swift decoder (`AgentCLIHybridFrame.swift` `terminalBytes`) makes the same bytes.
 
+#[cfg(test)]
+use crate::hybrid::{Delta, Span};
 use crate::stream::Frame;
 use crate::wire::Reader;
 use crate::{
