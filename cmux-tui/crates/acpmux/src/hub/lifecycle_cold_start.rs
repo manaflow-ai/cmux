@@ -146,6 +146,20 @@ impl Hub {
         let mut existing_sid = session.read_meta(|m| m.agent_session_id.clone());
         // Cleared only once the fork has started; a failed start retries it.
         let fork_from = session.fork_from.lock().unwrap().clone();
+        let claude_store = is_claude.then(|| meta.claude_store(&profile.env));
+        *session.claude_store.lock_or_recover() = claude_store.clone();
+        // Claude deletes transcripts past its retention: the kept copy goes
+        // back before the resume (or the fork) looks for it (claude_keep.rs).
+        // A resume only to the store that ran it; a failover's other store is
+        // refused below.
+        let resumes = fork_from.clone().or_else(|| {
+            existing_sid
+                .clone()
+                .filter(|_| meta.claude_profile.as_deref().is_none_or(|p| p == meta.harness))
+        });
+        if let (Some(store), Some(sid)) = (claude_store, resumes) {
+            self.restore_claude_transcript(session, store, sid, fork_from.is_none()).await;
+        }
         // A transcript past its bound continues on a fresh one before anything resumes it
         // (`transcript_rollover.rs`); a turn cut by a move goes on from its own file.
         if is_claude
@@ -407,7 +421,7 @@ impl Hub {
                 }
                 return Err(super::shutdown::shutting_down_error());
             }
-            *slot = Some(child.clone());
+            session.set_child(&mut slot, child.clone());
         }
         // A new harness runs none of the background subagents of one it replaced.
         self.end_background_subagents(session);
@@ -470,17 +484,11 @@ impl Hub {
         let supports_resume = init
             .pointer("/agentCapabilities/sessionCapabilities/resume")
             .is_some_and(|v| !v.is_null());
-        let steering = init
-            .get("_meta")
-            .and_then(|m| m.get("steering"))
-            .and_then(|s| s.get("supported"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        session.steering.store(steering, Ordering::SeqCst);
+        let steering = super::steer_end::record_init_steering(session, &init);
         {
             let mut m = session.meta.lock().unwrap();
-            m.agent_info = init.get("agentInfo").cloned();
-            m.agent_capabilities = init.get("agentCapabilities").cloned();
+            m.agent_info = init.get("agentInfo").cloned().map(Into::into);
+            m.agent_capabilities = init.get("agentCapabilities").cloned().map(Into::into);
             m.steering = steering;
         }
         // What it says about asking before its tools, and whether acpmux believes it.
@@ -581,11 +589,11 @@ impl Hub {
         let codex_answer = session.codex_answer.lock().unwrap_or_else(|e| e.into_inner()).clone();
         // What the user had chosen before; replayed after load or new.
         let saved = session.meta();
+        let (id, ca) = (&session.id, &codex_answer);
         // A fresh OpenCode fork: its own agent forks the chat's agent session now
         // (`fork_own_process.rs`). One that fails starts a new session fed the fork's transcript.
         let own_fork = if existing.is_none() && session.agent_fork_parent().is_some() {
-            let mut params =
-                self.acp_params(&session.id, &meta, profile, None, &child, &codex_answer, &init);
+            let mut params = self.acp_params(id, &meta, profile, None, &child, ca, &init).await;
             attach_cloud_v2_chat_id(&mut params, &session.id, &family);
             self.fork_in_own_process(session, &child, params).await
         } else {
@@ -642,15 +650,8 @@ impl Hub {
                 if shows_replay && used_load {
                     super::load_history::collect(session);
                 }
-                let mut params = self.acp_params(
-                    &session.id,
-                    &meta,
-                    profile,
-                    Some(&sid),
-                    &child,
-                    &codex_answer,
-                    &init,
-                );
+                let mut params =
+                    self.acp_params(id, &meta, profile, Some(&sid), &child, ca, &init).await;
                 attach_cloud_v2_chat_id(&mut params, &session.id, &family);
                 session.loading.store(true, Ordering::SeqCst);
                 let res = if use_resume {
@@ -721,8 +722,7 @@ impl Hub {
         let loaded = forked_here || loaded;
         if !loaded {
             let had_history = session.read_meta(|m| m.agent_session_id.clone()).is_some();
-            let mut params =
-                self.acp_params(&session.id, &meta, profile, None, &child, &codex_answer, &init);
+            let mut params = self.acp_params(id, &meta, profile, None, &child, ca, &init).await;
             attach_cloud_v2_chat_id(&mut params, &session.id, &family);
             // The new session keeps cmux's rules, for a harness that takes them with it.
             let rules = crate::context_inventory::sends_session_rules(&params);
@@ -776,12 +776,15 @@ impl Hub {
                 session.mark_rehydrate();
             }
         }
-        // A guarded relay import may retire the source ACP id when its native agent files are
+        // A guarded relay import retires the source ACP id when its native agent files are
         // absent. Its carried choices still need replaying after the fresh session/new, just as
-        // they do for an ordinary respawn or fork.
+        // they do for an ordinary respawn or fork. The retired id says so: the person's own move
+        // is not `remote_origin`, so without it their model, effort and mode went back to the
+        // agent's defaults on the new machine.
         // A transcript fork has no agent session yet, but its first agent still inherits
         // its parent's settings; the same applies to a fork of that fork.
         let replays = saved.agent_session_id.is_some()
+            || !saved.retired_agent_session_ids.is_empty()
             || saved.fork_before.is_some()
             || saved.remote_origin
             || forked_here
@@ -879,7 +882,7 @@ impl Hub {
                 .request(method::SESSION_SET_MODEL, {
                     // A level the model lists on itself goes with it (`meta_effort.rs`).
                     let mut params = json!({"sessionId": sid, "modelId": model});
-                    if let Some(tier) = super::meta_effort::current(&saved) {
+                    if let Some(tier) = super::meta_effort::current(saved) {
                         params["_meta"] = json!({"reasoningEffort": tier});
                     }
                     params
@@ -889,12 +892,13 @@ impl Hub {
                 Ok(res) => {
                     let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(reported) = res.get("models").filter(|v| !v.is_null()) {
-                        meta.models = Some(reported.clone());
+                        meta.models = Some(reported.clone().into());
                     }
-                    if let Some(models) = meta.models.as_mut().and_then(Value::as_object_mut) {
+                    if let Some(models) = meta.models.as_deref_mut().and_then(Value::as_object_mut)
+                    {
                         models.insert("currentModelId".into(), json!(model));
                     } else {
-                        meta.models = Some(json!({"currentModelId": model}));
+                        meta.models = Some(json!({"currentModelId": model}).into());
                     }
                 }
                 Err(e) => {

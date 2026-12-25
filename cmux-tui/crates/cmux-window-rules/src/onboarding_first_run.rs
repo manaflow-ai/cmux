@@ -456,9 +456,12 @@ pub struct ProbeStep {
 pub enum ProbeAction {
     /// The daemon read no plan: the run fails.
     Fail,
-    /// Record the save's identity beside an existing tree, decide
-    /// `skip`/`in_use_before`, and tell the person when one was available.
-    Baseline { notice: bool },
+    /// Record the save's identity beside an existing tree when classic left
+    /// nothing to import, deciding `skip`/`in_use_before`. A classic save that
+    /// is there is never baselined: the baseline reads it `unchanged` on every
+    /// later launch, so its workspaces were never offered again and the person
+    /// was left with an empty list and one toast (upgrade feedback, 2026-12-16).
+    Baseline,
     /// Nothing to ask: record `seen` when this is first contact.
     Stop { record_seen: bool },
     /// Ask the person.
@@ -470,8 +473,8 @@ pub fn classic_probe(facts: &ProbeFacts) -> ProbeStep {
     let first_contact = facts.mode == Mode::Automatic && facts.ledger_none;
     let action = if facts.error {
         ProbeAction::Fail
-    } else if first_contact && !facts.first_workspace {
-        ProbeAction::Baseline { notice: facts.available }
+    } else if first_contact && !facts.first_workspace && !facts.available {
+        ProbeAction::Baseline
     } else if facts.mode == Mode::Manual || (facts.available && facts.skips == Some(false)) {
         ProbeAction::Confirm
     } else {

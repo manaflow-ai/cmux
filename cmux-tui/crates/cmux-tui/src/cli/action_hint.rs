@@ -7,8 +7,8 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use super::app_action_help::catalog;
 use super::OutputMode;
+use super::app_action_help::catalog;
 
 /// EX_USAGE: the words named an action, but not as a verb.
 pub(super) const EXIT_CODE: i32 = 64;

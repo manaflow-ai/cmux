@@ -163,4 +163,26 @@ CMUX_CODESIGN_TIMESTAMP_URL=none run 0 "" "$ROOT/scripts/codesign-retry.sh" --fo
   || fail "a direct signature failed"
 [[ "$(cat "$TMP/log")" == "--force --timestamp x" ]] || fail "\"none\" did not ask Apple directly: $(cat "$TMP/log")"
 
+# 11. Active CI signing keychain: pin --keychain to this job's own keychain when the caller did not
+#     pass --keychain and is not ad-hoc signing (--sign -), so packed sibling signing jobs never
+#     resolve each other's keychain from the shared user search list.
+kc_state="$TMP/kc-state"; kc_dir="$TMP/kc-dir"; mkdir -p "$kc_state" "$kc_dir"
+: > "$kc_state/cmux-signing-job-a.keychain.password"
+: > "$kc_dir/cmux-signing-job-a.keychain-db"
+CMUX_CODESIGN_TIMESTAMP_URL=none CMUX_SIGNING_KEYCHAIN_STATE_DIR="$kc_state" CMUX_KEYCHAIN_DIR="$kc_dir" \
+  run 0 "" "$ROOT/scripts/codesign-retry.sh" --force --timestamp --sign "Developer ID Application: Test" x >/dev/null 2>&1 \
+  || fail "active CI signing keychain call failed"
+[[ "$(cat "$TMP/log")" == "--keychain $kc_dir/cmux-signing-job-a.keychain-db --force --timestamp --sign Developer ID Application: Test x" ]] \
+  || fail "did not pin active CI signing keychain: $(cat "$TMP/log")"
+CMUX_CODESIGN_TIMESTAMP_URL=none CMUX_SIGNING_KEYCHAIN_STATE_DIR="$kc_state" CMUX_KEYCHAIN_DIR="$kc_dir" \
+  run 0 "" "$ROOT/scripts/codesign-retry.sh" --force --timestamp --keychain custom.keychain --sign "Developer ID Application: Test" x >/dev/null 2>&1 \
+  || fail "explicit --keychain call failed"
+[[ "$(cat "$TMP/log")" == "--force --timestamp --keychain custom.keychain --sign Developer ID Application: Test x" ]] \
+  || fail "explicit --keychain was overridden: $(cat "$TMP/log")"
+CMUX_CODESIGN_TIMESTAMP_URL=none CMUX_SIGNING_KEYCHAIN_STATE_DIR="$kc_state" CMUX_KEYCHAIN_DIR="$kc_dir" \
+  run 0 "" "$ROOT/scripts/codesign-retry.sh" --force --timestamp=none --sign - x >/dev/null 2>&1 \
+  || fail "ad-hoc --sign - call failed"
+[[ "$(cat "$TMP/log")" == "--force --timestamp=none --sign - x" ]] \
+  || fail "ad-hoc --sign - unexpectedly injected --keychain: $(cat "$TMP/log")"
+
 echo "codesign timestamp retry tests: ok"

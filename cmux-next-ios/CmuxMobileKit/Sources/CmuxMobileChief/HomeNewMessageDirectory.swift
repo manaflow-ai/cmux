@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxConversationCore
 import CmuxMobileAgentChat
 import CmuxMobileModel
@@ -306,7 +307,7 @@ final class HomeNewMessageDirectory: ConversationDirectory, ConversationComposeL
             return try JSONSerialization.data(withJSONObject: ["conversation": ["id": "conv_demo_\(op)_\(abs(key.hashValue) % 10_000)"]])
         }
         #endif
-        guard let cloud else { throw Self.refusal(String(localized: "Sign in to message people from your iPhone.")) }
+        guard let cloud else { throw Self.refusal(String(localized: "Sign in to message people from your \(CmuxMobileDevice.name).")) }
         do {
             return try await cloud.mutate(op, params: params, key: key)
         } catch let failure as AccountCloud.Failure {

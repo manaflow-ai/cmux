@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Reads a Chrome policy domain through CFPreferences, as Chrome does on
 /// macOS: a forced value (MDM profile, Chrome Enterprise cloud policy) is

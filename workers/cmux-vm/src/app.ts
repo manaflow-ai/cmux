@@ -155,7 +155,13 @@ export const makeWebHandler = (services: Layer.Layer<Services>, options: WebHand
       const declared = request.headers.get("content-length");
       if (declared !== null && Number(declared) > MAX_JSON_BODY_BYTES) return Promise.resolve(tooLarge());
       const method = request.method;
-      return web.handler(new Request(request.url, { method, headers: request.headers, body: capped(request.body, MAX_JSON_BODY_BYTES) }), context);
+      const cappedInit: RequestInit & { readonly duplex: "half" } = {
+        method,
+        headers: request.headers,
+        body: capped(request.body, MAX_JSON_BODY_BYTES),
+        duplex: "half",
+      };
+      return web.handler(new Request(request.url, cappedInit), context);
     }, options.apiVersions ?? API_VERSIONS),
   };
 };

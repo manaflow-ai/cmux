@@ -3,7 +3,7 @@
 // one document never draw each other's. A component reads its own view's value through
 // `PaneViewContext`; host code passes the view the event named. The null view is the page itself,
 // which is every page today (one chat a page), so a store behaves exactly as its module value did.
-import { createContext, useContext, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 
 /// The view a component's chat is: null for a page that holds one chat (today's pages).
 export const PaneViewContext = createContext<string | null>(null);
@@ -57,28 +57,28 @@ export function viewStore<T>(initial: T): ViewStore<T> {
   return {
     get,
     set(value, view = null) {
-      if (Object.is(get(view), value) && values.has(view)) return;
+      const changed = !Object.is(get(view), value);
+      if (!changed && values.has(view)) return;
       values.set(view, value);
-      wake(view);
+      if (changed) wake(view);
     },
     subscribe,
     drop(view) {
-      if (!values.delete(view)) return;
-      wake(view);
+      const changed = !Object.is(get(view), initial);
+      if (values.delete(view) && changed) wake(view);
     },
     reset() {
-      const views = [...values.keys()];
+      const views = [...values.keys()].filter((view) => !Object.is(get(view), initial));
       values.clear();
       for (const view of views) wake(view);
     },
     views: () => [...values.keys()],
     use() {
       const view = usePaneView();
-      return useSyncExternalStore(
-        (listener) => subscribe(listener, view),
-        () => get(view),
-        () => get(view),
-      );
+      // React resubscribes when its subscribe callback changes. Keep it stable until the view changes.
+      const listen = useCallback((listener: () => void) => subscribe(listener, view), [view]);
+      const read = useCallback(() => get(view), [view]);
+      return useSyncExternalStore(listen, read, read);
     },
   };
 }

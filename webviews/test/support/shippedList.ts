@@ -8,20 +8,40 @@
 // the window's storage is lent to it for as long as the list is named.
 
 const FLAG = "cmux.acpmux.anchoredList";
+const TANSTACK_FLAG = "cmux.acpmux.tanstackVirtual";
 
-/// Draws every transcript mounted from now on with the shipped list. Returns the restore: call it
-/// after the test's last unmount.
-export function drawShippedList(window: { localStorage: Storage }): () => void {
+type TranscriptList = "shipped" | "anchored";
+
+/// Draws one of the two pre-TanStack transcript implementations. TanStack Virtual is the product
+/// default now, so an anchored-list test must disable it explicitly instead of only setting the old
+/// anchored-list flag.
+function drawTranscriptList(window: { localStorage: Storage }, list: TranscriptList): () => void {
   const scope = globalThis as Record<string, unknown>;
   const had = "localStorage" in scope;
   const lent = scope.localStorage;
   if (lent !== window.localStorage) scope.localStorage = window.localStorage;
-  const before = window.localStorage.getItem(FLAG);
-  window.localStorage.setItem(FLAG, "0");
+  const before = new Map([FLAG, TANSTACK_FLAG].map((key) => [key, window.localStorage.getItem(key)] as const));
+  window.localStorage.setItem(FLAG, list === "anchored" ? "1" : "0");
+  // Both named fixtures need to bypass the native TanStack renderer. The shipped fixture also uses
+  // anchoredList=0, which is an older alias that disables TanStack, but keep this explicit for clarity.
+  window.localStorage.setItem(TANSTACK_FLAG, "0");
   return () => {
-    if (before === null) window.localStorage.removeItem(FLAG);
-    else window.localStorage.setItem(FLAG, before);
+    for (const [key, value] of before) {
+      if (value === null) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, value);
+    }
     if (!had) delete scope.localStorage;
     else scope.localStorage = lent;
   };
+}
+
+/// Draws every transcript mounted from now on with the shipped list. Returns the restore: call it
+/// after the test's last unmount.
+export function drawShippedList(window: { localStorage: Storage }): () => void {
+  return drawTranscriptList(window, "shipped");
+}
+
+/// Draws the anchored list (`list/AnchoredList.tsx`) rather than TanStack Virtual or the shipped list.
+export function drawAnchoredList(window: { localStorage: Storage }): () => void {
+  return drawTranscriptList(window, "anchored");
 }

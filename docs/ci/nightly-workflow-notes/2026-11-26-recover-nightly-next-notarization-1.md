@@ -1,6 +1,6 @@
 # 2026-11-26-recover-nightly-next-notarization-1
 
-Above `- &gh-app-token-read` (job `recover-nightly-next-notarization`) in `.github/workflows/nightly.yml`.
+Above `- &gh-app-token-read` (first in job `recover-nightly-next-notarization`, in `keep-published-dsyms` since 2026-12-15) in `.github/workflows/nightly.yml`.
 
 notarize-nightly-dmg.sh runs the bundle notice check after Apple
 accepts, and that check reads ghostty-next/build.zig.zon. Without the

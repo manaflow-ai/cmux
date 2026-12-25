@@ -9,6 +9,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import functools
+import multiprocessing
+import threading
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,11 +19,101 @@ sys.path.insert(0, HERE)
 import fuzz_model as model  # noqa: E402
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+_FORK_RESULTS = {}
+_FORK_CLASSES = {}
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(classes, max_workers: int = 8):
+    items = []
+    cls_map = {}
+    for cls in classes:
+        cls_map[cls.__name__] = cls
+        for name, val in sorted(cls.__dict__.items()):
+            if getattr(val, "_is_fork_case", False):
+                items.append((cls.__name__, name))
+    if not items:
+        return {}
+    prev_classes = dict(_FORK_CLASSES)
+    _FORK_CLASSES.update(cls_map)
+    try:
+        workers = min(_usable_cpus(), len(items), max_workers)
+        if (
+            workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_run_fork_case", None) is _run_fork_case
+        ):
+            try:
+                ctx = multiprocessing.get_context("fork")
+                pool = ctx.Pool(processes=workers)
+                try:
+                    out = pool.map(_run_fork_case, items)
+                    pool.close()
+                    pool.join()
+                except BaseException:
+                    pool.terminate()
+                    pool.join()
+                    raise
+                return dict(out)
+            except (OSError, ValueError):
+                pass
+        return dict(_run_fork_case(item) for item in items)
+    finally:
+        _FORK_CLASSES.clear()
+        _FORK_CLASSES.update(prev_classes)
+
+
+def setUpModule():
+    _FORK_RESULTS.update(_run_cases_in_fork_pool([GeneratorTests, HangPathTests, FinalVerdictTests, EndPhaseTests, EndPhaseFindingTests, EndSlotTests, ReviewGapTests, OmnibarTypingTests, OmnibarCapStreamTests], max_workers=8))
+
+
 class GeneratorTests(unittest.TestCase):
+    @_fork_case
     def test_same_seed_same_ops(self):
         self.assertEqual(model.generate(7, 200), model.generate(7, 200))
         self.assertNotEqual(model.generate(7, 200), model.generate(8, 200))
 
+    @_fork_case
     def test_ops_are_json_and_start_with_an_open(self):
         ops = model.generate(1, 300, "http://localhost:1", "fz1")
         self.assertEqual(len(ops), 300)
@@ -28,6 +121,7 @@ class GeneratorTests(unittest.TestCase):
         json.dumps(ops)
         self.assertTrue(all(op["op"] in model.WEIGHTS for op in ops))
 
+    @_fork_case
     def test_corpus_covers_every_category_the_row_names(self):
         categories = {op.get("category") for seed in range(40) for op in model.generate(seed, 200) if "category" in op}
         for wanted in ("local", "example", "malformed", "huge", "script", "internal", "file", "external", "idn"):
@@ -37,6 +131,7 @@ class GeneratorTests(unittest.TestCase):
                        "move_new_window", "devtools", "download", "kill_renderer", "crash_page"):
             self.assertIn(wanted, names)
 
+    @_fork_case
     def test_origin_placeholder_stays_until_the_op_runs(self):
         ops = model.generate(3, 200)
         local = [op["url"] for op in ops if op.get("category") == "local"]
@@ -281,6 +376,7 @@ class HangTests(unittest.TestCase):
 class HangPathTests(unittest.TestCase):
     """The driver's watchdog path end to end (its thread, the stacks, the verdict line, os._exit), with no app."""
 
+    @_fork_case
     def test_a_stuck_op_ends_the_run_with_a_hang_line_that_names_it(self):
         script = (
             "import sys, threading, time; sys.path.insert(0, %r)\n"
@@ -318,6 +414,7 @@ class FinalVerdictTests(unittest.TestCase):
     def verdicts(self, out):
         return [l for l in out.stdout.splitlines() if l.startswith("BROWSER-FUZZ-VERDICT ")]
 
+    @_fork_case
     def test_the_main_threads_verdict_never_follows_the_hang_verdict(self):
         # The watchdog's probe takes a while (the app is slow to answer); meanwhile the hung op returns and the main
         # thread reaches its own end-of-run verdict. The HANG verdict must be the only one, with its exit code.
@@ -340,10 +437,12 @@ class FinalVerdictTests(unittest.TestCase):
         self.assertEqual(out.returncode, 1)
         self.assertIn("BROWSER-FUZZ-FINDING ", out.stdout)
 
+    @_fork_case
     def test_a_dead_control_socket_is_no_answer(self):
         import browser_fuzz
         self.assertEqual(browser_fuzz.answers("/nonexistent/cmux-fuzz.sock", "system.ping", 1)[0], False)
 
+    @_fork_case
     def test_a_harness_hang_after_a_finding_keeps_the_finding(self):
         out = self.run_driver(
             "b.LIVE['findings'].append({'oracle': 'sad_tab', 'seed': 7})\n"
@@ -355,6 +454,7 @@ class FinalVerdictTests(unittest.TestCase):
         self.assertTrue(lines[0].startswith("BROWSER-FUZZ-VERDICT FAIL 1 finding(s) before HANG at op 3 back"), lines)
         self.assertEqual(out.returncode, 1)
 
+    @_fork_case
     def test_a_hang_during_a_shrink_prints_that_failure_unshrunk(self):
         out = self.run_driver(
             "b.LIVE['pending'] = {'oracle': 'lost_tab', 'seed': 9, 'ops': [{'op': 'open'}, {'op': 'close'}]}\n"
@@ -373,6 +473,7 @@ class EndPhaseTests(unittest.TestCase):
     printed nothing for 45 min. The op watchdog watched only ops; the end of a seed (a final probe of the app, its quit,
     the kill, the cleanup) had no deadline and no line."""
 
+    @_fork_case
     def test_an_end_phase_hang_names_its_step(self):
         line, finding = model.hang_verdict(368488418, 150, {"op": "end", "step": "quit"}, 181,
                                            app_alive=True, ping_answered=False, main_stall_ms=5000.0)
@@ -386,6 +487,7 @@ class EndPhaseTests(unittest.TestCase):
             self.assertTrue(line.startswith(f"NOVERDICT HANG in end:{step} after 181 s (seed 368488418)"), line)
             self.assertIn("harness", line)
 
+    @_fork_case
     def test_the_end_of_a_seed_is_watched_and_announced(self):
         # run_ops with a stand-in Session whose close never returns: the run must end with a HANG verdict that names
         # the end step, and print a line for each end step it reached.
@@ -442,6 +544,7 @@ class EndPhaseFindingTests(unittest.TestCase):
         script = (self.STANDIN % HERE) + body
         return subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
 
+    @_fork_case
     def test_an_end_probe_no_answer_keeps_every_op_that_ran(self):
         out = self.run_standin(
             "S.run_op = lambda self, op, index: None\n"
@@ -453,6 +556,7 @@ class EndPhaseFindingTests(unittest.TestCase):
             "print('RESULT', failure.oracle, failure.op_index, failure.extra.get('phase'))\n")
         self.assertIn("RESULT no_answer 2 end:probe", out.stdout, out.stdout + out.stderr)
 
+    @_fork_case
     def test_a_hang_in_an_end_step_after_a_failure_keeps_that_failure(self):
         out = self.run_standin(
             "def op(self, op, index):\n"
@@ -483,6 +587,7 @@ class EndSlotTests(unittest.TestCase):
     def lines(self, out, head):
         return [l for l in out.stdout.splitlines() if l.startswith(head)]
 
+    @_fork_case
     def test_an_already_reported_failure_is_not_printed_again_by_a_later_hang(self):
         out = self.run_standin(
             "rec = {'target': 'browser', 'oracle': 'app_crash', 'detail': 'the app process 1 ended', 'extra': {}, 'seed': 1}\n"
@@ -502,6 +607,7 @@ class EndSlotTests(unittest.TestCase):
         self.assertEqual(len(verdicts), 1, out.stdout + out.stderr)
         self.assertTrue(verdicts[0].startswith("BROWSER-FUZZ-VERDICT FAIL 1 finding(s) before HANG in end:kill"), verdicts)
 
+    @_fork_case
     def test_a_shrink_replays_own_failure_does_not_replace_the_failure_being_shrunk(self):
         out = self.run_standin(
             "b.LIVE['pending'] = {'target': 'browser', 'oracle': 'app_crash', 'detail': 'the app process 1 ended',"
@@ -635,6 +741,7 @@ class ReviewGapTests(unittest.TestCase):
     def found(self, out):
         return [l for l in out.stdout.splitlines() if l.startswith("BROWSER-FUZZ-FINDING ")]
 
+    @_fork_case
     def test_a_download_op_reads_its_own_row(self):
         rows = [{"filename": "fz5-12-a.bin", "status": "finished"}, {"filename": "fz5-123456-b.bin", "status": "finished"}]
         self.assertEqual(model.download_row(rows, "fz5-12")["filename"], "fz5-12-a.bin")
@@ -649,6 +756,7 @@ class ReviewGapTests(unittest.TestCase):
         self.assertEqual(model.download_row([{"destination": "/Users/x/fz5-12-../fuzz-escape.bin"}], "fz5-12")["destination"],
                          "/Users/x/fz5-12-../fuzz-escape.bin")
 
+    @_fork_case
     def test_a_hang_during_a_shrink_keeps_the_seeds_waiting_stalls(self):
         out = self.run_standin(
             "b.LIVE['pending'] = {'target': 'browser', 'oracle': 'app_crash', 'detail': 'the app process 1 ended', 'extra': {}, 'seed': 4}\n"
@@ -660,6 +768,7 @@ class ReviewGapTests(unittest.TestCase):
         oracles = sorted(json.loads(l.split(' ', 1)[1])["oracle"] for l in self.found(out))
         self.assertEqual(oracles, ["app_crash", "stall"], out.stdout + out.stderr)
 
+    @_fork_case
     def test_a_hang_during_an_op_of_a_bench_seed_prints_its_stalls(self):
         out = self.run_standin(
             "O.build_config = 'bench'\n"
@@ -675,6 +784,7 @@ class ReviewGapTests(unittest.TestCase):
         oracles = [json.loads(l.split(' ', 1)[1])["oracle"] for l in self.found(out)]
         self.assertIn("stall", oracles, out.stdout + out.stderr)
 
+    @_fork_case
     def test_a_stop_right_after_the_end_steps_keeps_the_seeds_failure(self):
         out = self.run_standin(
             "def crash(self, op, index): raise b.Failure('app_crash', 'the app process 1 ended', index)\n"
@@ -688,6 +798,7 @@ class ReviewGapTests(unittest.TestCase):
         self.assertTrue(verdicts and verdicts[0].startswith("BROWSER-FUZZ-VERDICT FAIL 1 finding(s) before the run was stopped"),
                         out.stdout + out.stderr)
 
+    @_fork_case
     def test_queued_failures_are_reported_in_order_and_taken_once(self):
         import browser_fuzz
         taken = []
@@ -745,6 +856,7 @@ class OmnibarTypingTests(unittest.TestCase):
     a 200,015-character URL was 200,015 keystrokes in one main-actor call and the socket gave no answer in 30 s. A
     person pastes such a URL as one insert; the fuzz types at most OMNIBAR_TYPE_MAX characters."""
 
+    @_fork_case
     def test_typed_omnibar_text_is_capped_and_the_random_stream_is_unchanged(self):
         for seed in range(200):
             ops = model.generate(seed, 150, "http://localhost:1", f"fz{seed:x}")
@@ -767,6 +879,7 @@ class OmnibarCapStreamTests(unittest.TestCase):
     above every other typed entry so no op changes meaning; and short enough that typing it in one main-actor call
     (debug.omnibar_type types per character) stays under the stall limit on a bench build."""
 
+    @_fork_case
     def test_the_cap_changes_only_huge_typed_urls(self):
         from unittest import mock
         for seed in list(range(120)) + [368488420]:
@@ -781,6 +894,7 @@ class OmnibarCapStreamTests(unittest.TestCase):
                 self.assertEqual({k: v for k, v in a.items() if k != "url"}, {k: v for k, v in b.items() if k != "url"})
                 self.assertTrue(b["url"].startswith(a["url"]))
 
+    @_fork_case
     def test_the_cap_is_above_every_non_huge_typed_entry_and_at_most_400(self):
         longest = max(len(op["url"]) for seed in range(300) for op in model.generate(seed, 150)
                       if op["op"] == "omnibar" and op["category"] != "huge")

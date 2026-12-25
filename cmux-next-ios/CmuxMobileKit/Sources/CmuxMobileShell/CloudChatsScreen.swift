@@ -1,10 +1,12 @@
 #if os(iOS)
+import CmuxAgentBrands
 import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileLive
 import CmuxMobileNotifications
 import CmuxSpinner
 import SwiftUI
+import UIKit
 
 /// Native navigation over the paired Mac's Cloud directory. Chat rendering and
 /// interaction remain the existing AgentChatScreen and AcpmuxSessionSource.
@@ -232,6 +234,8 @@ struct CloudMachineChatsScreen: View {
     @State private var selectedSession: String?
     @State private var refresh = 0
     @State private var connectingSince = Date.now
+    /// The toolbar's trio image is drawn for the scheme the bar shows in.
+    @Environment(\.colorScheme) private var colorScheme
     /// The relay was not ready within `cloudConnectBudget`.
     @State private var timedOut = false
     @State private var openedPreferred = false
@@ -271,7 +275,19 @@ struct CloudMachineChatsScreen: View {
                 Button("Reconnect", systemImage: "arrow.clockwise") { refresh += 1 }
             }
             ToolbarItem(placement: .primaryAction) {
-                Button("New Chat", systemImage: "square.and.pencil") { startChat() }
+                Button { startChat() } label: {
+                    // The person's most used agents' trio, as on every New Agent Chat button; a
+                    // toolbar flattens its items' views, so the trio is an image.
+                    Label {
+                        Text("New Chat")
+                    } icon: {
+                        if let trio = AgentTrio(NewChatTrios.shared.agents(mac: macID)).uiImage(size: 15, dark: colorScheme == .dark) {
+                            Image(uiImage: trio)
+                        } else {
+                            Image(systemName: "square.and.pencil")
+                        }
+                    }
+                }
                     .disabled(starting || relay?.hub.isReady != true)
                     .accessibilityIdentifier("cloudChats.new")
             }

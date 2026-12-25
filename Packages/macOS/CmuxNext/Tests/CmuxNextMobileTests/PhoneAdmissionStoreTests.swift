@@ -33,14 +33,15 @@ struct PhoneAdmissionStoreTests {
         await #expect(throws: (any Error).self) {
             try await store.change(for: "one", generation: generation) { $0.approve(Self.phone, at: Date()) }
         }
-        // The person's own sign-out forgets the phones (a session that ends by itself keeps them:
-        // CmuxNextMobileHostTests' PairedPhonesStayTrustedTests).
-        store.forgetForSignOut()
+        // The person's own sign-out trusts nothing while signed out and keeps the phones for the same
+        // account (Aziz, 2026-12-17; CmuxNextMobileHostTests' PairedPhonesStayTrustedTests).
+        store.revokeForSignOut()
+        #expect(store.current == nil && !store.trusts(Self.phone))
         store.select(userID: nil)
         #expect(store.current == nil && !store.trusts(Self.phone))
         store.select(userID: "one")
         await store.reload()
-        #expect(!store.trusts(Self.phone))
+        #expect(store.trusts(Self.phone))
     }
 
     @Test func failedSaveAndCorruptFileGrantNothing() async throws {

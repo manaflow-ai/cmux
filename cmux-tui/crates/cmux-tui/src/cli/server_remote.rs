@@ -27,7 +27,8 @@ use std::io::{BufRead as _, IsTerminal as _, Write as _};
 use serde_json::{Value, json};
 
 /// The installer, the same file cmux.com serves as `/tui/install-static.sh`.
-const INSTALLER: &str = include_str!("../../../../../web/public/tui/install-static.sh");
+static INSTALLER: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../../web/public/tui/install-static.sh"));
 /// Where `cmux server install` puts the session daemon's binary there.
 const REMOTE_BINARY: &str = "$HOME/.local/bin/cmux-tui";
 
@@ -381,7 +382,8 @@ fn install(request: &Request, steps: &mut Steps) -> i32 {
         steps.say("cmux server: nothing changed");
         return 4;
     }
-    let code = run(&argv, Some(INSTALLER), steps.json);
+    let installer = INSTALLER.inflate();
+    let code = run(&argv, Some(&installer), steps.json);
     steps.record("install", &shown(&argv), code);
     if code != Some(0) {
         let hint = if matches!(target, Build::Commit(_)) {

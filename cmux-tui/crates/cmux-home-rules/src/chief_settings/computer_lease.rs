@@ -257,8 +257,7 @@ pub fn in_use(last_automated_ms: Option<i64>, now_ms: i64) -> bool {
 
 /// `noteInput`'s match: the human-held machine whose id equals `raw` ignoring case.
 pub fn input_match<'a>(raw: &str, held: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
-    let id = raw.to_lowercase();
-    held.into_iter().find(|machine| machine.to_lowercase() == id)
+    held.into_iter().find(|machine| crate::compose::text::case_equal(machine, raw))
 }
 
 /// `apply(agent:state:)`: whether the Worker's answer replaces the known lease. Its since_ms only

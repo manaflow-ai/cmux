@@ -71,7 +71,7 @@ impl AuthDatabase {
         // before creating identity.json. A crash cannot leave a directory that
         // a retry mistakes for unfenced legacy authorization state.
         let persisted = load_auth_state(&state_path, load_mode)?;
-        let identity = load_or_create_identity(&state_dir.join("identity.json"))?;
+        let identity = load_or_create_identity(&state_dir.join("identity.json"), None)?;
         let (revocation_tx, _) = watch::channel(persisted.revocation_generation);
         let persistence =
             Arc::new(PersistenceCoordinator::new(state_path, persisted.revision, state_lease)?);

@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+public import CmuxNextDesignTokens
 
 /// How the titlebar Back / Forward right-click list is laid out (Debug Settings
 /// `history.menuLayout`, plans/cmux-next/history.md 4.2c).

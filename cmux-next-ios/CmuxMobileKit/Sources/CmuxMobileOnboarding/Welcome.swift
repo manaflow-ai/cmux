@@ -49,6 +49,7 @@ public struct WelcomeView: View {
     @ScaledMetric(relativeTo: .headline) private var scaledIcon: CGFloat = 18
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// `playsLaunchIntro`: the welcome replaces the launch screen (cold launch);
     /// false after sign-out, where the root crossfades it in, settled.
@@ -110,6 +111,9 @@ public struct WelcomeView: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
+            // Keep the sign-in rows near the wordmark on tall tablets. The launch
+            // mark still uses the whole window and accessibility sizes can scroll.
+            .frame(maxHeight: UIDevice.current.userInterfaceIdiom == .pad && !dynamicTypeSize.isAccessibilitySize ? 620 : nil)
             launchMark(t: rawT)
         }
         .onChange(of: scenePhase, initial: true) { _, _ in startIntroIfReady() }
@@ -207,7 +211,7 @@ public struct WelcomeView: View {
         let apple = BuildCapabilities.current.appleSignIn
         let icon = min(scaledIcon, 28)
         // One container so the rows' glass samples together; spacing 0 keeps them apart.
-        return GlassEffectContainer(spacing: 0) {
+        return cmuxMobileGlassContainer(spacing: 0) {
             VStack(spacing: theme.metrics.ctaWelcomeGap) {
                 if apple {
                     ProviderButton(title: "Continue with Apple", isPrimary: true, isBusy: auth.busyProvider == .apple, signInBusy: auth.isBusy) {
@@ -353,7 +357,7 @@ private final class WelcomeIntroClock {
     }
 }
 
-/// The cmux chevron: the chevron layer of the app icon (`AppIcon.icon`), the
+/// The cmux chevron: the app icon's flat artwork (`design/cmux-icon-chevron.png`), the
 /// image the launch screen shows (`LaunchMark`, written by
 /// `scripts/generate-launch-mark.swift`), glow included. The image is
 /// `imageHeight` points tall with its solid chevron `imageChevronHeight` tall
@@ -437,12 +441,12 @@ private struct ProviderGlass: ViewModifier {
     func body(content: Content) -> some View {
         if isPrimary {
             content
-                .buttonStyle(.glassProminent)
+                .cmuxMobileGlassButtonStyle(prominent: true)
                 .tint(theme.colors.neutralAccent.color)
         } else if #available(iOS 26.1, *) {
             content.buttonStyle(GlassButtonStyle(.regular.tint(theme.colors.fill.color)))
         } else {
-            content.buttonStyle(.glass)
+            content.cmuxMobileGlassButtonStyle()
         }
     }
 }

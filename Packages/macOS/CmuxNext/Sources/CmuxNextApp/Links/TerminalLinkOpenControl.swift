@@ -30,9 +30,9 @@ import CmuxNextSettings
 enum TerminalLinkOpenControl {
     static let parameters: Set<String> = ["url", "callers", "terminal_id", "caller", "focus", "target", "origin", "after"]
 
-    static func methods(services: AppServices) -> [ControlMethod] {
+    static func methods(services: AppServices, router: ControlRouter? = nil) -> [ControlMethod] {
         [
-            .offeringLinkToPhone("browser.open_link", parameters: parameters, daemon: services.daemon) { [weak services] call in
+            .offeringLinkToPhone("browser.open_link", parameters: parameters, daemon: services.daemon) { [weak services, weak router] call in
                 let params = call.params
                 if let unknown = params.keys.sorted().first(where: { !parameters.contains($0) }) {
                     throw ControlError.invalidParams("browser.open_link does not take params.\(unknown)")
@@ -60,10 +60,10 @@ enum TerminalLinkOpenControl {
                     reply["rule"] = .number(Double(rule))
                     reply["rule_text"] = .string(setting.rules[rule].text)
                 }
+                if let agent = BrowserAgentSignedOut(call) { return try agent.openLink(url, call: call, terminal: terminal, terminalSource: terminalSource, background: background, browserEnabled: LinkRouter.shared.routing().browserEnabled, router: router, reply: reply) }
                 switch decision.target {
                 case .cmux:
-                    guard let opened = LinkRouter.shared.openTerminalLink(url, terminal: terminal, source: try call.linkSourceTab(terminal: terminal, tab: terminalSource), explicit: explicit,
-                                                                          background: background) else {
+                    guard let opened = LinkRouter.shared.openTerminalLink(url, terminal: terminal, source: try call.linkSourceTab(terminal: terminal, tab: terminalSource), explicit: explicit, background: background) else {
                         throw ControlError(code: "not_found", message: "params.terminal_id names no open terminal; nothing was opened")
                     }
                     reply["opened_in"] = .string(opened == .system ? "system" : "cmux")

@@ -245,11 +245,15 @@ pub fn plan(root: &Path, options: &Options) -> Plan {
             }
         }
     };
+    let deadline = Instant::now() + crate::inventory::DATA_WALK;
     for c in &candidates {
         let (bytes, _) = measure(&root.join(c), &mut walk);
         checkout_bytes = checkout_bytes.saturating_add(bytes);
         let has_tracked = tracked.iter().any(|t| t.starts_with(&format!("{c}/")) || t == c);
-        if ignored.contains(c) && !has_tracked {
+        if ignored.contains(c)
+            && !has_tracked
+            && crate::repository_boundary::check(root, &root.join(c), deadline).is_ok()
+        {
             items.push(Item { path: root.join(c), bytes, why: Why::BuildOutput });
         }
     }

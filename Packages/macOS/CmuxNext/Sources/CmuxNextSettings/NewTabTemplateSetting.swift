@@ -1,7 +1,11 @@
-/// Which New Tab page template shows (cx-yabk, plans/cmux-next/new-tab-templates.md), set in
-/// Settings. Terminal is no page: a person's New Tab opens a terminal instead (the page, opened another way, draws the default screen).
+/// The person's work style, saved as the New Tab page template (cx-yabk, plans/cmux-next/new-tab-templates.md):
+/// Settings > General > Workflow (GUI or Terminals) and the first run's Make cmux Yours (Agents First or
+/// Terminal First). GUI is Minimal: Cmd-T and Cmd-N open the New Tab page. Terminals is Terminal, no page:
+/// a person's New Tab opens a terminal instead, and Cmd-N a workspace with a terminal (cmux-app-workspace-creation
+/// `NewWorkspaceFacts.terminal_first`). The page, opened another way, draws the default screen.
 ///
-/// cmux ships Minimal and Classic (and Terminal). The Cards, Default, Threads and Console pages no
+/// cmux ships Minimal and Terminal. Classic (the Terminal | Browser | Agent page) no longer ships
+/// (Lucas 2026-12-16: "just have terminals and agents"). The Cards, Default, Threads and Console pages no
 /// longer ship (Leo 2026-11-18: "The templates should be like the customixastikms api you can build
 /// them i don't think they should ship as is"): each is a template a person builds and edits
 /// (skills/cmux-customization/templates/newtab-*, a `cmux.newtab/1` page picked with
@@ -21,7 +25,7 @@ public nonisolated enum NewTabTemplate: String, Sendable, Hashable, CaseIterable
     case threads
     /// Retired: now the `newtab-console` template a person builds. Loads as Minimal.
     case console
-    /// The Terminal | Browser | Agent page.
+    /// Retired: the Terminal | Browser | Agent page. Loads as Minimal.
     case classic
     /// Terminal-first (picked at the first run, cmux#48416): a person's New Tab (Cmd-T) opens a
     /// terminal (cmux-window-rules `tabs::new_tab_kind`), and splits keep the terminal.
@@ -30,8 +34,8 @@ public nonisolated enum NewTabTemplate: String, Sendable, Hashable, CaseIterable
     /// A template cmux no longer ships: a saved one loads as Minimal, and no page or Settings write saves it.
     public var isRetired: Bool {
         switch self {
-        case .cards, .default, .composer, .threads, .console: true
-        case .minimal, .classic, .terminal: false
+        case .cards, .default, .composer, .threads, .console, .classic: true
+        case .minimal, .terminal: false
         }
     }
 
@@ -39,8 +43,8 @@ public nonisolated enum NewTabTemplate: String, Sendable, Hashable, CaseIterable
     public var shipped: NewTabTemplate { isRetired ? .minimal : self }
 }
 
-/// `tabs.newTabTemplate` in cmux.json. Unset is nil (the page then shows ``fallback``, Minimal, unless
-/// the Debug Settings design tunable picks Classic); a bad value is nil plus a diagnostic.
+/// `tabs.newTabTemplate` in cmux.json. Unset is nil (the page then shows ``fallback``, Minimal); a bad
+/// value is nil plus a diagnostic.
 nonisolated extension NewTabTemplate {
     static func parse(_ root: JSONValue) -> (NewTabTemplate?, SettingsDiagnostic?) {
         guard let value = root.value(at: configPath) else { return (nil, nil) }

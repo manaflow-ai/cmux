@@ -15,10 +15,13 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import multiprocessing
+import os
 import random
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -110,18 +113,106 @@ def run(path: Path, *extra: str) -> tuple[int, dict]:
     return proc.returncode, json.loads(report.read_text())
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class SeededRecordings(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is SeededRecordings:
+            _ensure_fork_pool()
+
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
         self.screen = Screen()
 
     def tearDown(self) -> None:
-        self.tmp.cleanup()
+        if hasattr(self, "tmp"):
+            self.tmp.cleanup()
 
     def kinds(self, report: dict) -> list[str]:
         return [e["kind"] for e in report["events"]]
 
+    @_fork_case("SeededRecordings")
     def test_rows_pushed_down_by_a_banner_fail_as_one_jump(self) -> None:
         still = self.screen.frame()
         pushed = self.screen.frame(push_from=64, push=24)
@@ -134,6 +225,7 @@ class SeededRecordings(unittest.TestCase):
         self.assertEqual(jumps[0]["frame"], 20)
         self.assertEqual(report["counts"]["jump"], 1)
 
+    @_fork_case("SeededRecordings")
     def test_a_card_pushed_sideways_fails_as_a_jump(self) -> None:
         before = self.screen.frame(card=True)
         after = self.screen.frame(card=True, card_dx=30)
@@ -144,11 +236,13 @@ class SeededRecordings(unittest.TestCase):
         self.assertEqual(len(jumps), 1, report["events"])
         self.assertEqual((jumps[0]["dx"], jumps[0]["dy"]), (30, 0))
 
+    @_fork_case("SeededRecordings")
     def test_a_still_screen_passes(self) -> None:
         path = write_y4m(self.dir / "still.y4m", [self.screen.frame()] * 30)
         code, report = run(path)
         self.assertEqual((code, report["events"]), (0, []))
 
+    @_fork_case("SeededRecordings")
     def test_content_that_arrives_in_place_is_no_jump(self) -> None:
         path = write_y4m(self.dir / "arrive.y4m",
                          [self.screen.frame()] * 15 + [self.screen.frame(extra_line=True)] * 15)
@@ -156,6 +250,7 @@ class SeededRecordings(unittest.TestCase):
         self.assertNotIn("jump", self.kinds(report), report["events"])
         self.assertEqual(code, 0, report["events"])
 
+    @_fork_case("SeededRecordings")
     def test_a_card_that_glides_is_reported_and_passes(self) -> None:
         frames = [self.screen.frame(card=True)] * 10
         frames += [self.screen.frame(card=True, card_dx=3 * k) for k in range(1, 17)]
@@ -166,6 +261,7 @@ class SeededRecordings(unittest.TestCase):
         self.assertIn("glide", self.kinds(report))
         self.assertNotIn("jump", self.kinds(report))
 
+    @_fork_case("SeededRecordings")
     def test_a_blink_still_fails(self) -> None:
         still, lit = self.screen.frame(), self.screen.frame(blink=True)
         path = write_y4m(self.dir / "blink.y4m", [still] * 10 + [lit] * 2 + [still] * 10)
@@ -174,6 +270,7 @@ class SeededRecordings(unittest.TestCase):
         self.assertIn("blink", self.kinds(report))
         self.assertNotIn("jump", self.kinds(report))
 
+    @_fork_case("SeededRecordings")
     def test_a_jump_in_a_30_fps_capture_is_still_one_jump(self) -> None:
         still = self.screen.frame()
         pushed = self.screen.frame(push_from=108, push=16)
@@ -183,6 +280,7 @@ class SeededRecordings(unittest.TestCase):
         self.assertEqual(report["counts"]["jump"], 1, report["events"])
         self.assertEqual(report["events"][0]["ms"], 333)
 
+    @_fork_case("SeededRecordings")
     def test_a_scaled_crop_reads_the_move_in_source_pixels(self) -> None:
         # 768 wide: twice the analysed width, so a 24 px push reads as 12 analysed px and is reported as 24 again.
         global W, H
@@ -201,19 +299,28 @@ class SeededRecordings(unittest.TestCase):
 
 
 class Flashes(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is Flashes:
+            _ensure_fork_pool()
+
     """The flash class of docs/cmux-next/spurious-ui.md: something drawn and then gone again, the screen as it was."""
 
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
         self.screen = Screen()
 
     def tearDown(self) -> None:
-        self.tmp.cleanup()
+        if hasattr(self, "tmp"):
+            self.tmp.cleanup()
 
     def flashes(self, report: dict) -> list[dict]:
         return [e for e in report["events"] if e["kind"] == "flash"]
 
+    @_fork_case("Flashes")
     def test_a_notice_shown_for_a_second_fails_as_one_flash(self) -> None:
         still, shown = self.screen.frame(), self.screen.frame(notice=True)
         path = write_y4m(self.dir / "notice.y4m", [still] * 20 + [shown] * 60 + [still] * 20)
@@ -226,6 +333,7 @@ class Flashes(unittest.TestCase):
         self.assertTrue(box[0] <= 250 and box[2] >= 370 and box[1] <= 205 and box[3] >= 229, box)
         self.assertEqual([e["kind"] for e in report["events"]], ["flash"])
 
+    @_fork_case("Flashes")
     def test_a_spinner_for_a_load_that_was_already_done_fails_as_a_flash(self) -> None:
         still = self.screen.frame()
         spinning = [self.screen.frame(spinner=k // 4) for k in range(48)]
@@ -235,6 +343,7 @@ class Flashes(unittest.TestCase):
         self.assertEqual(len(self.flashes(report)), 1, report["events"])
         self.assertEqual(self.flashes(report)[0]["duration_ms"], 800)
 
+    @_fork_case("Flashes")
     def test_a_banner_that_pushes_rows_and_goes_is_a_flash_and_two_jumps(self) -> None:
         still, pushed = self.screen.frame(), self.screen.frame(push_from=64, push=24)
         path = write_y4m(self.dir / "pushback.y4m", [still] * 20 + [pushed] * 90 + [still] * 20)
@@ -243,12 +352,14 @@ class Flashes(unittest.TestCase):
         self.assertEqual(report["counts"]["flash"], 1, report["events"])
         self.assertEqual(report["counts"]["jump"], 2, report["events"])
 
+    @_fork_case("Flashes")
     def test_a_notice_that_stays_is_lasting_state_and_passes(self) -> None:
         path = write_y4m(self.dir / "stays.y4m",
                          [self.screen.frame()] * 20 + [self.screen.frame(notice=True)] * 240)
         code, report = run(path)
         self.assertEqual((code, report["events"]), (0, []))
 
+    @_fork_case("Flashes")
     def test_a_notice_for_a_real_five_second_outage_passes(self) -> None:
         still, shown = self.screen.frame(), self.screen.frame(notice=True)
         path = write_y4m(self.dir / "outage.y4m", [still] * 20 + [shown] * 300 + [still] * 20)
@@ -257,12 +368,14 @@ class Flashes(unittest.TestCase):
         code, report = run(path, "--flash-ms", "6000")
         self.assertEqual(report["counts"]["flash"], 1, "--flash-ms widens the window")
 
+    @_fork_case("Flashes")
     def test_content_replaced_for_good_is_no_flash(self) -> None:
         path = write_y4m(self.dir / "replaced.y4m",
                          [self.screen.frame()] * 20 + [self.screen.frame(replaced=True)] * 100)
         code, report = run(path)
         self.assertEqual(self.flashes(report), [], report["events"])
 
+    @_fork_case("Flashes")
     def test_a_blinking_caret_is_no_flash(self) -> None:
         frames = []
         for k in range(8):
@@ -271,6 +384,7 @@ class Flashes(unittest.TestCase):
         code, report = run(path)
         self.assertEqual((code, report["events"]), (0, []))
 
+    @_fork_case("Flashes")
     def test_a_two_frame_blink_stays_a_blink(self) -> None:
         still, lit = self.screen.frame(), self.screen.frame(blink=True)
         path = write_y4m(self.dir / "blink2.y4m", [still] * 10 + [lit] * 2 + [still] * 10)
@@ -280,8 +394,14 @@ class Flashes(unittest.TestCase):
 
 
 class Report(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is Report:
+            _ensure_fork_pool()
+
     """recording-shifts-report.py: one row per recording, a JSON beside each, exit 0 whatever it finds."""
 
+    @_fork_case("Report")
     def test_rows_count_the_planted_jump_and_never_fail_the_run(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "media" / "after"
@@ -300,6 +420,9 @@ class Report(unittest.TestCase):
             self.assertIn("not read", next(v for k, v in rows.items() if k.endswith("broken.mov")))
             self.assertEqual(json.loads((folder / "banner.y4m.shifts.json").read_text())["counts"]["jump"], 1)
             self.assertEqual(summary.read_text().strip(), proc.stdout.strip())
+
+
+_FORK_CLASSES.update({"SeededRecordings": SeededRecordings, "Flashes": Flashes, "Report": Report})
 
 
 if __name__ == "__main__":

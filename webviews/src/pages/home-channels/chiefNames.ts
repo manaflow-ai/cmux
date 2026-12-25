@@ -4,7 +4,6 @@
 // composer's level names ("xhigh" is "Extra High").
 import { agentName } from "../../agent-session/acpmux/agents";
 import { modelIdName } from "../../agent-session/acpmux/defaultChoice";
-import { BUNDLED_MODEL_CATALOG } from "../../agent-session/acpmux/bundledModelCatalog";
 import type { HomeChiefBackend } from "./types";
 
 type Text = { t: (key: string) => string; format: (key: string, ...args: string[]) => string };
@@ -15,6 +14,26 @@ const EXTRA_EFFORTS: Record<string, string> = {
   minimal: "Minimal",
   ultra: "Ultra",
 };
+// Exact harness id -> display name map from web/data/model-catalog/snapshot.json. Tested verbatim
+// against snapshot.json in test/home-channels-model-catalog-lazy.test.ts so home-channels avoids
+// statically bundling the 251 kB catalog snapshot on startup.
+export const BUNDLED_HARNESS_NAMES: Readonly<Record<string, string>> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+  pi: "Pi",
+  "vercel-ai-gateway": "Vercel AI Gateway",
+  gemini: "Gemini CLI",
+  prime: "Prime Intellect",
+  omp: "oh-my-pi",
+  grok: "Grok",
+  cursor: "Cursor",
+  hermes: "Hermes Agent",
+  deepseek: "DeepSeek",
+  openclaw: "OpenClaw",
+  kiro: "Kiro",
+};
+
 const KNOWN_BACKEND_NAMES: Record<string, string> = {
   unii: "UniiChat",
   antigravity: "Antigravity",
@@ -27,25 +46,41 @@ export function chiefBackendDisplayName(id: string, givenName?: string): string 
   const trimmed = givenName?.trim();
   const normalized = id.trim().toLowerCase();
   if (trimmed && trimmed.toLowerCase() !== normalized) return trimmed;
-  const catalog = BUNDLED_MODEL_CATALOG.harnesses.find((entry) => entry.id === normalized);
-  if (catalog?.name) return catalog.name;
+  if (Object.hasOwn(BUNDLED_HARNESS_NAMES, normalized)) return BUNDLED_HARNESS_NAMES[normalized]!;
   if (Object.hasOwn(KNOWN_BACKEND_NAMES, normalized)) return KNOWN_BACKEND_NAMES[normalized]!;
   return agentName(id, trimmed);
 }
 
 const MODEL_PROVIDER_PREFIX =
   /^(?:claude(?:\s+code)?|anthropic|codex|openai|gemini(?:\s+cli)?|google|opencode|grok(?:\s+build)?)\s+/i;
+const HARNESS_PREFIX_CACHE_LIMIT = 64;
+const HARNESS_PREFIX_PATTERNS = new Map<string, RegExp>();
+
+function harnessPrefixPattern(harness: string): RegExp {
+  const existing = HARNESS_PREFIX_PATTERNS.get(harness);
+  if (existing !== undefined) {
+    HARNESS_PREFIX_PATTERNS.delete(harness);
+    HARNESS_PREFIX_PATTERNS.set(harness, existing);
+    return existing;
+  }
+  const escaped = harness.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`^${escaped}\\s+`, "i");
+  if (HARNESS_PREFIX_PATTERNS.size >= HARNESS_PREFIX_CACHE_LIMIT) {
+    const oldest = HARNESS_PREFIX_PATTERNS.keys().next().value;
+    if (oldest !== undefined) HARNESS_PREFIX_PATTERNS.delete(oldest);
+  }
+  HARNESS_PREFIX_PATTERNS.set(harness, pattern);
+  return pattern;
+}
 
 /** Strips redundant provider/harness prefixes from a model display name ("Claude Opus 5.5" -> "Opus 5.5"). */
 export function chiefShortModelName(name: string, harnessName?: string): string {
   const trimmed = name.trim();
   if (!trimmed) return trimmed;
-  if (harnessName) {
-    const escaped = harnessName.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (escaped) {
-      const stripped = trimmed.replace(new RegExp(`^${escaped}\\s+`, "i"), "").trim();
-      if (stripped && stripped !== trimmed) return stripped;
-    }
+  const harness = harnessName?.trim();
+  if (harness) {
+    const stripped = trimmed.replace(harnessPrefixPattern(harness), "").trim();
+    if (stripped && stripped !== trimmed) return stripped;
   }
   const stripped = trimmed.replace(MODEL_PROVIDER_PREFIX, "").trim();
   return stripped || trimmed;

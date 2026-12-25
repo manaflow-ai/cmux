@@ -402,6 +402,7 @@ impl Mux {
             notification_posts: Mutex::new(HashMap::new()),
             feed_local,
             presentation: Mutex::new(Arc::new(presentation)),
+            workspace_labels: Mutex::default(),
             git_heads: Arc::default(),
             tree_revision: tree_revision::TreeRevision::new(),
             resource_machine_service: OnceLock::new(),

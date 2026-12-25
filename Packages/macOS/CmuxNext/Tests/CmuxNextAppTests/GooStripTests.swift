@@ -86,9 +86,13 @@ import Testing
         #expect(cell.gooFill == nil && cell.runsIntoCard)
         let clip = try #require(strip.tabsClip.layer)
         let folder = try #require(cell.folderPath())
-        let expected = TabStripView.map(folder, from: cell.layer, to: clip).intersection(CGPath(rect: clip.bounds, transform: nil))
-        #expect(strip.selectedFolderPath(in: clip)?.boundingBoxOfPath == expected.boundingBoxOfPath,
-                "off: the chrome's hole is the selected tab's folder, not the row")
+        // The hole runs 2 pt past the strip's bottom, into the card under it (`selectedFolderPath(in:)`).
+        let reach = CGRect(x: clip.bounds.minX, y: clip.bounds.minY, width: clip.bounds.width, height: clip.bounds.height + 2)
+        let expected = TabStripView.map(folder, from: cell.layer, to: clip).intersection(CGPath(rect: reach, transform: nil))
+        let hole = try #require(strip.selectedFolderPath(in: clip)?.boundingBoxOfPath)
+        let want = expected.boundingBoxOfPath
+        #expect([hole.minX - want.minX, hole.minY - want.minY, hole.width - want.width, hole.height - want.height].allSatisfy { abs($0) < 0.001 },
+                "off: the chrome's hole is the selected tab's folder, not the row: \(hole) vs \(want)")
         let before = strip.layer?.sublayers?.count
         harness.select(2)
         #expect(strip.goo == nil)

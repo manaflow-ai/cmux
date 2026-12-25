@@ -64,7 +64,7 @@ fixtures = "conversation-history-database"
 test = "conversationHistoryFixturesLoad"
 floor = 1
 downgrade = "reads"
-downgrade_note = "an older build sees user_version at or past its own and skips migrate, leaving it as it is; it names every column it reads and writes (an added column or table is ignored), so the newer rows stay; v2's scroll_knob table is a cache of measured row heights that a v1 build never touches"
+downgrade_note = "an older build sees user_version at or past its own and skips migrate, leaving it as it is; it names every column it reads and writes (an added column or table is ignored), so the newer rows stay; v2's scroll_knob table was a cache of measured row heights that v3 drops: a v2 build finds a v3 file without it and reads, keeps and deletes nothing there, and a v1 build never touched it"
 
 [[format]]
 file = "Packages/iOS/CmuxMobilePairedMac/Sources/CmuxMobilePairedMac/MobilePairedMacStore.swift"
@@ -130,7 +130,7 @@ policy = "rebuild"
 why = "a cache of what the chat tabs read as at the last quit (titles, names, icons), drawn only until acpmux's first watch page and harness reply; another schema is not read and those answers rebuild it, losing one first frame's titles, no work"
 
 [[format]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextHibernation/DormantRecord.swift"
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextCompat/DormantRecord.swift"
 const = "recordVersion"
 name = "DormantRecord#recordVersion"
 policy = "rebuild"
@@ -250,6 +250,9 @@ key = "cmux.acpmux.modelCatalog"
 key = "cmux.acpmux.modelChipIcon"
 
 [[storage_key]]
+key = "cmux.acpmux.newTabBootChrome.v1"
+
+[[storage_key]]
 key = "cmux.acpmux.localPickerHeight"
 
 [[storage_key]]
@@ -296,6 +299,7 @@ key = "cmux.acpmux.recentSlashCommands"
 
 [[storage_key]]
 key = "cmux.acpmux.repoTour.dismissed.v1"
+retired = "#84324 removed the repo tour offer from the new chat, so nothing reads which repos' tours were dismissed. It held only that per-repo dismissal; no settings or work were stored here."
 
 [[storage_key]]
 key = "cmux.acpmux.resolvedAliases"
@@ -341,6 +345,9 @@ key = "cmux.agentPane.artifact.share"
 
 [[storage_key]]
 key = "cmux.agentPane.blockWrap"
+
+[[storage_key]]
+key = "cmux.agentPane.customizeRuns.v1"
 
 [[storage_key]]
 key = "cmux.agentPane.dismissedAsks.v1"
@@ -521,3 +528,10 @@ const = "formatVersion"
 name = "NativeBrowserTabsDisk#formatVersion"
 policy = "rebuild"
 why = "the iPhone's memory of the Macs' browser tabs (tabs.sqlite: pages shown, tabs already placed, Macs listed): a database of another version or one that is not a database is deleted and made again, and every Mac is then listed as if for the first time, so its open tabs stay where they are; no work lost"
+
+[[format]]
+file = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxListDisk.swift"
+const = "formatVersion"
+name = "AcpmuxListDisk#formatVersion"
+policy = "rebuild"
+why = "a cache of each Mac's chat list as the phone last saw it, drawn until that Mac's acpmux answers; a file of another version is not read (AcpmuxListDisk.load) and the Mac's next list rebuilds it, losing one launch's first frame, no work"

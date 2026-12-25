@@ -67,27 +67,9 @@ pub struct Prices {
 pub struct Models(HashMap<String, (Option<Prices>, Option<u64>)>);
 
 impl Models {
-    /// The catalog's prices and windows by model id; Anthropic's and OpenAI's own
-    /// entries first, so a reseller's copy of a model never sets its price.
+    /// The catalog's prices and windows by model id; first-party entries first.
     pub fn from_catalog(catalog: &crate::catalog::Catalog) -> Self {
-        let mut models = Models::default();
-        let resold = |key: &&String| !(key.starts_with("anthropic/") || key.starts_with("openai/"));
-        let mut keys: Vec<&String> = catalog.models.keys().collect();
-        keys.sort_by_key(resold);
-        for key in keys {
-            let Some(info) = catalog.models.get(key.as_str()) else { continue };
-            let Some((_, id)) = key.split_once('/') else { continue };
-            let prices = info.cost.as_ref().and_then(|c| {
-                Some(Prices {
-                    input: c.input?,
-                    output: c.output?,
-                    cache_read: c.cache_read.or(c.input)?,
-                    cache_write: c.cache_write.or(c.input)?,
-                })
-            });
-            models.add(id, prices, info.context_window);
-        }
-        models
+        antigravity::models_from_catalog(catalog)
     }
 
     /// Adds `id` (a catalog key's model part); the first entry of an id wins.
@@ -96,9 +78,7 @@ impl Models {
     }
 
     fn get(&self, model: &str) -> Option<&(Option<Prices>, Option<u64>)> {
-        // `claude-opus-5-5[1m]` is the same model's long-context name.
-        let id = model.split('[').next().unwrap_or(model).trim().to_ascii_lowercase();
-        self.0.get(&id)
+        antigravity::model_lookup(&self.0, model)
     }
 
     fn prices(&self, model: &str) -> Option<Prices> {
@@ -113,7 +93,7 @@ impl Models {
 /// What the hub knows of one chat: enough to find its harness's records.
 #[derive(Debug, Clone, Default)]
 pub struct Source {
-    /// `claude` or `codex`; any other family has no records read here.
+    /// `claude`, `codex`, or `antigravity`; any other family has no records read here.
     pub family: String,
     pub agent_session_id: String,
     pub cwd: PathBuf,
@@ -366,22 +346,27 @@ impl Tracker {
                 }
             }
         }
-        let codex = source.family == "codex";
+        let family = source.family.as_str();
         let limits = self.limits.unwrap_or((FIRST_READ_BYTES, READ_STEP_BYTES));
         if let Some(mut tail) = self.main.take() {
-            let read = read_new(&mut tail, limits, now, |line, tail| {
-                if codex {
-                    self.codex_line(line, tail, now, models);
-                } else {
-                    self.claude_line(line, tail, now, true, models);
+            if family == "antigravity" {
+                self.refresh_antigravity(&mut tail, source, limits, now, models);
+            } else {
+                let codex = family == "codex";
+                let read = read_new(&mut tail, limits, now, |line, tail| {
+                    if codex {
+                        self.codex_line(line, tail, now, models);
+                    } else {
+                        self.claude_line(line, tail, now, true, models);
+                    }
+                });
+                self.covered_since = tail.covered_since().filter(|_| read);
+                if !codex {
+                    self.settle_context(&mut tail, now, models);
+                    let subagents =
+                        self.claude_subagents(&tail.path, &source.agent_session_id, now, models);
+                    self.covered_since = later(self.covered_since, subagents);
                 }
-            });
-            self.covered_since = tail.covered_since().filter(|_| read);
-            if !codex {
-                self.settle_context(&mut tail, now, models);
-                let subagents =
-                    self.claude_subagents(&tail.path, &source.agent_session_id, now, models);
-                self.covered_since = later(self.covered_since, subagents);
             }
             self.main = Some(tail);
         }
@@ -502,7 +487,7 @@ impl Tracker {
         }
         let (autocompact, autocompact_cap) = autocompact(source, window);
         // Codex's children are not in its rollout: the hub fills them in (`hub/usage_view.rs`).
-        let live = (source.family == "claude" && complete)
+        let live = (matches!(source.family.as_str(), "claude" | "antigravity") && complete)
             .then(|| self.subagents.values().filter(|s| s.live).count() as u64);
         UsageStats {
             launcher: source.argv.as_deref().and_then(launcher),
@@ -1032,9 +1017,8 @@ fn settled_end(tail: &mut Tail, rest: &[u8], now: u64) -> bool {
     if written.saturating_add(LIVE_QUIET_MS) > now {
         return false;
     }
-    const COUNTED: [&[u8]; 4] = [b"assistant", b"compact", b"token_count", b"spawn_agent"];
-    if COUNTED.iter().any(|kind| contains(rest, kind)) {
-        tail.lose(quick_timestamp(rest).unwrap_or(written));
+    if let Some(lost) = antigravity::settled_lost_at(rest, written) {
+        tail.lose(lost);
     }
     true
 }
@@ -1053,6 +1037,9 @@ fn locate(source: &Source, ext: &str, now: u64) -> Option<PathBuf> {
     let sid = source.agent_session_id.as_str();
     if sid.is_empty() || sid.contains(['/', '\\']) {
         return None;
+    }
+    if source.family == "antigravity" {
+        return antigravity::locate(source, ext);
     }
     let home = source.home()?;
     match source.family.as_str() {
@@ -1095,82 +1082,12 @@ fn locate(source: &Source, ext: &str, now: u64) -> Option<PathBuf> {
     }
 }
 
-/// How long one listing of a harness home answers [`locate`]'s "any folder" lookups. Well under
-/// [`LOOK_AGAIN_MS`]: a transcript that appears in another folder is found on the tracker's next
-/// look, as before, at most this much later.
-const INDEX_TTL_MS: u64 = MINUTE_MS;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum IndexKind {
-    Claude,
-    Codex,
-}
-
-/// One listing of a harness home, shared by every tracker ([`locate`]).
-#[derive(Default)]
-struct TranscriptIndex {
-    built_at: u64,
-    /// Claude: `<sid>.jsonl` / `<sid>.jsonl.zst` file name to its path, from every project folder.
-    claude: HashMap<String, PathBuf>,
-    /// Codex: every `rollout-*` file name and path, newest day first.
-    codex: Vec<(String, PathBuf)>,
-}
-
-static TRANSCRIPT_INDEX: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, TranscriptIndex>>> =
-    std::sync::LazyLock::new(Default::default);
-
-impl TranscriptIndex {
-    /// `find` over `root`'s listing, made again when older than [`INDEX_TTL_MS`] at `now` (or
-    /// made at a later `now`, a clock that went back).
-    fn lookup<T>(root: &Path, now: u64, kind: IndexKind, find: impl FnOnce(&Self) -> T) -> T {
-        let mut all = TRANSCRIPT_INDEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let fresh = all
-            .get(root)
-            .is_some_and(|i| i.built_at <= now && now < i.built_at.saturating_add(INDEX_TTL_MS));
-        if !fresh {
-            all.insert(root.to_path_buf(), Self::build(root, now, kind));
-        }
-        find(&all[root])
-    }
-
-    /// One `read_dir` per folder, no `stat`: [`locate`] checks the one path it takes.
-    fn build(root: &Path, now: u64, kind: IndexKind) -> Self {
-        let mut index = Self { built_at: now, ..Self::default() };
-        let list = |dir: &Path| -> Vec<std::fs::DirEntry> {
-            std::fs::read_dir(dir).map(|d| d.flatten().collect()).unwrap_or_default()
-        };
-        match kind {
-            IndexKind::Claude => {
-                for project in list(root) {
-                    for entry in list(&project.path()) {
-                        let Ok(name) = entry.file_name().into_string() else { continue };
-                        if name.ends_with(".jsonl") || name.ends_with(".jsonl.zst") {
-                            index.claude.entry(name).or_insert_with(|| entry.path());
-                        }
-                    }
-                }
-            }
-            IndexKind::Codex => {
-                let mut days = Vec::new();
-                for y in list(root) {
-                    for m in list(&y.path()) {
-                        days.extend(list(&m.path()).into_iter().map(|d| d.path()));
-                    }
-                }
-                days.sort_by(|a, b| b.cmp(a));
-                for day in days {
-                    for entry in list(&day) {
-                        let Ok(name) = entry.file_name().into_string() else { continue };
-                        if name.starts_with("rollout-") {
-                            index.codex.push((name, entry.path()));
-                        }
-                    }
-                }
-            }
-        }
-        index
-    }
-}
+#[path = "usage_stats_index.rs"]
+mod transcript_index;
+#[cfg(all(test, acpmux_tests_rest))]
+use transcript_index::INDEX_TTL_MS;
+pub(crate) use transcript_index::prune_transcript_index;
+use transcript_index::{IndexKind, TranscriptIndex};
 
 /// Claude Code's project folder name for a cwd: every character other than an
 /// ASCII letter or digit becomes `-`.
@@ -1378,7 +1295,11 @@ fn escaped_kind(harness: Harness, line: &[u8], tail: &mut Tail, now: u64) {
 }
 
 fn timestamp(record: &Value) -> Option<u64> {
-    record.get("timestamp").and_then(Value::as_str).and_then(crate::clock_text::rfc3339_ms)
+    record
+        .get("timestamp")
+        .or_else(|| record.get("created_at"))
+        .and_then(Value::as_str)
+        .and_then(crate::clock_text::rfc3339_ms)
 }
 
 fn modified_ms(path: &Path) -> Option<u64> {
@@ -1396,6 +1317,9 @@ pub(crate) fn civil_from_days(days: u64) -> (i64, u32, u32) {
     // A day of a unix-ms time (at most ~2.1e11) always fits an i64.
     crate::clock_text::civil_from_days(i64::try_from(days).unwrap_or(i64::MAX))
 }
+
+#[path = "usage_stats_antigravity.rs"]
+mod antigravity;
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "usage_stats_tests.rs"]

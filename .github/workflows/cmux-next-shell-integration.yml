@@ -8,8 +8,9 @@ name: cmux-next shell integration
 # HEAD watcher test on a Mac.
 on:
   pull_request:
+    # feat-cmux-next PRs run these checks via ci/steps.d/shell-integration.toml and ci/steps.d/zsh-head-watch.toml.
+    branches-ignore: [feat-cmux-next]
     types: [opened, synchronize, reopened, ready_for_review, labeled]
-    branches: [feat-cmux-next]
     paths:
       - "Resources/shell-integration/**"
       - "tests/test_shell_claude_rereports_pwd.py"

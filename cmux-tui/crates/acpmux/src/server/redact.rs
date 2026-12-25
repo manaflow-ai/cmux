@@ -11,9 +11,10 @@ pub(super) fn hide_peers_from_peer(reply: &mut Value) {
     if let Some(peers) = reply.get_mut("peers").filter(|p| p.is_array()) {
         *peers = Value::Array(Vec::new());
     }
-    // `status`'s shadow verdicts name this host's peers (`shadow_admission.rs`).
+    // `status`'s shadow verdicts and `defaultMachine` name this host's peers.
     if let Some(obj) = reply.as_object_mut() {
         obj.remove("shadowAdmission");
+        obj.remove("defaultMachine");
     }
     // Nor the peer a `peer_add`/`peer_reconnect`/`peer_lease` wait saw (`Hub::wait_for_peer`):
     // the wait says whether it settled and how long it took, not that peer's row.

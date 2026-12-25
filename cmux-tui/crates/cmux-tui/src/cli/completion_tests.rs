@@ -7,7 +7,9 @@ fn help(args: &[&str]) -> Option<String> {
     match args {
         [] => Some(ROOT.to_owned()),
         ["vm"] => Some(VM.to_owned()),
-        ["workspace"] => Some("  list   List workspaces\n  create   Create a workspace\n".to_owned()),
+        ["workspace"] => {
+            Some("  list   List workspaces\n  create   Create a workspace\n".to_owned())
+        }
         ["vm", "exec"] => Some("usage: cmux vm exec [--json] [--timeout-ms MS]".to_owned()),
         _ => None,
     }

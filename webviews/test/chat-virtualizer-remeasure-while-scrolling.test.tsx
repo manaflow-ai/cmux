@@ -5,8 +5,9 @@
 // estimate and the rows after it drew over the image until the chat was opened again.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { act, useImperativeHandle, useRef, type Ref } from "react";
+import { act, startTransition, useImperativeHandle, useRef, type Ref } from "react";
 import type { Root } from "react-dom/client";
+import { resizeObservers } from "./support/resizeObservers";
 import { teardownDom } from "./support/domTeardown";
 import { useChatVirtualizer, type ChatVirtualizerHandle } from "../src/ui/useChatVirtualizer";
 
@@ -62,16 +63,21 @@ function Harness({
   drawn = DRAWN,
   height = 400,
   renderVirtualItems = false,
+  getItemGap,
+  suspend,
 }: {
   probe: Ref<Probe>;
   drawn?: number[];
   height?: number;
   renderVirtualItems?: boolean;
+  getItemGap?: (index: number) => number;
+  suspend?: () => never;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const rows = useRef<HTMLElement[]>([]);
   const handle = useChatVirtualizer({
     count: drawn.length,
+    getItemGap,
     getScrollElement: () => scroller.current,
     estimateSize: () => ESTIMATE,
     getItemKey: (index) => `row-${index}`,
@@ -84,6 +90,7 @@ function Harness({
     initialRect: { width: 600, height },
   });
   useImperativeHandle(probe, () => ({ handle, scroller: scroller.current, rows: rows.current }));
+  suspend?.();
   const rendered = renderVirtualItems ? handle.virtualItems.map(({ index }) => index) : drawn.map((_, index) => index);
   return (
     <div ref={scroller} style={{ height, overflow: "auto" }}>
@@ -235,4 +242,158 @@ test("after scrolling settles, only a resize fully above the viewport shifts the
   drawn[0] = 72;
   act(() => api.remeasureElement(rows[0]!));
   expect(element.scrollTop).toBe(144);
+});
+
+test.each([0, 12])("visible reply growth preserves the %ipx gap before the observer returns", async (gap) => {
+  const getItemGap = gap ? (index: number) => (index === 1 ? gap : 0) : undefined;
+  const { createRoot } = await import("react-dom/client");
+  const drawn = Array.from({ length: 8 }, () => ESTIMATE);
+  const probe: { current: Probe | null } = { current: null };
+  const { ResizeObserver, observers } = resizeObservers();
+  act(() => root?.unmount());
+  const original = Object.getOwnPropertyDescriptor(window, "ResizeObserver");
+  Object.defineProperty(window, "ResizeObserver", { configurable: true, value: ResizeObserver });
+  try {
+    root = createRoot(document.getElementById("root")!);
+    const props = { probe, drawn, height: 200, getItemGap };
+    act(() => root!.render(<Harness {...props} />));
+    const { handle, scroller, rows } = probe.current!;
+    const element = scroller!;
+    Object.defineProperties(element, { clientHeight: { value: 200 }, scrollHeight: { value: 600 } });
+    await act(async () => {
+      for (const row of rows) handle.api.measureElement(row);
+      element.scrollTop = 50;
+      element.dispatchEvent(new window.Event("scroll"));
+      handle.api.syncOffset(50);
+      await Promise.resolve();
+    });
+    const deliver = observers.get(rows[1]!)!;
+    const nextTop = () => probe.current!.handle.virtualItems.find((item) => item.index === 3)!.start;
+    expect(nextTop()).toBe(180 + gap);
+    drawn[1] = 75;
+    drawn[2] = 97;
+    act(() => {
+      deliver([{ target: rows[1]! }, { target: rows[2]! }]);
+      // Check the committed placement before act flushes deferred renders.
+      expect(nextTop()).toBe(232 + gap);
+      expect(element.scrollTop).toBe(50);
+    });
+    // A pending render has installed new virtualizer options but cannot run its layout
+    // effects. The mounted rows must still move before the browser paints.
+    const pending = new Promise<never>(() => {});
+    let attempted = false;
+    const suspend = (): never => {
+      attempted = true;
+      throw pending;
+    };
+    await act(async () => {
+      startTransition(() => root!.render(<Harness {...props} suspend={suspend} />));
+    });
+    expect(attempted).toBe(true);
+    drawn[1] = 84;
+    act(() => {
+      deliver([{ target: rows[1]! }]);
+      expect(nextTop()).toBe(241 + gap);
+      expect(element.scrollTop).toBe(50);
+    });
+    drawn[7] = 102;
+    act(() => {
+      const before = probe.current;
+      // An unchanged visible row and an offscreen resize can wait for the normal render.
+      deliver([{ target: rows[1]! }, { target: rows[7]! }]);
+      expect(probe.current).toBe(before);
+    });
+    expect(handle.api.getMeasurements()[7]!.size).toBe(102);
+  } finally {
+    act(() => root?.unmount());
+    root = undefined;
+    if (original) Object.defineProperty(window, "ResizeObserver", original);
+    else Reflect.deleteProperty(window, "ResizeObserver");
+  }
+});
+
+test("useChatVirtualizer forwards ResizeObserverEntry to measureElement and reuses cached size on ref re-attach", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { useChatVirtualizer } = await import("../src/ui/useChatVirtualizer");
+  const original = Object.getOwnPropertyDescriptor(window, "ResizeObserver");
+  const observersByTarget = new Map<Element, (entries: any[]) => void>();
+  Object.defineProperty(window, "ResizeObserver", {
+    configurable: true,
+    value: class {
+      private readonly cb: (entries: any[]) => void;
+      constructor(cb: (entries: any[]) => void) {
+        this.cb = cb;
+      }
+      observe(target: Element) {
+        observersByTarget.set(target, this.cb);
+      }
+      unobserve(target: Element) {
+        if (observersByTarget.get(target) === this.cb) observersByTarget.delete(target);
+      }
+      disconnect() {}
+    },
+  });
+  const seenEntries: Array<ResizeObserverEntry | undefined> = [];
+  let measureCalls = 0;
+  let api: ReturnType<typeof useChatVirtualizer>["api"] | undefined;
+  let scrollerEl: HTMLDivElement | null = null;
+  let row0El: HTMLDivElement | null = null;
+  function Mini() {
+    const scrollerRef = useRef<HTMLDivElement | null>(null);
+    const handle = useChatVirtualizer({
+      count: 3,
+      getScrollElement: () => scrollerRef.current,
+      estimateSize: () => 48,
+      getItemKey: (i) => `k-${i}`,
+      measureElement: (_el, entry) => {
+        measureCalls += 1;
+        seenEntries.push(entry);
+        return entry?.borderBoxSize?.[0]?.blockSize ?? 64;
+      },
+      followOnAppend: false,
+      scrollEndThreshold: 32,
+      overscan: 2,
+      paddingStart: 0,
+      paddingEnd: 0,
+      initialRect: { width: 400, height: 200 },
+    });
+    api = handle.api;
+    return (
+      <div
+        ref={(el) => {
+          scrollerRef.current = el;
+          scrollerEl = el;
+        }}
+      >
+        <div
+          data-index={0}
+          ref={(el) => {
+            row0El = el;
+            handle.api.measureElement(el);
+          }}
+        />
+      </div>
+    );
+  }
+  try {
+    act(() => root?.unmount());
+    root = createRoot(document.getElementById("root")!);
+    act(() => root!.render(<Mini />));
+    expect(scrollerEl).not.toBeNull();
+    expect(row0El).not.toBeNull();
+    const callsAfterMount = measureCalls;
+    // Re-attaching ref for an already-cached row must reuse itemSizeCache without calling measureElement.
+    act(() => api!.measureElement(row0El));
+    expect(measureCalls).toBe(callsAfterMount);
+    // Delivering a ResizeObserver entry must forward the entry so borderBoxSize is used directly.
+    const fakeEntry = { target: row0El!, borderBoxSize: [{ blockSize: 112, inlineSize: 400 }] };
+    act(() => observersByTarget.get(row0El!)?.([fakeEntry]));
+    expect(seenEntries.at(-1)).toBe(fakeEntry as unknown as ResizeObserverEntry);
+    expect(api!.getMeasurements()[0]!.size).toBe(112);
+  } finally {
+    act(() => root?.unmount());
+    root = undefined;
+    if (original) Object.defineProperty(window, "ResizeObserver", original);
+    else Reflect.deleteProperty(window, "ResizeObserver");
+  }
 });

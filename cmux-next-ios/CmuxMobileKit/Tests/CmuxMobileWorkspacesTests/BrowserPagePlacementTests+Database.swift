@@ -32,7 +32,6 @@ extension BrowserPagePlacementTests {
     func onFile(_ url: URL, older: UserDefaults? = nil, pace: Duration? = .milliseconds(20), cap: Int = NativeBrowserTabs.placedCap) -> NativeBrowserTabs {
         let native = NativeBrowserTabs(disk: .database(url, olderIn: older, pace: pace), placedCap: cap)
         native.preference = { .phone }
-        native.seedWindow = .zero
         return native
     }
 
@@ -81,7 +80,8 @@ extension BrowserPagePlacementTests {
             (piece.tabs.map { (id: "r" + $0.id, url: $0.url) }, Dictionary(uniqueKeysWithValues: piece.resources.map { ("r" + $0.key, $0.value) }))
         }
         for piece in restored {
-            #expect(relaunched.listed(macID: "mac", browserTabs: piece.0, resources: piece.1).isEmpty, "the Mac restarted: the same tabs under new ids")
+            #expect(relaunched.listed(macID: "mac", browserTabs: piece.0, resources: piece.1) == piece.0.map(\.id),
+                    "the Mac restarted: the same tabs under new ids, placed by the setting as before")
         }
         await relaunched.saved()
     }
@@ -91,7 +91,6 @@ extension BrowserPagePlacementTests {
     @Test func aTabStillListedIsTheLastToGo() {
         let native = NativeBrowserTabs(disk: .unsaved, placedCap: 10)
         native.preference = { .phone }
-        native.seedWindow = .zero
         let keep = (id: "keep", url: URL(string: "https://example.com"))
         native.listed(macID: "mac", browserTabs: [keep])
         for turn in 1...40 {
@@ -152,9 +151,12 @@ extension BrowserPagePlacementTests {
         // The launch after: the database alone.
         let next = onFile(url, older: older)
         #expect(next.isNative(tab: "page", macID: "mac"))
+        // A build that kept no Open New Pages choice: its tabs are placed once by the setting (T118).
         #expect(next.listed(macID: "mac", browserTabs: [("old", URL(string: "https://example.com")), ("page", URL(string: "https://example.org"))],
-                            resources: ["old": "tab_old", "page": "tab_page"]).isEmpty)
-        #expect(next.listed(macID: "mac", browserTabs: [("later", URL(string: "https://example.net"))]) == ["later"], "not a first list: a new tab is placed")
+                            resources: ["old": "tab_old", "page": "tab_page"]) == ["old", "page"])
+        #expect(next.listed(macID: "mac", browserTabs: [("old", URL(string: "https://example.com")), ("page", URL(string: "https://example.org"))]).isEmpty,
+                "placed under this choice: nothing moves")
+        #expect(next.listed(macID: "mac", browserTabs: [("later", URL(string: "https://example.net"))]) == ["later"], "a new tab is placed")
         await next.saved()
     }
 
@@ -173,13 +175,13 @@ extension BrowserPagePlacementTests {
     }
 
     /// A file that is not a database is replaced: the Mac is listed as if for the first time (its
-    /// open tabs stay where they are), and what is kept after that is read back.
+    /// open tabs are placed by the setting), and what is kept after that is read back.
     @Test func aFileThatIsNotADatabaseIsReplaced() async throws {
         let url = file()
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(repeating: 0x78, count: 8_192).write(to: url)
         let native = onFile(url)
-        #expect(native.listed(macID: "mac", browserTabs: [("open", URL(string: "https://example.com"))]).isEmpty, "a first list: nothing moves")
+        #expect(native.listed(macID: "mac", browserTabs: [("open", URL(string: "https://example.com"))]) == ["open"], "a first list: placed by the setting")
         #expect(native.listed(macID: "mac", browserTabs: [("new", URL(string: "https://example.org"))]) == ["new"])
         await native.saved()
         let relaunched = onFile(url)
@@ -189,7 +191,6 @@ extension BrowserPagePlacementTests {
     func onLog(_ log: BrowserTabsDiskLog, pace: Duration) -> NativeBrowserTabs {
         let native = NativeBrowserTabs(disk: NativeBrowserTabsDisk(load: { NativeBrowserTabsDisk.Loaded() }, save: { log.write($0) }, pace: pace))
         native.preference = { .phone }
-        native.seedWindow = .zero
         return native
     }
 

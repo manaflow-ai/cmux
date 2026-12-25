@@ -32,7 +32,8 @@ export function isHarnessUnsigned(
   return false;
 }
 
-/// Families that currently have an enabled route bound as family or global default in `_acpmux/route/list`.
+/// Families that currently have a signed-in enabled route or an enabled route bound as family/global
+/// default in `_acpmux/route/list`. Routes explicitly marked `signedIn: false` never count as active.
 export function boundFamilyRoutes(reply: unknown): Set<string> {
   const out = new Set<string>();
   if (!reply || typeof reply !== "object") return out;
@@ -42,12 +43,15 @@ export function boundFamilyRoutes(reply: unknown): Set<string> {
   };
   const enabledById = new Map<string, string[]>();
   for (const entry of Array.isArray(raw.routes) ? raw.routes : []) {
-    const row = entry as { id?: unknown; enabled?: unknown; families?: unknown } | null;
-    if (typeof row?.id !== "string" || row.enabled === false) continue;
+    const row = entry as { id?: unknown; enabled?: unknown; families?: unknown; signedIn?: unknown } | null;
+    if (typeof row?.id !== "string" || row.enabled === false || row.signedIn === false) continue;
     const families = Array.isArray(row.families)
       ? row.families.filter((f): f is string => typeof f === "string" && f.length > 0)
       : [];
     enabledById.set(row.id, families);
+    if (row.signedIn === true) {
+      for (const family of families) out.add(family);
+    }
   }
   const families = raw.bindings?.families;
   if (families && typeof families === "object") {

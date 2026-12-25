@@ -39,34 +39,39 @@ pub fn refuses(text: &str) -> bool {
 }
 
 fn refuses_within(text: &str, wrappers: usize) -> bool {
+    use std::borrow::Cow;
     if wrappers > MAX_WRAPPER_DEPTH {
         return true;
     }
     // Chromium drops tabs and newlines anywhere and trims leading spaces and control characters.
-    let cleaned: String = text.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
+    let cleaned: Cow<'_, str> =
+        if text.as_bytes().iter().any(|&b| matches!(b, b'\t' | b'\n' | b'\r')) {
+            Cow::Owned(text.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect())
+        } else {
+            Cow::Borrowed(text)
+        };
     let trimmed = cleaned.trim_start_matches(|c: char| (c as u32) <= 0x20);
     let Some((scheme, rest)) = trimmed.split_once(':') else {
         return false;
     };
-    let scheme = scheme.to_lowercase();
     let mut chars = scheme.chars();
     if !chars.next().is_some_and(char::is_alphabetic)
-        || !chars.all(|c| c.is_alphanumeric() || "+-.".contains(c))
+        || !chars.all(|c| c.is_alphanumeric() || matches!(c, '+' | '-' | '.'))
     {
         return false;
     }
-    if REFUSED_SCHEMES.contains(&scheme.as_str()) {
+    if REFUSED_SCHEMES.iter().any(|refused| scheme.eq_ignore_ascii_case(refused)) {
         return true;
     }
-    if scheme == "cmux-page" {
+    if scheme.eq_ignore_ascii_case("cmux-page") {
         return is_reserved_page_host(rest);
     }
-    if WRAPPER_SCHEMES.contains(&scheme.as_str()) {
+    if WRAPPER_SCHEMES.iter().any(|wrapper| scheme.eq_ignore_ascii_case(wrapper)) {
         return refuses_within(rest, wrappers + 1);
     }
-    if scheme == "about" {
-        let page = rest.split(['?', '#']).next().unwrap_or("").to_lowercase();
-        return !PLAIN_ABOUT_PAGES.contains(&page.as_str());
+    if scheme.eq_ignore_ascii_case("about") {
+        let page = rest.split(['?', '#']).next().unwrap_or("");
+        return !PLAIN_ABOUT_PAGES.iter().any(|plain| page.eq_ignore_ascii_case(plain));
     }
     false
 }
@@ -87,8 +92,10 @@ pub fn is_reserved_page_host(rest: &str) -> bool {
     if let Some((name, _)) = host.split_once(':') {
         host = name;
     }
-    let name = host.to_lowercase();
-    let name = name.trim_end_matches('.');
+    let name = host.trim_end_matches('.');
     // A third-party app id always has a dot; a single label ("shell") is a shared first-party host.
-    name.is_empty() || name == "cmux" || name.starts_with("cmux.") || !name.contains('.')
+    name.is_empty()
+        || name.eq_ignore_ascii_case("cmux")
+        || name.as_bytes().get(..5).is_some_and(|head| head.eq_ignore_ascii_case(b"cmux."))
+        || !name.contains('.')
 }

@@ -11,6 +11,7 @@ One page: what runs, where it is defined, and the one build entrypoint per produ
 - Smaller workflows scoped by path (guards, media, shell integration, cloud, iOS) start only when their
   `paths:` match.
 - Landing and the merge freeze: [landing.md](landing.md) and [merge-freeze.md](merge-freeze.md).
+- What must pass before a pull request lands, and the minimal set: [required-checks.md](required-checks.md).
 
 ## One build entrypoint per product
 

@@ -201,7 +201,9 @@ export function useAnchoredCollapse(options: AnchoredCollapseOptions = {}): Anch
   }, []);
   // Read when the reader toggles, so `setOpen` and `toggle` stay the same function across renders.
   const latest = useRef({ open, controlled, onOpenChange: options.onOpenChange });
-  latest.current = { open, controlled, onOpenChange: options.onOpenChange };
+  useLayoutEffect(() => {
+    latest.current = { open, controlled, onOpenChange: options.onOpenChange };
+  });
   const pendingKeep = useRef<(() => () => void) | undefined>(undefined);
   // The running fallback correction (no transcript listening), stopped by the next toggle and on unmount.
   const keeping = useRef<(() => void) | undefined>(undefined);

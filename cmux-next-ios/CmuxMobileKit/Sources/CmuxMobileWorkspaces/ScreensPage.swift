@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 
@@ -15,7 +16,13 @@ struct ScreensPage: View {
     @State private var screenName = ""
 
     var body: some View {
-        content
+        // The page and its screen menus from a snapshot of the screens (`ScreensModel`): the
+        // workspace they are read from changes with every Mac publish (agents at work), and a page
+        // that read it rebuilt a screen's open menu each time.
+        let source = source
+        MenuSnapshotHost(read: { ScreensModel(source) }) { model, _ in
+            content(model)
+        }
             .navigationTitle("Screens")
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarOwned(.visible)
@@ -56,38 +63,38 @@ struct ScreensPage: View {
             .accessibilityIdentifier("screens.page")
     }
 
-    @ViewBuilder private var content: some View {
-        if let screens = source.workspace?.screens, !screens.isEmpty {
+    @ViewBuilder private func content(_ model: ScreensModel) -> some View {
+        if let screens = model.screens, !screens.isEmpty {
             List {
                 ForEach(Array(screens.enumerated()), id: \.element.id) { index, screen in
                     Section {
-                        let tabs = source.tabs(on: screen)
+                        let tabs = model.tabs(on: screen)
                         if tabs.isEmpty {
-                            Text("No tabs the iPhone shows").foregroundStyle(theme.colors.label2.color)
+                            Text("No tabs the \(CmuxMobileDevice.name) shows").foregroundStyle(theme.colors.label2.color)
                         }
                         ForEach(tabs) { tab in row(tab) }
                     } header: {
-                        header(screen, index: index, count: screens.count)
+                        header(screen, index: index, count: screens.count, canEdit: model.canEdit)
                     }
                 }
                 Section {} footer: {
-                    Text("New tabs from this iPhone open on the current screen.")
+                    Text("New tabs from this \(CmuxMobileDevice.name) open on the current screen.")
                 }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-        } else if source.awaitsMacList {
+        } else if model.awaitsMacList {
             // The Mac's list is on its way: loading, never "No Screens Yet".
-            CmuxSpinner(label: Text("Loading screens from \(source.macName)…"))
+            CmuxSpinner(label: Text("Loading screens from \(model.macName)…"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("screens.loading")
         } else {
             ContentUnavailableView("No Screens Yet", systemImage: "rectangle.stack",
-                                   description: Text("\(source.macName) hasn't listed this workspace's screens."))
+                                   description: Text("\(model.macName) hasn't listed this workspace's screens."))
         }
     }
 
-    private func header(_ screen: MacScreen, index: Int, count: Int) -> some View {
+    private func header(_ screen: MacScreen, index: Int, count: Int, canEdit: Bool) -> some View {
         HStack(spacing: 6) {
             Text(screen.title(at: index)).textCase(nil)
             if screen.isActive {
@@ -99,8 +106,11 @@ struct ScreensPage: View {
                     .background(theme.colors.label.color.opacity(0.08), in: .capsule)
             }
             Spacer()
-            if source.canEditTabs {
+            if canEdit {
                 Menu {
+                    #if DEBUG
+                    let _ = MenuBuildProbe.built("screens.screen")
+                    #endif
                     if !screen.isActive {
                         Button("Select Screen", systemImage: "checkmark.rectangle.stack") { Task { await source.selectScreen(screen) } }
                     }
@@ -139,11 +149,38 @@ struct ScreensPage: View {
             Label {
                 Text(tab.title).foregroundStyle(theme.colors.label.color).lineLimit(1)
             } icon: {
-                Image(systemName: tab.systemImage).foregroundStyle(theme.colors.label2.color)
+                Image(symbol: tab.systemImage).foregroundStyle(theme.colors.label2.color)
             }
         }
         .accessibilityIdentifier("screens.tab.\(tab.id)")
         .accessibilityHint("Opens the tab")
+    }
+}
+/// What the Screens page shows (`ScreensPage`): the workspace's screens and its tabs' names, without
+/// what agents at work change (a tab's agent status, what it waits for).
+struct ScreensModel: Equatable {
+    var screens: [MacScreen]?
+    var tabs: [WorkspaceTab]
+    var canEdit: Bool
+    var awaitsMacList: Bool
+    var macName: String
+
+    @MainActor init(_ source: WorkspaceTabsSource) {
+        screens = source.workspace?.screens
+        tabs = (source.workspace?.tabs ?? []).map { tab in
+            var tab = tab
+            tab.agentStatus = nil
+            tab.waitingFor = nil
+            return tab
+        }
+        canEdit = source.canEditTabs
+        awaitsMacList = source.awaitsMacList
+        macName = source.macName
+    }
+
+    /// The tabs on `screen`, in its order (`WorkspaceTabsSource.tabs(on:)`).
+    func tabs(on screen: MacScreen) -> [WorkspaceTab] {
+        screen.tabIDs.compactMap { id in tabs.first { $0.id == id } }
     }
 }
 #endif

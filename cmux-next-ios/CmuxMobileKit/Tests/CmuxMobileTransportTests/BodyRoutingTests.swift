@@ -2,8 +2,9 @@ import Foundation
 import Testing
 @testable import CmuxMobileTransport
 
-/// A file's bytes open their channel on the lane for large bodies when body routing is on, and
-/// on the main stream when it is off; never on the input lane or the tab on screen's.
+/// A file's bytes open their channel on the lane for large bodies, never on the input lane or
+/// the tab on screen's. A link without that lane gives an ordinary channel itself
+/// (`MacLink.openBodyChannel`'s default).
 @Suite struct BodyRoutingTests {
     /// A link that records which kind of channel each open asked for.
     final class Link: MacLink, @unchecked Sendable {
@@ -35,21 +36,12 @@ import Testing
         func close() async {}
     }
 
-    @Test func withBodyRoutingOnFilesOpenOnTheBodyLane() async throws {
+    @Test func filesOpenOnTheBodyLane() async throws {
         let link = Link()
         for service in ["upload", "upload-resume", "file-preview"] {
-            let channel = try await BodyRouting.open(on: link, service: service, args: [:], routed: true)
+            let channel = try await BodyRouting.open(on: link, service: service, args: [:])
             await channel.close(code: "eof", reason: "test")
         }
         #expect(link.opens == ["body:upload", "body:upload-resume", "body:file-preview"])
-    }
-
-    @Test func withBodyRoutingOffFilesOpenOnTheMainStream() async throws {
-        let link = Link()
-        for service in ["upload", "upload-resume", "file-preview"] {
-            let channel = try await BodyRouting.open(on: link, service: service, args: [:], routed: false)
-            await channel.close(code: "eof", reason: "test")
-        }
-        #expect(link.opens == ["main:upload", "main:upload-resume", "main:file-preview"])
     }
 }

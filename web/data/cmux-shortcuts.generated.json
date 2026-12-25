@@ -2043,27 +2043,27 @@
         {
           "id": "openFolder",
           "title": {
-            "en": "Open Folder…",
-            "ar": "فتح مجلد…",
-            "bs": "Otvori folder…",
-            "da": "Åbn mappe…",
-            "de": "Ordner öffnen …",
-            "es": "Abrir carpeta…",
-            "fr": "Ouvrir un dossier…",
-            "it": "Apri cartella…",
-            "ja": "フォルダを開く…",
-            "km": "បើកថត…",
-            "ko": "폴더 열기…",
-            "no": "Åpne mappe …",
-            "pl": "Otwórz folder…",
-            "pt-BR": "Abrir Pasta…",
-            "ru": "Открыть папку…",
-            "th": "เปิดโฟลเดอร์…",
-            "tr": "Klasör Aç…",
-            "uk": "Відкрити теку…",
-            "vi": "Mở thư mục…",
-            "zh-CN": "打开文件夹…",
-            "zh-TW": "開啟資料夾…"
+            "en": "Open Folder in New Workspace…",
+            "ar": "فتح مجلد في مساحة عمل جديدة…",
+            "bs": "Otvori folder u novom radnom prostoru…",
+            "da": "Åbn mappe i nyt arbejdsområde…",
+            "de": "Ordner in neuem Arbeitsbereich öffnen …",
+            "es": "Abrir carpeta en un nuevo espacio de trabajo…",
+            "fr": "Ouvrir un dossier dans un nouvel espace de travail…",
+            "it": "Apri cartella in un nuovo spazio di lavoro…",
+            "ja": "フォルダを新規ワークスペースで開く…",
+            "km": "បើកថតក្នុងកន្លែងធ្វើការថ្មី…",
+            "ko": "새 워크스페이스에서 폴더 열기…",
+            "no": "Åpne mappe i nytt arbeidsområde …",
+            "pl": "Otwórz folder w nowym obszarze roboczym…",
+            "pt-BR": "Abrir Pasta em Novo Espaço de Trabalho…",
+            "ru": "Открыть папку в новом рабочем пространстве…",
+            "th": "เปิดโฟลเดอร์ในเวิร์กสเปซใหม่…",
+            "tr": "Klasörü Yeni Çalışma Alanında Aç…",
+            "uk": "Відкрити теку в новому робочому просторі…",
+            "vi": "Mở thư mục trong không gian làm việc mới…",
+            "zh-CN": "在新工作区中打开文件夹…",
+            "zh-TW": "在新增工作區中開啟資料夾…"
           },
           "shortcut": {
             "key": "o",
@@ -3283,11 +3283,25 @@
             "key": "=",
             "modifiers": [
               "ctrl",
+              "shift",
               "cmd"
             ]
           },
           "chord": null,
-          "aliases": []
+          "aliases": [
+            {
+              "keys": [
+                {
+                  "key": "=",
+                  "modifiers": [
+                    "ctrl",
+                    "cmd"
+                  ]
+                }
+              ],
+              "when": null
+            }
+          ]
         },
         {
           "id": "toggleFloatingPane",
@@ -9638,7 +9652,7 @@
             "key": "=",
             "modifiers": [
               "ctrl",
-              "shift",
+              "opt",
               "cmd"
             ]
           },

@@ -12,11 +12,24 @@ GATEWAY_CLIENTS is the thin-client set. Every one uses the packed controller slo
 from __future__ import annotations
 
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_YAML_SAFE_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
+def _safe_dump_yaml(data) -> str:
+    return yaml.dump(data, Dumper=_YAML_SAFE_DUMPER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -89,8 +102,6 @@ GATEWAY_CLIENTS = frozenset({
     "nightly-pr-build.yml#swift-fleet",
     # Took the gateway by vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'; linux-pickers-gone (cmux-next family) froze it.
     "cmux-next.yml#release-compile-fleet",
-    # Submits the stable perf budgets measurement to an M4 Pro and waits (#73290 moved it here from mac-gui).
-    "stable-next.yml#perf-budgets-fleet",
 })
 
 # Control-plane jobs run repository-local checks or redispatch queued gates on a
@@ -149,7 +160,6 @@ HOOK_NAMED = frozenset({
     "cmux-next-tab-switch.yml#frames",
     "cmux-next-tip-test-compile.yml#compile",
     "cmux-next.yml#app-compile-fleet",
-    "cu-driver-eval.yml#eval",
     "fleet-compile-check.yml#compile-check",
     "fleet-rd-host-macos.yml#check",
     "fleet-test-compile.yml#compile",
@@ -180,10 +190,20 @@ def reusable(document: dict) -> bool:
 _PARSED: dict[str, object] = {}
 
 
+_WORKFLOW_CACHE: dict[Path, object] = {}
+
+
 def load_workflow(path: Path):
+    if path.parent == WORKFLOWS:
+        cached = _WORKFLOW_CACHE.get(path)
+        if cached is not None:
+            return cached
+        doc = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
+        _WORKFLOW_CACHE[path] = doc
+        return doc
     text = path.read_text(encoding="utf-8")
     if text not in _PARSED:
-        _PARSED[text] = yaml.safe_load(text) or {}
+        _PARSED[text] = _safe_load_yaml(text) or {}
     return _PARSED[text]
 
 
@@ -194,7 +214,7 @@ def reusable_gateway_jobs_the_hook_refuses(root: Path = WORKFLOWS) -> list[str]:
         if not reusable(document):
             continue
         for name, job in (document.get("jobs") or {}).items():
-            runs_on = yaml.safe_dump((job or {}).get("runs-on", ""))
+            runs_on = _safe_dump_yaml((job or {}).get("runs-on", ""))
             if ("glaeda-gateway" in runs_on or "mac-gateway" in runs_on or GATEWAY_VAR.search(runs_on)) and not name.endswith("-fleet"):
                 refused.append(f"{path.name}#{name}")
     return refused
@@ -209,7 +229,7 @@ def jobs():
 
 
 def on_gateway(job: dict) -> bool:
-    runs_on = yaml.safe_dump(job.get("runs-on", ""))
+    runs_on = _safe_dump_yaml(job.get("runs-on", ""))
     return any(label in runs_on for label in ("glaeda-gateway", "mac-gateway", "cmux-ctl-linux-x64", "CI_EVAL_STEP_GATEWAY"))
 
 
@@ -257,7 +277,7 @@ MAC_RUNNER = re.compile(r"mac-gateway|glaeda-gateway|macos|-mac\b")
 
 
 def runs_without_an_installed_client(job: dict) -> bool:
-    runs_on = yaml.safe_dump(job.get("runs-on", ""))
+    runs_on = _safe_dump_yaml(job.get("runs-on", ""))
     return "container" in job or "cmux-ctl-linux-x64" in runs_on or not MAC_RUNNER.search(runs_on)
 
 
@@ -296,9 +316,9 @@ OVERFLOW_ROUTE_TOLERANT = frozenset({
 def overflow_jobs_that_need_the_controller() -> list[str]:
     found = []
     for key, job in jobs():
-        if not OVERFLOW_SWITCH.search(yaml.safe_dump(job.get("runs-on", ""))):
+        if not OVERFLOW_SWITCH.search(_safe_dump_yaml(job.get("runs-on", ""))):
             continue
-        body = yaml.safe_dump({k: job.get(k) for k in ("env", "steps", "with")})
+        body = _safe_dump_yaml({k: job.get(k) for k in ("env", "steps", "with")})
         if NEEDS_CONTROLLER.search(body):
             found.append(key)
     return sorted(found)
@@ -307,7 +327,7 @@ def overflow_jobs_that_need_the_controller() -> list[str]:
 class GatewayJobsOnLinuxTests(unittest.TestCase):
     def test_harness_parity_waits_outside_the_packed_slot(self) -> None:
         filename, job = HARNESS_PARITY.split("#")
-        parity = yaml.safe_load((WORKFLOWS / filename).read_text(encoding="utf-8"))["jobs"][job]
+        parity = _safe_load_yaml((WORKFLOWS / filename).read_text(encoding="utf-8"))["jobs"][job]
         self.assertEqual(
             parity["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}",
@@ -330,11 +350,24 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         for key, job in jobs():
             if not on_gateway(job) or key in GATEWAY_CONTROL_JOBS or tailnet_only(job):
                 continue  # a tailnet-only client is test_signed_in_clients_stay_on_the_tailnet_gateway's
-            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            runs_on = _safe_dump_yaml(job.get("runs-on", ""))
             with self.subTest(job=key):
                 self.assertIn("cmux-ctl-linux-x64", runs_on, "gateway clients use the packed controller slot")
                 self.assertNotIn("mac-gateway", runs_on, "a thin client must not reserve a raw Mac runner")
                 self.assertIn("container", job, "RFD 0030 slots require the container hook")
+
+    def test_packed_slot_timeouts_cover_runner_placement(self) -> None:
+        # GitHub counts the container hook's placement wait against the job timeout.
+        # Match the slot's 17-minute cap and 10-minute minimum for running the steps.
+        for key, job in jobs():
+            if "cmux-ctl-linux-x64" not in str(job.get("runs-on", "")):
+                continue
+            timeout = str(job.get("timeout-minutes", ""))
+            if timeout.startswith("${{"):  # The performance planner computes its own budget.
+                continue
+            with self.subTest(job=key):
+                self.assertGreaterEqual(int(timeout), 17 + 10,
+                                        "allow time for runner placement before the job steps")
 
     def test_signed_in_clients_stay_on_the_tailnet_gateway(self) -> None:
         signed_in = sorted(key for key, job in jobs() if on_gateway(job) and tailnet_only(job))
@@ -343,7 +376,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         for key, job in jobs():
             if key not in signed_in:
                 continue
-            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            runs_on = _safe_dump_yaml(job.get("runs-on", ""))
             with self.subTest(job=key):
                 self.assertNotIn("cmux-ctl-linux-x64", runs_on,
                                  "a --sign-in step submitted from a packed slot is refused \"script is not a ci-step "
@@ -401,7 +434,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
                     # commit, or every probe of an older commit fails before any suite runs.
                     self.assertEqual(source["with"]["ref"], "${{ github.workflow_sha }}")
                 self.assertEqual(steps[client]["with"]["controller"], "${{ vars.CMUX_FLEET_CONTROLLER }}")
-                later = yaml.safe_dump(steps[client + 1:])
+                later = _safe_dump_yaml(steps[client + 1:])
                 self.assertIn(marker, later, "the fleet step runs after the client is in place")
 
     def test_packed_slot_jobs_fetch_the_client_before_they_run_it(self) -> None:
@@ -430,7 +463,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
             # tag:macbuilder-alone refusal again with the run's OIDC token (cmux#78949, cmuxterm-hq#53200).
             fetches = any(u.endswith("/.github/actions/fleet-client") for u in uses) \
                 or any("fleet_client_fetch.py fetch" in str(s.get("run", "")) for s in steps)
-            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            runs_on = _safe_dump_yaml(job.get("runs-on", ""))
             if fetches and not on_gateway(job) and "vars.CI_EVAL_STEP_GATEWAY" not in runs_on \
                     and ("vars.CI_OVERFLOW_LINUX" in runs_on
                          or "cmux-linux" in runs_on and any(u.endswith("/.github/actions/fleet-client") for u in uses)):
@@ -453,7 +486,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         found = dict(jobs())
         read = found["cmux-next-fast-tier-batch.yml#swift-results"]
         self.assertEqual(read["runs-on"], LINUX)
-        self.assertNotIn("./.github/actions/fleet-client", yaml.safe_dump(read["steps"]))
+        self.assertNotIn("./.github/actions/fleet-client", _safe_dump_yaml(read["steps"]))
         self.assertIn("--registry scripts/cmux-next/fast-tier.json", read["steps"][-1]["run"])
         report = dict(found["cmux-next-fast-tier-batch.yml#swift-fleet"])
         report["steps"] = [s for s in report["steps"] if not str(s.get("name", "")).startswith("Lay ci-stable ")]  # RFD 0284 lay steps (scripts/ci, copied tests) are not this job's own
@@ -473,24 +506,82 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
                          "&& 'cmux-ctl-linux-x64' || 'cmux-linux' }}")
         self.assertEqual(report["steps"][-1]["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
 
-    def test_a_gate_renamed_to_fleet_keeps_the_name_its_slack_lane_reads(self) -> None:
-        """stable-next.yml's lane jobs (env LANE) post the annotations of the run's job named LANE
-        (stable_next_slack.py job_reasons matches by name). A gate whose id took -fleet for the hook keeps
-        `name: LANE`, so its Slack lane still finds its reasons and the check run keeps its name."""
-        document = yaml.safe_load((WORKFLOWS / "stable-next.yml").read_text())
-        jobs = document["jobs"]
+    def test_stable_does_not_repeat_nightly_perf_or_drop_release_checks(self) -> None:
+        workflow = (WORKFLOWS / "stable-next.yml").read_text()
+        jobs = _safe_load_yaml(workflow)["jobs"]
+        self.assertNotIn("--suite=budgets", workflow)
+        self.assertNotIn("perf-budgets-fleet", jobs)
+        self.assertNotIn("slack-perf-budgets", jobs)
+        gates = ["crash-class", "sign", "smoke-27", "smoke-26"]
+        self.assertCountEqual(jobs["publish"]["needs"], ["plan", *gates])
+        check = jobs["publish"]["if"]
+        self.assertEqual(check, (
+            "!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.go == 'true' && "
+            "needs.crash-class.result == 'success' && "
+            "((needs.plan.outputs.restored != 'true' && needs.sign.result == 'success' && "
+            "needs.smoke-27.result == 'success' && needs.smoke-26.result == 'success') || "
+            "(needs.plan.outputs.restored == 'true' && needs.plan.outputs.archive != '' && "
+            "needs.sign.result == 'skipped' && "
+            "((needs.plan.outputs.tested_27 != '' && needs.smoke-27.result == 'skipped') || "
+            "(needs.plan.outputs.tested_27 == '' && needs.smoke-27.result == 'success')) && "
+            "((needs.plan.outputs.tested_26 != '' && needs.smoke-26.result == 'skipped') || "
+            "(needs.plan.outputs.tested_26 == '' && needs.smoke-26.result == 'success'))))"
+        ))
+        self.assertIn("needs.plan.outputs.restored != 'true'", jobs["sign"]["if"])
+        self.assertEqual(jobs["plan"]["outputs"]["restored"], "${{ steps.resume.outputs.verified }}")
+        for major in (26, 27):
+            smoke = jobs[f"smoke-{major}"]
+            self.assertIn(f"needs.plan.outputs.tested_{major} == ''", smoke["if"])
+            self.assertIn("!cancelled()", smoke["if"])
+            self.assertTrue(any(step.get("with", {}).get("artifact-ids") == "${{ needs.plan.outputs.archive }}"
+                                for step in smoke["steps"]))
+        # A resumed candidate must never be reselected from a moving feed.
+        for step in jobs["plan"]["steps"]:
+            if step.get("id") in ("pick", "commit", "go"):
+                self.assertEqual(step["if"], "steps.resume.outcome == 'skipped'")
+        # The shared reporter still displays its speed row. Skipped is distinct from a measured pass.
+        self.assertIn("perf-budgets=skipped", jobs["report"]["steps"][-1]["env"]["RESULTS"])
         lanes = {job_id: job for job_id, job in jobs.items() if (job.get("env") or {}).get("LANE")}
-        self.assertIn("slack-perf-budgets", lanes)
+        self.assertCountEqual(lanes, [f"slack-{gate}" for gate in gates])
         for job_id, job in lanes.items():
             lane = job["env"]["LANE"]
             with self.subTest(job=job_id):
                 gates = [need for need in job.get("needs") or [] if jobs[need].get("name", need) == lane]
                 self.assertEqual(len(gates), 1, f"{job_id} needs one job named {lane}: {job.get('needs')}")
-        self.assertEqual(jobs["perf-budgets-fleet"].get("name"), "perf-budgets")
+
+    def test_stable_checks_live_health_once_before_writing(self) -> None:
+        jobs = _safe_load_yaml((WORKFLOWS / "stable-next.yml").read_text())["jobs"]
+        self.assertNotIn("soak", jobs)
+        self.assertNotIn("slack-soak", jobs)
+        steps = jobs["publish"]["steps"]
+        runs = [step.get("run", "") for step in steps]
+        sentry, = [i for i, run in enumerate(runs) if "sentry-new-crashes" in run]
+        pulled, = [i for i, run in enumerate(runs) if "stable_next.py soak " in run and "--verdicts" in run]
+        write, = [i for i, run in enumerate(runs) if "stable-next-publish.sh" in run]
+        rollback, = [i for i, run in enumerate(runs) if "stable-pulled.json" in run]
+        self.assertEqual(steps[rollback]["if"], "needs.plan.outputs.restored == 'true'")
+        self.assertLess(rollback, write)
+        self.assertLess(sentry, pulled)
+        self.assertLess(pulled, write)
+        self.assertIn('--verdicts "$NEXT_VERDICTS_BASE/verdicts"', runs[pulled])
+        self.assertNotIn("if", steps[sentry])
+        self.assertNotIn("if", steps[pulled])
+        # Replay the actual shell policy without querying Sentry or writing a feed.
+        for result, policy, mode, expected in [
+            (0, "enforce", "publish", 0), (1, "warn", "publish", 1),
+            (2, "warn", "publish", 0), (2, "enforce", "publish", 1), (2, "enforce", "dry-run", 0),
+        ]:
+            with self.subTest(result=result, policy=policy, mode=mode), tempfile.TemporaryDirectory() as tmp:
+                run = subprocess.run(["bash", "-c", 'python3() { return "$STATUS"; }\n' + runs[sentry]],
+                                     env={"MODE": mode, "SENTRY_GATE": policy, "RELEASE": "test",
+                                          "STATUS": str(result), "RUNNER_TEMP": tmp, "GITHUB_STEP_SUMMARY": tmp + "/log"},
+                                     capture_output=True, text=True, timeout=10)
+                self.assertEqual(run.returncode, expected, run.stderr)
+                self.assertEqual("::warning" in run.stdout, result == 2 and expected == 0)
 
     def test_the_action_checks_every_file_and_exports_the_client_only_when_whole(self) -> None:
         text = ACTION.read_text(encoding="utf-8")
-        run = yaml.safe_load(text)["runs"]["steps"][0]["run"]
+        run = _safe_load_yaml(text)["runs"]["steps"][0]["run"]
         # #66719 moved the fetch and its per-file sha256 check into one shared script; the step calls it and exits red
         # when it fails.
         fetch = (ROOT / "scripts/ci/fleet_client_fetch.py").read_text(encoding="utf-8")

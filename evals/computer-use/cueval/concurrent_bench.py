@@ -15,6 +15,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 COUNTS = (1, 2, 4, 8, 16, 32)
+SETUP_WORKERS = 8
 CLEANUP_WORKERS = 8
 
 
@@ -46,6 +47,23 @@ def resolve(client, prefix, app_id, title):
     if window_id is None or not str(window_id):
         raise ValueError("fixture window has no ID")
     return str(window_id)
+
+
+def initialize_bindings(pending, prefix, app_id):
+    """Initialize independent clients and resolve each client's owned window."""
+    def bind(item):
+        client, fixture = item
+        client.initialize()
+        window = resolve(client, prefix, app_id, fixture["title"])
+        return client, window, fixture["marker"]
+
+    if len(pending) < 2:
+        return [bind(item) for item in pending]
+    with ThreadPoolExecutor(max_workers=min(SETUP_WORKERS, len(pending)),
+                            thread_name_prefix="cu-setup") as pool:
+        futures = [pool.submit(bind, item) for item in pending]
+        # Join all admitted work before cleanup, including on failure.
+        return [future.result() for future in futures]
 
 
 def check_tree(data, window_id, marker, all_markers):
@@ -203,13 +221,16 @@ def main(argv=None):
                     cleanup.callback(close_clients, clients)
                     try:
                         bindings = []
+                        pending = []
                         for i, fixture in enumerate(windows[:n]):
                             env = {**config["env"], "ACPMUX_COMPUTER_USE_SESSION": f"cu-scale-{run}-{n}-{i}"}
                             client = McpClient([config["command"], *config["args"]], env=env)
                             clients.append(client)
-                            client.initialize()
-                            window = resolve(client, prefix, app_id, fixture["title"])
-                            bindings.append((client, window, fixture["marker"]))
+                            pending.append((client, fixture))
+                            if len(pending) == SETUP_WORKERS:
+                                bindings.extend(initialize_bindings(pending, prefix, app_id))
+                                pending.clear()
+                        bindings.extend(initialize_bindings(pending, prefix, app_id))
                         rows = measure(bindings, prefix, markers, args.rounds, args.timeout)
                         summary = summarize(rows)
                         result.update(summary=summary, observations=rows)

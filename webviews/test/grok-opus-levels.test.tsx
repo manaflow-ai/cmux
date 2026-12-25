@@ -14,10 +14,28 @@ setDefaultTimeout(900_000);
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
-  "window", "document", "navigator", "IS_REACT_ACT_ENVIRONMENT", "HTMLElement", "Element", "Node", "ShadowRoot",
-  "MouseEvent", "KeyboardEvent", "Event", "CustomEvent", "customElements", "MutationObserver", "CSSStyleSheet",
-  "DocumentFragment", "SVGElement", "HTMLTemplateElement", "localStorage", "getComputedStyle",
-  "requestAnimationFrame", "cancelAnimationFrame",
+  "window",
+  "document",
+  "navigator",
+  "IS_REACT_ACT_ENVIRONMENT",
+  "HTMLElement",
+  "Element",
+  "Node",
+  "ShadowRoot",
+  "MouseEvent",
+  "KeyboardEvent",
+  "Event",
+  "CustomEvent",
+  "customElements",
+  "MutationObserver",
+  "CSSStyleSheet",
+  "DocumentFragment",
+  "SVGElement",
+  "HTMLTemplateElement",
+  "localStorage",
+  "getComputedStyle",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
 ] as const;
 const saved = keys.map((key) => [key, key in scope, scope[key]] as const);
 let dom: JSDOM;
@@ -28,12 +46,27 @@ beforeAll(() => {
   dom = new JSDOM("<!doctype html><div id=root></div>", { pretendToBeVisual: true, url: "https://cmux.test/" });
   const w = dom.window;
   Object.assign(scope, {
-    window: w, document: w.document, navigator: w.navigator, IS_REACT_ACT_ENVIRONMENT: true,
-    HTMLElement: w.HTMLElement, Element: w.Element, Node: w.Node, ShadowRoot: w.ShadowRoot, MouseEvent: w.MouseEvent,
-    KeyboardEvent: w.KeyboardEvent, Event: w.Event, CustomEvent: w.CustomEvent, customElements: w.customElements,
-    MutationObserver: w.MutationObserver, CSSStyleSheet: w.CSSStyleSheet, DocumentFragment: w.DocumentFragment,
-    SVGElement: w.SVGElement, HTMLTemplateElement: w.HTMLTemplateElement, localStorage: w.localStorage,
-    getComputedStyle: w.getComputedStyle.bind(w), requestAnimationFrame: w.requestAnimationFrame.bind(w),
+    window: w,
+    document: w.document,
+    navigator: w.navigator,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    HTMLElement: w.HTMLElement,
+    Element: w.Element,
+    Node: w.Node,
+    ShadowRoot: w.ShadowRoot,
+    MouseEvent: w.MouseEvent,
+    KeyboardEvent: w.KeyboardEvent,
+    Event: w.Event,
+    CustomEvent: w.CustomEvent,
+    customElements: w.customElements,
+    MutationObserver: w.MutationObserver,
+    CSSStyleSheet: w.CSSStyleSheet,
+    DocumentFragment: w.DocumentFragment,
+    SVGElement: w.SVGElement,
+    HTMLTemplateElement: w.HTMLTemplateElement,
+    localStorage: w.localStorage,
+    getComputedStyle: w.getComputedStyle.bind(w),
+    requestAnimationFrame: w.requestAnimationFrame.bind(w),
     cancelAnimationFrame: w.cancelAnimationFrame.bind(w),
   });
   host = w.document.getElementById("root")!;

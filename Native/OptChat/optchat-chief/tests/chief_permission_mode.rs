@@ -4,7 +4,7 @@
 //! right?"). The brain sets the mode on each Claude turn session before its
 //! prompt, so a change applies from the next turn; Settings caps what
 //! `chief engine set --mode` may choose.
-mod common;
+use crate::common;
 
 use common::*;
 use optchat_chief::engine::{self, EngineChoice};

@@ -47,6 +47,7 @@ struct HostSizePolicyEditor: View {
 
     private func names(_ info: HostSizePolicyInfo) -> TerminalSizingPresentation {
         var names = presentation ?? TerminalSizingPresentation(state: nil, selfParticipant: nil, macParticipants: [], thisDeviceID: nil)
+        names.thisDeviceIsPad = CmuxMobileDevice.isPad
         names.macParticipants.formUnion(info.macParticipants)
         if names.thisDeviceID == nil { names.thisDeviceID = model.thisDeviceID }
         return names
@@ -91,7 +92,7 @@ struct HostSizePolicyEditor: View {
                             .font(theme.type.meta.monospacedDigit())
                             .foregroundStyle(theme.colors.label2)
                             .frame(minWidth: 18)
-                        Image(systemName: row.symbol).foregroundStyle(theme.colors.label2)
+                        SettingsIcon(row.symbol).foregroundStyle(theme.colors.label2)
                         Text(row.title)
                     }
                     .accessibilityIdentifier("sizing.order.\(index + 1)")
@@ -151,7 +152,7 @@ struct TerminalSizingMacsPage: View {
                     }
                 }
             } footer: {
-                Text("How a terminal is sized when this iPhone and other devices show it at once. Each Mac keeps its own setting.")
+                Text("How a terminal is sized when this \(CmuxMobileDevice.name) and other devices show it at once. Each Mac keeps its own setting.")
             }
         }
         .settingsPage("Terminal Size When Shared")
@@ -199,7 +200,8 @@ public struct TerminalConnectedDevicesSheet: View {
 
     private var presentation: TerminalSizingPresentation {
         TerminalSizingPresentation(state: live.state, selfParticipant: live.selfParticipant,
-                                   macParticipants: model.info?.macParticipants ?? [], thisDeviceID: model.thisDeviceID)
+                                   macParticipants: model.info?.macParticipants ?? [], thisDeviceID: model.thisDeviceID,
+                                   thisDeviceIsPad: CmuxMobileDevice.isPad)
     }
 
     public var body: some View {
@@ -223,7 +225,7 @@ public struct TerminalConnectedDevicesSheet: View {
                     Section("Connected") {
                         ForEach(presentation.rows) { row in
                             HStack(spacing: 12) {
-                                Image(systemName: row.symbol).foregroundStyle(theme.colors.label2).frame(width: 22)
+                                SettingsIcon(row.symbol).foregroundStyle(theme.colors.label2)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(row.title)
                                     Text(row.detail).font(theme.type.meta.monospacedDigit()).foregroundStyle(theme.colors.label2)

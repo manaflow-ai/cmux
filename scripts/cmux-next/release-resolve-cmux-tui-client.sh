@@ -19,6 +19,25 @@ request="${CMUX_TUI_TREE_REQUEST_SCRIPT:-$root/scripts/cmux-next/request-tree-pu
 sha="${RELEASE_SHA:?RELEASE_SHA is required}"
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "error: RELEASE_SHA must be a 40-hex commit" >&2; exit 2; }
 
+# Require a universal (arm64 + x86_64) cmux-tui manifest whenever the release
+# targets Intel or is a real/prepared universal release, so request-tree-publish.sh
+# and pin-cmux-tui.sh resolve-exact wait for an active x86_64 publish instead of
+# resolving an earlier arm64-only trunk commit.
+if [[ -z "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" ]]; then
+  need_x86=0
+  case " ${RELEASE_VARIANTS:-} " in
+    *" x86_64 "*|*" all "*|*" split "*) need_x86=1 ;;
+    *" universal "*)
+      if [[ "${GITHUB_EVENT_NAME:-}" != "workflow_dispatch" || -n "${PREPARE_TAG:-}" ]]; then
+        need_x86=1
+      fi
+      ;;
+  esac
+  if (( need_x86 )); then
+    export CMUX_TUI_TREE_REQUIRE_X86_64=1
+  fi
+fi
+
 key="$(bash "$pin" key)"
 [[ "$key" =~ ^[0-9a-f]{40}$ ]] || { echo "error: pin-cmux-tui.sh key printed no tree key" >&2; exit 1; }
 # A pull request's merge commit is not on feat-cmux-next and has no publisher to request; it only waits.

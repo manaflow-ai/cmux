@@ -214,7 +214,7 @@ impl Hub {
         granted: bool,
     ) -> Result<Value, RpcError> {
         let config_only = session.read_meta(|meta| {
-            meta.modes.as_ref().is_none_or(Value::is_null)
+            meta.modes.as_deref().is_none_or(Value::is_null)
                 && super::permission_modes::config_modes(meta.config_options.as_deref()).is_some()
         });
         if config_only {
@@ -306,7 +306,11 @@ impl Hub {
         // Make sure the child is up so its option list is known, then map
         // portable names (effort) onto the harness's own id.
         let _ = self.child_for(session).await?;
-        let config_id = resolve_config_id(&session.meta(), config_id);
+        let (config_id, value) = if crate::web_modes::speed_id(config_id) {
+            super::super::meta_fast::speed_pick(&session.meta(), config_id, &value)?
+        } else {
+            (resolve_config_id(&session.meta(), config_id), value)
+        };
         let config_id = config_id.as_str();
         // A model the option does not list exactly, as the catalog names it (`model_alias.rs`).
         let value = match value.as_str() {
@@ -342,16 +346,21 @@ impl Hub {
         if config_id == "model"
             && let Some(model) = value.as_str()
         {
-            let changed =
-                match session.meta.lock().unwrap_or_else(|e| e.into_inner()).models.as_mut() {
-                    Some(Value::Object(models))
-                        if models.get("currentModelId").and_then(Value::as_str) != Some(model) =>
-                    {
-                        models.insert("currentModelId".into(), json!(model));
-                        true
-                    }
-                    _ => false,
-                };
+            let changed = match session
+                .meta
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .models
+                .as_deref_mut()
+            {
+                Some(Value::Object(models))
+                    if models.get("currentModelId").and_then(Value::as_str) != Some(model) =>
+                {
+                    models.insert("currentModelId".into(), json!(model));
+                    true
+                }
+                _ => false,
+            };
             if changed {
                 self.save_meta_answered(session)?;
             }
@@ -461,7 +470,7 @@ impl Hub {
         self.append(session, "mux", "model", json!({"modelId": model_id}));
         super::start_defaults::model_applied(session, model_id);
         // The harness runs this model now, also when its reply lists no models.
-        let reported = match session.meta.lock().unwrap().models.as_mut() {
+        let reported = match session.meta.lock().unwrap().models.as_deref_mut() {
             Some(Value::Object(models)) => {
                 models.insert("currentModelId".into(), json!(model_id));
                 true
@@ -537,12 +546,7 @@ impl Hub {
     }
 }
 
-/// Returns the `"model"` config option from a session's `config_options` array, if present.
-fn model_config_option(config_options: Option<&Value>) -> Option<&Value> {
-    config_options
-        .and_then(Value::as_array)
-        .and_then(|opts| opts.iter().find(|o| o.get("id").and_then(Value::as_str) == Some("model")))
-}
+use super::super::model_options::model_config_option;
 
 #[cfg(all(test, acpmux_tests_hub))]
 mod controls_tests {

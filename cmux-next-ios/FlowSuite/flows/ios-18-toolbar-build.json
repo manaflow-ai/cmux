@@ -1,0 +1,19 @@
+{
+  "id": "ios-18-toolbar-build",
+  "title": "The iPhone app builds and links with its iOS 18 minimum. The tab grid keeps usable toolbar controls in both appearances.",
+  "source": [
+    "regression:ios-18-toolbar-build"
+  ],
+  "ui": [
+    "GridToolbarSizeUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/GlassCompatibility.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabOverview.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/Materials.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/ComposerFieldSurface.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalFindRow.swift",
+    "cmux-next-ios/UITests/GridToolbarSizeUITests.swift",
+    "cmux-next-ios/project.yml"
+  ]
+}

@@ -1,8 +1,0 @@
-{
-  "description": "Inicia sesión con la misma cuenta de cmux en tu iPhone y en tu Mac. Necesitas cmux 2.0.0 o posterior en el Mac.\n\n• Abre los espacios de trabajo de tu Mac y usa sus terminales y pestañas del navegador.\n• Sigue los chats de tus agentes de programación y respóndeles desde el iPhone.\n• Escribe a Chief, el agente de tu Mac que dirige a tus otros agentes.\n• Recibe una notificación cuando un agente haga una pregunta, necesite un permiso o termine una tarea.\n\nExige Face ID para abrir cmux y elimina tu cuenta cuando quieras en Ajustes.\n\nTérminos de uso: https://cmux.com/terms-of-service\nPolítica de privacidad: https://cmux.com/privacy-policy",
-  "keywords": "terminal,programación,código,desarrollador,espacio de trabajo,remoto,shell,Mac",
-  "promotionalText": "Los terminales, las pestañas del navegador y los agentes de programación de tu Mac, en tu iPhone.",
-  "marketingUrl": "https://cmux.com",
-  "supportUrl": "https://cmux.com/support",
-  "whatsNew": "Correcciones de errores y mejoras. Los espacios de trabajo se cargan más rápido y Chief ahora tiene su propia pestaña."
-}

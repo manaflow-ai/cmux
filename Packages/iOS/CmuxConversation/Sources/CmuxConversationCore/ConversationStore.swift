@@ -146,6 +146,17 @@ public final class ConversationStore {
             }
             endArrivalBatch(keepOpen: true)
         }
+        let outer = isNotifying
+        isNotifying = true
+        defer {
+            isNotifying = outer
+            // A change an observer made while this one went round: the observers before it
+            // saw the old state, so every observer hears of it now, once.
+            if !outer, let owed = owedChange {
+                owedChange = nil
+                notify(owed)
+            }
+        }
         #if DEBUG
         if ConversationBenchSections.record != nil {
             ConversationBenchSections.measure("observer transcript") { primaryObserver?(change) }
@@ -158,6 +169,20 @@ public final class ConversationStore {
         primaryObserver?(change)
         for observer in observers { observer.observe(change) }
     }
+
+    /// `notify(change)`, or, from an observer while a change goes round, once that one is done.
+    func notifyAfterObservers(_ change: ConversationStoreChange) {
+        if isNotifying { owedChange = change } else { notify(change) }
+    }
+
+    /// Observers are hearing of a change (``notify(_:)``).
+    private var isNotifying = false
+    /// A change made from an observer, told to every observer after the current one.
+    private var owedChange: ConversationStoreChange?
+    /// The button under one message (``setMessageAction(_:perform:)``).
+    public internal(set) var messageAction: ConversationMessageAction?
+    /// What a tap on ``messageAction`` runs.
+    var messageActionHandler: (@MainActor () -> Void)?
 
     #if DEBUG
     private var observerSites: [Int: String] = [:]
@@ -253,22 +278,6 @@ public final class ConversationStore {
                   self.transcriptCache === cache, self.transcriptCacheKey == key else { return }
             self.showKept(kept)
         }
-    }
-
-    /// What the transcript's scroll indicator reads when the conversation opens: how far back
-    /// the phone's history goes, and what an earlier run measured of it. Nil with no history
-    /// kept.
-    public func storedScrollKnob() async -> ConversationStoredScrollKnob? {
-        guard let cache = transcriptCache, let key = transcriptCacheKey else { return nil }
-        let stored = await cache.scrollKnob(key)
-        guard transcriptCache === cache, transcriptCacheKey == key else { return nil }
-        return stored
-    }
-
-    /// Keeps what the transcript measured beside the conversation's history.
-    public func saveScrollKnob(_ knob: ConversationStoredScrollKnob) {
-        guard let transcriptCache, let transcriptCacheKey, hasLoadedNewest else { return }
-        transcriptCache.saveScrollKnob(transcriptCacheKey, knob)
     }
 
     /// An attachment's bytes as this device holds them (a host's kept pictures), asked for a
@@ -387,7 +396,7 @@ public final class ConversationStore {
     public static let macPageSize = 100
     /// Recent custom emoji tapbacks for the tapback bar; `react` records each pick.
     public var reactionRecents = ConversationReactionRecents()
-    let backend: any ConversationBackend
+    private(set) var backend: any ConversationBackend
     let clock: any Clock<Duration>
     let makeClientMessageID: @Sendable () -> String
 
@@ -512,7 +521,8 @@ public final class ConversationStore {
         }
     }
 
-    private let arrivals = Arrivals()
+    /// One per backend: a stream ended by ``rebind(to:)`` leaves what it read in the old one.
+    private var arrivals = Arrivals()
     private var arrivedTask: Task<Void, Never>?
     /// `stop()` ran: nothing read after it applies.
     private var isStopped = false
@@ -606,6 +616,82 @@ public final class ConversationStore {
         backend.close()
     }
 
+    /// The same conversation over `backend` from now on (a new link to the same Mac, the link back
+    /// after the app was away): the old backend closes and this store keeps its rows, its window
+    /// and its observers, so a screen drawing it keeps its place and its composer. The new
+    /// backend's first `.connected` recovers as a lagged reconnect does (``loadNewest(rebase:)``):
+    /// it refreshes the window that shows, and a history that no longer holds it replaces it.
+    /// Before, a new link made a new store, and the screen on it was rebuilt at the bottom with
+    /// its keyboard down.
+    public func rebind(to backend: any ConversationBackend) {
+        eventTask?.cancel()
+        eventTask = nil
+        arrivedTask?.cancel()
+        arrivedTask = nil
+        arrivals = Arrivals()
+        scheduledRefreshTask?.cancel()
+        olderGeneration += 1
+        olderTask?.cancel()
+        olderTask = nil
+        dropOlderAhead()
+        newerGeneration += 1
+        newerTask?.cancel()
+        newerTask = nil
+        newestTask?.cancel()
+        newestTask = nil
+        localTypingTask?.cancel()
+        localTyping = false
+        typingExpiry.values.forEach { $0.cancel() }
+        typingExpiry = [:]
+        self.backend.close()
+        self.backend = backend
+        // The new backend numbers its events from its own start.
+        lastEventSeq = 0
+        pendingReadSeq = 0
+        // A recovery the old backend had begun ends with it; the new backend's connection starts
+        // its own (live rows it held back come again in that recovery's pages).
+        recoveryBaseline = nil
+        liveDuringRecovery = []
+        recoveryPollBaseline = nil
+        bufferedLive = []
+        recoversOnConnect = true
+        isStopped = false
+        switch older {
+        case .loading, .retrying:
+            older = .idle
+            notify(.older)
+        case .idle, .exhausted: break
+        }
+        if !typingParticipantIDs.isEmpty {
+            typingParticipantIDs = []
+            notify(.typing)
+        }
+        if connection != .reconnecting {
+            connection = .reconnecting
+            notify(.connection)
+        }
+        start()
+    }
+
+    /// ``rebind(to:)`` ran: the next `.connected` recovers the window that shows.
+    private var recoversOnConnect = false
+
+    /// The window was another conversation's: only sends not yet acknowledged stay.
+    private func dropWindowForAnotherConversation() {
+        recoversOnConnect = false
+        hasLoadedNewest = false
+        isShowingKeptTranscript = false
+        olderGeneration += 1
+        olderTask?.cancel()
+        olderTask = nil
+        older = .idle
+        draft = ""
+        messages.removeAll { $0.seq != nil }
+        sortAndReindex()
+        notify(.reset)
+        notify(.draft)
+    }
+
     public var me: ConversationParticipant? { meID.flatMap { info?.participant($0) } }
 
     public func message(id: String) -> ConversationMessage? {
@@ -648,6 +734,11 @@ public final class ConversationStore {
     func apply(_ event: ConversationBackendEvent) {
         switch event {
         case let .connected(info, meID, lagged):
+            if recoversOnConnect, let shown = self.info?.id, shown != info.id {
+                // Rebound onto another conversation (the Mac's Chief made a new one): nothing of
+                // the old one's window or draft stays; its first page loads as a first open does.
+                dropWindowForAnotherConversation()
+            }
             let previousBackground = self.info?.background
             self.info = info
             self.info?.background = reconciledBackground(incoming: info.background, current: previousBackground)
@@ -664,8 +755,10 @@ public final class ConversationStore {
                 draftStorage?.setDraft(draft, conversationID: info.id)
             }
             notify(.connection)
-            if lagged || !hasLoadedNewest {
-                loadNewest(rebase: lagged)
+            let recovers = lagged || recoversOnConnect
+            recoversOnConnect = false
+            if recovers || !hasLoadedNewest {
+                loadNewest(rebase: recovers)
             }
             refreshScheduled()
         case let .message(message, eventSeq):
@@ -1306,11 +1399,16 @@ public final class ConversationStore {
         var changed = false
         for incoming in page.messages {
             guard let landed = baseline[incoming.id], !deletedMessageIDs.contains(incoming.id) else { continue }
-            let stored = ConversationHistoryDatabase.stored(incoming)
-            guard incoming != landed, stored != ConversationHistoryDatabase.stored(landed) else { continue }
+            guard incoming != landed else { continue }
+            // The same message, with bytes the device's history keeps none of (a video's poster,
+            // a picture read this run): they show in its row, and nothing is stored again.
+            // Before, the server's copy of such a message was dropped, and a video read from the
+            // device's history never showed the poster this phone already held.
+            let differs = ConversationHistoryDatabase.stored(incoming) != ConversationHistoryDatabase.stored(landed)
+            guard differs || Self.bringsBytes(incoming, to: landed) else { continue }
             guard let index = indexByID[incoming.id] else {
                 // It left the window since (a trim): the device's copy takes the server's.
-                if let transcriptCache, let transcriptCacheKey { transcriptCache.update(transcriptCacheKey, message: incoming) }
+                if differs, let transcriptCache, let transcriptCacheKey { transcriptCache.update(transcriptCacheKey, message: incoming) }
                 continue
             }
             guard messages[index] == landed else { continue }
@@ -1321,6 +1419,15 @@ public final class ConversationStore {
         notify(.live(insertedRowIDs: [], sentByMe: false))
         refreshReadState()
         scheduleTranscriptSave()
+    }
+
+    /// Whether `incoming` has an attachment's bytes, or a video's poster, that `landed` (the
+    /// same message, as it landed) shows without.
+    static func bringsBytes(_ incoming: ConversationMessage, to landed: ConversationMessage) -> Bool {
+        guard incoming.attachments.count == landed.attachments.count else { return false }
+        return zip(incoming.attachments, landed.attachments).contains { new, old in
+            new.id == old.id && ((new.localData != nil && old.localData == nil) || (new.video?.poster != nil && old.video?.poster == nil))
+        }
     }
 
     /// Lands the page above the oldest loaded message: the one read ahead
@@ -2053,6 +2160,11 @@ public final class ConversationStore {
 
     private func transmit(clientID: String, images: [(data: Data, width: Int, height: Int, mimeType: String)], audio: PendingAudio? = nil, files: [ConversationPendingFile] = []) {
         sendOutbox?.willSend(clientID: clientID)
+        // The backend and outbox of the moment it was sent: after ``rebind(to:)`` a send queued
+        // behind another still goes to the backend it was handed to (closed: it fails, and the
+        // outbox that took it decides whether it waits), never half on one and half on the next.
+        let backend = backend
+        let outbox = sendOutbox
         let previous = sendTail
         sendTail = Task { [weak self] in
             await previous?.value
@@ -2060,18 +2172,18 @@ public final class ConversationStore {
             do {
                 var attachmentIDs: [String] = []
                 if let audio {
-                    let uploaded = try await self.backend.uploadAudio(audio.data, mimeType: audio.mimeType, info: audio.info)
+                    let uploaded = try await backend.uploadAudio(audio.data, mimeType: audio.mimeType, info: audio.info)
                     attachmentIDs.append(uploaded.id)
                 }
                 for image in images {
-                    let uploaded = try await self.backend.uploadImage(image.data, mimeType: image.mimeType)
+                    let uploaded = try await backend.uploadImage(image.data, mimeType: image.mimeType)
                     attachmentIDs.append(uploaded.id)
                 }
                 for file in files {
                     let uploaded = if let video = file.video {
-                        try await self.backend.uploadVideo(file.data, info: file.info, video: video)
+                        try await backend.uploadVideo(file.data, info: file.info, video: video)
                     } else {
-                        try await self.backend.uploadFile(file.data, info: file.info)
+                        try await backend.uploadFile(file.data, info: file.info)
                     }
                     attachmentIDs.append(uploaded.id)
                 }
@@ -2086,10 +2198,10 @@ public final class ConversationStore {
                     effect: current.effect,
                     poll: current.poll.map { ConversationPollDraft(question: $0.question, options: $0.options.map(\.text)) }
                 )
-                var acked = try await self.backend.send(draft)
+                var acked = try await backend.send(draft)
                 if acked.delivery == nil { acked.delivery = .sent }
                 // The service has it (a queued send too): the outbox is done with it.
-                self.sendOutbox?.delivered(clientID: clientID)
+                outbox?.delivered(clientID: clientID)
                 if self.upsert(acked) { self.sortAndReindex() }
                 self.notify(.live(insertedRowIDs: [], sentByMe: true))
                 // Sending reads the conversation (the service moves the marker too).
@@ -2099,7 +2211,7 @@ public final class ConversationStore {
                 }
             } catch {
                 // A dropped link is not a refusal: the outbox may keep the message waiting.
-                let delivery = self.sendOutbox?.sendFailed(clientID: clientID, error: error) ?? .failed(String(describing: error))
+                let delivery = outbox?.sendFailed(clientID: clientID, error: error) ?? .failed(String(describing: error))
                 self.setUnsentDelivery(clientID: clientID, delivery)
             }
         }

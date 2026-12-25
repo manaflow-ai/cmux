@@ -5,6 +5,7 @@
    "cmux-need-*",
    "cmux-linux*",
    "glaeda-nightly-*",
+   "mac-nightly*",
    "ubuntu-*",
    "glaeda-trusted-light*",
    "signer-a"
@@ -27,7 +28,7 @@
      "nightly-next-one": "waiting"
     },
     "why_contains": [
-     "glaeda-trusted-next-signing"
+     "mac-trusted-signing"
     ]
    }
   }

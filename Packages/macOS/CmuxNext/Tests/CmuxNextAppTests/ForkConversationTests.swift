@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextDaemon
 import CmuxNextHistory
 import CmuxNextActions
-import CmuxNextAgentPane
+@testable import CmuxNextAgentPane
 @testable import CmuxNextApp
 import Foundation
 import Testing
@@ -52,15 +52,17 @@ struct ForkConversationTests {
         #expect(AgentHandlers.destination(of: try #require(family.parent)) == AgentForkDestination.default)
     }
 
-    @Test func emptySpaceOffersImmediateForkAndSeparateDestinationChoices() throws {
+    /// The chat's right-click menu forks at once; its ten destinations stay in the palette's step, not in a submenu
+    /// there (#76346 trimmed the pointer menus: `palette.forkAgentConversationTo` and the destinations are `pointerMenuTrim`).
+    @Test func emptySpaceOffersImmediateForkWithoutDestinationSubmenu() throws {
         let services = Self.services()
         AppActions.bind(services)
         let menu = services.registry.makeContextMenu(for: .agentChat, implied: [.agentPaneFocused])
         let title = try #require(ActionCatalog.all.first { $0.id == "palette.forkAgentConversation" }?.title)
         let primary = try #require(menu.items.first { $0.title == title })
         #expect(primary.submenu == nil)
-        let destinations = try #require(menu.items.first { $0.submenu?.items.filter { !$0.isSeparatorItem }.count == Self.destinations.count }?.submenu)
-        #expect(destinations.items.filter { !$0.isSeparatorItem }.count == Self.destinations.count)
+        #expect(!menu.items.contains { $0.submenu?.items.filter { !$0.isSeparatorItem }.count == Self.destinations.count },
+                "the chat menu has a Fork To… submenu again")
     }
 
     @Test func eachActionNamesItsDestination() {
@@ -120,7 +122,9 @@ struct ForkConversationTests {
     }
 
     /// u18673: every new fork destination is a CLI verb, an MCP tool and a palette row, as the
-    /// other destinations are.
+    /// other destinations are. Since the pointer-menu redesign (#76346) no destination is its own
+    /// catalog context-menu row: the right-click menu offers each one in its Fork Conversation To
+    /// submenu (``AgentForkMenu``), as it offers the split destinations.
     @Test(arguments: ["palette.forkAgentConversationNewColumnRight", "palette.forkAgentConversationNewColumnLeft",
                       "palette.forkAgentConversationNewRow"])
     func aStripDestinationIsOfferedOnEverySurface(id: String) throws {
@@ -129,7 +133,9 @@ struct ForkConversationTests {
         #expect(descriptor.surfacePlan.cli == .offered)
         #expect(descriptor.surfacePlan.mcp == .offered)
         #expect(descriptor.surfacePlan.palette == .offered)
-        #expect(!descriptor.surfacePlan.contextMenus.isEmpty)
+        #expect(descriptor.surfacePlan.contextMenuExemption == .pointerMenuTrim, "a catalog menu row besides the submenu")
+        let submenu = AgentForkMenu.groups.joined().map(\.actionID)
+        #expect(submenu.filter { $0 == descriptor.id }.count == 1, "the Fork Conversation To submenu does not offer \(id)")
     }
 
     /// A terminal agent's fork opens its new terminal where the destination says: a strip column

@@ -409,7 +409,7 @@ impl HolderService {
         let _claim = self.claiming.read().recover_poison();
         let chan = self.next_chan.fetch_add(1, Ordering::AcqRel);
         let sink = HolderSink::new(0);
-        sink.prepend(seed);
+        sink.seed(seed);
         match link.spawn(chan, request, sink.clone() as Arc<dyn TerminalSink>) {
             Ok(spawned) => {
                 Ok(self.track(chan, request.id, spawned.pid, (spawned.master, spawned.ring), sink))
@@ -438,6 +438,10 @@ impl HolderService {
         // output replays and the holder's EXIT records its real status.
         let Some(custody) = entry.master else { return Ok(None) };
         let sink = HolderSink::new(entry.oldest);
+        // Every ring byte already present at reattach (`..entry.end`) was
+        // produced before this daemon attached; suppress terminal query
+        // replies, bells, and notifications while replaying it.
+        sink.set_replay_until(entry.end);
         if entry.oldest > 0 {
             // The ring's first byte may be inside an escape sequence or a
             // UTF-8 character the ring dropped the start of.

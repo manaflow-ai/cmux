@@ -206,6 +206,9 @@ const MOVED_FORWARDED: &[&str] = &[
     method::MUX_DRAFT_SET,
     method::MUX_COMPOSER_SET,
     method::MUX_COMPOSERS,
+    method::MUX_PERMISSION_GROUPS,
+    method::MUX_PERMISSION_GROUP_RESPOND,
+    method::MUX_PERMISSION_CHAT_REVOKE,
     method::MUX_PERMISSION_RESPOND,
     method::MUX_QUEUE_GET,
     method::MUX_QUEUE_REMOVE,
@@ -660,22 +663,8 @@ async fn forward_inner(
         if super::trust_gate::gated(conn.origin, params) && !peer.supports_trust_gate() {
             return Err(super::trust_gate::peer_unsupported(&peer.name));
         }
-        // A switch onto another harness goes only to a peer that takes one: an older build forks
-        // on the chat's own harness and the next message would reach the old provider (review of
-        // cmux#41030, F3).
-        if m == method::SESSION_FORK
-            && super::fork_through::asks_retarget(params)
-            && !peer.lists(super::fork_through::RETARGET_FEATURE)
-        {
-            return Err(super::fork_through::retarget_unsupported(&peer.name));
-        }
-        // A subagent's fork, or one in a picked mode or on a model of the chat's own harness, goes
-        // only to a peer that takes them: an older build would fork the whole chat as it is.
-        if m == method::SESSION_FORK
-            && super::fork_through::asks_start(params)
-            && !peer.lists(crate::hub::fork_subagent::FEATURE)
-        {
-            return Err(super::fork_through::start_unsupported(&peer.name));
+        if m == method::SESSION_FORK {
+            super::fork_through::check_peer(&peer.name, |feature| peer.lists(feature), params)?;
         }
         // A conditional stop runs only where the session lives: an older peer would ignore the
         // condition and stop it anyway (`hub/stop_if_idle.rs`).
@@ -752,7 +741,7 @@ async fn forward_inner(
                     &[crate::hub::presence::PEER_FEATURE],
                 ));
             }
-            return Err(crate::author::approval_unsupported(&peer));
+            return Err(crate::author::approval_unsupported(&peer.name, peer.remote_build()));
         }
         // So do a message's attachments, under their caps (`attach.rs`).
         if m == method::SESSION_PROMPT
@@ -1141,16 +1130,8 @@ async fn forward_inner(
             .flatten();
         let result = if shared_presence {
             conn.outgoing_presence.send(hub, conn, peer.clone(), m, p, on.unwrap_or(link)).await
-        } else if matches!(
-            m,
-            method::MUX_INFO
-                | method::MUX_EVENTS
-                | method::MUX_HISTORY
-                | method::MUX_LAST
-                | method::MUX_SESSION_SEARCH
-                | method::MUX_SESSION_RESOURCES
-        ) {
-            // History reads answer from the current snapshot, even during a running turn.
+        } else if peer_read_method(m) {
+            // Read-only requests answer from the current snapshot, even during a running turn.
             // A connected link can still have a stuck handler; do not inherit its ten-minute
             // generic deadline. The read waits while the link brings its reply in, not a
             // fixed time (`peer_read`). Dropping this future releases its pending reply entry.
@@ -1318,6 +1299,22 @@ async fn forward_inner(
         return Err(e);
     }
     Ok(None)
+}
+
+/// Read-only requests from a peer use the bounded read wait. A permission-group read is part of
+/// reopening a remote chat, so leaving it on the generic request deadline (ten minutes by default)
+/// leaves the panel on "Still trying to read this chat's permission requests" after a peer restart.
+fn peer_read_method(m: &str) -> bool {
+    matches!(
+        m,
+        method::MUX_INFO
+            | method::MUX_EVENTS
+            | method::MUX_HISTORY
+            | method::MUX_LAST
+            | method::MUX_SESSION_SEARCH
+            | method::MUX_SESSION_RESOURCES
+            | method::MUX_PERMISSION_GROUPS
+    )
 }
 
 fn hold_attach_peer_refusal(params: &Value) -> Option<RpcError> {

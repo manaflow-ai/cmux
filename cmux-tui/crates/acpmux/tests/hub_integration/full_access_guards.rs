@@ -743,7 +743,7 @@ async fn a_harness_with_no_full_access_mode_starts_in_its_standin_and_approves()
 
 /// A narrower mode the person picks on that harness — including `auto` itself, which is now
 /// Antigravity's real Auto mode — still asks, and full access answers nothing once the chat
-/// leaves `full-access`. An echo of the backing mode (`auto`) while in `full-access` keeps
+/// leaves `full-access`. An echo of the backing mode (`accept-edits`) while in `full-access` keeps
 /// `full-access`.
 #[tokio::test]
 async fn a_narrower_mode_than_the_standin_still_asks() {
@@ -757,10 +757,10 @@ async fn a_narrower_mode_than_the_standin_still_asks() {
     let id = chat_in(&mut c, "full-access").await;
     let rid = c.send(method::SESSION_PROMPT, prompt(&id, "drift-ask: default", None)).await;
     asks_the_person(&mut c, &hub, &id, rid).await;
-    // The harness echoing its backing mode (`auto`) while in synthetic `full-access` keeps
+    // The harness echoing its backing mode (`accept-edits`) while in synthetic `full-access` keeps
     // `full-access` and still auto-approves.
     let id = chat_in(&mut c, "full-access").await;
-    c.request(method::SESSION_PROMPT, prompt(&id, "drift-ask: auto", None)).await.unwrap();
+    c.request(method::SESSION_PROMPT, prompt(&id, "drift-ask: accept-edits", None)).await.unwrap();
     let info = c.request("_acpmux/info", json!({"sessionId": id})).await.unwrap();
     assert_eq!(info["modes"]["currentModeId"], "full-access", "{info}");
 }
@@ -818,12 +818,13 @@ async fn another_familys_auto_is_no_standin() {
     asks_the_person(&mut c, &hub, &id, rid).await;
 }
 
-/// Only `full-access` cmux set counts: the harness moving into `auto` on its own answers nothing.
+/// Only `full-access` cmux set counts: the harness moving into its backing mode (`accept-edits`)
+/// on its own answers nothing.
 #[tokio::test]
 async fn the_harness_moving_into_its_standin_on_its_own_still_asks() {
     let (hub, mut c) = agy_hub("fullAccess").await;
     let id = chat_in(&mut c, "default").await;
-    let rid = c.send(method::SESSION_PROMPT, prompt(&id, "drift-ask: auto", None)).await;
+    let rid = c.send(method::SESSION_PROMPT, prompt(&id, "drift-ask: accept-edits", None)).await;
     asks_the_person(&mut c, &hub, &id, rid).await;
 }
 

@@ -1,15 +1,12 @@
 # Daily static-analysis baseline: findings already in the tree when it was written.
 # daily_findings.py files an issue only for a key not listed here. Regenerate with
 # daily_findings.py OUT_DIR --write-baseline scripts/static-analysis/daily-baseline.txt
-# cargo-machete: 11
+# cargo-machete: 8
 cargo-machete:cmux-next-ios/rust/crates/cmux-mobile-link:anyhow
 cargo-machete:cmux-tui/crates/cmux-cloud-client:bytes
 cargo-machete:cmux-tui/crates/cmux-cloud-client:progenitor-client
 cargo-machete:cmux-tui/crates/cmux-cloud-client:regress
-cargo-machete:cmux-tui/crates/cmux-pane-protocol:subtle
-cargo-machete:cmux-tui/crates/cmux-tui:cmux-terminal-client
 cargo-machete:cmux-tui/relays/cloudflare-do:wasm-bindgen
-cargo-machete:coderouter:url
 cargo-machete:scripts/cmux-next/rust-change-class:proc-macro2
 cargo-machete:workers/cmux-vm/cli/crates/cmux-vm-client:bytes
 cargo-machete:workers/cmux-vm/cli/crates/cmux-vm-client:futures

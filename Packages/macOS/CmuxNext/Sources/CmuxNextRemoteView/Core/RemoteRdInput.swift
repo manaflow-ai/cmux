@@ -59,6 +59,15 @@ public nonisolated final class RemoteRdInput {
             raw.dy = dy
             raw.precise = precise ? 1 : 0
             code = cmux_rd_input_push(handle, &raw, &seq)
+        case let .scrollPhased(dx, dy, precise, _, _):
+            // A plain scroll until the pinned app FFI release carries CMUX_RD_INPUT_SCROLL_PHASED and
+            // the event's phase/momentum fields (Swift compiles against the pinned headers); the
+            // re-pin after this lands turns the phases on.
+            raw.kind = UInt32(CMUX_RD_INPUT_SCROLL)
+            raw.dx = dx
+            raw.dy = dy
+            raw.precise = precise ? 1 : 0
+            code = cmux_rd_input_push(handle, &raw, &seq)
         case let .text(text):
             raw.kind = UInt32(CMUX_RD_INPUT_TEXT)
             var utf8 = Array(text.utf8)

@@ -3,12 +3,34 @@
 // port, launches Chrome (the bundled Chromium where no Chrome is installed, as on a Linux CI
 // worker), and stubs the host bridge so `ready` answers mock and the page runs the real acpmux
 // client against the in-page daemon (src/agent-session/acpmux/mock.ts).
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { chromium } from "playwright";
 
 export const webviews = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+/// Re-runs this script, once, in a network namespace of its own that holds only loopback (Linux).
+/// The dev server and the page talk over 127.0.0.1 only, but Chrome watches every host interface
+/// (NetworkChangeNotifierLinux) and aborts in-flight loads with net::ERR_NETWORK_CHANGED when one
+/// comes or goes. CI fleet hosts add and delete VM tap links all the time, so a cold page lost its
+/// react-refresh preamble or a dynamic import, or the Vite client reloaded under a page.evaluate.
+/// In a namespace with only `lo` no interface ever changes. Where unprivileged user namespaces are
+/// off (unshare fails), it stays on the host network. Call it first, before anything starts.
+export function runInPrivateNetwork() {
+  if (process.platform !== "linux" || process.env.CMUX_MOCK_PRIVATE_NET === "1") return;
+  const up = ["-rn", "sh", "-c", 'ip link set lo up && exec "$@"', "sh"];
+  if (spawnSync("unshare", [...up, "true"], { stdio: "ignore" }).status !== 0) {
+    console.log("mock browser: no private network namespace here (unshare -rn failed); using the host network");
+    return;
+  }
+  const child = spawnSync("unshare", [...up, process.execPath, ...process.execArgv, ...process.argv.slice(1)], {
+    stdio: "inherit",
+    env: { ...process.env, CMUX_MOCK_PRIVATE_NET: "1" },
+  });
+  process.exit(child.status ?? 1);
+}
 
 /// A dev server for `config` (a file in webviews/) on a free loopback port: `{ url, close }`.
 export async function startDevServer(config) {

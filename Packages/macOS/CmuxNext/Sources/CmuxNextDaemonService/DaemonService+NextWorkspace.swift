@@ -1,4 +1,4 @@
-public import CmuxNextDaemon
+import CmuxNextDaemon
 import Foundation
 
 // The create path of a new workspace (Cmd-N): what the app asks the daemon service around it.

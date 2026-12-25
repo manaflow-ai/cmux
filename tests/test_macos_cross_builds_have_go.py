@@ -14,13 +14,19 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 GO_VERSION_FILE = "cmux-tui/crates/cmux-tailnet/go-version"
 
 
 def cross_bins_jobs():
     for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
-        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        workflow = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
         for name, job in (workflow.get("jobs") or {}).items():
             steps = job.get("steps") or []
             runs = [str(step.get("run", "")) for step in steps]

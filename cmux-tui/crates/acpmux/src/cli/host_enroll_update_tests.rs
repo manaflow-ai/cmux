@@ -123,7 +123,7 @@ fn each_kind_of_host_says_how_it_stays_current() {
         let timer = Host::new(&["os=Linux", "systemd", "timer"]);
         let r = update(&timer, fix, None);
         assert_eq!(r.state, StepState::Ok);
-        assert!(r.detail.contains("every 15 minutes"), "{r:?}");
+        assert!(r.detail.contains("every 5 minutes"), "{r:?}");
 
         let off = Host::new(&["os=Linux", "off", "systemd"]);
         let r = update(&off, fix, None);

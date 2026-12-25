@@ -27,9 +27,15 @@ struct AcpmuxQuitProofTests {
 
         /// What a crashed daemon leaves: a bound socket file with no listener.
         func leaveStaleSocket() throws {
+            close(try bindSocket())
+        }
+
+        /// The caller owns the descriptor and chooses whether to listen or close.
+        func bindSocket() throws -> Int32 {
             let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
             guard fd >= 0 else { throw Self.lastError() }
-            defer { close(fd) }
+            var bound = false
+            defer { if !bound { close(fd) } }
             var address = sockaddr_un()
             address.sun_family = sa_family_t(AF_UNIX)
             let path = Array(socket.utf8CString)
@@ -37,12 +43,14 @@ struct AcpmuxQuitProofTests {
             withUnsafeMutableBytes(of: &address.sun_path) { buffer in
                 path.withUnsafeBytes { buffer.copyMemory(from: $0) }
             }
-            let bound = withUnsafePointer(to: &address) {
+            let result = withUnsafePointer(to: &address) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                     bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
                 }
             }
-            guard bound == 0 else { throw Self.lastError() }
+            guard result == 0 else { throw Self.lastError() }
+            bound = true
+            return fd
         }
 
         /// Holds daemon.lock the way a live (or shutting-down) daemon does.
@@ -61,6 +69,56 @@ struct AcpmuxQuitProofTests {
         private static func lastError() -> POSIXError {
             POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
+    }
+
+    @Test func chiefSkipsStatusOnlyForItsOwnKeeperWithAFreeDaemonLock() throws {
+        let home = try Home()
+        defer { home.remove() }
+        let handoff = AcpmuxChiefHandoff(environment: home.environment, chiefMuxHome: home.url.path)
+        #expect(!handoff.hasOnlyListenerKeeper)
+
+        try home.leaveStaleSocket()
+        try FileManager.default.moveItem(atPath: home.socket, toPath: home.url.appendingPathComponent("listeners-held.sock").path)
+        #expect(handoff.hasOnlyListenerKeeper)
+
+        var other = home.environment
+        other.socketPath = home.url.appendingPathComponent("custom.sock").path
+        let redirected = AcpmuxChiefHandoff(environment: other, chiefMuxHome: home.url.path)
+        #expect(!redirected.hasOnlyListenerKeeper)
+
+        let fd = try home.holdDaemonLock()
+        #expect(!handoff.hasOnlyListenerKeeper)
+        close(fd)
+        #expect(handoff.hasOnlyListenerKeeper)
+    }
+
+    @Test func neitherChiefHandoffQueuesAStatusRequestBehindTheKeeper() async throws {
+        let home = try Home()
+        defer { home.remove() }
+        try Data().write(to: home.url.appendingPathComponent("listeners-held.sock"))
+        let fd = try home.bindSocket()
+        defer { close(fd) }
+        try #require(listen(fd, 4) == 0)
+        try #require(fcntl(fd, F_SETFL, O_NONBLOCK) == 0)
+        let handoff = AcpmuxChiefHandoff(environment: home.environment, chiefMuxHome: home.url.path)
+        let stopped = await handoff.handOffIfStale(waitFor: { false })
+        #expect(!stopped)
+        #expect(await handoff.handOffReplaced(waitFor: { false }) == .keep)
+
+        let client = accept(fd, nil, nil)
+        let error = errno
+        if client >= 0 { close(client) }
+        #expect(client == -1)
+        #expect(error == EWOULDBLOCK)
+    }
+
+    @Test func chiefDoesNotAssumeAnUnreadableLockIsFree() throws {
+        let home = try Home()
+        defer { home.remove() }
+        let handoff = AcpmuxChiefHandoff(environment: home.environment, chiefMuxHome: home.url.path)
+        try Data().write(to: home.url.appendingPathComponent("listeners-held.sock"))
+        try FileManager.default.createDirectory(at: home.url.appendingPathComponent("daemon.lock"), withIntermediateDirectories: false)
+        #expect(!handoff.hasOnlyListenerKeeper)
     }
 
     @Test func aStaleSocketWithAFreeLockIsNoDaemonOnEveryAttempt() async throws {

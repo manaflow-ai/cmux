@@ -61,12 +61,14 @@
 // a new message does, leaves on a kept snapshot, its list opens and folds on the shared fold
 // (conversation/fold.ts), a line that joins it rises in, and its header's words tick. What runs
 // turns the shared spinner, never a breathing dot.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { HatChevron } from "./HatChevron";
 import {
   type CSSProperties,
   type FocusEvent,
   memo,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
   type ReactNode,
@@ -141,7 +143,14 @@ import { hatFaces } from "./hatFacesModel";
 import { type TrayFoldHeadArm, trayFoldHeadLook } from "./trayFoldHead.experiment";
 import { trayOpenLook } from "./trayOpen.experiment";
 import { trayHeadKindsLook } from "./trayHeadKinds.experiment";
-import { trayHead, trayHeadGroups, trayHeadLine, trayHeadParts, type TrayHeadPart } from "./trayHeadKinds";
+import {
+  trayHead,
+  trayHeadGroups,
+  trayHeadLine,
+  trayHeadLineSplit,
+  trayHeadParts,
+  type TrayHeadPart,
+} from "./trayHeadKinds";
 import { HeadSummary } from "./HeadSummary";
 import { trayHeadHeightLook } from "./trayHeadHeight.experiment";
 import { COMMAND_KIND_ICON, commandKind } from "./trayCommandKinds";
@@ -159,7 +168,7 @@ import { HatHeadDeck } from "./HatHeadDeck";
 import "./hatHeader.css";
 import { DoneMark, DoneCheck } from "./DoneMark";
 import { Spinner } from "../conversation/icons";
-import { crownGroups, formatCrownBadge } from "./crownModel";
+import { crownBadgeAgents, crownGroups, crownHeadStatus, formatCrownBadge, subagentWordsClick } from "./crownModel";
 import "./crownHat.css";
 import { Tick } from "./trayMotion";
 import { GlideRow, useGlide } from "./trayGlide";
@@ -344,7 +353,7 @@ export const SubagentTray = memo(function SubagentTray({
   );
   useLayoutEffect(() => {
     const node = trayNode.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
+    if (!node) return;
     const update = (width: number) => {
       setNarrow((current) => {
         const next = width <= 400;
@@ -356,11 +365,9 @@ export const SubagentTray = memo(function SubagentTray({
       });
     };
     update(node.getBoundingClientRect().width);
-    const observer = new ResizeObserver(([entry]) =>
+    return observeElementResize(node, (entry) =>
       update(entry?.contentRect.width ?? node.getBoundingClientRect().width),
     );
-    observer.observe(node);
-    return () => observer.disconnect();
   }, []);
   // The header stays while any line exists, so one of two ending never removes it.
   // One item heads the hat like several (Leo, 2026-11-07: "when I click into it and it's only the one sub-agent, like the fact that it immediately brings me over to the sub-agent instead of expanding it is, like, ooh"): folded, it names the item, its activity and time; a click expands in place and the inner line opens it.
@@ -520,11 +527,9 @@ export const SubagentTray = memo(function SubagentTray({
       setGutter((current) => (current === next ? current : next));
     };
     update();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
+    const stopResize = observeElementResize(node, update);
     return () => {
-      observer.disconnect();
+      stopResize();
       setGutter(0);
     };
   }, []);
@@ -591,6 +596,11 @@ export const SubagentTray = memo(function SubagentTray({
   const lineText = useMemo(
     () => (lineHead || crownHead ? trayHeadLine(t, { items, finished, waiting }) : ""),
     [lineHead, crownHead, t, items, finished, waiting],
+  );
+  // The crown's sentence cut around its subagent words, which open their subagent (`onCrownHead`).
+  const crownWords = useMemo(
+    () => (crownHead ? trayHeadLineSplit(t, { items, finished, waiting }) : undefined),
+    [crownHead, t, items, finished, waiting],
   );
   // One icon per subagent in the kinds header, each naming its own (HatFaces.tsx).
   const faces = useMemo(
@@ -1488,18 +1498,38 @@ export const SubagentTray = memo(function SubagentTray({
 
     const leadItem = crown.lead.item;
     const leadTime = crownItemTime(leadItem);
+    const wordsClick = crownWords ? subagentWordsClick(crownWords.agents) : undefined;
+    const crownWordsOpen = wordsClick?.kind === "open";
+    const crownWordsName = wordsClick?.kind === "open" ? itemName(t, wordsClick.item) : undefined;
+    // The bar's click: on its subagent words or badge it goes to the subagents (crownModel.ts
+    // `subagentWordsClick`; Leo, 2026-12-14: "still cant see subagent transcripts"): naming one, it opens
+    // it; naming several, the list shows, each row opening its own. Anywhere else (the commands' badge and
+    // words, the clock), and from the keyboard (Enter or Space, no pointer target), it expands or folds the
+    // list as before, whose rows each open their subagent or command.
+    const onCrownHead = (event: ReactMouseEvent<HTMLButtonElement>) => {
+      const target = event.detail > 0 && event.target instanceof Element ? event.target : null;
+      const part = target?.closest("[data-crown-part]")?.getAttribute("data-crown-part");
+      const named = part === "words" ? crownWords?.agents : part === "agents" ? crownBadgeAgents(crown) : undefined;
+      const click = named ? subagentWordsClick(named) : undefined;
+      const go = click?.kind === "open" ? openCrownItem(click.item) : undefined;
+      if (go) {
+        go();
+        return;
+      }
+      if (click?.kind === "list" && open) return;
+      toggle(event);
+    };
     const statuses = crown.flatList.map((card) => crownItemStatus(card.item));
-    const headStatus: SubagentStatus = statuses.includes("waiting")
-      ? "waiting"
-      : crown.anyRunning
-        ? "running"
-        : statuses.includes("failed")
-          ? "failed"
-          : statuses.every((s) => s === "stopped")
-            ? "stopped"
-            : "done";
+    // While the chat's own turn runs, the bar is never done, even when every item ended (cmux#85070).
+    const headStatus = crownHeadStatus(statuses, crown.anyRunning, working);
     const agentBadge = crown.leadAgent ? (
-      <span className="acpmux-crown__icon-badge" data-has-badge="" data-badge-kind="agents" aria-hidden="true">
+      <span
+        className="acpmux-crown__icon-badge"
+        data-has-badge=""
+        data-badge-kind="agents"
+        data-crown-part="agents"
+        aria-hidden="true"
+      >
         {crownItemIcon(crown.leadAgent.item)}
         <span className="acpmux-crown__sub-badge" data-done={crown.agentsRunning === 0 || undefined}>
           {formatCrownBadge(crown.agentsRunning > 0 ? crown.agentsRunning : crown.agents.length)}
@@ -1522,7 +1552,7 @@ export const SubagentTray = memo(function SubagentTray({
         ref={setCrownBar}
         className="acpmux-crown__bar"
         data-status={headStatus}
-        data-done={!crown.anyRunning || undefined}
+        data-done={(!crown.anyRunning && !working) || undefined}
       >
         <Button
           bare
@@ -1531,7 +1561,7 @@ export const SubagentTray = memo(function SubagentTray({
           className="acpmux-crown__head-btn acpmux-running-tray__head"
           aria-expanded={opensPanel === "header" ? undefined : open}
           aria-controls={open && opensPanel !== "header" ? listId : undefined}
-          onClick={toggle}
+          onClick={onCrownHead}
         >
           <span className="acpmux-crown__lead-group">
             {agentBadge}
@@ -1539,7 +1569,26 @@ export const SubagentTray = memo(function SubagentTray({
           </span>
           <span className="acpmux-crown__body">
             <span className="acpmux-crown__name acpmux-running-tray__title" data-line={lineText ? "" : undefined}>
-              {lineText || crownItemTitle(leadItem)}
+              {lineText && crownWords?.words ? (
+                <>
+                  {crownWords.before}
+                  <Tooltip
+                    label={crownWordsName ? t("subagents.open", { name: crownWordsName }) : ""}
+                    disabled={!crownWordsName}
+                  >
+                    <span
+                      className="acpmux-crown__words"
+                      data-crown-part="words"
+                      data-opens={crownWordsOpen ? "" : undefined}
+                    >
+                      {crownWords.words}
+                    </span>
+                  </Tooltip>
+                  {crownWords.after}
+                </>
+              ) : (
+                lineText || crownItemTitle(leadItem)
+              )}
             </span>
             {!lineText && headCounts.text && <span className="acpmux-agent-line__sr">{headCounts.text}</span>}
           </span>
@@ -1549,7 +1598,8 @@ export const SubagentTray = memo(function SubagentTray({
             </span>
           )}
         </Button>
-        {crownStateGlyph(headStatus, undefined)}
+        {/* Each finished row already renders its own DoneCheck; omit the redundant lone header checkmark next to the toolbar divider. */}
+        {headStatus !== "done" && crownStateGlyph(headStatus, undefined)}
         {renderCrownTools()}
       </div>,
       undefined,

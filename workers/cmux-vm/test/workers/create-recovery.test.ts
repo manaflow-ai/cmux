@@ -14,9 +14,9 @@ const allocation = (t: Harness) => t.upstream.callsTo("POST", /^\/v5\/vms$/);
 const failCompletion = async (loseAbandon = false) => {
   const base = await Effect.runPromise(Effect.provide(TenantLimits, memoryLimitsLayer()));
   const faults = { remaining: 1 };
-  return { faults, layer: Layer.succeed(TenantLimits, { ...base, abandon: loseAbandon ? () => Effect.void : base.abandon, advance: (tenant, key, progress) => {
+  return { faults, layer: Layer.succeed(TenantLimits, { ...base, abandon: loseAbandon ? () => Effect.void : base.abandon, advance: (tenant, key, progress, holder) => {
     if (progress.phase === "done" && faults.remaining > 0) { faults.remaining--; return Effect.fail(new LimitsUnavailable({ cause: "lost durable completion" })); }
-    return base.advance(tenant, key, progress);
+    return base.advance(tenant, key, progress, holder);
   } }) };
 };
 

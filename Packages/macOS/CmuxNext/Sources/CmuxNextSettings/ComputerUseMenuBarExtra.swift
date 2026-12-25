@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextActions
+import CmuxNextActions
 import CmuxNextDesign
 
 /// The dedicated macOS menu bar item for active cmux Computer Use sessions:

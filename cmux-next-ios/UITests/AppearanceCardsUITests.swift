@@ -21,8 +21,8 @@ final class AppearanceCardsUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.setupComplete", "YES",
                                 "-cmuxMobile.settings.appearance", selection,
-                                // Settings, scrolled to the Appearance section (DemoDriver).
-                                "-cmux-mobile-demo", "settings-middle"] + extra
+                                // Settings → Appearance, the page that holds the cards.
+                                "-cmux-mobile-no-restore", "-cmux-mobile-settings-page", "appearance"] + extra
         app.launch()
         app.passFirstRunSetup(appearTimeout: 1)
         return app
@@ -39,7 +39,7 @@ final class AppearanceCardsUITests: XCTestCase {
         let light = app.buttons["settings.appearance.card.light"]
         let deadline = Date().addingTimeInterval(10)
         while !light.isHittable, Date() < deadline { Self.pause(0.3) }
-        // The demo's scroll and the cards' own drawing have no signal to wait on.
+        // The page's push and the cards' own drawing have no signal to wait on.
         Self.pause(1.5)
         return cards
     }

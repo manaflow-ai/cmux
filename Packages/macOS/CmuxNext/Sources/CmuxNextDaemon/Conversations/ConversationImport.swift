@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// `conversation-import` (cmux-tui conversation_import.rs): appends history
 /// from another store once, keeping authors and times; the owner assigns

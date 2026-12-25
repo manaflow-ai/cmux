@@ -30,6 +30,8 @@ TYPE_FILES = {
     "AgentPaneReplyRequest": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneReplyRequest.swift",
     "AgentPaneEnvironmentRequest": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneEnvironmentRequest.swift",
     "AgentPaneCloudMachineRequest": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudMachineRequest.swift",
+    "AgentPaneCloudHybridKeepCountRequest":
+        "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudHybridKeepCountRequest.swift",
     "AgentPaneCloudRepositoryRequest":
         "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudRepositoryRequest.swift",
     "AgentPaneCloudEnvironmentRequest":

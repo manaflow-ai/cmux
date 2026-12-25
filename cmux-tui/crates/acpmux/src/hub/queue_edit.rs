@@ -354,9 +354,23 @@ impl Hub {
                 let stops = op == "steer"
                     && !session.steering.load(Ordering::SeqCst)
                     && !session.compacting.load(Ordering::SeqCst);
-                let sent = if session.turn().is_some()
-                    && (stops || queued_agent_command(session, prompt_id))
-                {
+                // Preserve the existing row during a conditional
+                // yield. Dequeue and resubmit leaves a crash window
+                // and may turn this click into another full Stop.
+                let target = session.turn();
+                let claim = match &target {
+                    Some(t) => session.await_correction(&t.turn_id).await?,
+                    None => None,
+                };
+                let sent = if target.is_some() && claim.is_none() {
+                    self.put_next_as(
+                        session,
+                        prompt_id,
+                        editor,
+                        Some((control, trust_gate, device)),
+                    )?
+                    .then_some("next")
+                } else if target.is_some() && (stops || queued_agent_command(session, prompt_id)) {
                     self.interrupt_for_queued(session, prompt_id, editor).await?
                 } else {
                     match self.send_queued_now(session, prompt_id, control, device, editor)? {
@@ -597,15 +611,65 @@ impl Hub {
                     message_sender: q.run.message_sender.clone(),
                 };
                 (q.run, q.steer) = (Arc::new(run), true);
+                // Stop and dequeue both sample the click while holding
+                // the row lock. They must never see half of a Send now.
+                let mut now =
+                    session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                now.step.insert(prompt_id.to_owned());
             }
-            let mut now =
-                session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            now.step.insert(prompt_id.to_owned());
-            drop(now);
             session.queue_moved.notify_waiters();
             return Ok(Some("steer"));
         }
         Ok(self.put_next(session, prompt_id, editor)?.then_some("next"))
+    }
+
+    /// Puts a waiting prompt sent now at the head of the queue; a failed turn no longer holds
+    /// it, nor does the turn it stops. False when it no longer waits; `queue.not_author` when
+    /// `editor` did not send it (`author.rs`).
+    pub(super) fn put_next(
+        &self,
+        session: &Arc<Session>,
+        prompt_id: &str,
+        editor: crate::author::Editor<'_>,
+    ) -> Result<bool, RpcError> {
+        self.put_next_as(session, prompt_id, editor, None)
+    }
+
+    fn put_next_as(
+        &self,
+        session: &Arc<Session>,
+        prompt_id: &str,
+        editor: crate::author::Editor<'_>,
+        actor: Option<(Control, bool, Option<&str>)>,
+    ) -> Result<bool, RpcError> {
+        {
+            let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(from) = queue.iter().position(|q| q.prompt_id == prompt_id) else {
+                return Ok(false);
+            };
+            let Some(item) = queue.get(from) else { return Ok(false) };
+            crate::author::may_change(editor, item.sender())?;
+            // Checked under the lock that moves it (`queue_approve.rs`).
+            super::queue::released(item)?;
+            // Only the last prompt sent now: one sent before it is a queued prompt again.
+            queue.iter_mut().for_each(|q| q.sent_now = false);
+            let mut q = queue.remove(from);
+            (q.held, q.sent_now) = (false, true);
+            let mut msg = json!({"promptId":prompt_id,"next":true});
+            if let Some((control, gate, device)) = actor {
+                q.run = Arc::new(q.run.restricted(control, gate, device));
+                msg.set("promptTurnId", json!(q.turn_id));
+                msg.set("updatedRun",json!({"control":q.run.control.as_str(),"trustGate":q.run.trust_gate,"phoneAsApp":self.phone_record(q.run.control,q.run.full_access_device.as_deref())}));
+                q.steer = false;
+                session.queue_during_yield(prompt_id);
+            }
+            queue.insert(0, q);
+            let order: Vec<String> = queue.iter().map(|q| q.prompt_id.clone()).collect();
+            msg.set("order", json!(order));
+            self.append(session, "mux", "queue_order", msg);
+        }
+        session.queue_moved.notify_waiters();
+        Ok(true)
     }
 
     /// `interrupt`: a waiting prompt goes next and the running turn stops, whether or not its

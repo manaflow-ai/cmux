@@ -15,10 +15,31 @@ const same = (a: AgentProgress, b: AgentProgress) =>
 /// How finely the snapshot follows a subagent's `quietSince` (well under IDLE_AFTER_MS).
 const QUIET_STEP_MS = 30_000;
 
+type AgentStructure = {
+  id: string;
+  name: Subagent["name"];
+  parent: Subagent["parent"];
+  kind: Subagent["kind"];
+  state: Subagent["state"];
+  action: Subagent["action"];
+  actionShell: Subagent["actionShell"];
+  actionKind: Subagent["actionKind"];
+  endedAt: Subagent["endedAt"];
+  agentId: Subagent["agentId"];
+  harness: Subagent["harness"];
+  task: Subagent["task"];
+  startedAt: Subagent["startedAt"];
+  background: Subagent["background"];
+  command: Subagent["command"];
+  lastMessage: Subagent["lastMessage"];
+  retry: string;
+  quietBucket: number | undefined;
+};
+
 export class AgentProgressStore {
   private values = new Map<string, AgentProgress>();
   structureVersion = 0;
-  private structures = new Map<string, string>();
+  private structures = new Map<string, AgentStructure>();
   private listeners = new Map<string, Set<() => void>>();
   private changedProgress = new Map<string, AgentProgress>();
   constructor(agents: readonly Subagent[] = []) {
@@ -49,31 +70,53 @@ export class AgentProgressStore {
     this.listeners.get(id)?.forEach((notify) => notify());
   }
   updateAgent(agent: Subagent): void {
-    const structure = [
-      agent.id,
-      agent.name,
-      agent.parent,
-      agent.kind,
-      agent.state,
-      agent.action,
-      agent.actionShell,
-      agent.actionKind,
-      agent.endedAt,
-      agent.agentId,
-      agent.harness,
-      agent.task,
-      agent.startedAt,
-      agent.background,
-      agent.command,
+    const retry = retryKey(agent);
+    // Idle (idle.ts) reads `quietSince`: a call opening or closing changes it at once, a line of
+    // text only past the next 30 s step, so streaming text never re-renders the lists per token.
+    const quietBucket = agent.quietSince === undefined ? undefined : Math.floor(agent.quietSince / QUIET_STEP_MS);
+    const prev = this.structures.get(agent.id);
+    if (
+      !prev ||
+      prev.id !== agent.id ||
+      prev.name !== agent.name ||
+      prev.parent !== agent.parent ||
+      prev.kind !== agent.kind ||
+      prev.state !== agent.state ||
+      prev.action !== agent.action ||
+      prev.actionShell !== agent.actionShell ||
+      prev.actionKind !== agent.actionKind ||
+      prev.endedAt !== agent.endedAt ||
+      prev.agentId !== agent.agentId ||
+      prev.harness !== agent.harness ||
+      prev.task !== agent.task ||
+      prev.startedAt !== agent.startedAt ||
+      prev.background !== agent.background ||
+      prev.command !== agent.command ||
       // The tray line says the agent's last words when its step is only a tool's name (trayDetail.ts).
-      agent.lastMessage,
-      retryKey(agent),
-      // Idle (idle.ts) reads `quietSince`: a call opening or closing changes it at once, a line of
-      // text only past the next 30 s step, so streaming text never re-renders the lists per token.
-      agent.quietSince === undefined ? "open" : Math.floor(agent.quietSince / QUIET_STEP_MS),
-    ].join("\u0000");
-    if (this.structures.get(agent.id) !== structure) {
-      this.structures.set(agent.id, structure);
+      prev.lastMessage !== agent.lastMessage ||
+      prev.retry !== retry ||
+      !Object.is(prev.quietBucket, quietBucket)
+    ) {
+      this.structures.set(agent.id, {
+        id: agent.id,
+        name: agent.name,
+        parent: agent.parent,
+        kind: agent.kind,
+        state: agent.state,
+        action: agent.action,
+        actionShell: agent.actionShell,
+        actionKind: agent.actionKind,
+        endedAt: agent.endedAt,
+        agentId: agent.agentId,
+        harness: agent.harness,
+        task: agent.task,
+        startedAt: agent.startedAt,
+        background: agent.background,
+        command: agent.command,
+        lastMessage: agent.lastMessage,
+        retry,
+        quietBucket,
+      });
       this.structureVersion += 1;
     }
     if (same(this.get(agent.id), agent)) return;

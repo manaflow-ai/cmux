@@ -3,9 +3,9 @@
 // <head>: one loader for the agent pane's recovery (acpmux/i18n.ts `recoverStrings`) and for a
 // live language switch (appLanguage.ts).
 
-/** The `locales/en.js` script tags the head loads, as written there (`locales/en.js`, or a page's
- *  own prefix such as `/g/locales/en.js`). */
-const ENGLISH_SCRIPT = /(^|\/)locales\/en\.js(\?.*)?$/;
+/** The `locales/en.js` and `pane-locales/en.js` script tags the head loads, as written there
+ *  (`locales/en.js`, `pane-locales/en.js`, or a page's own prefix such as `/g/locales/en.js`). */
+const ENGLISH_SCRIPT = /(^|\/)(?:pane-)?locales\/en\.js(\?.*)?$/;
 /** An Apple localization code, the only text that goes into a script path. */
 export const LANGUAGE_CODE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 /** Retry delays after a failed load; the third failure gives up. */

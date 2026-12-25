@@ -69,13 +69,16 @@ if args[0] == 'build':
     # prebuilds ran at the same time; serial builds never see each other.
     running = Path(os.environ['CALLS'] + '.running')
     running.mkdir(exist_ok=True)
+    overlap = Path(os.environ['CALLS'] + '.overlap')
     mark = running / package
     mark.touch()
     try:
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
+            if overlap.exists():
+                break
             if len(list(running.iterdir())) >= 2:
-                Path(os.environ['CALLS'] + '.overlap').touch()
+                overlap.touch()
                 break
             time.sleep(0.05)
     finally:

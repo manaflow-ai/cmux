@@ -1,7 +1,9 @@
 // l10n-allow-file: test fixture prompts, not shipped UI.
 // cmux-web-test-timeout: 240
 // A queued prompt's buttons, clicked as a person clicks them (Leo on nightly 331e2e9, 2026-10-21:
-// "WHY CAN'T I CLICK THESE BUTTONS"). Each action is pressed by real pointer events at the point
+// "WHY CAN'T I CLICK THESE BUTTONS"), in WebKit, the engine that nightly draws with: what is under
+// the pointer and what a press there does is the pane's own layout and handlers, which a Chromium
+// run only repeated. Each action is pressed by real pointer events at the point
 // where it draws on screen, never element.click(): the pointer rests on the row, the action shows,
 // `document.elementFromPoint` at its centre is the action itself (nothing covers it), and the
 // press and release there do what it says:
@@ -19,7 +21,7 @@
 // writing its reply, with two prompts queued behind it.
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
-import { chromium, webkit, type Browser, type Page } from "playwright";
+import { webkit, type Browser, type Page } from "playwright";
 import { focusByKey } from "./support/focusByKey";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
@@ -28,11 +30,10 @@ import { warmViteServer } from "./support/warmDevServer";
 await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
   setDefaultTimeout(120_000);
   try {
-    await (await chromium.launch({ headless: true })).close();
     await (await webkit.launch({ headless: true })).close();
   } catch {
-    console.warn("agent-pane-queue-row-click: skipping (run `bunx playwright install chromium webkit`)");
-    describe.skip("queued row clicks", () => test("chromium and webkit", () => {}));
+    console.warn("agent-pane-queue-row-click: skipping (run `bunx playwright install webkit`)");
+    describe.skip("queued row clicks", () => test("webkit", () => {}));
     return;
   }
   const { createServer } = await import("vite");
@@ -217,7 +218,6 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
   let daemon: ReturnType<typeof Bun.serve> | undefined;
   let vite: Awaited<ReturnType<typeof createServer>> | undefined;
   let browser: Browser | undefined;
-  let wkBrowser: Browser | undefined;
   let activePage: Page | undefined;
   beforeAll(async () => {
     daemon = Bun.serve({
@@ -245,8 +245,7 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
     });
     await vite.listen();
     await warmViteServer(vite, "/");
-    browser = await chromium.launch({ headless: true });
-    wkBrowser = await webkit.launch({ headless: true });
+    browser = await webkit.launch({ headless: true });
   });
   afterEach(async () => {
     await activePage?.close();
@@ -254,7 +253,6 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
   });
   afterAll(async () => {
     await browser?.close();
-    await wkBrowser?.close();
     await vite?.close();
     await daemon?.stop(true);
   });
@@ -263,7 +261,6 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
     agentSteers: boolean,
     viewport = { width: 900, height: 760 },
     more: Step[] = [],
-    engine: "chromium" | "webkit" = "chromium",
   ): Promise<Page> {
     steering = agentSteers;
     seq = 0;
@@ -272,7 +269,7 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
     socket = undefined;
     kinds = undefined;
     for (const step of [...opening, ...more]) send(step);
-    const page = (activePage = await (engine === "webkit" ? wkBrowser! : browser!).newPage({ viewport }));
+    const page = (activePage = await browser!.newPage({ viewport }));
     const { port } = vite!.httpServer!.address() as { port: number };
     const endpoint = `ws://127.0.0.1:${daemon!.port}/`;
     await page.goto(`http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${SESSION}`);
@@ -347,10 +344,10 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
     });
   const ROW = '.acpmux-queued[data-prompt-id="q-2"]';
 
-  for (const engine of ["chromium", "webkit"] as const) {
+  for (const engine of ["webkit"] as const) {
     describe(`queued row (${engine})`, () => {
       test("rests in the transcript as a normal user bubble: no Queued header or number, hover actions hidden until hovered or focused", async () => {
-        const page = await openChat(true, undefined, [], engine);
+        const page = await openChat(true);
         await caughtUp(page, "the cwd fix.");
         // The pointer starts off the queue.
         await page.mouse.move(4, 4);
@@ -376,7 +373,7 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
       // Leo, 2026-11-12: "if i click into the app or click into you for the workspace like focus
       // anything the composer just the window the pane it should fade away".
       test("a clicked transcript row keeps its full bubble text, and hover actions fade when the pointer leaves", async () => {
-        const page = await openChat(true, undefined, [], engine);
+        const page = await openChat(true);
         await caughtUp(page, "the cwd fix.");
         const hidden = () =>
           page.waitForFunction(
@@ -413,7 +410,7 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
       });
 
       test("Steer, pressed where it draws, sends the prompt now", async () => {
-        const page = await openChat(true, undefined, [], engine);
+        const page = await openChat(true);
         await caughtUp(page, "the cwd fix.");
         calls.length = 0;
         await hoverRow(page, ROW);
@@ -425,7 +422,7 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
       });
 
       test("the trash can, pressed where it draws, withdraws the prompt and its row leaves", async () => {
-        const page = await openChat(true, undefined, [], engine);
+        const page = await openChat(true);
         await caughtUp(page, "the cwd fix.");
         calls.length = 0;
         await hoverRow(page, ROW);
@@ -437,7 +434,7 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
       });
 
       test("the pencil, pressed where it draws, takes the prompt back into the composer", async () => {
-        const page = await openChat(true, undefined, [], engine);
+        const page = await openChat(true);
         await caughtUp(page, "the cwd fix.");
         calls.length = 0;
         await hoverRow(page, ROW);
@@ -520,11 +517,11 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
     ["access", "trash"],
     ["access", "edit"],
   ];
-  for (const engine of ["chromium", "webkit"] as const) {
+  for (const engine of ["webkit"] as const) {
     describe(`queued row with a chip's menu open (${engine})`, () => {
       for (const [chip, action] of OPEN_CHIP_CASES)
         test(`one press on ${action} closes the ${chip} menu and does what it says`, async () => {
-          const page = await openChat(true, undefined, [], engine);
+          const page = await openChat(true);
           await caughtUp(page, "the cwd fix.");
           calls.length = 0;
           await openChip(page, CHIPS[chip]);
@@ -533,7 +530,7 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
           expect(await chipOpen(page, CHIPS[chip])).toBe(false);
         });
       test("a press in model search goes to its field while prompts are pending", async () => {
-        const page = await openChat(true, undefined, [], engine);
+        const page = await openChat(true);
         await caughtUp(page, "the cwd fix.");
         calls.length = 0;
         await openChip(page, CHIPS.model);

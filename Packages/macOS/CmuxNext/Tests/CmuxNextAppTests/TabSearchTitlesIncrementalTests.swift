@@ -32,9 +32,11 @@ struct TabSearchTitlesIncrementalTests {
         final class Counter { var resolved = 0 }
         let counter = Counter()
         var resolver = TabTitleResolver()
-        resolver.chatTitle = { [counter] tab in
+        // Every chat the builder names asks its page first; a chat with a title of its own never asks `chatTitle`
+        // (`TabItemMapping.title(_:fallbackTitle:)` works the fallback out only for a tab that shows it).
+        resolver.page = { [counter] _ in
             counter.resolved += 1
-            return AgentChatTabTitle.untitled(tab.agentSession)
+            return nil
         }
         func resolved(_ body: () -> Void = {}) -> (Int, [String: String]) {
             body()

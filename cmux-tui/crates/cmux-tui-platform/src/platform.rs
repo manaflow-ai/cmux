@@ -7,9 +7,19 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+mod paths;
 #[cfg(unix)]
 mod peer_process;
+mod runtime_dir;
 pub mod transport;
+
+#[allow(unused_imports)]
+use paths::env_path;
+pub use paths::{home_dir, workspace_state_dir};
+pub use runtime_dir::{RUNTIME_SCOPE_ENV, runtime_scope, valid_runtime_scope};
+#[cfg(unix)]
+pub use runtime_dir::{fallback_runtime_dir, fallback_runtime_dir_scoped};
+use runtime_dir::{runtime_component, user_id_component};
 
 /// The effective uid that owns this process's private sockets.
 #[cfg(unix)]
@@ -123,7 +133,7 @@ fn peer_uid_of(_fd: std::os::fd::RawFd) -> io::Result<u32> {
 /// The path to exec THIS running build again (terminal hosts, headless
 /// daemons). On Linux this is the open inode via `/proc/self/exe`, so an
 /// in-place binary upgrade can never break a running process's self-spawns:
-/// `std::env::current_exe()` resolves to "<path> (deleted)" after the file
+/// `std::env::current_exe()` resolves to `"<path> (deleted)"` after the file
 /// is replaced and exec then fails, which broke every new tab on a
 /// long-lived daemon. Elsewhere it is the resolved executable path.
 pub fn self_exe_for_spawn() -> io::Result<PathBuf> {
@@ -134,33 +144,6 @@ pub fn self_exe_for_spawn() -> io::Result<PathBuf> {
     #[cfg(not(target_os = "linux"))]
     {
         std::env::current_exe()
-    }
-}
-
-/// Environment variable naming the runtime scope: the app launcher sets it on
-/// an owner whose HOME is not the account's own (a second, isolated app of
-/// the same user), so that owner's sockets and locks live in their own
-/// directory instead of the one every other app of the user shares. Unset,
-/// empty or malformed: the unscoped, historical directories.
-pub const RUNTIME_SCOPE_ENV: &str = "CMUX_TUI_RUNTIME_SCOPE";
-
-/// The runtime scope of this process (`CMUX_TUI_RUNTIME_SCOPE`), if valid.
-pub fn runtime_scope() -> Option<String> {
-    let value = std::env::var(RUNTIME_SCOPE_ENV).ok()?;
-    valid_runtime_scope(&value).then_some(value)
-}
-
-/// A scope is 1 to 16 lowercase hex digits, so it is one short path component.
-pub fn valid_runtime_scope(scope: &str) -> bool {
-    (1..=16).contains(&scope.len())
-        && scope.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-/// The `cmux-tui-<uid>` directory name, with `-<scope>` for a scoped owner.
-fn runtime_component(scope: Option<&str>) -> String {
-    match scope.filter(|scope| valid_runtime_scope(scope)) {
-        Some(scope) => format!("{}-{scope}", user_id_component()),
-        None => user_id_component(),
     }
 }
 
@@ -178,22 +161,6 @@ pub fn runtime_dir_for_base(base: &Path) -> PathBuf {
 /// [`runtime_dir_for_base`] for an owner of the given runtime scope.
 pub fn runtime_dir_for_base_scoped(base: &Path, scope: Option<&str>) -> PathBuf {
     base.join(format!("cmux-tui-{}", runtime_component(scope)))
-}
-
-/// Short, user-private runtime directory used when the preferred runtime
-/// directory would make a Unix-domain socket path too long for `sockaddr_un`.
-///
-/// Keep this path stable across frontends: clients must derive the same
-/// fallback without first connecting to the server.
-#[cfg(unix)]
-pub fn fallback_runtime_dir() -> PathBuf {
-    fallback_runtime_dir_scoped(runtime_scope().as_deref())
-}
-
-/// [`fallback_runtime_dir`] for an owner of the given runtime scope.
-#[cfg(unix)]
-pub fn fallback_runtime_dir_scoped(scope: Option<&str>) -> PathBuf {
-    PathBuf::from("/tmp").join(format!("cmux-tui-{}", runtime_component(scope)))
 }
 
 /// Preferred root for socket paths that need a fixed-length digest leaf.
@@ -228,43 +195,6 @@ pub fn invalid_runtime_dir() -> PathBuf {
     #[cfg(not(windows))]
     let base = PathBuf::from("/tmp");
     base.join(format!("cmux-tui-invalid-{}", user_id_component()))
-}
-
-/// Default root for durable workspace/session state. Runtime sockets stay in
-/// the short-lived runtime directory; canonical identities and mutation
-/// ledgers live here across daemon and machine reboots.
-pub fn workspace_state_dir() -> Option<PathBuf> {
-    if let Some(path) = env_path("CMUX_TUI_STATE_DIR") {
-        return Some(path);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        home_dir().map(|home| {
-            home.join("Library").join("Application Support").join("cmux-tui").join("sessions")
-        })
-    }
-    #[cfg(target_os = "linux")]
-    {
-        env_path("XDG_STATE_HOME").map(|state| state.join("cmux-tui").join("sessions")).or_else(
-            || {
-                home_dir()
-                    .map(|home| home.join(".local").join("state").join("cmux-tui").join("sessions"))
-            },
-        )
-    }
-    #[cfg(windows)]
-    {
-        return env_path("LOCALAPPDATA").map(|dir| dir.join("cmux-tui").join("sessions"));
-    }
-    #[cfg(all(not(target_os = "macos"), not(target_os = "linux"), not(windows)))]
-    {
-        env_path("XDG_STATE_HOME").map(|state| state.join("cmux-tui").join("sessions")).or_else(
-            || {
-                home_dir()
-                    .map(|home| home.join(".local").join("state").join("cmux-tui").join("sessions"))
-            },
-        )
-    }
 }
 
 /// Return a path that every state-file owner can use without hitting the
@@ -1226,22 +1156,6 @@ fn runtime_base_dir() -> PathBuf {
     std::env::temp_dir()
 }
 
-#[cfg(not(windows))]
-pub fn home_dir() -> Option<PathBuf> {
-    env_path("HOME")
-}
-
-#[cfg(windows)]
-pub fn home_dir() -> Option<PathBuf> {
-    env_path("USERPROFILE").or_else(|| {
-        let drive = std::env::var_os("HOMEDRIVE")?;
-        let path = std::env::var_os("HOMEPATH")?;
-        let mut home = PathBuf::from(drive);
-        home.push(path);
-        Some(home)
-    })
-}
-
 static LAUNCH_CWD: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 /// Pin the process working directory before anything can change it. Entry
@@ -1458,24 +1372,9 @@ pub fn local_hostname() -> Option<String> {
     std::env::var("COMPUTERNAME").ok().filter(|value| !value.is_empty())
 }
 
-fn env_path(name: &str) -> Option<PathBuf> {
-    let value = std::env::var_os(name)?;
-    (!value.is_empty()).then(|| PathBuf::from(value))
-}
-
 #[cfg(not(windows))]
 fn env_string(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.trim().is_empty())
-}
-
-#[cfg(unix)]
-fn user_id_component() -> String {
-    unsafe { libc::getuid() }.to_string()
-}
-
-#[cfg(windows)]
-fn user_id_component() -> String {
-    std::env::var("USERNAME").unwrap_or_else(|_| "user".to_string())
 }
 
 fn push_path_candidates(candidates: &mut Vec<PathBuf>, names: &[&str]) {

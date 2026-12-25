@@ -1,3 +1,4 @@
+import CmuxNextAppCore
 import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDaemon
@@ -38,6 +39,13 @@ final class WindowState: CloseSelectionWindow {
     /// The window frame's docked workspaces (Debug Settings `window.dockedWorkspaces`,
     /// plans/cmux-next/docked-workspace-DESIGN.md). Persisted in the record; empty while the prototype is off.
     var docks = WindowDocks()
+    /// Keep panel workspaces in the window for layout and restore, even when the Dock is hidden.
+    func sidebarMembers(_ registry: WindowRegistryStore) -> [String] {
+        let members = registry.members(of: id)
+        guard LayoutTunables.dockedWorkspaces.value, docks.all.contains(where: \.isSidebarPanel) else { return members }
+        return members.filter { id in !docks.all.contains { $0.isSidebarPanel && $0.workspace == id } }
+    }
+
     /// The workspace the frame's stage shows (W5): `workspaceID` unless that one is docked. Persisted.
     var stageWorkspaceID: String?
     /// The Chief panel (`WindowController+ChiefPanel`): the Chief chat floating or docked over the workspaces this
@@ -45,10 +53,9 @@ final class WindowState: CloseSelectionWindow {
     var chiefPanel = ChiefPanel()
     /// The top page this window shows in place of its workspace (TOP-SECTION-ITEMS-ARE-PAGES); nil shows the
     /// workspace. Selecting a workspace clears it (`showWorkspace(_:)`). Persisted in the record.
-    /// Non-destructive display-only sidebar filter active only during the immersive onboarding Tour
-    /// so user workspaces stay untouched yet hidden from the demo sidebar. Always nil outside the Tour.
-    var onboardingVisibleWorkspaceIDs: Set<String>?
     var page: TopPageRoute? { didSet { latchLeftRestore() } }
+    /// Display only. Cleared when the tour releases the window.
+    var tourSidebar: TourSidebar?
     /// A New Cloud Workspace this window shows until its terminal opens
     /// (`CloudMachineCreation.id`, cx-lu8f): its progress fills the content
     /// area and its sidebar row is selected. A top page still shows over

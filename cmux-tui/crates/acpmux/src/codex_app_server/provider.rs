@@ -33,6 +33,10 @@ fn reopens_thread(out: &Out) -> bool {
 }
 
 impl ProviderPin {
+    pub(super) fn pending(&self) -> bool {
+        self.asked.is_some() || !self.held.is_empty()
+    }
+
     /// `outs` as they go out: a resume or fork names the provider, once known; the first one
     /// asks for it and holds itself and what follows it until the answer.
     pub(super) fn outgoing(&mut self, outs: Vec<Out>) -> Vec<Out> {

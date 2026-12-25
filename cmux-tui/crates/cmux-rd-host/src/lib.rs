@@ -97,6 +97,8 @@ mod observe;
 mod permissions;
 #[cfg(feature = "bench")]
 mod process_cpu;
+#[cfg(target_os = "macos")]
+mod safari_import;
 // Wayland sharing: mutter's own screen cast on GNOME, else the portal handshakes and grant
 // (`portal-dbus`), and the PipeWire capture (`portal`), chosen by the capture-backend seam in
 // desktop.rs.
@@ -176,6 +178,13 @@ pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 /// mode to hand to the engine's macOS desktop (`src/mac/cu_host.rs`).
 #[cfg(all(target_os = "macos", feature = "computer-use"))]
 pub use mac::cu_host::computer_use_host_services;
+
+/// This Mac's windows an app pane may show, front to back, for `cmux app-pane list` (cmux-tui
+/// cli/app_pane.rs): ScreenCaptureKit's shareable windows the viewer's own picker offers.
+#[cfg(target_os = "macos")]
+pub fn app_pane_windows() -> Result<Vec<cmux_rd_proto::app_pane::OfferedWindow>, String> {
+    mac::window::app_pane_windows().map_err(|e| e.to_string())
+}
 
 /// Runs one `cmux-rd` subcommand (`args[0]`) with its options. Returns the process exit
 /// code: 0 on success, 1 when the command failed, 2 for a usage error.
@@ -327,6 +336,10 @@ pub fn run_cli(args: &[String]) -> i32 {
     #[cfg(all(target_os = "macos", feature = "browser-capture"))]
     if cmd == browser_capture::MODE {
         return browser_capture::run(&args[1..]);
+    }
+    #[cfg(target_os = "macos")]
+    if cmd == safari_import::MODE {
+        return safari_import::run(&args[1..]);
     }
     if matches!(cmd.as_str(), "-h" | "--help" | "help") {
         println!("{USAGE}");

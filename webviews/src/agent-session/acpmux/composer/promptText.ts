@@ -37,6 +37,24 @@ export type PromptFacts = {
 /// Whether the prompt as typed still shows a prompt ↑ recalled.
 export type RecallProbe = (text: string) => boolean;
 
+const isWhitespace = (text: string, index: number): boolean => {
+  const code = text.charCodeAt(index);
+  return code <= 32 ? code === 32 || (code >= 9 && code <= 13) : code >= 160 && /\s/.test(text[index]!);
+};
+
+/// Scans only leading whitespace (and, when starting with `/`, the leading command token) instead
+/// of calling `text.trim()` twice over the whole draft on every keystroke.
+function leadingPromptShape(text: string): { empty: boolean; command: string | undefined } {
+  const length = text.length;
+  let start = 0;
+  while (start < length && isWhitespace(text, start)) start += 1;
+  if (start === length) return { empty: true, command: undefined };
+  if (text.charCodeAt(start) !== 47) return { empty: false, command: undefined };
+  let end = start + 1;
+  while (end < length && !isWhitespace(text, end)) end += 1;
+  return { empty: false, command: end > start + 1 ? text.slice(start, end) : undefined };
+}
+
 const sameFacts = (left: PromptFacts, right: PromptFacts) =>
   left.blank === right.blank &&
   left.empty === right.empty &&
@@ -152,12 +170,13 @@ export class PromptText {
     )
       return this.#facts;
     this.#factsFor = { text, caret, mention: this.#mention, dismissed, probe };
+    const { empty, command } = leadingPromptShape(text);
     const next: PromptFacts = {
       text,
       caret,
       blank: text === "",
-      empty: !text.trim(),
-      command: /^\/\S+/.exec(text.trim())?.[0],
+      empty,
+      command,
       mention: this.#mention,
       recalling: probe(text),
       slashDismissed: this.#dismissed.has("slash"),

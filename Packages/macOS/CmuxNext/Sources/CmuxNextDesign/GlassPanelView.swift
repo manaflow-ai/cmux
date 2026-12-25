@@ -17,7 +17,7 @@ public final class GlassPanelView: NSView {
     /// `NSVisualEffectView`.
     public let materialView: NSView
     /// The fallback's tint, between the blur and the content.
-    private let tintView: NSView?
+    let tintView: NSView?
 
     /// The view drawn above the material, edge to edge.
     public var contentView: NSView? {
@@ -28,9 +28,12 @@ public final class GlassPanelView: NSView {
         didSet { if cornerRadius != oldValue { applyShape() } }
     }
 
-    /// The tint over the material (nil: the material alone).
+    var _tintColor: NSColor?
+    var _themeTintLevel: GlassLevel?
+    /// The tint over the material (nil: the material alone). Setting this clears ``themeTintLevel``.
     public var tintColor: NSColor? {
-        didSet { applyColors() }
+        get { _tintColor }
+        set { _themeTintLevel = nil; _tintColor = newValue; applyColors() }
     }
 
     public var style: Glass.Style {
@@ -90,6 +93,8 @@ public final class GlassPanelView: NSView {
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    public override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); applyColors() }
+
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
@@ -136,19 +141,6 @@ public final class GlassPanelView: NSView {
         layer.cornerCurve = .continuous
         layer.masksToBounds = true
         layer.borderWidth = Metrics.lineWidth(1 / max(window?.backingScaleFactor ?? 2, 1))
-    }
-
-    /// Theme colors: the glass tint, or the fallback's tint and hairline.
-    /// Never an accent color.
-    private func applyColors() {
-        if #available(macOS 26.0, *), let glass = materialView as? NSGlassEffectView {
-            glass.tintColor = tintColor
-            return
-        }
-        performWithTheme {
-            tintView?.layer?.backgroundColor = tintColor?.cgColor
-            materialView.layer?.borderColor = Palette.separator.cgColor
-        }
     }
 
     /// `effectIsInteractive` is macOS 27 SDK only. Xcode 26.x (CI and fleet)

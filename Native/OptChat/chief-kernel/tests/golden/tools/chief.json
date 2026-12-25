@@ -266,6 +266,7 @@
       "additionalProperties": false,
       "properties": {
         "action": {
+          "description": "The operation: add, list, remove, signin, search, describe, call, run, tasks, task, subscribe, unsubscribe, events, resources, read, prompts, or prompt.",
           "enum": [
             "add",
             "list",
@@ -324,6 +325,7 @@
           "type": "string"
         },
         "op": {
+          "description": "task: status, wait, or cancel the task named by id.",
           "enum": [
             "status",
             "wait",
@@ -332,12 +334,15 @@
           "type": "string"
         },
         "query": {
+          "description": "search: words from a tool name or description; empty lists all cached tools.",
           "type": "string"
         },
         "replace": {
+          "description": "add: replace an existing saved server with this configuration.",
           "type": "boolean"
         },
         "server": {
+          "description": "search/describe/call/subscribe/resources/read/prompts: the exact saved server name from list or search.",
           "minLength": 1,
           "type": "string"
         },
@@ -351,18 +356,22 @@
           "type": "boolean"
         },
         "timeout_seconds": {
+          "description": "call/run: maximum seconds to wait for the direct call or script.",
           "minimum": 1,
           "type": "integer"
         },
         "tool": {
+          "description": "describe/call: the exact tool name from search.",
           "minLength": 1,
           "type": "string"
         },
         "uri": {
+          "description": "resources/read/subscribe: the resource URI returned by the server.",
           "minLength": 1,
           "type": "string"
         },
         "wait_seconds": {
+          "description": "task with op wait: seconds to wait before returning status.",
           "minimum": 1,
           "type": "integer"
         }

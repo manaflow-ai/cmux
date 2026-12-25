@@ -61,8 +61,60 @@ fn pairs(values: &[(String, String)]) -> Value {
     )
 }
 
-pub(super) fn list(mux: &Mux) -> anyhow::Result<Value> {
-    Ok(serde_json::to_value(mux.personal_snapshot()?)?)
+/// `list-personal` answers `{"unchanged": true, ...}` for the personal state a client says it
+/// holds (`known`), as `list-workspaces` does for a tree (`list-workspaces-known-v1`).
+pub(super) const LIST_PERSONAL_KNOWN_CAPABILITY: &str = "list-personal-known-v1";
+
+/// The params of `list-personal`.
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct ListPersonalParams {
+    /// What the client holds; with it the reply names its registry (`list-personal-known-v1`).
+    #[serde(default)]
+    pub(super) known: Option<KnownPersonal>,
+}
+
+/// What a client holds of the personal state (`list-personal` `known`): the registry it read it
+/// from (`identify` `registry_id`) and the reply's `personal_revision`. A field missing or
+/// different gets the whole reply.
+#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
+pub(super) struct KnownPersonal {
+    #[serde(default)]
+    registry_id: Option<String>,
+    #[serde(default)]
+    personal_revision: Option<u64>,
+}
+
+/// Every personal record. With `known`, the reply also names its registry (`registry_id`, what
+/// the client sends back next time), and is `{"unchanged": true, "registry_id",
+/// "personal_revision"}` when `known` names this registry at its `personal_revision` now.
+///
+/// Before, a phone read the whole reply after every change of the tree and on every reconnect: 65
+/// to 73 KB on the wire each on a Mac with 1,200 to 1,400 workspaces (2026-12-11), also when no
+/// personal record had changed.
+pub(super) fn list(mux: &Mux, known: Option<&KnownPersonal>) -> anyhow::Result<Value> {
+    let Some(known) = known else {
+        return Ok(serde_json::to_value(mux.personal_snapshot()?)?);
+    };
+    let registry = mux.registry_identity().0;
+    if known.registry_id.as_deref() == Some(registry.as_str())
+        && let Some(held) = known.personal_revision
+    {
+        // One `meta` read under the registry lock, not the snapshot's eight tables.
+        let revision =
+            mux.read_registry_state(crate::workspace_registry::personal_store::personal_revision)?;
+        if revision == held {
+            return Ok(json!({
+                "unchanged": true,
+                "registry_id": registry,
+                "personal_revision": revision,
+            }));
+        }
+    }
+    let mut reply = serde_json::to_value(mux.personal_snapshot()?)?;
+    if let Some(reply) = reply.as_object_mut() {
+        reply.insert("registry_id".into(), json!(registry));
+    }
+    Ok(reply)
 }
 
 pub(super) fn create_profile(mux: &Mux, input: ProfileInput) -> anyhow::Result<Value> {

@@ -17,6 +17,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
 DEFAULT_WAIT_S = 3600
 
@@ -39,7 +46,7 @@ def steps_after_install(job: dict) -> list[dict]:
 def offenders() -> list[str]:
     found = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text()) or {}
+        doc = _safe_load_yaml(path.read_text()) or {}
         for name, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict) or not installs_shim(job):
                 continue
@@ -61,7 +68,7 @@ class WaitFitsTheJob(unittest.TestCase):
         self.assertEqual(offenders(), [])
 
     def test_the_gallery_comment_job_is_covered(self) -> None:
-        doc = yaml.safe_load((WORKFLOWS / "gallery-advisory.yml").read_text())
+        doc = _safe_load_yaml((WORKFLOWS / "gallery-advisory.yml").read_text())
         job = doc["jobs"]["comment"]
         self.assertTrue(installs_shim(job))
         self.assertLess(int(job["env"]["GH_BUDGET_WAIT_MAX_SECONDS"]), job["timeout-minutes"] * 60)

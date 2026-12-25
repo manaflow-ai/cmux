@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 extension RefusalStrings {
     /// Make This Agent a Chief on a chat whose agent is in no local conversation yet (the owner

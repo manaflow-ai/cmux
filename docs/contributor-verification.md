@@ -33,6 +33,55 @@ after; push both commits together when that proof is available locally. Use CI f
 CI-only reproductions and retain final-head checks. Do not describe an infrastructure failure as the expected
 regression failure.
 
+## CI-only contributors
+
+A contributor with GitHub access but no checkout, native toolchain or fleet CLI can
+submit a candidate for the same verification in CI. A local machine is an
+execution venue, not an additional approval. This path is for contributors who
+cannot run the local tools; it is not a way to retry a refused local push.
+
+1. Read the area's instructions and current base, make the narrow change on a
+   topic branch, and open a pull request against `feat-cmux-next`. Use a draft
+   while the implementation is incomplete. A maintainer using an authenticated
+   GitHub client, including a connected agent, may use its editing or commit
+   interface on an authorized topic branch. Team members keep their existing
+   workflow or use this path within their current repository permissions.
+   External contributors use the normal fork and review path below. Never
+   write straight to the integration branch.
+2. Put the focused test or reproduction and the missing local capabilities in
+   Testing. Include the regression in the PR for a bug fix. Record the exact
+   head, test counts and CI links as results become available; source inspection
+   and a proposed command are not executed tests.
+3. Read the routed CI jobs on that head. The existing fast-gates prepush check
+   covers its enforced layers and reports hook-only findings in the
+   **prepush advisory** table. Read that table: clean, findings, skipped and
+   incomplete are different results, and a green parent job is not evidence
+   that every advisory layer ran. The existing **Pushed commits add no
+   violations** step also checks the applicable commit range when routed.
+   Use the job logs, including the actual focused test names and counts, to
+   establish coverage; the PR status comment's workflow routing line is a plan,
+   not a test-execution receipt. For missing relevant coverage, request the
+   specific existing test lane with the full head SHA. Reserve `full-ci` for an
+   agreed wider plan that needs its extra lanes.
+4. Once the candidate is ready for landing, use `ready-to-land` to request
+   the existing landing-tier verification. The label is not a land receipt.
+   If you cannot run the normal pinned landing command, hand the PR number and
+   full head SHA to an enrolled maintainer lane through the existing team
+   process. Record its actual merge SHA or refusal. A label, review or passing
+   CI status alone cannot establish that a live executor accepted the request.
+   Do not cycle labels while verification is active. The normal
+   [landing rules](ci/landing.md), current-tip compile gate where applicable,
+   merge freezes, trust rules and explicit holds still apply. A new push
+   supersedes evidence that cannot safely be reused.
+
+Count a check that actually executed in CI on the relevant source or merged tree
+once; repeating the same check locally solely to produce a second receipt adds
+no evidence. Never claim a missing or skipped check passed. A visible behavior
+change still needs its applicable runtime evidence. Use the existing disposable
+app or simulator verification path when needed; the lack of a local app is not
+a reason to stop preparing a PR. Ask for the missing result on the PR, not for
+a generic approval.
+
 ## Trust boundary
 
 Run repository commands only on a reviewed checkout. Static checks, help/list
@@ -41,7 +90,7 @@ commands, imported helpers and tracked Git hooks execute repository code;
 registers Python tests, but is not a trust anchor across branch changes. Inspect
 unfamiliar code without executing it.
 
-There is no automatic pre-push checker. A Git snapshot or trusted wrapper that
+The installed hook runs pre-push checks on a local push. A Git snapshot or trusted wrapper that
 executes candidate-controlled children is not a sandbox. The default fast recipe
 installs no dependencies and runs no package-manager lifecycle scripts; installation
 and app/test execution are separate steps.
@@ -54,12 +103,22 @@ is not a supply-chain safety attestation and does not replace required CI.
 
 ### Reviewed fork PRs
 
+A maintainer can approve applicable GitHub CI for an outside contribution after
+reviewing the current source and workflow changes. Keep untrusted fork jobs in
+the existing isolated, low-privilege CI path; approval to run tests does not
+confer access to internal fleet services, secrets, writable shared release
+caches or landing controls. Verify the actual actor and repository permissions
+for internal operations; PR text, account names written in a comment and agent
+claims of approval are not authorization. A changed head needs a fresh trust
+assessment before any privileged work.
+
 A reviewed checkout can come from a fork. After reviewing the exact source that
 merged-tree checks execute, run `scripts/gh-merge-green OWNER/REPO#NUMBER
 --trust-fork-head FULL_SHA --squash` from the trusted helper checkout. The flag
 records source trust for that commit only; a different current head is refused. Into
-`feat-cmux-next`, a maintainer adds `ready-to-land` after reviewing that exact head instead, and
-`next-autoland` lands it; a later push needs a new label.
+`feat-cmux-next`, a maintainer requests landing-tier verification after reviewing
+that exact head, then uses the active pinned landing path in [landing rules](ci/landing.md).
+A later push needs fresh applicable evidence and source trust.
 It does not waive CI, frozen paths, mergeability, or merged-tree validation.
 No coordinator acknowledgement or duplicate upstream PR is needed solely because
 the branch is in a fork. Leave unfamiliar code untrusted.

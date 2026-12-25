@@ -30,12 +30,12 @@ public final class AccountWallpaperBadge {
     /// Shows the account on `view`'s badge, now and on each change (held weakly).
     public func add(_ view: WindowMaterialView) {
         views.add(view)
-        view.liveView.badgeIdentity = identity
+        view.setLiveBadgeIdentity(identity)
     }
 
     private func apply(_ identity: LiveWallpaperBadgeIdentity) {
         self.identity = identity
-        for view in views.allObjects { view.liveView.badgeIdentity = identity }
+        for view in views.allObjects { view.setLiveBadgeIdentity(identity) }
     }
 
     /// The signed-in user's name and loaded picture (starting its fetch), else this Mac's user.

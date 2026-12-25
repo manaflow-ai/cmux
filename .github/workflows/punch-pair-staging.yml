@@ -41,7 +41,7 @@ jobs:
     steps:
       # A reused self-hosted workspace can hold an earlier job's read-only Go module cache, and actions/checkout
       # then fails to clean or recreate it (EACCES unlink .build/go-path/pkg/mod/golang.org/toolchain@.../LICENSE,
-      # run 46468739474 on cmux26-glaeda-4). Make it writable before the checkout touches it.
+      # run 46468739474 on an owned runner). Make it writable before the checkout touches it.
       - name: Make a kept workspace's Go caches removable
         shell: bash
         run: chmod -R u+w "$GITHUB_WORKSPACE/.build/go-path" 2>/dev/null || true

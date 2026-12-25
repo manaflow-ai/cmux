@@ -337,13 +337,15 @@ name is non-empty (as now).
 
 ### Spec
 
-- Art: the welcome's settled Mac + phone line art at 200 pt wide (same
-  `WelcomeArt` paths), not an SF Symbol, so setup continues the welcome.
-- Waiting: every 2.4 s, the idle thread-and-dot event from the welcome plays at
-  35% (1.5 s). Reduce Motion: static art plus the spinner.
-- Found: the dot arrives and the phone chevron blooms (spring 0.5 s, bounce
-  0.25), a success haptic plays, the status flips (as now), and "Not now" crossfades into
-  the "Continue" primary (`snappy`).
+- Art (`ConnectMacArt`, Aziz 2026-12-14, chosen over the Mac + phone line art and three
+  other prototypes): a field of terminal cells, 25 x 13 at an 11 pt pitch, fading at its
+  edges, with the cmux prompt hidden in it.
+- Waiting: every 2.4 s a soft scan sweeps the field once (1.5 s) and the cursor lights
+  with it; nothing draws in the 0.9 s gap (`ConnectMacArtSchedule`). Reduce Motion: the
+  still field, its cursor lit.
+- Found: the scan fades and the prompt lights cell by cell along its stroke in the icon's
+  gradient, each cell springing in, then the cursor (1.6 s); a success haptic plays, the
+  status flips (as now), and "Not now" crossfades into the "Continue" primary (`snappy`).
 - Title "Connect your Mac" in the setup title style (see 8). Steps: unchanged
   copy.
 - Add under the steps (`rowSubtitle`, `label2`): "Don't have cmux on your Mac?"

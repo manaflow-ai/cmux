@@ -52,16 +52,16 @@ pub(crate) struct FloorState {
     /// `turn_control` `device`), so a restart reads it back (`hosts.rs`). Leo,
     /// 2026-11-21, after his phone's prompt to a bypass chat refused every helper's tool call:
     /// "i did not mean to pause you. it must be a bug?"
-    pub(super) last_turn_device: StdMutex<Option<String>>,
+    pub(super) last_turn_device: crate::fast_mutex::FastMutex<Option<String>>,
     /// The active Web turn was started by the native Cloud mobile relay.
     /// Unlike an ordinary Web client, it may not use Codex's any-mode bridge.
     pub(super) cloud_mobile_turn: AtomicBool,
     /// The Web turn the floor cancelled: every later request in it is
     /// cancelled, also after a local restore of an asking mode.
-    pub(super) floor_cancelled_turn: StdMutex<Option<String>>,
+    pub(super) floor_cancelled_turn: crate::fast_mutex::FastMutex<Option<String>>,
     /// A mode the harness reported while it declared no modes; the asking
     /// check reads it. Cleared when the agent exits.
-    pub(super) undeclared_mode: StdMutex<Option<String>>,
+    pub(super) undeclared_mode: crate::fast_mutex::FastMutex<Option<String>>,
     /// Under MDM's off, the log of the host a restart left was read back and found no full
     /// access: what this daemon keeps of it is complete from then on (`full_access_bound.rs`).
     pub(super) left_host_read: AtomicBool,
@@ -69,7 +69,7 @@ pub(crate) struct FloorState {
     /// though the chat's options do not say so. Read by the full-access bound
     /// (`FullAccessView::of_session`); a later answer that reports an option's value replaces it,
     /// and they go when the agent exits or ends (reviews 60 and 61 of #23322).
-    pub(super) asked_options: StdMutex<Vec<Value>>,
+    pub(super) asked_options: crate::fast_mutex::FastMutex<Vec<Value>>,
     /// Under MDM's off, the end of this session's agent failed and its host may still run: every
     /// check counts it as full access until the end succeeds or a new host starts (review 51 of
     /// #23322).
@@ -97,6 +97,11 @@ pub(crate) struct FloorState {
     /// new agent's generation is always newer). Generations only grow, so nothing is kept per
     /// agent and nothing expires (reviews 3, 5 and 6 of #26052).
     pub(super) retired_through: AtomicU64,
+    /// `ChildAgent::generation` of the most recently installed child (0 before any install),
+    /// updated under `session.child`'s lock by [`Session::set_child`]. Lets `Inbound::Exited` and
+    /// `hold_at_exit` fence stale exits even after a replacement child detaches or when a
+    /// warm-pooled replacement carries a lower global generation.
+    pub(super) installed_child_generation: AtomicU64,
     /// The agent process holds a lasting grant a client gave it ("allow
     /// always"): Web control ends until the agent exits (`web_control.rs`).
     pub(super) harness_grant: AtomicBool,
@@ -111,7 +116,7 @@ pub(crate) struct FloorState {
     pub(super) adopted_host: AtomicBool,
     /// Continuations of its cut turns that the phone served as the app sent, waiting for their
     /// retry: woken once that phone's Full access ends (`phone_sweep.rs` `Hub::phone_wait`).
-    phone_waits: StdMutex<Vec<phone_sweep::Wait>>,
+    phone_waits: crate::fast_mutex::FastMutex<Vec<phone_sweep::Wait>>,
 }
 
 impl FloorState {

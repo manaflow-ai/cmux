@@ -27,4 +27,26 @@ struct TabSwitchKeyboardTests {
         #expect(!TabSwitchKeyboard.leavingPageLetsGo(hadActive: true, onPage: true, editingAddress: true,
                                                      opensAddress: false, madeByNewTab: false))
     }
+
+    /// Pair runs, 2026-12-14: the first kill -9 of the Mac's terminal daemon lists the terminal
+    /// on screen under another tab id (s17, then s24) with the same views. That is not another
+    /// tab becoming the page: the keyboard stays.
+    @Test func theSameTabUnderAnotherIDKeepsItsKeyboard() {
+        let same = TabSwitchKeyboard.takesOverViews(old: "s17", oldViewID: nil, new: "s24", newViewID: "s17")
+        #expect(same)
+        #expect(!TabSwitchKeyboard.leavingPageLetsGo(hadActive: true, onPage: true, editingAddress: false,
+                                                     opensAddress: false, madeByNewTab: false, sameViews: same))
+        // Renumbered a second time: the views are still the first id's.
+        #expect(TabSwitchKeyboard.takesOverViews(old: "s24", oldViewID: "s17", new: "s31", newViewID: "s17"))
+        // The Mac's tab taking over one opened here.
+        #expect(TabSwitchKeyboard.takesOverViews(old: "pending-a1", oldViewID: "pending-a1", new: "s35", newViewID: "pending-a1"))
+    }
+
+    @Test func anotherTabIsStillAnotherTab() {
+        #expect(!TabSwitchKeyboard.takesOverViews(old: "s17", oldViewID: nil, new: "s24", newViewID: "s24"))
+        #expect(!TabSwitchKeyboard.takesOverViews(old: "s17", oldViewID: "s9", new: "s17x", newViewID: "s17"))
+        #expect(!TabSwitchKeyboard.takesOverViews(old: nil, oldViewID: nil, new: "s24", newViewID: "s24"))
+        #expect(!TabSwitchKeyboard.takesOverViews(old: "s17", oldViewID: nil, new: nil, newViewID: nil))
+        #expect(!TabSwitchKeyboard.takesOverViews(old: "s17", oldViewID: nil, new: "s17", newViewID: "s17"))
+    }
 }

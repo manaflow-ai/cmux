@@ -43,7 +43,7 @@ pub(crate) struct Rx {
     bits: [u64; (WINDOW / 64) as usize],
     pub(crate) missing: BTreeMap<u64, Missing>,
     pub(crate) raw: BTreeMap<u64, Vec<u8>>,
-    pub(crate) parities: Vec<PendingParity>,
+    pub(crate) parities: std::collections::VecDeque<PendingParity>,
     parity_seen_at: Option<Instant>,
     expected: u64,
     lost: u64,
@@ -57,7 +57,7 @@ impl Rx {
             bits: [0; (WINDOW / 64) as usize],
             missing: BTreeMap::new(),
             raw: BTreeMap::new(),
-            parities: Vec::new(),
+            parities: std::collections::VecDeque::new(),
             parity_seen_at: None,
             expected: 0,
             lost: 0,
@@ -160,9 +160,9 @@ impl Rx {
     pub(crate) fn add_parity(&mut self, parity: PendingParity, now: Instant) {
         self.parity_seen_at = Some(now);
         if self.parities.len() >= MAX_PARITIES {
-            self.parities.remove(0);
+            self.parities.pop_front();
         }
-        self.parities.push(parity);
+        self.parities.push_back(parity);
     }
 
     fn note_expected(&mut self, count: u64) {

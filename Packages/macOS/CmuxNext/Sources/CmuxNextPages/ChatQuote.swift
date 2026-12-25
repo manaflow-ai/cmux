@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Selected text from a viewer, with the user's comment, on its way to a chat composer.
 ///

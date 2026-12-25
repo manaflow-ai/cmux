@@ -8,6 +8,7 @@
 // Read-only and additive: the React transcript stays mounted underneath and takes the input, and is
 // what shows once the person scrolls up. Only a real socket has a link a Worker can dial
 // (direct.ts `nativeLink`); over the app's bridge this draws nothing yet.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useEffect, useRef, useState, memo } from "react";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import type { NativeTranscriptCommand } from "./worker";
@@ -74,11 +75,10 @@ function NativeTranscriptView({ link, sessionId }: { link: () => Link | undefine
       setAtBottom(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= BOTTOM_SLACK_PX);
     place();
     follow();
-    const resize = new ResizeObserver(place);
-    resize.observe(scroller);
+    const stopResize = observeElementResize(scroller, place);
     scroller.addEventListener("scroll", follow, { passive: true });
     return () => {
-      resize.disconnect();
+      stopResize();
       scroller.removeEventListener("scroll", follow);
       worker.terminate();
     };

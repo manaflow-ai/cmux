@@ -401,6 +401,88 @@ describe("Leading Pair composer crown", () => {
       await act(async () => root.unmount());
     }
   });
+  test("the summary bar never draws the done check while the chat's own turn still runs (cmux#85070)", async () => {
+    // The person's bar read "1 subagent finished, 5 subagents stopped" with the done check while the
+    // main agent was still working: every subagent had ended, so the bar read the whole run as over.
+    const ended = [
+      makeAgent("done", "Review the diff", { state: "completed", endedAt: now - 5_000 }),
+      ...Array.from({ length: 5 }, (_, idx) =>
+        makeAgent(`cut${idx}`, `Audit part ${idx}`, {
+          state: idx % 2 === 0 ? "disconnected" : "cancelled",
+          endedAt: now - 4_000 + idx,
+        }),
+      ),
+    ];
+    const host = dom.window.document.getElementById("root")!;
+    const root = createRoot(host);
+    const render = (working: boolean) =>
+      act(async () =>
+        root.render(
+          createElement(SubagentTray, {
+            items: trayItems(ended, [], [], working),
+            finished: finishedTrayItems(ended, []),
+            working,
+            waiting: new Set<string>(),
+            onOpen: () => {},
+          }),
+        ),
+      );
+    scope.cmuxExperiments = {};
+    resetTrayOpenMemory();
+    try {
+      await render(true);
+      const bar = () => host.querySelector<HTMLElement>(".acpmux-crown__bar")!;
+      expect(bar().querySelector(".acpmux-crown__name")?.textContent).toBe("1 subagent finished, 5 subagents stopped");
+      // The turn runs: the bar says so, never done.
+      expect(bar().querySelector("[data-done-check]")).toBeNull();
+      expect(bar().hasAttribute("data-done")).toBe(false);
+      expect(bar().getAttribute("data-status")).toBe("running");
+
+      // The turn ended: the bar marks itself done without drawing a redundant single top-level checkmark beside the tools divider.
+      await render(false);
+      expect(bar().querySelector("[data-done-check]")).toBeNull();
+      expect(bar().hasAttribute("data-done")).toBe(true);
+      expect(bar().getAttribute("data-status")).toBe("done");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  test("all-done multi-item hat omits the single top-level checkmark while keeping per-row checkmarks", async () => {
+    const doneAgents = [
+      makeAgent("a1", "Check tests", { state: "completed", startedAt: now - 54_000, endedAt: now }),
+      makeAgent("a2", "Audit layout", { state: "completed", startedAt: now - 292_000, endedAt: now }),
+      makeAgent("a3", "Verify icons", { state: "completed", startedAt: now - 37_000, endedAt: now }),
+    ];
+    const host = dom.window.document.getElementById("root")!;
+    const root = createRoot(host);
+    scope.cmuxExperiments = {};
+    resetTrayOpenMemory();
+    try {
+      await act(async () =>
+        root.render(
+          createElement(SubagentTray, {
+            items: trayItems(doneAgents, [], [], false),
+            finished: finishedTrayItems(doneAgents, []),
+            working: false,
+            waiting: new Set<string>(),
+            onOpen: () => {},
+          }),
+        ),
+      );
+      const bar = host.querySelector<HTMLElement>(".acpmux-crown__bar")!;
+      expect(bar.getAttribute("data-status")).toBe("done");
+      expect(bar.querySelector("[data-done-check]")).toBeNull();
+      // Expand the hat and verify each finished row still shows its own checkmark.
+      await act(async () => bar.querySelector<HTMLButtonElement>(".acpmux-crown__head-btn")!.click());
+      const rows = [...host.querySelectorAll<HTMLElement>(".acpmux-crown__row")];
+      expect(rows.length).toBe(3);
+      for (const row of rows) expect(row.querySelector("[data-done-check]")).not.toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   test("crown bar trailing controls and divider align with the composer action column tokens", async () => {
     const fs = await import("node:fs");
     const path = await import("node:path");

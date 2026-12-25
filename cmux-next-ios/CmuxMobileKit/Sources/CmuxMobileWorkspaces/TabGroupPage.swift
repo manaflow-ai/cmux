@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileSupport
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -20,9 +21,20 @@ struct TabGroupPage: View {
     @State private var choosingWorkspace = false
 
     var body: some View {
-        let members = source.members(ofGroup: groupID)
-        let group = members.first?.group
-        content(members, group)
+        // The page and its menus (Color, Icon, Move to Split) from a snapshot of the group
+        // (`TabGroupModel`): the workspace it is read from changes with every Mac publish (agents
+        // at work), and a page that read it rebuilt an open menu each time.
+        let source = source
+        let groupID = groupID
+        MenuSnapshotHost(read: { TabGroupModel(source, groupID: groupID) }) { model, _ in
+            page(model)
+        }
+    }
+
+    private func page(_ model: TabGroupModel) -> some View {
+        let members = model.members
+        let group = model.group
+        return content(model)
             .navigationTitle(group?.displayName ?? "Tab Group")
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarOwned(.visible)
@@ -31,7 +43,7 @@ struct TabGroupPage: View {
             // Ungrouped, closed or moved to another workspace on the Mac: nothing left to act on.
             // Not while the Mac's link is down or coming back (its list returns in pieces): the
             // page goes only when the group stays empty on a connected Mac (`groupStaysGone`).
-            .task(id: members.isEmpty ? (source.macLinkUp ? 2 : 1) : 0) {
+            .task(id: members.isEmpty ? (model.macLinkUp ? 2 : 1) : 0) {
                 if await source.groupStaysGone(groupID) { dismiss() }
             }
             .alert("Rename Tab Group", isPresented: $renaming) {
@@ -77,8 +89,9 @@ struct TabGroupPage: View {
     }
 
     @ViewBuilder
-    private func content(_ members: [WorkspaceTab], _ group: WorkspaceTab.TabGroupRef?) -> some View {
-        if let group {
+    private func content(_ model: TabGroupModel) -> some View {
+        let members = model.members
+        if let group = model.group {
             List {
                 Section {
                     ForEach(members) { tab in
@@ -90,7 +103,7 @@ struct TabGroupPage: View {
                             Label {
                                 Text(tab.title).foregroundStyle(theme.colors.label.color).lineLimit(1)
                             } icon: {
-                                Image(systemName: tab.systemImage).foregroundStyle(theme.colors.label2.color)
+                                Image(symbol: tab.systemImage).foregroundStyle(theme.colors.label2.color)
                             }
                         }
                         .accessibilityIdentifier("tabGroup.tab.\(tab.id)")
@@ -100,15 +113,15 @@ struct TabGroupPage: View {
                         Circle().fill(TabGroupChip.color(group.color)).frame(width: 10, height: 10)
                         if let icon = group.icon { TabGroupIcon(icon: icon) }
                         Text(members.count == 1 ? "1 tab" : "\(members.count) tabs").textCase(nil)
-                        if group.isCollapsed { Text("· Collapsed on \(source.macName)").textCase(nil) }
+                        if group.isCollapsed { Text("· Collapsed on \(model.macName)").textCase(nil) }
                     }
                 }
-                if source.canEditTabs {
+                if model.canEdit {
                     appearance(group)
                     Section {
                         Button("New Tab in Group", systemImage: "plus.square.dashed") { Task { await source.newTabInGroup(groupID) } }
                     }
-                    moves
+                    moves(model)
                     Section {
                         if group.isSaved {
                             Button(TabGroupEdit.unsave.title, systemImage: "bookmark.slash") { Task { await source.editGroup(.unsave, group: groupID) } }
@@ -128,7 +141,7 @@ struct TabGroupPage: View {
             .scrollContentBackground(.hidden)
         } else {
             ContentUnavailableView("No Tab Group", systemImage: "rectangle.stack",
-                                   description: Text("This group is no longer in the workspace on \(source.macName)."))
+                                   description: Text("This group is no longer in the workspace on \(model.macName)."))
         }
     }
 
@@ -141,6 +154,9 @@ struct TabGroupPage: View {
                 renaming = true
             }
             Menu {
+                #if DEBUG
+                let _ = MenuBuildProbe.built("tabGroup.color")
+                #endif
                 ForEach(WorkspaceTab.TabGroupRef.colors, id: \.self) { color in
                     Button {
                         Task { await source.editGroup(.setColor(color), group: groupID) }
@@ -186,12 +202,12 @@ struct TabGroupPage: View {
         }
     }
 
-    @ViewBuilder private var moves: some View {
+    @ViewBuilder private func moves(_ model: TabGroupModel) -> some View {
         Section("Move") {
-            if source.canMoveGroup(groupID, forward: false) {
+            if model.canMoveLeft {
                 Button(TabGroupEdit.moveLeft.title, systemImage: "arrow.left") { Task { await source.editGroup(.moveLeft, group: groupID) } }
             }
-            if source.canMoveGroup(groupID, forward: true) {
+            if model.canMoveRight {
                 Button(TabGroupEdit.moveRight.title, systemImage: "arrow.right") { Task { await source.editGroup(.moveRight, group: groupID) } }
             }
             Menu {
@@ -205,11 +221,11 @@ struct TabGroupPage: View {
             Button(TabGroupEdit.moveToColumn.title, systemImage: "rectangle.split.3x1") {
                 Task { await source.editGroup(.moveToColumn, group: groupID) }
             }
-            if !source.otherWorkspaces.isEmpty {
+            if model.hasOtherWorkspaces {
                 Button(TabGroupEdit.moveToWorkspace("").title, systemImage: "arrow.right.square") { choosingWorkspace = true }
             }
             // Home's tabs stay in Home (the Mac's TabPromotion), as a tab's Move Tab to New Workspace.
-            if source.workspace?.isHome != true {
+            if !model.isHome {
                 Button(TabGroupEdit.moveToNewWorkspace.title, systemImage: "rectangle.portrait.and.arrow.right") {
                     Task { await source.editGroup(.moveToNewWorkspace, group: groupID) }
                 }
@@ -221,6 +237,37 @@ struct TabGroupPage: View {
     /// Mac's tab groups and workspaces share one palette).
     static func swatch(_ color: String) -> Image {
         WorkspaceSwatch.image(WorkspaceColor(rawValue: color) ?? .grey)
+    }
+}
+/// What a tab group's page shows (`TabGroupPage`): its tabs' names and the group, and what its
+/// rows offer, without what agents at work change (a tab's agent status, what it waits for, other
+/// workspaces' activity).
+struct TabGroupModel: Equatable {
+    var members: [WorkspaceTab]
+    var canEdit: Bool
+    var macName: String
+    var macLinkUp: Bool
+    var canMoveLeft: Bool
+    var canMoveRight: Bool
+    var hasOtherWorkspaces: Bool
+    var isHome: Bool
+
+    var group: WorkspaceTab.TabGroupRef? { members.first?.group }
+
+    @MainActor init(_ source: WorkspaceTabsSource, groupID: String) {
+        members = source.members(ofGroup: groupID).map { tab in
+            var tab = tab
+            tab.agentStatus = nil
+            tab.waitingFor = nil
+            return tab
+        }
+        canEdit = source.canEditTabs
+        macName = source.macName
+        macLinkUp = source.macLinkUp
+        canMoveLeft = source.canMoveGroup(groupID, forward: false)
+        canMoveRight = source.canMoveGroup(groupID, forward: true)
+        hasOtherWorkspaces = !source.otherWorkspaces.isEmpty
+        isHome = source.workspace?.isHome == true
     }
 }
 #endif

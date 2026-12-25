@@ -93,7 +93,7 @@ struct TabDrawer: View {
             }
             .frame(width: r.width, height: r.height, alignment: .top)
             .clipShape(shape)
-            .glassEffect(.regular, in: shape)
+            .cmuxTabsGlassEffect(.regular, in: shape)
             .overlay { shape.strokeBorder(theme.colors.label.opacity(expanded ? 0.12 : 0), lineWidth: 0.5) }
             // The card takes the touches on it: a tap between two rows closes nothing.
             .contentShape(shape)
@@ -128,7 +128,7 @@ struct TabDrawer: View {
 
             HStack(spacing: m.stripChipIconGap) {
                 if let tab {
-                    Image(systemName: tab.systemImage)
+                    Image(tabsSymbol: tab.systemImage)
                         .font(.system(size: m.stripChipFont - 1, weight: .medium))
                         .opacity(0.75)
                 }
@@ -174,7 +174,7 @@ struct TabDrawer: View {
                     onSelect(item)
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: item.systemImage).font(.system(size: 14, weight: .medium))
+                        Image(tabsSymbol: item.systemImage).font(.system(size: 14, weight: .medium))
                         Text(item.title).font(.system(size: 14, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     .foregroundStyle(tint(item))
@@ -202,7 +202,7 @@ struct TabDrawer: View {
             onSelect(item)
         } label: {
             HStack(spacing: 0) {
-                Image(systemName: item.systemImage)
+                Image(tabsSymbol: item.systemImage)
                     .font(.system(size: 16))
                     .frame(width: 26)
                 Text(item.title)

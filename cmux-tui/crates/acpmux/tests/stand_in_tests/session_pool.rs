@@ -21,9 +21,9 @@ const NEW_MS: u64 = 700;
 /// a fake that reports it as its mode after its `session/new` answer stops its link's reader then.
 const ACK_FAILS: &str = "ackstop-mode";
 
-struct Daemon {
+pub(crate) struct Daemon {
     child: Option<Child>,
-    home: PathBuf,
+    pub(crate) home: PathBuf,
     socket: PathBuf,
     debounce_ms: u64,
     /// Spares on (`hub/pool/spare.rs`); the hermetic env turns them off otherwise.
@@ -68,7 +68,7 @@ impl Daemon {
 
     /// `with_fakeb` on a daemon that holds the person key (`proven`): a Claude Code chat takes a
     /// pooled agent only when the person made it (`hub/host_level.rs` `made_for_a_person`).
-    fn with_fakeb_proven(tag: &str, fakeb: &Value) -> Self {
+    pub(crate) fn with_fakeb_proven(tag: &str, fakeb: &Value) -> Self {
         Self::with_all(tag, 0, fakeb, None, false, true)
     }
 
@@ -206,7 +206,7 @@ impl Daemon {
         assert!(status.success(), "daemon exited badly after _acpmux/shutdown: {status}");
     }
 
-    async fn rpc(&self) -> Rpc {
+    pub(crate) async fn rpc(&self) -> Rpc {
         Rpc::connect(&self.socket).await
     }
 
@@ -270,7 +270,7 @@ impl Drop for Daemon {
     }
 }
 
-struct Rpc {
+pub(crate) struct Rpc {
     lines: tokio::io::Lines<tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>>,
     wr: tokio::net::unix::OwnedWriteHalf,
     next: i64,
@@ -283,14 +283,14 @@ impl Rpc {
         Self { lines: tokio::io::BufReader::new(rd).lines(), wr, next: 0 }
     }
 
-    async fn call(&mut self, method: &str, params: Value) -> Value {
+    pub(crate) async fn call(&mut self, method: &str, params: Value) -> Value {
         let v = self.raw(method, params).await;
         assert!(v.get("error").is_none(), "{method} failed: {v}");
         v["result"].clone()
     }
 
     /// Proves the person on this connection with [`PERSON_KEY`] (a `proven` daemon's).
-    async fn prove(&mut self) {
+    pub(crate) async fn prove(&mut self) {
         let init = self.call("initialize", json!({"protocolVersion": 1})).await;
         let challenge = &init["_meta"]["acpmux"]["personChallenge"];
         let proof = acpmux::hub::person::person_proof(
@@ -439,7 +439,7 @@ async fn new_session(rpc: &mut Rpc, home: &Path, harness: &str) -> (String, Dura
     (created["sessionId"].as_str().expect("session id").to_owned(), t.elapsed())
 }
 
-fn taken(daemon: &Daemon, session: &str) -> bool {
+pub(crate) fn taken(daemon: &Daemon, session: &str) -> bool {
     daemon.events(session).iter().any(|e| e["kind"] == "pool_taken")
 }
 

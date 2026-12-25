@@ -62,10 +62,9 @@ class KernelFreeMacRouteTests(unittest.TestCase):
             self.assertIn("github.repository == 'manaflow-ai/cmux'", jobs[name]["if"])
 
     def test_the_mac_job_runs_on_the_owned_side_light_pool(self) -> None:
-        # The one own-branch Mac label: no caller-chosen label or paid label reaches the Mac job; the overflow
-        # switch (vars.CI_OVERFLOW_MAC, unset by default) is the only other input (docs/design/ci-v2.md).
-        self.assertEqual(document()["jobs"][MAC_JOB]["runs-on"],
-                         "${{ vars.CI_OVERFLOW_MAC || '" + MAC_LABEL + "' }}")
+        # The one own-branch Mac label and nothing else: no caller-chosen label, paid label or variable reaches the
+        # Mac job. CI v2 R5 (#75070) folded the old overflow switch (vars.CI_OVERFLOW_MAC, set nowhere) out of it.
+        self.assertEqual(document()["jobs"][MAC_JOB]["runs-on"], "${{ '" + MAC_LABEL + "' }}")
 
     def test_the_mac_job_holds_no_secret_or_write_token(self) -> None:
         job = document()["jobs"][MAC_JOB]

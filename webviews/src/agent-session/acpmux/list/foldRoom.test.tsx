@@ -65,8 +65,11 @@ const proto = dom.window.HTMLElement.prototype;
 const isScroller = (node: HTMLElement) => node.classList.contains("acpmux-scroll");
 const offsets = new WeakMap<HTMLElement, number>();
 const px = (value: string | undefined) => Number.parseFloat(value ?? "") || 0;
-const contentOf = (node: HTMLElement) =>
-  Math.round(px(node.querySelector<HTMLElement>(".acpmux-spacer")?.style.height));
+/// The spacer's height as the list set it, fractions and all: a row's estimate is fractional.
+const spacerOf = (node: HTMLElement) => px(node.querySelector<HTMLElement>(".acpmux-spacer")?.style.height);
+/// The scroll height a browser reports: whole px. The offset is whole px too (below), so what a
+/// close moves by the rows' fractional estimates is read to the nearest px, as the view draws it.
+const contentOf = (node: HTMLElement) => Math.round(spacerOf(node));
 Object.defineProperty(proto, "clientHeight", {
   configurable: true,
   get(this: HTMLElement) {
@@ -189,7 +192,7 @@ for (const list of ["shipped", "anchored"] as const) {
         let foot = 0;
         for (const each of view.querySelectorAll<HTMLElement>(".acpmux-row"))
           foot = Math.max(foot, each.getBoundingClientRect().bottom);
-        return contentOf(view) - (view.scrollTop + foot);
+        return spacerOf(view) - (view.scrollTop + foot);
       },
       end: () => scroller().scrollHeight - VIEW,
       /// The reader wheels the view by `delta` px and lets go.
@@ -227,7 +230,6 @@ for (const list of ["shipped", "anchored"] as const) {
         const prompt = view.top(`t${LAST}-user`);
         expect(line).toBeGreaterThan(0);
         expect(line).toBeLessThan(VIEW);
-        const open = view.content();
         const room = view.roomUnder();
         const before = under(view);
 
@@ -239,9 +241,10 @@ for (const list of ["shipped", "anchored"] as const) {
         expect(closed).toBeLessThan(500);
         expect(view.top(workedId(LAST))).toBe(line);
         expect(view.top(`t${LAST}-user`)).toBe(prompt);
-        // No room is kept: the content is shorter by what closed, and ends as far under its last row.
-        expect(view.content()).toBe(open - closed);
-        expect(view.roomUnder()).toBe(room);
+        // No room is kept: the content ends as far under its last row as before. Its height alone is
+        // not read: a row over the view that mounts after the close is measured then, at its own
+        // height and not its estimate, and moves the content's end with nothing on screen moving.
+        expect(view.roomUnder()).toBeCloseTo(room, 0);
       } finally {
         await view.unmount();
       }
@@ -264,10 +267,10 @@ for (const list of ["shipped", "anchored"] as const) {
         const closed = before - under(view);
         expect(closed).toBeGreaterThan(300 + ROW);
         // The content ends as far under its last row as before, and the view at the content's end.
-        expect(view.roomUnder()).toBe(room);
+        expect(view.roomUnder()).toBeCloseTo(room, 0);
         expect(view.scroller().scrollTop).toBe(view.end());
         // The line came down by what the close would have left blank, and no further.
-        expect(view.top(workedId(LAST))).toBe(line + closed - 300);
+        expect(view.top(workedId(LAST))).toBeCloseTo(line + closed - 300, 0);
       } finally {
         await view.unmount();
       }
@@ -284,7 +287,7 @@ for (const list of ["shipped", "anchored"] as const) {
         await mountedSettled(dom.window);
         const closed = before - under(view);
         expect(closed).toBeGreaterThan(ROW);
-        expect(view.roomUnder()).toBe(room);
+        expect(view.roomUnder()).toBeCloseTo(room, 0);
         expect(view.scroller().scrollTop).toBe(view.end());
         expect(view.top(workedId(LAST))).toBe(line + closed);
       } finally {

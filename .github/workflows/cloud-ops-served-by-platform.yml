@@ -56,6 +56,15 @@ jobs:
             tests
             .github/workflows
             .github/actions/ci-infra-lay
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
       - name: The readers on fixtures
         run: python3 tests/test_cloud_ops_served_by_platform.py
       - name: Mint the cmux-platform read token

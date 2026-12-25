@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import Security
 
 /// Supplies a Chromium browser's "<Name> Safe Storage" password.

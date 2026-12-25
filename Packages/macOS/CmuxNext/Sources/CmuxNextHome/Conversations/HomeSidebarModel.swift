@@ -101,12 +101,14 @@ public struct HomeSidebarModel: Hashable, Sendable {
                 unreadMarks: Set<ConversationID> = [], chiefAvatars: [String: HomeChiefAvatar] = [:],
                 defaultChiefAvatar: HomeChiefAvatar? = nil, chiefHarnesses: [String: String] = [:],
                 chiefRoster: HomeChiefRoster = HomeChiefRoster(), chiefNames: [ConversationID: String] = [:],
-                now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) {
+                now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current,
+                timeFormatters: HomeListTimeFormatterCache? = nil) {
         let (pinnedRows, rest) = pins.split(rows)
         self.init(pinned: pinnedRows, rest: rest, all: rows, leading: pins.leading(chiefRoster.main), me: me, query: query,
                   contacts: contacts, unreadMarks: unreadMarks,
                   chiefAvatars: chiefAvatars, defaultChiefAvatar: defaultChiefAvatar, chiefHarnesses: chiefHarnesses,
-                  chiefRoster: chiefRoster, chiefNames: chiefNames, now: now, calendar: calendar, locale: locale)
+                  chiefRoster: chiefRoster, chiefNames: chiefNames, now: now, calendar: calendar, locale: locale,
+                  timeFormatters: timeFormatters)
     }
 
     /// The list in an order made elsewhere (the owner's `home-inbox` rows): `rows` in list order, the
@@ -116,12 +118,14 @@ public struct HomeSidebarModel: Hashable, Sendable {
                 contacts: [HomeContact] = [], unreadMarks: Set<ConversationID> = [], chiefAvatars: [String: HomeChiefAvatar] = [:],
                 defaultChiefAvatar: HomeChiefAvatar? = nil, chiefHarnesses: [String: String] = [:],
                 chiefRoster: HomeChiefRoster = HomeChiefRoster(), chiefNames: [ConversationID: String] = [:], now: Date = Date(),
-                calendar: Calendar = .current, locale: Locale = .current) {
+                calendar: Calendar = .current, locale: Locale = .current,
+                timeFormatters: HomeListTimeFormatterCache? = nil) {
         self.init(pinned: rows.filter { pinned.contains($0.id) }, rest: rows.filter { !pinned.contains($0.id) }, all: rows,
                   leading: nil, me: me,
                   query: query, contacts: contacts, unreadMarks: unreadMarks, chiefAvatars: chiefAvatars,
                   defaultChiefAvatar: defaultChiefAvatar, chiefHarnesses: chiefHarnesses,
-                  chiefRoster: chiefRoster, chiefNames: chiefNames, now: now, calendar: calendar, locale: locale)
+                  chiefRoster: chiefRoster, chiefNames: chiefNames, now: now, calendar: calendar, locale: locale,
+                  timeFormatters: timeFormatters)
     }
 
     /// `leading`: the conversation moved to the front of the grid (the main Chief by default), or nil.
@@ -129,7 +133,8 @@ public struct HomeSidebarModel: Hashable, Sendable {
                  me: ParticipantID?, query: String,
                  contacts: [HomeContact], unreadMarks: Set<ConversationID>, chiefAvatars: [String: HomeChiefAvatar],
                  defaultChiefAvatar: HomeChiefAvatar?, chiefHarnesses: [String: String], chiefRoster: HomeChiefRoster,
-                 chiefNames: [ConversationID: String], now: Date, calendar: Calendar, locale: Locale) {
+                 chiefNames: [ConversationID: String], now: Date, calendar: Calendar, locale: Locale,
+                 timeFormatters: HomeListTimeFormatterCache?) {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let match = { (row: InboxRow) in needle.isEmpty || row.matches(needle, me: me) }
         var pinnedRows = pinnedRows.filter(match)
@@ -139,9 +144,10 @@ public struct HomeSidebarModel: Hashable, Sendable {
         if let main = leading, let at = pinnedRows.firstIndex(where: { $0.id == main }) {
             pinnedRows.insert(pinnedRows.remove(at: at), at: 0)
         }
+        let formatters = timeFormatters ?? HomeListTimeFormatterCache()
         let item = { (row: InboxRow, pinned: Bool) in
             var item = HomeSidebarItem(row: row, pinned: pinned, markedUnread: unreadMarks.contains(row.id), me: me, now: now,
-                                       calendar: calendar, locale: locale)
+                                       calendar: calendar, locale: locale, timeFormatters: formatters)
             if item.isChief {
                 let chief = row.summary.participants.first(where: \.isChief)?.id.rawValue
                 item.chiefAvatar = chief.flatMap { chiefAvatars[$0] } ?? defaultChiefAvatar
@@ -202,12 +208,12 @@ extension HomeSidebarModel {
 
 extension HomeSidebarItem {
     init(row: InboxRow, pinned: Bool, markedUnread: Bool = false, me: ParticipantID?, now: Date, calendar: Calendar,
-         locale: Locale) {
+         locale: Locale, timeFormatters: HomeListTimeFormatterCache? = nil) {
         let others = row.summary.participants.filter { $0.id != me }
         // The sender's DM with someone not on it yet says who it waits for (DESIGN 2.5).
         let waiting = row.kind == .direct ? row.summary.homeInviteWaiting(me: me) : nil
         let preview = waiting.map { HomeRowPreview(text: $0, isReply: false) } ?? row.homePreview(me: me)
-        let time = row.timestamp.homeListTime(now: now, calendar: calendar, locale: locale)
+        let time = row.timestamp.homeListTime(now: now, calendar: calendar, locale: locale, cache: timeFormatters)
         let title = row.title.isEmpty ? HomeConversationStrings.untitled : row.title
         let unread = max(row.unread, markedUnread ? 1 : 0)
         self.init(

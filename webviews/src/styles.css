@@ -1662,11 +1662,15 @@ body[data-status-only="true"] #status-text {
   position: absolute;
   top: 0;
   right: 0;
+  left: 0;
+  display: flex;
+  justify-content: flex-end;
   z-index: 60;
   pointer-events: none;
 }
 #diff-find-bar {
   margin: var(--find-pill-inset, 10px) var(--find-pill-inset, 10px) 0 0;
+  max-width: calc(100% - 2 * var(--find-pill-inset, 10px));
 }
 
 /* The find match ::highlight() rules live in src/find/highlight.ts: they

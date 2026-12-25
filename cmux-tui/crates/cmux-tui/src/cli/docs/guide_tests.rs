@@ -6,7 +6,7 @@ fn the_embedded_guide_has_the_architecture_page_and_its_links() {
     let architecture = pages().iter().find(|page| page.slug == "architecture").unwrap();
     assert!(architecture.markdown.starts_with("# How cmux NEXT fits together\n"));
     assert!(architecture.markdown.contains("](acpmux.md)"));
-    assert!(FULL.contains("# Secrets and the vault"));
+    assert!(FULL.get().contains("# Secrets and the vault"));
 }
 
 #[test]

@@ -114,25 +114,48 @@ fn signal_if_live(h: &OwnedHost, signal: i32) {
     }
     let Ok(pid) = i32::try_from(h.host_pid) else { return };
     if signal == libc::SIGKILL
-        && let Some(pg) = h.harness_pid.and_then(|p| i32::try_from(p).ok())
+        && let Some(pg) = escalation_group(h)
     {
-        // SAFETY: the held lock proves the host that leads this group runs.
+        // SAFETY: the host still holds its lock. For a new direct
+        // Linux harness we also require its current parent and group.
         unsafe { libc::killpg(pg, libc::SIGKILL) };
     }
     // SAFETY: the held lock proves `pid` is this record's live host.
     unsafe { libc::kill(pid, signal) };
 }
 
+#[cfg(unix)]
+fn escalation_group(h: &OwnedHost) -> Option<i32> {
+    #[cfg(target_os = "linux")]
+    if let Some(pid) = cleanup_root(&h.dir, &h.session_id, &h.start_nonce, h.host_pid)?.1 {
+        // The host may outlive its reaped leader. Check this one
+        // process at escalation, even if ps was unavailable for the
+        // descendant snapshots. Both fields come from the same read.
+        let fields = crate::cpu_class::stat_fields(pid)?;
+        let parent = fields.get(1)?.parse::<u32>().ok()?;
+        let group = fields.get(2)?.parse::<u32>().ok()?;
+        if parent != h.host_pid || group != pid {
+            return None;
+        }
+        return i32::try_from(group).ok();
+    }
+    // Older and adopted hosts have no direct-child mark.
+    h.harness_pid.and_then(|p| i32::try_from(p).ok()).filter(|&p| p > 1)
+}
+
 /// The processes under each host whose lock is held: the held lock proves
 /// the host pid, so its descendants by parent are its own.
 #[cfg(unix)]
 fn under_live(hosts: &[OwnedHost]) -> Vec<super::tree::Started> {
-    let roots: Vec<u32> =
-        hosts.iter().filter(|h| h.liveness() == Liveness::Live).map(|h| h.host_pid).collect();
+    let roots: Vec<_> = hosts
+        .iter()
+        .filter(|h| h.liveness() == Liveness::Live)
+        .filter_map(|h| cleanup_root(&h.dir, &h.session_id, &h.start_nonce, h.host_pid))
+        .collect();
     if roots.is_empty() {
         return Vec::new();
     }
-    super::tree::descendants(&roots)
+    super::tree::host_descendants(&roots)
 }
 
 /// Wait until every host is dead or `grace` passed on `clock`; the hosts

@@ -102,12 +102,7 @@ fn workspace_key(id: &str) -> String {
     id.chars().filter(|c| *c != '-').flat_map(char::to_lowercase).collect()
 }
 
-/// The browser host's agent socket, as every client finds it
-/// (`cmux_tui_platform::browser_host_socket`): the named daemon's host (a
-/// link followed), else `CMUX_BROWSER_HOST_SOCKET`, else the default.
-fn host_socket() -> PathBuf {
-    cmux_tui_platform::browser_host_socket::resolve_current().0
-}
+use super::turn_frames::capture::Source;
 
 /// The REPL cell that writes the workspace's page to `out`, printing `TURN_SHOT {url, id}` when it
 /// did. With `tab` (the before's), only that tab: a turn whose selection moved to another page
@@ -187,13 +182,14 @@ pub(super) struct CapturedPage {
 /// after. The captured tab's id and URL, or none with no file left. The same cell reads the page's
 /// outline (`turn_frames_shape.rs`), handed over by `turn_frames_shape::take(out)`.
 pub(super) fn capture_page(
+    socket: &Path,
     base: &Path,
     workspace: &str,
     out: &Path,
     repl: &str,
     label: &str,
 ) -> Option<CapturedPage> {
-    capture_in(&host_socket(), base, workspace, None, out, repl, label, true)
+    capture_in(socket, base, workspace, None, out, repl, label, true)
 }
 
 /// With `shaped`, the cell reads the page's outline too ([`shape::cell`]) and stashes it for `out`.
@@ -350,11 +346,11 @@ pub(super) fn turn_began(session: &Session, turn: &str) {
         let pending_turn = Pending { workspace: workspace.clone(), tab: None, phase, ended: false };
         pending.insert(key.clone(), pending_turn);
     }
-    let socket = host_socket();
+    let source = Source::of(session);
     tokio::task::spawn_blocking(move || {
-        let taken = crate::home_fs::create_dirs(&dir)
-            .ok()
-            .and_then(|()| capture(&socket, &base, &workspace, None, &dir.join(BEFORE)));
+        let taken = crate::home_fs::create_dirs(&dir).ok().and_then(|()| {
+            capture(&source.target()?.socket, &base, &workspace, None, &dir.join(BEFORE))
+        });
         let Some(tab) = taken else {
             drop_turn(&dir);
             finish(&key);
@@ -385,7 +381,7 @@ pub(super) fn turn_ended(scope: &cmux_scope::Scope, session: &Session, turn: &st
             pending.phase.subscribe()
         });
     let Some(mut phase) = phase else { return };
-    let socket = host_socket();
+    let source = Source::of(session);
     scope.spawn_named("turn-shots-after", async move {
         // The before is bounded by the capture limit, so this wait is too.
         let ready =
@@ -412,7 +408,10 @@ pub(super) fn turn_ended(scope: &cmux_scope::Scope, session: &Session, turn: &st
             if let Some(dir) = turn_dir(&base, &key.0, &key.1) {
                 // No after (the tab gone or no longer shown, or a picture too large): `settle`
                 // drops the lone before.
-                let _ = capture(&socket, &base, &workspace, Some(&tab), &dir.join(AFTER));
+                if let Some(target) = source.target() {
+                    let _ =
+                        capture(&target.socket, &base, &workspace, Some(&tab), &dir.join(AFTER));
+                }
                 let live =
                     PENDING.lock().unwrap_or_else(PoisonError::into_inner).contains_key(&key);
                 // A chat deleted while the after was taken keeps nothing.

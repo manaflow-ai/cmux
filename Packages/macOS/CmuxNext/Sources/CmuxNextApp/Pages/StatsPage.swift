@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextAgentActivity
+import CmuxNextAgentActivity; import CmuxNextWakeups
 import CmuxNextCompat
 import CmuxNextCloud
 import CmuxNextPages

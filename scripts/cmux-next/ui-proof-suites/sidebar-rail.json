@@ -1,0 +1,71 @@
+{
+  "schema": "cmux.ui-proof-suite.v1",
+  "name": "sidebar-rail",
+  "title": "Sidebar Rail, Hover Cards & Toggle Motion (120 Hz)",
+  "why": "Captures native macOS sidebar workspace rail hover scrubbing, badge density, and sidebar collapse/expand spring settling over split panes at 120 Hz.",
+  "backend": "host-world-native",
+  "capture": {
+    "fps": 120,
+    "format": "mp4",
+    "filmstrip": true,
+    "before_after": true,
+    "max_duration_s": 12
+  },
+  "budgets": {
+    "p95_frame_ms": 8.33,
+    "p99_frame_ms": 11.5,
+    "max_dropped_frames": 3,
+    "max_dropped_pct": 2.0
+  },
+  "triggers": {
+    "paths": [
+      "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/**",
+      "Packages/macOS/CmuxNext/Sources/CmuxNextSidebarActions/**",
+      "Packages/macOS/CmuxNext/Sources/CmuxNextTabs/**",
+      "Packages/macOS/CmuxNext/Sources/CmuxNextAgentList/**"
+    ],
+    "symbols": [
+      "WorkspaceHoverCard",
+      "TabHoverCard",
+      "toggleSidebar",
+      "SidebarRail",
+      "RightDockToggle",
+      "SidebarRow"
+    ],
+    "intent_keywords": [
+      "sidebar",
+      "workspace rail",
+      "hover card",
+      "rail gutter",
+      "toggle sidebar",
+      "tab bar",
+      "right dock"
+    ],
+    "routes": ["sidebar", "tabs"]
+  },
+  "fixture": {
+    "id": "sidebar-24-workspaces",
+    "description": "Deterministic 24-workspace sidebar with mixed active, waiting, done, and errored agent badges plus split panes.",
+    "seed": 12003,
+    "host_world": {
+      "workspaces": 24,
+      "sessions": 64,
+      "split_panes": 2,
+      "theme": "dark",
+      "viewport": {"width": 1440, "height": 900}
+    }
+  },
+  "steps": [
+    {"name": "Focus seeded workspace", "action": "ui.goto", "args": {"route": "sidebar"}, "wait_ms": 400},
+    {"name": "Capture expanded sidebar rail", "shot": "sidebar-expanded", "keyframe": true},
+    {"name": "Collapse left sidebar", "action": "toggleSidebar", "wait_ms": 500},
+    {"name": "Capture collapsed sidebar", "shot": "sidebar-collapsed", "keyframe": true},
+    {"name": "Expand left sidebar", "action": "toggleSidebar", "wait_ms": 500},
+    {"name": "Capture settled sidebar after expand", "shot": "sidebar-settled", "keyframe": true}
+  ],
+  "assertions": [
+    "zero_overshoot_clipping",
+    "frame_budget_within_target"
+  ],
+  "cleanup": []
+}

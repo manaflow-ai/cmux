@@ -120,7 +120,8 @@ impl Repo {
     /// of the step (a checkout of a blobless clone fetches too) runs with the other helpers,
     /// askpass and prompts off.
     pub fn step(&self) -> String {
-        let step = STEP.strip_suffix('\n').unwrap_or(STEP);
+        let raw_step = STEP.get();
+        let step = raw_step.strip_suffix('\n').unwrap_or(raw_step);
         step.replace("@URL@", &self.url())
             .replace("@REF@", self.r#ref.as_deref().unwrap_or(""))
             .replace("@DIRECTORY@", &self.directory())
@@ -130,7 +131,7 @@ impl Repo {
     }
 }
 
-const STEP: &str = include_str!("machine_repo/step.sh");
+static STEP: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("machine_repo/step.sh"));
 
 /// Characters a URL may hold (RFC 3986's unreserved, reserved and `%`): any other one makes the
 /// spec no URL at all.

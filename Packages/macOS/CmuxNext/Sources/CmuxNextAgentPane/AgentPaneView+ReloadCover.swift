@@ -31,14 +31,19 @@ extension AgentPaneView: WebReloadCovering {
     public func reloadUnderCover(cause: PageReloadCause, _ reload: @escaping @MainActor () -> Void) {
         recordReload(cause, covered: coversNextReload)
         guard coversNextReload else { return reload() }
-        // A second update while the first one's picture is up: the picture stays, its bound starts again.
         if let cover = reloadCover {
-            cover.limit.schedule(after: Self.reloadCoverLimit) { @MainActor [weak self] in self?.dropReloadCover() }
+            cover.reset(committedDocuments: documentCover.documents, limit: Self.reloadCoverLimit) { [weak self, weak cover] in if let self, let cover, reloadCover === cover { dropReloadCover() } }
             return reload()
         }
-        // WebKit's picture of what it shows now (a Chromium chat left above); the reply comes on the main thread.
-        webView.takeSnapshot(with: nil) { [weak self] image, _ in
-            guard let self, let image, window != nil, !isHiddenOrHasHiddenAncestor, reloadCover == nil else { return reload() }
+        // task-owner: one picture per covered reload; the reload runs when it ends, with the picture or without it
+        Task { [weak self] in
+            let image = await self?.snapshotPage()
+            guard let self, window != nil, !isHiddenOrHasHiddenAncestor else { return reload() }
+            if let cover = reloadCover {
+                cover.reset(committedDocuments: documentCover.documents, limit: Self.reloadCoverLimit) { [weak self, weak cover] in if let self, let cover, reloadCover === cover { dropReloadCover() } }
+                return reload()
+            }
+            guard let image else { return reload() }
             showReloadCover(image)
             reload()
         }
@@ -52,23 +57,17 @@ extension AgentPaneView: WebReloadCovering {
     }
 
     private func showReloadCover(_ image: NSImage) {
-        let cover = AgentPaneReloadCover(image: image, frame: pageContent.frame,
-                                         scale: window?.backingScaleFactor ?? 2)
+        let cover = AgentPaneReloadCover(image: image, frame: pageContent.frame, scale: window?.backingScaleFactor ?? 2, committedDocuments: documentCover.documents)
         reloadCover = cover
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        let drop: @MainActor () -> Void = { [weak self, weak cover] in if let self, let cover, reloadCover === cover { dropReloadCover() } }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
         addSubview(cover, positioned: .above, relativeTo: pageContent)
         CATransaction.commit()
-        cover.limit.schedule(after: Self.reloadCoverLimit) { @MainActor [weak self] in self?.dropReloadCover() }
+        cover.reset(committedDocuments: documentCover.documents, limit: Self.reloadCoverLimit, drop: drop)
         model.reloadPaintWaiters.append { [weak self, weak cover] settled in
             guard let self, let cover, reloadCover === cover else { return }
-            if settled {
-                // The report comes after the page's frame; the picture goes with the pane's next frame.
-                redraw.afterNextFrame { [weak self] in self?.dropReloadCover() }
-            } else if !cover.sawPartialFrame {
-                cover.sawPartialFrame = true
-                cover.settle.schedule(after: Self.reloadCoverSettleWithin) { @MainActor [weak self] in self?.dropReloadCover() }
-            }
+            cover.handlePaint(settled: settled, documents: documentCover.documents, settleWithin: Self.reloadCoverSettleWithin,
+                              afterNextFrame: { redraw.afterNextFrame($0) }, drop: drop)
         }
     }
 
@@ -94,13 +93,14 @@ final class AgentPaneReloadCover: NSView {
     /// Ends the hold a short while after a partial frame, when the settled one does not come.
     let settle = DemandTimer(owner: "agentPane.reloadCover.settle")
     var sawPartialFrame = false
+    /// Committed document count when this cover went up (or reset); only a newer document's paint ends it.
+    var committedDocuments: Int
 
-    init(image: NSImage, frame: NSRect, scale: CGFloat) {
+    init(image: NSImage, frame: NSRect, scale: CGFloat, committedDocuments: Int) {
+        self.committedDocuments = committedDocuments
         super.init(frame: frame)
         wantsLayer = true
-        layer?.contentsScale = scale
-        layer?.contents = image.layerContents(forContentsScale: scale)
-        layer?.contentsGravity = .resize
+        AgentPagePicture.draw(image, at: nil, in: self, scale: scale)
         autoresizingMask = [.width, .height] // follows the pane through a resize during the hold
         setAccessibilityElement(false)
     }
@@ -109,4 +109,28 @@ final class AgentPaneReloadCover: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Resets the commit gate, partial-frame settle timer, and upper-bound limit for a new or back-to-back reload.
+    func reset(committedDocuments: Int, limit duration: Duration, drop: @escaping @MainActor () -> Void) {
+        self.committedDocuments = committedDocuments
+        sawPartialFrame = false
+        settle.cancel()
+        limit.schedule(after: duration) { @MainActor in drop() }
+    }
+
+    /// Ignores late paint reports from the outgoing document and drops once the newly committed document paints.
+    func handlePaint(settled: Bool, documents: Int, settleWithin: Duration,
+                     afterNextFrame: (@escaping () -> Void) -> Void, drop: @escaping @MainActor () -> Void) {
+        guard documents > committedDocuments else { return }
+        if settled {
+            let committed = committedDocuments
+            afterNextFrame { [weak self] in
+                guard let self, committed == committedDocuments else { return }
+                drop()
+            }
+        } else if !sawPartialFrame {
+            sawPartialFrame = true
+            settle.schedule(after: settleWithin) { @MainActor in drop() }
+        }
+    }
 }

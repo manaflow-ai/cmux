@@ -216,6 +216,35 @@ private func settle(until condition: (() -> Bool)? = nil) async {
         #expect(rig.clock.pendingCount == 0)
     }
 
+    /// A socket that says hello and drops at once, again and again, backs off: a hello is no proof
+    /// the socket holds. Before, every hello cleared the count, so the listener redialed every 2 s
+    /// for ever. A socket that held `heldAfter` past its hello starts the backoff over.
+    @Test func helloThenDropAtOnceBacksOffAndAHeldSocketStartsOver() async {
+        let rig = PresenceTestRig()
+        rig.listener.start()
+        for (index, delay) in [Duration.seconds(2), .seconds(4), .seconds(8), PresenceListener.pollInterval].enumerated() {
+            await settle { rig.sockets.count == index + 1 && rig.sockets[index].waitingForReceive }
+            let socket = rig.sockets[index]
+            socket.hello()
+            await settle { rig.events.filter { $0 == "connected:true" }.count == index + 1 }
+            socket.failReceive(URLError(.networkConnectionLost))
+            await settle { rig.clock.pendingDelays == [delay] }
+            #expect(rig.clock.pendingDelays == [delay], "drop \(index + 1): \(rig.clock.pendingDelays)")
+            rig.clock.advance(by: delay)
+        }
+        // This one holds past its hello (its pings answered) before it drops: the next try waits 2 s.
+        await settle { rig.sockets.count == 5 && rig.sockets[4].pingCount == 1 }
+        let held = rig.sockets[4]
+        held.hello()
+        held.pong()
+        await settle { rig.clock.pendingDelays == [PresenceListener.pingInterval] }
+        rig.clock.advance(by: PresenceListener.heldAfter)
+        held.failReceive(URLError(.networkConnectionLost))
+        await settle { rig.clock.pendingDelays == [.seconds(2)] }
+        #expect(rig.clock.pendingDelays == [.seconds(2)])
+        await rig.finish()
+    }
+
     @Test func healthyPongsRepeatWithoutReplacingSocket() async {
         let rig = PresenceTestRig()
         rig.listener.start()

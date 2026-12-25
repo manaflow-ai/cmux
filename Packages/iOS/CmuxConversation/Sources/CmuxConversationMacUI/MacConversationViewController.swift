@@ -1200,9 +1200,9 @@ public final class MacConversationViewController: NSViewController, NSTableViewD
     /// up after a send, so further replies go to the same thread.
     private func showReplyFocus(for message: ConversationMessage) {
         threadFocus?.removeFromSuperview()
-        let rootID = message.replyToID ?? message.id
-        threadRootID = rootID
-        replyTarget = store.message(id: rootID) ?? message
+        let root = ConversationRunPlan.loadedThreadRoot(of: message) { store.message(id: $0) }
+        threadRootID = root.id
+        replyTarget = root
         let focus = MacThreadFocusView(frame: scrollView.frame)
         focus.autoresizingMask = [.width, .height]
         focus.onDismiss = { [weak self] in self?.exitReplyOrEdit() }

@@ -4,6 +4,25 @@
 //! Each function is one `Command` arm of `handle_command_with_cancellation`.
 //! `identify` is built in the cmux-tui binary crate (identify_reply.rs).
 
+#[path = "api_describe.rs"]
+pub(super) mod api_describe;
+#[path = "api_list.rs"]
+pub(super) mod api_list;
+#[path = "describe_api.rs"]
+pub(super) mod describe_api;
+
+use super::Command;
+
+pub(super) fn api_command(command: &Command) -> Option<anyhow::Result<Value>> {
+    match command {
+        Command::DescribeApi => Some(describe_api::describe_api()),
+        Command::ApiDescribe { method } => Some(api_describe::api_describe(method)),
+        Command::ApiList => Some(api_list::api_list()),
+        Command::ApiLlms => Some(api_list::api_llms()),
+        _ => None,
+    }
+}
+
 use crate::panic_free::JsonFields;
 use anyhow::Context;
 
@@ -319,6 +338,11 @@ pub(super) fn set_client_info(
     }
     mux.refresh_terminal_client_identity(client);
     mux.emit(MuxEvent::ClientChanged { client, name, kind });
+    // A frontend that renders browser tabs is here: the browser tabs no engine will start (made
+    // while it was away, or by a path that is not routed to it) are its now (`unhosted_browsers`).
+    if mux.control_clients().supports_capability(client, super::FRONTEND_BROWSER_TABS_CAPABILITY) {
+        mux.host_unhosted_browsers_in_frontend();
+    }
     Ok(reply)
 }
 
@@ -455,3 +479,7 @@ pub(super) fn machine_listening_tcp_json() -> anyhow::Result<Value> {
         anyhow::bail!("machine listening TCP inventory failed: {detail}");
     }
 }
+
+#[cfg(test)]
+#[path = "unhosted_browser_tabs_tests.rs"]
+mod unhosted_browser_tabs_tests;

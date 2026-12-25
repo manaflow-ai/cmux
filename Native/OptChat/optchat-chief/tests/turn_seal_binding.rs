@@ -7,7 +7,7 @@
 //! is stood in for by a `/bin/bash` "agent host" whose child is the caller,
 //! with the session name acpmux sets on an agent (`ACPMUX_SESSION_NAME`).
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

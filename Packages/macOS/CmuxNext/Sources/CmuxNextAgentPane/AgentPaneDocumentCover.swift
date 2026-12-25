@@ -101,7 +101,7 @@ public final class AgentPaneDocumentCover {
 
     /// The picture for a cover of `size` in `appearance`, if the last frame was drawn that way.
     func picture(size: CGSize, appearance: NSAppearance.Name?) -> NSImage? {
-        guard let frame, frame.size == size, frame.appearance == appearance else { return nil }
+        guard let frame, AgentPagePicture.sameSize(frame.size, size), frame.appearance == appearance else { return nil }
         return frame.image
     }
 
@@ -121,7 +121,7 @@ public final class AgentPaneDocumentCover {
     @discardableResult
     func captureEnded(_ image: NSImage?, size: CGSize, appearance: NSAppearance.Name?, serial: Int) -> Bool {
         capturing = false
-        guard let image, serial == documents, image.size == size, size.width > 0, size.height > 0 else { return false }
+        guard let image, serial == documents, AgentPagePicture.sameSize(image.size, size), size.width > 0, size.height > 0 else { return false }
         frame = Frame(image: image, size: size, appearance: appearance, uptime: now())
         return true
     }
@@ -174,6 +174,36 @@ public final class AgentPaneDocumentCover {
 
     /// The picture no longer fits (the pane resized): the loading state stands in.
     func droppedPicture() { showsPicture = false }
+
+    /// Draws `picture` at 1:1 whole backing scale from top-left so half-point panes never stretch or shift on swap.
+    func drawPicture(_ picture: NSImage?, scale: CGFloat) {
+        guard let picture else { view.layer?.contents = nil; return }
+        AgentPagePicture.draw(picture, at: nil, in: view, scale: scale)
+        pictureShown()
+        view.hideMark()
+    }
+
+    /// Follows `place`, dropping the picture when the size changes by more than half a point.
+    func layOut(_ place: NSRect, in host: NSView) {
+        guard isShown, view.superview === host else { return }
+        if !AgentPagePicture.sameSize(view.frame.size, place.size), showsPicture {
+            view.layer?.contents = nil
+            droppedPicture()
+            view.showMarkLater()
+        }
+        view.frame = place
+    }
+
+    /// Keeps a shown cover synced with theme/appearance switches, dropping a picture from the other look.
+    func applyTheme(color: NSColor, appearance: NSAppearance.Name?, in host: NSView) {
+        guard isShown, view.superview === host else { return }
+        view.paint(color)
+        if showsPicture, frame?.appearance != appearance {
+            view.layer?.contents = nil
+            droppedPicture()
+            view.showMarkLater()
+        }
+    }
 
     /// The cover went; returns the recovery when the new document painted.
     @discardableResult

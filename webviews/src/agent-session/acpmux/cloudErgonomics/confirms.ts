@@ -28,23 +28,31 @@ export const PAGE_DESCRIPTOR_SWIFT = fileURLToPath(
   new URL("../../../../../Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift", import.meta.url),
 );
 
+const CLOUD_DECL_RE = /static\s+let\s+cloud\s*=\s*PageDescriptor\(/;
+const LINE_COMMENT_RE = /\/\/[^\n]*/g;
+const CONFIRMED_OPS_RE = /\bconfirmedOps\s*:\s*\[([^\]]*)\]/;
+const CLICK_RUNS_OPS_RE = /\bclickRunsOps\s*:\s*\[([^\]]*)\]/;
+const CONFIRM_GUARDS_RE = /\bconfirmGuards\s*:\s*\[([^\]]*)\]/;
+const OP_PAIR_RE = /"([^"]+)"\s*:\s*\.\w+/g;
+const QUOTED_RE = /"([^"]+)"/g;
+const GUARD_PAIR_RE = /"([^"]+)"\s*:\s*\.(\w+)/g;
+const GUARD_SET: ReadonlySet<string> = new Set(GUARDS);
+
 /// The text of `static let cloud = PageDescriptor(...)`, line comments dropped, or null when it is not there.
 function cloudDeclaration(swift: string): string | null {
-  const start = swift.search(/static\s+let\s+cloud\s*=\s*PageDescriptor\(/);
-  if (start < 0) return null;
-  const body = swift.slice(start).replace(/\/\/[^\n]*/g, "");
+  const found = CLOUD_DECL_RE.exec(swift);
+  if (!found) return null;
+  const slice = swift.slice(found.index);
+  const body = slice.includes("//") ? slice.replace(LINE_COMMENT_RE, "") : slice;
   let depth = 0;
-  for (let i = body.indexOf("("); i < body.length; i++) {
-    if (body[i] === "(") depth++;
-    else if (body[i] === ")" && --depth === 0) return body.slice(0, i + 1);
+  const open = body.indexOf("(");
+  if (open < 0) return null;
+  for (let i = open; i < body.length; i += 1) {
+    const c = body.charCodeAt(i);
+    if (c === 40) depth += 1;
+    else if (c === 41 && --depth === 0) return body.slice(0, i + 1);
   }
   return null;
-}
-
-/// The literal after `label:` (`[...]`), or null when the call has no such argument.
-function literal(call: string, label: string): string | null {
-  const match = new RegExp(`\\b${label}\\s*:\\s*\\[([^\\]]*)\\]`).exec(call);
-  return match ? match[1] : null;
 }
 
 /// The Cloud page's confirm count from PageDescriptor.swift's text; null when the declaration or its
@@ -52,21 +60,51 @@ function literal(call: string, label: string): string | null {
 export function readCloudConfirms(swift: string): CloudConfirmsReport | null {
   const call = cloudDeclaration(swift);
   if (!call) return null;
-  const confirmed = literal(call, "confirmedOps");
+  const confirmed = CONFIRMED_OPS_RE.exec(call)?.[1];
   if (!confirmed) return null;
-  const ops = [...confirmed.matchAll(/"([^"]+)"\s*:\s*\.\w+/g)].map((m) => m[1]);
-  if (!ops.length) return null;
-  const clickRuns = new Set(
-    [...(literal(call, "clickRunsOps") ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]).filter((op) => ops.includes(op)),
-  );
-  const guards = new Map<string, ConfirmGuard>();
-  for (const m of (literal(call, "confirmGuards") ?? "").matchAll(/"([^"]+)"\s*:\s*\.(\w+)/g)) {
-    if ((GUARDS as readonly string[]).includes(m[2])) guards.set(m[1], m[2] as ConfirmGuard);
+  const ops: string[] = [];
+  const opsSet = new Set<string>();
+  OP_PAIR_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = OP_PAIR_RE.exec(confirmed)) !== null) {
+    const op = match[1]!;
+    ops.push(op);
+    opsSet.add(op);
   }
-  const confirms = ops.filter((op) => !clickRuns.has(op)).map((op) => ({ op, guard: guards.get(op) ?? null }));
+  if (ops.length === 0) return null;
+
+  const clickRuns = new Set<string>();
+  const clickText = CLICK_RUNS_OPS_RE.exec(call)?.[1];
+  if (clickText) {
+    QUOTED_RE.lastIndex = 0;
+    while ((match = QUOTED_RE.exec(clickText)) !== null) {
+      const op = match[1]!;
+      if (opsSet.has(op)) clickRuns.add(op);
+    }
+  }
+
+  const guards = new Map<string, ConfirmGuard>();
+  const guardsText = CONFIRM_GUARDS_RE.exec(call)?.[1];
+  if (guardsText) {
+    GUARD_PAIR_RE.lastIndex = 0;
+    while ((match = GUARD_PAIR_RE.exec(guardsText)) !== null) {
+      const guard = match[2]!;
+      if (GUARD_SET.has(guard)) guards.set(match[1]!, guard as ConfirmGuard);
+    }
+  }
+
+  const confirms: ConfirmReading[] = [];
+  let guardingNothing = 0;
+  for (let i = 0; i < ops.length; i += 1) {
+    const op = ops[i]!;
+    if (clickRuns.has(op)) continue;
+    const guard = guards.get(op) ?? null;
+    if (guard === null) guardingNothing += 1;
+    confirms.push({ op, guard });
+  }
   return {
     confirms_total: confirms.length,
-    confirms_guarding_nothing: confirms.filter((c) => c.guard === null).length,
+    confirms_guarding_nothing: guardingNothing,
     confirms_click_runs: clickRuns.size,
     confirms,
   };

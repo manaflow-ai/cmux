@@ -52,7 +52,10 @@ on:
     # through the FFI closure); ios_verify.py's own selection decides, and a head it does not reach stops at the plan.
     paths:
       - "cmux-next-ios/**"
-      - "Packages/**"
+      - "Packages/iOS/**"
+      - "Packages/Shared/**"
+      - "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/**"
+      - "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/**"
       - "cmux-tui/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -600,7 +603,7 @@ jobs:
             echo "### cmux ios verify #$PR at ${SHA:0:12}: base-merge first (stale simulator tooling); nothing verified, cmux/ios-fast stays pending" >> "$GITHUB_STEP_SUMMARY"
             mark="<!-- cmux-ios-verify-base-merge-first $SHA -->"
             ctoken="${CMUX_IOS_VERIFY_POST_TOKEN:-$GH_TOKEN}"
-            if ! GH_TOKEN="$ctoken" gh api "repos/$REPO/issues/$PR/comments?per_page=100" --jq '.[].body' 2>/dev/null | grep -qF -- "$mark"; then
+            if [[ "$(GH_TOKEN="$ctoken" gh api "repos/$REPO/issues/$PR/comments?per_page=100" --jq '.[].body' 2>/dev/null | grep -cF -- "$mark")" == 0 ]]; then
               body="$mark
           **cmux ios verify: base-merge first** at \`${SHA:0:12}\`: this PR edits the simulator steps' harness (\`scripts/ci/cmux-next-ios-sim.sh\` or \`cmux_next_pair_e2e.py\`) and feat-cmux-next changed it too after this head forked; the steps run the head's copy, which the merge will not have. Nothing ran; \`cmux/ios-fast\` stays pending. Merge feat-cmux-next into this branch: the new head gets its own verify. ([run]($GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID))"
               GH_TOKEN="$ctoken" gh api "repos/$REPO/issues/$PR/comments" -f body="$body" >/dev/null 2>&1 \
@@ -700,7 +703,7 @@ jobs:
           done <<< "$runs"
           echo "reran $n refused request(s)" >> "$GITHUB_STEP_SUMMARY"
           # A dispatched verify that went red before it verified anything (a runner refusing at "Set up runner": run
-          # 46272706316 on #54206 at 514f6cb4, 11-29 14:25Z, cmux18-glaeda-15 short of disk) was rerun by nothing, so
+          # 46272706316 on #54206 at 514f6cb4, 11-29 14:25Z, an owned runner short of disk) was rerun by nothing, so
           # cmux/ios-fast sat pending with both simulator steps passed. The verify ends green on every PR outcome
           # (a posted record, a park, a detach, a base-merge-first), so a red one is infrastructure: rerun the newest
           # red verify of each pull request head, three attempts at most. A rerun at a moved head skips itself.
@@ -759,7 +762,7 @@ jobs:
   # runs and dispatches the verify workflow on feat-cmux-next. No checkout, no secrets: one `gh workflow run`.
   resume:
     name: cmux ios verify resume
-    if: ${{ github.event_name == 'check_run' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && startsWith(github.event.check_run.name, 'cmux ios verify step') && github.event.check_run.pull_requests[0] != null }}
+    if: ${{ github.event_name != 'pull_request' && github.event_name == 'check_run' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && startsWith(github.event.check_run.name, 'cmux ios verify step') && github.event.check_run.pull_requests[0] != null }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it off hosted overflow
     timeout-minutes: 5
     permissions:

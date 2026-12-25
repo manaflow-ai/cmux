@@ -141,7 +141,7 @@ public final class MainThreadWatchdog: Sendable {
     /// sample is dropped when the stall ends below the threshold.
     private let sampleAfterNanos: UInt64
     // Heartbeat, written by the main-thread observer.
-    private let beatNanos = Atomic<UInt64>(0)
+    let beatNanos = Atomic<UInt64>(0)
     let beatSequence = Atomic<UInt64>(0)
     /// Main-thread CPU time at the last heartbeat (CLOCK_THREAD_CPUTIME_ID).
     let beatCPUNanos = Atomic<UInt64>(0)
@@ -228,9 +228,9 @@ public final class MainThreadWatchdog: Sendable {
     /// reported: a starvation probe that overlaps one adds no second record (+Starvation).
     let lastHangUptime = Atomic<UInt64>(0)
     /// The starvation probe's chain of checks (+Starvation), and whether an answer or its report is outstanding.
-    /// A check may run up to 2.5 s early on a wake that already happened (``WakeCoalescer``): at idle it costs no wake
-    /// of its own (0.20/s on cmux20-bench, 2026-11-25).
-    let probeTimer = DemandTimer(owner: "MainThreadWatchdog.starvationProbe", early: .milliseconds(2_500))
+    /// A check may run up to 5 s early on a wake that already happened (``WakeCoalescer``): on a calm host
+    /// (15 s interval) its ride window opens at 10 s, so at idle it costs no wake of its own.
+    let probeTimer = DemandTimer(owner: "MainThreadWatchdog.starvationProbe", early: .seconds(5))
     let probeReportQueue = DispatchQueue(label: "cmux-next.starvation-reports", qos: .utility)
     let probeOutstanding = Atomic<Bool>(false)
     /// Starvation records so far: their hang files' keys (+Starvation).
@@ -411,19 +411,6 @@ public final class MainThreadWatchdog: Sendable {
         }
     }
 
-    /// A finished stall between ``endStall(start:nanos:cpuNanos:beat:)`` and ``finishStall(_:)``.
-    private struct EndedStall {
-        var start: UInt64
-        var nanos: UInt64
-        var cpuNanos: UInt64
-        var addresses: [UInt]
-        var details: [String: JSONValue]
-        /// The highest host load read while the stall ran (``stallHost(beat:)``).
-        var host: HostLoad?
-        /// This process's CPU in cores since the watchdog sampled the stall (``stallProcessCores(beat:)``).
-        var processCores: Double?
-    }
-
     /// The part of a stall's record that must be read before the next heartbeat is published: the
     /// watchdog's sample of this beat, the task it caught, and the stall's exact end for its hang
     /// file (the watchdog closes the episode once it sees the beat move). Main thread.
@@ -447,6 +434,7 @@ public final class MainThreadWatchdog: Sendable {
         }
         if nanos >= hangNanos {
             lastHangUptime.store(start &+ nanos, ordering: .releasing)
+            nested.hangTurnEnded(now: start &+ nanos) // reported as a hang: not as a parked run too
             hangEnds.withLock { $0.append((beat, nanos, cpuNanos)); if $0.count > 4 { $0.removeFirst() } }
         }
         return EndedStall(start: start, nanos: nanos, cpuNanos: cpuNanos, addresses: addresses, details: details,

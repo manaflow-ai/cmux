@@ -13,6 +13,7 @@ use super::Origin;
 use super::host_power;
 use crate::hub::Hub;
 use crate::rpc::RpcError;
+use crate::store::SessionStatus;
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -72,6 +73,20 @@ pub(crate) async fn host_health_with(
         "liveSessions": hub.live_session_count(),
         "uptimeSecs": crate::store::now_ms().saturating_sub(hub.started_at) / 1000,
     });
+    let now = crate::store::now_ms();
+    let mut running = 0;
+    let mut latest = Some(0_u64);
+    for session in hub.live_session_handles() {
+        if session.status() == SessionStatus::Running {
+            running += 1;
+            latest = latest
+                .and_then(|at| session.turn_progress_at(now).map(|progress| at.max(progress)));
+        }
+    }
+    v.set("progressSessions", json!(running));
+    if let Some(last) = latest.filter(|at| *at > 0) {
+        v.set("progressAgeMs", json!(now.saturating_sub(last)));
+    }
     // The disk acpmux's home is on, or will be: a home not made yet reads its
     // nearest folder that is.
     let home = crate::config::home();
@@ -364,41 +379,7 @@ pub(crate) fn disk(_: &std::path::Path) -> Option<(u64, u64)> {
     None
 }
 
-/// Installed RAM in bytes: macOS `hw.memsize`, Linux `/proc/meminfo` `MemTotal`.
-#[cfg(target_os = "macos")]
-pub(crate) fn ram_total() -> Option<u64> {
-    let mut bytes = 0u64;
-    let mut len = std::mem::size_of::<u64>();
-    // SAFETY: a NUL-terminated name and a writable u64 with its length.
-    let rc = unsafe {
-        libc::sysctlbyname(
-            c"hw.memsize".as_ptr(),
-            (&mut bytes as *mut u64).cast(),
-            &mut len,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    (rc == 0 && bytes > 0).then_some(bytes)
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn ram_total() -> Option<u64> {
-    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let kb: u64 = text
-        .lines()
-        .find_map(|l| l.strip_prefix("MemTotal:"))?
-        .split_whitespace()
-        .next()?
-        .parse()
-        .ok()?;
-    (kb > 0).then_some(kb.saturating_mul(1024))
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-pub(crate) fn ram_total() -> Option<u64> {
-    None
-}
+pub(crate) use crate::hub_parts::ram_total;
 
 /// Swap used and total bytes: macOS `vm.swapusage`, Linux `/proc/meminfo`
 /// (`SwapTotal` less `SwapFree`). A host can read fine on pressure while its

@@ -144,7 +144,7 @@ fn deny_reason(policy: PermissionPolicy, by_rule: bool) -> String {
 /// Whether `meta`'s agent has the PreToolUse gate: acpmux's own Claude Code backend, started by
 /// a build that registers it (`claude_stdio::has_tool_gate`).
 pub(super) fn has_gate(meta: &SessionMeta) -> bool {
-    crate::claude_stdio::has_tool_gate(meta.agent_info.as_ref())
+    crate::claude_stdio::has_tool_gate(meta.agent_info.as_deref())
 }
 
 /// Whether a tool call starts or resumes a Cloud machine: the `machine_start` MCP tool on any

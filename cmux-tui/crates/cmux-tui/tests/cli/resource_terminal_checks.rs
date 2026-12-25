@@ -2,7 +2,9 @@
 //! copying, notification and agent-state reporting, and key delivery.
 //! Uses the existing terminal and its raw surface ID.
 
-use super::{HeadlessServer, assert_success, cli, json_cli, json_output, raw_json, wait_for_screen};
+use super::{
+    HeadlessServer, assert_success, cli, json_cli, json_output, raw_json, wait_for_screen,
+};
 
 pub(super) fn check(server: &HeadlessServer, terminal: &str, surface: u64) {
     let marker = format!("cmux_cli_marker_{}", std::process::id());

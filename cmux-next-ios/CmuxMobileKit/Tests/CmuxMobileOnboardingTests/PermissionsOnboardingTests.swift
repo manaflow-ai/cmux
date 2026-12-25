@@ -23,11 +23,14 @@ import Testing
         var allows = true
         private(set) var alerts: [OnboardingPermission] = []
 
-        init(notifications: PermissionAnswer = .notAsked, localNetwork: PermissionAnswer = .notAsked) {
+        init(notifications: PermissionAnswer = .notAsked, localNetwork: PermissionAnswer = .notAsked, foldersOff: Bool = true) {
             let suite = "permissions-onboarding-tests-\(UUID().uuidString)"
             defaults = UserDefaults(suiteName: suite)!
             defaults.removePersistentDomain(forName: suite)
             folders = MacFolderAccess(defaults: defaults)
+            // A phone whose person turned Allow All Macs off: a new phone has it on (T99), and these
+            // tests check what the page's folders switch writes.
+            if foldersOff { folders.setAllowsAllMacs(false) }
             signIns = MacSignIns(defaults: defaults)
             self.notifications = notifications
             self.localNetwork = localNetwork
@@ -54,6 +57,18 @@ import Testing
     }
 
     // MARK: Checklist
+
+    /// T99: on a new phone every Mac's folders are already allowed, so the page's folders switch opens
+    /// on, and Continue leaves it on without saving anything.
+    @Test func aNewPhonesPageOpensWithFoldersOn() async {
+        let rig = Rig(foldersOff: false)
+        let model = rig.model(.checklist)
+        await model.load()
+        #expect(model.isOn(.macFolders))
+        let applied = model.apply()
+        #expect(rig.folders.allowsAllMacs && applied.allowsAllMacs)
+        #expect(rig.defaults.object(forKey: MacFolderAccess.allMacsKey) == nil)
+    }
 
     @Test func checklistFoldersOnlyTurnsOnEveryMacsFoldersAndNothingElse() async {
         let rig = Rig()
@@ -90,7 +105,7 @@ import Testing
         model.apply()
         #expect(!rig.folders.allowsAllMacs)
         #expect(rig.alwaysMacs.isEmpty)
-        #expect(rig.defaults.object(forKey: MacFolderAccess.allMacsKey) == nil)
+        #expect(rig.defaults.object(forKey: MacFolderAccess.allMacsKey) as? Bool != true)
     }
 
     /// Turning an iOS permission on shows iOS's alert at once (the HIG's custom control leads to it), and its

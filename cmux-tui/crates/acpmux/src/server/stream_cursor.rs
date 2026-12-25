@@ -125,7 +125,7 @@ pub(super) async fn catch_up(
                     hub,
                     conn,
                     HubEvent {
-                        session_id: id.clone(),
+                        session_id: id.as_str().into(),
                         record: Arc::new(record),
                         remote: None,
                         update_line: Default::default(),

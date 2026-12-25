@@ -14,15 +14,14 @@ fn release(gate: &Path) {
 }
 
 /// Rewrites `session`'s saved meta (its daemon stopped) to what an older daemon saved for a
-/// handoff target (local, tagged) it gave approve-all: no `policySource`. Returns its path.
-fn saved_as_legacy_grant(daemon: &Daemon, session: &str) -> PathBuf {
-    let path = daemon.home.join("sessions").join(session).join("session.json");
+/// handoff target (local, tagged) it gave approve-all: no `policySource`.
+fn saved_as_legacy_grant(daemon: &Daemon, session: &str) {
+    let path = daemon.saved_meta_path(session);
     let mut meta: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     meta["permissionPolicy"] = json!("approve-all");
     meta["tags"] = json!({"handoffKey": {"value": "k1"}});
     meta.as_object_mut().unwrap().remove("policySource");
     std::fs::write(&path, meta.to_string()).unwrap();
-    path
 }
 
 /// A handoff target (local, tagged) that an older daemon gave approve-all, whose agent is about
@@ -43,7 +42,7 @@ async fn a_cleared_grants_live_agent_is_ended_not_adopted_and_its_chat_asks() {
     drop(client);
     assert!(alive(harness_pid), "SIGTERM ended the agent");
 
-    let path = saved_as_legacy_grant(&daemon, &session);
+    saved_as_legacy_grant(&daemon, &session);
 
     daemon.start();
     let first = daemon.wait_event(&session, "grant_cleared or host_adopted", |e| {
@@ -58,10 +57,11 @@ async fn a_cleared_grants_live_agent_is_ended_not_adopted_and_its_chat_asks() {
     }
     assert_eq!(first["msg"]["hostEnded"], true, "{first}");
     assert!(gone_within(harness_pid, Duration::from_secs(10)), "the agent still runs");
-    // Saved: the shutdown's seal writes every saved change into `session.json` (the event
-    // journal holds it until a checkpoint).
+    // Saved: the event journal holds the change, and the next daemon's replay writes it into
+    // `session.json` (`saved_meta_path` catches the journal up as that replay does).
     daemon.sigterm();
-    let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(daemon.saved_meta_path(&session)).unwrap()).unwrap();
     assert_eq!(
         (&saved["permissionPolicy"], &saved["policySource"]),
         (&json!("ask"), &json!("cleared"))

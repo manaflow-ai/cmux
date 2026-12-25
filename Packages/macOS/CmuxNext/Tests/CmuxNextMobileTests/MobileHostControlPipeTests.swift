@@ -140,6 +140,48 @@ import Testing
         await supervisor.stop()
     }
 
+    /// A hostd started before the app connected to its Chief owner hears where the owner listens once the app
+    /// does (pair run V9, 2026-12-14: hostd kept a socket it had worked out and refused every Chief channel).
+    /// A new hostd hears the app's latest word first; an older read never replaces a newer one.
+    @Test(.timeLimit(.minutes(1))) func hostdHearsWhereTheChiefOwnerListensAfterItStarted() async throws {
+        let directory = try Self.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // A control line's keys are sorted (`MobileHostLaunch.anyLine`): `socket` comes before `type`.
+        let script = try Self.script(in: directory, body: """
+        while read line; do
+          case "$line" in
+            *'"socket":null'*) echo '{"type":"unpaired","phone_device_id":"chief-not-connected"}' ;;
+            *owner.sock*'"type":"chief"'*) echo '{"type":"unpaired","phone_device_id":"chief-at-owner"}' ;;
+            *moved.sock*'"type":"chief"'*) echo '{"type":"unpaired","phone_device_id":"chief-moved"}' ;;
+          esac
+        done
+        """)
+        let supervisor = MobileHostSupervisor()
+        // Before hostd starts: the app is not connected to the owner yet.
+        await supervisor.setChiefSocket(nil, serial: 1)
+        await supervisor.start(.init(launch: MobileHostTests.launch(executable: script), accessToken: { _ in "h.e.s" },
+                                     acpmux: { nil }, log: nil))
+        var pairing = supervisor.pairing.makeAsyncIterator()
+        #expect(await pairing.next() == .unpaired(phoneDeviceID: "chief-not-connected"))
+        // The owner connected after hostd started.
+        await supervisor.setChiefSocket("/t/cmux-tui-501-7283c66c/owner.sock", serial: 3)
+        #expect(await pairing.next() == .unpaired(phoneDeviceID: "chief-at-owner"))
+        // Read before the one above, arriving after it: ignored. The same socket again: not sent twice.
+        await supervisor.setChiefSocket(nil, serial: 2)
+        await supervisor.setChiefSocket("/t/cmux-tui-501-7283c66c/owner.sock", serial: 4)
+        await supervisor.setChiefSocket("/t/cmux-tui-501-7283c66c/moved.sock", serial: 5)
+        #expect(await pairing.next() == .unpaired(phoneDeviceID: "chief-moved"))
+        await supervisor.stop()
+    }
+
+    @Test func theChiefLineNamesTheSocketOrNull() throws {
+        let known = try #require(JSONSerialization.jsonObject(with: MobileHostLaunch.chiefLine(socket: "/t/owner.sock")) as? [String: Any])
+        #expect(known["type"] as? String == "chief")
+        #expect(known["socket"] as? String == "/t/owner.sock")
+        let pending = try #require(JSONSerialization.jsonObject(with: MobileHostLaunch.chiefLine(socket: nil)) as? [String: Any])
+        #expect(pending["socket"] is NSNull)
+    }
+
     private static func directory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-control-pipe-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

@@ -550,7 +550,8 @@ fn apply_input(event: &InputEvent, stream_width: u32, stream_height: u32) -> Res
             };
             send_mouse(0, 0, flags, data)
         }
-        InputEvent::Scroll { dx, dy, .. } => {
+        // SendInput has no scroll phases (this host never lists `input.scroll_phase`).
+        InputEvent::Scroll { dx, dy, .. } | InputEvent::ScrollPhased { dx, dy, .. } => {
             if *dy != 0 {
                 send_mouse(0, 0, 0x0800, (*dy).saturating_mul(6) / 5)?;
             }

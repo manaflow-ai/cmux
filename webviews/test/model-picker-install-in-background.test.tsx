@@ -302,6 +302,38 @@ test("a model of another harness picks and starts while an install runs", async 
 let shellCalls: string[] = [];
 const calls = (_: unknown) => shellCalls;
 
+for (const [name, id] of [
+  ["Kimi Code", "kimi-code"],
+  ["Qwen Code", "qwen-code"],
+  ["Factory Droid", "factory-droid"],
+] as const) {
+  test(`${name} offers Install in a new chat when missing`, async () => {
+    const shell = hostShell();
+    await mount((call) => shell.answer(call));
+    await open();
+    await showTab(name);
+    expect(menu()!.textContent).toContain(`${name} not installed`);
+    expect(shell.runs).toHaveLength(0);
+    await click(actionRow("Install…")!);
+    expect(shell.runs).toHaveLength(1);
+    if (id === "factory-droid") expect(shell.runs[0]?.command).toContain("npm install -g --engine-strict droid");
+    else expect(shell.runs[0]?.command).toBe(`cmux harness add ${id} --registry`);
+    expect(isOpen()).toBe(true);
+  });
+
+  test(`${name} replaces the install tab when a registry profile is listed`, async () => {
+    const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
+    const { buildPickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogData");
+    for (const family of [id, id.split("-")[0]]) {
+      const acpmux = await installedCatalog([{ id, name, family, models: [{ id: "live", name: "Live" }] }]);
+      const { harnesses } = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux });
+      const matches = harnesses.filter((entry) => entry.id === id || entry.acpmuxHarness === id);
+      expect(matches).toHaveLength(1);
+      expect(matches[0]).toMatchObject({ installed: true, family: id, acpmuxHarness: id });
+    }
+  });
+}
+
 // The person's picker listed only "GitHub Copilot (OpenCode)". GitHub's own CLI (`copilot --acp`,
 // npm @github/copilot) is its own tab: absent here, it offers Install in place.
 test("GitHub's own Copilot CLI is offered with Install when this Mac lacks it", async () => {

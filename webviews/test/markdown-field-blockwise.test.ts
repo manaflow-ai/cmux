@@ -201,6 +201,10 @@ test("a key at the end of a 2,000-line pasted paragraph writes only its line", a
   writes = 0;
   const typed = doc.replace(doc.content.size - 1, doc.content.size - 1, parse("x").slice(1, 2));
   expect(blockwiseMarkdown(typed, counted, false)).toBe(serialize(typed));
+  expect(writes).toBe(0);
+  // A line with markdown syntax still writes only that single line through the serializer.
+  const escaped = doc.replace(doc.content.size - 1, doc.content.size - 1, parse("_x_").slice(1, 2));
+  expect(blockwiseMarkdown(escaped, counted, false)).toBe(serialize(escaped));
   expect(writes).toBe(1);
 });
 
@@ -211,7 +215,15 @@ test("a key into a one-line prompt of plain prose writes it without the serializ
     writes += 1;
     return serialize(node);
   };
-  for (const draft of ["h", "hello world", "Is it done? Yes, it's done. Ship it!", "v2 and 3 things."]) {
+  for (const draft of [
+    "h",
+    "hello world",
+    "Is it done? Yes, it's done. Ship it!",
+    "v2 and 3 things.",
+    "fix the bug in src/agent-session/composer.ts",
+    'feat-cmux-next: handle (empty) "quoted" case; a=1 + 2 = 3 (100% $ok)',
+    "PR #84122 with @composer.ts and {a: 1}",
+  ]) {
     const doc = parse(draft);
     expect(blockwiseMarkdown(doc, counted, false)).toBe(`${draft}\n`);
     expect(blockwiseMarkdown(doc, counted, true)).toBe(`${draft}\n`);
@@ -239,8 +251,44 @@ test("plain prose writes as the serializer writes it, and anything it would esca
   const schema = paragraph.type.schema;
   // The fast path's own alphabet, the characters around it that the serializer escapes in some
   // places, and the words that make those places (a list number, an autolink's www.).
-  const PIECES = ["a", "Z", "w", "W", "www", "1", "12", " ", "  ", ",", "'", "?", "!", ".", "..", "-", "_", "*", ":"];
-  const PIECES_MORE = ["#", ">", "+", "=", ")", "(", "[", "]", "`", "~", "<", "&", "\\", "|", "@", "/", "http"];
+  const PIECES = [
+    "a",
+    "Z",
+    "w",
+    "W",
+    "p",
+    "s",
+    "www",
+    "1",
+    "12",
+    " ",
+    "  ",
+    ",",
+    "'",
+    '"',
+    "?",
+    "!",
+    ".",
+    "..",
+    "-",
+    "+",
+    "=",
+    ":",
+    ";",
+    "/",
+    "%",
+    "$",
+    "(",
+    ")",
+    "{",
+    "}",
+    "@",
+    "#",
+    ":-",
+    "http:/",
+    "https:/",
+  ];
+  const PIECES_MORE = ["_", "*", ">", "[", "]", "`", "~", "<", "&", "\\", "|", "a@b.c", "1)", "1."];
   let seed = 11;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const texts: string[] = [

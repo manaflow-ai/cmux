@@ -261,6 +261,159 @@ struct OmnibarChromeParityTests {
         #expect(bar.controller.applier.textWrites == writesBefore)
     }
 
+    /// Leo 2026-12-18: "the favicon when searching thing still isn't fixed!!! it should look like chrome/edge!!!
+    /// preview the favicons !!!" Highlighting a page suggestion (keyboard or hover) previews its loaded favicon in
+    /// the bar's leading chip, switches to the magnifier on search rows, updates live across different sites, falls
+    /// back to the globe when no favicon exists, upgrades a reused typed-address row to fetch, and never duplicates
+    /// favicon requests.
+    @Test func previewFollowsTheHighlightedRowsLoadedIcon() async throws {
+        let (bar, window) = bar()
+        defer { window.closeTestWindowAndOverlay() }
+        let redditURL = try #require(URL(string: "https://www.reddit.com/"))
+        let chatgptURL = try #require(URL(string: "https://chatgpt.com/"))
+        let unknownURL = try #require(URL(string: "https://unknown.example/"))
+        let searchURL = try #require(URL(string: "https://www.google.com/search?q=r"))
+
+        let reddit = BrowserSuggestion(kind: .history, title: "reddit: the front page of the internet", detail: "", url: redditURL, score: 3)
+        let search = BrowserSuggestion(kind: .search, title: "r", detail: "Google Search", url: searchURL, score: 2)
+        let chatgpt = BrowserSuggestion(kind: .history, title: "ChatGPT", detail: "", url: chatgptURL, score: 1)
+        let unknown = BrowserSuggestion(kind: .navigate, title: "unknown.example", detail: "", url: unknownURL, score: 0)
+
+        let redditImg = NSImage(size: NSSize(width: 32, height: 32))
+        let chatgptImg = NSImage(size: NSSize(width: 32, height: 32))
+        var asked: [(URL, Bool)] = []
+        bar.rowFavicon = { url, fetching, _ in
+            asked.append((url, fetching))
+            if url == redditURL { return fetching ? redditImg : nil }
+            if url == chatgptURL { return chatgptImg }
+            return nil
+        }
+
+        // Row 0 (reddit) selected -> chip previews Reddit favicon, untinted, crisp iconSide frame.
+        var state = reduce(OmnibarState(), typed("r")).0
+        state.popup.rows = [reddit, search, chatgpt, unknown]
+        state.popup.selected = 0
+        state.popup.source = .keyboard
+        let presentation = OmnibarPresentation(state)
+        #expect(presentation.chip == .input(symbol: "globe"))
+        bar.chip.indicator = PageInfoIndicator(symbol: "globe", isTriggerable: false)
+        bar.showRows(presentation.rows, highlighted: presentation.highlighted)
+        let rows = bar.panel.rowViews
+        #expect(rows.count == 4)
+        let chipIcon = try #require(bar.chip.subviews.compactMap { $0 as? NSImageView }.first)
+        bar.layoutSubtreeIfNeeded()
+        let expectedFrame = chipIcon.frame
+        await rows[0].faviconTask?.value
+        await rows[2].faviconTask?.value
+        await rows[3].faviconTask?.value
+        let redditRowIcon = try #require(rows[0].icon.image)
+        let chatgptRowIcon = try #require(rows[2].icon.image)
+        #expect(rows[0].showsFavicon)
+        #expect(chipIcon.image === redditRowIcon, "leading chip previews Reddit favicon")
+        bar.chip.repaintInk()
+        #expect(chipIcon.contentTintColor == nil, "color favicon must not be tinted")
+        bar.layoutSubtreeIfNeeded()
+        #expect(chipIcon.frame == expectedFrame)
+        let requestsAfterLoad = asked.count
+
+        // Hover / arrow to row 1 (search) -> switches to magnifying glass with tint.
+        state = reduce(state, [.key(.down)]).0
+        #expect(OmnibarPresentation(state).chip == .input(symbol: PageInfoIndicator.searchSymbol))
+        bar.chip.indicator = PageInfoIndicator(symbol: PageInfoIndicator.searchSymbol, isTriggerable: false)
+        bar.highlightRow(state.popup.highlighted)
+        #expect(chipIcon.image !== redditRowIcon)
+        #expect(chipIcon.contentTintColor != nil)
+
+        // Hover back to row 0 (reddit) -> immediately restores Reddit favicon with ZERO extra fetch.
+        state = reduce(state, [
+            .rowHover(row: 0, pointer: CGPoint(x: 10, y: 10)),
+            .rowHover(row: 0, pointer: CGPoint(x: 20, y: 10)),
+        ]).0
+        bar.chip.indicator = PageInfoIndicator(symbol: "globe", isTriggerable: false)
+        bar.highlightRow(state.popup.highlighted)
+        #expect(chipIcon.image === redditRowIcon)
+        #expect(chipIcon.contentTintColor == nil)
+        #expect(asked.count == requestsAfterLoad, "hovering back reuses the loaded row favicon with zero re-fetch")
+
+        // Arrow/hover to row 2 (chatgpt) -> updates live to second site's favicon.
+        state = reduce(state, [.rowHover(row: 2, pointer: CGPoint(x: 20, y: 40))]).0
+        bar.chip.indicator = PageInfoIndicator(symbol: "globe", isTriggerable: false)
+        bar.highlightRow(state.popup.highlighted)
+        #expect(chipIcon.image === chatgptRowIcon)
+        #expect(chipIcon.contentTintColor == nil)
+
+        // Arrow/hover to row 3 (unknown, no favicon) -> falls back to globe with tint.
+        state = reduce(state, [.rowHover(row: 3, pointer: CGPoint(x: 20, y: 70))]).0
+        bar.chip.indicator = PageInfoIndicator(symbol: "globe", isTriggerable: false)
+        bar.highlightRow(state.popup.highlighted)
+        #expect(chipIcon.image !== redditRowIcon && chipIcon.image !== chatgptRowIcon)
+        #expect(chipIcon.contentTintColor != nil)
+
+        // Reused row transitioning from typed-address (.navigate, fetching: false -> nil) to .history (fetching: true)
+        // for the same URL upgrades to a fetch and updates the chip.
+        let redditTyped = BrowserSuggestion(kind: .navigate, title: "reddit.com", detail: "", url: redditURL, score: 1)
+        bar.showRows([unknown], highlighted: 0)
+        bar.showRows([redditTyped], highlighted: 0)
+        await bar.panel.rowViews[0].faviconTask?.value
+        #expect(!bar.panel.rowViews[0].showsFavicon, "navigate row does not fetch")
+        #expect(chipIcon.contentTintColor != nil)
+        bar.showRows([reddit], highlighted: 0)
+        await bar.panel.rowViews[0].faviconTask?.value
+        #expect(bar.panel.rowViews[0].showsFavicon, "upgraded history row fetches and shows favicon")
+        #expect(chipIcon.image === bar.panel.rowViews[0].icon.image)
+
+        // Clearing highlight / dismissing popup restores indicator glyph.
+        bar.highlightRow(nil)
+        #expect(chipIcon.contentTintColor != nil)
+        bar.highlightRow(0)
+        #expect(chipIcon.image === bar.panel.rowViews[0].icon.image)
+        bar.dismissRows()
+        #expect(chipIcon.contentTintColor != nil)
+    }
+
+    /// When a cached disk icon returns immediately and a fresher network favicon arrives later, both the row and
+    /// the highlighted leading chip upgrade live; stale callbacks after a row switches URL are ignored.
+    @Test func cachedFaviconUpgradesLiveWhenFresherIconArrivesAndIgnoresStaleCallbacks() async throws {
+        let (bar, window) = bar()
+        defer { window.closeTestWindowAndOverlay() }
+        let redditURL = try #require(URL(string: "https://www.reddit.com/"))
+        let chatgptURL = try #require(URL(string: "https://chatgpt.com/"))
+        let reddit = BrowserSuggestion(kind: .history, title: "Reddit", detail: "", url: redditURL, score: 2)
+        let chatgpt = BrowserSuggestion(kind: .history, title: "ChatGPT", detail: "", url: chatgptURL, score: 1)
+
+        let cachedImg = NSImage(size: NSSize(width: OmnibarStyle.iconSide, height: OmnibarStyle.iconSide))
+        let freshImg = NSImage(size: NSSize(width: OmnibarStyle.iconSide, height: OmnibarStyle.iconSide))
+        let chatgptImg = NSImage(size: NSSize(width: OmnibarStyle.iconSide, height: OmnibarStyle.iconSide))
+        var updates: [URL: @MainActor (NSImage) -> Void] = [:]
+        bar.rowFavicon = { url, _, onUpdate in
+            updates[url] = onUpdate
+            if url == redditURL { return cachedImg }
+            if url == chatgptURL { return chatgptImg }
+            return nil
+        }
+
+        bar.chip.indicator = PageInfoIndicator(symbol: "globe", isTriggerable: false)
+        bar.showRows([reddit], highlighted: 0)
+        let chipIcon = try #require(bar.chip.subviews.compactMap { $0 as? NSImageView }.first)
+        await bar.panel.rowViews[0].faviconTask?.value
+        #expect(bar.panel.rowViews[0].icon.image === cachedImg)
+        #expect(chipIcon.image === cachedImg)
+
+        // Fresher icon arrives -> both row and chip upgrade live.
+        let redditUpdate = try #require(updates[redditURL])
+        redditUpdate(freshImg)
+        #expect(bar.panel.rowViews[0].icon.image === freshImg)
+        #expect(chipIcon.image === freshImg)
+
+        // Row switches to ChatGPT; firing the stale Reddit callback must be ignored.
+        bar.showRows([chatgpt], highlighted: 0)
+        await bar.panel.rowViews[0].faviconTask?.value
+        #expect(bar.panel.rowViews[0].icon.image === chatgptImg)
+        redditUpdate(cachedImg)
+        #expect(bar.panel.rowViews[0].icon.image === chatgptImg, "stale update callback must not overwrite a reused row")
+        #expect(chipIcon.image === chatgptImg)
+    }
+
     /// The suggestion card keeps its row views while the user types: rows
     /// change their text in place (Chromium `OmniboxResultView::SetMatch`),
     /// they are not torn down and rebuilt per keystroke.
@@ -371,6 +524,26 @@ struct OmnibarChromeParityTests {
             return
         }
         #expect(query == "example.com")
+    }
+
+    // MARK: Emptying the field
+
+    /// Lawrence 2026-11-23 ("we need to fix that jank frame"): Option-Backspace empties the field, and the typed
+    /// text's rows go in the same step, not when the recent pages for the empty field arrive.
+    @Test func emptyingTheFieldTakesTheTypedRowsOffAtOnce() throws {
+        let row = BrowserSuggestion(kind: .search, title: "dlksdjf", detail: "", url: try #require(URL(string: "https://www.google.com/search?q=dlksdjf")), score: 1)
+        let recent = BrowserSuggestion(kind: .navigate, title: "swift.org", detail: "", url: try #require(URL(string: "https://swift.org/")), score: 1)
+        let (typing, _) = reduce(OmnibarState(), typed("dlksdjf"))
+        let (open, _) = reduce(typing, [.suggestions(generation: typing.generation, rows: [row])])
+        try #require(open.isPopupOpen)
+        let empty = OmnibarInput.fieldChanged(.init(text: "", selection: NSRange(location: 0, length: 0)), .delete)
+        let (emptied, effects) = reduce(open, [empty])
+        #expect(!emptied.isPopupOpen, "the old rows stay up under the empty field: \(emptied.popup.rows.map(\.title))")
+        #expect(effects.contains(.query(generation: emptied.generation, text: "")), "the recent pages are asked for: \(effects)")
+        let (recents, _) = reduce(emptied, [.suggestions(generation: emptied.generation, rows: [recent])])
+        #expect(recents.isPopupOpen && recents.popup.rows.map(\.title) == ["swift.org"])
+        #expect(recents.popup.replacesTypedRows, "the recent pages would fade in, as if no card had been up")
+        #expect(!reduce(recents, typed("s", focus: false)).0.popup.replacesTypedRows, "typing on keeps the mark")
     }
 
     // MARK: Drag the address out

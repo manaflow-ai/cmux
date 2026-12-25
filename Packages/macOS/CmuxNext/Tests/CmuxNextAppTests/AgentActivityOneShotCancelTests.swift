@@ -1,4 +1,4 @@
-import CmuxNextAgentActivity
+import CmuxNextWakeups
 import Darwin
 import Foundation
 import Testing

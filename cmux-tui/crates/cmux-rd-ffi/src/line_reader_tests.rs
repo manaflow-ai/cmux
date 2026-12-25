@@ -110,6 +110,10 @@ unsafe fn json_of(line: &CmuxRdLine) -> serde_json::Value {
         // SAFETY: `error` holds `error_len` bytes, by this function's contract.
         out.insert("error".into(), unsafe { text(line.error, line.error_len) });
     }
+    if has(CMUX_RD_LINE_WINDOWS) {
+        // SAFETY: `windows` holds `windows_len` bytes, by this function's contract.
+        out.insert("windows".into(), unsafe { text(line.windows, line.windows_len) });
+    }
     out.into()
 }
 
@@ -210,4 +214,19 @@ fn a_panic_poisons_only_that_reader() {
     assert_eq!(rc, CMUX_RD_ERR_PANIC);
     assert_eq!(reader.push(b"{}\n"), CMUX_RD_ERR_PANIC);
     assert_eq!(other.push(b"{}\n"), 1);
+}
+
+#[test]
+fn a_serve_line_hands_out_its_windows_as_offer_lines() {
+    let reader = Reader::new();
+    let line = r#"{"displays":[[2560,1600]],"windows":[{"id":42,"title":"Doom (Freedoom)","width":1280,"height":800},{"id":7,"title":"100%\nnew","width":640,"height":400}]}"#;
+    assert_eq!(reader.push(format!("{line}\n").as_bytes()), 1);
+    let got = reader.next().expect("a line");
+    assert_eq!(got["windows"], "42 1280x800 Doom (Freedoom)\n7 640x400 100%25%0Anew");
+    // A line with no list says nothing about windows, and nothing leaks from the last one.
+    assert_eq!(reader.push(b"{\"displays\":[[1,1]]}\n"), 1);
+    assert!(reader.next().expect("a line").get("windows").is_none());
+    // An empty list is a list: the host offers no window.
+    assert_eq!(reader.push(b"{\"displays\":[[1,1]],\"windows\":[]}\n"), 1);
+    assert_eq!(reader.next().expect("a line")["windows"], "");
 }

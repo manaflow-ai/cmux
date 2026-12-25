@@ -719,7 +719,6 @@ fn an_element_read_anew_with_a_new_id_is_said_once_not_as_removed_and_added() {
     assert_eq!(diff::render(&a, &b, &c, &opts).unwrap(), "~ [9] close button (new id; was [8])");
 }
 
-
 #[test]
 fn renumbered_diff_keeps_first_match_and_unmatched_order() {
     // All old and new ids are distinct so compute enters the renumbering
@@ -744,15 +743,17 @@ fn renumbered_diff_keeps_first_match_and_unmatched_order() {
         out_of_view: [0; 4],
     };
     let reference = |old: &outline::Outline, new: &outline::Outline| {
-        let mut result = diff::Changes {
-            added: (0..new.lines.len()).collect(),
-            ..diff::Changes::default()
-        };
+        let mut result =
+            diff::Changes { added: (0..new.lines.len()).collect(), ..diff::Changes::default() };
         for (j, o) in old.lines.iter().enumerate() {
             let twin = result.added.iter().position(|&i| {
                 let n = &new.lines[i];
-                n.role == o.role && n.label == o.label && n.value == o.value
-                    && n.identifier == o.identifier && n.depth == o.depth && n.parent == o.parent
+                n.role == o.role
+                    && n.label == o.label
+                    && n.value == o.value
+                    && n.identifier == o.identifier
+                    && n.depth == o.depth
+                    && n.parent == o.parent
             });
             if let Some(k) = twin {
                 result.renumbered.push((result.added.remove(k), j));
@@ -783,19 +784,27 @@ fn renumbered_diff_keeps_first_match_and_unmatched_order() {
     }
 
     let old = outline::Outline {
-        lines: (0..5000).map(|i| {
-            let mut row = line(i + 1, 0);
-            row.label = format!("row-{i}");
-            row
-        }).collect(),
+        lines: (0..5000)
+            .map(|i| {
+                let mut row = line(i + 1, 0);
+                row.label = format!("row-{i}");
+                row
+            })
+            .collect(),
         ..outline::Outline::default()
     };
     let new = outline::Outline {
-        lines: old.lines.iter().rev().enumerate().map(|(i, row)| {
-            let mut row = row.clone();
-            row.id = 10000 + i as u32;
-            row
-        }).collect(),
+        lines: old
+            .lines
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(i, row)| {
+                let mut row = row.clone();
+                row.id = 10000 + i as u32;
+                row
+            })
+            .collect(),
         ..outline::Outline::default()
     };
     let result = diff::compute(&old, &new, &opts);

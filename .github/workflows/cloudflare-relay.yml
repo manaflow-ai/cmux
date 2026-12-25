@@ -57,6 +57,8 @@ name: Cloudflare relay
 #   cmux-next-cloud-journey (production) and their CMUX_DOGFOOD_STACK_EMAIL/_PASSWORD.
 on:
   pull_request:
+    # feat-cmux-next PRs run cloudflare-relay via ci/steps.d/cloudflare-relay.toml in the step-table linux job.
+    branches-ignore: [feat-cmux-next]
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - cmux-tui/relays/cloudflare-do/**
@@ -153,6 +155,18 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.gitignore
+            /.github/actions/
+            /.node-version-22
+            /.cargo/
+            /scripts/ci/
+            /cmux-tui/
+            /workers/cmux-vm/cli/
+            /first-party-apps/cloud/server/
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay

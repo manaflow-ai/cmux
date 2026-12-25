@@ -1,4 +1,3 @@
-import CmuxNextControl
 import CmuxNextSettings
 import Foundation
 import Testing
@@ -15,7 +14,8 @@ import Testing
     }
 
     @Test func itIsServedAsFeedbackSubmit() {
-        #expect(control(FeedbackRequestLog()).methods().map(\.name) == ["feedback.submit"])
+        #expect(FeedbackControl.methodName == "feedback.submit")
+        #expect(FeedbackControl.deadline == .seconds(70))
     }
 
     @Test func aSubmitPostsTheReportWithItsImagesAndCountsThem() async throws {
@@ -42,7 +42,7 @@ import Testing
             ("you@example.com", "Hi", Array(repeating: "/tmp/a.png", count: 11), "You can attach up to 10 files."),
         ]
         for item in cases {
-            await #expect(throws: ControlError(code: "invalid_params", message: item.message)) {
+            await #expect(throws: FeedbackControlError(code: "invalid_params", message: item.message)) {
                 try await control(log).submit(email: item.email, body: item.body, imagePaths: item.paths, metadata: metadata)
             }
         }
@@ -53,7 +53,7 @@ import Testing
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let log = FeedbackRequestLog()
-        await #expect(throws: ControlError(code: "invalid_params", message: "One of the selected files could not be attached.",
+        await #expect(throws: FeedbackControlError(code: "invalid_params", message: "One of the selected files could not be attached.",
                                            data: ["path": .string(folder.path)])) {
             try await control(log).submit(email: "you@example.com", body: "Hi", imagePaths: [folder.path], metadata: metadata)
         }
@@ -61,7 +61,7 @@ import Testing
     }
 
     @Test func aRefusedPostIsRequestFailedWithTheComposersWords() async {
-        await #expect(throws: ControlError(code: "request_failed", message: "Too many feedback attempts. Please try again later.")) {
+        await #expect(throws: FeedbackControlError(code: "request_failed", message: "Too many feedback attempts. Please try again later.")) {
             try await control(FeedbackRequestLog(), status: 429).submit(email: "you@example.com", body: "Hi",
                                                                          imagePaths: [], metadata: metadata)
         }

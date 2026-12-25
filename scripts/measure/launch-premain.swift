@@ -43,8 +43,6 @@ guard args.count >= 3 else { usage() }
 // State the main-queue callbacks change: globals, as launch-ready.swift keeps them (a case's locals captured by
 // DispatchQueue.main.async's @Sendable closure do not compile).
 var running: NSRunningApplication?, failure: String?, mainAt: Double?, row: [String: Any] = [:], child: pid_t = 0
-// Mode first's state the CuaDriver press's termination handler changes.
-var press = "none", pressed: Double?
 final class Lines { var pending = Data(), seen = Set<String>() }
 
 func now() -> Double { var tv = timeval(); gettimeofday(&tv, nil); return Double(tv.tv_sec) * 1000 + Double(tv.tv_usec) / 1000 }
@@ -426,79 +424,118 @@ case "first":
     var marks: [String: Double] = [:]
     let fifo = marksFIFO(homeRoot) { name, ms in marks[name] = ms; if name == "main_start" { mainAt = ms } }
     let configuration = NSWorkspace.OpenConfiguration()
+    configuration.createsNewApplicationInstance = true
     configuration.activates = true
     configuration.addsToRecentItems = false
     configuration.environment = environment(homeRoot, fifo: fifo)
     configuration.arguments = ["-ApplePersistenceIgnoreState", "YES"]
-    let requested = now()
-    NSWorkspace.shared.openApplication(at: app, configuration: configuration) { app, error in
-        DispatchQueue.main.async { if let error { failure = "open: \(error.localizedDescription)" }; if running == nil { running = app } }
-    }
-    var start: Double?, window: Double?, prompt: Double?, promptGone: Double?
-    var pressing: Process?
     func onScreen() -> [[String: Any]] {
         CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     }
     func owner(_ info: [String: Any]) -> String { info[kCGWindowOwnerName as String] as? String ?? "?" }
     func windowID(_ info: [String: Any]) -> Int { info[kCGWindowNumber as String] as? Int ?? -1 }
-    // CoreServicesUIAgent windows already on screen before the request (a prompt an earlier launch left unanswered)
-    // are not this launch's prompt: only a window that came after the request is.
-    let agentBefore = Set(onScreen().filter { owner($0) == "CoreServicesUIAgent" }.map(windowID))
-    func agentWindow(_ list: [[String: Any]]) -> (pid: Int32, id: Int)? {
-        for info in list where owner(info) == "CoreServicesUIAgent" && !agentBefore.contains(windowID(info)) {
-            if let pid = info[kCGWindowOwnerPID as String] as? Int32 { return (pid, windowID(info)) }
+    // Include off-screen AX windows in the exclusion set, but count only visible prompts in the report.
+    let before = onScreen()
+    let ownersBefore = Set(before.map(owner))
+    let allWindows = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+    let agentBefore = Set(((allWindows ?? []) + before).filter { owner($0) == "CoreServicesUIAgent" }.map(windowID))
+    let priorPrompts = before.filter { owner($0) == "CoreServicesUIAgent" }.count
+    let copyPath = app.standardizedFileURL.path
+    let requested = now()
+    func isNewInstance(_ candidate: NSRunningApplication) -> Bool {
+        guard candidate.processIdentifier > 0, let started = processStart(candidate.processIdentifier) else { return false }
+        return started >= requested
+    }
+    NSWorkspace.shared.openApplication(at: app, configuration: configuration) { launched, error in
+        DispatchQueue.main.async {
+            if let error { failure = "open: \(error.localizedDescription)" }
+            // LaunchServices can translocate the copy. Only its own callback may identify a different path.
+            if running == nil, let launched, isNewInstance(launched) { running = launched }
         }
-        return nil
+    }
+    var start: Double?, window: Double?, prompt: Double?, promptGone: Double?
+    var press = "none", pressed: Double?
+    // The verification panel can disappear before the actual download prompt arrives.
+    // Keep the CG identity through the asynchronous read, including a dismissal during that read.
+    var pressing: (task: Process, pipe: Pipe, id: Int, since: Double)?
+    var activeSince: [Int: Double] = [:], inspected: [Int: Double] = [:]
+    var dismissed: Double?, confirmed: Int?, finished = false
+    func agentWindows(_ list: [[String: Any]]) -> [(pid: Int32, id: Int)] {
+        list.compactMap { info in
+            let id = windowID(info)
+            guard id > 0, owner(info) == "CoreServicesUIAgent", !agentBefore.contains(id),
+                  let pid = info[kCGWindowOwnerPID as String] as? Int32 else { return nil }
+            return (pid, id)
+        }
     }
     // Every window owner that came on screen after the request, with when: the prompt, if the system shows it under
     // another owner than CoreServicesUIAgent, is among them.
-    let ownersBefore = Set(onScreen().map(owner))
     var newOwners: [String: Double] = [:]
-    // Presses the prompt's Open with CuaDriver (it holds the console's Accessibility grant; this probe, built per run,
-    // has none): its window state, the AXButton titled Open, a press. The status goes to `press`.
-    func pressOpen(pid: Int32, id: Int) {
-        guard let cua = ProcessInfo.processInfo.environment["LF_CUA"], FileManager.default.isExecutableFile(atPath: cua) else { press = "no CuaDriver"; return }
+    // Let the run loop keep observing the prompt and process while the driver reads and presses.
+    func pressOpen(pid: Int32, id: Int, since: Double) {
+        finished = true // Only an explicit "still waiting" result permits another read.
+        let env = ProcessInfo.processInfo.environment
+        guard allWindows != nil, let helper = env["LF_PROMPTS"], !helper.isEmpty, let cua = env["LF_CUA"],
+              FileManager.default.isExecutableFile(atPath: cua) else { press = "no prompt driver or baseline"; return }
         let task = Process(), pipe = Pipe()
-        task.executableURL = URL(fileURLWithPath: "/bin/sh")
-        task.arguments = ["-c", """
-            state="$("$0" call get_window_state "{\\"pid\\":$1,\\"window_id\\":$2,\\"include_accessibility_tree\\":true}" 2>&1)"
-            token="$(printf '%s' "$state" | /usr/bin/python3 -I -c '
-            import json, sys
-            a = json.load(sys.stdin); s = a.get("structuredContent") if isinstance(a.get("structuredContent"), dict) else a
-            for e in s.get("elements") or []:
-                if e.get("role") == "AXButton" and "Open" in (str(e.get("title")), str(e.get("label"))) and e.get("element_token"):
-                    print(e["element_token"]); break
-            ' 2>/dev/null)"
-            [ -n "$token" ] || { echo "no Open button: $(printf '%s' "$state" | head -c 300)"; exit 1; }
-            "$0" call click "{\\"pid\\":$1,\\"window_id\\":$2,\\"element_token\\":\\"$token\\",\\"action\\":\\"press\\"}" >/dev/null 2>&1 && echo pressed
-            """, cua, String(pid), String(id)]
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        task.arguments = ["-I", helper, cua, "open", String(pid), String(id),
+                          agentBefore.map { String($0) }.joined(separator: " "), app.lastPathComponent]
         task.standardOutput = pipe; task.standardError = pipe
-        task.terminationHandler = { _ in
-            let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            DispatchQueue.main.async { press = String(text.prefix(300)); pressed = now() }
+        do { try task.run(); dismissed = nil; pressing = (task, pipe, id, since) } catch { press = "run: \(error)" }
+    }
+    func collectPress() {
+        guard let (task, pipe, id, since) = pressing, !task.isRunning else { return }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        press = String(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
+        let readAt = now()
+        let log = "LF-READ id=\(id) ms=\(round1(readAt - requested)) \(press)\n"
+        FileHandle.standardError.write(Data(log.utf8))
+        if task.terminationReason == .exit && task.terminationStatus == 0 && press.hasPrefix("pressed Open on ") {
+            prompt = since; confirmed = id; promptGone = dismissed; pressed = readAt
+        } else if task.terminationReason == .exit && task.terminationStatus == 3 {
+            inspected[id] = readAt
+            finished = false
         }
-        do { try task.run(); pressing = task } catch { press = "run: \(error)" }
+        pressing = nil
     }
     spin {
-        if running == nil { running = runningCopy(app) ?? NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == Bundle(url: app)?.bundleIdentifier && $0.processIdentifier > 0 && $0.launchDate.map { $0.timeIntervalSince1970 * 1000 >= requested - 1000 } == true } }
+        collectPress()
+        if running == nil {
+            running = NSWorkspace.shared.runningApplications.first {
+                $0.bundleURL?.standardizedFileURL.path == copyPath && isNewInstance($0)
+            }
+        }
         if start == nil, let pid = running?.processIdentifier, pid > 0 { start = processStart(pid) }
         let list = onScreen()
         for info in list where !ownersBefore.contains(owner(info)) && newOwners[owner(info)] == nil { newOwners[owner(info)] = round1(now() - requested) }
-        if let found = agentWindow(list) {
-            if prompt == nil { prompt = now(); pressOpen(pid: found.pid, id: found.id) }
-        } else if prompt != nil, promptGone == nil { promptGone = now() }
+        let visible = agentWindows(list), at = now()
+        let ids = Set(visible.map { $0.id })
+        activeSince = activeSince.filter { ids.contains($0.key) }
+        for id in ids where activeSince[id] == nil { activeSince[id] = at }
+        if let id = pressing?.id, !ids.contains(id), dismissed == nil { dismissed = at }
+        if let id = confirmed, !ids.contains(id), promptGone == nil { promptGone = at }
         if window == nil, let pid = running?.processIdentifier, pid > 0, ownWindowOnScreen(pid) { window = now() }
-        return failure != nil || window != nil || now() - requested > 60_000
+        if failure != nil || window != nil || at - requested > 60_000 { return true }
+        // Prefer a new window to re-reading an old layer. A layer can also gain controls in place.
+        if !finished, pressing == nil, let found = visible.min(by: {
+            (inspected[$0.id] ?? 0) < (inspected[$1.id] ?? 0)
+        }), at - (inspected[found.id] ?? 0) >= 1000 {
+            let since = inspected[found.id] == nil ? (activeSince[found.id] ?? at) : at
+            pressOpen(pid: found.pid, id: found.id, since: since)
+        }
+        return false
     }
     // The marks after the window (window_usable) for up to RUN_S more seconds, then SIGTERM.
     spin { marks["window_usable"] != nil || now() - (window ?? requested) >= runFor * 1000 }
-    pressing?.waitUntilExit()
+    pressing?.task.waitUntilExit()
+    collectPress()
     let path = running?.bundleURL?.path ?? ""
-    if let pid = running?.processIdentifier, pid > 0 {
+    if let pid = running?.processIdentifier, let start, processStart(pid) == start {
         kill(pid, SIGTERM)
         let sent = now()
         spin { kill(pid, 0) != 0 || now() - sent > 10_000 }
-        if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+        if processStart(pid) == start { kill(pid, SIGKILL) }
     }
     let since = { (t: Double?) in json(t.map { round1($0 - requested) }) }
     // Process-relative marks, as the app writes them, moved onto the request's clock.
@@ -508,8 +545,8 @@ case "first":
         "prompt": since(prompt), "prompt_gone": since(promptGone), "pressed": since(pressed), "press": press,
         "start": since(start), "main": fromRequest("main_start"), "window": since(window), "usable": fromRequest("window_usable"),
         "main_start": json(mainAt), "translocated": path.contains("/AppTranslocation/"), "ran_from": path,
-        "marks": marks.mapValues(round1), "new_window_owners": newOwners, "prompts_before": agentBefore.count,
-        "prompt_left": agentWindow(onScreen()) != nil,
+        "marks": marks.mapValues(round1), "new_window_owners": newOwners, "prompts_before": priorPrompts,
+        "prompt_left": !agentWindows(onScreen()).isEmpty,
     ]
     row.merge(fields) { $1 }
     if let failure { row["error"] = failure } else if window == nil { row["error"] = "no window in 60 s" }

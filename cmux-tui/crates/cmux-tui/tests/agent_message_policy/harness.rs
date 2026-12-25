@@ -88,7 +88,14 @@ struct FakeAcpmux {
     /// Paired phone id -> how many of its next lanes end before their first line is answered, as
     /// a restarting acpmux ends them.
     drops: Mutex<HashMap<String, u32>>,
+    /// The home this acpmux names to a local link at `initialize`, with its host sender token
+    /// (`sender-token`, owner-only), as acpmux's `server/requests/initialize.rs` does; a phone's
+    /// lane is told none. `None`: `initialize` is not served, as before the field.
+    home: Mutex<Option<PathBuf>>,
 }
+
+/// The host sender token the fake acpmux keeps in its home ([`Daemon::sender_token`]).
+const FAKE_SENDER_TOKEN: &str = "5e7de2c0ffee5e7de2c0ffee5e7de2c0ffee5e7de2c0ffee5e7de2c0ffee5e7d";
 
 pub struct Daemon {
     child: Option<Child>,
@@ -162,6 +169,13 @@ impl Daemon {
         let sessions: Sessions = Arc::default();
         let fake = Arc::new(FakeAcpmux::default());
         if acpmux {
+            let home = dir.join("amx");
+            fs::create_dir_all(&home).unwrap();
+            let token = home.join("sender-token");
+            fs::write(&token, FAKE_SENDER_TOKEN).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&token, fs::Permissions::from_mode(0o600)).unwrap();
+            *fake.home.lock().unwrap() = Some(home);
             serve_fake_acpmux(&dir.join("acpmux.sock"), sessions.clone(), fake.clone());
         }
         Self {
@@ -331,6 +345,11 @@ impl Daemon {
     }
 
     /// The params of every prompt the fake acpmux took, in order.
+    /// The host sender token in the fake acpmux's home.
+    pub fn sender_token(&self) -> &'static str {
+        FAKE_SENDER_TOKEN
+    }
+
     pub fn prompts(&self) -> Vec<Value> {
         self.fake.prompts.lock().unwrap().clone()
     }
@@ -816,6 +835,14 @@ fn answer(stream: UnixStream, sessions: &Sessions, fake: &FakeAcpmux) {
         }
         let web = lane.as_ref().is_some_and(|(_, access)| access != "on");
         let reply = match (request["method"].as_str(), workspace) {
+            (Some("initialize"), _) if fake.home.lock().unwrap().is_some() => {
+                let mut acpmux = json!({"features": ["senderToken"], "capabilities": []});
+                if lane.is_none() {
+                    acpmux["home"] = json!(fake.home.lock().unwrap().clone());
+                }
+                json!({"jsonrpc": "2.0", "id": id, "result": {"protocolVersion": 1,
+                    "_meta": {"acpmux": acpmux}}})
+            }
             (Some("_acpmux/info"), workspace) => {
                 fake.lookups.fetch_add(1, Ordering::SeqCst);
                 fake.looked_up.lock().unwrap().push(session.to_owned());

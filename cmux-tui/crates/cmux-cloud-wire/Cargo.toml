@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Typed cmux.wire/1 client types generated from backend/catalog/cloud-operations.json (sans-I/O)"
+autotests = false
 
 [lints]
 workspace = true
@@ -13,3 +14,7 @@ workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

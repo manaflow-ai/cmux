@@ -2,6 +2,7 @@
 #if DEBUG
 import CmuxAgentQuestion
 import CmuxMobileModel
+import CmuxMobileTransport
 import Foundation
 
 /// An offline `AgentSessionSource` that streams a realistic Claude Code style
@@ -12,6 +13,9 @@ import Foundation
 @MainActor
 public final class MockAgentSession: AgentSessionSource {
     public let summary: AgentSessionSummary
+    /// The demo Mac's `upload` service (`CMUX_MOBILE_DEMO_UPLOAD_BPS`, `CMUX_MOBILE_DEMO_ATTACH`):
+    /// the app's own upload over an in-process link at that rate (``ThrottledUploadLink``).
+    public var attachmentUploader: AttachmentUploads.Uploader? = DemoUploadPlan.uploaderFromEnvironment()
     let sleep: @Sendable (Duration) async throws -> Void
     private var continuation: AsyncStream<AgentSessionEvent>.Continuation?
     private var running: Task<Void, Never>?
@@ -132,8 +136,8 @@ public final class MockAgentSession: AgentSessionSource {
         case .setModel(let id):
             currentModel = id
             emit(.modelsAvailable(modelList, current: id))
-        case .setHarness:
-            // A started chat keeps its agent (the composer opens a new chat on the other).
+        case .setHarness, .setFolder:
+            // A started chat keeps its agent (the composer opens a new chat on the other) and its folder.
             break
         case .retryWithModel(let model, let text, let attachments, let promptID):
             send(.setModel(model))
@@ -220,7 +224,10 @@ public final class MockAgentSession: AgentSessionSource {
             ACPAvailableCommand(name: "init", description: "Create a CLAUDE.md for this project"),
             ACPAvailableCommand(name: "test", description: "Run the test suite", hint: "filter"),
         ])))
-        emit(.update(.usage(used: history ? 48_000 : 0, size: 200_000)))
+        // `CMUX_MOBILE_MOCK_CONTEXT_USED=TOKENS` (of 200K): Session Info's context row at another
+        // reading, e.g. 176000 for a nearly full window (SessionInfoContextUITests).
+        let used = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_CONTEXT_USED"].flatMap(Int.init)
+        emit(.update(.usage(used: used ?? (history ? 48_000 : 0), size: 200_000)))
         guard history else { return }
         // The demo chat's title, as acpmux names a chat on attach (`AcpmuxSession.chatName`).
         if !summary.name.isEmpty { emit(.update(.sessionInfo(title: summary.name))) }

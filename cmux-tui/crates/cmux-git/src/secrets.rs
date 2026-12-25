@@ -31,6 +31,15 @@ pub fn reason(top: &Path, relative: &[u8]) -> Option<&'static str> {
     if name == ".netrc" {
         return Some("credentials file (.netrc)");
     }
+    if name == ".credentials.json" || name == ".claude.json" || name == "oauth-token" {
+        return Some("AI provider OAuth credential file (never copied across machines)");
+    }
+    if name == "auth.json" && relative.split(|byte| *byte == b'/').any(|part| part == b".codex") {
+        return Some("Codex/ChatGPT OAuth refresh token file (.codex/auth.json)");
+    }
+    if name == "hosts.yml" && relative.split(|byte| *byte == b'/').any(|part| part == b"gh") {
+        return Some("GitHub CLI OAuth token file (gh/hosts.yml)");
+    }
     let token_markers: &[&str] = match name {
         ".npmrc" => &["_authToken", "_auth", "_password"],
         ".pypirc" => &["password"],

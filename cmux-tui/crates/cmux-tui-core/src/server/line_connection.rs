@@ -109,7 +109,13 @@ pub(super) fn serve_line_connection(
     // plugin as a client (orphan_shutdown.rs).
     let owner_plugin = orphan_shutdown::is_owner_plugin_peer(&mux, peer_key.as_deref());
     let client = mux.control_clients().register_classified(transport, writer.clone(), owner_plugin);
+    let peer_process = peer_key.as_deref().and_then(origin_gate::peer_pid);
     let peer_kind = origin_gate::set_peer_identity_at_accept(&mux, client, peer_key, peer_token);
+    // A helper app's own process, or one it started: every line of the connection is that
+    // helper's (launch_credential/helper_process.rs).
+    if let Some(process) = peer_process.filter(|_| matches!(transport, ClientTransport::Unix)) {
+        mux.bind_helper_process_connection(client, process);
+    }
     // The connection is accepted: counted under what the daemon knows of its peer now
     // (`server-stats` section `commands`); `set-client-info` can say more later.
     writer.kind.registered(

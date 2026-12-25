@@ -1,0 +1,22 @@
+# screen-share-drop-gate.yml's Python probe unit tests (test_screen_share_netem.py).
+# Runs fast (<1s) in the step-table linux job on PRs touching the screen-share probe scripts,
+# while screen-share-drop-gate.yml keeps the full Rust cmux-rd build and netem drop gate.
+[step.screen-share-netem-unit]
+job = "linux"
+# reads_diff = false: pure-tree unit tests of screen-share-netem.py; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 120
+title = "Screen-share netem probe unit tests"
+about = "python3 cmux-tui/crates/cmux-rd-host/scripts/test_screen_share_netem.py (screen-share-drop-gate.yml)"
+inputs = [
+  "ci/steps.d/screen-share-netem-unit.toml",
+  "cmux-tui/crates/cmux-rd-host/scripts/**",
+  ".github/workflows/screen-share-drop-gate.yml",
+]
+ignore = ["**/*.md"]
+run = '''
+python3 cmux-tui/crates/cmux-rd-host/scripts/test_screen_share_netem.py
+'''

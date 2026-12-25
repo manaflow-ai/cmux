@@ -1,5 +1,5 @@
 #if DEBUG
-public import Foundation
+import Foundation
 import CryptoKit
 
 /// A device hub that shows a given device list and talks to no server (DEBUG builds): the

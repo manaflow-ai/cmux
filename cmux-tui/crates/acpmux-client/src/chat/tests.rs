@@ -164,6 +164,24 @@ fn each_op_is_one_change_and_only_a_record_moves_the_cursor() {
 }
 
 #[test]
+fn a_delta_advances_to_the_highest_known_or_unknown_sequence() {
+    let mut client = open_chat();
+    let frame = Frame::json(
+        FrameKind::Delta,
+        &json!({"sid":"c","ops":[
+            {"op":"future","seq":30},
+            {"op":"row","seq":20,"row":{"id":20}},
+            {"op":"later","seq":25}
+        ]}),
+    )
+    .unwrap();
+    let changes = chat_changes(feed(&mut client, &frame));
+    assert!(matches!(changes.as_slice(), [ChatChange::Op { op: ChatOp::Row { seq: 20, .. }, .. }]));
+    assert_eq!(cursor(&client, "c"), 30);
+    assert_eq!(client.skip_counters().unknown_op, 2);
+}
+
+#[test]
 fn a_resume_goes_from_the_cursor_to_its_end() {
     let mut client = open_chat();
     let sub = reconnect(&mut client);
@@ -607,6 +625,47 @@ fn a_window_over_the_bound_ends_the_sub_and_a_page_over_it_does_not() {
     let hello = hello(Limits::default());
     assert_eq!(client.received(&hello), hello.len());
     assert!(sent(&mut client).iter().all(|request| request["method"] != "sub"));
+}
+
+/// Read op by op: the malformed op alone is lost, and the good ones around it arrive in order. The
+/// cursor passes it when its seq reads, and it is counted by whether it did.
+#[test]
+fn a_malformed_op_between_two_good_ones_is_lost_alone() {
+    for (malformed, passed_to, skipped) in [
+        (json!({"op":"row","seq":15}), 15, (1, 0)),
+        (json!({"op":"text","seq":15,"rowId":"x","text":"y"}), 15, (1, 0)),
+        (json!({"op":"queue","seq":15,"count":-1}), 15, (1, 0)),
+        (json!({"op":"row","row":{"id":15}}), 12, (0, 1)),
+        (json!({"op":"row","seq":"15","row":{"id":15}}), 12, (0, 1)),
+        (json!({"seq":15}), 15, (1, 0)),
+        (json!(15), 12, (0, 1)),
+    ] {
+        let mut client = open_chat();
+        let frame = Frame::json(
+            FrameKind::Delta,
+            &json!({"sid":"c","ops":[
+                {"op":"row","seq":11,"row":{"id":11}},
+                malformed,
+                {"op":"row","seq":12,"row":{"id":12}}
+            ]}),
+        )
+        .unwrap();
+        let changes = chat_changes(feed(&mut client, &frame));
+        assert!(
+            matches!(
+                changes.as_slice(),
+                [
+                    ChatChange::Op { op: ChatOp::Row { seq: 11, .. }, .. },
+                    ChatChange::Op { op: ChatOp::Row { seq: 12, .. }, .. }
+                ]
+            ),
+            "{malformed}: {changes:?}"
+        );
+        assert_eq!(cursor(&client, "c"), passed_to, "{malformed}");
+        let skips = client.skip_counters();
+        assert_eq!((skips.unknown_op, skips.missing_seq), skipped, "{malformed}");
+        assert!(!client.is_closed(), "{malformed}");
+    }
 }
 
 #[test]

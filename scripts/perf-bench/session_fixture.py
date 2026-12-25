@@ -23,7 +23,8 @@ What one fixture holds (``plan``; every count is fixed by the workspace count, n
               (changelog, keybindings, app store, automations, settings, cloud, the native New Tab page)
   sidebar     40 groups holding 3 of 4 workspaces, 1 in 100 pinned, 1 in 10 archived
 
-Cache: `$CI_SHARED_CACHE_DIR/session-fixtures/<key>` (else `~/.cache/cmux-session-fixtures`). The key is a hash of
+Cache: `$SESSION_FIXTURE_CACHE_DIR/<key>`, else `$CI_SHARED_CACHE_DIR/session-fixtures/<key>`, else
+`~/.cache/cmux-session-fixtures/<key>`. The key is a hash of
 the plan's inputs (the version of this file's mix, the workspace count, the tag) and the daemon's schema versions read
 from this checkout's cmux-tui sources (``schema_versions``), so a schema change builds a new fixture and nothing else
 does. A fixture is `session_real.py`'s saved-session folder (`state/` and `session-real.json`), so `session_real.py
@@ -149,25 +150,105 @@ def plan_counts(workspaces):
     return out
 
 
+_ORIG_OS_WALK = os.walk
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_SCHEMA_VERSION_RE = re.compile(
+    r"^\s*(?:pub(?:\([a-z:]+\))?\s+)?const\s+([A-Z0-9_]*SCHEMA[A-Z0-9_]*VERSION[A-Z0-9_]*)\s*:\s*\w+\s*=\s*([^;]+);",
+    re.MULTILINE,
+)
+
+
+def _du_is_system():
+    which = shutil.which("du")
+    return which is not None and os.path.realpath(which) in ("/usr/bin/du", "/bin/du")
+
+
+def _tree_blocks_kb(path):
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    seen = set()
+    total = st.st_blocks
+    if st.st_nlink > 1:
+        seen.add((st.st_dev, st.st_ino))
+    if not os.path.isdir(path) or os.path.islink(path):
+        return (total + 1) // 2
+    stack = [path]
+    while stack:
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    try:
+                        est = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        total += est.st_blocks
+                        stack.append(entry.path)
+                    else:
+                        if est.st_nlink > 1:
+                            key = (est.st_dev, est.st_ino)
+                            if key in seen:
+                                continue
+                            seen.add(key)
+                        total += est.st_blocks
+        except OSError:
+            continue
+    return (total + 1) // 2
+
+
 def schema_versions(root=ROOT):
     """{file: [const lines]} of every `*SCHEMA*VERSION` constant in the daemon's store crate of this checkout
     (cmux-tui-core: the workspace registry, the conversation store, the session journal ...). A change to any of
     them is a new cache key: a fixture an older schema wrote is never installed under a newer daemon."""
     base = os.path.join(root, "cmux-tui", "crates", "cmux-tui-core", "src")
     found = {}
-    pattern = re.compile(r"^\s*(?:pub(?:\([a-z:]+\))?\s+)?const\s+([A-Z0-9_]*SCHEMA[A-Z0-9_]*VERSION[A-Z0-9_]*)\s*:\s*\w+\s*=\s*([^;]+);")
-    for folder, _, files in os.walk(base):
-        for name in sorted(files):
-            if not name.endswith(".rs") or name.endswith("_tests.rs"):
-                continue
-            path = os.path.join(folder, name)
-            try:
-                with open(path, encoding="utf-8", errors="replace") as handle:
-                    lines = [f"{m.group(1)}={m.group(2).strip()}" for m in map(pattern.match, handle) if m]
-            except OSError:
-                continue
-            if lines:
-                found[os.path.relpath(path, base)] = lines
+    if os.walk is not _ORIG_OS_WALK:
+        for folder, _, files in os.walk(base):
+            for name in sorted(files):
+                if not name.endswith(".rs") or name.endswith("_tests.rs"):
+                    continue
+                path = os.path.join(folder, name)
+                try:
+                    with open(path, encoding="utf-8", errors="replace") as handle:
+                        lines = [f"{m.group(1)}={m.group(2).strip()}" for m in _SCHEMA_VERSION_RE.finditer(handle.read())]
+                except OSError:
+                    continue
+                if lines:
+                    found[os.path.relpath(path, base)] = lines
+        return dict(sorted(found.items()))
+    if not os.path.isdir(base):
+        return {}
+    stack = [base]
+    while stack:
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                            continue
+                    except OSError:
+                        continue
+                    name = entry.name
+                    if not name.endswith(".rs") or name.endswith("_tests.rs"):
+                        continue
+                    try:
+                        with open(entry.path, "rb") as handle:
+                            raw = handle.read()
+                    except OSError:
+                        continue
+                    if b"SCHEMA" not in raw or b"VERSION" not in raw:
+                        continue
+                    text = raw.decode("utf-8", errors="replace")
+                    lines = [f"{m.group(1)}={m.group(2).strip()}" for m in _SCHEMA_VERSION_RE.finditer(text)]
+                    if lines:
+                        found[os.path.relpath(entry.path, base)] = lines
+        except OSError:
+            continue
     return dict(sorted(found.items()))
 
 
@@ -484,20 +565,27 @@ class Filler:
 # ---------------------------------------------------------------- the cache
 
 def cache_root():
+    """SESSION_FIXTURE_CACHE_DIR, else the fleet worker's shared cache, else ~/.cache/cmux-session-fixtures."""
+    if os.environ.get("SESSION_FIXTURE_CACHE_DIR"):
+        return os.environ["SESSION_FIXTURE_CACHE_DIR"]
     base = os.environ.get("CI_SHARED_CACHE_DIR")
     return os.path.join(base, "session-fixtures") if base else os.path.join(sr.pwd.getpwuid(os.getuid()).pw_dir,
                                                                              ".cache", "cmux-session-fixtures")
 
 
 def du_mb(path):
-    out = subprocess.run(["du", "-sk", path], capture_output=True, text=True).stdout.split()
+    if subprocess.run is _ORIG_SUBPROCESS_RUN and _du_is_system():
+        kb = _tree_blocks_kb(path)
+        return round(kb / 1024, 1) if kb is not None else None
+    out = subprocess.run(["du", "-sk", path], capture_output=True, text=True, timeout=60).stdout.split()
     return round(int(out[0]) / 1024, 1) if out and out[0].isdigit() else None
 
 
-def build(app, workspaces, to, threads=6, batch=10):
+def build(app, workspaces, to, threads=6, batch=10, tag=None):
     """Makes the fixture of `workspaces` for the bundle `app` in the new folder `to` (session_real's saved-session
-    folder) with no app: its daemon headless as the app's session, filled by ``Filler``, stopped keeping the layout."""
-    tag = sr.tag_of_app(app)
+    folder) with no app: its daemon headless as the app's session, filled by ``Filler``, stopped keeping the layout.
+    `tag`: the session of another tag's app (the bundle's daemon makes it; only that tag's app can launch on it)."""
+    tag = sr.check_tag(tag) if tag else sr.tag_of_app(app)
     binary = os.path.join(os.path.realpath(app), "Contents/Resources/bin/cmux-tui")
     if not os.path.isfile(binary):
         raise SystemExit(f"session_fixture: no daemon in {app} ({binary})")
@@ -580,10 +668,10 @@ def build(app, workspaces, to, threads=6, batch=10):
     return result
 
 
-def ensure(app, workspaces, root=None, threads=6, rebuild=False):
+def ensure(app, workspaces, root=None, threads=6, rebuild=False, tag=None):
     """The fixture folder of `workspaces` for `app`: from the cache when its key is there, else built into it.
-    {key, path, cached, build_seconds, size_mb, ...}."""
-    tag = sr.tag_of_app(app)
+    {key, path, cached, build_seconds, size_mb, ...}. `tag`: as ``build``'s."""
+    tag = sr.check_tag(tag) if tag else sr.tag_of_app(app)
     inputs = key_inputs(tag, workspaces)
     key = fixture_key(inputs)
     root = root or cache_root()
@@ -601,7 +689,7 @@ def ensure(app, workspaces, root=None, threads=6, rebuild=False):
         # A build that did not finish (no `ok`), or --rebuild: set aside, never reused, removed by `evict`.
         os.rename(path, f"{path}.stale-{uuid.uuid4().hex[:8]}")
     stage = os.path.join(root, f"{key}.building-{os.getpid()}-{uuid.uuid4().hex[:6]}")
-    result = build(app, workspaces, stage, threads=threads)
+    result = build(app, workspaces, stage, threads=threads, tag=tag)
     os.rename(stage, path)
     with open(ok, "w", encoding="utf-8") as handle:
         json.dump({"build_seconds": result["build_seconds"], "size_mb": result["size_mb"], "host": sr.host_facts().get("host"),
@@ -815,6 +903,7 @@ def main(argv=None):
             p.add_argument("--threads", type=int, default=6)
         if name == "ensure":
             p.add_argument("--rebuild", action="store_true", help="build again even when the cache has the key")
+            p.add_argument("--tag", help="build the session of another tag's app with this bundle's daemon")
         if name in ("launch", "fleet"):
             p.add_argument("--out", required=True)
             p.add_argument("--socket-only", action="store_true")
@@ -830,10 +919,10 @@ def main(argv=None):
     sr.stop_on_signals()
     app = os.path.realpath(args.app)
     if args.command == "key":
-        inputs = key_inputs(sr.tag_of_app(app), args.workspaces)
+        inputs = key_inputs(getattr(args, "tag", None) or sr.tag_of_app(app), args.workspaces)
         out = {"key": fixture_key(inputs), "inputs": inputs, "counts": plan_counts(args.workspaces)}
     elif args.command == "ensure":
-        out = ensure(app, args.workspaces, threads=args.threads, rebuild=args.rebuild)
+        out = ensure(app, args.workspaces, threads=args.threads, rebuild=args.rebuild, tag=args.tag)
     elif args.command == "install":
         out = prepare(app, args.workspaces, threads=args.threads)
     elif args.command == "uninstall":

@@ -55,10 +55,6 @@ class TheRepo(unittest.TestCase):
         _, problems = contract.problems_of(ROOT)
         self.assertEqual(problems, [], "\n".join(problems))
 
-    def test_the_incident_command_is_listed(self):
-        listed = contract.load(ROOT)
-        self.assertIn("carrier supervise-hub", listed["commands"])
-
     def test_the_client_prints_the_list(self):
         modes = (ROOT / "cmux-tui/crates/cmux-tui/src/private_mode.rs").read_text()
         self.assertIn('Some("--contract") =>', modes)

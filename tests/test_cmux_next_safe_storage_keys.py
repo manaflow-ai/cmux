@@ -12,10 +12,12 @@ Run: python3 tests/test_cmux_next_safe_storage_keys.py
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -98,12 +100,102 @@ def feed(folder: Path, source: str) -> Path:
     return folder
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class SafeStorageKeyCheckTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is SafeStorageKeyCheckTests:
+            _ensure_fork_pool()
+
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = Repo(Path(self.tmp.name))
 
     def tearDown(self) -> None:
+        if not hasattr(self, "tmp"):
+            return
         self.tmp.cleanup()
 
     def assertKept(self, head: str, live: str) -> None:
@@ -118,17 +210,20 @@ class SafeStorageKeyCheckTests(unittest.TestCase):
         for reason in reasons:
             self.assertIn(reason, result.stdout)
 
+    @_fork_case("SafeStorageKeyCheckTests")
     def test_the_first_guarded_nightly_after_todays_live_one_is_kept(self) -> None:
         # Live today: Chromium 159 with CrProductDirName set, no key list, so it reads and writes v10 only.
         live = self.repo.build(keys=None)
         head = self.repo.build(keys=[V10, V11])
         self.assertKept(head, live)
 
+    @_fork_case("SafeStorageKeyCheckTests")
     def test_a_nightly_that_keeps_the_same_keys_is_kept(self) -> None:
         live = self.repo.build(keys=[V10, V11])
         head = self.repo.build(keys=[V10, V11])
         self.assertKept(head, live)
 
+    @_fork_case("SafeStorageKeyCheckTests")
     def test_going_back_to_a_cef_159_build_without_crproductdirname_is_refused(self) -> None:
         # #75865's builds used v11 and could not read v10: an update from one of them is kept (the guarded build
         # knows v11), but this build's v10 data would be lost going back to it.
@@ -136,11 +231,13 @@ class SafeStorageKeyCheckTests(unittest.TestCase):
         head = self.repo.build(keys=[V10, V11])
         self.assertRefused(head, live, "rollback:", "uses v10")
 
+    @_fork_case("SafeStorageKeyCheckTests")
     def test_a_new_key_its_chromium_uses_at_once_is_refused(self) -> None:
         live = self.repo.build(keys=[V10, V11])
         head = self.repo.build(chromium="160.0.1.0", keys=[V10, V11, V12], shipped="v12")
         self.assertRefused(head, live, "rollback:", "uses v12", "first")
 
+    @_fork_case("SafeStorageKeyCheckTests")
     def test_a_new_key_shipped_in_two_nightlies_is_kept(self) -> None:
         live = self.repo.build(keys=[V10, V11])
         learns = self.repo.build(keys=[V10, V11, V12])  # knows v12, its Chromium still uses v10
@@ -148,37 +245,44 @@ class SafeStorageKeyCheckTests(unittest.TestCase):
         uses = self.repo.build(chromium="160.0.1.0", keys=[V10, V11, V12], shipped="v12")
         self.assertKept(uses, learns)
 
+    @_fork_case("SafeStorageKeyCheckTests")
     def test_dropping_a_key_is_refused(self) -> None:
         live = self.repo.build(keys=[V10, V11])
         head = self.repo.build(keys=[V10])
         self.assertRefused(head, live, "update:", "under v11", "does not know that key")
 
+    @_fork_case("SafeStorageKeyCheckTests")
     def test_changing_a_salt_is_refused(self) -> None:
         live = self.repo.build(keys=[V10, V11])
         head = self.repo.build(keys=[V10, {"tag": "v11", "salt": "paprika"}])
         self.assertRefused(head, live, "update:", "under v11", "'paprika'")
 
+    @_fork_case("SafeStorageKeyCheckTests")
     def test_a_chromium_roll_nobody_checked_is_refused(self) -> None:
         live = self.repo.build(keys=[V10, V11])
         head = self.repo.build(chromium="160.0.1.0", keys=[V10, V11], verified=159)
         self.assertRefused(head, live, "ships Chromium 160.0.1.0", "verified_chromium_major")
 
+    @_fork_case("SafeStorageKeyCheckTests")
     def test_losing_crproductdirname_moves_to_a_key_the_live_nightly_knows(self) -> None:
         # Chromium then uses v11; the guarded build moves everything to v11 and the live one moves it back.
         live = self.repo.build(keys=[V10, V11])
         head = self.repo.build(product_dir_name=None, keys=[V10, V11])
         self.assertKept(head, live)
 
+    @_fork_case("SafeStorageKeyCheckTests")
     def test_a_build_without_a_key_list_is_refused(self) -> None:
         live = self.repo.build(keys=[V10, V11])
         head = self.repo.build(keys=None)
         self.assertRefused(head, live, "has no scripts/cmux-next/safe-storage-keys.json")
 
+    @_fork_case("SafeStorageKeyCheckTests")
     def test_a_commit_it_cannot_read_fails_closed(self) -> None:
         head = self.repo.build(keys=[V10, V11])
         result = self.repo.check(head, "0" * 40)
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
 
+    @_fork_case("SafeStorageKeyCheckTests")
     def test_this_repo_s_key_list_is_kept_against_itself(self) -> None:
         listed = json.loads(KEYS.read_text(encoding="utf-8"))
         self.assertIn(listed["shipped_key"], {key["tag"] for key in listed["keys"]})
@@ -192,13 +296,23 @@ class SafeStorageKeyCheckTests(unittest.TestCase):
 class NightlyStepTests(unittest.TestCase):
     """`safe_storage_keys.py nightly`, the step nightly.yml decide runs last on nightly-next."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is NightlyStepTests:
+            _ensure_fork_pool()
+
+
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = Repo(Path(self.tmp.name) / "repo")
         self.feeds = Path(self.tmp.name) / "feed"
         self.summary = Path(self.tmp.name) / "summary.md"
 
     def tearDown(self) -> None:
+        if not hasattr(self, "tmp"):
+            return
         self.tmp.cleanup()
 
     def run_step(self, head: str, live_in_feed: str | None = None, published: str = "") -> subprocess.CompletedProcess:
@@ -208,6 +322,7 @@ class NightlyStepTests(unittest.TestCase):
             env["NIGHTLY_NEXT_FEED_BASE"] = str(feed(self.feeds, live_in_feed)) + "/"
         return self.repo.nightly(**env)
 
+    @_fork_case("NightlyStepTests")
     def test_the_live_feed_names_the_commit_people_run(self) -> None:
         # The feed's newest item is a CEF 159 build without CrProductDirName (v11 only); decide's published commit
         # would be kept. The step must compare with the feed's, and refuse.
@@ -219,6 +334,7 @@ class NightlyStepTests(unittest.TestCase):
         self.assertIn("rollback:", result.stdout)
         self.assertIn(risky[:12], self.summary.read_text(encoding="utf-8"))
 
+    @_fork_case("NightlyStepTests")
     def test_a_safe_update_builds(self) -> None:
         live = self.repo.build(keys=None)
         head = self.repo.build(keys=[V10, V11])
@@ -226,6 +342,7 @@ class NightlyStepTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Kept:", self.summary.read_text(encoding="utf-8"))
 
+    @_fork_case("NightlyStepTests")
     def test_an_unreadable_feed_falls_back_to_the_published_commit(self) -> None:
         live = self.repo.build(keys=[V10, V11])
         head = self.repo.build(keys=[V10])
@@ -236,18 +353,22 @@ class NightlyStepTests(unittest.TestCase):
         self.assertIn("could not read the live feed's commit", result.stdout)
         self.assertIn("update:", result.stdout)
 
+    @_fork_case("NightlyStepTests")
     def test_it_fails_closed_when_it_cannot_tell(self) -> None:
         head = self.repo.build(keys=[V10, V11])
         for env, says in (
             ({"HEAD_SHA": ""}, "decide named no commit to build"),
             ({"HEAD_SHA": head, "FEEDS": "appcast-arm64.xml", "NIGHTLY_NEXT_FEED_BASE": str(self.feeds / "missing")},
              "cannot tell which nightly people run now"),
-            ({"HEAD_SHA": head, "PUBLISHED_SHA": "1" * 40}, "could not fetch"),
+            ({"HEAD_SHA": head, "PUBLISHED_SHA": "1" * 40, "SAFE_STORAGE_FETCH_TRIES": "1"}, "could not fetch"),
         ):
             with self.subTest(says=says):
                 result = self.repo.nightly(**env)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(says, result.stdout)
+
+
+_FORK_CLASSES.update({"SafeStorageKeyCheckTests": SafeStorageKeyCheckTests, "NightlyStepTests": NightlyStepTests})
 
 
 if __name__ == "__main__":

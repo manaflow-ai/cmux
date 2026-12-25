@@ -1,0 +1,15 @@
+{
+  "id": "chat-top-load-earlier",
+  "title": "The top of a chat's loaded history is never a dead end: with older turns on the Mac and nothing reading them (after Jump to top, after a failed page), the edge offers Load earlier messages, and a tap reads the page before",
+  "source": ["report:aziz-2026-12-17"],
+  "kit": ["CmuxMobileAgentChatTests/ChatJumpToTopOlderPageTests"],
+  "ui": ["ChatTopLoadEarlierUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatEdgeSpinners.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+    "cmux-next-ios/UITests/ChatTopLoadEarlierUITests.swift"
+  ]
+}

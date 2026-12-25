@@ -310,6 +310,13 @@ public final class SidebarSessionTree {
         }
     }
 
+    /// The subset of `selection` kept visible while `showsStarted` is off, without copying `SidebarSessionTreeState`.
+    public func keptStarted(_ selection: Set<WorkspaceID>) -> Set<WorkspaceID> {
+        let hides = !showsStarted
+        guard let live = state, hides, !selection.isEmpty, !live.parents.isEmpty else { return [] }
+        return selection.filter { live.parents[$0] != nil }
+    }
+
     /// Folds or opens the subtree under `id`. `folded`: whether its row draws it folded now (a
     /// parent below the top level starts folded); nil reads the user's own fold.
     public func toggle(_ id: WorkspaceID, folded: Bool? = nil) {

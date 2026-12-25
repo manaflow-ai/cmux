@@ -1,7 +1,7 @@
 //! A second account of a subscription CLI (Leo, 2026-10-19: "two Claude, two
 //! ChatGPT"). A direct-subscription route may name an account home: the CLI's
 //! own config folder for one login (`CLAUDE_CONFIG_DIR` for Claude Code,
-//! `CODEX_HOME` for Codex). A chat bound to the route runs its harness with
+//! `CODEX_HOME` for Codex, `GEMINI_HOME` for Antigravity). A chat bound to the route runs its harness with
 //! that folder, so it uses that login and no other; the CLI's own
 //! `claude auth login` / `codex login` with the same variable signs it in.
 //! No token is ever read or stored here: the folder is the CLI's.
@@ -21,7 +21,74 @@ pub fn home_var(family: &str) -> Option<&'static str> {
     match family {
         "claude" => Some("CLAUDE_CONFIG_DIR"),
         "codex" => Some("CODEX_HOME"),
+        "antigravity" => Some("GEMINI_HOME"),
         _ => None,
+    }
+}
+
+/// Built-in CLI login route ID for `family`, if the CLI has one.
+pub(crate) fn builtin_login_route_id(family: &str) -> Option<&'static str> {
+    match family {
+        "codex" => Some(crate::routes::CODEX_LOGIN_ROUTE_ID),
+        "claude" => Some(crate::routes::CLAUDE_LOGIN_ROUTE_ID),
+        "antigravity" => Some(crate::routes::ANTIGRAVITY_LOGIN_ROUTE_ID),
+        _ => None,
+    }
+}
+
+/// Family of a built-in CLI login route ID.
+fn builtin_login_family(id: &str) -> Option<&'static str> {
+    match id {
+        crate::routes::CODEX_LOGIN_ROUTE_ID => Some("codex"),
+        crate::routes::CLAUDE_LOGIN_ROUTE_ID => Some("claude"),
+        crate::routes::ANTIGRAVITY_LOGIN_ROUTE_ID => Some("antigravity"),
+        _ => None,
+    }
+}
+
+/// Built-in CLI login route IDs that cannot be removed or cleaned up on disk.
+pub(crate) fn is_builtin_login_route_id(id: &str) -> bool {
+    builtin_login_family(id).is_some()
+}
+
+/// Whether `family`'s login files inside `home` currently indicate a signed-in account.
+pub(crate) fn home_signed_in(family: &str, home: &Path) -> bool {
+    match family {
+        "codex" => {
+            crate::agent_login::signed_in_at(crate::agent_login::Agent::Codex, home)
+                || crate::agent_login::account::codex_login(home).signed_in
+        }
+        "claude" => {
+            crate::agent_login::signed_in_at(crate::agent_login::Agent::Claude, home)
+                || crate::agent_login::account::claude_login(Some(home)).signed_in
+        }
+        "antigravity" => {
+            crate::agent_login::signed_in_at(crate::agent_login::Agent::Antigravity, home)
+                || crate::server::accounts::antigravity_login(Some(home)).signed_in
+        }
+        _ => true,
+    }
+}
+
+/// `agy acp` reads its OAuth token from `--gemini-dir` rather than `GEMINI_HOME`, so when a
+/// route or session pins `GEMINI_HOME` to an isolated account home, append `--gemini-dir`.
+pub(crate) fn apply_antigravity_gemini_dir(
+    family: &str,
+    env: &BTreeMap<String, String>,
+    args: &mut Vec<String>,
+) {
+    if family == "antigravity"
+        && args.first().map(String::as_str) == Some("acp")
+        && let Some(gemini_dir) = env.get("GEMINI_HOME").filter(|v| !v.is_empty())
+        && !args.iter().any(|arg| {
+            arg == "--gemini-dir"
+                || arg.starts_with("--gemini-dir=")
+                || arg == "--gemini_dir"
+                || arg.starts_with("--gemini_dir=")
+        })
+    {
+        args.push("--gemini-dir".to_owned());
+        args.push(gemini_dir.clone());
     }
 }
 
@@ -35,6 +102,17 @@ pub(crate) fn login_command(
     let home = home.display().to_string();
     let safe = home.chars().all(|c| c.is_ascii_alphanumeric() || "/._-~".contains(c));
     let home = if safe { home } else { format!("'{}'", home.replace('\'', r"'\''")) };
+    // agy ignores the environment setting alone. The built-in terminal sign-in must
+    // use the same store as account/sign_in and the chat launch, and keep its token in that
+    // store's file, never the person's keychain (agent_login/antigravity_home.rs).
+    if var == "GEMINI_HOME"
+        && command.starts_with("agy acp")
+        && !command.contains("--gemini-dir")
+        && !command.contains("--gemini_dir")
+    {
+        let (tokens, on) = crate::agent_login::antigravity_home::FILE_TOKENS;
+        return Some(format!("{var}={home} {tokens}={on} {command} --gemini-dir {home}"));
+    }
     Some(format!("{var}={home} {command}"))
 }
 
@@ -88,7 +166,7 @@ pub fn validate(file: &RouteFile) -> Result<(), RouteError> {
     }
     if !matches!(file.families.as_slice(), [family] if home_var(family).is_some()) {
         return Err(RouteError::BadParams(
-            "a route with accountHome serves one family: claude or codex".into(),
+            "a route with accountHome serves one family: claude, codex or antigravity".into(),
         ));
     }
     if !Path::new(home).is_absolute()
@@ -99,7 +177,7 @@ pub fn validate(file: &RouteFile) -> Result<(), RouteError> {
         return Err(RouteError::BadParams(format!("accountHome {home:?} is not an absolute path")));
     }
     // The CLI's own folder is its default login, never a second account.
-    let default = [".claude", ".codex"].map(|d| dirs::home_dir().map(|h| h.join(d)));
+    let default = [".claude", ".codex", ".gemini"].map(|d| dirs::home_dir().map(|h| h.join(d)));
     if default.iter().flatten().any(|d| d == Path::new(home)) {
         return Err(RouteError::BadParams(format!(
             "accountHome {home:?} is the CLI's own folder; pick a new folder for another account"
@@ -273,8 +351,19 @@ pub fn current_home(
     env.get(var).map(PathBuf::from)
 }
 
+const ACCOUNT_HOME_MISMATCH: &str =
+    "This chat's conversation belongs to another account. Start a new chat to use this one.";
+
+fn shares_with_builtin_default(current: &Path, family: &str) -> bool {
+    family == "codex"
+        && crate::route_shadow::codex_base()
+            .is_some_and(|base| crate::route_shadow::shares_conversations(current, &base))
+}
+
 /// A chat whose conversation has a home may move to a route with no account
-/// home (its folder stays) or with that same home, never to another one.
+/// home (its folder stays, e.g. a proxy or API key) or with that same home,
+/// never to another isolated account home or back to a built-in CLI login
+/// whose conversation store is separate from `current`.
 pub fn switch_allowed(current: Option<&Path>, to: &Route) -> Result<(), RouteError> {
     let shared = |home: &Path| {
         let from = current
@@ -283,11 +372,77 @@ pub fn switch_allowed(current: Option<&Path>, to: &Route) -> Result<(), RouteErr
         from.is_some_and(|from| crate::route_shadow::shares_conversations(&from, home))
     };
     match to.file.account_home.as_deref().map(Path::new) {
-        Some(home) if Some(home) != current && !shared(home) => Err(RouteError::BadParams(
-            "This chat's conversation belongs to another account. Start a new chat to use this one."
-                .into(),
-        )),
+        Some(home) if Some(home) != current && !shared(home) => {
+            Err(RouteError::AccountHomeMismatch(ACCOUNT_HOME_MISMATCH.into()))
+        }
+        None if current.is_some() => {
+            if let Some(cur) = current
+                && let Some(family) = builtin_login_family(&to.id)
+                && !shares_with_builtin_default(cur, family)
+            {
+                Err(RouteError::AccountHomeMismatch(ACCOUNT_HOME_MISMATCH.into()))
+            } else {
+                Ok(())
+            }
+        }
         _ => Ok(()),
+    }
+}
+
+/// Moving a started chat from an isolated account home back to its family's
+/// built-in CLI login (`routeId: null`) cannot resume in place unless the two
+/// homes share conversations (Codex shadow homes).
+pub fn switch_to_default_allowed(current: Option<&Path>, family: &str) -> Result<(), RouteError> {
+    if let Some(cur) = current
+        && home_var(family).is_some()
+        && !shares_with_builtin_default(cur, family)
+    {
+        return Err(RouteError::AccountHomeMismatch(ACCOUNT_HOME_MISMATCH.into()));
+    }
+    Ok(())
+}
+
+/// Validates and resolves the target route binding for a live fork switching
+/// accounts (`session/fork` with `_meta.acpmux.routeId`). `None` selects the
+/// family's built-in CLI login route when one exists so a family default does
+/// not override the fork.
+pub(crate) fn resolve_fork_route(
+    dir: Option<&Path>,
+    state: &Path,
+    family: &str,
+    profile: &crate::config::HarnessProfile,
+    requested: Option<&str>,
+) -> Result<Option<String>, RouteError> {
+    match requested {
+        Some(id) => {
+            let found = crate::routes::find(dir, id)?;
+            if found.file.disabled {
+                return Err(RouteError::BadParams(format!(
+                    "{} is turned off: turn it on before switching to it",
+                    found.id
+                )));
+            }
+            if !found.serves(family) {
+                return Err(RouteError::BadParams(format!(
+                    "route {id} does not serve the {family} harness"
+                )));
+            }
+            found.check_local_harness(Some(profile))?;
+            let _ = crate::routes::env_for(&found, family, state)?;
+            Ok(Some(id.to_owned()))
+        }
+        None => {
+            let builtin = builtin_login_route_id(family);
+            if let Some(id) = builtin
+                && let Ok(found) = crate::routes::find(dir, id)
+                && found.file.disabled
+            {
+                return Err(RouteError::BadParams(format!(
+                    "{id} is turned off: turn it on before switching to it"
+                )));
+            }
+            Ok(builtin.map(str::to_owned))
+        }
     }
 }
 

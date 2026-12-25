@@ -53,7 +53,7 @@ final class HomeChiefPictureCropPanel {
 final class HomeChiefPictureCropView: NSView {
     let canvas: HomeChiefPictureCropCanvas
     private let slider = NSSlider(value: 1, minValue: 1, maxValue: Double(HomeChiefPictureCrop.maximumZoom), target: nil, action: nil)
-    /// The saved picture, or nil for Cancel (and for a picture that could not be drawn).
+    /// The saved picture, or nil for Cancel.
     var onDone: (ChiefAvatarPicture?) -> Void = { _ in }
 
     init(image: CGImage) {
@@ -95,17 +95,27 @@ final class HomeChiefPictureCropView: NSView {
     }
 
     @objc private func cancelled() {
+        guard !saving else { return }
         onDone(nil)
     }
 
-    @objc func saved() {
-        guard !saving else { return }
+    @objc func saved() { _ = save() }
+
+    func save() -> Task<Void, Never>? {
+        guard !saving else { return nil }
         saving = true
         // The 512 px PNG encodes off the main thread (hang-watch 3cbda935f7: a main-thread PNG encode hung NIGHTLY 2.1 s).
         let crop = canvas.crop, image = canvas.image
-        Task { [weak self] in
+        // task-owner: one crop, finished before submitting the registry write
+        return Task { [weak self] in
             let picture = await Task.detached(priority: .userInitiated) { try? crop.render(image) }.value
-            self?.onDone(picture)
+            guard let self, !Task.isCancelled else { return }
+            guard let picture else {
+                saving = false
+                NSSound.beep()
+                return
+            }
+            onDone(picture)
         }
     }
 

@@ -112,9 +112,8 @@ test("a running turn folds no run, before a steer, after it and after more calls
     for (const entry of runsOf(shaped)) expect(drawn(entry)).not.toMatch(/Ran \d+ commands, read/);
   }
   const text = drawn(runsOf(live(going)).find((entry) => entry.id === "t-1")!);
-  // ToolRows uses the catalog keys in this server-rendered fixture (the pane supplies their
-  // localized values). Keep checking the rendered calls and locations without coupling this test
-  // to a particular locale's prose.
+  // ToolRows uses the catalog keys in this server-rendered fixture. Keep checking the rendered
+  // calls and locations without coupling this test to a particular locale's prose.
   for (const step of [
     "command.searched",
     "command.git.log",
@@ -122,8 +121,9 @@ test("a running turn folds no run, before a steer, after it and after more calls
     "command.read",
     "src/toolGroups.ts",
     "command.git.status",
-  ])
+  ]) {
     expect(text).toContain(step);
+  }
 });
 
 test("a steer changes nothing drawn above it", () => {

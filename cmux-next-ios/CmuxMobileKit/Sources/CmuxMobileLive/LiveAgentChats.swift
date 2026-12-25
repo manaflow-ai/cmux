@@ -45,6 +45,20 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         return Self.chatPage(reply)
     }
 
+    /// What the hub already holds of the list (`AcpmuxHub+ListDisk.swift` `heldChats`): the Chats
+    /// list starts from it, so it never shows a row the phone has since learned is gone or renamed.
+    public func heldAgentChats(on macID: String) -> AgentChatsHeld? {
+        guard canManage(on: macID), let held = acpmux?.heldChats(limit: Self.chatPageSize) else { return nil }
+        return AgentChatsHeld(chats: held.rows.map(Self.listing), complete: held.complete)
+    }
+
+    /// The hub's row of a chat as a listed chat, read as ``listing(_:)`` reads a page's row.
+    nonisolated static func listing(_ session: AcpmuxSession) -> AgentChatListing {
+        AgentChatListing(id: session.id, title: (session.title ?? session.lastPrompt).map { String($0.prefix(200)) },
+                         harness: session.harness, cwd: session.cwd, status: session.status, updatedAt: session.updatedAt,
+                         archived: session.archived, lastPrompt: session.lastPrompt.map { String($0.prefix(500)) })
+    }
+
     /// The Chats list while it is open (CHATS-LIVE): the hub's `listRevision`, which moves on each
     /// chat acpmux tells this phone about (`_acpmux/session_changed`, a follow, a page).
     public func agentChatsRevision(on macID: String) -> Int {
@@ -287,9 +301,10 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
     }
 
     private func listedTab(_ id: String, workspace: String) async throws -> WorkspaceTab {
+        // Listed already (the Mac's change event came before its reply): no list round trip.
+        if let tree = sync.tree, let tab = Self.listed(id, in: workspace, tree: tree) { return tab }
         let tree = try await sync.listNow()
-        guard let tab = tree.workspaces.first(where: { $0.id == workspace })?.tabs.first(where: { $0.id == id })
-            ?? tree.workspaces.first(where: { $0.tabStubs.contains { $0.id == id } })?.tabs.first(where: { $0.id == id }) else {
+        guard let tab = Self.listed(id, in: workspace, tree: tree) else {
             throw WorkspaceCreationError("The new tab didn't appear on the Mac")
         }
         return tab

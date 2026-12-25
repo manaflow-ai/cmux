@@ -23,9 +23,21 @@ function ensureCrossContextListeners() {
       if ((event.data as { type?: unknown } | undefined)?.type === "changed") notifyLocalListeners();
     });
   }
-  scope.addEventListener?.("storage", (event: StorageEvent) => {
-    if (event.key === storageKey) notifyLocalListeners();
-  });
+  scope.addEventListener?.("storage", onStorage);
+}
+
+function onStorage(event: StorageEvent) {
+  if (event.key === storageKey) notifyLocalListeners();
+}
+
+/// Takes down the cross-context listeners and every subscriber (tests: the leak detector fails a file
+/// that leaves its "storage" listener on globalThis). The next subscribe or notify sets them up again.
+export function resetHarnessHealthForTests() {
+  listeners.clear();
+  channel?.close();
+  channel = undefined;
+  if (crossContextReady) globalThis.removeEventListener?.("storage", onStorage as EventListener);
+  crossContextReady = false;
 }
 
 export function subscribeHarnessHealth(listener: HarnessHealthListener): () => void {

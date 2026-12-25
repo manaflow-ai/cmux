@@ -11,12 +11,12 @@
 //!   ruled out for that reason).
 //! - [`cdc`]: content-defined chunk boundaries (a gear hash, FastCDC's normalized masks), so an edit or
 //!   a re-encode that shifts bytes keeps the unchanged chunks' ids.
-//! - [`seal`]: a chunk sealed with ChaCha20-Poly1305 under the pair's seal key. Opening checks the id
-//!   again, so a cache, a relay or a disk that returns other bytes is caught.
+//! - `seal` (`seal`): a chunk sealed with ChaCha20-Poly1305 under the pair's seal key. Opening checks
+//!   the id again, so a cache, a relay or a disk that returns other bytes is caught.
 //! - [`Manifest`]: a bundle's chunk list and root id, in a compact binary form.
-//! - [`sync`]: the have/want exchange, sans-io: the sender offers the manifest, the receiver answers
-//!   with a bitmap of the chunks it lacks, and only those cross. A bundle the far end already holds
-//!   costs one round trip and no chunk bytes.
+//! - `sync` (`seal`): the have/want exchange, sans-io: the sender offers the manifest, the receiver
+//!   answers with a bitmap of the chunks it lacks, and only those cross. A bundle the far end already
+//!   holds costs one round trip and no chunk bytes.
 //! - [`store`]: where sealed chunks live (memory, a directory); a store only ever holds ciphertext.
 //!
 //! Every wire form starts with a version byte; a decoder refuses a version it does not know with
@@ -26,8 +26,10 @@ pub mod cdc;
 mod error;
 mod key;
 mod manifest;
+#[cfg(feature = "seal")]
 pub mod seal;
 pub mod store;
+#[cfg(feature = "seal")]
 pub mod sync;
 
 pub use error::{Error, Result};

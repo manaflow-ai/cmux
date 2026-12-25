@@ -53,6 +53,7 @@
     {"id": "integrationsHub", "note": "Settings > Integrations: the integrations hub (cmux platform /v1/hub): linked Stripe and GitHub accounts with Remove, Link Stripe (a pasted restricted key) and Link GitHub, the approvals waiting for the person with Allow, Deny and Don't ask again, the rules with Add and Remove, the pause switch and recent audit rows; `cmux.settings.hub.*`, from the bundled `cmux hub overview --json` (cmux-tui cli/hub.rs shapes every string). An approval is answered only here, never by the CLI. Deep link: #/settings/integrations."},
     {"id": "automationsCloud", "note": "Settings > Automations: cloud automations (cmux platform /v1/automations): the list with each trigger, last run and on/off switch, the form (a GitHub event on a repository, a webhook whose URL and secret show once, or a schedule; condition rows; the agent's repository, branch template, harness and prompt template with a preview against a sample event; limits), the run log and the template gallery; `cmux.settings.autocloud.*`, from the bundled `cmux autocloud overview --json` (cmux-tui cli/autocloud.rs shapes every string and checks every spec). Deep link: #/settings/automations."},
     {"id": "models", "note": "Settings > Models orders Mac connections, controls spread usage and manages organization connections."},
+    {"id": "helperApps", "note": "Settings > Extensions > Helper Apps: the helpers a person opens in a pane (any-content panes), the sample helper cmux carries first, then each added one, with Open (a new tab of the focused pane) and Remove; `cmux.settings.helpers.list` and `.run` forward to `remoteLayer.helpers.openable`, `remoteLayer.open {helper}` and `remoteLayer.helpers.remove`. Deep link: #/settings/extensions?focus=card.helperApps."},
     {"id": "extensions", "note": "Settings > Extensions: each installed extension's own settings from its manifest's `settings` schema, one group per extension; `cmux.settings.extensions.list` and `.set` (ExtensionSettingsPageRoute) send the daemon's `apps.settings.list` and `apps.settings.set` on the app's own connection."}
   ],
   "section_actions": {
@@ -81,6 +82,7 @@
           "symbol": "gearshape",
           "note": "General holds the app itself: windows, quitting, history and housekeeping. The sidebar, tabs and panes, the New Tab page, the viewers and chats each have their own page (settings overhaul, 2026-11-07).",
           "groups": [
+            {"title": {"key": "settings.pageGroup.workflow", "text": "Workflow"}, "note": "Work style first (GUI or Terminals: what Cmd-T and Cmd-N open), so the first run's choice is easy to find again (Lucas 2026-12-16).", "keys": ["tabs.newTabTemplate"]},
             {"group": "settings.group.language"},
             {"group": "settings.group.window"},
             {"group": "settings.group.quit"},
@@ -360,7 +362,7 @@
             {"title": {"key": "settings.pageGroup.chatText", "text": "Chat Text"}, "keys": [
               "agentPane.display.font.ui", "agentPane.display.font.uiFamily", "agentPane.display.font.preset", "agentPane.display.font.proseFamily",
               "agentPane.display.font.faces", "agentPane.display.font.size", "agentPane.display.font.lineHeight",
-              "agentPane.display.code.family", "agentPane.display.code.scale"
+              "agentPane.display.code.family", "agentPane.display.code.scale", "agentPane.display.code.harmonizedColor"
             ]},
             {"title": {"key": "settings.pageGroup.messageBox", "text": "Message Box"}, "keys": [
               "agentPane.showContextUsage", "agentPane.composerRing", "agentPane.showDictation", "agentPane.dictationSource", "agentPane.dictationShortcut", "agentPane.spellChecking",
@@ -551,7 +553,7 @@
           "symbol": "plus.square",
           "groups": [
             {"title": {"key": "settings.pageGroup.newTabPage", "text": "New Tab Page"}, "keys": [
-              "tabs.newTabTemplate", "tabs.newTabClock.show", "tabs.newTabClock.font", "tabs.newTabClock.weight", "tabs.newTabClock.color", "tabs.newTabClock.date", "tabs.newTabApp", "tabs.nativeNewTabPage", "sidebar.showChats", "tabs.newTabNowPlaying"
+              "tabs.newTabClock.show", "tabs.newTabClock.font", "tabs.newTabClock.weight", "tabs.newTabClock.color", "tabs.newTabClock.date", "tabs.newTabApp", "tabs.nativeNewTabPage", "sidebar.showChats", "tabs.newTabNowPlaying"
             ]}
           ]
         },
@@ -589,7 +591,8 @@
           "symbol": "puzzlepiece.extension",
           "note": "Each installed extension's own settings, drawn from its manifest's `settings` schema (apps.settings.list); a change reaches the running extension at once (settings.changed).",
           "groups": [],
-          "lead": ["extensions"]
+          "lead": ["extensions"],
+          "trail": ["helperApps"]
         },
         {
           "id": "keys",
@@ -644,6 +647,7 @@
             {"group": "settings.group.anonymousTelemetry", "note": "Opt-in crash reports and product analytics (`sendAnonymousTelemetry`)."},
             {"group": "settings.group.hangReports"},
             {"group": "settings.group.usagePatterns", "note": "Opt-in local usage patterns (cmux-usage-patterns); `cmux usage-patterns` reads them."},
+            {"group": "settings.group.helpers", "note": "Trust requirements for remote layer helper processes."},
             {"group": "settings.group.sshLinks", "note": "The hosts an ssh:// link from another app reaches without asking (ExternalLinkGate)."}
           ],
           "actions": ["home"],
@@ -675,7 +679,7 @@
               "experiments.appFontChrome", "experiments.glassToolbarGroups", "experiments.paletteV2", "experiments.palettePreview", "experiments.hoverLook", "experiments.seeThroughDock", "experiments.agentBadges", "experiments.agentBadgesBeam", "experiments.terminalAgentMark", "experiments.menuStyleV2", "experiments.menuRowStates", "experiments.toastsV2", "experiments.quietToasts", "experiments.themedPrompts", "experiments.toastGlass", "experiments.attachmentTypeIcons"
             ]},
             {"title": {"key": "settings.pageGroup.experimentsChat", "text": "Experiments: Chat"}, "keys": [
-              "experiments.composerButtonsVisible", "experiments.startedTaskTitleChip", "experiments.composerV2", "experiments.composerCustomizer", "experiments.writtenHTMLOpenBeside", "experiments.transcriptWorkLog", "experiments.composerHatGroups", "experiments.chatWidgets", "experiments.expandedEditsEstimate", "experiments.chatInstantUnderLoad", "experiments.eventsAsToolCalls", "experiments.threadMinimapRestReveal", "experiments.foldSummaryCounts", "experiments.compactionThresholdInsight"
+              "experiments.composerButtonsVisible", "experiments.startedTaskTitleChip", "experiments.composerV2", "experiments.composerCustomizer", "experiments.writtenHTMLOpenBeside", "experiments.transcriptWorkLog", "experiments.composerHatGroups", "experiments.chatWidgets", "experiments.expandedEditsEstimate", "experiments.chatInstantUnderLoad", "experiments.eventsAsToolCalls", "experiments.threadMinimapRestReveal", "experiments.foldSummaryCounts", "experiments.compactionThresholdInsight", "experiments.fileLanguageIcons", "experiments.keepRunningCount"
             ]},
             {"group": "settings.group.appearanceTuning"}
           ]

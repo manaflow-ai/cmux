@@ -188,6 +188,11 @@ struct RttEstimator {
     /// cmux patch: the route changed and no round trip was measured on the
     /// new one yet ([`RttEstimator::on_path_change`]).
     unknown_route: bool,
+    /// cmux patch: a retransmission timer fired while `timestamp` was set.
+    outlived_timer: bool,
+    /// cmux patch: the round trip an ACK gave for data a timer had resent: the
+    /// first copy's if the timer was spurious ([`RttEstimator::on_spurious`]).
+    ambiguous: Option<u32>,
 }
 
 impl Default for RttEstimator {
@@ -204,6 +209,8 @@ impl Default for RttEstimator {
             rto_count: 0,
             latest: None,
             unknown_route: false,
+            outlived_timer: false,
+            ambiguous: None,
         }
     }
 }
@@ -310,9 +317,40 @@ impl RttEstimator {
         if let Some((sent_timestamp, sent_seq)) = self.timestamp
             && seq >= sent_seq
         {
-            self.sample((timestamp - sent_timestamp).total_millis() as u32);
+            let rtt = (timestamp - sent_timestamp).total_millis() as u32;
             self.timestamp = None;
+            // Karn: the ACK may be for the copy a timer sent.
+            self.ambiguous = core::mem::take(&mut self.outlived_timer).then_some(rtt);
+            if self.ambiguous.is_none() {
+                self.sample(rtt);
+            }
         }
+    }
+
+    /// cmux patch: a retransmission timer (tail-loss probe or RTO) fired. The
+    /// sample in progress is kept for [`RttEstimator::on_spurious`].
+    fn on_timer(&mut self) {
+        self.outlived_timer = self.timestamp.is_some();
+    }
+
+    /// cmux patch: the peer reported the copy a timer sent as a duplicate
+    /// (DSACK, RFC 2883), so the first copy arrived and the ACK timed it: the
+    /// timer was early. The estimate starts over from that round trip, as the
+    /// Eifel response starts the RTO over after a spurious timeout (RFC 4015
+    /// 3.1). Without it a round trip that grew past the timers on the same
+    /// route (4 ms to 300 ms) was never measured again: every segment was
+    /// resent before its ACK, and Karn's rule dropped every sample. True when
+    /// the estimate started over.
+    fn on_spurious(&mut self) -> bool {
+        let Some(rtt) = self.ambiguous.take() else {
+            return false;
+        };
+        let longer = !self.have_measurement || rtt > self.srtt;
+        if longer {
+            self.have_measurement = false;
+            self.sample(rtt);
+        }
+        longer
     }
 
     fn on_rto(&mut self) {
@@ -353,6 +391,7 @@ impl RttEstimator {
             tcp_trace!("rtte: abort sampling due to retransmit");
         }
         self.timestamp = None;
+        self.outlived_timer = false;
     }
 }
 
@@ -947,6 +986,10 @@ pub struct Socket<'a> {
     /// cmux patch: the congestion controller as it was before the latest
     /// window cut, and the sequence that cut's episode lasts until.
     window_before_cut: Option<(congestion::AnyController, TcpSeqNumber)>,
+    /// cmux patch: the first unacknowledged octet when a retransmission timer
+    /// last fired, and the controller before an RTO cut its window: restored
+    /// when the peer reports that resend as a duplicate (`process_sack`).
+    timer_resent: Option<(TcpSeqNumber, Option<congestion::AnyController>)>,
 
     /// Duration for Delayed ACK. If None no ACKs will be delayed.
     ack_delay: Option<Duration>,
@@ -1094,6 +1137,7 @@ impl<'a> Socket<'a> {
             path_mss_cap: None,
             repaired_below: None,
             window_before_cut: None,
+            timer_resent: None,
             ack_delay: Some(ACK_DELAY_DEFAULT),
             ack_delay_timer: AckDelayTimer::Idle,
             challenge_ack_timer: Instant::from_secs(0),
@@ -2010,11 +2054,38 @@ impl<'a> Socket<'a> {
         let mut sacked_high = 0;
         // RFC 2883 DSACK: a first block below the cumulative ACK says data
         // arrived twice, so a retransmission was spurious: reorder more.
-        if let Some((_, right)) = repr.sack_ranges[0]
+        if let Some((left, right)) = repr.sack_ranges[0]
             && (right.wrapping_sub(una) as i32) <= 0
-            && self.rack.reo_mult < RACK_REO_MULT_MAX
         {
-            self.rack.reo_mult += 1;
+            if self.rack.reo_mult < RACK_REO_MULT_MAX {
+                self.rack.reo_mult += 1;
+            }
+            // The duplicate is what a timer resent: the timer was early (see
+            // `RttEstimator::on_spurious`), and the window an RTO cut for it
+            // is given back, as Linux undoes a cut on a DSACK.
+            if self
+                .timer_resent
+                .as_ref()
+                .is_some_and(|(head, _)| head.0 as u32 == left)
+            {
+                let longer = self.rtte.on_spurious();
+                if let Some((_, Some(before))) = self.timer_resent.take() {
+                    net_debug!("undoing a window cut: the timeout was spurious");
+                    self.congestion_controller = before;
+                    self.congestion_controller
+                        .inner_mut()
+                        .set_remote_window(self.remote_win_len);
+                    self.window_before_cut = None;
+                }
+                // The round trip grew under the connection: the controller's
+                // model was the shorter path's too, as after a route change
+                // (`route_changed`). BBR kept its 4 ms minimum for ten seconds
+                // on a 300 ms path and its window sat on the floor: ten
+                // segments a round trip.
+                if longer {
+                    self.congestion_controller.inner_mut().on_path_change();
+                }
+            }
         }
         for &(left, right) in repr.sack_ranges.iter().flatten() {
             let start = left.wrapping_sub(una) as usize;
@@ -2246,6 +2317,7 @@ impl<'a> Socket<'a> {
         self.path_mss_cap = None;
         self.repaired_below = None;
         self.window_before_cut = None;
+        self.timer_resent = None;
         self.syn_data_in = false;
         self.syn_data_acked = false;
         self.syn_hold_until = None;
@@ -3291,7 +3363,17 @@ impl<'a> Socket<'a> {
                             TcpControl::None | TcpControl::Psh | TcpControl::Fin
                         )
                     {
-                        return Some(self.ack_reply(ip_repr, repr));
+                        let (mut ip_reply, mut reply) = self.ack_reply(ip_repr, repr);
+                        // cmux patch: RFC 2883 (4): data we already have, all of
+                        // it, is reported as a duplicate in the first block, so
+                        // the sender learns its resend was not needed.
+                        if self.remote_has_sack && segment_end <= window_start {
+                            let [first, second, _] = reply.sack_ranges;
+                            let duplicate = (segment_start.0 as u32, segment_end.0 as u32);
+                            reply.sack_ranges = [Some(duplicate), first, second];
+                            ip_reply.set_payload_len(reply.buffer_len());
+                        }
+                        return Some((ip_reply, reply));
                     }
 
                     return self.challenge_ack_reply(cx, ip_repr, repr);
@@ -3609,11 +3691,18 @@ impl<'a> Socket<'a> {
                     // blocks. Counted, three of them declared the head of the
                     // new data lost and cut the window on a route that had
                     // lost nothing (BBR left startup near its floor).
+                    // The same goes for one that reports a duplicate (DSACK):
+                    // it answers a copy the peer did not need, as those a
+                    // spurious timeout's resent flight draws.
+                    let duplicate = repr.sack_ranges[0].is_some_and(|(_, right)| {
+                        (right.wrapping_sub(ack_number.0 as u32) as i32) <= 0
+                    });
                     let echo = self.sack_active()
-                        && repr.sack_ranges[0].is_none()
-                        && self
-                            .path_change_resent
-                            .is_some_and(|bound| ack_number <= bound);
+                        && (duplicate
+                            || repr.sack_ranges[0].is_none()
+                                && self
+                                    .path_change_resent
+                                    .is_some_and(|bound| ack_number <= bound));
                     if !echo {
                         // Increment duplicate ACK count
                         self.local_rx_dup_acks = self.local_rx_dup_acks.saturating_add(1);
@@ -4079,9 +4168,11 @@ impl<'a> Socket<'a> {
                 // extra time. The timer stays running, so sending the probe does
                 // not restart it.
                 self.timer = Timer::Retransmit { expires_at: rto_at };
-                self.rtte.on_retransmit();
+                self.rtte.on_timer();
+                self.timer_resent = Some((self.local_seq_no, None));
             }
         } else if !self.retransmit_paused && self.timer.should_retransmit(cx.now()) {
+            let rto_fired = matches!(self.timer, Timer::Retransmit { .. });
             if let Timer::Retransmit { .. } = self.timer {
                 // If a retransmit timer expired, we should resend data starting at the last ACK.
                 net_debug!("retransmitting after rto");
@@ -4093,11 +4184,15 @@ impl<'a> Socket<'a> {
                 let in_flight = self.flight_size();
                 let new_route = self.path_change_retransmit
                     && core::mem::take(&mut self.route_change_retransmit);
-                if new_route || self.loss_cuts_window() {
+                let before = self.congestion_controller.clone();
+                let cut = new_route || self.loss_cuts_window();
+                if cut {
                     self.congestion_controller
                         .inner_mut()
                         .on_rto(cx.now(), in_flight);
                 }
+                self.timer_resent =
+                    Some((self.local_seq_no, (cut && !new_route).then_some(before)));
 
                 // Rewind "last sequence number sent", as if we never
                 // had sent them. This will cause all data in the queue
@@ -4157,8 +4252,13 @@ impl<'a> Socket<'a> {
                 self.timer.set_for_idle(cx.now(), self.keep_alive);
             }
 
-            // Inform RTTE, so that it can avoid bogus measurements.
-            self.rtte.on_retransmit();
+            // Inform RTTE, so that it can avoid bogus measurements (cmux patch:
+            // an RTO keeps the sample in progress for a DSACK to confirm).
+            if rto_fired {
+                self.rtte.on_timer();
+            } else {
+                self.rtte.on_retransmit();
+            }
         }
 
         #[cfg(feature = "socket-tcp-pause-synack")]
@@ -12978,6 +13078,122 @@ mod test {
             payload:    &b"012345"[..],
             ..RECV_TEMPL
         }), exact);
+    }
+
+    /// Six octets sent at 0, probed at 90 ms (the estimate is 40 ms), and
+    /// the ACK of all of it at 300 ms.
+    fn socket_probed_early() -> TestSocket {
+        let mut s = socket_probing();
+        s.remote_has_sack = true;
+        s.set_sack_recovery(true);
+        s.send_slice(b"abcdef").unwrap();
+        let segment = Ok(TcpRepr {
+            control: TcpControl::Psh,
+            seq_number: LOCAL_SEQ + 1,
+            ack_number: Some(REMOTE_SEQ + 1),
+            payload: &b"abcdef"[..],
+            ..RECV_TEMPL
+        });
+        recv!(s, time 0, segment, exact);
+        recv!(s, time 90, segment, exact);
+        send!(s, time 300, TcpRepr {
+            seq_number: REMOTE_SEQ + 1,
+            ack_number: Some(LOCAL_SEQ + 1 + 6),
+            ..SEND_TEMPL
+        });
+        s
+    }
+
+    #[test]
+    fn test_an_ack_after_a_probe_is_not_timed() {
+        // Karn: the ACK may be the probe's.
+        let s = socket_probed_early();
+        assert_eq!(s.rtte.srtt, 40);
+    }
+
+    #[test]
+    fn test_a_probe_reported_as_a_duplicate_restarts_the_rtt_estimate() {
+        let mut s = socket_probed_early();
+        // The peer had the first copy: the ACK at 300 ms was that copy's.
+        let duplicate = Some(((LOCAL_SEQ + 1).0 as u32, (LOCAL_SEQ + 1 + 6).0 as u32));
+        send!(s, time 390, TcpRepr {
+            seq_number: REMOTE_SEQ + 1,
+            ack_number: Some(LOCAL_SEQ + 1 + 6),
+            sack_ranges: [duplicate, None, None],
+            ..SEND_TEMPL
+        });
+        assert_eq!(s.rtte.srtt, 300);
+        assert!(s.rtte.retransmission_timeout() >= Duration::from_millis(600));
+    }
+
+    #[test]
+    fn test_a_duplicate_of_other_data_leaves_the_rtt_estimate() {
+        let mut s = socket_probed_early();
+        let other = Some(((LOCAL_SEQ + 1 - 6).0 as u32, (LOCAL_SEQ + 1).0 as u32));
+        send!(s, time 390, TcpRepr {
+            seq_number: REMOTE_SEQ + 1,
+            ack_number: Some(LOCAL_SEQ + 1 + 6),
+            sack_ranges: [other, None, None],
+            ..SEND_TEMPL
+        });
+        assert_eq!(s.rtte.srtt, 40);
+    }
+
+    #[cfg(feature = "socket-tcp-cubic")]
+    #[test]
+    fn test_a_timeout_reported_as_a_duplicate_gives_the_window_back() {
+        let mut s = socket_established();
+        s.set_congestion_control(CongestionControl::Cubic);
+        s.remote_mss = 6;
+        s.remote_has_sack = true;
+        s.set_sack_recovery(true);
+        s.rtte.sample(40);
+        s.send_slice(b"abcdef").unwrap();
+        let segment = Ok(TcpRepr {
+            control: TcpControl::Psh,
+            seq_number: LOCAL_SEQ + 1,
+            ack_number: Some(REMOTE_SEQ + 1),
+            payload: &b"abcdef"[..],
+            ..RECV_TEMPL
+        });
+        recv!(s, time 0, segment, exact);
+        let window = s.congestion_controller.inner().window();
+        let rto = s.rtte.retransmission_timeout().total_millis() as i64;
+        recv!(s, time rto, segment, exact);
+        assert!(s.congestion_controller.inner().window() < window);
+        send!(s, time rto + 50, TcpRepr {
+            seq_number: REMOTE_SEQ + 1,
+            ack_number: Some(LOCAL_SEQ + 1 + 6),
+            ..SEND_TEMPL
+        });
+        assert!(s.congestion_controller.inner().window() < window);
+        let duplicate = Some(((LOCAL_SEQ + 1).0 as u32, (LOCAL_SEQ + 1 + 6).0 as u32));
+        send!(s, time rto + 250, TcpRepr {
+            seq_number: REMOTE_SEQ + 1,
+            ack_number: Some(LOCAL_SEQ + 1 + 6),
+            sack_ranges: [duplicate, None, None],
+            ..SEND_TEMPL
+        });
+        assert_eq!(s.congestion_controller.inner().window(), window);
+        assert_eq!(s.rtte.srtt, rto as u32 + 50);
+    }
+
+    #[test]
+    fn test_sack_receiver_reports_a_duplicate_segment_first() {
+        let mut s = socket_established();
+        s.remote_has_sack = true;
+        let data = TcpRepr {
+            seq_number: REMOTE_SEQ + 1,
+            ack_number: Some(LOCAL_SEQ + 1),
+            payload: &b"abcdef"[..],
+            ..SEND_TEMPL
+        };
+        // The first copy is taken (its ACK may be delayed).
+        let _ = send(&mut s, Instant::from_millis(0), &data);
+        let again = send(&mut s, Instant::from_millis(10), &data).unwrap();
+        assert_eq!(again.ack_number, Some(REMOTE_SEQ + 1 + 6));
+        let duplicate = Some(((REMOTE_SEQ + 1).0 as u32, (REMOTE_SEQ + 1 + 6).0 as u32));
+        assert_eq!(again.sack_ranges, [duplicate, None, None]);
     }
 
     #[test]

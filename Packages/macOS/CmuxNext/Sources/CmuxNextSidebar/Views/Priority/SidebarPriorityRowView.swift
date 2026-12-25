@@ -35,6 +35,8 @@ final class SidebarPriorityRowView: NSView {
     private let machineIcon = DecorativeImageView()
     /// The harness has a registered mark, drawn in the text colour; else the stable fallback colour tints the glyph.
     private var hasBrandMark = false
+    private var renderedBrandKey: (brand: String?, size: CGFloat)?
+    private var renderedMachineIconSize: CGFloat = 0
     private let placeLabel = ChromeLabel(labelWithString: "")
     private let preview = ChromeLabel(wrappingLabelWithString: "")
     private let chip = ChromeLabel(labelWithString: "")
@@ -58,7 +60,7 @@ final class SidebarPriorityRowView: NSView {
         }
     }
 
-    init(entry: SidebarPriorityEntry) {
+    init(entry: SidebarPriorityEntry, now: Date = Date()) {
         self.entry = entry
         super.init(frame: .zero)
         wantsLayer = true
@@ -78,7 +80,7 @@ final class SidebarPriorityRowView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         pointerHover = PointerHover(self) { [weak self] hovering in self?.isHovered = hovering }
-        configure(entry)
+        configure(entry, now: now)
     }
 
     @available(*, unavailable)
@@ -107,29 +109,57 @@ final class SidebarPriorityRowView: NSView {
         return self
     }
 
-    func configure(_ entry: SidebarPriorityEntry) {
+    /// Clears press, drag, hover and animation state before the panel hands this row to another chat.
+    func resetForReuse() {
+        pressCancelled = false
+        pressStart = nil
+        dragging = false
+        lastWindowPoint = nil
+        slot = nil
+        isHovered = false
+        clipsToBounds = false
+        alphaValue = 1
+        layer?.removeAllAnimations()
+        layer?.zPosition = 0
+        if let layer { ChromeHover.paint(layer, nil, animated: false) }
+    }
+
+    override func accessibilityLabel() -> String? {
+        [entry.title, entry.machine, Self.chipText(entry.state, now: Date()), entry.preview].compactMap(\.self).joined(separator: ", ")
+    }
+
+    func configure(_ entry: SidebarPriorityEntry, now: Date = Date()) {
         self.entry = entry
-        title.stringValue = entry.title
+        if title.stringValue != entry.title { title.stringValue = entry.title }
         let markSize = SidebarStyle.kindGlyphSize
-        let brandMark = entry.brand.flatMap { AgentBrandCatalog.templateImage(brand: $0, size: markSize) }
-        hasBrandMark = brandMark != nil
-        agentIcon.image = brandMark ?? NSImage.icon(symbol: "person.crop.circle", size: markSize)
-        machineIcon.image = entry.machine.map { _ in NSImage.icon(.machineRemote, size: markSize) }
-        machineIcon.isHidden = entry.machine == nil
-        if let machine = entry.machine {
-            machineIcon.contentTintColor = Self.machineColor(machine)
+        if renderedBrandKey?.brand != entry.brand || renderedBrandKey?.size != markSize {
+            let brandMark = entry.brand.flatMap { AgentBrandCatalog.templateImage(brand: $0, size: markSize) }
+            hasBrandMark = brandMark != nil
+            agentIcon.image = brandMark ?? NSImage.icon(symbol: "person.crop.circle", size: markSize)
+            renderedBrandKey = (entry.brand, markSize)
         }
-        placeLabel.stringValue = [entry.machine, entry.project].compactMap(\.self).joined(separator: " · ")
-        preview.stringValue = entry.preview ?? ""
-        preview.isHidden = entry.preview == nil
-        chip.stringValue = chipLine(now: Date())
+        let hasMachine = entry.machine != nil
+        if hasMachine {
+            if machineIcon.image == nil || renderedMachineIconSize != markSize {
+                machineIcon.image = NSImage.icon(.machineRemote, size: markSize)
+                renderedMachineIconSize = markSize
+            }
+            if let machine = entry.machine { machineIcon.contentTintColor = Self.machineColor(machine) }
+        }
+        if machineIcon.isHidden != !hasMachine { machineIcon.isHidden = !hasMachine }
+        let place = Self.placeText(machine: entry.machine, project: entry.project)
+        if placeLabel.stringValue != place { placeLabel.stringValue = place }
+        let previewText = entry.preview ?? ""
+        if preview.stringValue != previewText { preview.stringValue = previewText }
+        if preview.isHidden != (entry.preview == nil) { preview.isHidden = entry.preview == nil }
+        let chipText = chipLine(now: now)
+        if chip.stringValue != chipText { chip.stringValue = chipText }
         indicator.configure(Self.indicatorState(entry.state))
         pin.label = entry.pinTitle
-        markRead.isEnabled = entry.canMarkRead
-        answers.isHidden = !entry.answerable
+        if markRead.isEnabled != entry.canMarkRead { markRead.isEnabled = entry.canMarkRead }
+        if answers.isHidden != !entry.answerable { answers.isHidden = !entry.answerable }
         // A press answers the request it began on: a new request (or none) drops one in flight.
         answers.target = entry.answerRequest.map { "\(entry.id)\u{1F}\($0)" }
-        setAccessibilityLabel([entry.title, entry.machine, Self.chipText(entry.state, now: Date()), entry.preview].compactMap(\.self).joined(separator: ", "))
         needsLayout = true
         needsDisplay = true
     }
@@ -144,63 +174,7 @@ final class SidebarPriorityRowView: NSView {
         return true
     }
 
-    static func chipText(_ state: SidebarPriorityEntry.State, now: Date) -> String {
-        switch state {
-        case .needsYou: Strings.priorityNeedsYou
-        case .done: Strings.priorityDone
-        case .failed: Strings.priorityFailed
-        case .lost: Strings.priorityLost
-        case .ciFailing: Strings.priorityCIFailing
-        case .working(let since):
-            since.flatMap { elapsed(from: $0, to: now) }.map(Strings.priorityWorking(for:)) ?? Strings.priorityWorking
-        case .idle: Strings.priorityIdle
-        }
-    }
-
-    /// Visible status text is limited to a working duration; the indicator carries the routine
-    /// state, so every row does not repeat a status word beside its harness icon.
-    static func visibleChipText(_ state: SidebarPriorityEntry.State, now: Date) -> String {
-        guard case .working(let since) = state else { return "" }
-        return since.flatMap { elapsed(from: $0, to: now) } ?? ""
-    }
-
-    /// With status words (`sidebar.priorityView.statusWords`) every row but an idle one says its state
-    /// ("Needs you", "Done", "Working 5m"); without, only a working row's time shows.
-    static func visibleChipText(_ state: SidebarPriorityEntry.State, now: Date, statusWords: Bool) -> String {
-        guard statusWords else { return visibleChipText(state, now: now) }
-        return state == .idle ? "" : chipText(state, now: now)
-    }
-
     private func chipLine(now: Date) -> String { Self.visibleChipText(entry.state, now: now, statusWords: statusWords) }
-
-    /// "5m", "2h": the largest whole unit, nil under a minute.
-    static func elapsed(from start: Date, to now: Date) -> String? {
-        let seconds = now.timeIntervalSince(start)
-        guard seconds >= 60 else { return nil }
-        let formatter = DateComponentsFormatter()
-        formatter.unitsStyle = .abbreviated
-        formatter.maximumUnitCount = 1
-        formatter.allowedUnits = [.minute, .hour, .day]
-        return formatter.string(from: seconds)
-    }
-
-    /// Attention for needs you, danger for failed, lost or Red CI, dim otherwise; workspace rows use it too.
-    static func chipColor(_ state: SidebarPriorityEntry.State) -> NSColor {
-        switch state {
-        case .needsYou: Palette.attention
-        case .failed, .lost, .ciFailing: Palette.danger
-        case .done, .working, .idle: Palette.textTertiary
-        }
-    }
-
-    static func indicatorState(_ state: SidebarPriorityEntry.State) -> StatusIndicatorState {
-        switch state {
-        case .needsYou: .waiting
-        case .working: .working
-        case .failed, .lost, .ciFailing: .error
-        case .done, .idle: .idle
-        }
-    }
 
     /// The row's height at the current type sizes: padding, the title line, two preview lines, and
     /// the Allow and Deny line of an answerable row.

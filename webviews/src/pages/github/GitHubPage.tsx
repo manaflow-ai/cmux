@@ -23,7 +23,8 @@ import {
   useMemo,
 } from "react";
 import { relativeTime } from "../../agent-session/acpmux/conversation/relativeTime";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
+import { SubsetIcon } from "../../agent-session/acpmux/icons/SubsetIcon";
+import { GITHUB_ICONS } from "./githubIcons";
 // Imported, not `new URL(...)`: the page's CSP allows `img-src data:` only, and bundle.mjs inlines it.
 import { IllustratedEmpty } from "../../ui/EmptyState/IllustratedEmpty";
 import type { Strings } from "../shared/i18n";
@@ -937,7 +938,7 @@ function Lines({ add, del }: { add: number; del: number }) {
 function Chevron({ open }: { open: boolean }) {
   return (
     <span className="gh-chevron" data-open={open || undefined} aria-hidden="true">
-      <Icon name="disclosure.collapsed" size={12} />
+      <SubsetIcon catalog={GITHUB_ICONS} name="disclosure.collapsed" size={12} />
     </span>
   );
 }
@@ -953,7 +954,7 @@ const PULL_GLYPHS: Record<string, string> = {
 function PullGlyph({ state }: { state?: string }) {
   return (
     <span className="gh-glyph" data-state={state || undefined} aria-hidden="true">
-      <Icon name={(state && PULL_GLYPHS[state]) || "git.pullrequest"} size={16} />
+      <SubsetIcon catalog={GITHUB_ICONS} name={(state && PULL_GLYPHS[state]) || "git.pullrequest"} size={16} />
     </span>
   );
 }

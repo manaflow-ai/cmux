@@ -95,19 +95,32 @@ public final class AgentPriorityChats {
     /// Every lane of every store, then of every other machine's tree, this Mac's first when an id
     /// repeats (a peer's chat that its machine's tree shows too), and each one's machine tag.
     public func snapshot() -> Snapshot {
-        var seen = Set<String>()
-        var tags: [String: String] = [:]
-        var origins: [String: String] = [:]
-        var peers: [String: String] = [:]
         let localTag = machines.local()
         let localID = machines.localID()
-        var lanes = stores.flatMap { $0.lanes.values.sorted { $0.id < $1.id } }.filter { seen.insert($0.id).inserted }
-        for lane in lanes {
-            tags[lane.id] = lane.peer.map { machines.peer($0) ?? $0 } ?? localTag
-            if let peer = lane.peer { peers[lane.id] = machines.peerID(peer) }
-            if let localID { origins[lane.id] = localID }
-        }
         let remote = machines.remote()
+        let totalLocal = stores.reduce(0) { $0 + $1.lanes.count }
+        let needsSeen = stores.count > 1 || !remote.isEmpty
+        var seen = Set<String>()
+        if needsSeen { seen.reserveCapacity(totalLocal) }
+        var lanes: [AgentActivityLane] = []
+        lanes.reserveCapacity(totalLocal)
+        var tags: [String: String] = [:]
+        tags.reserveCapacity(totalLocal)
+        var origins: [String: String] = [:]
+        if localID != nil || !remote.isEmpty { origins.reserveCapacity(totalLocal) }
+        var peers: [String: String] = [:]
+        var failing = Set<String>()
+        for store in stores {
+            let storeLanes = store.lanes.values.sorted { $0.id < $1.id }
+            for lane in storeLanes {
+                if needsSeen, !seen.insert(lane.id).inserted { continue }
+                lanes.append(lane)
+                tags[lane.id] = lane.peer.map { machines.peer($0) ?? $0 } ?? localTag
+                if let peer = lane.peer { peers[lane.id] = machines.peerID(peer) }
+                if let localID { origins[lane.id] = localID }
+                if checksFailing(lane) { failing.insert(lane.id) }
+            }
+        }
         for machine in remote {
             for lane in machine.lanes() {
                 if !seen.insert(lane.id).inserted {
@@ -119,7 +132,7 @@ public final class AgentPriorityChats {
                 if let machineID = machine.machineID { origins[lane.id] = machineID }
             }
         }
-        return Snapshot(lanes: lanes, tags: tags, origins: origins, failingChecks: failingChecks, machines: remote)
+        return Snapshot(lanes: lanes, tags: tags, origins: origins, failingChecks: failing, machines: remote)
     }
 
     /// Every chat the view ranks.
@@ -161,8 +174,18 @@ public final class AgentPriorityChats {
     /// home's: the session tree reads pull requests from a lane's folder and opened URLs, which
     /// another machine's chat tab does not carry, so a remote row is never Red CI.
     public var failingChecks: Set<String> {
+        var failing = Set<String>()
+        if stores.count == 1, let only = stores.first {
+            for lane in only.lanes.values where checksFailing(lane) { failing.insert(lane.id) }
+            return failing
+        }
         var seen = Set<String>()
-        return Set(stores.flatMap { $0.lanes.values }.filter { seen.insert($0.id).inserted && checksFailing($0) }.map(\.id))
+        for store in stores {
+            for lane in store.lanes.values where seen.insert(lane.id).inserted && checksFailing(lane) {
+                failing.insert(lane.id)
+            }
+        }
+        return failing
     }
 
     /// The rows as the Priority view ranks them now, Red CI included and each named by its

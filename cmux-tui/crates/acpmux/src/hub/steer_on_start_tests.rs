@@ -239,3 +239,93 @@ async fn an_agents_steer_still_waits_out_the_persons_own_turn() {
     assert_eq!(r["stopReason"], "end_turn", "{r}");
     hub.shutdown_all().await;
 }
+
+/// Before a cold-starting harness finishes `initialize`, `session.steering` starts false and
+/// `meta.agent_info` is None. A person's steer sent during that window must keep `steer_on_start`
+/// and steer into the first turn once `initialize` enables steering, instead of sitting in the
+/// queue while later steers overtake it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_persons_steer_before_initialize_steers_once_steering_is_known() {
+    let (hub, s) = chat().await;
+    // Simulate a cold-starting session whose initialize has not settled yet.
+    s.steering.store(false, Ordering::SeqCst);
+    s.meta.lock().unwrap().agent_info = None;
+
+    let (arrived_tx, arrived) = tokio::sync::oneshot::channel();
+    let (release, release_rx) = tokio::sync::oneshot::channel::<()>();
+    *hub.prompt_start_seam.lock().unwrap() = Some((arrived_tx, release_rx));
+    let first = send(&hub, &s, "sos-cold-a", "until-cancel", false, None);
+    tokio::time::timeout(WAIT, arrived).await.unwrap().unwrap();
+    assert!(s.turn().is_none(), "the first prompt has not shown its turn");
+
+    let (tx, accepted) = tokio::sync::oneshot::channel();
+    let steer = send(&hub, &s, "sos-cold-b", "steer once initialized", true, Some(tx));
+    let accepted = tokio::time::timeout(WAIT, accepted).await.unwrap().unwrap();
+    assert_eq!(accepted["queued"], json!(true), "{accepted}");
+    // Before steering is confirmed, `queued` does not claim `steerOnStart` on the wire so a
+    // non-steering harness would still show the prompt in the queue.
+    let queued = hub.events(&s.id, 0, 100_000).unwrap();
+    let queued = queued
+        .iter()
+        .find(|r| r.kind == "queued" && r.msg["promptId"] == "sos-cold-b")
+        .expect("the pre-init steer's queued record");
+    assert!(queued.msg.get("steerOnStart").is_none(), "{}", queued.msg);
+
+    // Initialize settles with steering supported and the first turn starts.
+    s.steering.store(true, Ordering::SeqCst);
+    s.meta.lock().unwrap().agent_info = Some(json!({"name": "fake-steer"}).into());
+    s.queue_moved.notify_waiters();
+    release.send(()).unwrap();
+
+    let answer = tokio::time::timeout(WAIT, steer)
+        .await
+        .expect("the pre-init steer went into the running turn once steering turned on")
+        .unwrap()
+        .unwrap();
+    assert_eq!(answer["stopReason"], "steered", "{answer}");
+    assert!(s.queue().is_empty(), "nothing left stuck in the queue");
+
+    let _ = hub.cancel(&s).await;
+    let _ = tokio::time::timeout(WAIT, first).await;
+    hub.shutdown_all().await;
+}
+
+/// If a cold-starting harness finishes `initialize` with steering unsupported (e.g. Gemini CLI),
+/// a pre-init steer stays queued behind the running turn instead of trying to steer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_persons_steer_before_initialize_stays_queued_when_harness_cannot_steer() {
+    let (hub, s) = chat().await;
+    s.steering.store(false, Ordering::SeqCst);
+    s.meta.lock().unwrap().agent_info = None;
+
+    let (arrived_tx, arrived) = tokio::sync::oneshot::channel();
+    let (release, release_rx) = tokio::sync::oneshot::channel::<()>();
+    *hub.prompt_start_seam.lock().unwrap() = Some((arrived_tx, release_rx));
+    let first = send(&hub, &s, "sos-nonsteer-a", "until-cancel", false, None);
+    tokio::time::timeout(WAIT, arrived).await.unwrap().unwrap();
+
+    let (tx, accepted) = tokio::sync::oneshot::channel();
+    let second = send(&hub, &s, "sos-nonsteer-b", "waits for next turn", true, Some(tx));
+    let accepted = tokio::time::timeout(WAIT, accepted).await.unwrap().unwrap();
+    assert_eq!(accepted["queued"], json!(true), "{accepted}");
+
+    // Initialize settles with steering unsupported.
+    s.meta.lock().unwrap().agent_info = Some(json!({"name": "gemini-cli"}).into());
+    release.send(()).unwrap();
+
+    let running = async {
+        while s.turn().is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(WAIT, running).await.expect("the first turn shows");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!second.is_finished(), "a non-steering harness must keep the prompt queued");
+    assert_eq!(s.queue().len(), 1, "still queued behind the running turn");
+
+    let _ = hub.cancel(&s).await;
+    let _ = tokio::time::timeout(WAIT, first).await;
+    let r = tokio::time::timeout(WAIT, second).await.unwrap().unwrap().unwrap();
+    assert_eq!(r["stopReason"], "end_turn", "{r}");
+    hub.shutdown_all().await;
+}

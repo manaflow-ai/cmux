@@ -9,6 +9,7 @@
 
 #[cfg(feature = "serde")]
 pub mod app_line;
+pub mod app_pane;
 mod bulk;
 pub mod clipboard;
 mod clock;
@@ -21,7 +22,6 @@ mod feedback;
 mod frame;
 mod frame_times;
 mod input;
-#[cfg(feature = "serde")]
 pub mod rd_doc;
 mod stream;
 
@@ -43,7 +43,7 @@ pub use frame::{FRAME_LTR_PREFIX_LEN, FRAME_PREFIX_LEN, FrameBody, REF_NONE};
 pub use frame_times::{FRAME_TIMES_LEN, FrameTimes};
 pub use input::{
     INPUT_PACKET_PREFIX_LEN, InputEvent, InputPacket, MAX_SERVICE_BYTES, MAX_TEXT_BYTES,
-    service_flags,
+    scroll_phase, service_flags,
 };
 pub use stream::{
     MAX_STREAM_FRAME, STREAM_BULK, STREAM_CONTROL, STREAM_DATAGRAM, STREAM_PREFIX_LEN,

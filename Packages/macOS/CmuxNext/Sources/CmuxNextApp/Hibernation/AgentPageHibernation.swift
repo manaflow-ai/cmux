@@ -250,7 +250,7 @@ final class AgentPageHibernation: HiddenChatPagesHost {
         let scoped = tabs.views.entries.first(where: { $0.value === view })?.key ?? storageScoped
         let stored = tabs.resolvedKey(scoped)
         if let session = view.model.sessionId { tabs.sessions[stored] = session }
-        tabs.wakeStates[stored] = wake.flatMap { $0.isEmpty ? nil : $0 }
+        tabs.wakeStates[stored] = AgentPaneWakeState.preservingSubagent(wake, from: view.model)
         tabs.views[stored] = nil
         tabs.retirer.retire(view)
         tabs.stopCustomizationWhenUnused()
@@ -318,7 +318,7 @@ extension AgentPageHibernation: RendererPackingHost {
             return "in use"
         }
         if let session = page.model.sessionId { tabs.sessions[stored] = session }
-        tabs.wakeStates[stored] = wake.flatMap { $0.isEmpty ? nil : $0 }
+        tabs.wakeStates[stored] = AgentPaneWakeState.preservingSubagent(wake, from: page.model)
         guard reshow(scoped.key, { tabs.views[stored] = nil; tabs.retirer.retire(page) }) else {
             tabs.wakeStates[stored] = nil
             tabs.launchImages.drop(slot)

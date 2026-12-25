@@ -18,14 +18,16 @@ public struct WindowDockRecord: Codable, Sendable, Hashable {
     /// The Home Chief pane's no-tab-bar mode for this dock: a pane showing one tab draws no tab bar.
     /// Absent (an older build's record) is off.
     public var hidesTabBar: Bool
+    public var isSidebarPanel: Bool
 
-    public init(edge: String, workspaceKey: WorkspaceKey, mode: String, extentPermille: Int, hidden: Bool, hidesTabBar: Bool = false) {
+    public init(edge: String, workspaceKey: WorkspaceKey, mode: String, extentPermille: Int, hidden: Bool, hidesTabBar: Bool = false, isSidebarPanel: Bool = false) {
         self.edge = edge
         self.workspaceKey = workspaceKey
         self.mode = mode
         self.extentPermille = extentPermille
         self.hidden = hidden
         self.hidesTabBar = hidesTabBar
+        self.isSidebarPanel = isSidebarPanel
     }
 
     enum CodingKeys: String, CodingKey {
@@ -33,6 +35,7 @@ public struct WindowDockRecord: Codable, Sendable, Hashable {
         case workspaceKey = "workspace_key"
         case extentPermille = "extent_permille"
         case hidesTabBar = "hide_tab_bar"
+        case isSidebarPanel = "sidebar_panel"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -43,6 +46,7 @@ public struct WindowDockRecord: Codable, Sendable, Hashable {
         try c.encode(extentPermille, forKey: .extentPermille)
         try c.encode(hidden, forKey: .hidden)
         // Written only when on, so a record without the mode reads as before.
+        if isSidebarPanel { try c.encode(true, forKey: .isSidebarPanel) }
         if hidesTabBar { try c.encode(true, forKey: .hidesTabBar) }
     }
 
@@ -53,6 +57,7 @@ public struct WindowDockRecord: Codable, Sendable, Hashable {
         mode = try c.decodeIfPresent(String.self, forKey: .mode) ?? "docked"
         extentPermille = try c.decodeIfPresent(Int.self, forKey: .extentPermille) ?? 300
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
+        isSidebarPanel = try c.decodeIfPresent(Bool.self, forKey: .isSidebarPanel) ?? false
         hidesTabBar = try c.decodeIfPresent(Bool.self, forKey: .hidesTabBar) ?? false
     }
 }

@@ -312,14 +312,7 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
     /// panel where the hand has it.
     public func place(_ panel: ChiefPanel, in bounds: CGRect, gap: CGFloat) -> CGRect {
         let size = bounds.size
-        var (rect, stage) = panel.split(CGRect(origin: .zero, size: size))
-        switch panel.dockedEdge {
-        case .left?: stage = CGRect(x: stage.minX + gap, y: stage.minY, width: max(0, stage.width - gap), height: stage.height)
-        case .right?: stage.size.width = max(0, stage.width - gap)
-        case .top?: stage = CGRect(x: stage.minX, y: stage.minY + gap, width: stage.width, height: max(0, stage.height - gap))
-        case .bottom?: stage.size.height = max(0, stage.height - gap)
-        case nil: rect = panel.floatingFrame.rect(in: size, minimum: leastFloating)
-        }
+        let stage = panel.stageArea(in: size, gap: gap), rect = panel.dockedEdge == nil ? panel.floatingFrame.rect(in: size, minimum: leastFloating) : panel.split(CGRect(origin: .zero, size: size)).panel
         guard press == nil, !inLauncher else { return stage } // in its own window, the window places it
         expanded = CGRect(x: rect.minX, y: size.height - rect.maxY, width: rect.width, height: rect.height).integral
         applyShape()

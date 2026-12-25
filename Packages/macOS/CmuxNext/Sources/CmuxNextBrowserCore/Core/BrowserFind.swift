@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 public nonisolated enum BrowserFindDirection: Hashable, Sendable {
     case forward

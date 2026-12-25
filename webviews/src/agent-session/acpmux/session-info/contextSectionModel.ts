@@ -38,9 +38,6 @@ export type Breakdown = {
 
 /// How many colors the used categories cycle through (ContextSection.css `data-tone`).
 const TONES = 6;
-/// Claude Code desktop's order: what is used, the autocompact buffer and the free space (which add
-/// up to the window), then the deferred categories, which take no room yet.
-const KINDS: readonly Kind[] = ["used", "buffer", "free", "deferred"];
 /// Claude Code's category ids (or its display names, snake-cased, where it sent no id) to a hue.
 const HUES: Readonly<Record<string, BreakdownHue>> = {
   messages: "messages",
@@ -48,13 +45,22 @@ const HUES: Readonly<Record<string, BreakdownHue>> = {
   system_prompt: "systemPrompt",
   skills: "skills",
 };
+const HUE_SLUG_RE = /[^a-z]+/g;
 const hueOf = (id: string | undefined, name: string): BreakdownHue =>
-  HUES[id ?? name.toLowerCase().replace(/[^a-z]+/g, "_")] ?? "other";
+  HUES[id ?? name.toLowerCase().replace(HUE_SLUG_RE, "_")] ?? "other";
 const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0);
-const named = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
-const records = (value: unknown): Record<string, unknown>[] =>
-  Array.isArray(value) ? value.filter((row) => row !== null && typeof row === "object") : [];
-const tail = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
+function named(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
+}
+function tail(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return path;
+  const slash = path.lastIndexOf("/", end - 1);
+  return slash < 0 && end === path.length ? path : path.slice(slash + 1, end);
+}
 
 /// The rows and folds a breakdown draws, or none when it is malformed or names no window. Used
 /// categories come largest first, then the buffer, the free space and the deferred ones last; each
@@ -64,54 +70,86 @@ export function contextBreakdown(value: unknown): Breakdown | undefined {
   const source = value as Record<string, unknown>;
   const max = count(source.maxTokens);
   if (max <= 0 || !Array.isArray(source.categories)) return undefined;
-  const rows = records(source.categories).flatMap((category): BreakdownRow[] => {
+
+  const used: BreakdownRow[] = [];
+  const buffer: BreakdownRow[] = [];
+  const free: BreakdownRow[] = [];
+  const deferred: BreakdownRow[] = [];
+  const cats = source.categories;
+  for (let i = 0; i < cats.length; i += 1) {
+    const raw = cats[i];
+    if (raw === null || typeof raw !== "object") continue;
+    const category = raw as Record<string, unknown>;
     const name = named(category.name);
-    const kind = KINDS.find((known) => known === category.kind);
-    if (!name || !kind) return [];
-    return [
-      {
-        name,
-        kind,
-        tokens: count(category.tokens),
-        ...(kind === "used" ? { hue: hueOf(named(category.id), name) } : {}),
-      },
-    ];
-  });
-  if (rows.length === 0) return undefined;
-  const ordered = KINDS.flatMap((kind) =>
-    rows.filter((row) => row.kind === kind).sort((a, b) => (kind === "used" ? b.tokens - a.tokens : 0)),
-  ).map((row, index) => ({
-    ...row,
-    ...(row.kind === "deferred" ? {} : { share: Math.min(1, row.tokens / max) }),
-    ...(row.kind === "used" ? { tone: index % TONES } : {}),
-  }));
-  const items = (list: unknown, name: (row: Record<string, unknown>) => BreakdownItem | undefined) =>
-    records(list).flatMap((row) => name(row) ?? []);
-  const lists: Breakdown["lists"] = [
-    {
-      id: "mcpTools" as const,
-      items: items(source.mcpTools, (row) => {
-        const tool = named(row.name);
-        const server = named(row.serverName);
-        // Claude Code names an MCP tool `mcp__<server>__<tool>`: its server is the row's detail.
-        const short = server && tool?.startsWith(`mcp__${server}__`) ? tool.slice(server.length + 7) : tool;
-        return short ? { name: short, detail: server, tokens: count(row.tokens) } : undefined;
-      }),
-    },
-    {
-      id: "memoryFiles" as const,
-      items: items(source.memoryFiles, (row) => {
-        const path = named(row.path);
-        return path ? { name: tail(path), detail: path, tokens: count(row.tokens) } : undefined;
-      }),
-    },
-    {
-      id: "skills" as const,
-      items: items(source.skills, (row) => {
-        const skill = named(row.name);
-        return skill ? { name: skill, tokens: count(row.tokens) } : undefined;
-      }),
-    },
-  ].filter((list) => list.items.length > 0);
+    if (!name) continue;
+    const kind = category.kind;
+    if (kind === "used") {
+      const tokens = count(category.tokens);
+      used.push({ name, kind, tokens, hue: hueOf(named(category.id), name), share: Math.min(1, tokens / max) });
+    } else if (kind === "buffer") {
+      const tokens = count(category.tokens);
+      buffer.push({ name, kind, tokens, share: Math.min(1, tokens / max) });
+    } else if (kind === "free") {
+      const tokens = count(category.tokens);
+      free.push({ name, kind, tokens, share: Math.min(1, tokens / max) });
+    } else if (kind === "deferred") {
+      deferred.push({ name, kind, tokens: count(category.tokens) });
+    }
+  }
+  const total = used.length + buffer.length + free.length + deferred.length;
+  if (total === 0) return undefined;
+
+  if (used.length > 1) used.sort((a, b) => b.tokens - a.tokens);
+  const ordered: BreakdownRow[] = [];
+  for (let i = 0; i < used.length; i += 1) {
+    const row = used[i]!;
+    row.tone = i % TONES;
+    ordered.push(row);
+  }
+  for (let i = 0; i < buffer.length; i += 1) ordered.push(buffer[i]!);
+  for (let i = 0; i < free.length; i += 1) ordered.push(free[i]!);
+  for (let i = 0; i < deferred.length; i += 1) ordered.push(deferred[i]!);
+
+  const lists: Breakdown["lists"] = [];
+  if (Array.isArray(source.mcpTools)) {
+    const items: BreakdownItem[] = [];
+    for (let i = 0; i < source.mcpTools.length; i += 1) {
+      const raw = source.mcpTools[i];
+      if (raw === null || typeof raw !== "object") continue;
+      const row = raw as Record<string, unknown>;
+      const tool = named(row.name);
+      if (!tool) continue;
+      const server = named(row.serverName);
+      // Claude Code names an MCP tool `mcp__<server>__<tool>`: its server is the row's detail.
+      const short =
+        server && tool.startsWith("mcp__") && tool.startsWith(server, 5) && tool.startsWith("__", 5 + server.length)
+          ? tool.slice(server.length + 7)
+          : tool;
+      if (short) items.push({ name: short, detail: server, tokens: count(row.tokens) });
+    }
+    if (items.length > 0) lists.push({ id: "mcpTools", items });
+  }
+  if (Array.isArray(source.memoryFiles)) {
+    const items: BreakdownItem[] = [];
+    for (let i = 0; i < source.memoryFiles.length; i += 1) {
+      const raw = source.memoryFiles[i];
+      if (raw === null || typeof raw !== "object") continue;
+      const row = raw as Record<string, unknown>;
+      const path = named(row.path);
+      if (path) items.push({ name: tail(path), detail: path, tokens: count(row.tokens) });
+    }
+    if (items.length > 0) lists.push({ id: "memoryFiles", items });
+  }
+  if (Array.isArray(source.skills)) {
+    const items: BreakdownItem[] = [];
+    for (let i = 0; i < source.skills.length; i += 1) {
+      const raw = source.skills[i];
+      if (raw === null || typeof raw !== "object") continue;
+      const row = raw as Record<string, unknown>;
+      const skill = named(row.name);
+      if (skill) items.push({ name: skill, tokens: count(row.tokens) });
+    }
+    if (items.length > 0) lists.push({ id: "skills", items });
+  }
   return { rows: ordered, lists };
 }

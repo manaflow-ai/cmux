@@ -130,12 +130,18 @@ for (const family of ["codex", "claude"]) {
     expect(drawn[0]!.foldEmpty).toBeUndefined();
   });
 
-  test(`a ${family} turn that replied twice keeps its chevron over the earlier reply`, () => {
+  test(`a ${family} turn draws each earlier reply once when Worked for opens`, () => {
     at = 0;
-    const drawn = turnView([prompt(), reply("r0"), reply("r1"), summary("completed")], new Set(), {
-      agentFamily: family,
-    }).filter((entry) => entry.kind === WORKED);
+    // At turn end the pane can keep Worked for open over visible replies while hiding the
+    // completed calls between them. Repeated row IDs make scrolling up jump to the later copy.
+    const rows = [prompt(), reply("r0"), reply("r1"), reply("answer"), summary("completed")];
+    const closed = turnView(rows, new Set(), { agentFamily: family });
+    const drawn = closed.filter((entry) => entry.kind === WORKED);
     expect(drawn).toHaveLength(1);
     expect(drawn[0]!.foldEmpty).toBeUndefined();
+    const replies = (view: readonly AcpmuxRow[]) => view.filter((entry) => entry.kind === "assistant").map((r) => r.id);
+    expect(replies(closed)).toEqual(["answer"]);
+    const opened = turnView(rows, new Set([drawn[0]!.id]), { agentFamily: family });
+    expect(replies(opened)).toEqual(["r0", "r1", "answer"]);
   });
 }

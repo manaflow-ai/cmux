@@ -250,13 +250,13 @@ final class SidebarIconButton: ClickableButton {
 
     /// Draws its hover, pressed and focus fills as a circle instead of the rounded square.
     var isRound = false {
-        didSet { needsDisplay = true }
+        didSet { if isRound != oldValue { needsDisplay = true } }
     }
 
     /// The corner of its fills when it sits in a card's corner, concentric with the card (``ConcentricContainer``
     /// `.cornerControl`); at most half its side. Nil draws ``isRound`` or the button corner.
     var concentricRadius: CGFloat? {
-        didSet { needsDisplay = true }
+        didSet { if concentricRadius != oldValue { needsDisplay = true } }
     }
 
     override func updateLayer() {

@@ -44,6 +44,30 @@ pub const LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY: &str = "list-workspaces-omit-em
 /// switching its tabs read. It implies `list-workspaces-omit-empty-v1`.
 pub const LIST_WORKSPACES_SLIM_CAPABILITY: &str = "list-workspaces-slim-v1";
 
+/// A client capability (`set-client-info`): this connection's `list-workspaces` rows are the
+/// second slim row (`tree_json::slim2_fields`): the slim row without each terminal's identity
+/// (`terminal_id`, `terminal_incarnation`, `terminal_resource_id`) and without `short_id` and
+/// `content_resource_id`, and with a parked tab as the tab it becomes (not dead, in its kept
+/// folder). A terminal that starts lazily changes nothing in it. It wins over
+/// `list-workspaces-slim-v1` when a connection declares both, so a phone declares both and an
+/// older daemon answers the first. Its reader names a tab's terminal by the tab
+/// (`terminal-by-tab-v1`).
+pub const LIST_WORKSPACES_SLIM_V2_CAPABILITY: &str = "list-workspaces-slim-v2";
+
+/// A client capability (`set-client-info`), with `list-workspaces-slim-v2`: each row of this
+/// connection's `list-workspaces` replies carries `h`, its digest (tree_wire/row_digest.rs). The
+/// client keeps it with the row and sends it back in `have`.
+pub const LIST_WORKSPACES_ROW_DIGEST_CAPABILITY: &str = "list-workspaces-row-digest-v1";
+
+/// `have` on `list-workspaces` with `limit` (server/list_workspaces_have.rs): the ids and
+/// digests of the rows a client holds. The reply is a catch-up (`delta`) of the rows that
+/// differ, with a cursor of this daemon run, whatever run the rows were read from.
+pub const LIST_WORKSPACES_HAVE_CAPABILITY: &str = "list-workspaces-have-v1";
+
+/// `resolve-terminal` and `close-terminal` take `tab` (a `tab_resource_id`) in place of
+/// `terminal_id`: the terminal that tab shows now.
+pub const TERMINAL_BY_TAB_CAPABILITY: &str = "terminal-by-tab-v1";
+
 /// The rows of `reply` in `shape` (the connection's, `MessageWriter::row_shape`).
 pub(super) fn shape_rows(reply: &mut Value, shape: tree_json::RowShape) {
     if shape == tree_json::RowShape::Full {

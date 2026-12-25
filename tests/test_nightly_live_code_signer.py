@@ -89,26 +89,28 @@ class LiveCodeSignerAdmission(unittest.TestCase):
                     patch("time.sleep") as sleep:
                 runpy.run_path(str(ROOT / step["run"].split()[-1]), run_name="__main__")
                 self.assertTrue(paths)
-                self.assertLessEqual(len(paths), 9)
-                return [call.args[0] for call in sleep.call_args_list]
+                calls = [call.args[0] for call in sleep.call_args_list]
+                self.assertLessEqual(len(paths), 9 * (len(calls) + 1))
+                return calls
 
         primary = "nightly-next-one"
         running = (primary, "in_progress")
-        self.assertEqual(replay(running, running), [300])
+        self.assertEqual(replay(running, running), [120] * 10)
         self.assertEqual(replay(running, (primary, "completed")), [])
         # 49252202619 was uploading its packed app when 49244041173 requested a signer.
         builder = ("nightly-next-build", "in_progress")
         pack = next(s for s in jobs[builder[0]]["steps"] if s.get("id") == "prebuild-pack")
         packed = {"name": pack["name"], "conclusion": "success"}
-        self.assertEqual(replay(running, builder, steps=[packed]), [300])
-        self.assertEqual(replay(builder, running, steps=[packed]), [300])
+        self.assertEqual(replay(running, builder, steps=[packed]), [120] * 10)
+        self.assertEqual(replay(builder, running, steps=[packed]), [120] * 10)
         self.assertEqual(replay(builder, steps=[packed]), [])
         self.assertEqual(replay(running, ("nightly-next-prebuild", "in_progress"), steps=[packed]), [])
         self.assertEqual(replay(running, (builder[0], "completed"), steps=[packed]), [])
+        # A build not yet packed wants a signer before the variant's ~19 min signing would end: it counts too.
         for conclusion in (None, "skipped", "failure"):
-            self.assertEqual(replay(running, builder, steps=[dict(packed, conclusion=conclusion)]), [])
-        self.assertEqual(replay((primary, "queued")), [300])
-        self.assertEqual(replay(("pick-nightly-next-signer", "in_progress")), [300])
+            self.assertEqual(replay(running, builder, steps=[dict(packed, conclusion=conclusion)]), [120] * 10)
+        self.assertEqual(replay((primary, "queued")), [120] * 10)
+        self.assertEqual(replay(("pick-nightly-next-signer", "in_progress")), [120] * 10)
         self.assertEqual(replay((primary, "unreadable")), [])
         self.assertEqual(replay(("nightly-next-one-presign", "in_progress")), [])
         self.assertEqual(replay(), [])

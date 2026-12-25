@@ -149,6 +149,53 @@ pub fn frame(id: u32) -> Option<Frame> {
     }
 }
 
+/// The process that owns window `id` (the window server's kCGWindowOwnerPID); None when the
+/// window is gone. A window session posts its viewer's input to it (input.rs `Route::Window`).
+pub fn owner_pid(id: u32) -> Option<i32> {
+    // SAFETY: as in `frame`: a +1 array (or NULL) released below, its values borrowed from it.
+    unsafe {
+        let list = cg::CGWindowListCopyWindowInfo(sys::WINDOW_LIST_INCLUDING_WINDOW, id);
+        if list.is_null() {
+            return None;
+        }
+        let mut pid = None;
+        if cf::CFArrayGetCount(list) > 0 {
+            let info = cf::CFArrayGetValueAtIndex(list, 0);
+            let number = cf::CFDictionaryGetValue(info, cg::kCGWindowOwnerPID());
+            let mut value: i32 = 0;
+            if !number.is_null()
+                && cf::CFNumberGetValue(number, sys::CF_NUMBER_SINT32, (&raw mut value).cast()) != 0
+                && value > 0
+            {
+                pid = Some(value);
+            }
+        }
+        cf::CFRelease(list);
+        pid
+    }
+}
+
+/// The front app's pid (`NSWorkspace.frontmostApplication`), read right before a press; None
+/// when AppKit is not loaded in this process (the press then goes as to a background app).
+pub fn front_pid() -> Option<i32> {
+    let workspace_class = sys::class(c"NSWorkspace");
+    if workspace_class.is_null() {
+        return None;
+    }
+    let workspace = sys::send_id(workspace_class.cast(), c"sharedWorkspace");
+    if workspace.is_null() {
+        return None;
+    }
+    let app = sys::send_id(workspace, c"frontmostApplication");
+    if app.is_null() {
+        return None;
+    }
+    // SAFETY: -[NSRunningApplication processIdentifier] returns a pid_t.
+    let pid =
+        unsafe { msg::<unsafe extern "C" fn(Id, Sel) -> i32>()(app, sel(c"processIdentifier")) };
+    (pid > 0).then_some(pid)
+}
+
 /// Pixels per point of the display under the middle of `bounds` (the main display when no
 /// display is there): its native pixel width over its width in points.
 pub fn display_scale(bounds: Bounds) -> f64 {
@@ -248,6 +295,56 @@ pub fn list() -> crate::Res<Vec<WindowInfo>> {
     };
     sys::release(content);
     Ok(windows)
+}
+
+/// The windows an app pane may show (`cmux app-pane list`, cmux-tui cli/app_pane.rs), front to
+/// back: the ones [`list`] offers, with the owning app's name and bundle id, sized in points.
+pub fn app_pane_windows() -> crate::Res<Vec<cmux_rd_proto::app_pane::OfferedWindow>> {
+    let content = super::capture::shareable_content()?;
+    let own = own_pids();
+    let windows = {
+        let _pool = sys::AutoreleasePool::new();
+        content_windows(content)
+            .into_iter()
+            .filter_map(|window| {
+                let c = candidate(window);
+                if !offered(&c, &own) {
+                    return None;
+                }
+                let bounds = frame(c.id)?.bounds;
+                Some(cmux_rd_proto::app_pane::OfferedWindow {
+                    id: c.id,
+                    app: app_name(window),
+                    bundle: c.bundle,
+                    title: c.title.unwrap_or_default(),
+                    width: whole_points(bounds.width),
+                    height: whole_points(bounds.height),
+                })
+            })
+            .collect()
+    };
+    sys::release(content);
+    Ok(windows)
+}
+
+/// The owning app's name ("TextEdit") of an SCWindow, when it has one.
+fn app_name(window: Id) -> Option<String> {
+    let app = sys::send_id(window, c"owningApplication");
+    if app.is_null() {
+        return None;
+    }
+    let name = sys::send_id(app, c"applicationName");
+    (!name.is_null()).then(|| sys::string(name)).filter(|n| !n.is_empty())
+}
+
+/// A length in points, rounded to whole points; 0 when it is not a positive finite number.
+#[allow(clippy::cast_possible_truncation, reason = "clamped into u32's range before the cast")]
+fn whole_points(points: f64) -> u32 {
+    if points.is_finite() && points > 0.0 {
+        points.round().min(f64::from(u32::MAX)) as u32
+    } else {
+        0
+    }
 }
 
 /// Reads a shared window's frame every [`WATCH_EVERY`] and reports each change other than

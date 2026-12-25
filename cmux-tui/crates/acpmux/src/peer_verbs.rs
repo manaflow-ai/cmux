@@ -19,7 +19,7 @@
 //! the oldest `cmux-tui` acpmux supports serves it or acpmux gates it here. The detector
 //! (`peer_verbs_tests.rs`) fails a verb added to acpmux's calls without either.
 
-use cmux_process::{Command, Stdio};
+use cmux_process::Command;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -112,20 +112,13 @@ pub(crate) fn served_by(cli: &Path, verb: Verb, probe: &dyn Fn(&Path, Verb) -> b
 
 /// `cli VERB.help…` exits 0 within [`PROBE_BOUND`] and prints `verb.needle`.
 pub fn probe(cli: &Path, verb: Verb) -> bool {
-    let child = Command::new(cli)
+    // A peer can fill either pipe before exiting. Drain both while it
+    // runs, keeping the same deadline even if it leaves a writer behind.
+    let out = Command::new(cli)
         .args(verb.help)
         .env("CMUX_NO_UPDATE_CHECK", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    let Ok(mut child) = child else { return false };
-    if !matches!(child.wait_timeout(PROBE_BOUND), Ok(Some(_))) {
-        let _ = child.kill();
-        let _ = child.wait();
-        return false;
-    }
-    let Ok(out) = child.wait_with_output() else { return false };
+        .output_within(PROBE_BOUND);
+    let Ok(out) = out else { return false };
     let text =
         format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     out.status.success() && text.contains(verb.needle)

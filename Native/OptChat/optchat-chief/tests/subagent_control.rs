@@ -3,7 +3,7 @@
 //! still waiting to start"), and `control` answers every call with a clear
 //! outcome that a repeat turns into a noop.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

@@ -1,38 +1,6 @@
-/* The repo tour (repoTour/): the hero's offer line and the reply's card. Quiet as the suggested
+/* The repo tour (repoTour/): the reply's card. Quiet as the suggested
    tasks card (offer/suggestedTasks.css): one tray fill, 28px heads, no bold, dim secondary text. */
 
-/* The offer hangs under the hero's question (.acpmux-empty-title is its anchor), out of the hero's
-   flow: arriving never moves the question. */
-.acpmux-empty-title-anchor {
-  position: relative;
-}
-.acpmux-tour-offer {
-  position: absolute;
-  top: calc(100% + var(--ds-space-3));
-  left: 50%;
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-1);
-  transform: translateX(-50%);
-  white-space: nowrap;
-  animation: acpmux-tour-in var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out) both;
-}
-@keyframes acpmux-tour-in {
-  from {
-    opacity: 0;
-  }
-}
-:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-agent-motion="reduced"])
-  .acpmux-tour-offer {
-  animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .acpmux-tour-offer {
-    animation: none;
-  }
-}
-.acpmux-tour-offer-take,
-.acpmux-tour-offer-dismiss,
 .acpmux-tour-start {
   border: 0;
   background: none;
@@ -40,30 +8,6 @@
   font: inherit;
   cursor: default;
 }
-.acpmux-tour-offer-take {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-  height: 28px;
-  padding: 0 var(--ds-space-2);
-  border-radius: var(--ds-radius-control);
-  font-size: var(--text-body);
-  letter-spacing: var(--text-body--letter-spacing);
-}
-.acpmux-tour-offer-dismiss {
-  display: inline-grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--ds-radius-control);
-  color: var(--acpmux-composer-dim);
-}
-.acpmux-tour-offer-take:hover,
-.acpmux-tour-offer-dismiss:hover {
-  background: var(--acpmux-composer-hover);
-  color: var(--agent-text);
-}
-
 /* The card. */
 .acpmux-tour {
   box-sizing: border-box;

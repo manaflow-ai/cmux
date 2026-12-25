@@ -15,20 +15,46 @@ export type HomeRoute =
   | { kind: "editChief"; chief: string }
   | { kind: "archiveChief"; chief: string };
 
-const ID = "[A-Za-z0-9_-]+";
-const PATTERNS: readonly [RegExp, (match: RegExpExecArray) => HomeRoute][] = [
-  [/^#\/new\/message\/?$/, () => ({ kind: "newMessage" })],
-  [/^#\/new\/chief\/?$/, () => ({ kind: "newChief" })],
-  [new RegExp(`^#/conversation/(${ID})/invite/?$`), (m) => ({ kind: "invite", conversation: m[1]! })],
-  [new RegExp(`^#/chief/(${ID})/edit/?$`), (m) => ({ kind: "editChief", chief: m[1]! })],
-  [new RegExp(`^#/chief/(${ID})/archive/?$`), (m) => ({ kind: "archiveChief", chief: m[1]! })],
-];
+function isRouteId(text: string, start: number, end: number): boolean {
+  if (end <= start) return false;
+  for (let i = start; i < end; i += 1) {
+    const c = text.charCodeAt(i);
+    if (!((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 45)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /** The sheet route a page URL's hash names, if any. */
 export function parseRoute(hash: string): HomeRoute | undefined {
-  for (const [pattern, route] of PATTERNS) {
-    const match = pattern.exec(hash);
-    if (match) return route(match);
+  if (hash.length < 11 || hash.charCodeAt(0) !== 35 || hash.charCodeAt(1) !== 47) return undefined;
+  const end = hash.charCodeAt(hash.length - 1) === 47 ? hash.length - 1 : hash.length;
+  const c2 = hash.charCodeAt(2);
+  if (c2 === 110) {
+    // "#/new/..."
+    if (end === 13 && hash.startsWith("new/message", 2)) return { kind: "newMessage" };
+    if (end === 11 && hash.startsWith("new/chief", 2)) return { kind: "newChief" };
+    return undefined;
+  }
+  if (c2 === 99) {
+    if (hash.startsWith("conversation/", 2)) {
+      const idStart = 15;
+      const suffixStart = end - 7;
+      if (suffixStart > idStart && hash.startsWith("/invite", suffixStart) && isRouteId(hash, idStart, suffixStart)) {
+        return { kind: "invite", conversation: hash.slice(idStart, suffixStart) };
+      }
+      return undefined;
+    }
+    if (hash.startsWith("chief/", 2)) {
+      const idStart = 8;
+      if (end - 5 > idStart && hash.startsWith("/edit", end - 5) && isRouteId(hash, idStart, end - 5)) {
+        return { kind: "editChief", chief: hash.slice(idStart, end - 5) };
+      }
+      if (end - 8 > idStart && hash.startsWith("/archive", end - 8) && isRouteId(hash, idStart, end - 8)) {
+        return { kind: "archiveChief", chief: hash.slice(idStart, end - 8) };
+      }
+    }
   }
   return undefined;
 }

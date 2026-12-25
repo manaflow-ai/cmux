@@ -4,6 +4,7 @@ use std::fmt;
 #[derive(Debug)]
 pub enum HistoryError {
     /// SQLite refused an open, a statement or a step.
+    #[cfg(feature = "sqlite")]
     Sqlite(rusqlite::Error),
     /// The store directory or a database file could not be made or read.
     Io(std::io::Error),
@@ -14,6 +15,7 @@ pub enum HistoryError {
 impl fmt::Display for HistoryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            #[cfg(feature = "sqlite")]
             Self::Sqlite(error) => write!(f, "history store: sqlite: {error}"),
             Self::Io(error) => write!(f, "history store: io: {error}"),
             Self::InvalidImport(message) => write!(f, "history store: import: {message}"),
@@ -24,6 +26,7 @@ impl fmt::Display for HistoryError {
 impl std::error::Error for HistoryError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            #[cfg(feature = "sqlite")]
             Self::Sqlite(error) => Some(error),
             Self::Io(error) => Some(error),
             Self::InvalidImport(_) => None,
@@ -31,6 +34,7 @@ impl std::error::Error for HistoryError {
     }
 }
 
+#[cfg(feature = "sqlite")]
 impl From<rusqlite::Error> for HistoryError {
     fn from(error: rusqlite::Error) -> Self {
         Self::Sqlite(error)

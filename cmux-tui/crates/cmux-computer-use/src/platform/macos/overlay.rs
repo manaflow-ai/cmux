@@ -46,10 +46,14 @@ const REPLACE: Duration = Duration::from_millis(100);
 /// Session-key prefix of Show Cursor's spotlight (`worker.rs`): the only
 /// cursor drawn above every window, since it exists to be found.
 const SPOTLIGHT_PREFIX: &str = "spotlight:";
-/// Window-pinned collection behavior: stationary | ignoresCycle (no
-/// canJoinAllSpaces or fullScreenAuxiliary so SkyLight keeps the cursor in the
-/// target window's exact Space and z-order layer).
-const WINDOW_BEHAVIOR: usize = 16 | 64;
+/// Window-pinned collection behavior: canJoinAllSpaces | stationary | ignoresCycle |
+/// fullScreenAuxiliary so the cursor renders across secondary displays ("Displays have separate
+/// Spaces") and full-screen Spaces while `level` and `orderWindow:relativeTo:` keep it directly
+/// above the target window (behind foreground apps).
+const WINDOW_BEHAVIOR: usize = 1 | 16 | 64 | 256;
+/// macOS system chrome begins at `kCGDockWindowLevel` (20): Dock (20), Notification Center (23),
+/// Menubar (24), Window Server status indicators, etc.
+const DOCK_LAYER: i64 = 20;
 /// Spotlight collection behavior: canJoinAllSpaces | stationary | ignoresCycle | fullScreenAuxiliary.
 const SPOTLIGHT_BEHAVIOR: usize = 1 | 16 | 64 | 256;
 /// Pixels per point the kite is drawn at (sharp on Retina, scaled on 1x).
@@ -341,12 +345,12 @@ fn contains_tip(w: &CgWindow, tip: Point) -> bool {
         && tip.y < w.frame.y + w.frame.height
 }
 
-/// The window an action at `tip` lands on: the frontmost visible window under
-/// it in `on_screen` (front to back), excluding this process's own panel.
+/// The window an action at `tip` lands on: the frontmost visible app window under
+/// it in `on_screen` (front to back), excluding this process's own panel and system chrome.
 pub(super) fn window_at(tip: Point, on_screen: &[CgWindow], own_pid: i32) -> Option<u32> {
     on_screen
         .iter()
-        .find(|w| w.pid != own_pid && contains_tip(w, tip))
+        .find(|w| w.pid != own_pid && w.layer < DOCK_LAYER && contains_tip(w, tip))
         .map(|w| w.id)
 }
 
@@ -367,9 +371,15 @@ pub(super) fn placement_for(
     if !contains_tip(target, tip) {
         return Placement::Hidden;
     }
+    // Only a window on the target's own layer hides the cursor. The panel is
+    // ordered right above the target at the target's level, so the window
+    // server already draws every higher layer over it: the Dock, the menu
+    // bar, floating panels. On macOS 27 the Dock's layer-20 window spans the
+    // whole main display (mostly transparent), so counting higher layers hid
+    // the cursor on every window of that display.
     let occluded = on_screen[..idx]
         .iter()
-        .any(|w| w.pid != own_pid && w.layer >= target.layer && contains_tip(w, tip));
+        .any(|w| w.pid != own_pid && w.layer == target.layer && contains_tip(w, tip));
     if occluded {
         Placement::Hidden
     } else {
@@ -855,5 +865,64 @@ mod z_order_tests {
         target.alpha = 1.0;
         target.frame.width = 1.0;
         assert_eq!(placement(&target), Placement::Hidden, "collapsed window");
+    }
+
+    #[test]
+    fn window_at_skips_dock_and_notification_center_system_chrome() {
+        let win = |id, pid, layer, frame| CgWindow {
+            id,
+            pid,
+            layer,
+            frame,
+            title: String::new(),
+            on_screen: true,
+            alpha: 1.0,
+        };
+        let notif_center =
+            win(3304, 39067, 23, Rect { x: 0.0, y: 0.0, width: 1920.0, height: 1080.0 });
+        let dock = win(14, 860, 20, Rect { x: 0.0, y: 0.0, width: 1920.0, height: 1080.0 });
+        let calc = win(62, 850, 0, Rect { x: 510.0, y: 400.0, width: 230.0, height: 408.0 });
+        let stack = vec![notif_center, dock, calc];
+        let tip = Point { x: 600.0, y: 500.0 };
+        assert_eq!(window_at(tip, &stack, 999), Some(62));
+    }
+
+    /// macOS 27's window list (seen 2026-12-16): the Dock owns a
+    /// layer-20 window over the whole main display, in front of every app.
+    /// The cursor must still draw on an uncovered window there (it is ordered
+    /// at the target's level, so the Dock's real pixels still cover it), and
+    /// still hide under a same-layer app in front.
+    #[test]
+    fn the_docks_full_screen_window_does_not_hide_the_cursor() {
+        let win = |id, pid, layer, frame| CgWindow {
+            id,
+            pid,
+            layer,
+            frame,
+            title: String::new(),
+            on_screen: true,
+            alpha: 1.0,
+        };
+        let dock = win(38296, 67999, 20, Rect { x: 0.0, y: 0.0, width: 2560.0, height: 1440.0 });
+        let menu_bar = win(5, 410, 24, Rect { x: 0.0, y: 0.0, width: 2560.0, height: 33.0 });
+        let cmux = win(47968, 39280, 0, Rect { x: 155.0, y: 162.0, width: 600.0, height: 400.0 });
+        let calculator =
+            win(43616, 93677, 0, Rect { x: 830.0, y: 688.0, width: 230.0, height: 408.0 });
+        let on_screen = vec![menu_bar, dock, cmux.clone(), calculator.clone()];
+        let center = Point { x: 945.0, y: 892.0 };
+
+        assert_eq!(
+            placement_for(center, Some(43616), &on_screen, 999),
+            Placement::AboveWindow { window_id: 43616, level: 0 },
+            "an uncovered window on the Dock's display shows the cursor"
+        );
+        let mut covering = cmux;
+        covering.frame = Rect { x: 800.0, y: 600.0, width: 600.0, height: 600.0 };
+        let covered = vec![on_screen[0].clone(), on_screen[1].clone(), covering, calculator];
+        assert_eq!(
+            placement_for(center, Some(43616), &covered, 999),
+            Placement::Hidden,
+            "a same-layer app in front still hides it"
+        );
     }
 }

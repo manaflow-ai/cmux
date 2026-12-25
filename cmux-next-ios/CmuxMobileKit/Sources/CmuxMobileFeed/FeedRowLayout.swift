@@ -281,7 +281,7 @@ func symbolText(_ name: String, _ text: String, font: UIFont, color: UIColor, sy
     let output = NSMutableAttributedString()
     let configuration = symbolSize.map { UIImage.SymbolConfiguration(pointSize: $0, weight: symbolWeight) }
         ?? UIImage.SymbolConfiguration(font: font).applying(UIImage.SymbolConfiguration(weight: symbolWeight))
-    if let image = UIImage(systemName: name, withConfiguration: configuration)?.withTintColor(color, renderingMode: .alwaysOriginal) {
+    if let image = CmuxSymbol.image(name, configuration: configuration)?.withTintColor(color, renderingMode: .alwaysOriginal) {
         let attachment = NSTextAttachment(image: image)
         // Centered on the text's cap height, as an HStack centers an Image beside a Text.
         attachment.bounds = CGRect(x: 0, y: (font.capHeight - image.size.height) / 2, width: image.size.width, height: image.size.height)
@@ -373,7 +373,7 @@ private struct FeedRowBuilder {
     mutating func quoteLayout(_ quote: FeedItem.Quote) -> FeedRowLayout.Quote {
         let outgoing = quote.author == .you
         let captionFont = styles.font(.caption2, weight: .semibold)
-        let caption = symbolText(outgoing ? "arrowshape.turn.up.left.fill" : "sparkle", outgoing ? "You" : "Asked you",
+        let caption = symbolText(outgoing ? "arrowshape.turn.up.left.fill" : CmuxSymbol.agent, outgoing ? "You" : "Asked you",
                                  font: captionFont, color: .tertiaryLabel, symbolWeight: .semibold, symbolSize: 9, gap: 4)
         // The caption's line is the text's (an HStack of a 9 pt symbol and caption2 text).
         let captionSize = CGSize(width: nativeTextSize(caption, width: columnWidth - 24).width, height: ceil(captionFont.lineHeight))

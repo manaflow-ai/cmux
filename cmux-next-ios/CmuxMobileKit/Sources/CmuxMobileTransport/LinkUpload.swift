@@ -31,6 +31,9 @@ public enum LinkUpload {
     /// What an upload sends: bytes held in memory (a pasted or camera image),
     /// or a file on the phone, read `chunkBytes` at a time so a file of any
     /// size never sits whole in memory. There is no size cap.
+    /// Bytes the link took (or the Mac holds) of the upload's size.
+    public typealias OnProgress = @Sendable (_ sent: Int, _ size: Int) -> Void
+
     public enum Payload: Sendable, Equatable {
         case data(Data)
         case file(URL)
@@ -69,13 +72,19 @@ public enum LinkUpload {
 
     /// Uploads `payload` as `name` and returns the file's absolute path on the Mac.
     /// Nonisolated async: the file reads run off the caller's actor.
+    /// `progress` hears the bytes sent of the upload's size after each chunk the link took (and,
+    /// resumed, at once with what the Mac already held): the composer's ring is drawn from it.
     public static func upload(_ payload: Payload, name: String, cwd: String?, over link: any MacLink,
                               resume: Resume? = nil,
+                              progress: OnProgress? = nil,
                               scope: any SecurityScope = SystemSecurityScope(),
                               latency: SurfaceLatencyReporter = .shared) async throws -> String {
+        // One callback for both paths: the caller's, else the resume's own (as before).
+        let progress = progress ?? resume?.progress
         switch payload {
         case .data(let data):
-            return try await send(name: name, size: data.count, cwd: cwd, over: link, resume: resume, latency: latency) { offset, count in
+            return try await send(name: name, size: data.count, cwd: cwd, over: link, resume: resume, progress: progress,
+                                  latency: latency) { offset, count in
                 data.subdata(in: data.startIndex + offset..<data.startIndex + offset + count)
             }
         case .file(let url):
@@ -95,7 +104,8 @@ public enum LinkUpload {
             defer { try? handle.close() }
             // A resumed upload reads from where the Mac says, and the hash reads the file once before.
             var position = 0
-            return try await send(name: name, size: size, cwd: cwd, over: link, resume: resume, latency: latency) { offset, count in
+            return try await send(name: name, size: size, cwd: cwd, over: link, resume: resume, progress: progress,
+                                  latency: latency) { offset, count in
                 if offset != position { try handle.seek(toOffset: UInt64(offset)) }
                 let chunk = try handle.read(upToCount: count) ?? Data()
                 position = offset + chunk.count
@@ -112,15 +122,16 @@ public enum LinkUpload {
     /// transfer, from opening the channel to the Mac's answer, with its bytes when it succeeded.
     /// Every upload (a pasted image, a file, the share extension's) comes through here.
     private static func send(name: String, size: Int, cwd: String?, over link: any MacLink, resume: Resume?,
-                             latency: SurfaceLatencyReporter,
+                             progress: OnProgress?, latency: SurfaceLatencyReporter,
                              nextChunk: (_ offset: Int, _ count: Int) throws -> Data) async throws -> String {
         let token = latency.begin()
         do {
             let path: String
             if let resume, size >= resume.minimumBytes {
-                path = try await resumable(name: name, size: size, cwd: cwd, over: link, resume: resume, nextChunk: nextChunk)
+                path = try await resumable(name: name, size: size, cwd: cwd, over: link, resume: resume, progress: progress,
+                                           nextChunk: nextChunk)
             } else {
-                path = try await transfer(name: name, size: size, cwd: cwd, over: link, nextChunk: nextChunk)
+                path = try await transfer(name: name, size: size, cwd: cwd, over: link, progress: progress, nextChunk: nextChunk)
             }
             latency.finish(token, surface: .upload, op: "attachment", outcome: .ok, bytes: size)
             return path
@@ -133,7 +144,7 @@ public enum LinkUpload {
 
     /// Opens the channel with `size`, sends `nextChunk(offset, count)` until
     /// `size` bytes went, then reads the Mac's one reply.
-    private static func transfer(name: String, size: Int, cwd: String?, over link: any MacLink,
+    private static func transfer(name: String, size: Int, cwd: String?, over link: any MacLink, progress: OnProgress? = nil,
                                  nextChunk: (_ offset: Int, _ count: Int) throws -> Data) async throws -> String {
         var args = ["name": name, "size": String(size)]
         if let cwd, cwd.hasPrefix("/") { args["cwd"] = cwd }
@@ -150,6 +161,7 @@ public enum LinkUpload {
             // The Mac may refuse before reading (a folder it won't write to): a
             // failed send is not the answer, the reply is.
             var offset = 0
+            progress?(0, size)
             while offset < size {
                 if Task.isCancelled {
                     await channel.close(code: "cancelled", reason: "cancelled")
@@ -161,8 +173,11 @@ public enum LinkUpload {
                     await channel.close(code: "cancelled", reason: "unreadable")
                     throw unreadable(name)
                 }
+                // The link's send waits while its outbox is full, so this counts what it took, not
+                // what was handed to it at once.
                 do { try await channel.send(chunk) } catch { break }
                 offset += chunk.count
+                progress?(offset, size)
             }
             var reply = Data()
             while let chunk = try await channel.receive() {
@@ -180,7 +195,7 @@ public enum LinkUpload {
     /// followed by another on the link ``Resume/relink`` gives; a Mac without the service (an
     /// older one) gets the plain upload.
     private static func resumable(name: String, size: Int, cwd: String?, over link: any MacLink, resume: Resume,
-                                  nextChunk: (_ offset: Int, _ count: Int) throws -> Data) async throws -> String {
+                                  progress: OnProgress?, nextChunk: (_ offset: Int, _ count: Int) throws -> Data) async throws -> String {
         var hasher = SHA256()
         var hashed = 0
         while hashed < size {
@@ -202,10 +217,10 @@ public enum LinkUpload {
             try Task.checkCancellation()
             let attempt: Attempt
             do {
-                attempt = try await attemptResumable(args: args, name: name, size: size, over: link, progress: resume.progress,
+                attempt = try await attemptResumable(args: args, name: name, size: size, over: link, progress: progress,
                                                      nextChunk: nextChunk)
             } catch let error as LinkError where error.code == "unknown_service" && held < 0 {
-                return try await transfer(name: name, size: size, cwd: cwd, over: link, nextChunk: nextChunk)
+                return try await transfer(name: name, size: size, cwd: cwd, over: link, progress: progress, nextChunk: nextChunk)
             }
             switch attempt {
             case .saved(let path):

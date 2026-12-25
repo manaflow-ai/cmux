@@ -1,6 +1,6 @@
 #if os(iOS)
-import CmuxScreenKit
-import SwiftUI
+public import CmuxScreenKit
+public import SwiftUI
 
 /// One-tap Mac shortcuts under the session toolbar (Spotlight, Mission
 /// Control, the app switcher, editing keys), sent as key chords. Pass your

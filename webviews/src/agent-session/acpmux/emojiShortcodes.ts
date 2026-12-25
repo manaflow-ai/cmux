@@ -83,10 +83,8 @@ export function loadEmojiShortcodes(): Promise<EmojiShortcodes> {
   table ??= import("../../icon-picker/generated/emoji-data.json")
     .then((module) => {
       const decoded = decodeEmojiTable((module.default ?? module) as unknown as RawEmojiTable);
-      // Keep the first send window clear. The table is requested from the first draft edit, and
-      // starting the idle slices immediately can spend the idle gap before the agent's first token
-      // folding every record. Matching still folds a record lazily if the list opens first.
-      setTimeout(() => warmIdle(decoded.records), 2_000);
+      // Keep ordinary chat typing free of background emoji folding: searchText builds lazily
+      // on demand if a `:shortcode` search reaches CLDR keyword matching.
       return indexEmoji(decoded.records);
     })
     .catch((error: unknown) => {
@@ -94,20 +92,6 @@ export function loadEmojiShortcodes(): Promise<EmojiShortcodes> {
       throw error;
     });
   return table;
-}
-
-/// Folds each record's search text (EmojiRecord.searchText) while the page is idle, a few ms at a time.
-function warmIdle(records: readonly EmojiRecord[], from = 0): void {
-  const idle = globalThis.requestIdleCallback;
-  const slice = (deadline?: IdleDeadline) => {
-    let at = from;
-    const end = deadline ? Infinity : from + 100;
-    while (at < records.length && at < end && (!deadline || deadline.timeRemaining() > 2))
-      void records[at++]!.searchText;
-    if (at < records.length) warmIdle(records, at);
-  };
-  if (idle) idle(slice);
-  else setTimeout(slice, 0);
 }
 
 export function indexEmoji(records: readonly EmojiRecord[]): EmojiShortcodes {
@@ -248,21 +232,140 @@ export interface EmojiMatch {
 }
 
 const wordStart = (code: string, query: string): number => {
-  for (let at = code.indexOf(query); at >= 0; at = code.indexOf(query, at + 1))
-    if (at === 0 || /[_\-+]/.test(code[at - 1]!)) return at;
+  for (let at = code.indexOf(query); at >= 0; at = code.indexOf(query, at + 1)) {
+    if (at === 0) return 0;
+    const prev = code.charCodeAt(at - 1);
+    if (prev === 95 || prev === 45 || prev === 43) return at;
+  }
   return -1;
 };
 
 /// Whether `query`'s letters appear in `code` in order, from its first letter (`thup` in
 /// `thumbsup`): the last tier, for a code half remembered.
 function subsequence(code: string, query: string): boolean {
-  if (code[0] !== query[0]) return false;
+  const qLen = query.length;
+  if (qLen === 0) return true;
+  if (code.length < qLen || code.charCodeAt(0) !== query.charCodeAt(0)) return false;
   let at = 0;
-  for (const letter of query) {
-    at = code.indexOf(letter, at) + 1;
-    if (at === 0) return false;
+  for (let i = 0; i < qLen; i += 1) {
+    const ch = query.charCodeAt(i);
+    if (ch >= 0xd800 && ch <= 0xdbff && i + 1 < qLen) {
+      const low = query.charCodeAt(i + 1);
+      if (low >= 0xdc00 && low <= 0xdfff) {
+        const pair = query.slice(i, i + 2);
+        const found = code.indexOf(pair, at);
+        if (found < 0) return false;
+        at = found + 1;
+        i += 1;
+        continue;
+      }
+    }
+    const found = code.indexOf(query[i]!, at);
+    if (found < 0) return false;
+    at = found + 1;
   }
   return true;
+}
+
+function charMask(value: string): number {
+  let mask = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    const c = value.charCodeAt(i);
+    if (c >= 97 && c <= 122) mask |= 1 << (c - 97);
+    else if (c === 95) mask |= 1 << 26;
+    else if (c === 45) mask |= 1 << 27;
+    else if (c === 43) mask |= 1 << 28;
+    else if (c >= 48 && c <= 52) mask |= 1 << 29;
+    else if (c >= 53 && c <= 57) mask |= 1 << 30;
+    else mask |= 1 << 31;
+  }
+  return mask;
+}
+
+type StartIndex = {
+  records: readonly EmojiRecord[];
+  byChar: Map<string, number[]>;
+  byPair: Map<string, number[]>;
+  byShortcodeChar: Map<string, number[]>;
+  shortcodeMask: Int32Array;
+  seenStamp: Uint32Array;
+  stamp: number;
+};
+
+const EMPTY_BOOST: ReadonlyMap<number, number> = new Map();
+const startIndexCache = new WeakMap<EmojiShortcodes, StartIndex>();
+
+// Built lazily on the first search so initial data load never forces eager searchText materialization.
+function getStartIndex(data: EmojiShortcodes): StartIndex {
+  const records = data.records;
+  const cached = startIndexCache.get(data);
+  if (cached && cached.records === records && cached.shortcodeMask.length === records.length) {
+    return cached;
+  }
+  const byChar = new Map<string, number[]>();
+  const byPair = new Map<string, number[]>();
+  const byShortcodeChar = new Map<string, number[]>();
+  const shortcodeMask = new Int32Array(records.length);
+  const seenChar = new Set<string>();
+  const seenPair = new Set<string>();
+  const seenShortcodeChar = new Set<string>();
+  const addPrefix = (text: string, at: number, len: number) => {
+    seenChar.add(text[at]!);
+    if (at + 1 < len) seenPair.add(text.slice(at, at + 2));
+  };
+  for (let slot = 0; slot < records.length; slot += 1) {
+    const record = records[slot]!;
+    const shortcodes = record.shortcodes;
+    if (!shortcodes[0]) continue;
+    seenChar.clear();
+    seenPair.clear();
+    seenShortcodeChar.clear();
+    let mask = 0;
+    for (let s = 0; s < shortcodes.length; s += 1) {
+      const code = shortcodes[s]!;
+      const len = code.length;
+      if (len === 0) continue;
+      mask |= charMask(code);
+      seenShortcodeChar.add(code[0]!);
+      addPrefix(code, 0, len);
+      for (let i = 1; i < len; i += 1) {
+        const prev = code.charCodeAt(i - 1);
+        if (prev === 95 || prev === 45 || prev === 43) addPrefix(code, i, len);
+      }
+    }
+    shortcodeMask[slot] = mask;
+    const searchText = record.searchText;
+    const sLen = searchText.length;
+    for (let pos = searchText.indexOf("\n"); pos >= 0 && pos + 1 < sLen; pos = searchText.indexOf("\n", pos + 1)) {
+      addPrefix(searchText, pos + 1, sLen);
+    }
+    for (const ch of seenChar) {
+      const bucket = byChar.get(ch);
+      if (bucket) bucket.push(slot);
+      else byChar.set(ch, [slot]);
+    }
+    for (const pair of seenPair) {
+      const bucket = byPair.get(pair);
+      if (bucket) bucket.push(slot);
+      else byPair.set(pair, [slot]);
+    }
+    for (const ch of seenShortcodeChar) {
+      const bucket = byShortcodeChar.get(ch);
+      if (bucket) bucket.push(slot);
+      else byShortcodeChar.set(ch, [slot]);
+    }
+  }
+  const index: StartIndex = {
+    records,
+    byChar,
+    byPair,
+    byShortcodeChar,
+    shortcodeMask,
+    seenStamp: new Uint32Array(records.length),
+    stamp: 0,
+  };
+  startIndexCache.set(data, index);
+  return index;
 }
 
 /// The rows for `trigger`: an emoticon's faces first, then shortcodes ranked exact, prefix of the
@@ -296,55 +399,113 @@ export function emojiMatches(
         });
     }
   const query = trigger.query;
-  if (!query) return out;
-  const boost = searchBoost(prefs, (key) => data.byEmoji.get(key), now);
-  const scored: { score: number; length: number; index: number; match: EmojiMatch }[] = [];
-  for (const record of data.records) {
-    const [primary, ...aliases] = record.shortcodes;
-    if (!primary) continue;
-    let tier = -1;
-    let code = primary;
-    let at = 0;
-    if (primary === query) tier = 0;
-    else if (primary.startsWith(query)) tier = 1;
-    else if ((at = wordStart(primary, query)) > 0) tier = 2;
-    else {
-      const alias = aliases.find((name) => wordStart(name, query) >= 0);
-      if (alias) {
-        tier = 3;
-        code = alias;
-        at = wordStart(alias, query);
-      } else if (record.searchText.includes(`\n${query}`)) {
-        tier = 4;
-        at = -1;
-      } else if (query.length >= 3) {
-        const loose = record.shortcodes.find((name) => subsequence(name, query));
-        if (loose) {
-          tier = 5;
-          code = loose;
+  if (!query || out.length >= limit) return out;
+  const idx = getStartIndex(data);
+  const primaryCandidates = query.length >= 2 ? idx.byPair.get(query.slice(0, 2)) : idx.byChar.get(query[0]!);
+  const allowLoose = query.length >= 3;
+  const looseCandidates = allowLoose ? idx.byShortcodeChar.get(query[0]!) : undefined;
+  if (!primaryCandidates && !looseCandidates) return out;
+
+  const boost = prefs.recents.length > 0 ? searchBoost(prefs, (key) => data.byEmoji.get(key), now) : EMPTY_BOOST;
+  const hasBoost = boost.size > 0;
+  const newlineQuery = `\n${query}`;
+  const scored: {
+    score: number;
+    length: number;
+    index: number;
+    record: EmojiRecord;
+    code: string;
+    at: number;
+  }[] = [];
+
+  let stamp = idx.stamp + 1;
+  if (stamp === 0xffffffff) {
+    idx.seenStamp.fill(0);
+    stamp = 1;
+  }
+  idx.stamp = stamp;
+  const seenStamp = idx.seenStamp;
+  const records = idx.records;
+
+  if (primaryCandidates) {
+    for (let c = 0; c < primaryCandidates.length; c += 1) {
+      const slot = primaryCandidates[c]!;
+      const record = records[slot]!;
+      const shortcodes = record.shortcodes;
+      const primary = shortcodes[0]!;
+      let tier = -1;
+      let code = primary;
+      let at = 0;
+      if (primary === query) tier = 0;
+      else if (primary.startsWith(query)) tier = 1;
+      else if ((at = wordStart(primary, query)) > 0) tier = 2;
+      else {
+        for (let i = 1; i < shortcodes.length; i += 1) {
+          const alias = shortcodes[i]!;
+          const aliasAt = wordStart(alias, query);
+          if (aliasAt >= 0) {
+            tier = 3;
+            code = alias;
+            at = aliasAt;
+            break;
+          }
+        }
+        if (tier < 0 && record.searchText.includes(newlineQuery)) {
+          tier = 4;
           at = -1;
         }
       }
-    }
-    if (tier < 0) continue;
-    const bonus = tier === 0 ? 0 : (boost.get(record.index) ?? 0);
-    scored.push({
-      score: tier * 10 - bonus,
-      length: code.length,
-      index: record.index,
-      match: {
-        key: record.emoji,
-        emoji: withTone(record, prefs.tone),
+      if (tier < 0) continue;
+      seenStamp[slot] = stamp;
+      const bonus = tier === 0 || !hasBoost ? 0 : (boost.get(record.index) ?? 0);
+      scored.push({
+        score: tier * 10 - bonus,
+        length: code.length,
+        index: record.index,
+        record,
         code,
-        matched: at >= 0 ? query.length : 0,
-        matchedAt: Math.max(at, 0),
-      },
-    });
+        at,
+      });
+    }
   }
+
+  if (looseCandidates) {
+    const qMask = charMask(query);
+    const shortcodeMask = idx.shortcodeMask;
+    for (let c = 0; c < looseCandidates.length; c += 1) {
+      const slot = looseCandidates[c]!;
+      if (seenStamp[slot] === stamp) continue;
+      if ((shortcodeMask[slot]! & qMask) !== qMask) continue;
+      const record = records[slot]!;
+      const shortcodes = record.shortcodes;
+      for (let i = 0; i < shortcodes.length; i += 1) {
+        const name = shortcodes[i]!;
+        if (subsequence(name, query)) {
+          const bonus = !hasBoost ? 0 : (boost.get(record.index) ?? 0);
+          scored.push({
+            score: 50 - bonus,
+            length: name.length,
+            index: record.index,
+            record,
+            code: name,
+            at: -1,
+          });
+          break;
+        }
+      }
+    }
+  }
+
   scored.sort((a, b) => a.score - b.score || a.length - b.length || a.index - b.index);
-  for (const { match } of scored) {
-    if (out.length >= limit) break;
-    push(match);
+  for (let i = 0; i < scored.length && out.length < limit; i += 1) {
+    const item = scored[i]!;
+    push({
+      key: item.record.emoji,
+      emoji: withTone(item.record, prefs.tone),
+      code: item.code,
+      matched: item.at >= 0 ? query.length : 0,
+      matchedAt: item.at > 0 ? item.at : 0,
+    });
   }
   return out;
 }

@@ -67,7 +67,7 @@ public nonisolated struct UpdatedCardText: Equatable, Sendable {
         fromVersion = !highlights.fromVersion.isEmpty && highlights.fromVersion != highlights.version ? highlights.fromVersion : nil
         shortVersion = Self.cardVersion(highlights.version)
         shortFromVersion = fromVersion.map(Self.cardVersion)
-        let nightly = highlights.version.range(of: #"^[^-]+-nightly\.\d+$"#, options: .regularExpression) != nil
+        let nightly = Self.nightlyVersionRegex?.firstMatch(in: highlights.version, range: NSRange(highlights.version.startIndex..., in: highlights.version)) != nil
         name = nightly ? UpdaterStrings.text("updater.updatedCard.nightly", "Nightly") : highlights.version
         headline = background
             ? UpdaterStrings.format("updater.updatedCard.updatedBehind", "Updated to %@ in the background", name)
@@ -95,9 +95,13 @@ public nonisolated struct UpdatedCardText: Equatable, Sendable {
         versionLine = highlights.date.map { UpdaterStrings.versionFrom(highlights.version, $0) } ?? highlights.version
     }
 
+    private static let nightlyVersionRegex = try? NSRegularExpression(pattern: #"^[^-]+-nightly\.\d+$"#)
+    private static let nightlySuffixRegex = try? NSRegularExpression(pattern: #"-nightly\.(\d+)$"#)
+
     /// "1.0.0-nightly.3845050428001" reads "nightly 3845050"; any other version reads as itself.
     public static func cardVersion(_ version: String) -> String {
-        guard let range = version.range(of: #"-nightly\.(\d+)$"#, options: .regularExpression) else { return version }
+        guard let match = Self.nightlySuffixRegex?.firstMatch(in: version, range: NSRange(version.startIndex..., in: version)),
+              let range = Range(match.range, in: version) else { return version }
         let suffix = version[range].dropFirst("-nightly.".count)
         return "nightly \(suffix.prefix(7))"
     }

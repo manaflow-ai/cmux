@@ -1,0 +1,138 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "keepCount.next.hoursUsedUp": {
+      "comment": "Agent pane, under the keep-running switch when the plan's awake hours are spent",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "نفدت الساعات. تنتظر المحادثات المستمرة هذا الـ Mac حتى تتجدد."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sati su potrošeni. Zadržani chatovi čekaju ovaj Mac dok se ne obnove."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Timerne er brugt. Chats, der holdes kørende, venter på denne Mac, til de nulstilles."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Die Stunden sind aufgebraucht. Weiterlaufende Chats warten auf diesen Mac, bis sie zurückgesetzt werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The hours are used up. Kept chats wait for this Mac until they reset."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Las horas se agotaron. Los chats mantenidos esperan a este Mac hasta que se renueven."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Les heures sont épuisées. Les chats maintenus attendent ce Mac jusqu'à leur renouvellement."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Le ore sono esaurite. Le chat mantenute aspettano questo Mac finché non si rinnovano."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "時間を使い切りました。実行継続中のチャットはリセットまでこのMacを待ちます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ម៉ោងត្រូវបានប្រើអស់។ ការជជែកដែលបានរក្សារង់ចាំ Mac នេះរហូតដល់កំណត់ឡើងវិញ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "시간을 모두 사용했습니다. 유지 중인 채팅은 초기화될 때까지 이 Mac을 기다립니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Timene er brukt opp. Chatter som holdes i gang, venter på denne Macen til de nullstilles."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Godziny się wyczerpały. Utrzymywane czaty czekają na tego Maca do odnowienia."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "As horas acabaram. Os chats mantidos esperam por este Mac até renovarem."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Часы израсходованы. Оставленные чаты ждут этот Mac до обновления."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ชั่วโมงหมดแล้ว แชทที่ทำงานต่อจะรอ Mac เครื่องนี้จนกว่าจะรีเซ็ต"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Saatler tükendi. Tutulan sohbetler sıfırlanana kadar bu Mac'i bekler."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Години вичерпано. Залишені чати чекають на цей Mac до оновлення."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Đã dùng hết giờ. Các cuộc trò chuyện được giữ sẽ chờ máy Mac này đến khi đặt lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "时长已用完。保持运行的聊天会等待这台 Mac，直到时长重置。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "時數已用完。保持執行的聊天會等待這台 Mac，直到時數重置。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

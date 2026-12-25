@@ -3,7 +3,7 @@
 //! (session/new: agent host did not answer hello within 5s)"; the same
 //! spawn right after started).
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

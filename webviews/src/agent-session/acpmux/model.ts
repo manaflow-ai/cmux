@@ -62,10 +62,11 @@ import type { AgentQuestion } from "./question/model";
 import type { NextStepAsk } from "./conversation/nextStepAsk";
 import { webSources } from "./conversation/webSourceList";
 import { isRunPart } from "./conversation/runPartId";
-import { keptPrefix } from "./conversation/prefixFlatMap";
+import { keptPrefix, keptSuffix } from "./conversation/prefixFlatMap";
 import { LayoutCarry, layoutWork } from "./conversation/layoutCarry";
 import { disclosureRevision } from "./conversation/disclosureStore";
 import { outputTail, stripAnsi } from "./conversation/toolOutputModel";
+import { callPreviewLines } from "./conversation/callPreviewLines";
 import type { WatchedAsk } from "./needsYou/model";
 import type { PermissionDecision } from "./permissions/record";
 import type { HandoffClientState } from "./handoff/client";
@@ -1233,6 +1234,7 @@ export type AcpmuxPermission = {
 export type AcpmuxCatalogModel = {
   id: string;
   name?: string;
+  isDefault?: boolean;
   /** Daemon catalog metadata is not proof the account reported this model. */
   curated?: boolean;
   declared?: boolean;
@@ -1436,6 +1438,8 @@ export type AcpmuxSnapshot = {
   peerResources?: Record<string, MachineResources>;
   /// Peer group (`peers[].group`, environments.ts peerGroupsFromStatus): own or agent.
   peerGroups?: Record<string, PeerGroup>;
+  /// Configured default target machine (`defaultMachine`) from `_acpmux/peers` / `_acpmux/status`.
+  defaultMachine?: string | null;
   /// Open chat is a fork: seq of its `forked` event, where copied history ends (cx-ncc.61).
   forkedAtSeq?: number;
   /// Chat's newest held surge snapshot (conversation/surgeHold.ts), for Session Info's
@@ -1585,8 +1589,9 @@ export type AcpmuxSnapshot = {
   /** First request past its progress threshold while the socket stayed open. */
   daemonWaitingSince?: number;
   /// Origin acpmux names in `initialize` (`_meta.acpmux.origin`): `remote` gets Web rules (no
-  /// Codex/opencode, remoteEditing.ts); `unknown` is an older acpmux. Unset in fixtures.
-  origin?: "local" | "remote" | "peer" | "unknown";
+  /// Codex/opencode, remoteEditing.ts). `pending` awaits initialize. `unknown` is a reply without a usable origin.
+  /// Unset in fixtures.
+  origin?: "local" | "remote" | "peer" | "pending" | "unknown";
   /// Connection takes the folder trust answer despite being `remote`: the app's wire to another
   /// machine lists `acp.trust.set` (cx-1bhjj); acpmux never does, so remote browsers can't answer.
   answersTrust?: boolean;
@@ -1642,6 +1647,9 @@ export type AcpmuxSnapshot = {
   isWorking: boolean;
   /// Current turn's daemon start time, session clock. Unset when no turn runs.
   turnStartedAtMs?: number;
+  /// Latest daemon timestamp when acpmux heard the model answer in the running turn (`turn_alive`
+  /// with `progress: "modelAnswered"` or `turn_heard`), session clock. Unset before heard or idle.
+  turnModelHeardAtMs?: number;
   /**
    * Agent's guess at the next prompt (acpmux `prompt_suggestion`, Claude Code's prompt
    * suggestions), for composer ghost text: set only between turns, with no newer prompt or turn
@@ -1771,7 +1779,12 @@ export type AcpmuxSnapshot = {
       effortUnfit?: { effort: string; model: string };
       /** New Tab's own start model when it differs from `model`: same chain without the saved default a chat
        * pick rewrites (Leo 2026-11-27: "it should purely just be new tab"). Empty when nothing names one. */
-      newTab?: { model?: string; modelSource?: StartSource };
+      newTab?: {
+        model?: string;
+        modelSource?: StartSource;
+        effort?: string;
+        effortUnfit?: { effort: string; model: string };
+      };
     };
     /** Profile from the chat's folder (`<folder>/.cmux/harnesses/<id>.toml`) and its state: enabled, awaiting
      * Enable, awaiting Trust, or broken (`diagnostic`: first problem). Global harnesses have none. */
@@ -1908,6 +1921,8 @@ export type ConversationLayout = {
   /// Cold-open layout (layoutConversation `roughAbove`): rows above the measured end hold rough heights
   /// until the whole chat is laid out after first paint. Also `remembered`.
   rough?: true;
+  /// Session kept thoughts visible in Normal mode (Gemini / Antigravity) when laid out.
+  keepThoughts?: true;
 };
 
 /// Metrics of conversation/conversation.css (`--cv-font-size`, `--cv-line-height`, `.cv-*`): text font,
@@ -1915,12 +1930,19 @@ export type ConversationLayout = {
 /// lines, 12px code on 20px lines.
 /// A reply or prompt is measured in its own text (look's `reply.*`, `userMessage.font*`; ChatMetrics
 /// `reply`, `prompt`), as conversation.css rebinds them in `.cv-reply` and `.cv-user__bubble`.
+let cachedMetricsBase: ChatMetrics | undefined;
+let cachedReplyMetrics: ChatMetrics | undefined;
+let cachedPromptMetrics: ChatMetrics | undefined;
 const metrics = (): ChatMetrics => {
   const base = currentChatMetrics();
   if (measuringPart === null) return base;
+  if (base !== cachedMetricsBase) {
+    cachedMetricsBase = base;
+    cachedReplyMetrics = { ...base, lineHeight: base.reply.lineHeight };
+    cachedPromptMetrics = { ...base, measureFont: base.prompt.measureFont, lineHeight: base.prompt.lineHeight };
+  }
   // A reply's prose measures in `replyMeasureFont` (proseFont); its line is the reply's own.
-  if (measuringPart === "reply") return { ...base, lineHeight: base.reply.lineHeight };
-  return { ...base, measureFont: base.prompt.measureFont, lineHeight: base.prompt.lineHeight };
+  return measuringPart === "reply" ? cachedReplyMetrics! : cachedPromptMetrics!;
 };
 /// Which part's row is being measured: the agent's reply (font set apart by a pack or look, chatDisplay.ts
 /// `replyMeasureFont`, `.cv-reply`) or the person's prompt; layoutConversation sets it per row.
@@ -2174,6 +2196,9 @@ type StepState = { sessionId?: string; thought?: string };
 /// and groups that hold one) or Verbose (every run, group and call's output open too). Read once per layout
 /// (`layoutConversation`), as the scale is.
 let chatView: TranscriptView = "normal";
+/// Whether the chat being laid out keeps thoughts visible in Normal mode (Gemini / Antigravity),
+/// matching `ToolRun.tsx` and `ToolGroupRow.tsx` (`useKeepThoughtsContext`).
+let chatKeepThoughts = false;
 /// Whether line `key` draws open, as `useTranscriptDisclosure` reads it (transcriptDisclosureModel.ts): the reader's
 /// choices are kept per view (`<chat>#<view>` outside Normal), and `verboseOpen` lines open by default in Verbose. The
 /// estimate read Normal's choices and defaults in every view, so at Verbose each run drawn open (its 228 px scroll
@@ -2320,11 +2345,8 @@ const SHELL_LINE = 18;
 /// Closed, or with nothing to show: nothing. Before, an opened read, search, fetch or edit was its line alone, so a
 /// Verbose run of them (each drawn open) was estimated a few hundred px short.
 function openCallBody(tool: NonNullable<AcpmuxActivity["tool"]>, sessionId?: string): number {
-  const text = tool.diffs?.length
-    ? tool.diffs.map((diff) => `${diff.oldText ?? ""}${diff.newText ?? ""}`).join("")
-    : (tool.output ?? "");
-  if (!text.trim() || !lineOpen(sessionId, callDisclosureKey(tool.id), false, true)) return 0;
-  const lines = Math.min(PREVIEW_LINES, text.replace(/\n$/, "").split("\n").length);
+  const lines = callPreviewLines(tool, lineOpen(sessionId, callDisclosureKey(tool.id), false, true), PREVIEW_LINES);
+  if (!lines) return 0;
   return (gridLength("base") + 4 + 8) * chromeScale + 12 + lines * SHELL_LINE + 12;
 }
 function openShellBody(tool: NonNullable<AcpmuxActivity["tool"]>, width: number, sessionId?: string): number {
@@ -2392,9 +2414,11 @@ function foldedRunSteps(
   return stretches.reduce((height, stretch, index) => {
     const start = stretchStart(row, stretch);
     const runKey = runDisclosureKey(stretch, row.id);
+    const thinking = chatView === "thinking" || chatKeepThoughts;
     if (stretch.fold) {
-      // ToolRun.tsx: Thinking opens a run that holds a thought; Verbose, every run.
-      const holdsThought = chatView === "thinking" && stretch.items.some(isThought);
+      // ToolRun.tsx: Thinking (and Normal chats that keep thoughts, such as Gemini / Antigravity)
+      // opens a run that holds a thought; Verbose opens every run.
+      const holdsThought = thinking && stretch.items.some(isThought);
       const open = lineOpen(sessionId, runKey, start.lineOpen || holdsThought, true, {
         ...runLinks(stretch, row.id),
         members: callDisclosureKeys(stretch.items),
@@ -2414,8 +2438,7 @@ function foldedRunSteps(
           lineOpen(
             sessionId,
             key,
-            (!edits && !start.groupsClosed) ||
-              (chatView === "thinking" && "items" in group && group.items.some(isThought)),
+            (!edits && !start.groupsClosed) || (thinking && "items" in group && group.items.some(isThought)),
             true,
             {
               inherits: edits ? undefined : [runKey],
@@ -2520,12 +2543,17 @@ function wrapRoom(edit: TurnFile["edits"][number], card: number, code: number): 
 /// SF Mono are 0.602; another advance moves a long line's wrap by a row). 0.602 where nothing lays out or the
 /// font is still loading (not kept then).
 const MONO_ADVANCE = 0.602;
+const MAX_MONO_ADVANCE_CACHE = 32;
 const monoAdvanceRead = new Map<string, number>();
 function monoAdvance(): number {
   const display = chatDisplay();
   const key = display.codeFamily ?? "";
   const known = monoAdvanceRead.get(key);
-  if (known !== undefined) return known;
+  if (known !== undefined) {
+    monoAdvanceRead.delete(key);
+    monoAdvanceRead.set(key, known);
+    return known;
+  }
   if (typeof document === "undefined" || !document.body) return MONO_ADVANCE;
   const family = chatDisplayVariables(display)["--cv-mono"] ?? "var(--cv-mono)";
   const probe = document.createElement("span");
@@ -2543,6 +2571,9 @@ function monoAdvance(): number {
   if (!styled || !(width > 0) || !(size > 0) || document.fonts?.status === "loading") return MONO_ADVANCE;
   const advance = width / (50 * size);
   monoAdvanceRead.set(key, advance);
+  while (monoAdvanceRead.size > MAX_MONO_ADVANCE_CACHE) {
+    monoAdvanceRead.delete(monoAdvanceRead.keys().next().value!);
+  }
   return advance;
 }
 
@@ -2757,21 +2788,16 @@ export function maySetextHeading(src: string): boolean {
   return false;
 }
 
-/// marked's tokenizer, with `lheading` asked only of text that may hold a setext heading. Under JavaScriptCore
-/// (WKWebView) its regex is quadratic in paragraph length when it fails (nearly always): the streaming reply's
-/// open paragraph, re-lexed per token (`lexIncrementally`), spent most of its estimate there
-/// (bench/markdown-estimate-lex.bench.ts). Tokens are unchanged.
-class EstimateTokenizer extends Tokenizer {
-  override lheading(src: string) {
-    return maySetextHeading(src) ? super.lheading(src) : undefined;
-  }
-}
+/// marked's tokenizer with an O(N) line-by-line GFM `lheading` override (`fastMarkedLex.ts`).
+/// Prevents JSC's quadratic regex backtracking on both non-setext and setext long paragraphs.
+const sharedEstimateLexerOptions = { gfm: true, breaks: true, tokenizer: new LinearLheadingTokenizer() };
 
 export function markdownBlocks(source: string): Token[] {
+  if (!source) return [];
+  const fast = fastMarkdownBlocks(source);
+  if (fast !== null) return fast;
   try {
-    return lexer(source, { gfm: true, breaks: true, tokenizer: new EstimateTokenizer() }).filter(
-      (token) => token.type !== "space",
-    );
+    return lexer(source, sharedEstimateLexerOptions).filter((token) => token.type !== "space");
   } catch {
     return [{ type: "text", raw: source, text: source } as Token];
   }
@@ -3005,9 +3031,13 @@ const isIncomingRunLine = (kind: string | undefined) => isIncomingLine(kind) || 
 /// (rows/SessionStartRow.tsx), or a run whose every call is hidden.
 const drawsNothing = (row: AcpmuxRow) =>
   row.incoming?.kind === "hidden" || row.kind === "sessionStart" || hidesEveryCall(row);
+// Edge styling skips zero-height overlays while layout carry keeps them in its row sequence. This
+// separation preserves cold-open anchors and keeps footer, reply-room, status, and step edges stable.
+const drawsNothingForEdges = (row: AcpmuxRow) =>
+  drawsNothing(row) || row.kind === DATE || (row.kind === SINCE_DIVIDER && !row.since?.recap);
 /// The row after `index` that draws something.
 export function nextDrawnRow(rows: readonly AcpmuxRow[], index: number): AcpmuxRow | undefined {
-  for (let next = index + 1; next < rows.length; next += 1) if (!drawsNothing(rows[next]!)) return rows[next];
+  for (let next = index + 1; next < rows.length; next += 1) if (!drawsNothingForEdges(rows[next]!)) return rows[next];
   return undefined;
 }
 /// Rows a mounted row's frame props are read from (step joins, footer and status edges, reply room):
@@ -3015,14 +3045,14 @@ export function nextDrawnRow(rows: readonly AcpmuxRow[], index: number): AcpmuxR
 /// when nothing follows, so an appended row changes the window too.
 export function rowPropsWindow(rows: readonly AcpmuxRow[], index: number): { first: number; last: number } {
   let first = index - 2;
-  while (first > 0 && drawsNothing(rows[first]!)) first -= 1;
+  while (first > 0 && drawsNothingForEdges(rows[first]!)) first -= 1;
   let last = index + 1;
-  while (last < rows.length && drawsNothing(rows[last]!)) last += 1;
+  while (last < rows.length && drawsNothingForEdges(rows[last]!)) last += 1;
   return { first: Math.max(0, first), last };
 }
 /// The drawn row above `index` (`statusEdge` reads it).
 export function prevDrawnRow(rows: readonly AcpmuxRow[], index: number): AcpmuxRow | undefined {
-  for (let prev = index - 1; prev >= 0; prev -= 1) if (!drawsNothing(rows[prev]!)) return rows[prev];
+  for (let prev = index - 1; prev >= 0; prev -= 1) if (!drawsNothingForEdges(rows[prev]!)) return rows[prev];
   return undefined;
 }
 /// The chat's last footer ends at the message gap, not the turn gap: no band over the composer
@@ -3110,7 +3140,35 @@ function fallbackRowHeight(
     height === 0 || !lastTurn
       ? height
       : height + TURN_GAP - (row.kind === "activity" || isLineRow(row) ? TOOL_RUN_BOTTOM : MESSAGE_GAP);
-  const textLines = Math.max(1, Math.ceil((row.text?.length ?? 0) / Math.max(24, Math.floor(width / 8))));
+  const fallbackPerLine = Math.max(24, Math.floor(width / 8));
+  let textLines = 1;
+  let paragraphGaps = 0;
+  const fallbackText = row.text;
+  if (fallbackText && fallbackText.length > 0) {
+    textLines = 0;
+    let lineStart = 0;
+    let sawContent = false;
+    let blankRun = false;
+    for (let i = 0; i <= fallbackText.length; i += 1) {
+      if (i === fallbackText.length || fallbackText.charCodeAt(i) === 10) {
+        const len = i - lineStart;
+        if (len === 0) {
+          // Blank line between paragraphs is a block gap (`blockGap()`), not a full text line;
+          // trailing newlines draw nothing.
+          if (sawContent) blankRun = true;
+        } else {
+          if (blankRun) {
+            paragraphGaps += 1;
+            blankRun = false;
+          }
+          sawContent = true;
+          textLines += Math.max(1, Math.ceil(len / fallbackPerLine));
+        }
+        lineStart = i + 1;
+      }
+    }
+    if (textLines === 0) textLines = 1;
+  }
   if (row.kind === "activity") {
     const items = visibleToolItems(row.items) ?? [];
     // Successful discovery leaves no rendered steps; keep a mountable slot so Find can reveal the call
@@ -3241,8 +3299,9 @@ function fallbackRowHeight(
   // "Worked for" box (WorkingFor.tsx).
   if (row.kind === WORKED || row.kind === WORKING) return finish(toolRowHeight() + WORKED_GAP_PT * chromeScale);
   if (row.kind === WORKING || row.kind === THINKING) return finish(metaRow());
-  // The 20px date line with 8px above it.
-  if (row.kind === DATE) return finish(20);
+  // The date line takes no height (conversation/DateLine.tsx: it lies centered in the gap above
+  // its turn, like SINCE_DIVIDER), so appearing or going never layout-shifts the transcript.
+  if (row.kind === DATE) return finish(0);
   // A machine / Cloud handoff divider (`conversation/MovedDivider.tsx`): one 20px centered rule.
   if (row.kind === "moved") return finish(20);
   // A tagged ask's card (conversation/NextStepCard.tsx), the same waiting or answered
@@ -3337,7 +3396,12 @@ function fallbackRowHeight(
   )
     // A standalone note is one `.cv-tools` grid line (conversation.css), no frame.
     return finish(toolRowHeight());
-  return finish(messageBelow(beforeFooter) + chromeHeight(row, actions) + textLines * metrics().lineHeight);
+  return finish(
+    messageBelow(beforeFooter) +
+      chromeHeight(row, actions) +
+      textLines * metrics().lineHeight +
+      paragraphGaps * blockGap(),
+  );
 }
 
 /// A link target the page opens: absolute http and https only (replyHref.ts).
@@ -3437,7 +3501,7 @@ function closedBlocksHeight(entry: PreparedRow, width: number): { height: number
   let height = kept.height;
   entry.measuredBlocks = closed.length - kept.count;
   for (let index = kept.count; index < closed.length; index += 1)
-    height += blockHeight(closed[index]!, width, entry.prepared, kept.used);
+    height += blockHeight(closed[index]!, width, entry.prepared, kept.used, true, index === 0);
   entry.closedHeight = { key, count: closed.length, last: closed.at(-1), height, used: kept.used };
   return entry.closedHeight;
 }
@@ -3476,33 +3540,33 @@ function textHeight(
   return lines * lineHeight;
 }
 
-/// Each item's text at the list's indent; nested lists a further indent in.
+/// Each item's blocks at the list's indent; nested lists, code blocks, quotes, tables and
+/// multi-paragraph items use their own block estimates instead of flattening into prose.
 function listHeight(
   list: Tokens.List,
   width: number,
   prepared: Map<string, PreparedText | null>,
   used?: Set<string>,
 ): number {
-  const inner = width - LIST_INDENT;
+  const inner = Math.max(80, width - LIST_INDENT);
+  const gap = blockGap();
   // `.cv-list` stacks items with the inner gap (conversation.css), scaled per pass.
-  const itemGaps = Math.max(0, list.items.length - 1) * blockGap();
+  const itemGaps = Math.max(0, list.items.length - 1) * gap;
   return (
     itemGaps +
     list.items.reduce((sum, item) => {
-      const nested = item.tokens.filter((token): token is Tokens.List => token.type === "list");
-      const text = measuredText(
-        item.tokens.filter((token) => token.type !== "list"),
-        nested.length ? "" : item.text,
-      );
+      const parts = item.tokens.filter((token) => token.type !== "space");
+      let itemHeight = 0;
+      if (parts.length === 0) {
+        itemHeight = item.text ? textHeight(item.text, inner, prepared, used) : 0;
+      } else {
+        itemHeight = Math.max(0, parts.length - 1) * gap;
+        for (let i = 0; i < parts.length; i += 1) {
+          itemHeight += blockHeight(parts[i]!, inner, prepared, used, false, i === 0);
+        }
+      }
       // An empty or still-streaming item still draws its bullet's line.
-      const own = text ? textHeight(text, inner, prepared, used) : 0;
-      return (
-        sum +
-        Math.max(
-          metrics().lineHeight,
-          own + nested.reduce((total, child) => total + listHeight(child, inner, prepared, used), 0),
-        )
-      );
+      return sum + Math.max(metrics().lineHeight, itemHeight);
     }, 0)
   );
 }
@@ -3524,31 +3588,102 @@ export function codeCardHeight(text: string, info: string | undefined, width: nu
   return chrome + lines.length * lineHeight + (scrolls ? SCROLLBAR_HEIGHT : 0);
 }
 
+/// Heading height following `conversation.css` (`.cv-h1`..`.cv-h4`). Direct children of `.cv-md`
+/// have `margin-block: 0` (`.cv-md > :is(..., .cv-h, ...)`, spaced by `.cv-md` flex gap); headings
+/// nested inside blockquotes or list items retain their vertical margins (omitting top margin when `first`).
+function headingHeight(
+  block: Tokens.Heading,
+  width: number,
+  prepared: Map<string, PreparedText | null>,
+  used: Set<string> | undefined,
+  inMd: boolean,
+  first: boolean,
+): number {
+  const { lineHeight } = metrics();
+  const baseFont = lineHeight / 1.625;
+  const depth = Math.min(block.depth ?? 4, 4);
+  const scale = depth === 1 ? 1.5 : depth === 2 ? 1.25 : depth === 3 ? 1.125 : 1;
+  const headingLine =
+    depth === 1 ? baseFont * 2 : depth === 2 ? baseFont * (24 / 14) : depth === 3 ? baseFont * (22 / 14) : lineHeight;
+  const marginTop = inMd || first ? 0 : depth === 1 ? 20 : depth === 2 ? 15 : depth === 3 ? 15 : 16;
+  const marginBottom = inMd ? 0 : depth === 1 ? 12 : depth === 2 ? 3.5 : depth === 3 ? 5 : 4;
+  const text = measuredText(block.tokens, block.text);
+  return textHeight(text, Math.max(80, width / scale), prepared, used, headingLine) + marginTop + marginBottom;
+}
+
+/// Table height accounting for wrapped cells across columns (`.cv-table td` wraps long prose in
+/// Gemini/Antigravity summaries instead of staying on one 40px line).
+function tableHeight(table: Tokens.Table, width: number): number {
+  const { lineHeight } = metrics();
+  const cols = Math.max(1, table.header?.length ?? 1);
+  const colWidth = Math.max(60, width / cols - 20);
+  const charWidth = FALLBACK_CHAR_WIDTH * (lineHeight / 21);
+  const perLine = Math.max(8, Math.floor(colWidth / Math.max(4, charWidth)));
+  const rowHeight = (cells: readonly Tokens.TableCell[]) => {
+    let maxLines = 1;
+    for (let c = 0; c < cells.length; c += 1) {
+      const cell = cells[c]!;
+      const text = measuredText(cell.tokens, cell.text);
+      let lines = 0;
+      let start = 0;
+      for (let i = 0; i <= text.length; i += 1) {
+        if (i === text.length || text.charCodeAt(i) === 10) {
+          lines += Math.max(1, Math.ceil((i - start) / perLine));
+          start = i + 1;
+        }
+      }
+      if (lines > maxLines) maxLines = lines;
+    }
+    return maxLines <= 1 ? TABLE_ROW_HEIGHT : maxLines * lineHeight + 18;
+  };
+  let total = table.header ? rowHeight(table.header) : TABLE_ROW_HEIGHT;
+  for (let r = 0; r < table.rows.length; r += 1) {
+    total += rowHeight(table.rows[r]!);
+  }
+  return total;
+}
+
 function blockHeight(
   block: Token,
   width: number,
   prepared: Map<string, PreparedText | null>,
   used?: Set<string>,
+  inMd = true,
+  first = false,
 ): number {
   switch (block.type) {
     case "list":
       return listHeight(block as Tokens.List, width, prepared, used);
-    case "blockquote":
-      return textHeight(
-        measuredText((block as Tokens.Blockquote).tokens, (block as Tokens.Blockquote).text),
-        width - QUOTE_INDENT,
-        prepared,
-        used,
-      );
+    case "blockquote": {
+      const quote = block as Tokens.Blockquote;
+      const inner = Math.max(80, width - QUOTE_INDENT);
+      const children = quote.tokens?.filter((token) => token.type !== "space");
+      if (children && children.length > 0) {
+        const gap = blockGap();
+        let total = 0;
+        for (let i = 0; i < children.length; i += 1) {
+          const child = children[i]!;
+          const next = i + 1 < children.length ? children[i + 1] : undefined;
+          total += blockHeight(child, inner, prepared, used, false, i === 0);
+          // `.cv-quote > .cv-p` sets `margin-block: 0` (consecutive paragraphs sit flush).
+          if (next && !(child.type === "paragraph" && next.type === "paragraph")) {
+            total += gap;
+          }
+        }
+        return total;
+      }
+      return textHeight(quote.text, inner, prepared, used);
+    }
     case "hr":
       return 2;
     case "code":
       return codeCardHeight((block as Tokens.Code).text, (block as Tokens.Code).lang, width);
     case "table":
-      return (1 + (block as Tokens.Table).rows.length) * TABLE_ROW_HEIGHT;
+      return tableHeight(block as Tokens.Table, width);
+    case "heading":
+      return headingHeight(block as Tokens.Heading, width, prepared, used, inMd, first);
     case "paragraph":
     case "text":
-    case "heading":
       return textHeight(
         measuredText("tokens" in block ? block.tokens : undefined, (block as Tokens.Text).text),
         width,
@@ -3561,23 +3696,44 @@ function blockHeight(
   }
 }
 
+function prefixMatches(text: string, previous: string, length: number): boolean {
+  if (length === 0) return true;
+  if (text.length < length || previous.length < length) return false;
+  if (text.charCodeAt(length - 1) !== previous.charCodeAt(length - 1)) return false;
+  if (text.length >= previous.length && text.startsWith(previous)) return true;
+  for (let i = 0; i < length; i += 1) {
+    if (text.charCodeAt(i) !== previous.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
 /// Lexes `text` into `entry`, reusing blocks before the last safe boundary when `text` grew.
 function lexIncrementally(entry: PreparedRow, text: string): void {
-  if (!text.startsWith(entry.text.slice(0, entry.closedEnd))) {
+  if (!prefixMatches(text, entry.text, entry.closedEnd)) {
     entry.closedBlocks = [];
+    entry.blocks = [];
     entry.closedEnd = 0;
   }
   entry.lexedLength = 0;
   const boundary = lastBlockBoundary(text, entry.closedEnd);
   if (boundary > entry.closedEnd) {
     const chunk = text.slice(entry.closedEnd, boundary);
-    entry.closedBlocks = [...entry.closedBlocks, ...markdownBlocks(chunk)];
+    const added = markdownBlocks(chunk);
+    const closedBefore = entry.closedBlocks.length;
+    entry.blocks.length = closedBefore;
+    for (let i = 0; i < added.length; i += 1) {
+      const token = added[i]!;
+      entry.closedBlocks.push(token);
+      entry.blocks.push(token);
+    }
     entry.lexedLength += chunk.length;
     entry.closedEnd = boundary;
   }
-  const tail = text.slice(entry.closedEnd);
+  const tail = entry.closedEnd === 0 ? text : text.slice(entry.closedEnd);
   entry.lexedLength += tail.length;
-  entry.blocks = [...entry.closedBlocks, ...markdownBlocks(tail)];
+  const tailBlocks = markdownBlocks(tail);
+  entry.blocks.length = entry.closedBlocks.length;
+  for (let i = 0; i < tailBlocks.length; i += 1) entry.blocks.push(tailBlocks[i]!);
   entry.text = text;
 }
 
@@ -3874,7 +4030,7 @@ function measuredRowHeight(
         keptPrepared = closed.used;
         let height = (entry.blocks.length - 1) * blockGap() + closed.height;
         for (let index = entry.closedBlocks.length; index < entry.blocks.length; index += 1)
-          height += blockHeight(entry.blocks[index]!, contentWidth, entry.prepared, usedPrepared);
+          height += blockHeight(entry.blocks[index]!, contentWidth, entry.prepared, usedPrepared, true, index === 0);
         entry.measuredBlocks! += entry.blocks.length - entry.closedBlocks.length;
         return height;
       };
@@ -4260,6 +4416,22 @@ export class LayoutBuffers {
   }
 }
 
+type LayoutTailMeta = {
+  readonly rowCount: number;
+  readonly lastDrawnIndex: number;
+  readonly prevDrawnOfLastIndex: number;
+  readonly lastContentIndex: number;
+  readonly beforeLastContentIndex: number;
+  readonly hasFooterAfter: boolean;
+  readonly drawnTracked: boolean;
+};
+
+/// Bounded per-layout tail indices keyed weakly by `ConversationLayout` (GC'd with the layout).
+/// Turns incremental tail-delta setup (`drawn`, `prevDrawn`, `previousContent`, `beforeContent`,
+/// and `footerAfter`) from repeated backward scans over hidden/zero-height runs into O(1) lookups.
+const layoutTailMeta = new WeakMap<ConversationLayout, LayoutTailMeta>();
+const layoutOpenRevs = new WeakMap<ConversationLayout, number>();
+
 /** DOM-free row geometry; only visible rows paint React elements. */
 export function layoutConversation(
   rows: readonly AcpmuxRow[],
@@ -4291,33 +4463,90 @@ export function layoutConversation(
   chromeScale = scale;
   lineRowPt = transcriptLineRow();
   chatView = transcriptViewOf(viewChat(sessionId));
+  chatKeepThoughts = sessionKeepThoughts(sessionId);
   // Gaps also take the transcript look's density and row spacing (1 at cmux).
   const gapFactor = transcriptGapScale();
   const gapScale = scale * gapFactor;
   let start = 0;
   // Kept rows keep their gaps only at the scale they were placed at.
   const keeps =
-    previous !== undefined && (previous.layout.scale ?? 1) === scale && (previous.layout.gapScale ?? 1) === gapFactor;
+    previous !== undefined &&
+    (previous.layout.scale ?? 1) === scale &&
+    (previous.layout.gapScale ?? 1) === gapFactor &&
+    (previous.layout.keepThoughts === true) === chatKeepThoughts;
+  const prevMeta = keeps ? layoutTailMeta.get(previous.layout) : undefined;
+  const validPrevMeta =
+    keeps && prevMeta !== undefined && prevMeta.rowCount === previous.rows.length ? prevMeta : undefined;
+  let rawStart = 0;
+  let rawDrawn = -1;
+  let keptDrawnIndex = -1;
+  let keptPrevDrawnIndex = -1;
   if (keeps) {
     // Other pane passes ask the same pair too: walk once, or skip where the rows' maker said how many it kept (prefixFlatMap.ts `noteKeptPrefix`).
     start = keptPrefix(previous.rows, rows);
+    rawStart = start;
     // A row after the kept ones can change the last drawing kept row's height (footer after a reply, prompt after a footer, past rows that draw nothing): place it again.
-    let drawn = start - 1;
-    while (drawn >= 0 && drawsNothing(rows[drawn]!)) drawn -= 1;
-    if (
-      drawn >= 0 &&
-      rowEdge(rows[drawn]!, nextDrawnRow(rows, drawn), prevDrawnRow(rows, drawn)) !==
-        rowEdge(rows[drawn]!, nextDrawnRow(previous.rows, drawn), prevDrawnRow(previous.rows, drawn))
-    )
-      start = drawn;
+    let drawn: number;
+    if (validPrevMeta?.drawnTracked && start > validPrevMeta.lastDrawnIndex) {
+      drawn = validPrevMeta.lastDrawnIndex;
+    } else if (validPrevMeta?.drawnTracked && start === validPrevMeta.lastDrawnIndex) {
+      drawn = validPrevMeta.prevDrawnOfLastIndex;
+    } else {
+      drawn = start - 1;
+      while (drawn >= 0 && drawsNothingForEdges(rows[drawn]!)) drawn -= 1;
+    }
+    rawDrawn = drawn;
+    let prevOfDrawnIndex = -1;
+    if (drawn >= 0) {
+      if (validPrevMeta?.drawnTracked && drawn === validPrevMeta.lastDrawnIndex) {
+        prevOfDrawnIndex = validPrevMeta.prevDrawnOfLastIndex;
+      } else {
+        let p = drawn - 1;
+        while (p >= 0 && drawsNothingForEdges(rows[p]!)) p -= 1;
+        prevOfDrawnIndex = p;
+      }
+      const prevOfDrawn = prevOfDrawnIndex >= 0 ? rows[prevOfDrawnIndex] : undefined;
+      // Rows in (drawn, start) all draw nothing for edges, so the next drawn row in `rows` starts at `start`.
+      let nextAfterDrawn: AcpmuxRow | undefined;
+      for (let i = start; i < rows.length; i += 1) {
+        if (!drawsNothingForEdges(rows[i]!)) {
+          nextAfterDrawn = rows[i];
+          break;
+        }
+      }
+      const prevNextAfterDrawn =
+        validPrevMeta?.drawnTracked && drawn === validPrevMeta.lastDrawnIndex
+          ? undefined
+          : nextDrawnRow(previous.rows, drawn);
+      if (
+        rowEdge(rows[drawn]!, nextAfterDrawn, prevOfDrawn) !== rowEdge(rows[drawn]!, prevNextAfterDrawn, prevOfDrawn)
+      ) {
+        start = drawn;
+        keptDrawnIndex = prevOfDrawnIndex;
+        keptPrevDrawnIndex = -1;
+      } else {
+        keptDrawnIndex = drawn;
+        keptPrevDrawnIndex = prevOfDrawnIndex;
+      }
+    }
   }
   // Rows before `start` keep the last layout's places. With `buffers`, arrays are reused and only changed entries copied: a delta to the last row writes O(1) and allocates nothing.
   // The rows this layout may take from the transcript's last one unvisited (layoutCarry.ts): at a new
   // width (`near.all`) or in a live resize's frame, each row away from the view that the last layout
   // placed at its one remembered height. The visit below could only answer that height again.
   const carry = buffers?.carry;
+  const carryMatchesPrevious = keeps && carry !== undefined && previous.rows === carry.rows;
   const carryLimit = carry
-    ? carry.begin(known, rows, sessionId, `${scale}|${gapFactor}|${pageLooks()}`, disclosureRevision(), drawsNothing)
+    ? carry.begin(
+        known,
+        rows,
+        sessionId,
+        `${scale}|${gapFactor}|${chatKeepThoughts ? 1 : 0}|${pageLooks()}`,
+        disclosureRevision(),
+        drawsNothing,
+        carryMatchesPrevious ? rawStart : undefined,
+        carryMatchesPrevious ? rawDrawn : undefined,
+      )
     : 0;
   const carried = carry?.at;
   const carryWindow = resizing ?? (near?.all ? near : undefined);
@@ -4346,14 +4575,52 @@ export function layoutConversation(
   let top = start > 0 ? tops[start - 1]! + heights[start - 1]! : 0;
   // Kept rows may hold a remembered height of their own.
   let remembered = start > 0 && previous?.layout.remembered === true;
-  let previousContent = start - 1;
-  while (previousContent >= 0 && heights[previousContent] === 0) previousContent -= 1;
-  let beforeContent = previousContent - 1;
-  while (beforeContent >= 0 && heights[beforeContent] === 0) beforeContent -= 1;
+  let previousContent: number;
+  let beforeContent: number;
+  if (validPrevMeta && start > validPrevMeta.lastContentIndex) {
+    previousContent = validPrevMeta.lastContentIndex;
+    beforeContent = validPrevMeta.beforeLastContentIndex;
+  } else if (validPrevMeta && start === validPrevMeta.lastContentIndex) {
+    previousContent = validPrevMeta.beforeLastContentIndex;
+    beforeContent = previousContent - 1;
+    while (beforeContent >= 0 && heights[beforeContent] === 0) beforeContent -= 1;
+  } else {
+    previousContent = start - 1;
+    while (previousContent >= 0 && heights[previousContent] === 0) previousContent -= 1;
+    beforeContent = previousContent - 1;
+    while (beforeContent >= 0 && heights[beforeContent] === 0) beforeContent -= 1;
+  }
+  let hasFooterAfter = false;
+  if (start > 0 && previousContent < start - 1) {
+    if (validPrevMeta && previousContent === validPrevMeta.lastContentIndex) {
+      if (!validPrevMeta.hasFooterAfter) {
+        hasFooterAfter = false;
+      } else if (start >= validPrevMeta.rowCount) {
+        hasFooterAfter = true;
+      } else {
+        for (let i = start - 1; i > previousContent; i -= 1) {
+          if (marks[i] === MARK_FOOTER) {
+            hasFooterAfter = true;
+            break;
+          }
+        }
+      }
+    } else {
+      for (let i = start - 1; i > previousContent; i -= 1) {
+        if (marks[i] === MARK_FOOTER) {
+          hasFooterAfter = true;
+          break;
+        }
+      }
+    }
+  }
   // Hidden bookkeeping can span many rows. Carry the next drawn row through the pass; searching per hidden row makes it quadratic.
   let nextDrawn = start;
   // The drawn row above the current one, carried for the same reason.
-  let prevDrawn = prevDrawnRow(rows, start);
+  let prevDrawn = keeps ? (keptDrawnIndex >= 0 ? rows[keptDrawnIndex] : undefined) : prevDrawnRow(rows, start);
+  let lastDrawnIndex = keeps ? keptDrawnIndex : -1;
+  let prevDrawnOfLastIndex = keeps ? keptPrevDrawnIndex : -1;
+  let drawnTracked = true;
   // First row measured whole in a cold open (`roughAbove`); earlier rows are rough.
   let roughBefore = 0;
   let rough = false;
@@ -4372,7 +4639,124 @@ export function layoutConversation(
   let carryBefore = beforeContent;
   let carriedRows = 0;
   let afterCarried = false;
+  // Older-page prepend suffix reuse: when `start === 0` (`keptPrefix === 0`), `keeps` holds (same
+  // width, scale, gapScale), no live resize/rough pass is active, and `keptSuffix` reports a
+  // retained tail of `previous.rows` with unchanged disclosure revision, we only lay out the
+  // prepended prefix plus the 2-content-row join seam, then bulk-copy the retained suffix arrays
+  // and shift their `tops` by a constant delta (O(prepended) instead of O(N_total)).
+  let suffixDelta = 0;
+  let suffixJoinMin = -1;
+  let suffixContentSeen = 0;
+  let suffixDrawnSeen = 0;
+  let prevCarryAt: Float64Array | undefined;
+  if (
+    keeps &&
+    start === 0 &&
+    !resizing &&
+    !near &&
+    roughAbove === undefined &&
+    previous!.layout.marks !== undefined &&
+    previous!.layout.gaps !== undefined &&
+    !previous!.layout.rough &&
+    !previous!.layout.remembered
+  ) {
+    const suffixLen = keptSuffix(previous!.rows, rows);
+    const delta = rows.length - previous!.rows.length;
+    if (suffixLen > 4 && delta > 0) {
+      const prevOpenRev = layoutOpenRevs.get(previous!.layout);
+      if (prevOpenRev === disclosureRevision()) {
+        suffixDelta = delta;
+        suffixJoinMin = rows.length - suffixLen;
+        if (carried && carry?.layout === previous!.layout && carry.rows === previous!.rows) {
+          prevCarryAt = carried.slice(0, previous!.rows.length);
+        }
+      }
+    }
+  }
   for (let index = start; index < rows.length; index += 1) {
+    if (
+      suffixJoinMin >= 0 &&
+      index >= suffixJoinMin &&
+      suffixContentSeen >= 2 &&
+      suffixDrawnSeen >= 1 &&
+      !afterCarried
+    ) {
+      const prevIndex = index - suffixDelta;
+      const prevLay = previous!.layout;
+      const prevMarks = prevLay.marks!;
+      const prevGaps = prevLay.gaps!;
+      const prevHeights = prevLay.heights;
+      const prevTops = prevLay.tops;
+      const prevContentIdx = previousContent - suffixDelta;
+      const prevBeforeIdx = beforeContent >= 0 ? beforeContent - suffixDelta : -1;
+      if (
+        prevContentIdx >= 0 &&
+        rows[previousContent] === previous!.rows[prevContentIdx] &&
+        marks[previousContent] === prevMarks[prevContentIdx] &&
+        (beforeContent < 0 ||
+          (prevBeforeIdx >= 0 &&
+            rows[beforeContent] === previous!.rows[prevBeforeIdx] &&
+            marks[beforeContent] === prevMarks[prevBeforeIdx]))
+      ) {
+        let seamMatches = true;
+        let prevHasFooter = false;
+        for (let k = prevContentIdx + 1; k < prevIndex; k += 1) {
+          if (prevHeights[k]! > 0) {
+            seamMatches = false;
+            break;
+          }
+          if (prevMarks[k] === MARK_FOOTER) prevHasFooter = true;
+        }
+        if (seamMatches && prevHasFooter === hasFooterAfter) {
+          const prevCount = previous!.rows.length;
+          heights.set(prevHeights.subarray(prevIndex, prevCount), index);
+          gaps.set(prevGaps.subarray(prevIndex, prevCount), index);
+          marks.set(prevMarks.subarray(prevIndex, prevCount), index);
+          if (carried) {
+            if (prevCarryAt) carried.set(prevCarryAt.subarray(prevIndex, prevCount), index);
+            else carried.fill(0, index, rows.length);
+          }
+          const topShift = top - (prevTops[prevIndex]! - prevGaps[prevIndex]!);
+          for (let j = index; j < rows.length; j += 1) {
+            tops[j] = prevTops[j - suffixDelta]! + topShift;
+          }
+          top = prevLay.totalHeight + topShift;
+          carriedRows += rows.length - index;
+          if (validPrevMeta) {
+            if (validPrevMeta.lastContentIndex >= prevIndex) {
+              previousContent = validPrevMeta.lastContentIndex + suffixDelta;
+              beforeContent =
+                validPrevMeta.beforeLastContentIndex >= 0 ? validPrevMeta.beforeLastContentIndex + suffixDelta : -1;
+              hasFooterAfter = validPrevMeta.hasFooterAfter;
+            }
+            if (validPrevMeta.drawnTracked && validPrevMeta.lastDrawnIndex >= prevIndex) {
+              lastDrawnIndex = validPrevMeta.lastDrawnIndex + suffixDelta;
+              prevDrawnOfLastIndex =
+                validPrevMeta.prevDrawnOfLastIndex >= 0 ? validPrevMeta.prevDrawnOfLastIndex + suffixDelta : -1;
+            } else {
+              drawnTracked = false;
+            }
+          } else {
+            let pc = rows.length - 1;
+            let hf = false;
+            while (pc >= index && heights[pc] === 0) {
+              if (marks[pc] === MARK_FOOTER) hf = true;
+              pc -= 1;
+            }
+            if (pc >= index) {
+              previousContent = pc;
+              hasFooterAfter = hf;
+              let bc = pc - 1;
+              while (bc >= 0 && heights[bc] === 0) bc -= 1;
+              beforeContent = bc;
+            }
+            drawnTracked = false;
+          }
+          messages.adoptShifted(previous!.layout, suffixDelta, rows.length);
+          break;
+        }
+      }
+    }
     const row = rows[index]!;
     if (
       carryFrom !== undefined &&
@@ -4391,12 +4775,16 @@ export function layoutConversation(
         top += gaps[index]!;
         carryBefore = beforeContent = previousContent;
         carryContent = previousContent = index;
+        hasFooterAfter = false;
+      } else if (marks[index] === MARK_FOOTER) {
+        hasFooterAfter = true;
       }
       tops[index] = top;
       heights[index] = height;
       top += height;
       carriedRows += 1;
       afterCarried = true;
+      drawnTracked = false;
       continue;
     }
     if (afterCarried) {
@@ -4416,10 +4804,15 @@ export function layoutConversation(
     );
     if (nextDrawn <= index) {
       nextDrawn = index + 1;
-      while (nextDrawn < rows.length && drawsNothing(rows[nextDrawn]!)) nextDrawn += 1;
+      while (nextDrawn < rows.length && drawsNothingForEdges(rows[nextDrawn]!)) nextDrawn += 1;
     }
     const prev = prevDrawn;
-    if (!drawsNothing(row)) prevDrawn = row;
+    if (!drawsNothingForEdges(row)) {
+      prevDrawn = row;
+      prevDrawnOfLastIndex = lastDrawnIndex;
+      lastDrawnIndex = index;
+      if (suffixJoinMin >= 0 && index >= suffixJoinMin) suffixDrawnSeen += 1;
+    }
     const edge = rowEdge(row, rows[nextDrawn], prev);
     const kept = known?.get(row);
     // The row's open state (rowOpenState.ts), read only when a remembered estimate could place it: an estimate from another open state is redone, from the stores the DOM opens from.
@@ -4514,6 +4907,10 @@ export function layoutConversation(
       top += gaps[index]!;
       beforeContent = previousContent;
       previousContent = index;
+      hasFooterAfter = false;
+      if (suffixJoinMin >= 0 && index >= suffixJoinMin) suffixContentSeen += 1;
+    } else if (marks[index] === MARK_FOOTER) {
+      hasFooterAfter = true;
     }
     tops[index] = top;
     heights[index] = height;
@@ -4526,14 +4923,25 @@ export function layoutConversation(
     heights,
     gaps,
     marks,
-    tailGap: tailGap(marks[previousContent] ?? 0, marks[beforeContent] ?? 0, footerAfter(marks, heights)) * scale,
-    restBand: restBand(footerAfter(marks, heights)) * scale,
+    tailGap: tailGap(marks[previousContent] ?? 0, marks[beforeContent] ?? 0, hasFooterAfter) * scale,
+    restBand: restBand(hasFooterAfter) * scale,
     scale,
     ...(gapFactor !== 1 ? { gapScale: gapFactor } : {}),
     totalHeight: top,
     ...(remembered ? { remembered: true as const } : {}),
     ...(rough ? { rough: true as const } : {}),
+    ...(chatKeepThoughts ? { keepThoughts: true as const } : {}),
   };
+  layoutOpenRevs.set(layout, disclosureRevision());
+  layoutTailMeta.set(layout, {
+    rowCount: rows.length,
+    lastDrawnIndex,
+    prevDrawnOfLastIndex,
+    lastContentIndex: previousContent,
+    beforeLastContentIndex: beforeContent,
+    hasFooterAfter,
+    drawnTracked,
+  });
   trimPreparedRows(cache);
   messages.finish(rows, layout);
   buffers?.wrote(layout);
@@ -4880,13 +5288,15 @@ export function scrollLeadRanges(
     );
   return mergeRowRanges(ranges);
 }
-import { lexer, Tokenizer, type Token, type Tokens } from "marked";
+import { lexer, type Token, type Tokens } from "marked";
+import { fastMarkdownBlocks, LinearLheadingTokenizer } from "./conversation/fastMarkedLex";
 import { runStretches, staysInSight, stretchStart, toolGroups, type ToolGroup } from "./conversation/toolGroups";
 import {
   callDisclosureKey,
   callDisclosureKeys,
   disclosureOpen,
   sendDisclosureKey,
+  sessionKeepThoughts,
   viewChat,
 } from "./conversation/transcriptDisclosureModel";
 import { transcriptViewOf, type TranscriptView } from "./conversation/transcriptView";
@@ -4981,4 +5391,4 @@ export function paneHeader(
 }
 
 /** Source of acpmux's start model or effort: `saved` (acpmux defaults or the person's pick), `profile` (harness profile), `catalog` (model catalog default). */
-export type StartSource = "saved" | "profile" | "catalog";
+export type StartSource = "saved" | "profile" | "harness" | "catalog";

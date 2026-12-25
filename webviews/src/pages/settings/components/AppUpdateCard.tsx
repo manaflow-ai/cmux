@@ -2,14 +2,16 @@
 // UpdaterService, live through cmux.settings.host.changed). A download runs with no sidebar card
 // (Leo 2026-11-03, after ChatGPT's one-step update), so its progress and Cancel live here, and so
 // does a failed check's or download's Try Again, background ones included. Under them, Go Back to
-// Previous Build names the build this Mac kept (PreviousBuildRow). Every text is the host's.
+// Previous Build names the build this Mac kept (PreviousBuildRow), and Switch to cmux Classic puts Classic back
+// where NEXT replaced it (ClassicSwitchRow). Every text is the host's.
 // retry-prompt-ok: the host (UpdaterService) owns these actions; a download's Try Again installs an update.
 import { useEffect, useState } from "react";
 import { Button } from "../../../ui/Button";
-import { useRowState, useSettingsState, useStore } from "../context";
-import type { AppUpdateAction, AppUpdateState, PreviousBuild } from "../ops";
+import { deepEqual, useRowState, useSettingsSelector, useStore } from "../context";
+import type { AppUpdateAction, AppUpdateState, ClassicSwitch, PreviousBuild } from "../ops";
 import { ActionRow } from "./ActionRow";
 import { ChangelogButton } from "./Phase1Rows";
+import { ClassicSwitchRow } from "./ClassicSwitchRow";
 import { PreviousBuildRow } from "./PreviousBuildRow";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
 import { useColorScheme } from "../colorScheme";
@@ -54,11 +56,13 @@ function parseHeroHeading(
 
 export function AppUpdateCard({ embedded = false }: { embedded?: boolean }) {
   const store = useStore();
-  const { host } = useSettingsState();
+  const { appUpdate: state, devBuild } = useSettingsSelector(
+    (s) => ({ appUpdate: s.host?.app_update, devBuild: s.host?.dev_build }),
+    deepEqual,
+  );
   const colorScheme = useColorScheme();
   const channelSetting = useRowState("updates.channel").value;
   const [running, setRunning] = useState<AppUpdateAction | null>(null);
-  const state = host?.app_update;
   const [previous, setPrevious] = useState<PreviousBuild | null>(null);
   // Default-off Labs row (labs.previousBuild): off, the card reads no kept build and shows no row.
   const previousOn = useRowState("labs.previousBuild").value === true;
@@ -74,6 +78,19 @@ export function AppUpdateCard({ embedded = false }: { embedded?: boolean }) {
       live = false;
     };
   }, [store, shown]);
+  // Switch to cmux Classic: read once the card has the host's lists (null: this app did not replace Classic).
+  const [classic, setClassic] = useState<ClassicSwitch | null>(null);
+  const hasState = Boolean(state);
+  useEffect(() => {
+    if (!hasState) return;
+    let live = true;
+    void store.classicSwitch().then((next) => {
+      if (live) setClassic(next);
+    });
+    return () => {
+      live = false;
+    };
+  }, [store, hasState]);
   // The card arrives with the host's lists: after a blank first paint it fades in (shared/loadFade.ts).
   const fade = useLoadFade(Boolean(state));
   if (!state) return null;
@@ -86,7 +103,7 @@ export function AppUpdateCard({ embedded = false }: { embedded?: boolean }) {
   const lastUpdated = state.schedule?.find((line) => !/next/i.test(line.id) && !/next check/i.test(line.label));
 
   if (embedded) {
-    const channel = detectChannel(state.status, channelSetting, host?.dev_build);
+    const channel = detectChannel(state.status, channelSetting, devBuild);
     const hero = parseHeroHeading(state.status, channel);
     const statusDetail = state.detail || (hero.upToDate ? "Up to date" : null);
     const appIconSrc = appIconFor(channel, colorScheme);
@@ -160,6 +177,9 @@ export function AppUpdateCard({ embedded = false }: { embedded?: boolean }) {
             onGoBack={(build) => store.goBackToPreviousBuild(build)}
           />
         )}
+        {classic && (
+          <ClassicSwitchRow classic={classic} busy={running !== null} onSwitch={() => store.switchToClassic()} />
+        )}
       </div>
     );
   }
@@ -201,6 +221,9 @@ export function AppUpdateCard({ embedded = false }: { embedded?: boolean }) {
             busy={running !== null}
             onGoBack={(build) => store.goBackToPreviousBuild(build)}
           />
+        )}
+        {classic && (
+          <ClassicSwitchRow classic={classic} busy={running !== null} onSwitch={() => store.switchToClassic()} />
         )}
         {lastUpdated && (
           <ActionRow key={lastUpdated.id} title={lastUpdated.label} help="">

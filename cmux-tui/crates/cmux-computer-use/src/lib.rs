@@ -22,6 +22,8 @@
 //!   classes and the one decision of which button may put each off.
 //! - [`frame`]: redaction of denied windows, downscale, change detection and
 //!   PNG encoding, the same on every platform.
+//! - [`gesture`]: typing and dragging as single events, the person's Stop
+//!   between any two, no button left down.
 //! - [`platform`]: the macOS, Windows and Linux (X11, Wayland, headless)
 //!   desktops, behind the `desktop` feature.
 
@@ -35,6 +37,7 @@ pub mod desktop;
 pub mod displays;
 pub mod engine;
 pub mod frame;
+pub mod gesture;
 pub mod keys;
 pub mod leases;
 pub mod locked;
@@ -51,6 +54,13 @@ pub mod stop;
 pub mod takeover;
 pub mod tools;
 pub mod wire;
+
+#[cfg(test)]
+#[path = "caret_gate_tests.rs"]
+mod caret_gate_tests;
+#[cfg(test)]
+#[path = "multi_agent_tests.rs"]
+mod multi_agent_tests;
 
 // The pure Windows backend has no Win32 dependencies. Reuse its exact unit
 // tests on non-Windows hosts without compiling the native backend.

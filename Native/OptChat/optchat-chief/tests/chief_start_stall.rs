@@ -8,7 +8,7 @@
 //! is never a reply; and if no try starts, the reply ledger says so in plain words. A compactor
 //! start that stalls is a wait, not a notice.
 
-mod common;
+use crate::common;
 
 use std::time::{Duration, Instant};
 

@@ -7,6 +7,7 @@ public actor WindowStateStore {
     private let connection: DaemonConnection
     private let subject: String
     private var revision: UInt64 = 0
+    private var unreadableProjection: WindowStateDocument.PersistenceError?
     public private(set) var document = WindowStateDocument()
 
     /// `subject` scopes the document; use one per profile/device when several
@@ -16,7 +17,8 @@ public actor WindowStateStore {
         self.subject = subject
     }
 
-    /// Fetches the stored document (empty when none or schema unknown). `timeout` replaces the
+    /// Fetches the stored document. An absent projection at revision zero is empty, while an
+    /// unreadable saved projection throws and remains protected from subsequent writes. `timeout` replaces the
     /// control-plane deadline (the launch read waits out a daemon still starting, #26681).
     @discardableResult
     public func load(timeout: Duration? = nil) async throws -> WindowStateDocument {
@@ -26,10 +28,18 @@ public actor WindowStateStore {
             try await connection.frontendProjection(subject: subject)
         }
         revision = projection.projectionRevision
-        if projection.schemaVersion == WindowStateDocument.schemaVersion, projection.projection != .null {
-            document = (try? WindowStateDocument(jsonValue: projection.projection)) ?? WindowStateDocument()
-        } else {
+        if projection.projection == .null, revision == 0 {
+            unreadableProjection = nil
             document = WindowStateDocument()
+        } else {
+            do {
+                document = try WindowStateDocument.decodePersisted(
+                    storedSchemaVersion: projection.schemaVersion, projection: projection.projection)
+                unreadableProjection = nil
+            } catch let error as WindowStateDocument.PersistenceError {
+                unreadableProjection = error
+                throw error
+            }
         }
         return document
     }
@@ -40,6 +50,7 @@ public actor WindowStateStore {
     /// never overwrite each other.
     @discardableResult
     public func update(_ change: @Sendable (inout WindowStateDocument) -> Void) async throws -> WindowStateDocument {
+        if let unreadableProjection { throw unreadableProjection }
         var attempts = 0
         // wakeup-allow: bounded CAS retry (3 attempts), each reloads the document from the daemon
         while true {

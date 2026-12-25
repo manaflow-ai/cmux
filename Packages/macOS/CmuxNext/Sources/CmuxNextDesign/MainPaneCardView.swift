@@ -50,7 +50,10 @@ public final class MainPaneCardView: NSView {
     /// Whether the card clips its content: when rounded. That clip is what Chromium pages
     /// (`CEFClipShape.clips(around:)`) and the window overlay's rings (`OverlayPlane.roundedClip`) read for
     /// the card's edge.
-    private var clips: Bool { (layer?.cornerRadius ?? 0) > 0 }
+    private var clips: Bool { clipsSlidingDock || (layer?.cornerRadius ?? 0) > 0 }
+
+    /// Keep a sliding Dock inside the content area even when the card has square corners.
+    public var clipsSlidingDock = false { didSet { applyClip() } }
 
     /// Applies `clips`; returns whether it changed. A clip that comes or goes moves no page, so
     /// Chromium pages are told to re-read their clip shape.

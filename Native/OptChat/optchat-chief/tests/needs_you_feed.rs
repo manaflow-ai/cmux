@@ -2,7 +2,7 @@
 //! pinned Needs you, which Home and the iPhone read), and it closes when the
 //! Chief tells the subagent it is signed in or the subagent is cancelled.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

@@ -597,6 +597,26 @@ fn the_mcp_tool_is_one_fixed_tool_for_the_chief_and_its_subagents() {
 }
 
 #[test]
+fn agent_mcp_schema_describes_how_to_discover_and_call_tools() {
+    let mcp = optchat_chief::mcp_hub::serve::tool();
+    let properties = &mcp["inputSchema"]["properties"];
+    for (field, marker) in [
+        ("action", "operation"),
+        ("server", "exact saved server name"),
+        ("tool", "exact tool name"),
+        ("query", "search"),
+        ("op", "task"),
+        ("uri", "resource URI"),
+    ] {
+        let description = properties[field]["description"].as_str().unwrap_or("");
+        assert!(
+            description.contains(marker),
+            "mcp_servers.{field} should explain discovery usage: {description:?}"
+        );
+    }
+}
+
+#[test]
 fn the_host_socket_answers_the_mcp_tool() {
     let r = rig();
     let tmp = tempfile::tempdir().unwrap();

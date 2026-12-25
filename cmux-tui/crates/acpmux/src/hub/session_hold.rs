@@ -578,6 +578,9 @@ impl Hub {
         if opts.human_authenticated || !self.session_held(session) {
             return Ok(None);
         }
+        if opts.steer_only && opts.interrupt_turn.is_some() {
+            return Err(super::turn_cap::steer_unavailable(false));
+        }
         if opts.after_turn.is_some() {
             return Err(RpcError::invalid_params(
                 "session_held: a held session takes no continuation; `acpmux session release` lets it run",

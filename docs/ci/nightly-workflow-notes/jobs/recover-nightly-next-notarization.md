@@ -5,4 +5,4 @@ nightly.yml carries one `# Why:` line per job, pointing here; each step's notes 
 - `timeout-minutes`: [2026-11-26-recover-nightly-next-notarization.md](../2026-11-26-recover-nightly-next-notarization.md)
 - step `Claim the signing slot`: [2026-11-26-recover-nightly-next-notarization-2.md](../2026-11-26-recover-nightly-next-notarization-2.md)
 - step `Claim the signing slot`: [2026-11-28-recover-nightly-next-notarization-comments.md](../2026-11-28-recover-nightly-next-notarization-comments.md)
-- step `Mint the release App token for this job's gh calls`: [2026-11-26-recover-nightly-next-notarization-1.md](../2026-11-26-recover-nightly-next-notarization-1.md)
+- step `Continue the newest accepted pending notarization`: [2026-12-15-recover-gh-calls-off-signer.md](../2026-12-15-recover-gh-calls-off-signer.md)

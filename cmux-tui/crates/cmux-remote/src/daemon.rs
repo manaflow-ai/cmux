@@ -1,25 +1,40 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+#[cfg(feature = "direct-ws-server")]
 use std::io;
-use std::net::{IpAddr, SocketAddr};
+#[cfg(any(feature = "direct-ws-server", test))]
+use std::net::IpAddr;
+#[cfg(feature = "direct-ws-server")]
+use std::net::SocketAddr;
 #[cfg(unix)]
 use std::path::{Path, PathBuf};
+#[cfg(feature = "direct-ws-server")]
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
+#[cfg(feature = "direct-ws-server")]
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+#[cfg(feature = "direct-ws-server")]
 use axum::Router;
+#[cfg(feature = "direct-ws-server")]
 use axum::extract::connect_info::{ConnectInfo, Connected};
+#[cfg(feature = "direct-ws-server")]
 use axum::extract::{State, WebSocketUpgrade};
+#[cfg(feature = "direct-ws-server")]
 use axum::http::header::ORIGIN;
+#[cfg(feature = "direct-ws-server")]
 use axum::http::{HeaderMap, StatusCode};
+#[cfg(feature = "direct-ws-server")]
 use axum::response::{IntoResponse, Response};
+#[cfg(feature = "direct-ws-server")]
 use axum::routing::get;
+#[cfg(feature = "direct-ws-server")]
 use axum::serve::{IncomingStream, Listener};
 use bytes::Bytes;
 use cmux_remote_protocol::{FrameFlags, Lane, SessionId};
+#[cfg(feature = "direct-ws-server")]
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{Mutex, Notify, OwnedSemaphorePermit, RwLock, Semaphore, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
@@ -38,10 +53,12 @@ pub use crate::crypto::{
 use crate::identity::{AuthDatabase, IdentityError};
 use crate::link::{FrameLink, LaneMuxLink, LinkError, LinkRoute};
 use crate::observability::{ConnectionState, ServerConnectionSnapshot};
+#[cfg(feature = "direct-ws-server")]
 use crate::provider::AxumWebSocketLink;
 use crate::session::{ReceivedFrame, ReliableSession, SessionError, SessionLimits};
 #[cfg(unix)]
 use crate::unix_socket::{OwnedUnixListener, UnixSocketCleanup};
+#[cfg(feature = "direct-ws-server")]
 use cmux_terminal_host_protocol::net_keepalive::enable_tcp_keepalive;
 
 const PENDING_LINK_TTL: Duration = Duration::from_secs(30);
@@ -59,8 +76,10 @@ const MAX_CONCURRENT_HANDSHAKES: usize = 256;
 const MAX_PENDING_APPROVALS: usize = 64;
 const PREAUTH_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const AUTHORIZATION_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(feature = "direct-ws-server")]
 const MAX_DIRECT_HTTP_CONNECTIONS: usize = 512;
 const MAX_UNIX_CONNECTIONS: usize = 64;
+#[cfg(feature = "direct-ws-server")]
 const DIRECT_HTTP_UPGRADE_TIMEOUT: Duration = Duration::from_secs(10);
 const TERMINAL_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 pub const DEFAULT_RESUME_LEASE: Duration = Duration::from_secs(2 * 60);
@@ -1456,6 +1475,7 @@ async fn close_pending_links(pending: Option<PendingLinks>) {
     }
 }
 
+#[cfg(feature = "direct-ws-server")]
 #[derive(Clone)]
 struct WebSocketState {
     daemon: Arc<RemoteDaemon>,
@@ -1496,6 +1516,7 @@ impl DirectWebSocketOptions {
     }
 }
 
+#[cfg(feature = "direct-ws-server")]
 struct LimitedTcpListener {
     inner: tokio::net::TcpListener,
     permits: Arc<Semaphore>,
@@ -1503,6 +1524,7 @@ struct LimitedTcpListener {
     accept_backoff: cmux_tui_util::backoff::Backoff,
 }
 
+#[cfg(feature = "direct-ws-server")]
 struct AdmissionIo {
     inner: tokio::net::TcpStream,
     _permit: OwnedSemaphorePermit,
@@ -1510,12 +1532,14 @@ struct AdmissionIo {
     deadline: Pin<Box<tokio::time::Sleep>>,
 }
 
+#[cfg(feature = "direct-ws-server")]
 #[derive(Clone)]
 struct AdmissionInfo {
     upgraded: Arc<AtomicBool>,
     peer: SocketAddr,
 }
 
+#[cfg(feature = "direct-ws-server")]
 impl Listener for LimitedTcpListener {
     type Io = AdmissionIo;
     type Addr = SocketAddr;
@@ -1558,6 +1582,7 @@ impl Listener for LimitedTcpListener {
     }
 }
 
+#[cfg(feature = "direct-ws-server")]
 impl Connected<IncomingStream<'_, LimitedTcpListener>> for AdmissionInfo {
     fn connect_info(stream: IncomingStream<'_, LimitedTcpListener>) -> Self {
         Self { upgraded: stream.io().upgraded.clone(), peer: *stream.remote_addr() }
@@ -1568,6 +1593,7 @@ impl Connected<IncomingStream<'_, LimitedTcpListener>> for AdmissionInfo {
 /// peer at `ip`: loopback, or a private address that only an authorized network
 /// can originate (RFC 1918, shared 100.64/10, IPv6 unique local fc00::/7).
 /// Every other peer falls back to ordinary network evidence.
+#[cfg(any(feature = "direct-ws-server", test))]
 pub(crate) fn trusted_carrier_peer_in_scope(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(v4) => {
@@ -1578,6 +1604,7 @@ pub(crate) fn trusted_carrier_peer_in_scope(ip: IpAddr) -> bool {
     }
 }
 
+#[cfg(feature = "direct-ws-server")]
 impl AsyncRead for AdmissionIo {
     fn poll_read(
         mut self: Pin<&mut Self>,
@@ -1595,6 +1622,7 @@ impl AsyncRead for AdmissionIo {
     }
 }
 
+#[cfg(feature = "direct-ws-server")]
 impl AsyncWrite for AdmissionIo {
     fn poll_write(
         mut self: Pin<&mut Self>,
@@ -1613,12 +1641,14 @@ impl AsyncWrite for AdmissionIo {
     }
 }
 
+#[cfg(feature = "direct-ws-server")]
 pub struct DirectWebSocketServer {
     local_addr: SocketAddr,
     shutdown: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<Result<(), io::Error>>>,
 }
 
+#[cfg(feature = "direct-ws-server")]
 impl DirectWebSocketServer {
     pub fn local_addr(&self) -> SocketAddr {
         self.local_addr
@@ -1639,6 +1669,7 @@ impl DirectWebSocketServer {
     }
 }
 
+#[cfg(feature = "direct-ws-server")]
 impl Drop for DirectWebSocketServer {
     fn drop(&mut self) {
         if let Some(shutdown) = self.shutdown.take() {
@@ -1647,6 +1678,7 @@ impl Drop for DirectWebSocketServer {
     }
 }
 
+#[cfg(feature = "direct-ws-server")]
 pub async fn serve_direct_websocket(
     daemon: Arc<RemoteDaemon>,
     address: SocketAddr,
@@ -1662,6 +1694,7 @@ pub async fn serve_direct_websocket(
     .await
 }
 
+#[cfg(feature = "direct-ws-server")]
 pub async fn serve_direct_websocket_with_options(
     daemon: Arc<RemoteDaemon>,
     address: SocketAddr,
@@ -1712,6 +1745,7 @@ pub async fn serve_direct_websocket_with_options(
     Ok(DirectWebSocketServer { local_addr, shutdown: Some(shutdown_tx), task: Some(task) })
 }
 
+#[cfg(feature = "direct-ws-server")]
 async fn upgrade_websocket(
     State(state): State<WebSocketState>,
     ConnectInfo(admission): ConnectInfo<AdmissionInfo>,

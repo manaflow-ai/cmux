@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Chrome's `IntranetRedirectBehavior` policy as a company set it for Chrome
 /// (the `com.google.Chrome` managed domain an MDM profile fills), so cmux's

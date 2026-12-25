@@ -11,13 +11,16 @@ use cmux_rd_engine::EngineConfig;
 use cmux_rd_ffi::{Carrier, InputChannel, Session};
 use cmux_rd_proto::{InputEvent as RdInput, flags};
 use cmux_remote_browser::proto::InputEvent;
-use cmux_remote_browser_host::pump::{FrameEncoder, Pump, PumpOut};
+use cmux_remote_browser_host::pump::{
+    DEFAULT_FPS, FrameEncoder, MAX_FPS, Pump, PumpOut, negotiate_fps,
+};
 
 /// What the fake shim saw: frame ids encoded and frame ids released.
 #[derive(Default)]
 struct Log {
     encoded: Vec<(u32, bool)>,
     released: Vec<u32>,
+    fps_updates: Vec<u32>,
 }
 
 /// A captured frame; dropping it releases its lease.
@@ -66,6 +69,10 @@ impl FrameEncoder for Fake {
 
     fn kbps(&self) -> u32 {
         self.kbps
+    }
+
+    fn set_fps(&mut self, fps: u32) {
+        self.log.borrow_mut().fps_updates.push(fps);
     }
 }
 
@@ -334,4 +341,165 @@ fn a_viewer_recovery_request_on_a_popup_stream_is_served_from_its_held_frame() {
     }
     assert_eq!(popup.borrow().encoded, vec![(7, true), (7, true)]);
     assert_eq!(rig.log.borrow().encoded.len(), 1, "the page stream was not re-encoded");
+}
+
+#[test]
+fn negotiate_fps_respects_display_refresh_cap_and_bounds() {
+    assert_eq!(negotiate_fps(120, Some(120)), 120);
+    assert_eq!(negotiate_fps(60, Some(120)), 60);
+    assert_eq!(negotiate_fps(120, Some(60)), 60);
+    assert_eq!(negotiate_fps(240, Some(240)), MAX_FPS);
+    assert_eq!(negotiate_fps(120, None), 120);
+    assert_eq!(negotiate_fps(0, Some(120)), 120);
+    assert_eq!(negotiate_fps(0, Some(0)), DEFAULT_FPS);
+    assert_eq!(negotiate_fps(0, None), DEFAULT_FPS);
+}
+
+#[test]
+fn set_max_fps_propagates_to_main_and_popup_encoders_and_doubles_120hz_throughput() {
+    // Deterministic 120 Hz capture cadence (8_333 us per frame) over 1 second (120 frames).
+    // Compare baseline (60 Hz hardcoded, input_frame_now: false) vs 120 Hz negotiated
+    // (EngineConfig::page with input_frame_now: true + set_max_fps(120)).
+    fn run_120hz_stream(target_fps: u32, input_frame_now: bool) -> (usize, Vec<u64>) {
+        let log = Rc::new(RefCell::new(Log::default()));
+        let mut cfg = EngineConfig::page(W, H, DEFAULT_FPS, 1152);
+        cfg.input_frame_now = input_frame_now;
+        let encoder = Fake { log: log.clone(), kbps: 8000, fail_next: false };
+        let mut rig = Rig {
+            pump: Pump::new(cfg, encoder, 0),
+            viewer: Session::new(Carrier::Datagram, 500_000, 50_000),
+            log,
+            now: 0,
+            got: Vec::new(),
+            popup_got: Vec::new(),
+        };
+        if target_fps != DEFAULT_FPS {
+            rig.pump.set_max_fps(target_fps);
+        }
+        rig.pump.start(0);
+        let mut encode_times = Vec::new();
+        for i in 1..=120u32 {
+            let before = rig.log.borrow().encoded.len();
+            rig.capture(i, small());
+            // Advance 1 ms for viewer receipt + ACK so in-flight never masks the FPS gate.
+            rig.advance(1_000);
+            let fb = rig.feedback();
+            rig.deliver(&fb);
+            if rig.log.borrow().encoded.len() > before {
+                encode_times.push(rig.now - 1_000);
+            }
+            // Complete the 8_333 us (120 Hz) frame period.
+            rig.advance(7_333);
+        }
+        let gaps: Vec<u64> = encode_times.windows(2).map(|w| w[1] - w[0]).collect();
+        (encode_times.len(), gaps)
+    }
+
+    let (before_frames, before_gaps) = run_120hz_stream(60, false);
+    let (after_frames, after_gaps) = run_120hz_stream(negotiate_fps(120, Some(120)), true);
+
+    let before_max = before_gaps.iter().copied().max().unwrap_or(0);
+    let after_max = after_gaps.iter().copied().max().unwrap_or(0);
+    eprintln!(
+        "remote-browser 120Hz stream (1s, 120 captures): before(60Hz) frames={before_frames} max_gap={before_max}us -> after(120Hz) frames={after_frames} max_gap={after_max}us"
+    );
+    assert_eq!(before_frames, 60, "hardcoded 60 Hz caps a 120 Hz capture stream to 60 fps");
+    assert_eq!(after_frames, 120, "120 Hz negotiation delivers every 8.33 ms frame");
+    assert_eq!(before_max, 16_666);
+    assert_eq!(after_max, 8_333);
+
+    // Also verify dynamic propagation to both page and popup encoders.
+    let mut rig = Rig::new();
+    rig.pump.start(0);
+    let popup = add_popup(&mut rig, 1);
+    rig.pump.set_max_fps(120);
+    assert_eq!(rig.pump.max_fps(), 120);
+    assert_eq!(rig.log.borrow().fps_updates, vec![120]);
+    assert_eq!(popup.borrow().fps_updates, vec![120]);
+    rig.pump.set_max_fps(60);
+    assert_eq!(rig.pump.max_fps(), 60);
+    assert_eq!(rig.log.borrow().fps_updates, vec![120, 60]);
+    assert_eq!(popup.borrow().fps_updates, vec![120, 60]);
+}
+
+#[test]
+fn input_frame_now_eliminates_fps_gate_pacing_stall_on_input_driven_frames() {
+    // Deterministic 200-keystroke benchmark across all phases of a frame interval:
+    // Each trial streams a background frame at t=0, then injects a viewer key-down at a
+    // deterministic phase offset (1..=15 ms) and captures the page response 2 ms later.
+    // Baseline (60 Hz, input_frame_now: false) stalls the response frame until the 16.67 ms
+    // FPS gate opens; after (120 Hz, input_frame_now: true) encodes immediately (0 us stall).
+    fn measure_input_stalls(max_fps: u32, input_frame_now: bool) -> (u64, u64, u64) {
+        let mut stalls_us = Vec::with_capacity(200);
+        let mut lcg: u64 = 0x9e37_79b9_7f4a_7c15;
+        for trial in 0..200u32 {
+            lcg = lcg.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            // Phase offset 2_000..=14_000 us after the last encoded frame (capture lands at
+            // 4_000..=16_000 us, at or beyond the 4_000 us INPUT_FRAME_MIN_INTERVAL_US floor).
+            let phase_us = 2_000 + ((lcg >> 33) % 12_001);
+
+            let log = Rc::new(RefCell::new(Log::default()));
+            let mut cfg = EngineConfig::page(W, H, max_fps, 1152);
+            cfg.input_frame_now = input_frame_now;
+            let encoder = Fake { log: log.clone(), kbps: 8000, fail_next: false };
+            let mut rig = Rig {
+                pump: Pump::new(cfg, encoder, 0),
+                viewer: Session::new(Carrier::Datagram, 500_000, 50_000),
+                log,
+                now: 0,
+                got: Vec::new(),
+                popup_got: Vec::new(),
+            };
+            let mut input_ch = InputChannel::new(Carrier::Datagram, 50_000);
+            rig.pump.start(0);
+            // Background frame at t=0, acked at t=500 us so only the FPS gate can stall.
+            rig.capture(1, small());
+            rig.advance(500);
+            let fb = rig.feedback();
+            rig.deliver(&fb);
+
+            // Viewer sends pointer-down input at t = phase_us.
+            rig.now = phase_us;
+            let pointer_json = br#"{"e":"pointer","surface":0,"kind":"down","x":12.0,"y":30.0,"button":0,"buttons":1,"click_count":1,"modifiers":0,"pointer_type":"mouse"}"#;
+            input_ch.push(RdInput::Service { must_deliver: true, bytes: pointer_json.to_vec() });
+            let pkt = input_ch.packet(rig.now).expect("input datagram");
+            let in_out = rig.pump.datagram(&pkt, true, rig.now);
+            assert_eq!(in_out.input.len(), 1, "trial {trial}: input reached host");
+
+            // Page renders and captures its response frame 2_000 us after key arrival.
+            let capture_at = phase_us + 2_000;
+            rig.now = capture_at;
+            let encoded_before = rig.log.borrow().encoded.len();
+            rig.capture(2, small());
+            let encoded_at = if rig.log.borrow().encoded.len() > encoded_before {
+                capture_at
+            } else {
+                let due = rig.pump.next_deadline_us().expect("held frame must have a deadline");
+                rig.now = due;
+                let tick_out = rig.pump.tick(true, rig.now);
+                rig.deliver(&tick_out);
+                assert!(rig.log.borrow().encoded.len() > encoded_before, "deadline encodes frame");
+                due
+            };
+            stalls_us.push(encoded_at - capture_at);
+        }
+        stalls_us.sort_unstable();
+        let p50 = stalls_us[stalls_us.len() / 2];
+        let p95 = stalls_us[(stalls_us.len() * 95) / 100];
+        let max = *stalls_us.last().unwrap();
+        (p50, p95, max)
+    }
+
+    let (b_p50, b_p95, b_max) = measure_input_stalls(60, false);
+    let (a_p50, a_p95, a_max) = measure_input_stalls(120, true);
+    eprintln!(
+        "remote-browser input pacing stall (200 trials): before(60Hz, gate) p50={b_p50}us p95={b_p95}us max={b_max}us -> after(120Hz, input_frame_now) p50={a_p50}us p95={a_p95}us max={a_max}us"
+    );
+    assert!(b_p50 > 5_000, "baseline 60 Hz gate stalls median input response by >5 ms");
+    assert!(b_p95 > 12_000, "baseline 60 Hz gate stalls p95 input response by >12 ms");
+    assert_eq!(
+        (a_p50, a_p95, a_max),
+        (0, 0, 0),
+        "input_frame_now eliminates FPS-gate stall completely"
+    );
 }

@@ -58,6 +58,10 @@ fn run_within<T: Send + 'static>(
 
 pub const SETTING_CLEAN_BUILD_CACHES: &str = "worktrees.cleanBuildCaches";
 pub const SETTING_AUTO_CLEANUP: &str = "worktrees.autoCleanup";
+/// Whether old Claude and Codex transcripts are archived and removed: off unless `true`.
+pub const SETTING_CLEAN_OLD_TRANSCRIPTS: &str = "worktrees.cleanOldTranscripts";
+/// Whether unused Tart and Lume machines are archived and removed: off unless `true`.
+pub const SETTING_CLEAN_UNUSED_VMS: &str = "worktrees.cleanUnusedVMs";
 pub const FAMILY_SETTING_PREFIX: &str = "care.families.";
 
 /// Whether automatic passes are on: the setting, else on; an unreadable file turns them off.
@@ -87,20 +91,50 @@ pub fn clean_build_caches_enabled() -> bool {
     }
 }
 
-/// Families switched off with `care.families.<name>: false`.
-/// Read raw: the settings schema does not list them yet.
+/// The switch a family needs, for the families of a person's own data in other programs' folders.
+fn opt_in(family: &str) -> Option<&'static str> {
+    if cmux_worktree_care::transcripts::FAMILIES.contains(&family) {
+        Some(SETTING_CLEAN_OLD_TRANSCRIPTS)
+    } else if cmux_worktree_care::vm_images::MACHINES.contains(&family) {
+        Some(SETTING_CLEAN_UNUSED_VMS)
+    } else {
+        None
+    }
+}
+
+/// Families switched off: `care.families.<name>: false`, and the [`opt_in`] families unless the
+/// person turned them on. Read raw: the settings schema does not list these keys yet.
 pub fn families_off() -> Vec<String> {
-    let crate::user_settings::Settings::Parsed(doc) = crate::user_settings::read() else {
-        return Vec::new();
+    families_off_in(&crate::user_settings::read())
+}
+
+/// [`families_off`] for `settings`. Transcripts and virtual machines are the person's own data in
+/// other programs' folders, so with no settings file, an unreadable one, or neither key set, they
+/// are off:
+/// - `care.families.<name>` set by hand decides for that family, as it always did (`true` still
+///   does nothing where `worktrees.cleanBuildCaches` is off);
+/// - else the family's own switch ([`opt_in`]) must be `true`.
+pub(crate) fn families_off_in(settings: &crate::user_settings::Settings) -> Vec<String> {
+    let flag = |key: &str| match settings {
+        crate::user_settings::Settings::Parsed(doc) => {
+            crate::user_settings::value(doc, key).and_then(|v| v.as_bool())
+        }
+        _ => None,
     };
+    let caches = flag(SETTING_CLEAN_BUILD_CACHES) != Some(false);
     let mut names: Vec<&'static str> = vec![care::WORKTREES];
     names.extend(cmux_worktree_care::caches::family_names());
     names
         .into_iter()
         .filter(|name| {
-            crate::user_settings::value(&doc, &format!("{FAMILY_SETTING_PREFIX}{name}"))
-                .and_then(|v| v.as_bool())
-                == Some(false)
+            let own = flag(&format!("{FAMILY_SETTING_PREFIX}{name}"));
+            let Some(switch) = opt_in(name) else { return own == Some(false) };
+            let on = flag(switch) == Some(true);
+            match own {
+                Some(false) => true,
+                Some(true) => !(caches || on),
+                None => !on,
+            }
         })
         .map(String::from)
         .collect()
@@ -113,7 +147,29 @@ pub fn clone_roots(home: &Path) -> Vec<PathBuf> {
     roots
 }
 
+/// The folders cmux makes worktrees in on this machine, as `subsession_worktree.rs` and the
+/// app's `git.worktree.create` lay them out.
+pub fn made_in(
+    home: &Path,
+    settings: &crate::user_settings::Settings,
+) -> cmux_worktree_care::made::MadeIn {
+    use cmux_config::worktree_names::{LOCATION_KEY, location};
+    let location = match settings {
+        crate::user_settings::Settings::Parsed(doc) => {
+            location(crate::user_settings::value(doc, LOCATION_KEY).as_ref(), home)
+        }
+        _ => None,
+    };
+    cmux_worktree_care::made::MadeIn {
+        own: cmux_git::worktree_root::worktree_root_path(home),
+        location,
+    }
+}
+
 pub struct Ask {
+    /// Nobody asked for this pass (the daemon's worker, the timer): it acts only on worktrees
+    /// cmux made (`cmux_worktree_care::made`).
+    pub automatic: bool,
     pub apply: bool,
     pub only: Vec<PathBuf>,
     pub only_families: Vec<String>,
@@ -151,6 +207,7 @@ pub fn config(
         pressure: ask.pressure,
         only: ask.only,
         measure: true,
+        made: ask.automatic.then(|| made_in(home, &crate::user_settings::read())),
     };
     Config {
         pass,
@@ -203,6 +260,7 @@ pub fn tick(force: bool) -> Result<Tick, String> {
         Vec::new(),
         None,
         Ask {
+            automatic: true,
             apply: true,
             only: Vec::new(),
             only_families: Vec::new(),
@@ -211,7 +269,8 @@ pub fn tick(force: bool) -> Result<Tick, String> {
         },
     );
     let report = care::run(&config, Some(&look));
-    if let Err(error) = claim.finish(now_ms()) {
+    let freed = report.as_ref().ok().map(|r| r.freed);
+    if let Err(error) = claim.finish_freed(now_ms(), freed) {
         eprintln!("acpmux: could not record the care pass: {error}");
     }
     report.map(|r| Tick::Ran(Box::new(r)))

@@ -7,8 +7,9 @@
 //! off by default. Nothing looked at size, so a lane VM with hundreds of chats closed this week
 //! filled its disk and every turn on it failed `disk.full` (`store/journal_store/space.rs`).
 //!
-//! The retention worker now checks the store every [`CHECK_EVERY`] (one `statvfs`, and a walk of
-//! the sessions folder's file sizes when a cap is set): it is under pressure when the sessions
+//! The retention worker now checks the store every [`CHECK_EVERY`] (one `statvfs`, and, when a cap
+//! is set, the store's bytes from a recent walk of the sessions folder's file sizes, below): it is
+//! under pressure when the sessions
 //! folder holds more than `store.maxBytes` (default a quarter of its disk) or the disk has less
 //! than `store.minFreePercent` free (default 15). Under pressure, whatever the 6 h spacing and the
 //! chats' ages, it:
@@ -19,14 +20,23 @@
 //! 2. when pressure rises, cold-archives closed chats oldest first (`store/cold.rs`: one zstd
 //!    file, rehydrated byte for byte on the next read), with a cooldown between attempts.
 //!
-//! A wake (every chat that closes wakes the worker) costs one `statvfs`, no walk, while the store is
-//! clearly under its cap ([`Hub::relieve_store_pressure`]): the last walk, at most [`CHECK_EVERY`]
-//! old, plus what the disk filled since, estimates the store (capped by the disk's used bytes when
-//! those are under the relief line). It is an upper bound unless other files on the disk shrank
-//! since the walk; the walk every [`CHECK_EVERY`] puts that right. Only an estimate over the cap,
-//! or no walk in [`CHECK_EVERY`], walks again. Before (NIGHTLY 4619889819901, 2026-11-28), each
-//! measurement walked the whole store: a daemon taking over 646 chats spent most of a core walking
-//! 20 000 files.
+//! A wake (every chat that closes wakes the worker) and the check every [`CHECK_EVERY`] cost one
+//! `statvfs`, no walk, while the store is clearly under its cap ([`Hub::relieve_store_pressure`]):
+//! the last walk, at most [`WALK_TRUSTED`] old, plus what the disk filled since, estimates the
+//! store (capped by the disk's used bytes when those are under the relief line). It is an upper
+//! bound unless other files on the disk shrank since the walk (the disk's floor is always read
+//! fresh, so only the store's own cap can be seen late); the walk every [`WALK_TRUSTED`] puts that
+//! right, and covers a compressing filesystem, whose logical bytes can pass its used ones. Only
+//! an estimate over the cap, or no walk in [`WALK_TRUSTED`], walks again. The last walk is kept
+//! with the pass clock ([`CLOCK_FILE`]), so a daemon that takes over walks only when the one
+//! before it would have. Before (NIGHTLY 4619889819901, 2026-11-28), each measurement walked the
+//! whole store: a daemon taking over 646 chats spent most of a core walking 20 000 files.
+//!
+//! Austin's Mac, 2026-12-16 (cmux#85724): a store of 2,937 chats is 55k files in 22k folders, a
+//! 10 s walk of 3 s system CPU on a busy Mac. With the walk trusted for only [`CHECK_EVERY`] and
+//! kept in memory, an idle daemon under its cap walked every 5 minutes, and again at each start:
+//! NIGHTLY's daemon is taken over about every 40 minutes, and each new one walked within its first
+//! minute, beside every other start-up scan.
 //!
 //! Nothing is deleted: every chat still opens, lists and resumes. Open and idle chats are never
 //! touched. It stops when the store is back under [`RELIEF`] of its cap and the disk has the
@@ -48,16 +58,26 @@ const MARGIN_PERCENT: u64 = 5;
 const MEASURE_EVERY_CHATS: u64 = 16;
 /// The longest a store stuck over its limits waits between passes ([`PressureClock`]).
 pub(super) const STUCK_CHECK_MAX: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+/// How long a walk of the store bounds it for (module docs): a store under its cap is walked at
+/// most this often, across daemon starts.
+pub(super) const WALK_TRUSTED: std::time::Duration = STUCK_CHECK_MAX;
 /// Ignore small disk and store fluctuations between cold archive passes.
 const ARCHIVE_RISE_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// A losing or failed archive can already have scanned the whole log for its preview.
 const ARCHIVE_RETRY_GAP: Duration = Duration::from_secs(15 * 60);
+/// The least a pass must shrink the store to count as freeing something ([`pass_freed`]). Compacting
+/// closed chats again moves the store by a few MB either way; that churn must not reset the stuck
+/// backoff ([`PressureClock`]).
+const FREED_MIN_BYTES: u64 = 256 * 1024 * 1024;
+
+/// One walk of the sessions folder: when, its bytes, and the disk's free bytes then.
+pub(super) type Walk = (std::time::Instant, u64, u64);
 
 /// The store pressure check's last walk of the sessions folder.
 #[derive(Debug, Default)]
 pub(crate) struct Memo {
-    /// The last walk: when, its bytes, and the disk's free bytes then.
-    pub(super) walk: Option<(std::time::Instant, u64, u64)>,
+    /// The last walk, this daemon's or the one before it's ([`PressureClock::walk`]).
+    pub(super) walk: Option<Walk>,
     /// Walks of the sessions folder, for tests.
     pub(super) walks: u64,
 }
@@ -191,6 +211,9 @@ pub(super) struct PressureClock {
     still_over: bool,
     /// Passes in a row that left the store over and freed nothing.
     stuck: u32,
+    /// The store's last walk ([`Memo::walk`]), kept with the clock so the next daemon bounds the
+    /// store from it instead of walking at its start.
+    pub(super) walk: Option<Walk>,
 }
 
 impl PressureClock {
@@ -234,21 +257,37 @@ impl PressureClock {
     /// The clock as it goes to disk at `now` (`now_ms` the same moment in ms since the epoch):
     /// the last measurement as a wall-clock time, and the stuck count.
     pub(super) fn saved(&self, now: std::time::Instant, now_ms: u64) -> Value {
-        let last_ms = self.last.map(|at| {
+        let wall = |at: std::time::Instant| {
             let ago =
                 u64::try_from(now.saturating_duration_since(at).as_millis()).unwrap_or(u64::MAX);
             now_ms.saturating_sub(ago)
-        });
-        json!({"lastMs": last_ms, "stillOver": self.still_over, "stuck": self.stuck})
+        };
+        let walk = self
+            .walk
+            .map(|(at, bytes, free)| json!({"atMs": wall(at), "bytes": bytes, "freeBytes": free}));
+        json!({"lastMs": self.last.map(wall), "stillOver": self.still_over, "stuck": self.stuck,
+               "walk": walk})
     }
 
     /// The clock [`Self::saved`] wrote, read back at `now` (`now_ms`). A time in the future (a
     /// clock set back) counts as now; anything unreadable is a fresh clock.
     pub(super) fn restored(saved: &Value, now: std::time::Instant, now_ms: u64) -> Self {
         let mut clock = Self::default();
+        let at = |ms: u64| {
+            let ago = std::time::Duration::from_millis(now_ms.saturating_sub(ms));
+            now.checked_sub(ago).unwrap_or(now)
+        };
+        // A walk dated in the future (a clock set back) is dropped, not taken as made now: it
+        // would bound the store for a whole WALK_TRUSTED more.
+        let walk = &saved["walk"];
+        clock.walk = walk["atMs"]
+            .as_u64()
+            .filter(|at_ms| *at_ms <= now_ms)
+            .zip(walk["bytes"].as_u64())
+            .zip(walk["freeBytes"].as_u64())
+            .map(|((at_ms, bytes), free)| (at(at_ms), bytes, free));
         let Some(last_ms) = saved["lastMs"].as_u64() else { return clock };
-        let ago = std::time::Duration::from_millis(now_ms.saturating_sub(last_ms));
-        clock.last = Some(now.checked_sub(ago).unwrap_or(now));
+        clock.last = Some(at(last_ms));
         clock.still_over = saved["stillOver"].as_bool().unwrap_or(false);
         clock.stuck = saved["stuck"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
         clock
@@ -277,12 +316,19 @@ impl PressureClock {
 }
 
 /// Whether a pass's report (`store_pressure_pass`) freed anything: a chat archived, or the store
-/// smaller after than before.
+/// at least [`FREED_MIN_BYTES`] smaller after than before.
+///
+/// Austin's Mac, 2026-12-15: the disk 146 GB under its 15% floor from other programs' files, the
+/// store 17.6 GB of a 499 GB cap. Each pass recompacted closed chats and the store came out a few
+/// MB smaller (17.520 GB to 17.459 GB), which counted as freed: the stuck count went back to 0
+/// every pass, so the backoff never grew and a 10-170 s walk ran every 5-10 minutes (692 passes,
+/// 4.4 h of directory walking) on a Mac already at 100% CPU.
 pub(super) fn pass_freed(report: &Value) -> bool {
     let archived = report["coldArchived"].as_u64().unwrap_or(0) > 0;
     let before = report["before"]["storeBytes"].as_u64();
     let after = report["after"]["storeBytes"].as_u64();
-    let shrank = matches!((before, after), (Some(b), Some(a)) if a < b);
+    let shrank =
+        matches!((before, after), (Some(b), Some(a)) if b.saturating_sub(a) >= FREED_MIN_BYTES);
     archived || shrank
 }
 
@@ -325,6 +371,19 @@ impl Hub {
         Some(self.store_root()?.parent()?.join(CLOCK_FILE))
     }
 
+    /// Takes the walk the daemon before this one kept (`clock`, read from [`CLOCK_FILE`]) as this
+    /// daemon's last walk, unless this daemon walked already: no walk at its start while that one
+    /// still bounds the store (module docs).
+    pub(super) fn adopt_kept_walk(&self, clock: &PressureClock) {
+        let mut memo = self.store_pressure_memo.lock().unwrap_or_else(|e| e.into_inner());
+        memo.walk = memo.walk.or(clock.walk);
+    }
+
+    /// Puts this daemon's last walk in `clock`, to be saved with it for the next daemon.
+    pub(super) fn keep_walk(&self, clock: &mut PressureClock) {
+        clock.walk = self.store_pressure_memo.lock().unwrap_or_else(|e| e.into_inner()).walk;
+    }
+
     /// Measures the store now (blocking: a `statvfs` and, with a cap, a walk). None for a store
     /// with no folder (memory) or a disk that does not answer.
     pub(super) fn store_pressure(&self, store: &crate::config::StoreConfig) -> Option<Pressure> {
@@ -342,7 +401,7 @@ impl Hub {
 
     /// A wake's measure (module docs): one `statvfs`, and the store's bytes estimated with no walk
     /// (an upper bound unless other files on the disk shrank since the walk): by the disk's used
-    /// bytes when those are under the relief line, else by the last walk (at most [`CHECK_EVERY`]
+    /// bytes when those are under the relief line, else by the last walk (at most [`WALK_TRUSTED`]
     /// old) plus what the disk filled since. None: no store to measure, or the estimate needs a
     /// walk (none recent, or it is over the cap).
     fn store_pressure_bound(&self, store: &crate::config::StoreConfig) -> Option<Pressure> {
@@ -350,10 +409,10 @@ impl Hub {
         let Some(cap) = space.cap else { return Some(space) };
         let used = space.total.saturating_sub(space.free);
         let walked = self.store_pressure_memo.lock().unwrap_or_else(|e| e.into_inner()).walk;
-        // A walk at least every CHECK_EVERY, whatever the bound: on a compressing filesystem
+        // A walk at least every WALK_TRUSTED, whatever the bound: on a compressing filesystem
         // (btrfs zstd, ZFS lz4) or with clones the store's logical bytes can pass the disk's
         // used bytes.
-        let (_, bytes, free) = walked.filter(|w| w.0.elapsed() < CHECK_EVERY)?;
+        let (_, bytes, free) = walked.filter(|w| w.0.elapsed() < WALK_TRUSTED)?;
         let grown = bytes.saturating_add(free.saturating_sub(space.free));
         let bound = if used <= cap / 10 * RELIEF { grown.min(used) } else { grown };
         if bound > cap {
@@ -402,6 +461,29 @@ impl Hub {
         archive.observe(before, false);
         if !before.over() {
             return None;
+        }
+        // Under its cap, and the disk short of its floor by more than the whole store: even
+        // taking every byte acpmux holds cannot reach the floor, so a pass only walks and
+        // recompacts for nothing. Report it stuck (nothing freed) so the clock backs off to
+        // [`STUCK_CHECK_MAX`] instead of passing every [`CHECK_EVERY`].
+        if before.store_excess() == 0
+            && before.store_bytes.is_some_and(|bytes| before.disk_deficit() > bytes)
+        {
+            tracing::info!(
+                free = before.free,
+                store = ?before.store_bytes,
+                deficit = before.disk_deficit(),
+                "store pressure: disk under its floor from files acpmux does not hold; no pass"
+            );
+            return Some(json!({
+                "before": before.json(),
+                "after": before.json(),
+                "skipped": "disk deficit exceeds the whole store",
+                "coldArchiveRan": false,
+                "coldArchived": 0,
+                "coldArchivedFreedBytes": 0,
+                "stillOver": true,
+            }));
         }
         Some(self.store_pressure_pass(store, before, archive))
     }

@@ -44,7 +44,7 @@ def contract_steps(workflow_text: str) -> list[tuple[str, str, dict]]:
     """The contract job's `run:` steps as (name, script, env), in order, setup and routing left out."""
     import yaml
 
-    doc = yaml.safe_load(workflow_text)
+    doc = yaml.load(workflow_text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     job = (doc.get("jobs") or {}).get(JOB) or {}
     out = []
     for step in job.get("steps") or []:

@@ -215,13 +215,7 @@ final class AgentChatGalleryUITests: XCTestCase {
                 model.tap()
                 Thread.sleep(forTimeInterval: 0.9)
                 shot(app, "chatgallery__composer-model-menu__\(size)__\(look)")
-                // The harness row opens the model list.
-                let harness = app.descendants(matching: .any)["agentChat.composer.model.harness"]
-                if harness.waitForExistence(timeout: 2), harness.isHittable {
-                    harness.tap()
-                    Thread.sleep(forTimeInterval: 0.9)
-                    shot(app, "chatgallery__composer-model-list__\(size)__\(look)")
-                }
+                // The menu is the model list itself (Aziz, 2026-12-18).
             }
         }
         if id == "user-pasted-log" {

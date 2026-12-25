@@ -123,8 +123,42 @@ fn a_gone_chief_app_link_reaches_the_builds_own_app() {
     std::fs::create_dir_all(own.parent().unwrap()).unwrap();
     std::fs::write(&own, b"").unwrap();
     assert_eq!(nightly(&link).control_socket(home.path()), own, "gone link");
+    let restored = |key: &str| match key {
+        "CMUX_CHIEF_OWNER_SOCKET" => {
+            Some(state.parent().unwrap().join("optchat/owner.sock").into_os_string())
+        }
+        "CMUX_CHIEF_HOME" => Some(state.parent().unwrap().as_os_str().to_owned()),
+        _ => None,
+    };
+    assert_eq!(
+        nightly(&link).control_socket_for(home.path(), restored),
+        link,
+        "no route to an unrelated build"
+    );
     std::os::unix::fs::symlink(home.path().join("gone/cmux-debug-x.sock"), &link).unwrap();
     assert_eq!(nightly(&link).control_socket(home.path()), own, "dangling link");
+    let direct = |key: &str| {
+        if key == "CMUX_CHIEF_OWNER_SOCKET" {
+            Some(home.path().join("private/owner-1.sock").into_os_string())
+        } else {
+            restored(key)
+        }
+    };
+    assert_eq!(
+        nightly(&link).control_socket_for(home.path(), direct),
+        link,
+        "a direct owner bypassed the app binding"
+    );
+    let separate = |key: &str| {
+        if key == "CMUX_CHIEF_HOME" {
+            Some(home.path().join("another-root").into_os_string())
+        } else {
+            direct(key)
+        }
+    };
+    for pin in [&link, &home.path().join(".local/state/cmux/cmux-nightly.sock")] {
+        assert_eq!(nightly(pin).control_socket_for(home.path(), separate), *pin);
+    }
     std::fs::remove_file(&link).unwrap();
     let other = home.path().join(".local/state/cmux-next/cmux-debug-x.sock");
     std::fs::write(&other, b"").unwrap();

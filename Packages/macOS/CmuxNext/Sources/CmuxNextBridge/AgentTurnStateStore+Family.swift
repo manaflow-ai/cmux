@@ -54,8 +54,19 @@ extension AgentTurnStateStore {
             }
             return
         }
-        let own = sessions.compactMap { $0.value.source == source && $0.value.startedBy != nil ? $0.key : nil }
-        for id in Set(own).union(links.keys) where !keeping.contains(id) { setStartedBy(links[id], session: id, source: source) }
+        for (id, record) in sessions where record.source == source && !keeping.contains(id) {
+            let next = links[id]
+            if record.startedBy != next { record.startedBy = next }
+        }
+        for (id, parent) in links where !keeping.contains(id) {
+            if let record = sessions[id] {
+                if record.startedBy != parent { record.startedBy = parent }
+            } else {
+                let record = record(id)
+                record.source = source
+                record.startedBy = parent
+            }
+        }
     }
 
     // MARK: Reads

@@ -131,7 +131,11 @@ fn attached_only_calls_never_allocate_detached_entries() {
             assert!(d.touch(&format!("attached-{session}"), now, |_| true).is_empty());
         }
         assert!(d.last.is_empty());
-        assert_eq!(d.last.capacity(), 0, "attached calls should leave the detached map unallocated");
+        assert_eq!(
+            d.last.capacity(),
+            0,
+            "attached calls should leave the detached map unallocated"
+        );
         assert!(d.pending.is_empty());
     }
 }
@@ -156,4 +160,38 @@ fn attached_calls_expire_idle_detached_sessions_and_invalidate_their_own_tickets
     assert!(d.contains("fresh"));
     assert!(!d.contains("idle"));
     assert_eq!(ended.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>(), ["idle"]);
+}
+
+#[test]
+fn detached_cursor_hides_after_brief_idle_while_keeping_session_state() {
+    let mut d = Detached::default();
+    let t0 = Instant::now();
+    d.touch("cli", t0, never);
+    assert!(d.has_active_cursor());
+    assert!(d.idle_cursors(t0 + DETACHED_CURSOR_IDLE - Duration::from_millis(1), never).is_empty());
+    let idled = d.idle_cursors(t0 + DETACHED_CURSOR_IDLE, never);
+    assert_eq!(idled.len(), 1);
+    let Some((session, ticket)) = idled.into_iter().next() else {
+        panic!("expected one idled cursor");
+    };
+    assert_eq!(session, "cli");
+    assert!(!d.has_active_cursor());
+    assert!(d.contains("cli"), "element ids and last looks stay until DETACHED_IDLE");
+    assert!(d.take_cursor_idle(&session, ticket));
+    assert!(!d.take_cursor_idle(&session, ticket));
+}
+
+#[test]
+fn a_new_detached_call_invalidates_a_queued_cursor_idle() {
+    let mut d = Detached::default();
+    let t0 = Instant::now();
+    d.touch("cli", t0, never);
+    let Some((session, ticket)) =
+        d.idle_cursors(t0 + DETACHED_CURSOR_IDLE, never).into_iter().next()
+    else {
+        panic!("expected one idled cursor");
+    };
+    d.touch("cli", t0 + DETACHED_CURSOR_IDLE + Duration::from_millis(10), never);
+    assert!(!d.take_cursor_idle(&session, ticket));
+    assert!(d.has_active_cursor());
 }

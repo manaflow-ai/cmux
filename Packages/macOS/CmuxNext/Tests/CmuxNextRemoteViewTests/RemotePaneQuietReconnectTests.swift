@@ -128,6 +128,34 @@ import Testing
         pane.stop()
     }
 
+    /// A path that connects, shows one frame and drops at once, again and again, backs off: a first
+    /// frame only shows the connect worked, so it does not reset the tries (it did, and the pane
+    /// redialed at backoff step 0 forever). A session that held for ``RemoteDesktopPane/heldSessionDuration``
+    /// before its drop still gets its first try at once.
+    @Test func quickDropsAfterAFrameBackOff() {
+        let source = MockRemoteStreamSource(status: RemoteViewStatus(state: .streaming))
+        let pane = RemoteDesktopPane(hostName: "vm", source: source, inputSink: nil, initialMode: .view, viaCloudTunnel: true,
+                                     modeControl: .takeOver)
+        var now = ContinuousClock.now
+        var delays: [Duration] = []
+        for _ in 0 ..< 4 {
+            pane.apply(.status(RemoteViewStatus(state: .streaming)), now: now)
+            pane.apply(.frameShown, now: now)
+            now += .milliseconds(200)
+            pane.apply(.status(RemoteViewStatus(state: .ended(.connectionLost))), now: now)
+            #expect(pane.state.sessionState == .connecting)
+            delays.append(RemoteDesktopPane.autoReconnectBackoff[pane.autoReconnects - 1])
+        }
+        #expect(delays == [.zero, .seconds(1), .seconds(2), .seconds(4)], "each quick drop waits longer")
+        // A session that held: its drop's first try goes at once again.
+        pane.apply(.status(RemoteViewStatus(state: .streaming)), now: now)
+        pane.apply(.frameShown, now: now)
+        now += RemoteDesktopPane.heldSessionDuration
+        pane.apply(.status(RemoteViewStatus(state: .ended(.connectionLost))), now: now)
+        #expect(pane.autoReconnects == 1)
+        pane.stop()
+    }
+
     /// A hide that cut a backoff wait short: showing the pane again (a Cloud desktop's session
     /// lived through the hide) sends that reconnect instead of leaving "Reconnecting…" stuck.
     @Test func aHideDuringTheBackoffResumesTheReconnect() async {

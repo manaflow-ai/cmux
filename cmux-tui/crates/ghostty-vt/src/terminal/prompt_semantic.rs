@@ -128,6 +128,13 @@ impl PromptSemanticTracker {
         matches!(self.state, PromptTrackState::Ground)
     }
 
+    /// Whether a run of printable ASCII (0x20..=0x7e) leaves this tracker
+    /// as it is: at ground (no line end is printable) or inside a string.
+    #[inline]
+    pub(super) fn absorbs_printable_run(&self) -> bool {
+        matches!(self.state, PromptTrackState::Ground | PromptTrackState::String)
+    }
+
     /// Whether a line end (LF, VT, FF) in ground state would change the
     /// semantic: only while input runs until the end of the line.
     pub(super) fn waits_for_line_end(&self) -> bool {

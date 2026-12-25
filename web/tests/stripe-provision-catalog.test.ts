@@ -1,11 +1,15 @@
-import { afterEach, describe, expect, test as bunTest } from "bun:test";
+import { afterAll, describe, expect, test as bunTest } from "bun:test";
 
 // Every run shells out once per catalog Price (ten, including the
 // grandfathered ones) through a mock curl, so the 5s default is too tight
-// on a loaded machine.
+// on a loaded machine. Scenarios are read-only and isolated in their own
+// temp roots, so concurrent tests share memoized results per (mode, scenario).
 const PROVISION_TEST_TIMEOUT_MS = 30_000;
+type ConcurrentTest = typeof bunTest & { concurrent?: typeof bunTest };
+const concurrentTest: typeof bunTest =
+  (bunTest as ConcurrentTest).concurrent ?? bunTest;
 const test = (name: string, fn: () => Promise<void>) =>
-  bunTest(name, fn, PROVISION_TEST_TIMEOUT_MS);
+  concurrentTest(name, fn, PROVISION_TEST_TIMEOUT_MS);
 import {
   chmodSync,
   mkdirSync,
@@ -16,7 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { spawn } from "node:child_process";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -39,8 +43,34 @@ const provisionScript = resolve(
   "scripts/stripe/provision-catalog.sh",
 );
 const temporaryRoots: string[] = [];
+const provisionCache = new Map<string, Promise<ProvisionResult>>();
 
-afterEach(() => {
+function resolveProvisionConcurrency(): number {
+  const detected = availableParallelism();
+  const rawBudget = process.env.CMUX_CI_CPU_BUDGET?.trim();
+  const budget = rawBudget && /^[1-9]\d*$/.test(rawBudget) ? Number.parseInt(rawBudget, 10) : detected;
+  return Math.max(1, Math.min(detected, budget, 12));
+}
+
+const maxConcurrentProvisions = resolveProvisionConcurrency();
+let activeProvisions = 0;
+const provisionWaiters: Array<() => void> = [];
+
+async function withProvisionSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeProvisions >= maxConcurrentProvisions) {
+    await new Promise<void>((resolve) => provisionWaiters.push(resolve));
+  }
+  activeProvisions += 1;
+  try {
+    return await fn();
+  } finally {
+    activeProvisions -= 1;
+    provisionWaiters.shift()?.();
+  }
+}
+
+afterAll(() => {
+  provisionCache.clear();
   for (const root of temporaryRoots.splice(0)) {
     rmSync(root, { force: true, recursive: true });
   }
@@ -387,7 +417,19 @@ describe("Stripe catalog provisioning", () => {
   });
 });
 
-async function runProvision(
+function runProvision(
+  mode: "test" | "live",
+  scenario: string,
+): Promise<ProvisionResult> {
+  const key = `${mode}:${scenario}`;
+  const cached = provisionCache.get(key);
+  if (cached) return cached;
+  const pending = withProvisionSlot(() => executeProvision(mode, scenario));
+  provisionCache.set(key, pending);
+  return pending;
+}
+
+async function executeProvision(
   mode: "test" | "live",
   scenario: string,
 ): Promise<ProvisionResult> {

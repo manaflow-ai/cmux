@@ -218,6 +218,14 @@ fi
 
 if [[ "$WRITE_TREES" == 1 ]]; then
   mkdir -p "$TREES"
+  # Resolve each workspace's rust-toolchain.toml before the parallel tree calls.
+  # On a cold runner, rustup otherwise races to rename the same cargo/clippy
+  # .partial downloads (stable release 49545097489). Keep the actual trees parallel.
+  for dir in "$tui_src/cmux-tui" "$asd_src" "$tui_src/first-party-apps/cloud/server" \
+             "$local_src/Native/DiffSidecar" "$local_src/Native/OptChat/optchat-chief" \
+             "$local_src/cmux-next-ios/rust" "$rbh_src/$rbh_crate"; do
+    (cd "$dir" && cargo --version >/dev/null)
+  done
   cargo_tree() { # <section> <dir> <package>...
     local id="$1" dir="$2"
     shift 2

@@ -17,6 +17,12 @@ import unittest
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
@@ -94,7 +100,7 @@ def jobs_running_ci_group(workflow: dict, name: str, event: str, seen: tuple[str
         if uses.startswith("./.github/workflows/"):
             callee = WORKFLOWS / Path(uses).name
             if callee.name not in seen and callee.name != name and callee.is_file():
-                inner = yaml.safe_load(callee.read_text(encoding="utf-8"))
+                inner = _safe_load_yaml(callee.read_text(encoding="utf-8"))
                 found += [f"{name}:{job_name} -> {hit}"
                           for hit in jobs_running_ci_group(inner, callee.name, event, (*seen, name))]
         elif runs_ci_group(job, event):
@@ -108,7 +114,7 @@ class FeatRunsTheCiGuardGroup(unittest.TestCase):
             with self.subTest(event=event):
                 found = []
                 for path in sorted(WORKFLOWS.glob("*.yml")):
-                    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+                    workflow = _safe_load_yaml(path.read_text(encoding="utf-8"))
                     on = triggers(workflow)
                     if event not in on or not covers_feat(on[event]):
                         continue
@@ -122,7 +128,7 @@ class TheBaseIsCheckedOutOnPullRequests(unittest.TestCase):
     red counted as the change's (24 reds on every feat PR, run 39562873067). The zero test must be on the chosen sha."""
 
     def test_the_zero_sha_test_is_on_the_sha_it_checks_out(self):
-        workflow = yaml.safe_load((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
         steps = [s for job in workflow["jobs"].values() for s in job.get("steps") or []
                  if s.get("name") == "Checkout the base"]
         self.assertEqual(len(steps), 1)
@@ -139,7 +145,7 @@ class OneBaseForTheDiffTheCheckoutAndTheGuards(unittest.TestCase):
     one sha: HEAD^1 for a pull request, the previous tip for a push."""
 
     def test_the_base_checkout_and_the_guards_use_the_diff_base(self):
-        workflow = yaml.safe_load((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
         steps = workflow["jobs"]["ci-guard-group"]["steps"]
         by_name = {step.get("name"): step for step in steps}
         changes = by_name["Changed files"]
@@ -159,7 +165,7 @@ class TheBaseCheckoutLeavesTheHeadClean(unittest.TestCase):
     changes") on every run. The job excludes it before the guards run."""
 
     def test_the_base_checkout_is_excluded_from_the_head(self):
-        workflow = yaml.safe_load((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
         steps = workflow["jobs"]["ci-guard-group"]["steps"]
         run = next(str(step["run"]) for step in steps if "guards-local.sh" in str(step.get("run", "")))
         exclude = run.index("/.guard-base/")
@@ -174,7 +180,7 @@ class APushRunsEveryRoutedGroup(unittest.TestCase):
     that caused it. The "Changed files" step writes no routing list for a push, and keeps the base."""
 
     def run_step(self, event: str, changed: str = "Packages/x.swift") -> tuple[bool, str]:
-        workflow = yaml.safe_load((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
         step = next(s for s in workflow["jobs"]["ci-guard-group"]["steps"] if s.get("name") == "Changed files")
         with tempfile.TemporaryDirectory(prefix="guard-push-") as temp:
             root = Path(temp)
@@ -261,7 +267,7 @@ class APushThatTouchesTheGuardsIsJudgedAtItsTip(unittest.TestCase):
                 self.assertIn("tip=true", outputs)
 
     def test_a_tip_push_skips_the_base_and_fails_on_every_red(self):
-        workflow = yaml.safe_load((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
         steps = {step.get("name"): step for step in workflow["jobs"]["ci-guard-group"]["steps"]}
         self.assertIn("steps.changes.outputs.tip != 'true'", steps["Checkout the base"]["if"])
         run = steps["Run the ci guard group and the routed groups"]
@@ -275,7 +281,7 @@ class TheRoutedGroupsHaveTheirTools(unittest.TestCase):
     prune compatibility step, which runs `PYTHON_BIN=python3.9` (red on #23534's first run)."""
 
     def test_the_guard_group_job_sets_up_bun_and_python_3_9(self):
-        workflow = yaml.safe_load((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
         steps = workflow["jobs"]["ci-guard-group"]["steps"]
         uses = {str(step.get("uses", "")).split("@")[0]: step for step in steps if step.get("uses")}
         self.assertIn("oven-sh/setup-bun", uses)
@@ -303,7 +309,7 @@ class TheGuardGroupRunsOnItsMeasuredSize(unittest.TestCase):
     from 25 to 35, so the head was cut with 13 minutes of the job unused."""
 
     def job(self) -> dict:
-        workflow = yaml.safe_load((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
         return workflow["jobs"]["ci-guard-group"]
 
     def test_the_job_runs_on_the_persistent_linux_pool(self):

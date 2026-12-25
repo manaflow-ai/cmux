@@ -1,5 +1,5 @@
 #if DEBUG
-public import AppKit
+import AppKit
 import SwiftUI
 
 /// DEBUG ONLY: the UI shell's Accounts scene (Prototypes/UiLayerHost `cmux-ui-accounts --shoot DIR --scene

@@ -89,13 +89,14 @@ struct AgentPaneReconnectSendGestureTests {
         #expect(await pane.transport.send(connection: again, frames: [Slow.prompt(id: 2, promptId: "p-agent")]) == nil)
 
         pane.transport.gestures.record()
+        // A mode that widens permissions: a safe downgrade (plan, default) needs no gesture since #77010.
         let mode = try #require(AgentPaneGestureIntent(gestureParams: [
-            "intent": ["method": "session/set_mode", "params": ["modeId": "plan"]],
+            "intent": ["method": "session/set_mode", "params": ["modeId": "acceptEdits"]],
         ]))
         let modeTicket = try #require(pane.transport.reserveGesture(mode))
         pane.transport.close(connection: again)
         let third = try await Self.reopen(pane)
-        let setMode = #"{"jsonrpc":"2.0","id":3,"method":"session/set_mode","params":{"sessionId":"s-new","modeId":"plan","_meta":{"cmuxGesture":"\#(modeTicket)"}}}"#
+        let setMode = #"{"jsonrpc":"2.0","id":3,"method":"session/set_mode","params":{"sessionId":"s-new","modeId":"acceptEdits","_meta":{"cmuxGesture":"\#(modeTicket)"}}}"#
         #expect(await pane.transport.send(connection: third, frames: [setMode]) == .gestureRequired)
     }
 

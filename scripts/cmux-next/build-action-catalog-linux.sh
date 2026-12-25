@@ -33,26 +33,45 @@ if [ ! -f "$work/Cargo.toml" ]; then
   git -C "$root" archive "$sha" "$crate" | tar -x -C "$work.partial" --strip-components=3
   # The workspace keys the crate inherits, written out: edition, rust-version and serde_json's
   # requirement at SHA, no lints (a warning is not this build's to fail on).
-  python3 - "$work.partial/Cargo.toml" <<'PY'
+  # Any other dependency it inherits takes SHA's [workspace.dependencies] entry: the pin moved to a crate with
+  # `wait-timeout.workspace = true` (dev-dependencies) and cargo refused the copy's manifest, so the Linux export
+  # could not run and every generated-files verdict fell to the Mac (2026-12-14).
+  git -C "$root" show "$sha:cmux-tui/Cargo.toml" > "$work.partial.workspace.toml"
+  python3 - "$work.partial/Cargo.toml" "$work.partial.workspace.toml" <<'PY'
 import re, sys
-path = sys.argv[1]
+path, workspace = sys.argv[1], sys.argv[2]
 text = open(path).read()
 text = text.replace("edition.workspace = true", 'edition = "2024"')
 text = re.sub(r"(?m)^(rust-version|license|publish)\.workspace = true\n", "", text)
 text = text.replace("serde_json.workspace = true", 'serde_json = "1"')
 text = re.sub(r"(?ms)^\[lints\]\nworkspace = true\n", "", text)
+deps = open(workspace).read().partition("[workspace.dependencies]")[2]
+deps = re.split(r"(?m)^\[", deps, maxsplit=1)[0]
+known = dict(re.findall(r"(?m)^([A-Za-z0-9_-]+)\s*=\s*(.+?)\s*$", deps))
+def inherit(match):
+    name, value = match.group(1), known.get(match.group(1), "")
+    if not value or value.count("{") != value.count("}") or value.count("[") != value.count("]"):
+        sys.exit(f"build-action-catalog-linux: {name}.workspace = true has no one-line [workspace.dependencies] entry")
+    return f"{name} = {value}"
+text = re.sub(r"(?m)^([A-Za-z0-9_-]+)\.workspace = true$", inherit, text)
 text += '\n[lib]\ncrate-type = ["staticlib"]\n\n[workspace]\n'
 open(path, "w").write(text)
 PY
   git -C "$root" show "$sha:cmux-tui/Cargo.lock" > "$work.partial/Cargo.lock"
   # SHA's toolchain pin: rustup reads it from the directory cargo runs in (below).
   git -C "$root" show "$sha:cmux-tui/rust-toolchain.toml" > "$work.partial/rust-toolchain.toml" 2>/dev/null || true
+  rm -f "$work.partial.workspace.toml"
   mv "$work.partial" "$work"
 fi
 # The swift image has clang but no `cc`, which rustc links with and build scripts compile with by default.
 if ! command -v cc >/dev/null && command -v clang >/dev/null; then
   export CC=clang
   export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=clang
+fi
+if [[ -f "$root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+  # shellcheck source=lib/rust-cache-env.sh
+  source "$root/scripts/cmux-next/lib/rust-cache-env.sh"
+  cmux_next_rust_cache_env
 fi
 (cd "$work" && CARGO_TARGET_DIR="$out/target" cargo build --quiet --release --manifest-path "$work/Cargo.toml")
 mkdir -p "$out/lib" "$out/include"

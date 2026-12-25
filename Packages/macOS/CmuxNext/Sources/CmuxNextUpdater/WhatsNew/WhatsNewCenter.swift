@@ -50,6 +50,8 @@ public final class WhatsNewCenter {
     @ObservationIgnored private var known: [WhatsNewDocument] = []
     @ObservationIgnored private var tracker: WhatsNewTracker?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
+    /// Cached update-span release notes so new windows hydrate the Updated card synchronously.
+    @ObservationIgnored public var spanNotesCache: [String: (notes: [ReleaseNotes], loadedAt: ContinuousClock.Instant)] = [:]
 
     /// - Parameter currentVersion: this build's `CFBundleShortVersionString`.
     ///   A version the tracker cannot order (a DEV build's "0") shows nothing.

@@ -99,6 +99,13 @@ fn check(
     if let Some(why) = apply.never_delete.holds_tree(&apply.home, &item.path) {
         return Err(format!("never-delete: {why}"));
     }
+    if item.why == Why::BuildOutput {
+        if !meta.is_dir() {
+            return Err("build folder replaced".into());
+        }
+        let deadline = std::time::Instant::now() + crate::inventory::DATA_WALK;
+        crate::repository_boundary::check(root, &item.path, deadline)?;
+    }
     Ok(meta.is_dir())
 }
 

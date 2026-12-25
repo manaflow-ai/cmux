@@ -3,16 +3,11 @@
 // Both controls use native radio inputs so keyboard arrow navigation, VoiceOver and tests work
 // natively. Standalone (embedded = false) keeps TextSizePicker for the Set Up cmux card.
 import { useMemo } from "react";
+import { TextSizeRail } from "../../../ui/TextSizeRail";
 import { TextSizePicker, type TextSizePickerLabels } from "../../../ui/TextSizePicker";
 import { Tooltip } from "../../../ui/Tooltip";
-import {
-  ALL_PICKER_DENSITIES,
-  DENSITY_BODY_POINTS,
-  checkedStep,
-  textSizeChoices,
-  type AllPickerDensity,
-} from "../../../ui/textSize";
-import { useSettingsState, useStore } from "../context";
+import { ALL_PICKER_DENSITIES, DENSITY_BODY_POINTS, type AllPickerDensity } from "../../../ui/textSize";
+import { shallowEqual, useSettingsSelector, useStore } from "../context";
 import {
   CUSTOM_DENSITIES_KEY,
   CUSTOM_DENSITY_KEY,
@@ -55,21 +50,24 @@ export function textSizeLabels(embedded = false): TextSizePickerLabels {
   };
 }
 
-function formatPoints(points: number): string {
-  return Number.isInteger(points) ? `${points} pt` : `${points.toFixed(1)} pt`;
-}
-
 export function TextSizeCard({ embedded = false }: { embedded?: boolean }) {
   const store = useStore();
-  const { rows, connected, readable } = useSettingsState();
-  const customs = useMemo(() => customDensities(rows.get(CUSTOM_DENSITIES_KEY)?.value), [rows]);
-  const customID = rows.get(CUSTOM_DENSITY_KEY)?.value;
+  const { connected, readable, customDensitiesValue, customID, textSizeRow, densityRow } = useSettingsSelector(
+    (state) => ({
+      connected: state.connected,
+      readable: state.readable,
+      customDensitiesValue: state.rows.get(CUSTOM_DENSITIES_KEY)?.value,
+      customID: state.rows.get(CUSTOM_DENSITY_KEY)?.value,
+      textSizeRow: state.rows.get(TEXT_SIZE_KEY),
+      densityRow: state.rows.get(DENSITY_KEY),
+    }),
+    shallowEqual,
+  );
+  const customs = useMemo(() => customDensities(customDensitiesValue), [customDensitiesValue]);
   const custom = typeof customID === "string" ? customs.find((item) => item.id === customID) : undefined;
-  const density = custom?.id ?? ((rows.get(DENSITY_KEY)?.value ?? DEFAULT_DENSITY) as string);
-  // The steps are whole points over the density's own body text (Swift `DensityTokens.bodySize`).
+  const density = custom?.id ?? ((densityRow?.value ?? DEFAULT_DENSITY) as string);
+  // The density's body size is the value shown when no text size is saved.
   const body = custom ? resolve(custom).body : (DENSITY_BODY_POINTS[density] ?? DENSITY_BODY_POINTS.cozy!);
-  const textSizeRow = rows.get(TEXT_SIZE_KEY);
-  const densityRow = rows.get(DENSITY_KEY);
   const value = textSizeRow?.value;
   const numericValue = typeof value === "number" ? value : null;
   const sizeDisabled = !connected || !readable || Boolean(textSizeRow?.managed);
@@ -77,10 +75,6 @@ export function TextSizeCard({ embedded = false }: { embedded?: boolean }) {
   const labels = textSizeLabels(embedded);
 
   if (embedded) {
-    const choices = textSizeChoices(body);
-    const checked = checkedStep(numericValue, body);
-    const activePoints = numericValue ?? body;
-
     return (
       <div className="crafted-text-density" data-card="textSize">
         <div className="row" data-row-key={TEXT_SIZE_KEY}>
@@ -90,48 +84,16 @@ export function TextSizeCard({ embedded = false }: { embedded?: boolean }) {
               <div className="row-help">Applies to sidebar, tabs, menus and chat.</div>
             </div>
             <div className="row-control">
-              <div className="crafted-step-rail" role="radiogroup" aria-label={labels.size}>
-                <span className="crafted-step-anchor crafted-step-anchor-sm" aria-hidden="true">
-                  A
-                </span>
-                <div className="crafted-step-track">
-                  {choices.map((choice) => {
-                    const isChecked = checked === choice.step;
-                    const stepPoints = choice.points ?? body;
-                    const stepTitle = `${labels.steps[choice.step]} (${formatPoints(stepPoints)})`;
-                    return (
-                      <Tooltip
-                        key={choice.step}
-                        /* tooltip-allow: names the step and its point size */
-                        label={stepTitle}
-                      >
-                        <label className="crafted-step-stop" data-on={isChecked ? "" : undefined}>
-                          <input
-                            type="radio"
-                            className="crafted-sr-radio"
-                            name="appearance-text-size"
-                            value={choice.step}
-                            data-text-size={choice.step}
-                            aria-label={labels.steps[choice.step]}
-                            checked={isChecked}
-                            disabled={sizeDisabled}
-                            onChange={() =>
-                              void (choice.points === null
-                                ? store.reset(TEXT_SIZE_KEY)
-                                : store.set(TEXT_SIZE_KEY, choice.points))
-                            }
-                          />
-                          <span className="crafted-step-dot" aria-hidden="true" />
-                        </label>
-                      </Tooltip>
-                    );
-                  })}
-                </div>
-                <span className="crafted-step-anchor crafted-step-anchor-lg" aria-hidden="true">
-                  A
-                </span>
-                <span className="crafted-step-readout">{formatPoints(activePoints)}</span>
-              </div>
+              <TextSizeRail
+                label={labels.size}
+                steps={labels.steps}
+                value={numericValue}
+                body={body}
+                disabled={sizeDisabled}
+                onSize={(points) =>
+                  void (points === null ? store.reset(TEXT_SIZE_KEY) : store.set(TEXT_SIZE_KEY, points))
+                }
+              />
             </div>
           </div>
         </div>

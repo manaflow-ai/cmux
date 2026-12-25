@@ -1,10 +1,25 @@
 #if os(iOS) && DEBUG
 import CmuxMobileDesign
 import CmuxMobileModel
+import CoreTransferable
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 private let theme = CmuxMobileTheme.standard
+
+/// The monitor's recording as a JSON file (`PerfTools.recording()`), read from the monitor when
+/// it is shared: AirDrop, Files or Mail take it from the share sheet.
+struct PerfRecordingFile: Transferable {
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .json) { _ in
+            let data = await MainActor.run { PerfTools.shared.recording() } ?? Data("{}".utf8)
+            let file = FileManager.default.temporaryDirectory.appending(path: PerfTools.recordingFileName(at: Date()))
+            try data.write(to: file, options: .atomic)
+            return SentTransferredFile(file)
+        }
+    }
+}
 
 /// Settings > Developer > Performance (DEBUG and Demo builds): the performance monitor and its
 /// dashboard's address, and the Workspaces stress bench: a load started and stopped at any time,
@@ -23,7 +38,7 @@ struct PerfPage: View {
 
             Section {
                 Toggle(isOn: Binding(get: { monitor == "on" }, set: { tools.setMonitoring($0) })) {
-                    SettingsLabel(verbatim: "Performance Monitor", symbol: "gauge.with.dots.needle.67percent")
+                    SettingsLabel(verbatim: "Performance Monitor")
                 }
                 .accessibilityIdentifier("settings.perf.monitor")
                 ForEach(tools.addresses, id: \.self) { address in // visible-only: this iPhone's few addresses
@@ -38,6 +53,12 @@ struct PerfPage: View {
                     }
                     .accessibilityIdentifier("settings.perf.address")
                 }
+                if tools.monitoring {
+                    ShareLink(item: PerfRecordingFile(), preview: SharePreview(Text(verbatim: "cmux performance recording"))) {
+                        SettingsLabel(verbatim: "Share Recording")
+                    }
+                    .accessibilityIdentifier("settings.perf.share")
+                }
                 if !tools.latest.isEmpty {
                     Text(verbatim: tools.latest)
                         .font(theme.type.meta.monospacedDigit())
@@ -50,7 +71,7 @@ struct PerfPage: View {
                 Text(verbatim: tools.monitoring
                      ? (tools.addresses.isEmpty
                         ? "Measuring. The dashboard has no address yet: join the Mac's Wi-Fi or tailnet."
-                        : "Open an address in a browser on the Mac (same Wi-Fi or tailnet) while you use the app. Tap one to copy it. The dashboard answers only while cmux is in front.")
+                        : "Open an address in a browser on the Mac (same Wi-Fi or tailnet) while you use the app. Tap one to copy it. The dashboard answers only while cmux is in front. Share Recording sends the last ten minutes as a file: every hold of the main thread with its stack.")
                      : "Measures CPU, memory, frames, stalls and the Workspaces list's layout shifts once a second, and serves a live dashboard to the Mac.")
             }
 
@@ -59,7 +80,7 @@ struct PerfPage: View {
                     Button(role: .destructive) {
                         tools.stop()
                     } label: {
-                        SettingsLabel(verbatim: "Stop \(running.title)", symbol: "stop.circle")
+                        SettingsLabel(verbatim: "Stop \(running.title)", action: "stop.circle")
                     }
                     .accessibilityIdentifier("settings.perf.stop")
                 } else {
@@ -70,7 +91,7 @@ struct PerfPage: View {
                         Text(verbatim: "3 min").tag(180.0)
                         Text(verbatim: "10 min").tag(600.0)
                     } label: {
-                        SettingsLabel(verbatim: "Run for", symbol: "timer")
+                        SettingsLabel(verbatim: "Run for")
                     }
                     .pickerStyle(.menu)
                     .accessibilityIdentifier("settings.perf.seconds")
@@ -79,12 +100,12 @@ struct PerfPage: View {
                         Text(verbatim: "Skim").tag("skim")
                         Text(verbatim: "Hard: flings, turns, crawls").tag("hard")
                     } label: {
-                        SettingsLabel(verbatim: "Scroll the list for me", symbol: "arrow.up.and.down")
+                        SettingsLabel(verbatim: "Scroll the list for me")
                     }
                     .pickerStyle(.menu)
                     .accessibilityIdentifier("settings.perf.scroll")
                     Toggle(isOn: $wholeList) {
-                        SettingsLabel(verbatim: "Every workspace at once (no pages)", symbol: "list.bullet")
+                        SettingsLabel(verbatim: "Every workspace at once (no pages)")
                     }
                     .accessibilityIdentifier("settings.perf.whole")
                     ForEach(PerfTools.presets) { preset in

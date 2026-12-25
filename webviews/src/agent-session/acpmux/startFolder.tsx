@@ -70,7 +70,9 @@ export function StartFolderAsk({
         ? t("trust.allowsFolder", { agent: agent || t("trust.agent") })
         : undefined;
   const cancelLabel =
-    current && !isAgentHome(current) ? t("startFolder.keep", { folder: projectLabel(current) }) : t("startFolder.usePrivate");
+    current && !isAgentHome(current)
+      ? t("startFolder.keep", { folder: projectLabel(current) })
+      : t("startFolder.usePrivate");
   return (
     <Surface
       as="div"

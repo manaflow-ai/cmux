@@ -104,6 +104,7 @@ fn families_follow_the_readiness_order_then_the_rows() {
 fn own_logins_have_their_ids() {
     assert_eq!(own_login_id("codex"), crate::routes::CODEX_LOGIN_ROUTE_ID);
     assert_eq!(own_login_id("claude"), "claude-login");
+    assert_eq!(own_login_id("antigravity"), "antigravity-login");
     assert_eq!(own_login_id("opencode"), "opencode");
 }
 
@@ -126,9 +127,11 @@ fn a_model_the_account_does_not_list_is_unavailable_for_it() {
 #[test]
 fn an_own_login_puts_the_chat_back_on_its_default_route() {
     assert_eq!(route_of_account("claude-login"), None);
+    assert_eq!(route_of_account("antigravity-login"), None);
     assert_eq!(route_of_account(crate::routes::CODEX_LOGIN_ROUTE_ID), None);
     assert_eq!(route_of_account("opencode"), None);
     assert_eq!(route_of_account("claude-2"), Some("claude-2".into()));
+    assert_eq!(route_of_account("antigravity-2"), Some("antigravity-2".into()));
 }
 
 #[test]
@@ -156,4 +159,24 @@ fn select_reads_an_account_a_model_and_a_level() {
     assert!(select_params(&json!({"model": "m"})).is_err(), "no chat");
     assert!(select_params(&json!({"sessionId": "S", "model": "m", "when": "later"})).is_err());
     assert!(select_params(&json!({"sessionId": "S", "account": 3})).is_err());
+}
+
+#[test]
+fn kept_account_models_cache_prunes_expired_and_caps_active_entries() {
+    let base = Instant::now();
+    let mut map = HashMap::new();
+    record_kept_models(&mut map, "expired".into(), base, vec!["m0".into()]);
+    let later =
+        base.checked_add(MODELS_KEPT.saturating_add(Duration::from_secs(1))).unwrap_or(base);
+    record_kept_models(&mut map, "fresh".into(), later, vec!["m1".into()]);
+    assert!(!map.contains_key("expired"), "expired account model list must be pruned");
+    assert!(map.contains_key("fresh"));
+
+    for i in 0..(MAX_KEPT_ACCOUNTS.saturating_add(10)) {
+        let at = later.checked_add(Duration::from_millis(i as u64)).unwrap_or(later);
+        record_kept_models(&mut map, format!("acct-{i}"), at, vec![format!("model-{i}")]);
+        assert!(map.len() <= MAX_KEPT_ACCOUNTS);
+    }
+    assert!(!map.contains_key("fresh"), "oldest entry must be evicted once cap is reached");
+    assert!(map.contains_key(&format!("acct-{}", MAX_KEPT_ACCOUNTS.saturating_add(9))));
 }

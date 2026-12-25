@@ -14,14 +14,10 @@
     "agent-config skills",
     "agent-config skills list",
     "agent-memory search",
-    "carrier secrets",
-    "carrier supervise-hub",
     "cloud api",
-    "cloud env check-create",
     "cloud env get",
     "cloud env relaunch",
     "cloud hands",
-    "cloud hybrid-begin",
     "cloud install-post",
     "cloud secret rm",
     "cloud web-session",
@@ -32,7 +28,6 @@
     "host roles",
     "host update",
     "keys put",
-    "link access upload-cancel",
     "link ensure",
     "machine",
     "machine add",
@@ -49,6 +44,7 @@
     "carrier supervise"
   ],
   "not_client": [
+    "__browser-capture",
     "__clear-peer-snapshots",
     "a c v",
     "action builtin command",
@@ -73,7 +69,6 @@
     "pr view",
     "q h m",
     "user user-local",
-    "v z",
     "workspace tab pane"
   ]
 }

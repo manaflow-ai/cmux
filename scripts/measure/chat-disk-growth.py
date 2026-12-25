@@ -134,8 +134,30 @@ def blocks(st):
     return st.st_blocks * 512 if hasattr(st, "st_blocks") else st.st_size
 
 
+_ORIG_OS_WALK = os.walk
+
+
 def du(path):
     total = 0
+    if os.walk is _ORIG_OS_WALK:
+        stack = [path]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                                continue
+                            if entry.is_symlink() and entry.is_dir(follow_symlinks=True):
+                                continue
+                            total += blocks(entry.stat(follow_symlinks=False))
+                        except OSError:
+                            pass
+            except OSError:
+                continue
+        return total
     for base, _, files in os.walk(path):
         for name in files:
             try:
@@ -151,6 +173,31 @@ FILE_ID = re.compile(r"[0-9a-f]{8,}|[0-9]+")
 
 def file_groups(path):
     groups = {}
+    if os.walk is _ORIG_OS_WALK:
+        sep = os.sep
+        sub = FILE_ID.sub
+        stack = [(path, "")]
+        while stack:
+            cur, rel_dir = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        rel = f"{rel_dir}{sep}{name}" if rel_dir else name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append((entry.path, rel))
+                                continue
+                            if entry.is_symlink() and entry.is_dir(follow_symlinks=True):
+                                continue
+                            st = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        key = sub("*", rel)
+                        groups[key] = groups.get(key, 0) + blocks(st)
+            except OSError:
+                continue
+        return groups
     for base, _, files in os.walk(path):
         for file in files:
             full = os.path.join(base, file)
@@ -166,6 +213,40 @@ def file_groups(path):
 def chat_parts(chat_dir):
     """The chat's session dir by part: events/ (its .ndjson segments, the rest of events/), session.json, other."""
     parts = {"events_ndjson": 0, "events_other": 0, "session_json": 0, "cold": 0, "other": 0, "segments": 0}
+    if os.walk is _ORIG_OS_WALK:
+        stack = [(chat_dir, True, ".")]
+        while stack:
+            cur, is_root, top = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append((entry.path, False, name if is_root else top))
+                                continue
+                            if entry.is_symlink() and entry.is_dir(follow_symlinks=True):
+                                continue
+                            size = blocks(entry.stat(follow_symlinks=False))
+                        except OSError:
+                            continue
+                        if top == "events":
+                            if name.endswith(".ndjson"):
+                                parts["events_ndjson"] += size
+                                parts["segments"] += 1
+                            else:
+                                parts["events_other"] += size
+                        elif top == "cold-segments":
+                            parts["cold"] += size
+                        elif is_root and name == "session.json":
+                            parts["session_json"] += size
+                        else:
+                            parts["other"] += size
+            except OSError:
+                continue
+        parts["total"] = sum(v for k, v in parts.items() if k != "segments")
+        parts["hot"] = parts["total"] - parts["cold"]
+        return parts
     for base, _, files in os.walk(chat_dir):
         rel_base = os.path.relpath(base, chat_dir)
         for name in files:

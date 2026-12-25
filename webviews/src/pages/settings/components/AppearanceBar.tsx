@@ -13,7 +13,7 @@ import { Menu, MenuButton, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, M
 import { Tooltip } from "../../../ui/Tooltip";
 import { activePreset, APPEARANCE_PRESETS } from "../appearancePresets";
 import { appearanceAreas } from "../appearanceUndo";
-import { useSettingsState, useStore } from "../context";
+import { deepEqual, useSettingsSelector, useStore } from "../context";
 import { Icon } from "../icons";
 import { t, text } from "../strings";
 
@@ -26,7 +26,19 @@ function undoChord(event: KeyboardEvent): "undo" | "redo" | null {
 
 export function AppearanceBar({ section }: { section: string }) {
   const store = useStore();
-  const state = useSettingsState();
+  const areas = useMemo(() => appearanceAreas(section), [section]);
+  const { connected, readable, preset } = useSettingsSelector(
+    (state) => ({
+      connected: state.connected,
+      readable: state.readable,
+      preset: activePreset(state),
+      undo: store.appearanceUndoLabel(),
+      canRestore: store.appearanceChangedSinceOpened(),
+      canReset: store.appearanceCustomized(),
+      canResetArea: areas.map((area) => store.appearanceAreaCustomized(area)),
+    }),
+    deepEqual,
+  );
   const history = store.appearance;
   useSyncExternalStore(
     (listener) => history.subscribe(listener),
@@ -35,10 +47,9 @@ export function AppearanceBar({ section }: { section: string }) {
   const [busy, setBusy] = useState(false);
   // The opened-with snapshot: the first time Appearance shows with the owner's values.
   useEffect(() => {
-    if (state.readable) store.noteAppearanceOpened();
-  }, [store, state.readable]);
-  const live = state.connected && state.readable && !busy;
-  const areas = useMemo(() => appearanceAreas(section), [section]);
+    if (readable) store.noteAppearanceOpened();
+  }, [store, readable]);
+  const live = connected && readable && !busy;
   // The durable history's next change (the page's own step, or a newer one by an agent or the CLI).
   const undo = store.appearanceUndoLabel();
   const redo = history.nextRedo;
@@ -46,7 +57,6 @@ export function AppearanceBar({ section }: { section: string }) {
   const redoLabel = redo ? t("settingsPage.history.redoNamed", redo.label) : t("settingsPage.history.redo");
   const canRestore = store.appearanceChangedSinceOpened();
   const canReset = store.appearanceCustomized();
-  const preset = activePreset(state);
   const canResetArea = areas.map((area) => store.appearanceAreaCustomized(area));
   const run = async (work: () => Promise<unknown>) => {
     setBusy(true);

@@ -94,7 +94,12 @@ public struct MarkdownTable: Hashable, Sendable {
     }
 }
 
-/// Detects `$...$` / `\(...\)` inline math without tripping on prices ("$5 and $6").
+/// Detects `$...$` / `\(...\)` inline math without tripping on prices ("$5 and $6") or shell text.
+///
+/// The web renderer's inline math (`Resources/web/render.js` `mathInline`, `isTex`) takes a span by the same
+/// rule, so a block that goes to the web renderer for another reason draws the same text the native path would.
+/// Shell lines are the common false match (an acpmux notice's command: `W=$PWD; F=cmux-tui/crates/...; S=$(mktemp
+/// -d)` drew as italic math): a span with no backslash is TeX only when it reads like a formula, not a command.
 struct MarkdownInlineMath {
     static func contains(_ text: String) -> Bool {
         // Math needs a `$` or a backslash: prose without either (nearly all of it) is one scan of
@@ -103,35 +108,83 @@ struct MarkdownInlineMath {
         if !dollar, !MarkdownScan.has(text, UInt8(ascii: "\\")) { return false }
         if text.contains("\\(") && text.contains("\\)") { return true }
         guard dollar else { return false }
-        // Each `$` in turn, with the characters beside it and the next `$` on its line.
-        let utf8 = text.utf8
-        var search = utf8.startIndex
-        while let at = utf8[search...].firstIndex(of: UInt8(ascii: "$")) {
-            search = utf8.index(after: at)
-            guard text[at] == "$" else { continue }
-            if at > text.startIndex {
-                let before = text[text.index(before: at)]
-                if before == "\\" || before == "$" || before.isLetter || before.isNumber { continue }
-            }
-            let next = text.index(after: at)
-            guard next < text.endIndex, !text[next].isWhitespace, text[next] != "$" else { continue }
-            // The next `$` or line end, as characters: a `\r\n` is one character and not a line end here.
-            var scan = next
-            var close: String.Index?
-            while let found = utf8[scan...].firstIndex(where: { $0 == UInt8(ascii: "$") || $0 == UInt8(ascii: "\n") }) {
-                let character = text[found]
-                if character == "$" || character == "\n" {
-                    close = found
-                    break
+        return text.utf8.withContiguousStorageIfAvailable { scan($0) } ?? scan(Array(text.utf8)[...])
+    }
+
+    private static let dollar = UInt8(ascii: "$"), tick = UInt8(ascii: "`"), newline = UInt8(ascii: "\n")
+
+    /// Each `$` in turn outside code spans, with the bytes beside it and the next `$` on its line.
+    private static func scan<C: RandomAccessCollection>(_ bytes: C) -> Bool where C.Element == UInt8, C.Index == Int {
+        var at = bytes.startIndex
+        let end = bytes.endIndex
+        while at < end {
+            let byte = bytes[at]
+            if byte == tick {
+                // A code span: its text is never math (marked takes the span before any extension does).
+                var run = 0
+                while at < end, bytes[at] == tick { run += 1; at += 1 }
+                var look = at
+                while look < end {
+                    if bytes[look] == tick {
+                        var closing = 0
+                        while look < end, bytes[look] == tick { closing += 1; look += 1 }
+                        if closing == run { at = look; break }
+                    } else {
+                        look += 1
+                    }
                 }
-                scan = utf8.index(after: found)
+                continue
             }
-            guard let end = close, text[end] == "$", !text[text.index(before: end)].isWhitespace else { continue }
-            let after = text.index(after: end)
-            if after < text.endIndex, text[after].isLetter || text[after].isNumber { continue }
-            return true
+            guard byte == dollar else { at += 1; continue }
+            let open = at
+            at += 1
+            if open > bytes.startIndex {
+                let before = bytes[open - 1]
+                if before == UInt8(ascii: "\\") || before == dollar || isWord(before) { continue }
+            }
+            guard at < end, !isSpace(bytes[at]), bytes[at] != dollar else { continue }
+            var close = at
+            while close < end, bytes[close] != dollar, bytes[close] != newline { close += 1 }
+            guard close < end, bytes[close] == dollar, !isSpace(bytes[close - 1]) else { continue }
+            if close + 1 < end, isWord(bytes[close + 1]) || [dollar, UInt8(ascii: "("), UInt8(ascii: "{")].contains(bytes[close + 1]) { continue }
+            if isTex(bytes[at..<close]) { return true }
         }
         return false
+    }
+
+    /// Whether a `$...$` span's text reads as a formula. With a backslash (a TeX command) it does. Without one it
+    /// does not when it holds shell syntax (`;`, `&&`, `||`, quotes, backticks), starts with a SHOUTY variable
+    /// (`$PWD`, `$HOME/...`), is a path (two `/`), or runs past 80 bytes (a formula that long names a command).
+    static func isTex<C: Collection>(_ span: C) -> Bool where C.Element == UInt8 {
+        if span.contains(UInt8(ascii: "\\")) { return true }
+        if span.count > 80 { return false }
+        var slashes = 0
+        var previous: UInt8 = 0
+        for byte in span {
+            switch byte {
+            case UInt8(ascii: ";"), UInt8(ascii: "\""), UInt8(ascii: "`"): return false
+            case UInt8(ascii: "&") where previous == UInt8(ascii: "&"): return false
+            case UInt8(ascii: "|") where previous == UInt8(ascii: "|"): return false
+            case UInt8(ascii: "/"): slashes += 1
+            default: break
+            }
+            previous = byte
+        }
+        if slashes >= 2 { return false }
+        // A shell variable: three or more capitals or underscores first ($PWD, $HOME/x, $CARGO_HOME), not
+        // a formula's capital and subscript ($A_1$, $X_t$, $AB$).
+        var caps = 0
+        for byte in span {
+            guard (byte >= UInt8(ascii: "A") && byte <= UInt8(ascii: "Z")) || byte == UInt8(ascii: "_") else { break }
+            caps += 1
+        }
+        return caps < 3
+    }
+
+    private static func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D }
+    /// A letter or a digit; any byte of a non-ASCII character counts as one (as `Character.isLetter` did for most).
+    private static func isWord(_ byte: UInt8) -> Bool {
+        (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A) || byte >= 0x80
     }
 }
 

@@ -25,6 +25,7 @@ pub mod classify;
 pub mod dict;
 pub mod entropy;
 pub mod frame;
+#[cfg(feature = "harness")]
 pub mod harness;
 pub mod lanes;
 pub mod order;

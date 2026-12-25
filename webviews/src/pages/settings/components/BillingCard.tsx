@@ -14,12 +14,7 @@ import { Disclosure } from "../../../ui/Disclosure";
 import "../paneStrings";
 import { useT } from "../../../agent-session/acpmux/i18n";
 import { useStore, useSettingsSelector } from "../context";
-import {
-  BillingExtraMinutes,
-  BillingModelUsage,
-  BillingUsageDetails,
-  UsageRow,
-} from "./BillingInference";
+import { BillingExtraMinutes, BillingModelUsage, BillingUsageDetails, UsageRow } from "./BillingInference";
 import { hasUsageDetails } from "./billingUsage";
 import type { BillingMeter, BillingSummary } from "../ops";
 import { settingsKeys } from "../queries";
@@ -31,8 +26,9 @@ const BILLING_KEY = [...settingsKeys.all, "billing"] as const;
 /** Reads on mount, on Refresh/Retry, and when the window regains focus after checkout/portal; never polls. */
 export function BillingCard() {
   const store = useStore();
-  const accounts = useSettingsSelector((state) => state.accounts);
-  const explicitlySignedOut = Boolean(accounts?.cmux?.buttons.some((button) => button.id === "cmux.signIn"));
+  const explicitlySignedOut = useSettingsSelector((state) =>
+    Boolean(state.accounts?.cmux?.buttons.some((button) => button.id === "cmux.signIn")),
+  );
   const [busy, setBusy] = useState(false);
   const [actionFailed, setActionFailed] = useState(false);
   const query = useQuery(
@@ -64,15 +60,15 @@ export function BillingCard() {
     };
   }, [explicitlySignedOut, refetch]);
 
-  const openBilling = async () => {
+  const openBilling = () => {
     setBusy(true);
     setActionFailed(false);
-    try {
-      const reply = await store.runAction("billing.openPortal", {});
-      if (!reply.ok) setActionFailed(true);
-    } finally {
-      setBusy(false);
-    }
+    return store
+      .runAction("billing.openPortal", {})
+      .then((reply) => {
+        if (!reply.ok) setActionFailed(true);
+      })
+      .finally(() => setBusy(false));
   };
 
   return (

@@ -270,6 +270,41 @@ fn history_scans_are_walks_of_history_without_a_small_limit() {
 }
 
 #[test]
+fn a_history_key_changes_when_a_ref_tip_moves() {
+    let repo = git_repo();
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(repo.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    let first = match classify("git", &words("log --all --oneline -- src.rs"), repo.path(), "git") {
+        Intent::HistoryScan { key, .. } => key,
+        other => panic!("{other:?}"),
+    };
+    git(&["commit", "-q", "--allow-empty", "-m", "two"]);
+    let second = match classify("git", &words("log --all --oneline -- src.rs"), repo.path(), "git")
+    {
+        Intent::HistoryScan { key, .. } => key,
+        other => panic!("{other:?}"),
+    };
+    assert_ne!(first, second, "a moved ref must invalidate the history answer");
+    git(&["config", "log.date", "relative"]);
+    let third = match classify("git", &words("log --all --oneline -- src.rs"), repo.path(), "git") {
+        Intent::HistoryScan { key, .. } => key,
+        other => panic!("{other:?}"),
+    };
+    assert_ne!(second, third, "a changed Git config must invalidate the history answer");
+    assert_eq!(classify("git", &words("log --reflog"), repo.path(), "git"), Intent::Pass);
+}
+
+#[test]
 fn a_search_of_a_checkouts_top_is_a_scan_and_of_a_folder_in_it_is_not() {
     let repo = git_repo();
     std::fs::create_dir(repo.path().join("src")).unwrap();

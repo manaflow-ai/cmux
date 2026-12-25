@@ -1,7 +1,7 @@
 public import CmuxHomeCore
 public import CoreGraphics
 public import Foundation
-import QuartzCore
+public import QuartzCore
 
 extension HomeController {
     /// Applies host input. Returns the intent it emitted through `onIntent`

@@ -216,8 +216,8 @@ test("a send reads Sent to <recipient>, the recipient one chip, its status in th
     expect({ kind, chips: chips.length }).toEqual({ kind, chips: 1 });
     expect(chips[0]!.classList.contains("cv-agentmsg__name")).toBe(true);
     // The status is the trailing column's word, never part of the sentence.
-    // The shell send's word is the CLI's own lowercase "queued"; .cv-row-status capitalises its
-    // first letter in CSS, so both rows draw "Queued".
+    // The shell send's word is the CLI's own lowercase "queued"; tagWord.ts capitalises its first
+    // letter (#68663), so both rows draw "Queued".
     const trail = row.querySelector(".cv-tool__trail");
     const status = trail?.textContent?.toLowerCase();
     expect({ kind, status }).toEqual({ kind, status: "queued" });
@@ -229,7 +229,7 @@ test("a send reads Sent to <recipient>, the recipient one chip, its status in th
   const line = rows["acpmux-send"]!;
   expect(line.querySelector(".cv-received__sender .cv-sent__words")!.textContent).toBe("Sent to");
   expect([...line.querySelectorAll(".cv-recipient")].map((chip) => chip.textContent)).toEqual(["fanout-infra"]);
-  expect(line.querySelector(".cv-tool__trail .cv-row-status")?.textContent).toBe("queued");
+  expect(line.querySelector(".cv-tool__trail .cv-row-status")?.textContent).toBe("Queued");
   expect(line.querySelector(".cv-agentmsg__sentence")!.textContent).not.toContain("queued");
 });
 

@@ -1,5 +1,5 @@
 #if canImport(AppKit)
-import AppKit
+public import AppKit
 
 public extension AgentBrandCatalog {
     /// A template image of a brand's mark (the mono style) for AppKit views that tint

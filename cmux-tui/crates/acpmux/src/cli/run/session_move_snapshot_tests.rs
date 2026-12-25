@@ -329,7 +329,7 @@ async fn a_finish_sets_an_offered_value_as_the_moved_chats_secret_only() {
     let launched = hub.started_env(&new_id).await.expect("its agent started");
     assert!(!json!(launched).to_string().contains(VALUE), "not in the recorded start env");
     let mut cmd = tokio::process::Command::new("true");
-    crate::chat_secrets::apply(&mut cmd, Some(&new_id));
+    crate::chat_secrets::apply_checked(&mut cmd, Some(&new_id), None).unwrap();
     let given = cmd.as_std().get_envs().find(|(k, _)| k.to_str() == Some("LINEAR_TOKEN"));
     assert_eq!(given.and_then(|(_, v)| v).and_then(|v| v.to_str()), Some(VALUE));
     let session = hub.resolve(&new_id).unwrap();

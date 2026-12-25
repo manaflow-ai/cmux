@@ -373,9 +373,10 @@ class Workflow(unittest.TestCase):
         # both produce the same compiled inputs, so it does not key the product.
         # notary_probe never reaches a lookup (the condition above), and profile_channel is
         # derived from notary_probe, track and channel ('' on nightly-next), so neither can
-        # change a reused app without changing its key.
+        # change a reused app without changing its key. rc_prepare is set only on a pinned RC preparation
+        # dispatch, never on the nightly-next push the lookup runs for, and only stops a tree publication request.
         allowed = set(fingerprint.NIGHTLY_PRODUCT_FLAGS) | {
-            "fast_build", "build_only", "should_publish", "cold_cache", "notary_probe", "profile_channel"}
+            "fast_build", "build_only", "should_publish", "cold_cache", "notary_probe", "profile_channel", "rc_prepare"}
         skipped = [step for step in self.steps() if "steps.nightly-product.outputs.hit != 'true'" in step]
         self.assertGreaterEqual(len(skipped), 15)
         for step in skipped:

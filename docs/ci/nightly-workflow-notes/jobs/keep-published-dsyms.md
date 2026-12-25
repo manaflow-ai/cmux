@@ -5,5 +5,6 @@ nightly.yml carries one `# Why:` line per job, pointing here; each step's notes 
 - the job: [docs/ci/nightly-workflow-notes.md#note-25](../../nightly-workflow-notes.md#note-25)
 - `timeout-minutes`: [2026-11-28-keep-published-dsyms-comments.md](../2026-11-28-keep-published-dsyms-comments.md)
 - step *pub-tooling-checkout: [pub-tooling-checkout.md](../pub-tooling-checkout.md)
+- step `Mint the release App token for this job's gh calls`: [2026-11-26-recover-nightly-next-notarization-1.md](../2026-11-26-recover-nightly-next-notarization-1.md)
 - step `Download the published build's dSYMs from the run that compiled it (parallel)`: [docs/ci/nightly-workflow-notes.md#note-8](../../nightly-workflow-notes.md#note-8)
 - step `Wipe this job's credentials and files from the owned Mac`: [2026-12-14-publish-tooling-wipe-root.md](../2026-12-14-publish-tooling-wipe-root.md)

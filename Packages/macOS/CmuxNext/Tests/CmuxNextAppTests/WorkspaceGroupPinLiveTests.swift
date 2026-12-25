@@ -91,7 +91,10 @@ struct WorkspaceGroupPinLiveTests {
             let connection = try #require(services.machines.local.connection)
             _ = try await connection.state.createWorkspaceGroup(name: name, room: nil, color: nil)
         } else {
-            _ = services.registry.perform("newWorkspaceGroup", invocation: ActionInvocation(arguments: ["name": .string(name)]))
+            // Group Workspace on the launch workspace's row (no target: a person's empty group).
+            let launch = try #require(AppActionContext(services: services).scope().workspace?.id, "no shown workspace")
+            _ = services.registry.perform("newWorkspaceGroup", invocation: ActionInvocation(
+                target: ActionTargetRef(kind: .workspace, id: launch), arguments: ["name": .string(name)]))
         }
         func shown() -> CmuxNextSidebar.GroupID? {
             guard let group = personal.groups.first(where: { $0.name == name }) else { return nil }

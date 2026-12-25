@@ -1,0 +1,27 @@
+# ci-guards.yml workflow YAML file-size cap unit suite:
+# runs tests/test_workflow_file_size.py directly in the step-table linux job.
+[step.workflow-file-size-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suite checking .github/workflows/*.yml byte sizes; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 180
+title = "Workflow YAML file-size cap unit tests"
+about = "run tests/test_workflow_file_size.py from ci-guards.yml"
+needs = []
+inputs = [
+  "ci/steps.d/workflow-file-size-unit.toml",
+  ".github/workflows/*.yml",
+  ".github/workflows/*.yaml",
+  "tests/test_workflow_file_size.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = """
+set -euo pipefail
+python3 tests/test_workflow_file_size.py
+"""

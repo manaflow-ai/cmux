@@ -5,7 +5,7 @@
 //! (salt: both public keys; info: the label, profile id and key version), and ChaCha20-Poly1305 over the profile key
 //! with the same fields as associated data. So a wrap made for one profile or version never opens as another.
 //!
-//! Server escrow is Leo's decision ([irreversible] 2) and is a switch here: [`EscrowPolicy::None`] (the default)
+//! Server escrow is an open, irreversible choice ([irreversible] 2) and is a switch here: [`EscrowPolicy::None`] (the default)
 //! refuses to wrap to an escrow key at all; [`EscrowPolicy::Server`] adds one more wrap to the server's public key.
 
 use anyhow::{Context as _, anyhow, bail, ensure};

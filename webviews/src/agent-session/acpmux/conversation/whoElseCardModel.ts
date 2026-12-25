@@ -1,5 +1,5 @@
 import { type Translate } from "../i18n";
-import { type WhoElseSession } from "./whoElseCalls";
+import { type WhoElseAnswer, type WhoElseSession } from "./whoElseCalls";
 
 /// Files listed per row; the count says the rest.
 const FILES_SHOWN = 3;
@@ -7,6 +7,12 @@ const FILES_SHOWN = 3;
 /// A row that matched by topic alone: no file, worktree or branch in common.
 export function topicOnly(s: WhoElseSession): boolean {
   return s.topicWords.length > 0 && s.filesInCommon === 0 && !s.sameWorktree && !s.sameBranch;
+}
+
+/// The sessions acpmux named in its answer (a few, up to its row cap), and whether each matched by topic alone.
+export function answered(answer: WhoElseAnswer | undefined): { named: WhoElseSession[]; allTopicOnly: boolean } {
+  const named = answer?.sessions ?? [];
+  return { named, allTopicOnly: named.every(topicOnly) };
 }
 
 /// What the session has in common: `edited a.rs, b.rs · read c.rs · +2 more`, or why it matched.

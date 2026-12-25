@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Team Cloud session links (cloud multiplayer, contract C5): a Cloud chat or workspace of a team,
 /// `cmux://cloud/session/<team>/<vm>/<session>` and `cmux://cloud/workspace/<team>/<vm>/<workspace>`.

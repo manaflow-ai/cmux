@@ -26,10 +26,13 @@ never keeps an artifacts run in progress.
 
 from __future__ import annotations
 
+import functools
+import multiprocessing
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -40,10 +43,6 @@ sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
 
 from test_ci_tui_routes_avoid_nightly_label import (  # noqa: E402
-    DAEMON_LABEL,
-    LIGHT_LABEL,
-    PROMOTE_LABEL,
-    SIDE_LABEL,
     contexts,
     route,
 )
@@ -54,8 +53,9 @@ SHADOW = "cmux-next-daemon-macos-shadow"
 MAC_ONLY_TESTS = ("no_keychain", "remote_sandbox", "remote_sandbox_canary", "idle_wakeups")
 
 
+@functools.lru_cache(maxsize=1)
 def jobs() -> dict:
-    return yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+    return yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"]
 
 
 def sole_runs_on(job: dict) -> str:
@@ -73,7 +73,92 @@ def flat(text: str) -> str:
     return " ".join(text.split())
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class DaemonTestsGateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is DaemonTestsGateTests:
+            _ensure_fork_pool()
+
+    @_fork_case("DaemonTestsGateTests")
     def test_the_gate_runs_on_the_shared_linux_label_and_the_nightly_path_on_a_whole_vm(self) -> None:
         # The nightly refs take the nightly's one-job JIT VM on every attempt: the acpmux lib test
         # compile outgrew a 14 GiB cmux-linux slot at CARGO_BUILD_JOBS=1 (job 141082665250, 2026-11-28),
@@ -90,6 +175,7 @@ class DaemonTestsGateTests(unittest.TestCase):
                 expected = "cmux-linux"
             self.assertEqual(route(runs_on, context), expected, context)
 
+    @_fork_case("DaemonTestsGateTests")
     def test_the_job_keeps_its_id_and_setup(self) -> None:
         daemon = jobs()["cmux-next-daemon-tests"]
         # cmux_tui_publisher_testing.py finds the job by its name's prefix.
@@ -113,6 +199,7 @@ class DaemonTestsGateTests(unittest.TestCase):
         self.assertIn("signal: 9, SIGKILL", script)
         self.assertNotIn("continue-on-error", daemon)
 
+    @_fork_case("DaemonTestsGateTests")
     def test_a_pass_writes_the_marker_without_naming_an_os(self) -> None:
         tested = jobs()["publish-tree-tested"]
         condition = flat(tested["if"])
@@ -126,6 +213,7 @@ class DaemonTestsGateTests(unittest.TestCase):
         self.assertNotIn("TESTED_OS", script)
         self.assertNotIn('"os"]', script)
 
+    @_fork_case("DaemonTestsGateTests")
     def test_a_run_waiting_on_the_marker_path_skips_the_tests_once_the_tree_is_marked(self) -> None:
         # A marker-path run pending in its key's concurrency group ran the
         # tests again after the run ahead of it wrote the marker.
@@ -170,6 +258,8 @@ class DaemonTestsGateTests(unittest.TestCase):
                            RUN_ID="1", GITHUB_RUN_ATTEMPT="1", GITHUB_OUTPUT=str(output))
                 subprocess.run(["bash", "-c", marked["run"]], env=env, check=True, capture_output=True)
                 self.assertEqual("marked=true" in output.read_text(encoding="utf-8"), want, codes)
+
+    @_fork_case("DaemonTestsGateTests")
     def test_every_feat_run_points_at_a_tested_tree_the_channel_skipped(self) -> None:
         # Leo, 2026-11-23: "we own/should own the in-between". The point no longer waits on one run's own tree.
         point = jobs()["point-feat-channel"]
@@ -182,6 +272,7 @@ class DaemonTestsGateTests(unittest.TestCase):
         self.assertGreaterEqual(int(checkout["with"]["fetch-depth"]), 300)
 
 
+    @_fork_case("DaemonTestsGateTests")
     def test_the_job_frees_its_own_build_need_before_the_caches_land(self) -> None:
         # Six cold runs on 2026-11-26 lost their pool runner "No space left on device" in cargo test: the
         # pool's start hook cleans only under one job's need (17 GiB) and this build writes a ~20 GiB target.
@@ -222,6 +313,11 @@ GIB = 1024 * 1024
 
 
 class DaemonTestsDiskFloorTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is DaemonTestsDiskFloorTests:
+            _ensure_fork_pool()
+
     """Run 45737327859 (2026-11-26): a reused pool workspace ran out of disk 14 min into the build."""
 
     def floor(self, with_target: int, without: int, tmp: int) -> tuple[subprocess.CompletedProcess, bool]:
@@ -244,21 +340,25 @@ class DaemonTestsDiskFloorTests(unittest.TestCase):
                                     env=env, capture_output=True, text=True, timeout=60)
             return result, (repo / "cmux-tui" / "target").is_dir()
 
+    @_fork_case("DaemonTestsDiskFloorTests")
     def test_enough_disk_keeps_the_warm_target(self) -> None:
         result, kept = self.floor(with_target=80, without=80, tmp=80)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(kept)
 
+    @_fork_case("DaemonTestsDiskFloorTests")
     def test_a_full_disk_drops_the_leftover_target_and_builds(self) -> None:
         result, kept = self.floor(with_target=3, without=60, tmp=80)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(kept, result.stdout)
 
+    @_fork_case("DaemonTestsDiskFloorTests")
     def test_a_disk_still_full_after_cleaning_fails_fast(self) -> None:
         result, _ = self.floor(with_target=3, without=5, tmp=80)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("under the floor", result.stderr)
 
+    @_fork_case("DaemonTestsDiskFloorTests")
     def test_the_job_runs_the_floor_before_any_cache_restore(self) -> None:
         names = [s.get("name") for s in jobs()["cmux-next-daemon-tests"]["steps"]]
         floor = names.index("Make room for the cargo build (disk floor)")
@@ -266,6 +366,7 @@ class DaemonTestsDiskFloorTests(unittest.TestCase):
         self.assertLess(floor, names.index("Restore the cargo build from the CI cache bucket"))
         self.assertIn("cmux-tui-test-target.sh floor", step(jobs()["cmux-next-daemon-tests"], names[floor])["run"])
 
+    @_fork_case("DaemonTestsDiskFloorTests")
     def test_rust_cache_is_only_the_fallback_for_a_bucket_miss(self) -> None:
         # It ran first on every run, failed its own unpack and was set aside by the bucket's hit: 1.5 min a run.
         daemon = jobs()["cmux-next-daemon-tests"]
@@ -292,6 +393,11 @@ mkdir -p "$2/debug/.fingerprint/acpmux-r2" "$2/debug/.fingerprint/hyper-r2"
 
 
 class TestTargetRestoreTakesTheFullTarget(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is TestTargetRestoreTakesTheFullTarget:
+            _ensure_fork_pool()
+
     """A rust-cache restore holds third-party output only; it must not hide the bucket's full target (job 140315082442)."""
 
     def restore(self, existing: list[str], r2: str) -> tuple[subprocess.CompletedProcess, list[str], list[str]]:
@@ -321,24 +427,28 @@ class TestTargetRestoreTakesTheFullTarget(unittest.TestCase):
             siblings = sorted(p.name for p in (repo / "cmux-tui").iterdir())
             return result, left, siblings
 
+    @_fork_case("TestTargetRestoreTakesTheFullTarget")
     def test_a_third_party_only_target_gives_way_to_a_hit(self) -> None:
         result, left, siblings = self.restore(["hyper-rc"], "hit")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(left, ["acpmux-r2", "hyper-r2"], result.stdout)
         self.assertEqual(siblings, ["rust-toolchain.toml", "target"], "the set-aside target is removed")
 
+    @_fork_case("TestTargetRestoreTakesTheFullTarget")
     def test_a_miss_puts_the_third_party_output_back(self) -> None:
         result, left, siblings = self.restore(["hyper-rc"], "miss")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(left, ["hyper-rc"], result.stdout)
         self.assertEqual(siblings, ["rust-toolchain.toml", "target"])
 
+    @_fork_case("TestTargetRestoreTakesTheFullTarget")
     def test_a_workspace_build_is_kept(self) -> None:
         result, left, _ = self.restore(["acpmux-kept", "hyper-kept"], "hit")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(left, ["acpmux-kept", "hyper-kept"], result.stdout)
         self.assertIn("already holds a workspace build", result.stdout)
 
+    @_fork_case("TestTargetRestoreTakesTheFullTarget")
     def test_an_empty_workspace_takes_the_hit(self) -> None:
         result, left, _ = self.restore([], "hit")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -346,6 +456,12 @@ class TestTargetRestoreTakesTheFullTarget(unittest.TestCase):
 
 
 class TestTargetSave(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is TestTargetSave:
+            _ensure_fork_pool()
+
+    @_fork_case("TestTargetSave")
     def test_a_timed_out_acpmux_prewarm_still_saves_the_daemon_target(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             repo = Path(tmpdir)
@@ -390,6 +506,14 @@ class TestTargetSave(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("cargo build -p acpmux ended with status 124", result.stdout)
         self.assertIn("uploaded daemon target", result.stdout)
+
+
+_FORK_CLASSES.update({
+    "DaemonTestsGateTests": DaemonTestsGateTests,
+    "DaemonTestsDiskFloorTests": DaemonTestsDiskFloorTests,
+    "TestTargetRestoreTakesTheFullTarget": TestTargetRestoreTakesTheFullTarget,
+    "TestTargetSave": TestTargetSave,
+})
 
 
 if __name__ == "__main__":

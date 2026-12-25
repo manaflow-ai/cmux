@@ -234,13 +234,14 @@ def main():
         try:
             run_dirs = fetch(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"], a.count, a.work)
         except RateLimited as e:
-            # The repo's GITHUB_TOKEN budget (1000/h, shared by every job) is spent: this run has
-            # no row, which is a gap in a report, not a failure of the code under test.
+            # The repo's GITHUB_TOKEN budget (1000/h, shared by every job) is spent, or GitHub stayed
+            # busy (5xx) past the wait budget: this run has no row, which is a gap in a report, not a
+            # failure of the code under test.
             print(f"::warning::W1 replay skipped: {e}", file=sys.stderr)
             summary = os.environ.get("GITHUB_STEP_SUMMARY")
             if summary:
                 with open(summary, "a") as f:
-                    f.write(f"### RFD 0166 W1: skipped\n\nThe API budget is spent: {e}\n")
+                    f.write(f"### RFD 0166 W1: skipped\n\nGitHub refused past the wait budget: {e}\n")
             print(json.dumps({"row": "W1", "skipped": str(e)}))
             return 0
     if len(run_dirs) < 2:

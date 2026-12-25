@@ -99,16 +99,26 @@ const FAMILY_DESCRIPTORS: Record<string, StackDescriptor> = {
   },
   "kimi-code": { id: "kimi-code", name: "Kimi Code", mark: { agent: "kimi" }, family: "kimi", catalogId: "kimi-code" },
   openrouter: { id: "openrouter", name: "OpenRouter", mark: { agent: "openrouter" }, catalogId: "openrouter" },
+  // Signs in through its own CLI only: no catalog provider, so its stack has no + to add another.
+  muse: { id: "muse", name: "Muse Code", mark: { agent: "meta" }, family: "muse" },
 };
 
 export function descriptorForConnection(c: ModelConnection): StackDescriptor {
+  if (c.kind === "subscription" && c.families.includes("antigravity")) return ANTIGRAVITY;
   // Handle native-login rows before provider fallback (older daemons mapped Antigravity to provider="openai").
   if (c.kind === "native-login") {
     const hint = `${c.id} ${c.label}`.toLowerCase();
-    if (["antigravity", "gemini"].some((google) => c.families.includes(google) || hint.includes(google))) {
+    if (
+      c.families.includes("antigravity") ||
+      c.families.includes("gemini") ||
+      hint.includes("antigravity") ||
+      hint.includes("gemini")
+    ) {
       return ANTIGRAVITY;
     }
     if (c.families.includes("grok") || hint.includes("grok")) return FAMILY_DESCRIPTORS.grok!;
+    // Muse Code's own sign-in: the daemon sends it with provider "openai", so it must stop here.
+    if (c.families.includes("muse")) return FAMILY_DESCRIPTORS.muse!;
     if (c.families.includes("claude")) return FAMILY_DESCRIPTORS.claude!;
     if (c.families.includes("codex")) return FAMILY_DESCRIPTORS.codex!;
   }
@@ -130,7 +140,7 @@ export function descriptorForConnection(c: ModelConnection): StackDescriptor {
   if (c.kind === "kimi-plan") {
     return FAMILY_DESCRIPTORS["kimi-code"]!;
   }
-  if (c.provider === "google" || c.provider === "vertex-express") {
+  if (c.provider === "google" || c.provider === "vertex-express" || c.provider === "antigravity") {
     return ANTIGRAVITY;
   }
   if (c.kind !== "endpoint") {
@@ -345,25 +355,45 @@ function matchHarnessAccounts(
   const matched = new Map<ModelConnection, ProviderAccount>();
   const used = new Set<string>();
 
+  const byId = new Map<string, ProviderAccount>();
+  const claudeBuiltins: ProviderAccount[] = [];
+  const codexBuiltins: ProviderAccount[] = [];
+  const openrouterKeys: ProviderAccount[] = [];
+  for (let i = 0; i < accounts.length; i += 1) {
+    const a = accounts[i]!;
+    if (!byId.has(a.id)) byId.set(a.id, a);
+    if (a.family === "claude" && a.builtin) claudeBuiltins.push(a);
+    else if (a.family === "codex" && a.builtin) codexBuiltins.push(a);
+    else if (a.family === "openrouter" && a.key === true) openrouterKeys.push(a);
+  }
+
   // Pass 1: exact ID matches across all connections so structural rules never steal another row's account.
-  for (const c of connections) {
-    const byId = accounts.find((a) => !used.has(a.id) && a.id === c.id);
-    if (byId) {
-      matched.set(c, byId);
-      used.add(byId.id);
+  for (let i = 0; i < connections.length; i += 1) {
+    const c = connections[i]!;
+    const hit = byId.get(c.id);
+    if (hit && !used.has(hit.id)) {
+      matched.set(c, hit);
+      used.add(hit.id);
     }
   }
 
   // Pass 2: structural matches for built-in CLI logins and OpenRouter API keys.
-  for (const c of connections) {
+  let claudeIdx = 0;
+  let codexIdx = 0;
+  let openrouterIdx = 0;
+  for (let i = 0; i < connections.length; i += 1) {
+    const c = connections[i]!;
     if (matched.has(c)) continue;
     let found: ProviderAccount | undefined;
     if (c.kind === "claude-login") {
-      found = accounts.find((a) => !used.has(a.id) && a.family === "claude" && a.builtin);
+      while (claudeIdx < claudeBuiltins.length && used.has(claudeBuiltins[claudeIdx]!.id)) claudeIdx += 1;
+      if (claudeIdx < claudeBuiltins.length) found = claudeBuiltins[claudeIdx++]!;
     } else if (c.kind === "codex-login") {
-      found = accounts.find((a) => !used.has(a.id) && a.family === "codex" && a.builtin);
+      while (codexIdx < codexBuiltins.length && used.has(codexBuiltins[codexIdx]!.id)) codexIdx += 1;
+      if (codexIdx < codexBuiltins.length) found = codexBuiltins[codexIdx++]!;
     } else if (c.provider === "openrouter" && c.kind === "api-key") {
-      found = accounts.find((a) => !used.has(a.id) && a.family === "openrouter" && a.key === true);
+      while (openrouterIdx < openrouterKeys.length && used.has(openrouterKeys[openrouterIdx]!.id)) openrouterIdx += 1;
+      if (openrouterIdx < openrouterKeys.length) found = openrouterKeys[openrouterIdx++]!;
     }
     if (found) {
       matched.set(c, found);
@@ -462,14 +492,24 @@ export function buildProviderStacks(
         : item.account.signedIn
           ? item.account.usage
           : undefined;
-    stack.items = groups.map((group) => ({
-      ...group.primary,
-      members: group.members,
-      mergedPlan: group.bestPlan,
-      mergedEnabled: group.anyEnabled,
-      mergedSignedIn: group.anySignedIn,
-      usage: group.members.map(usageOf).find((usage) => usage?.windows?.length) ?? null,
-    }));
+    stack.items = groups.map((group) => {
+      let usage: AcpmuxUsageLimits | null = null;
+      for (let i = 0; i < group.members.length; i += 1) {
+        const candidate = usageOf(group.members[i]!);
+        if (candidate?.windows?.length) {
+          usage = candidate;
+          break;
+        }
+      }
+      return {
+        ...group.primary,
+        members: group.members,
+        mergedPlan: group.bestPlan,
+        mergedEnabled: group.anyEnabled,
+        mergedSignedIn: group.anySignedIn,
+        usage,
+      };
+    });
   }
 
   return [...map.values()];

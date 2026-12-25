@@ -26,6 +26,7 @@ pub const CMUX_RD_LINE_DISPLAYS: u32 = 1 << 9;
 pub const CMUX_RD_LINE_CURRENT: u32 = 1 << 10;
 pub const CMUX_RD_LINE_ERROR: u32 = 1 << 11;
 pub const CMUX_RD_LINE_FALLBACK_WEBRTC: u32 = 1 << 12;
+pub const CMUX_RD_LINE_WINDOWS: u32 = 1 << 13;
 
 /// One typed line (`CmuxRdLine`). A text field is UTF-8 bytes, not
 /// NUL-terminated; it and `displays` point into the reader and stay valid
@@ -49,6 +50,10 @@ pub struct CmuxRdLine {
     pub displays: *const u32,
     pub display_count: usize,
     pub current: u64,
+    /// The windows a viewer may show one of (the app pane): one `ID WxH TITLE` per line, `\n`
+    /// between them, the title percent-encoded (cmux-rd-proto `DocWindow::text`).
+    pub windows: *const u8,
+    pub windows_len: usize,
 }
 
 impl Default for CmuxRdLine {
@@ -69,6 +74,8 @@ impl Default for CmuxRdLine {
             displays: std::ptr::null(),
             display_count: 0,
             current: 0,
+            windows: std::ptr::null(),
+            windows_len: 0,
         }
     }
 }
@@ -78,12 +85,33 @@ impl Default for CmuxRdLine {
 pub struct CmuxRdLineReader {
     splitter: LineSplitter,
     ready: VecDeque<AppLine>,
-    /// The line last handed out and its flat display sizes: they back the pointers.
-    current: Option<(AppLine, Vec<u32>)>,
+    /// The line last handed out, its flat display sizes and its window lines: they back the
+    /// pointers.
+    current: Option<(AppLine, Vec<u32>, String)>,
     poisoned: bool,
 }
 
-/// What `line` holds, pointing into `line` and `displays` (which must outlive the use).
+/// A line's windows as `CmuxRdLine::windows` carries them (None: the line lists none).
+fn window_lines(line: &AppLine) -> Option<String> {
+    line.windows.as_ref().map(|windows| {
+        windows
+            .iter()
+            .map(|w| {
+                cmux_rd_proto::rd_doc::DocWindow {
+                    id: w.id,
+                    width: w.width,
+                    height: w.height,
+                    title: w.title.clone(),
+                }
+                .text()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
+}
+
+/// What `line` holds, pointing into `line` and `displays` (which must outlive the use); the
+/// caller adds the windows.
 fn view(line: &AppLine, displays: &[u32]) -> CmuxRdLine {
     let mut out = CmuxRdLine::default();
     let text = |value: &Option<String>, bit: u32, out: &mut CmuxRdLine| {
@@ -242,8 +270,14 @@ pub unsafe extern "C" fn cmux_rd_line_reader_next(
         };
         let displays: Vec<u32> =
             line.displays.iter().flatten().flat_map(|&(width, height)| [width, height]).collect();
-        let (line, displays) = handle.current.insert((line, displays));
-        let typed = view(line, displays);
+        let windows = window_lines(&line).unwrap_or_default();
+        let (line, displays, windows) = handle.current.insert((line, displays, windows));
+        let mut typed = view(line, displays);
+        if line.windows.is_some() {
+            typed.fields |= CMUX_RD_LINE_WINDOWS;
+            typed.windows = windows.as_ptr();
+            typed.windows_len = windows.len();
+        }
         // SAFETY: checked non-NULL; writable by contract.
         unsafe { *out = typed };
         1

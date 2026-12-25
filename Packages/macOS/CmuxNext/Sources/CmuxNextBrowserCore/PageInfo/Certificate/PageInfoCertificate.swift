@@ -1,4 +1,4 @@
-package import CryptoKit
+import CryptoKit
 public import Foundation
 
 /// A distinguished name's fields the certificate viewer shows.

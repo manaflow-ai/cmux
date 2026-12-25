@@ -40,7 +40,9 @@ import Testing
         #expect(titles.enumerated().filter { $0.offset != first }.map(\.element) == Self.titles(plain), "no other row moved")
         let row = menu.items[first]
         #expect(row.image != nil, "an icon, as the rows below it")
-        #expect(row.action == nil, "the row opens its choices and does nothing else")
+        // AppKit gives a row with a submenu its own `submenuAction:`, which only opens the submenu.
+        #expect(row.action == nil || row.action == NSSelectorFromString("submenuAction:"),
+                "the row opens its choices and does nothing else")
         let choices = try #require(row.submenu?.items)
         #expect(choices.map(\.title) == ["Separate", "Compact"] && choices.map(\.state) == [.on, .off])
         #expect(choices.map { ActionRegistry.menuRun(of: $0)?.id.rawValue } == ["settings.browser.addressBarLayout.separate", "settings.browser.addressBarLayout.compact"],

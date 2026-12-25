@@ -4,8 +4,8 @@ import Foundation
 
 /// Browse Folders… on mock data without a tap, for screenshots (`shots`) and the What's New clip,
 /// which take no taps: `-cmux-mobile-folders-open` opens it on the mock Mac Studio once the list
-/// shows (the first-use note when its choice is Default, else the folder browser);
-/// `-cmux-mobile-folders-choice ask|allow|deny` sets that Mac's choice first (with
+/// shows (the first-use note when its choice is Ask First, else the folder browser);
+/// `-cmux-mobile-folders-choice askFirst|allow|deny` sets that Mac's choice first (with
 /// `-cmux-mobile-reset-folder-access`); `-cmux-mobile-folders-autoanswer ok` taps the note's OK
 /// after it has been on screen a moment.
 @MainActor

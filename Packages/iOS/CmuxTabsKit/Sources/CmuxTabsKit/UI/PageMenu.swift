@@ -126,7 +126,7 @@ struct PageMenu: View {
             .scaleEffect(x: r.width / full.width, y: r.height / full.height, anchor: .topLeading)
             .frame(width: r.width, height: r.height, alignment: .topLeading)
             .clipShape(DropletShape(progress: expanded ? 1 : 0, finalRadius: m.menuRadius))
-            .glassEffect(.regular.interactive(), in: DropletShape(progress: expanded ? 1 : 0, finalRadius: m.menuRadius))
+            .cmuxTabsGlassEffect(.regular.interactive(), in: DropletShape(progress: expanded ? 1 : 0, finalRadius: m.menuRadius))
             .offset(x: r.minX, y: r.minY)
         }
         // Each opening starts on the menu's own rows (its content is hidden as it opens).
@@ -145,7 +145,7 @@ struct PageMenu: View {
             select(item)
         } label: {
             HStack(spacing: 0) {
-                Image(systemName: item.systemImage)
+                Image(tabsSymbol: item.systemImage)
                     .font(.system(size: back ? 16 : 18, weight: back ? .semibold : .regular))
                     .frame(width: 30)
                     .padding(.leading, 25)
@@ -171,7 +171,7 @@ struct PageMenu: View {
         .buttonStyle(.plain)
         .disabled(!item.isEnabled)
         .accessibilityIdentifier("tabs.pageMenu.\(item.id)")
-        .accessibilityLabel(back ? Text("Back to \(item.title)") : Text(item.title))
+        .accessibilityLabel(back ? Text("Back to \(item.title)") : Text(item.accessibilityLabel ?? item.title))
         .accessibilityHint(item.children.isEmpty ? Text("") : Text("Opens a submenu"))
     }
 }

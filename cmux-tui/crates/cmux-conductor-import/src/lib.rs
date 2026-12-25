@@ -19,6 +19,8 @@
 //!   (`~/.claude/projects/<slug>`), never copied.
 //!
 //! ```no_run
+//! # #[cfg(feature = "sqlite")]
+//! # {
 //! let home = std::path::Path::new("/Users/me");
 //! let found = cmux_conductor_import::detect::detect(home);
 //! if let Some(db) = found.database.as_deref() {
@@ -29,6 +31,7 @@
 //!     let plan = cmux_conductor_import::plan::plan(&catalog, &facts, &ledger, &open_now);
 //!     println!("{}", serde_json::to_string_pretty(&plan).unwrap());
 //! }
+//! # }
 //! ```
 
 pub mod catalog;

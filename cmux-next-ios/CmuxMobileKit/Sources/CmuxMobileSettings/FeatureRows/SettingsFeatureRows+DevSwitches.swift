@@ -7,7 +7,7 @@ extension SettingsFeatureRows {
     static let devSwitches = SettingsFeatureRows(id: "devSwitches", placement: .developer) { _ in
         AnyView(
             NavigationLink(value: SettingsRoute.devSwitches) {
-                SettingsLabel(verbatim: "Switches", symbol: "switch.2")
+                SettingsLabel(verbatim: "Switches")
             }
             .accessibilityIdentifier("settings.developer.switches")
         )

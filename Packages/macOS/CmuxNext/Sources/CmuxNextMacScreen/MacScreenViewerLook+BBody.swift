@@ -9,8 +9,8 @@ import Observation
 /// The pane hides it while an outage keeps the last frame up, so it never covers the picture.
 @MainActor
 final class MacScreenStatusStripBody: MacScreenThemedView {
-    /// The loading mark's side: small, a calm mark rather than a card's spinner.
-    static let spinnerSide: CGFloat = 16
+    /// The loading mark's side: every pane's loading mark (``PaneLoadingMark``).
+    static var spinnerSide: CGFloat { PaneLoadingMark.side }
     /// The reason's line width, at most.
     static let captionWidth: CGFloat = 360
 
@@ -29,7 +29,7 @@ final class MacScreenStatusStripBody: MacScreenThemedView {
         wantsLayer = true
         spinner.translatesAutoresizingMaskIntoConstraints = false
         spinner.wantsLayer = true
-        spinner.alphaValue = 0.6
+        PaneLoadingMark.style(spinner)
         addSubview(stack)
         // Below required: a hidden body can be zero-sized.
         let inset = stack.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -Metrics.space6 * 2)

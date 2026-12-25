@@ -15,7 +15,7 @@
     {
       "id": "tools",
       "label": "Tools",
-      "categories": ["terminal", "editor", "browser"]
+      "categories": ["terminal", "editor", "browser", "extensions"]
     },
     {
       "id": "ai",
@@ -279,6 +279,11 @@
               "summary": "Minimal hides the title strip and lets you drag the window from the top row."
             },
             {
+              "key": "tabs.newTabTemplate",
+              "title": "Work style",
+              "summary": "Choose what opens in a new workspace or tab."
+            },
+            {
               "key": "window.titlebarButtons",
               "title": "Titlebar buttons",
               "summary": "Choose when window buttons appear while the sidebar is hidden."
@@ -475,6 +480,11 @@
               "key": "appearance.mode",
               "title": "Interface theme",
               "summary": "Follow macOS appearance or lock cmux to Light or Dark."
+            },
+            {
+              "key": "app.appIcon",
+              "title": "App icon",
+              "summary": "Follow macOS or choose a fixed Dock icon."
             },
             {
               "key": "appearance.theme",
@@ -1982,6 +1992,17 @@
               "key": "home.clipboardHistory",
               "title": "Clipboard history in + menu",
               "summary": "Keep recent text and images in memory for quick attachment, skipping passwords."
+            }
+          ]
+        },
+        {
+          "id": "helpers",
+          "title": "Helpers",
+          "rows": [
+            {
+              "key": "helpers.allowedSources",
+              "title": "Helpers: Allowed Sources",
+              "summary": "Choose which signed helpers may start in cmux panes."
             }
           ]
         },

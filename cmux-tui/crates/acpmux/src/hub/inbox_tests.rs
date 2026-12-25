@@ -2668,3 +2668,43 @@ async fn a_notice_the_agent_lost_its_conversation_for_waits_again() {
         assert_eq!(inbox.refusals, u32::from(lost));
     }
 }
+
+/// A notice whose turn is cut is held by the automatic continuation, then answered by that
+/// continuation's result rather than by the first transport error.
+#[tokio::test]
+async fn a_notice_waits_for_its_automatic_continuation() {
+    let (hub, session) = hub_with_chat("retry-notice");
+    let notice = "inbox-notice-retry";
+    {
+        let mut inbox = session.inbox();
+        let mut it = item("p1", "t", "other", PromptClass::Result, now_ms(), "please review");
+        it.noticed = true;
+        inbox.items.push(it);
+        inbox.written.push(notice.to_owned());
+        inbox.carrying.push(Carry {
+            notice: notice.to_owned(),
+            ids: vec!["p1".to_owned()],
+            steer: false,
+            waiters: Vec::new(),
+        });
+    }
+    hub.set_ending_for_test(&session, Some("cut"));
+    let cut = RpcError::internal("stream disconnected");
+    hub.notice_done(&session, notice, &["p1".to_owned()], Err(cut));
+    {
+        let inbox = session.inbox();
+        assert!(inbox.written.iter().any(|id| id == notice));
+        assert!(inbox.carrying.iter().any(|carry| carry.notice == notice));
+        assert!(inbox.items[0].answered.is_none());
+    }
+
+    hub.set_ending_for_test(&session, None);
+    hub.inbox_auto_resume_done(&session, notice, Ok(json!({"stopReason": "end_turn"})));
+    let inbox = session.inbox();
+    assert!(inbox.written.is_empty());
+    assert!(inbox.carrying.is_empty());
+    assert_eq!(
+        inbox.items[0].answered.as_ref().unwrap().as_ref().as_ref().unwrap()["stopReason"],
+        "end_turn"
+    );
+}

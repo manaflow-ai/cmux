@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextCompat
-import CmuxNextDaemon
+import CmuxNextDaemon; import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextFloating
 import CmuxNextKeys
@@ -664,7 +664,7 @@ final class NotificationCenterService {
                 workspace: workspaceName, tab: tab.map { self.shownName(of: $0) }, host: tab?.remote?.sessionName, plain: approval == nil)
             self.desktop.post(id: id, title: content.title, subtitle: content.subtitle, body: content.body,
                               surface: notification.surface?.rawValue, workspace: workspace, defaultSound: sound == "default",
-                              attachment: program.flatMap { StatusNotificationImage.data($0.reason) },
+                              attachment: program.flatMap { StatusNotificationImage.data(key: $0.reason.rawValue, state: $0.reason.indicator, kind: $0.reason.kind.flatMap { StatusBlockedKind(rawValue: $0.rawValue) }) },
                               reply: notification.reply && owner?.kind == .pty, approval: approval != nil, alwaysAllow: approval?.alwaysOffered == true, incognito: incognito)
             if let sound, sound != "default" { self.soundGate.player.play(sound, volume: volume, banner: true) }
             if let owner {
@@ -674,11 +674,9 @@ final class NotificationCenterService {
         }
     }
 
-    /// The name a banner gives `tab`: a Home conversation tab its conversation's
-    /// (a Chief's own name, as its tab strip shows it), any other tab its record's.
+    /// The name a banner gives `tab` (``BannerTabName``).
     func shownName(of tab: TabModel) -> String {
-        guard tab.kind == .conversation, let home = services?.home else { return tab.displayTitle }
-        return home.tabTitle(for: tab)
+        BannerTabName.of(tab, titles: services.map { TabTitleResolver(services: $0) })
     }
 
     private func scheduleTimeout(_ seconds: Double, tabID: String) {
@@ -705,7 +703,7 @@ final class NotificationCenterService {
 /// The app's half of the Needs you banners (``AttentionBanners``): its machines, windows and marked-tab list.
 extension NotificationCenterService: AttentionBannerHost {
     var attentionTabs: AgentPaneAttentionTabs? { services?.attentionTabs }
-    var attentionDaemons: [DaemonService] { services?.machines.daemons ?? [] }
+    var attentionDaemons: [AttentionDaemonRef] { (services?.machines.daemons ?? []).map { AttentionDaemonRef(machineID: $0.machineID, store: $0.store) } }
     func isIncognito(_ workspace: WorkspaceModel) -> Bool { services?.windows.isIncognito(workspace: workspace) == true }
 
     /// Tab `tabID` of machine `machine` is the focused content of the key window while cmux is

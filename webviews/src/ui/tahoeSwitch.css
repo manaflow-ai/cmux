@@ -1,0 +1,87 @@
+:root[data-settings-look="refined"],
+.ui-switch.ui-switch-tahoe {
+  --look-thumb-shadow:
+    0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.25)),
+    0 1px 3px light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.45)),
+    0 2px 6px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.22));
+}
+
+.ui-switch.ui-switch-tahoe {
+  --polish-ink: color-mix(in srgb, var(--cmux-text, CanvasText) 8%, light-dark(#141518, #f5f5f7)); /* colour-allow: refined settings look palette */
+  --polish-base: var(--cmux-surface-solid, var(--agent-accent-text, Canvas));
+}
+
+/* macOS Tahoe pill toggle switch (measured: 44x20 track, 26x16 pill thumb, 2px inset, hsl(212.3 96.7% 52.2%) / #dfebff).
+   The on track and knob are the shared switch's fade-in layers (ui/controls.css: ::before, ::after), so
+   the toggle stays one composited motion; only their colours are the look's. */
+:is(:root[data-settings-look="refined"] .settings .ui-switch, .ui-switch.ui-switch-tahoe) {
+  --look-ease-switch: cubic-bezier(0.2, 0.85, 0.25, 1);
+  --look-bg-1: light-dark(#d7d8df, color-mix(in srgb, var(--polish-ink) 14%, var(--polish-base))); /* colour-allow: refined settings look palette */
+  --look-shadow-2: inset 0 0 0 1px light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.1)); /* colour-allow: refined settings look palette */
+  --look-bg-4: hsl(212.3 96.7% 52.2%); /* colour-allow: refined settings look palette */
+  --look-shadow-5: inset 0 1px 0 rgba(255, 255, 255, 0.16); /* colour-allow: refined settings look palette */
+  --look-bg-6: #dfebff; /* colour-allow: refined settings look palette */
+  --ui-switch-w: 44px;
+  --ui-switch-h: 20px;
+  --ui-switch-inset: 2px;
+  --ui-switch-duration: var(--cmux-motion-standard);
+  --ui-switch-ease: var(--look-ease-switch);
+  border-radius: var(--ds-radius-full, 999px);
+  background: var(--look-bg-1);
+  box-shadow: var(--look-shadow-2);
+}
+
+:is(:root[data-settings-look="refined"] .settings .ui-switch, .ui-switch.ui-switch-tahoe)::before {
+  background: var(--look-bg-4);
+  box-shadow: var(--look-shadow-5);
+}
+
+/* An off switch shows a light knob on a grey track, as the system switch and Aside's do; the dark
+   surface knob sank into the track. The on knob is the look's pale blue (its ::after). */
+:is(:root[data-settings-look="refined"] .settings .ui-switch, .ui-switch.ui-switch-tahoe) .ui-switch-thumb {
+  width: 26px;
+  border-radius: var(--ds-radius-full, 999px);
+  background: light-dark(var(--polish-base), color-mix(in srgb, var(--polish-ink) 90%, var(--polish-base)));
+  box-shadow: var(--look-thumb-shadow);
+  transition:
+    translate var(--ui-switch-duration) var(--ui-switch-ease),
+    scale var(--ui-switch-duration) var(--ui-switch-ease);
+}
+
+:is(:root[data-settings-look="refined"] .settings .ui-switch, .ui-switch.ui-switch-tahoe) .ui-switch-thumb::after {
+  background: var(--look-bg-6);
+}
+
+:is(:root[data-settings-look="refined"] .settings .ui-switch, .ui-switch.ui-switch-tahoe)[data-checked] .ui-switch-thumb {
+  translate: 14px 0;
+}
+
+/* The Tahoe thumb elongates while pressed, from 26 to 28 px strictly inward, its outer edge pinned
+   (the left one off, the right one on; Lucas, #74274): a scale with a 1 px shift toward the middle,
+   not a width or an inset, so the press stays on the compositor too. */
+:is(:root[data-settings-look="refined"] .settings .ui-switch, .ui-switch.ui-switch-tahoe):active .ui-switch-thumb {
+  /* pressed-state: allow Tahoe switch thumb elongates while pressed */
+  translate: 1px 0;
+  /* pressed-state: allow Tahoe switch thumb elongates while pressed */
+  scale: calc(28 / 26) 1;
+}
+
+:is(:root[data-settings-look="refined"] .settings .ui-switch, .ui-switch.ui-switch-tahoe)[data-checked]:active .ui-switch-thumb {
+  /* pressed-state: allow Tahoe switch thumb shifts to stay inset while elongated */
+  translate: 13px 0;
+}
+
+/* Right to left the thumb starts at the right, so it slides and shifts the other way. */
+:is(:root[data-settings-look="refined"] .settings .ui-switch, .ui-switch.ui-switch-tahoe):dir(rtl)[data-checked] .ui-switch-thumb {
+  translate: -14px 0;
+}
+
+:is(:root[data-settings-look="refined"] .settings .ui-switch, .ui-switch.ui-switch-tahoe):dir(rtl):active .ui-switch-thumb {
+  /* pressed-state: allow Tahoe switch thumb elongates while pressed */
+  translate: -1px 0;
+}
+
+:is(:root[data-settings-look="refined"] .settings .ui-switch, .ui-switch.ui-switch-tahoe):dir(rtl)[data-checked]:active .ui-switch-thumb {
+  /* pressed-state: allow Tahoe switch thumb shifts to stay inset while elongated */
+  translate: -13px 0;
+}

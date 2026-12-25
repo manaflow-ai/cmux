@@ -477,7 +477,7 @@ extension AgentPaneModel {
         }
         let moves: Set<String> = ["cloudMove", "cloudBringBack"]
         var ids: [String] = [], reasons: [String: String] = [:]
-        for item in rows(chatMenuItems?() ?? []) {
+        for item in rows((chatMoveItems ?? chatMenuItems)?() ?? []) {
             guard let id = ActionRegistry.menuRun(of: item)?.id.rawValue, moves.contains(id) else { continue }
             ids.append(id)
             // A row its target's reason disables (ActionTargetTitles.decorate set that reason as its help).

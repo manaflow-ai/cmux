@@ -16,11 +16,18 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
 
 
 def load() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    return _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
 
 
 def provenance_step(doc: dict) -> dict:

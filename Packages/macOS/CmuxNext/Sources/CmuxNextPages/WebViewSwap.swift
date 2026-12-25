@@ -46,10 +46,9 @@ public struct WebViewSwap {
         afterPresentationUpdate(of: webView) { [weak cover] in cover?.removeFromSuperview() }
     }
 
+    /// The still: the view's page as it draws now, its scroll rail left clear (``PageStillOmissions``).
     private static func snapshot(_ webView: WKWebView) async -> NSImage? {
-        await withCheckedContinuation { done in
-            webView.takeSnapshot(with: nil) { image, _ in done.resume(returning: image) }
-        }
+        await webView.stillWithoutOmissions()
     }
 
     private static let log = Logger(subsystem: "com.cmuxterm.app.next", category: "web-swap")

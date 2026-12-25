@@ -47,6 +47,11 @@ const ALLOWED: Record<string, string> = {
   "acpmux/newtab/NewTabScreen.tsx|setStartError({ harness: args[0], error: startErrorMessage(error)":
     "StartFailure with a harness: startFailureView says a plain sentence and keeps the text behind ErrorDetails",
 
+  // The Cloud v2 bridge words its own refusals for the person ("this chat is working: stop it first"):
+  // cloudV2Moves.test.ts pins that a move or AutoCloud refusal is said in the bridge's words.
+  "acpmux/cloudV2Moves.ts|notice(error instanceof Error ? error.message":
+    "cloudV2Offload and cloudV2SetPolicy: the bridge's refusal is its own plain sentence (cloudV2Moves.test.ts)",
+
   // Raw, outside the 2026-11-12 pane audit's rows: named so a new site fails, and left for a
   // follow-up that gives each a plain sentence and Details.
   "acpmux/newtab/NewTabScreen.tsx|setStartError({ error: errorMessage(error)":

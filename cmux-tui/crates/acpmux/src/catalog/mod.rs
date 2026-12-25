@@ -15,7 +15,7 @@
 //! next publish. The daemon fetches at start and every hour with If-None-Match;
 //! `catalog.refresh` fetches now. A body that is too big, not valid, or of a
 //! newer major schema version never replaces the current copy. Every change
-//! is announced to every connection as `catalog.changed`.
+//! is announced to every connection that asked anything as `catalog.changed`.
 
 use cmux_json::JsonSet as _;
 
@@ -37,7 +37,7 @@ pub use schema::{Catalog, CatalogError, CatalogHarness, HarnessModel, ModelInfo}
 pub const RPC_GET: &str = "catalog.get";
 /// `catalog.refresh {}`: fetch now. Reply: [`CatalogService::summary`] plus `changed` and, when the fetch failed, `error`.
 pub const RPC_REFRESH: &str = "catalog.refresh";
-/// `catalog.changed {schemaVersion, generatedAt, source, delivery}`: sent to every connection when the catalog in use changes.
+/// `catalog.changed {schemaVersion, generatedAt, source, delivery}`: sent to every connection that made a request when the catalog in use changes.
 pub const EVENT_CHANGED: &str = "catalog.changed";
 /// How often the daemon checks for a new catalog: each check is a conditional GET that costs no
 /// body when nothing changed, so a newly published catalog shows within the hour.
@@ -126,6 +126,59 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     crate::config::write_atomic_checked(path, bytes).map_err(std::io::Error::other)
 }
 
+/// A model id without its numeric version segments: `"model-1-a"` and `"model-2-a"` are both
+/// `"model-a"`, while a suffixed variant `"model-2-a-specialized"` is `"model-a-specialized"`.
+pub(crate) fn release_line(id: &str) -> String {
+    let id = id.rsplit('/').next().unwrap_or(id);
+    let parts: Vec<&str> = id
+        .split('-')
+        .filter(|part| !part.chars().all(|c| c.is_ascii_digit() || c == '.'))
+        .collect();
+    parts.join("-")
+}
+
+/// Whether `model` in `harness` is a specialized sub-line variant of another listed model in the
+/// same catalog family (for example `model-2-a-specialized` alongside `model-2-a` in family
+/// `model-a`). Such variants can carry a later feed release date than the flagship line, so
+/// leaving them in an unprobed catalog fallback places them ahead of the default model.
+pub(crate) fn is_specialized_variant(
+    model: &HarnessModel,
+    harness: &CatalogHarness,
+    catalog: &Catalog,
+) -> bool {
+    if harness.model_source != "catalog"
+        || harness.runs_any_model == Some(true)
+        || harness.feed.as_ref().is_some_and(|f| f.group_by_provider == Some(true))
+        || harness.default_model.as_deref() == Some(model.id.as_str())
+    {
+        return false;
+    }
+    let Some(fam) = model
+        .reference
+        .as_deref()
+        .and_then(|r| catalog.models.get(r))
+        .and_then(|info| info.family.as_deref())
+        .filter(|f| !f.is_empty())
+    else {
+        return false;
+    };
+    let line = release_line(&model.id);
+    if !line.strip_prefix(fam).is_some_and(|rest| rest.starts_with('-')) {
+        return false;
+    }
+    harness.models.iter().any(|base| {
+        base.id != model.id
+            && model.id.strip_prefix(&base.id).is_some_and(|rest| rest.starts_with('-'))
+            && base
+                .reference
+                .as_deref()
+                .and_then(|r| catalog.models.get(r))
+                .and_then(|info| info.family.as_deref())
+                == Some(fam)
+            && release_line(&base.id) == fam
+    })
+}
+
 /// Drops every model row marked `disabled` (the live catalog's kill switch) from `catalog`. Their
 /// ids go to [`schema::CatalogHarness::disabled`]; a default model that is disabled is cleared.
 fn drop_disabled(catalog: &mut Catalog) {
@@ -141,11 +194,26 @@ fn drop_disabled(catalog: &mut Catalog) {
     }
 }
 
+/// Omits specialized sub-line variants from each catalog harness's fallback model list while
+/// keeping their metadata in `catalog.models` so a harness that explicitly reports one still
+/// displays it with full metadata.
+fn drop_specialized_variants(catalog: &mut Catalog) {
+    let snapshot = catalog.clone();
+    for (harness, view) in catalog.harnesses.iter_mut().zip(snapshot.harnesses.iter()) {
+        harness.models.retain(|m| !is_specialized_variant(m, view, &snapshot));
+    }
+}
+
+fn normalize_in_use(catalog: &mut Catalog) {
+    drop_disabled(catalog);
+    drop_specialized_variants(catalog);
+}
+
 impl State {
-    /// Takes `base` as the copy in use, with its disabled models dropped.
+    /// Takes `base` as the copy in use, with its disabled rows and specialized variants omitted.
     fn set_base(&mut self, base: Catalog) {
         let mut catalog = base.clone();
-        drop_disabled(&mut catalog);
+        normalize_in_use(&mut catalog);
         self.catalog = Arc::new(catalog);
         self.base = Arc::new(base);
     }
@@ -166,7 +234,7 @@ impl CatalogService {
     /// Starts from `catalog` as the bundled copy (tests).
     pub fn with_bundled(catalog: Catalog) -> Self {
         let mut in_use = catalog.clone();
-        drop_disabled(&mut in_use);
+        normalize_in_use(&mut in_use);
         Self {
             state: Mutex::new(State {
                 base: Arc::new(catalog),

@@ -18,7 +18,7 @@
 //!   or an empty one, and its agents ran in the scratch folder instead; it
 //!   now starts nothing and says why.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

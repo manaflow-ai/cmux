@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use optchat_chief::paths::home_id;
 use serde_json::json;
 
-mod real_python;
+use crate::real_python;
 
 /// A fake acpmux. `daemon run` listens on $ACPMUX_SOCKET (JSON-RPC lines),
 /// writes its pid and its `ACPMUX_CHIEF_MUX_HOME`, lists the sessions of

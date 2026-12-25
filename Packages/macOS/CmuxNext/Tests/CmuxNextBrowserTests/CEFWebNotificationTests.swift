@@ -40,7 +40,8 @@ import Testing
     /// A banner click names the notification as a JSON string, so an id cannot break out of the call.
     @Test func theClickScriptQuotesTheID() {
         #expect(BrowserWebNotificationScript.clickScript(id: "abc-1") == #"window.__cmuxWebNotificationClick?.(["abc-1"][0])"#)
-        let hostile = BrowserWebNotificationScript.clickScript(id: #"x"]);alert(1);(["#)
+        // The id ends in a quote, so the JSON quoting must escape both quotes (a raw `#"…"#` literal would swallow the last one).
+        let hostile = BrowserWebNotificationScript.clickScript(id: "x\"]);alert(1);([\"")
         #expect(hostile.hasPrefix(#"window.__cmuxWebNotificationClick?.(["x\"]);alert(1);([\""#))
     }
 

@@ -40,6 +40,29 @@ class Decide(unittest.TestCase):
                                 conclusion=None, event="workflow_dispatch")], NOW)
         self.assertEqual((a, rid), ("waiting", 2))
 
+    def test_cancelled_run_with_red_daemon_tests_is_rerun_though_pushes_are_in_flight(self):
+        # 2026-12-16 run 49775095675: the daemon-tests job timed out, the run ended cancelled, queued push runs held
+        # every tick at "waiting", and the channel sat on 841ebf74 for 2 h until a hand rerun.
+        runs = [run(5, status="queued", conclusion=None), run(4), run(3, conclusion="cancelled"),
+                run(2, conclusion="cancelled")]
+        a, rid, _ = heal.decide(91, runs, NOW, daemon_red=lambda i: i == 3)
+        self.assertEqual((a, rid), ("rerun", 3))
+
+    def test_cancelled_run_without_a_red_daemon_job_is_not_rerun(self):
+        a, _, _ = heal.decide(91, [run(5, status="queued", conclusion=None), run(3, conclusion="cancelled")], NOW)
+        self.assertEqual(a, "waiting")
+
+    def test_a_cancelled_run_out_of_attempts_or_too_old_is_not_rerun(self):
+        runs = [run(5, status="queued", conclusion=None), run(3, conclusion="cancelled", attempt=3),
+                run(2, conclusion="cancelled", age_h=8)]
+        self.assertEqual(heal.decide(91, runs, NOW, daemon_red=lambda i: True)[0], "waiting")
+
+    def test_only_a_few_cancelled_runs_are_read_per_tick(self):
+        seen = []
+        runs = [run(i, conclusion="cancelled") for i in range(10, 0, -1)]
+        heal.decide(91, [run(11, status="queued", conclusion=None)] + runs, NOW, daemon_red=lambda i: seen.append(i) or False)
+        self.assertEqual(len(seen), heal.DAEMON_RED_READS)
+
     def test_newest_failed_run_is_rerun(self):
         a, rid, _ = heal.decide(120, [run(3, conclusion="failure"), run(2)], NOW)
         self.assertEqual((a, rid), ("rerun", 3))

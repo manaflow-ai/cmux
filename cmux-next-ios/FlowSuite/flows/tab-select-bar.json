@@ -1,0 +1,35 @@
+{
+  "id": "tab-select-bar",
+  "title": "The tab grid's Select Tabs: its top row (Close and More, the count as the title, Done) never draws one part over another, with a three-letter workspace name and a sixty-character one, at the default and the largest text size, dark, light and right to left; every card, the open tab's too, has one mark and no close button and says Selected or Not Selected; Done brings the workspace's bar back",
+  "source": [
+    "aziz:2026-12-15-tab-select-bar"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/WorkspaceHostBarTests"
+  ],
+  "ui": [
+    "TabSelectBarUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabOverview.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/SelectBar.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/CardResidency.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/SelectBarLayout.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/TabCollections.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsKitTheme.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MockData.swift",
+    "cmux-next-ios/UITests/TabSelectBarUITests.swift"
+  ],
+  "swift": [
+    {
+      "package": "Packages/iOS/CmuxTabsKit",
+      "filter": "SelectBarLayoutTests"
+    },
+    {
+      "package": "Packages/iOS/CmuxTabsKit",
+      "filter": "TabCollectionsTests"
+    }
+  ]
+}

@@ -1,35 +1,86 @@
 {
-  "fill" : "automatic",
-  "groups" : [
+  "fill": "automatic",
+  "groups": [
     {
-      "layers" : [
+      "name": "Chevron",
+      "layers": [
         {
-          "glass" : false,
-          "image-name" : "cmux-icon-chevron 2.png",
-          "name" : "cmux-icon-chevron 2",
-          "position" : {
-            "scale" : 1,
-            "translation-in-points" : [
+          "glass": true,
+          "image-name-specializations": [
+            {
+              "value": "chevron.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "chevron-tinted.png"
+            }
+          ],
+          "name": "chevron",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
               37.357790031201375,
               -0.5
             ]
           }
         }
       ],
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
       },
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.5
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      },
+      "specular-specializations": [
+        {
+          "value": true
+        },
+        {
+          "appearance": "dark",
+          "value": false
+        }
+      ]
+    },
+    {
+      "name": "Glow",
+      "layers": [
+        {
+          "glass": false,
+          "image-name-specializations": [
+            {
+              "value": "glow.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "glow-tinted.png"
+            }
+          ],
+          "name": "glow",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              37.357790031201375,
+              -0.5
+            ]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
       }
     }
   ],
-  "supported-platforms" : {
-    "circles" : [
+  "supported-platforms": {
+    "circles": [
       "watchOS"
     ],
-    "squares" : "shared"
+    "squares": "shared"
   }
 }

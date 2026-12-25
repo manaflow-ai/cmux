@@ -23,9 +23,9 @@ impl Translator {
             if let Some(counted) = hook_bytes::response_bytes(line) {
                 self.hook_bytes.add(counted);
             }
-            let Some(run) = hook_runs::update(line) else { return Vec::new() };
             let parent = line.get("parent_tool_use_id").and_then(Value::as_str);
             let sid = self.line_session(parent);
+            let Some(run) = self.hook_bytes.failures.accept(&sid, line) else { return Vec::new() };
             return vec![Message::notification(
                 method::SESSION_UPDATE,
                 json!({"sessionId": sid, "update": run}),

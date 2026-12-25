@@ -11,6 +11,7 @@ final class GlassMenuStepperButton: NSView {
     var onPress: (() -> Void)?
     var isEnabled = true {
         didSet {
+            guard oldValue != isEnabled else { return }
             glyph?.ink = isEnabled ? .primary : .tertiary
             titleLabel?.ink = isEnabled ? .primary : .tertiary
             needsDisplay = true
@@ -111,10 +112,7 @@ final class GlassMenuStepperButton: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeAlways])
     }
 
     override func mouseEntered(with event: NSEvent) { isHovering = true }

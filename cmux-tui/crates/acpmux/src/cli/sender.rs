@@ -225,9 +225,31 @@ pub fn harness_of_this_process() -> Option<&'static str> {
 }
 
 /// The machine a send naming no sender ran on (`_meta.acpmux.cliHost`), a claimed label the
-/// daemon keeps on the recorded client (and on an `unverified` provenance). None for an agent's send, named or in a session.
+/// daemon keeps on the recorded client (and on an `unverified` provenance). None for an agent's send, named or in a session,
+/// and for a send under PR capture ([`under_capture`]).
 pub fn person_host(named: bool) -> Option<String> {
-    (!from_an_agent(named)).then(crate::host_pressure::host_name)
+    person_host_in(named, |key| std::env::var(key).ok(), crate::host_pressure::host_name)
+}
+
+fn person_host_in(
+    named: bool,
+    env: impl Fn(&str) -> Option<String>,
+    host: impl FnOnce() -> String,
+) -> Option<String> {
+    (!agent_in(named, &env) && !under_capture(&env, |path| std::path::Path::new(path).is_dir()))
+        .then(host)
+}
+
+/// The folder a PR capture or UI look names for its app's neutral shell (CmuxNext `MacName.captureShellHome`,
+/// side-instance.sh `--neutral-shell`, cmuxterm-hq capture-host).
+pub const CAPTURE_SHELL_HOME_ENV: &str = "CMUX_CAPTURE_SHELL_HOME";
+
+/// This send runs under a PR capture or UI look: [`CAPTURE_SHELL_HOME_ENV`] names an existing absolute folder, the
+/// app's own check (`MacName.captureShellHome`). Its prompt names no machine, so the transcript's "via CLI on
+/// <host>" line never puts the capture worker's name in a before/after shot. Leo, 2026-12-16: "i need you guys to
+/// all be able to do renderings".
+fn under_capture(env: impl Fn(&str) -> Option<String>, is_folder: impl Fn(&str) -> bool) -> bool {
+    env(CAPTURE_SHELL_HOME_ENV).is_some_and(|path| path.starts_with('/') && is_folder(&path))
 }
 
 /// An agent sends it: one that names itself (`named`: `--from`, `ACPMUX_FROM`) or one running in

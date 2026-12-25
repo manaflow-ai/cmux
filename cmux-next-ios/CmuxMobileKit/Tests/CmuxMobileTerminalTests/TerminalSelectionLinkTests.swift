@@ -108,7 +108,8 @@ import Testing
     }
 
     @Test func wordsWithSlashesAreNotPaths() {
-        for text in ["and/or", "src/main.rs", "/s", "a // comment", "1/2 done", "~/notes.md"] {
+        // `~/notes.md` is a path now, under the Mac's home folder (T124, TerminalSelectionOpenLinkTests).
+        for text in ["and/or", "src/main.rs", "/s", "a // comment", "1/2 done", "~notes/x"] {
             #expect(link([text], columns: 80, .init(row: 0, column: 0), .init(row: 0, column: 79)) == nil, "\(text)")
         }
         // A URL's path is the URL's, not a file.
@@ -148,5 +149,21 @@ import Testing
         let row = ["日本 https://a.io/x"]
         #expect(link(row, columns: 80, .init(row: 0, column: 5), .init(row: 0, column: 5)) == "https://a.io/x")
         #expect(link(row, columns: 80, .init(row: 0, column: 0), .init(row: 0, column: 3)) == nil)
+    }
+
+    @Test func aSelectionOfTheFirstRowOfACodexWrappedPathOffersTheWholePath() {
+        // The reported case: a long press on the home folder, the first row of a path Codex
+        // wrapped after a `/`, offered only that folder (the directory listing opened).
+        let rows = TerminalLinkFinderTests.codexReply
+        let full = URL(fileURLWithPath: "/Users/exampleuser/Development/cmux-v2-record-club/world/proof.html").absoluteString
+        #expect(link(rows, columns: 58, .init(row: 16, column: 36), .init(row: 16, column: 46)) == full)
+        // The file's name on the second row, and a selection over the row break.
+        #expect(link(rows, columns: 58, .init(row: 17, column: 44), .init(row: 17, column: 47)) == full)
+        #expect(link(rows, columns: 60, .init(row: 16, column: 40), .init(row: 17, column: 8)) == full)
+        // An OSC 8 file link the program set still wins over the text.
+        let hyperlinked = TerminalSelectionLink.resolve(hyperlinks: ["file://mac.local/Users/me/a-b.html"],
+                                                        textLinks: TerminalLinkFinder(rows: rows, firstRow: 0, columns: 58)
+                                                            .links(touching: [(16, 30..<40)]))
+        #expect(hyperlinked == URL(fileURLWithPath: "/Users/me/a-b.html"))
     }
 }

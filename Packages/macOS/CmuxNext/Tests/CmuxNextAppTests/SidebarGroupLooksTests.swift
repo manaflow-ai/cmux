@@ -221,7 +221,8 @@ import Testing
                 if edge.contrast(with: ground) < 3 { failures.append("\(name) \(tint.wire): the card's edge is \(edge.contrast(with: ground)):1") }
                 let header = Self.header(.card, tint, in: scope)
                 let ink = try GroupPaletteDefaultTests.rgb(header.ink?.cgColor)
-                if !GroupPaletteDefaultTests.same(ink, scope.tokens.textPrimary) { failures.append("\(name) \(tint.wire): the name is not in the primary ink") }
+                // The name in a workspace title's ink (`SidebarStyle.TextInk.title`), the primary a little softer (#39984).
+                if !GroupPaletteDefaultTests.same(ink, scope.tokens.sidebarTitle) { failures.append("\(name) \(tint.wire): the name is not in a workspace title's ink") }
                 if !header.pill.isHidden, GroupHeaderAlwaysVisibleTests.rgba(header.pill.backgroundColor).alpha > 0.001 { failures.append("\(name) \(tint.wire): the header paints its own band") }
             }
         }

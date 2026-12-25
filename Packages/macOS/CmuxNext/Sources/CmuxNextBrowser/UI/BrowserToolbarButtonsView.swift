@@ -67,9 +67,9 @@ public final class BrowserToolbarButtonsView: NSStackView {
     public let mediaRows = BrowserMediaRows()
     /// Design mode and color scheme of the bound tab.
     public private(set) var modes = BrowserPageModes()
-    /// 0 shows every button; 1 hides design mode and DevTools; 2 also
-    /// media, zoom, Favorites, Downloads, profile and theme (`BrowserToolbarButton.collapseLevel`).
-    /// More lists the hidden ones.
+    /// 0 shows every button; 1 hides unpinned design mode and DevTools; 2 also unpinned
+    /// media, zoom, Favorites, Downloads, profile and theme (`BrowserToolbarButton.collapseLevel`);
+    /// 3 the pinned ones too (`BrowserToolbarButton.pinnedCollapseLevel`). More lists the hidden ones.
     public private(set) var collapse = 0
 
     /// The buttons a person pinned (`browser.toolbarButtons`, set by the App);

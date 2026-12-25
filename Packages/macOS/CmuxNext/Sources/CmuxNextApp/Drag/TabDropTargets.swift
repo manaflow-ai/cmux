@@ -51,18 +51,7 @@ final class SidebarTabDropTarget: TabDropTargetProviding {
                                    refusedReason: refusal.text)
         }
         lastDrop = hit.drop
-        let kind: TabDropKind
-        switch hit.drop {
-        case .intoWorkspace(let id):
-            kind = .workspace(id: id.rawValue)
-        case .newWorkspace(let section, let group, let index):
-            let root = bridge.daemonRootIndex(for: DropPosition(section: section, group: group, index: index),
-                                              moving: [], in: bridge.model.sections)
-            kind = .newWorkspace(groupID: group?.rawValue, index: root ?? -1)
-        case .intoGroup(let group):
-            kind = .newWorkspace(groupID: group.rawValue, index: -1)
-        }
-        return TabDropProposal(kind: kind, highlightFrame: hit.highlightFrame)
+        return hit.proposal { bridge.daemonRootIndex(for: $0, moving: [], in: bridge.model.sections) }
     }
 
     /// When the slot between two rows under a resting pointer opens its gap; nil when none is pending.
@@ -92,7 +81,7 @@ final class SidebarTabDropTarget: TabDropTargetProviding {
 /// drop anywhere in a window previews and lands somewhere (tab-dnd).
 final class LayoutTabDropTarget: TabDropTargetProviding {
     private weak var window: WindowController?
-    private weak var touched: LayoutRootView?
+    private let preview = LayoutDropPreview()
     /// The layout pane the drag empties (it closes in the same step): the
     /// split room is decided with it, once, and the commit runs that.
     var removingPane: LayoutPaneID?
@@ -102,9 +91,14 @@ final class LayoutTabDropTarget: TabDropTargetProviding {
     }
 
     /// When the pane edge under a resting pointer arms its split; nil when none is pending.
-    var dwellDeadline: CFTimeInterval? { touched?.tabDragDwellDeadline }
+    var dwellDeadline: CFTimeInterval? { preview.dwellDeadline }
 
     func dropHitTest(screenPoint: CGPoint, payload: TabDragPayload) -> TabDropProposal? {
+        if case .tab = payload, let target = window?.emptyDockTarget(atScreen: screenPoint) {
+            preview.show(target.page)
+            return TabDropProposal(kind: .workspace(id: target.workspaceID), highlightFrame: target.frame)
+        }
+        preview.leaveDock()
         // A terminal tab's own pane: the facing edge of the pane beside it joins that pane (bonsplit, #22287).
         let source = window?.content(atScreen: screenPoint)?.panes.values.first { $0.pane.tabs.contains { $0.id == payload.dragID && $0.kind == .pty } }
         return proposal(screenPoint: screenPoint, dragKey: payload.dragID, joinsFrom: source?.layoutPaneID) {
@@ -129,33 +123,13 @@ final class LayoutTabDropTarget: TabDropTargetProviding {
     private func proposal(screenPoint: CGPoint, dragKey: String, joinsFrom: LayoutPaneID? = nil,
                           ownPlace: (PaneController) -> (index: Int, group: String?)?) -> TabDropProposal? {
         // The workspace under the point: with `sidebar.multiView`, one shown beside the focused one takes its drops.
-        guard let content = window?.content(atScreen: screenPoint), case let layout = content.layoutView, let nsWindow = layout.window,
-              !layout.bounds.isEmpty else { return nil }
-        let local = layout.convert(nsWindow.convertPoint(fromScreen: screenPoint), from: nil)
-        let inside = layout.bounds.insetBy(dx: 0.5, dy: 0.5)
-        let clamped = CGPoint(x: min(max(local.x, inside.minX), inside.maxX), y: min(max(local.y, inside.minY), inside.maxY))
-        let windowPoint = layout.convert(clamped, to: nil)
-        if touched !== layout { touched?.cancelTabDrag() }
-        touched = layout
-        guard let target = layout.updateTabDrag(LayoutTabID(dragKey), locationInWindow: windowPoint, removing: removingPane,
-                                                joinsFrom: joinsFrom, edgeDwell: DragTunables.splitDwell.value) else {
-            return nil
-        }
-        // The ghost lands on the rect the layout's preview shows (R47).
-        let preview = layout.tabDragHighlightOnScreen ?? CGRect(origin: screenPoint, size: .zero).insetBy(dx: -1, dy: -1)
-        switch target {
-        case .pane(let pane, .center):
+        guard let content = window?.content(atScreen: screenPoint) else { return nil }
+        return preview.proposal(in: content.layoutView, screenPoint: screenPoint, dragKey: dragKey,
+                                removingPane: removingPane, joinsFrom: joinsFrom) { pane, frame in
             guard let controller = content.panes[pane] else { return nil }
             let own = ownPlace(controller) ?? (controller.pane.tabs.count, nil)
             return TabDropProposal(kind: .strip(stripID: controller.stripModel.stripID, index: own.index, groupID: own.group),
-                                   highlightFrame: preview)
-        case .pane(let pane, let zone):
-            guard let edge = zone.edge else { return nil }
-            return TabDropProposal(kind: .newSplit(paneID: pane.rawValue, edge: edge), highlightFrame: preview)
-        case .newColumn(let screen, let after):
-            return TabDropProposal(kind: .newColumn(screenID: screen.rawValue, afterColumnID: after?.rawValue), highlightFrame: preview)
-        case .newDock(let screen, let edge):
-            return TabDropProposal(kind: .newDock(screenID: screen.rawValue, edge: edge.rawValue), highlightFrame: preview)
+                                   highlightFrame: frame)
         }
     }
 
@@ -163,25 +137,12 @@ final class LayoutTabDropTarget: TabDropTargetProviding {
     /// overlay, so one outline moves between pane zones and strip slots.
     func outline(screenRect: CGRect) {
         guard let layout = window?.content(atScreen: CGPoint(x: screenRect.midX, y: screenRect.midY))?.layoutView else { return }
-        if touched !== layout { touched?.cancelTabDrag() }
-        touched = layout
-        layout.showTabDragOutline(screenRect: screenRect)
+        preview.outline(screenRect, in: layout)
     }
 
-    /// Hides the preview of a zone the drag cannot take (it draws nothing).
-    func hideOutline() {
-        touched?.hideTabDragHighlight()
-    }
-
-    /// Labels the layout's preview: the stay note.
-    func note(_ text: String, refused: Bool) {
-        touched?.setTabDragNote(text, refused: refused)
-    }
-
-    func dropExited() {
-        touched?.cancelTabDrag()
-        touched = nil
-    }
+    func hideOutline() { preview.hideOutline() }
+    func note(_ text: String, refused: Bool) { preview.note(text, refused: refused) }
+    func dropExited() { preview.dropExited() }
 
     @discardableResult
     func dropEnded(committed: TabDropProposal?) -> (@MainActor (Bool) -> Void)? {
@@ -190,12 +151,11 @@ final class LayoutTabDropTarget: TabDropTargetProviding {
     }
 }
 
-extension TabDragPayload {
-    /// Tab or group id, for surfaces that key a drag by one string.
-    var dragID: String {
-        switch self {
-        case .tab(let id, _, _): id
-        case .tabGroup(let id, _, _, _): id
-        }
+extension WindowController {
+    /// An empty Dock hides its layout. Its page accepts the first tab anywhere, including over the buttons.
+    func emptyDockTarget(atScreen point: CGPoint) -> (page: DockEmptyView, workspaceID: String, frame: CGRect)? {
+        guard let content = content(atScreen: point), let page = content.contentView.emptyView as? DockEmptyView,
+              let frame = page.dropFrame(atScreen: point) else { return nil }
+        return (page, content.workspace.id, frame)
     }
 }

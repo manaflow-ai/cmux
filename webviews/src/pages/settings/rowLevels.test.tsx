@@ -95,19 +95,20 @@ test("Phase 1 parity rows render on General, Updates, and Appearance", async () 
   page = await renderPage({ path: "/settings/general" });
   expect(page.container.querySelector('[data-row-key="updates.showFeatureTips"]')).not.toBeNull();
 
-  // Appearance: unified Text and Density card (Crafted Rows stepped rail + segmented density), inline accent swatches, Transparency thumbnails, Open theme file button, and visual Background shelf + expandable library
+  // Appearance: unified Text and Density card (Crafted Rows stepped rail + segmented density), inline accent swatches, Open theme file button, and visual Background shelf + expandable library
   page.unmount();
   page = await renderPage({ path: "/settings/appearance" });
   const textDensityGroup = page.container.querySelector('[data-group="appearance.text-density"]')!;
   expect(textDensityGroup.querySelector('[data-card="textSize"]')).not.toBeNull();
-  expect(textDensityGroup.querySelector(".crafted-step-rail")).not.toBeNull();
+  expect(textDensityGroup.querySelector(".ui-size-rail")).not.toBeNull();
   expect(textDensityGroup.querySelector(".crafted-seg")).not.toBeNull();
   expect(textDensityGroup.querySelector('[data-row-key="appearance.appFont"]')).not.toBeNull();
   expect(page.container.querySelector("[data-mode-select]")).not.toBeNull();
   expect(page.container.querySelector("[data-mode-select] .swatch-mini")).not.toBeNull();
   expect(page.container.querySelector("[data-accent-swatches]")).not.toBeNull();
   expect(page.container.querySelector('[data-accent-option="art"]')).toBeNull();
-  expect(page.container.querySelector("[data-transparency-picker]")).not.toBeNull();
+  // Appearance omits Liquid Glass from its layout.
+  expect(page.container.querySelector("[data-transparency-picker]")).toBeNull();
   expect(page.container.querySelector("[data-theme-file-open]")?.textContent).toBe("Open Ghostty config");
   const bgGroup = page.container.querySelector('[data-group="appearance.wallpaper"]')!;
   expect(bgGroup.querySelector('[data-card="backgroundShelf"]')).not.toBeNull();

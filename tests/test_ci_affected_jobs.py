@@ -374,18 +374,19 @@ class ResultKeys(unittest.TestCase):
 
 def built_crates(tree, root: str) -> set[str]:
     """The crate directories `cargo test -p ROOT` (default features) builds: normal and build dependencies of every
-    crate, dev-dependencies of ROOT only, an optional one only when the depending crate's defaults turn it on.
+    crate, dev-dependencies of ROOT only, an optional one only when what the edge asks for turns it on: the depending
+    crate's defaults (unless the edge says `default-features = false`) and the edge's own `features = [...]`.
     Walked here, not through tested_crate_inputs, so the test does not check the router against itself."""
     import tomllib
     shared = tomllib.loads(tree.text(f"{verdict.WORKSPACE}/Cargo.toml")).get("workspace", {}).get("dependencies", {})
-    seen, queue = set(), [root]
+    seen, queue = set(), [(root, frozenset(), True)]
     while queue:
-        crate = queue.pop()
-        if crate in seen or not tree.is_file(f"{crate}/Cargo.toml"):
+        edge = crate, features, default = queue.pop()
+        if edge in seen or not tree.is_file(f"{crate}/Cargo.toml"):
             continue
-        seen.add(crate)
+        seen.add(edge)
         manifest = tomllib.loads(tree.text(f"{crate}/Cargo.toml"))
-        on = verdict._default_optional(manifest)
+        on = verdict._enabled(manifest, features, default)[0]
         kinds = [k for k in verdict.DEPENDENCY_TABLES if crate == root or k != "dev-dependencies"]
         tables = [manifest.get(k, {}) for k in kinds]
         tables += [target.get(k, {}) for target in manifest.get("target", {}).values() for k in kinds]
@@ -393,11 +394,16 @@ def built_crates(tree, root: str) -> set[str]:
             for name, spec in table.items():
                 if not isinstance(spec, dict) or (spec.get("optional") and name not in on):
                     continue
+                asked, wants_default = frozenset(spec.get("features", [])), spec.get("default-features", True)
                 if "path" in spec:
-                    queue.append(posixpath.normpath(posixpath.join(crate, spec["path"])))
+                    queue.append((posixpath.normpath(posixpath.join(crate, spec["path"])), asked, wants_default))
                 elif spec.get("workspace") and isinstance(shared.get(name), dict) and "path" in shared[name]:
-                    queue.append(posixpath.normpath(posixpath.join(verdict.WORKSPACE, shared[name]["path"])))
-    return seen
+                    # cargo: a member can turn on the defaults its workspace entry turns off, never the reverse
+                    entry = shared[name]
+                    wants_default = entry.get("default-features", True) or spec.get("default-features") is True
+                    queue.append((posixpath.normpath(posixpath.join(verdict.WORKSPACE, entry["path"])),
+                                  asked | frozenset(entry.get("features", [])), wants_default))
+    return {crate for crate, _, _ in seen}
 
 
 def built_source(source: str, built: set[str], root: str) -> bool:

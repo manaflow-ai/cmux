@@ -56,11 +56,7 @@ const promptTails = new WeakMap<readonly AcpmuxRow[], { boundary: number; foundP
 /// its id. In a long chat nearly every thought chunk and tool call lands there (the default arm,
 /// fold shut), and each one drew the whole pane for a row nobody sees. Opening the fold draws the
 /// rows from the pane's newest snapshot (each bypass's store hands it over).
-export function hiddenUnderFold(
-  rows: readonly AcpmuxRow[],
-  index: number,
-  previous?: readonly AcpmuxRow[],
-): boolean {
+export function hiddenUnderFold(rows: readonly AcpmuxRow[], index: number, previous?: readonly AcpmuxRow[]): boolean {
   const row = rows[index];
   if (!shownUnderFold || !row || shownUnderFold.has(row.id)) return false;
   let tail = promptTails.get(rows);

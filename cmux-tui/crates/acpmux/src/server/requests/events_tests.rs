@@ -788,3 +788,104 @@ fn the_newest_page_asked_past_the_end_holds_to_the_logs_last_record() {
     }
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// Immutable historical pages (`beforeSeq <= lastSeq` and `turns` with `cursor <= lastSeq`) stay
+/// cached in `PageReplies` as new records append at the tail (updating `lastSeq` in the reply),
+/// while tail pages and `promptIndex` still invalidate on tail appends.
+#[test]
+fn historical_pages_stay_cached_while_tail_grows_and_refresh_last_seq() {
+    let (root, hub) = chat_of(24);
+    let session = hub.resolve("c").unwrap();
+    let initial_last = session.read_meta(|m| m.last_seq);
+    assert!(initial_last >= 20, "expected >= 20 initial records, got {initial_last}");
+    let bound = initial_last - 6;
+
+    // 1. Prime historical `beforeSeq` page and historical `turns` window strictly before `last`.
+    let hist_ask = json!({
+        "sessionId": "c",
+        "beforeSeq": bound,
+        "limit": 10,
+        "maxBytes": 131_072,
+        "kinds": ["transcript"],
+    });
+    let first_hist = handle(&hub, method::MUX_EVENTS, &hist_ask, None).unwrap();
+    assert_eq!(first_hist["lastSeq"], json!(initial_last));
+    let hist_through = first_hist["pageThrough"].clone();
+    let hist_events = first_hist["events"].clone();
+
+    let turns_ask = json!({
+        "sessionId": "c",
+        "turns": 2,
+        "cursor": format!("w1.{bound}"),
+        "limit": 100,
+        "maxBytes": 131_072,
+        "kinds": ["transcript"],
+    });
+    let first_turns = handle(&hub, method::MUX_EVENTS, &turns_ask, None).unwrap();
+    assert_eq!(first_turns["lastSeq"], json!(initial_last));
+    let turns_events = first_turns["events"].clone();
+
+    // Also prime a tail page (`beforeSeq: u64::MAX`) and a `promptIndex` page.
+    let tail_ask = newest_transcript_page();
+    let first_tail = handle(&hub, method::MUX_EVENTS, &tail_ask, None).unwrap();
+    assert_eq!(first_tail["lastSeq"], json!(initial_last));
+
+    let index_ask = json!({
+        "sessionId": "c",
+        "promptIndex": true,
+        "beforeSeq": bound,
+        "limit": 10,
+        "maxBytes": 131_072,
+    });
+    let _ = handle(&hub, method::MUX_EVENTS, &index_ask, None).unwrap();
+
+    // 2. Append new records at the tail (same log_stamp, higher lastSeq).
+    for i in 1..=5u64 {
+        hub.append(
+            &session,
+            "in",
+            "agent_message_chunk",
+            json!({
+                "jsonrpc": "2.0",
+                "method": method::SESSION_UPDATE,
+                "params": {
+                    "sessionId": "c",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": format!("tail {i}")}
+                    }
+                }
+            }),
+        );
+    }
+    let grown_last = session.read_meta(|m| m.last_seq);
+    assert_eq!(grown_last, initial_last + 5);
+
+    // 3. Historical `beforeSeq` and `cursor` pages MUST hit cache with 0 parsed lines and refreshed `lastSeq`.
+    let parsed_before = crate::store::PARSED_LINES.with(|n| n.get());
+    let second_hist = handle(&hub, method::MUX_EVENTS, &hist_ask, None).unwrap();
+    let parsed_after_hist = crate::store::PARSED_LINES.with(|n| n.get());
+    assert_eq!(
+        parsed_after_hist, parsed_before,
+        "historical beforeSeq page must hit PageReplies without re-scanning the log"
+    );
+    assert_eq!(second_hist["events"], hist_events);
+    assert_eq!(second_hist["pageThrough"], hist_through);
+    assert_eq!(second_hist["lastSeq"], json!(grown_last));
+
+    let second_turns = handle(&hub, method::MUX_EVENTS, &turns_ask, None).unwrap();
+    let parsed_after_turns = crate::store::PARSED_LINES.with(|n| n.get());
+    assert_eq!(
+        parsed_after_turns, parsed_after_hist,
+        "historical cursor turn window must hit PageReplies without re-scanning the log"
+    );
+    assert_eq!(second_turns["events"], turns_events);
+    assert_eq!(second_turns["lastSeq"], json!(grown_last));
+
+    // 4. Tail page MUST invalidate and include the newly appended records.
+    let second_tail = handle(&hub, method::MUX_EVENTS, &tail_ask, None).unwrap();
+    assert_eq!(second_tail["lastSeq"], json!(grown_last));
+    assert_eq!(*seqs(&second_tail).last().unwrap(), grown_last);
+
+    let _ = std::fs::remove_dir_all(root);
+}

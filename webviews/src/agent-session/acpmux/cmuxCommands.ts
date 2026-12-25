@@ -268,9 +268,37 @@ export function mergedCommands(
   return merged;
 }
 
+const WHITESPACE_CHAR_RE = /\s/;
+
 export function commandArgs(text: string, command: SlashCommand): string | undefined {
-  const match = new RegExp(`^\\/${escapeRegExp(command.name)}(?:\\s+(.*))?$`, "is").exec(text.trim());
-  return match ? (match[1]?.trim() ?? "") : undefined;
+  const trimmed = text.trim();
+  const name = command.name;
+  const end = 1 + name.length;
+  if (trimmed.length < end || trimmed.charCodeAt(0) !== 47) return undefined;
+  for (let i = 0; i < name.length; i += 1) {
+    const a = trimmed.charCodeAt(1 + i);
+    const b = name.charCodeAt(i);
+    if (a === b) continue;
+    if (a >= 128 || b >= 128) {
+      if (trimmed.slice(1, end).toLowerCase() !== name.toLowerCase()) return undefined;
+      break;
+    }
+    const al = a >= 65 && a <= 90 ? a | 32 : a;
+    const bl = b >= 65 && b <= 90 ? b | 32 : b;
+    if (al !== bl) return undefined;
+  }
+  if (trimmed.length === end) return "";
+  const sep = trimmed.charCodeAt(end);
+  const isSpace =
+    sep === 32 ||
+    sep === 9 ||
+    sep === 10 ||
+    sep === 13 ||
+    sep === 11 ||
+    sep === 12 ||
+    (sep >= 128 && WHITESPACE_CHAR_RE.test(trimmed[end]!));
+  if (!isSpace) return undefined;
+  return trimmed.slice(end + 1).trim();
 }
 
 export type HarnessTarget = { id: string; name: string };
@@ -333,10 +361,6 @@ export function resolveHarnessTarget(
   return targets.find(
     (target) => target.id.toLocaleLowerCase() === needle || target.name.toLocaleLowerCase() === needle,
   );
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /** Recognition is independent of menu availability: a disabled cmux command still belongs to cmux. */

@@ -35,7 +35,7 @@ const TOOLS: [(&str, &str); 2] = [
     ),
     (
         "browser-use",
-        "The person wrote @browser-use: do this in the cmux browser (the cmux-browser skill, or `cmux browser` in your shell), not in a separate or headless browser.",
+        "The person wrote @browser-use: do this in the cmux browser with the browser REPL (`browser_repl_eval` of the cmux tools; the cmux-browser skill): `tabs.list({ all: true })` lists the person's open tabs and splits, signed-in ones too, and `tabs.use(id)` drives one in place with the agent cursor. Not in a separate or headless browser.",
     ),
 ];
 

@@ -5,7 +5,9 @@ Moved here from the root CLAUDE.md on 2026-11-19 (docs audit); the root keeps a 
 - Before committing, setup or a native build, [choose scoped verification](../../cmux-testing/references/local-vs-ci-validation.md).
   Start with `python3 scripts/verify-local.py`; docs and portable tooling need no app build.
   Run repository commands only in a [trusted checkout](../../../docs/contributor-verification.md#trust-boundary),
-  including `verify-local.py --help`, `--list` and `--repo`. Push does not run checks for you.
+  including `verify-local.py --help`, `--list` and `--repo`. A contributor without a checkout uses the
+  [CI-only contributor path](../../../docs/contributor-verification.md#ci-only-contributors). An executed CI check
+  does not need a duplicate local receipt; inspect the actual results.
 - **Web lints before every commit and push.** A change to `webviews/` or `web/` runs
   `scripts/web-lint.sh` (the pre-push hook enforces it) and fixes every error; never push
   with a lint failure, because a base lint red skips the CI tests after it. Commands, skip

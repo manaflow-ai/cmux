@@ -373,20 +373,19 @@ export function IntegrationsHubCard() {
   const [connectionsSignal, setConnectionsSignal] = useState(0);
   const refresh = useCallback(async () => {
     setState(await store.runHub({ action: "refresh" }));
-  }, [store]);
+  }, [store, setState]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
   const run = useCallback<Run>(
-    async (gesture) => {
+    (gesture) => {
       setBusy(true);
-      try {
-        setState(await store.runHub(gesture));
-      } finally {
-        setBusy(false);
-      }
+      return store
+        .runHub(gesture)
+        .then(setState)
+        .finally(() => setBusy(false));
     },
-    [store],
+    [store, setState],
   );
   const overview = state?.overview ?? null;
   const ready = overview?.ok === true && overview.available ? overview : null;

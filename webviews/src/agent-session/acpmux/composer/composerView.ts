@@ -30,6 +30,7 @@ const TURN_LIVE = [
   "turnTokens",
   "turnTokenSplit",
   "turnStartedAtMs",
+  "turnModelHeardAtMs",
   "turnsEnded",
   "subagentViews",
   "subagentProgress",

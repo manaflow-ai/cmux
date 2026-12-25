@@ -167,6 +167,12 @@ impl Hub {
     /// again ([`Hub::subagent_notices_sweep`]).
     pub(super) fn subagents_running(&self, session: &Session, count: usize) {
         self.append(session, "mux", super::views::SUBAGENTS_RUNNING, json!({"count": count}));
+        if count == 0 && session.turn().is_some() {
+            // The last running subagent finished: refresh the stalled-turn clock from now and
+            // wake the reaper so the nearer period counts cleanly from child completion.
+            self.heard_now(session);
+            self.idle_wake.notify_one();
+        }
         self.subagent_notices_sweep(session);
     }
 

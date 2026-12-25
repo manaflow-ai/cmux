@@ -206,8 +206,8 @@ pub fn redact_for_remote(inventory: &mut ContextInventory) {
 /// Build an inventory from the latest harness report and cmux-owned state.
 pub fn inventory(meta: &SessionMeta, cfg: &Config) -> ContextInventory {
     let mut parts = Vec::new();
-    let breakdown = meta.context_breakdown.as_deref();
-    if let Some(breakdown) = breakdown {
+    let breakdown = meta.context_breakdown.as_ref().map(crate::store::CompactJson::to_value);
+    if let Some(breakdown) = breakdown.as_ref() {
         push_breakdown(&mut parts, breakdown);
     }
     let project_key = crate::config::ContextOverrides::project_key(&meta.cwd);
@@ -249,6 +249,7 @@ pub fn inventory(meta: &SessionMeta, cfg: &Config) -> ContextInventory {
         });
     }
     let provider_total_tokens = breakdown
+        .as_ref()
         .and_then(|v| v.get("totalTokens").and_then(Value::as_u64))
         .or_else(|| meta.usage.as_ref().and_then(|v| v.get("used")).and_then(Value::as_u64));
     // Category rows and their memory/tool/skill detail rows overlap. Never sum them.
@@ -259,6 +260,7 @@ pub fn inventory(meta: &SessionMeta, cfg: &Config) -> ContextInventory {
         .sum();
     let total_tokens = provider_total_tokens.unwrap_or(cmux_tokens);
     let max_tokens = breakdown
+        .as_ref()
         .and_then(|v| v.get("maxTokens").and_then(Value::as_u64))
         .or_else(|| meta.usage.as_ref().and_then(|v| v.get("size")).and_then(Value::as_u64));
     ContextInventory {
@@ -269,7 +271,8 @@ pub fn inventory(meta: &SessionMeta, cfg: &Config) -> ContextInventory {
         max_tokens,
         can_edit_overrides: true,
         overrides: ContextOverrideView {
-            default_text: Some(crate::agent_tools::CONCURRENT_WORK_RULE.into()),
+            default_text: (!crate::agent_tools::CONCURRENT_WORK_RULE.is_empty())
+                .then(|| crate::agent_tools::CONCURRENT_WORK_RULE.into()),
             user,
             project,
             project_key: project_key.clone(),
@@ -657,10 +660,11 @@ pub fn snapshot_with(
     remote_origin: bool,
     auto: bool,
 ) -> Vec<ContextPart> {
+    let default_rule = family_for_folder(cfg, harness) != "antigravity";
     let guidance = crate::agent_guidance::for_session(cfg, harness, remote_origin);
     let card = crate::agent_card::for_session(cfg, harness, cwd, remote_origin, auto);
     let on = |channel: &str| {
-        let mut parts = snapshot_on(cfg, cwd, channel);
+        let mut parts = snapshot_on_with(cfg, cwd, channel, default_rule);
         parts.extend(guidance.clone().map(|t| guidance_part_on(t, channel)));
         parts.extend(card.clone().map(|t| crate::agent_card::part_on(t, channel)));
         parts
@@ -717,10 +721,17 @@ pub fn snapshot(cfg: &Config, cwd: &Path) -> Vec<ContextPart> {
 }
 
 fn snapshot_on(cfg: &Config, cwd: &Path, channel: &str) -> Vec<ContextPart> {
-    let (scope, text) = cfg
-        .context_overrides
-        .for_project(cwd)
-        .unwrap_or(("default", crate::agent_tools::CONCURRENT_WORK_RULE));
+    snapshot_on_with(cfg, cwd, channel, true)
+}
+
+fn snapshot_on_with(
+    cfg: &Config,
+    cwd: &Path,
+    channel: &str,
+    include_default: bool,
+) -> Vec<ContextPart> {
+    let default_rule = if include_default { crate::agent_tools::CONCURRENT_WORK_RULE } else { "" };
+    let (scope, text) = cfg.context_overrides.for_project(cwd).unwrap_or(("default", default_rule));
     let whose = match scope {
         "project" => "Project guidance",
         "user" => "User guidance",

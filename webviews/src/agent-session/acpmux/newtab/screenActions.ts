@@ -1,6 +1,7 @@
 // The new tab screen's actions as host requests (plans/cmux-next/new-tab.md section 5). An agent
 // row starts the chat in this page; everything else asks the host to replace the tab.
 import type { AllChatsPage } from "./allChatsListModel";
+import type { ComposerAttachment } from "../attachments";
 import type { NewTabOpenHow, NewTabScreenActions } from "./NewTabScreen";
 import { savedEnvironmentHost } from "../environments";
 import { cloudMachineForRegistry } from "../cloudMachines";
@@ -24,7 +25,7 @@ export function newTabScreenActions(deps: {
   /// the host named. Never the inherited folder: a fresh workspace's page sits at `~` (cx-nn3e).
   chatCwd?: string;
   /// The page leaves the new tab screen (it becomes a chat).
-  leave(): void;
+  leave(sent?: { text: string; attachments: ComposerAttachment[] }): void;
   selectSession(sessionId: string): void;
   showAllChats(): void;
   /// Runs a shell mode command in the chat the page becomes, in `cwd` (shell/shellRuns.ts).
@@ -117,7 +118,7 @@ export function newTabScreenActions(deps: {
                   const accepted = () => {
                     if (taken || !current()) return;
                     taken = true;
-                    deps.leave();
+                    deps.leave({ text, attachments: attachments ?? [] });
                   };
                   // Until acpmux takes it, a failed send preflight still belongs to this field.
                   await callNative("chat.send", { ...message, expectedSessionId: started, accepted });
@@ -135,7 +136,7 @@ export function newTabScreenActions(deps: {
           // page becomes that chat at once, never after the start: a busy daemon can take a minute
           // and a half to give a harness session (Leo 2026-10-30: "I tshouldn't matter if
           // my computer is loaded" / "I should be always able to satrt new chats").
-          if (asks) deps.leave();
+          if (asks) deps.leave({ text, attachments: attachments ?? [] });
           const accepted = opened.then((started) => {
             if (!current()) throw startCancelled();
             if (started) {

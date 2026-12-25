@@ -138,8 +138,8 @@ impl Hub {
         session: &crate::hub::Session,
         e: &crate::store::EventRecord,
         turn_id: &str,
-    ) -> Option<Value> {
-        let mut queued = self.queued_copy(session, &e.msg, turn_id)?;
+    ) -> Result<Option<Value>, crate::rpc::RpcError> {
+        let Some(mut queued) = self.queued_copy(session, &e.msg, turn_id)? else { return Ok(None) };
         let control = Control::from_recorded(e.msg.get("control").and_then(Value::as_str));
         let sender = self.restored_phone(&e.msg, control, e.at);
         crate::surge_triage::set_key(
@@ -147,7 +147,7 @@ impl Hub {
             KEY,
             self.phone_record(control, sender.as_deref()),
         );
-        Some(queued)
+        Ok(Some(queued))
     }
 
     /// The device a Local Retry recorded before [`KEY`] runs for: the credential `id` it recorded

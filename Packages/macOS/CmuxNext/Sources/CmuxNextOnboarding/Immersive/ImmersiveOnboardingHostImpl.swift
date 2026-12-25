@@ -21,7 +21,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     var didSplitTerminalForTour = false
     var didSendTerminalWelcome = false
     var didOpenComputerUseTab = false
-    var didSetupCheckoutApiLayout = false
+    var didSetupCheckoutApiLayout = false; var beat4JumpRequested = false
     var didSendCheckoutApiTerminal = false
     var splashPreStaged = false
     var beat1ReplayStartedDuringZoom = false
@@ -140,7 +140,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         apiReplayTask?.cancel()
         apiReplayTask = nil
         jumpWatchTask?.cancel()
-        jumpWatchTask = nil
+        jumpWatchTask = nil; beat4JumpRequested = false
         shortcutTask?.cancel()
         shortcutTask = nil
         urlWatchTask?.cancel()
@@ -429,7 +429,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         restoreSettingsTask = nil
     }
 
-    func applyTourSidebarFilter(showSplashShowcase: Bool = false) {
+    func applyTourSidebarFilter(showSplashShowcase: Bool = false, first: String? = nil) {
         let summaries = adapter.allWorkspaceSummaries()
         var demoIDs = Set<String>()
         var seenNames = Set<String>()
@@ -453,11 +453,11 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
             }
         }
         guard !demoIDs.isEmpty else { return }
-        adapter.setSidebarVisibleWorkspaceIDs(demoIDs)
+        adapter.setSidebarVisibleWorkspaceIDs(demoIDs, first: first)
     }
 
     func clearTourSidebarFilter() {
-        adapter.setSidebarVisibleWorkspaceIDs(nil)
+        adapter.setSidebarVisibleWorkspaceIDs(nil, first: nil)
     }
 
     public func setOnboardingActionLock(
@@ -468,7 +468,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         adapter.setActionLock(
             active: active,
             allowedActionIDs: allowedActionIDs,
-            isInternalAllowed: { [weak self] in self?.allowingInternalAction == true },
+            isInternalAllowed: { [weak self] in self?.allowingInternalAction == true || OnboardingWindowLock.allowsExternalWindowAction(featuredWindow: self?.adapter.realAppWindow()) },
             onBlocked: onBlockedAction
         )
     }

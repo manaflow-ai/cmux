@@ -6,6 +6,7 @@ import { menuStyleV2 } from "../ui/menuStyleV2.experiment";
 import { menuRowStates } from "../ui/menuRowStates.experiment";
 import { trayFoldHeadLook } from "../agent-session/acpmux/subagents/trayFoldHead.experiment";
 import { jumpUpButton } from "../agent-session/acpmux/jumpUp.experiment";
+import { fileKindIcon } from "../agent-session/acpmux/chips/fileKindIcon.experiment";
 
 afterEach(() => setExperimentSwitches({}));
 
@@ -91,6 +92,19 @@ describe("Settings switches pick experiment arms", () => {
     expect(settingArms()).toEqual({});
     expect(experimentArm(jumpUpButton, { overrides: {}, stored: {} })).toBe("off");
     expect(switchFor("jump-up")).toBe("jumpUp");
+  });
+
+  test("Settings > Advanced > Experiments > File Language Icons turns on lang-brand, off by default", () => {
+    expect(experimentArm(fileKindIcon, { overrides: {}, stored: {} })).toBe("typed");
+    setExperimentSwitches({ fileLanguageIcons: true });
+    expect(settingArms()).toEqual({ "file-kind-icon": "lang-brand" });
+    expect(experimentArm(fileKindIcon, { overrides: {}, stored: {} })).toBe("lang-brand");
+    // The gallery's override still wins over the switch.
+    expect(experimentArm(fileKindIcon, { overrides: { "file-kind-icon": "lang-mono" }, stored: {} })).toBe("lang-mono");
+    setExperimentSwitches({ fileLanguageIcons: false });
+    expect(settingArms()).toEqual({});
+    expect(experimentArm(fileKindIcon, { overrides: {}, stored: {} })).toBe("typed");
+    expect(switchFor("file-kind-icon")).toBe("fileLanguageIcons");
   });
 
   test("each menu experiment has one switch", () => {

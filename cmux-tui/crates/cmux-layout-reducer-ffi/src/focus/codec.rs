@@ -302,5 +302,5 @@ pub(crate) unsafe fn decode_topology(
             siblings,
         });
     }
-    Ok(Topology::new(s.get(topology.workspace)?, out_panes, screens))
+    Ok(Topology::from_parts_unindexed(s.get(topology.workspace)?, out_panes, screens))
 }

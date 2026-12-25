@@ -1,7 +1,6 @@
-// The place control (App.tsx `placeControl`: Local, Cloud, Auto) in a started chat's composer, beside its
-// model and mode switches. It used to reach only the location strip, which shows before the first send,
-// so a started chat had no way to turn AutoCloud on or off (Leo: "remember we need to be able to toggle a
-// chat on and off of autocloud"; leo-workspace#15226 readback, 1 of 7).
+// The composer has no Local/Cloud place picker, even when Cloud feature flags are enabled.
+// Leo: "austin's dev build also had a thing in the composer: local/cloud. but that picker i thought we removed it.
+// we should remove it. even if cloud is feature flagged we decieded against that design"
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -12,6 +11,8 @@ import { settleReact } from "../../../test/support/domTeardown";
 const { createRoot } = await importWithDom(() => import("react-dom/client"));
 const { Composer } = await importWithDom(() => import("./Composer"));
 const { assistant, chat, user } = await importWithDom(() => import("../../gallery/fixtures/acpmux"));
+const { resetHeaderStateForTests, setHeaderState } = await importWithDom(() => import("./header/headerState"));
+const { setExperimentSwitches } = await importWithDom(() => import("../../experiments/switches"));
 
 const KEYS = [
   "window",
@@ -37,6 +38,8 @@ afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
   await settleReact();
+  resetHeaderStateForTests();
+  setExperimentSwitches({});
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -65,28 +68,17 @@ async function draw(snapshot: ReturnType<typeof chat>): Promise<HTMLElement> {
   const container = dom.window.document.getElementById("root") as unknown as HTMLElement;
   root = createRoot(container);
   await act(async () => {
-    root!.render(
-      <Composer
-        snapshot={snapshot}
-        chips={Chips}
-        placeControl={<span data-test-place="" />}
-        onSend={() => true}
-        onStop={() => undefined}
-      />,
-    );
+    root!.render(<Composer snapshot={snapshot} chips={Chips} onSend={() => true} onStop={() => undefined} />);
   });
   return container;
 }
 
-test("a started chat draws its place control once, after its model and mode chips", async () => {
+test("a started chat composer draws no Local/Cloud place picker even with Cloud flags on", async () => {
+  setExperimentSwitches({ cloudRelease: true, cloudToggle: true });
+  setHeaderState({ place: { mode: "local", at: "local", modes: ["local", "cloud", "auto"] } });
   const page = await draw(chat([user("Add retries", 2), assistant("Done.", 1)]));
-  const places = page.querySelectorAll("[data-test-place]");
-  expect(places.length).toBe(1);
-  const chips = page.querySelector("[data-test-chips]")!;
-  expect(chips.compareDocumentPosition(places[0]!) & 4).toBe(4);
-});
-
-test("a new chat does not draw the started chat's place control", async () => {
-  const page = await draw(chat([]));
-  expect(page.querySelectorAll("[data-test-place]").length).toBe(0);
+  expect(page.querySelector("[data-test-chips]")).not.toBeNull();
+  expect(page.querySelector('button[data-menu="Place"]')).toBeNull();
+  expect(page.querySelector(".acpmux-place-chip")).toBeNull();
+  expect(page.querySelector(".acpmux-hybrid-tri")).toBeNull();
 });

@@ -290,6 +290,10 @@ pub fn permissions(action: GithubAction) -> Value {
         GithubAction::DraftPr => {
             json!({"metadata": "read", "contents": "read", "pull_requests": "write"})
         }
+        GithubAction::PrCreate => {
+            json!({"metadata": "read", "contents": "read", "pull_requests": "write"})
+        }
+        GithubAction::Land => json!({"metadata": "read", "pull_requests": "write"}),
         // A token's set is its own (`asked_permissions`); none asked is only metadata.
         GithubAction::Token => json!({"metadata": "read"}),
     }

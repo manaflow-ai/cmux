@@ -55,7 +55,8 @@ await requireBrowserLane("reasoning-own-control.test.ts", async () => {
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
       timeout: 120_000,
     });
-    await page.locator(".acpmux-chips .acpmux-model .acpmux-picker-button").waitFor();
+    // `:visible`: New Tab keeps the pane's dock composer, its own model button, beside the card's.
+    await page.locator(".acpmux-chips .acpmux-model .acpmux-picker-button:visible").first().waitFor();
     await page.evaluate(() => document.fonts.ready);
     return page;
   };
@@ -70,28 +71,31 @@ await requireBrowserLane("reasoning-own-control.test.ts", async () => {
   // `inline`: the caller picks model and effort together (New Tab and a live chat), so the running
   // model's effort is a side dropdown beside its row (#27948) and the menu has no Effort row. A new
   // chat's composer keeps the Effort row.
-  const cases: [string, string, string, boolean][] = [
-    ["New Tab", "agent-pane.new-tab", "reasoning-chip", true],
-    ["new chat", "agent-pane.composer", "new-chat-reasoning", false],
-    ["live chat", "agent-pane.composer-row", "claude-auto", true],
+  // `root`: the composer whose row is read; the New Tab stage also lays out the pane's dock composer.
+  const cases: [string, string, string, boolean, string][] = [
+    ["New Tab", "agent-pane.new-tab", "reasoning-chip", true, ".nt-foot"],
+    ["new chat", "agent-pane.composer", "new-chat-reasoning", false, "body"],
+    ["live chat", "agent-pane.composer-row", "claude-auto", true, "body"],
   ];
-  for (const [where, entry, variant, inline] of cases)
+  for (const [where, entry, variant, inline, root] of cases)
     for (const width of [760, 400, 300]) {
+      // `:visible`: New Tab keeps a premounted chat view laid out of the page (an <Activity mode="hidden">).
+      const MODEL_BUTTON = `${root} .acpmux-chips .acpmux-model .acpmux-picker-button:visible`;
       test(`${where} at ${width} px: one model button names the effort; no separate Reasoning control`, async () => {
         const page = await open(entry, variant, width);
-        expect(await page.locator(".acpmux-effort, .acpmux-effort-menu, .acpmux-fast").count()).toBe(0);
-        expect(await page.getByRole("button", { name: /^(Effort|Reasoning)$/ }).count()).toBe(0);
-        expect(await page.getByRole("button", { name: "Model", exact: true }).count()).toBe(1);
-        const face = await page.locator(".acpmux-chips .acpmux-model .acpmux-picker-button").innerText();
+        expect(await page.locator(".acpmux-effort:visible, .acpmux-effort-menu, .acpmux-fast:visible").count()).toBe(0);
+        expect(await page.locator(root).getByRole("button", { name: /^(Effort|Reasoning)$/ }).count()).toBe(0);
+        expect(await page.locator(root).getByRole("button", { name: "Model", exact: true }).count()).toBe(1);
+        const face = await page.locator(MODEL_BUTTON).innerText();
         expect(face).not.toContain("Reasoning");
         // The effort is drawn inside the button, after the model's name.
-        expect(await page.locator(".acpmux-chips .acpmux-model .acpmux-model-detail").count()).toBeGreaterThan(0);
+        expect(await page.locator(`${MODEL_BUTTON} .acpmux-model-detail`).count()).toBeGreaterThan(0);
         await page.close();
       });
 
       test(`${where} at ${width} px: the model button opens its menu, whose effort levels are live`, async () => {
         const page = await open(entry, variant, width);
-        await pressCentre(page, ".acpmux-chips .acpmux-model .acpmux-picker-button");
+        await pressCentre(page, MODEL_BUTTON);
         await page.locator(COMPACT_MODEL_MENU).first().waitFor();
         // The compact menu, not the full picker: that one is More models.
         expect(await page.locator(".acpmux-mp").count()).toBe(0);

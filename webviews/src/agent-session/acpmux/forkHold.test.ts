@@ -21,9 +21,7 @@ test("a held fork send carries the chat that owned the message before reconnect"
     });
     release();
     expect(await pending).toBe("child");
-    expect(requests).toEqual([
-      { expectedSessionId: source, harness: "codex", model: "gpt", effort: "high" },
-    ]);
+    expect(requests).toEqual([{ expectedSessionId: source, harness: "codex", model: "gpt", effort: "high" }]);
     expect(sent).toEqual([source]);
     expect(heldFork(source)).toBeUndefined();
   } finally {

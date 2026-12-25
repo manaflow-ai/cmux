@@ -14,7 +14,7 @@ import { focusRoute } from "../../../ui/focusRoute";
 import { CONNECT_STATUS_KEY, expiryStatus, type ConnectStatus } from "../../shared/connect/connectStatus";
 import { useConnectStrings } from "../../shared/connect/strings";
 import { useSignInStrings } from "../../shared/signIn/strings";
-import { useSettingsRouter, useSettingsState } from "../context";
+import { useSettingsRouter, useSettingsSelector } from "../context";
 import type { AccountsState, ConnectionEntry, ConnectionsRun } from "../ops";
 import { sectionHref } from "../router";
 
@@ -163,7 +163,7 @@ export function AllConnections({
   const strings = useConnectStrings();
   const signIn = useSignInStrings();
   const router = useSettingsRouter();
-  const accounts = useSettingsState().accounts;
+  const accounts = useSettingsSelector((state) => state.accounts);
   const rows = allConnectionRows(accounts, entries, pending);
   if (rows.length === 0) return null;
   const go = (action: NonNullable<AllConnectionsRow["action"]>) => {

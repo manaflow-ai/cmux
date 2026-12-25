@@ -74,7 +74,7 @@ public final class AgentPriorityMarks {
     /// `defaults` nil keeps the marks in memory only (tests).
     public init(defaults: UserDefaults?) {
         self.defaults = defaults
-        let saved = defaults?.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(State.self, from: $0) }
+        let saved = defaults?.data(forKey: Self.key).flatMap { try? JSONCoders.decode(State.self, from: $0) }
         state = saved ?? State()
         for (id, stamp) in state.read { readCells[id] = stamp }
     }
@@ -128,8 +128,15 @@ public final class AgentPriorityMarks {
         if placed != state.placed { state.placed = placed }
     }
 
+    /// True when any per-session mark is stored and could need pruning against the live session set.
+    public var hasStoredIDs: Bool {
+        !state.pinned.isEmpty || !state.archived.isEmpty || !state.read.isEmpty
+            || !state.snoozed.isEmpty || !state.placed.isEmpty
+    }
+
     /// Drops the marks of sessions acpmux no longer lists, so the saved marks stay small.
     public func prune(keeping ids: Set<String>) {
+        guard hasStoredIDs else { return }
         var next = state
         next.pinned.formIntersection(ids)
         next.archived.formIntersection(ids)
@@ -142,7 +149,7 @@ public final class AgentPriorityMarks {
     }
 
     private func save() {
-        guard let defaults, let data = try? JSONEncoder().encode(state) else { return }
+        guard let defaults, let data = try? JSONCoders.encode(state) else { return }
         defaults.set(data, forKey: Self.key)
     }
 }

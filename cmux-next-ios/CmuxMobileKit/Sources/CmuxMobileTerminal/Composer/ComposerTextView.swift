@@ -138,6 +138,9 @@ struct ComposerTextView: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
+            #if DEBUG
+            ComposerKeyTrace.changed(textView.text)
+            #endif
             parent.text = textView.text
             (textView as? ComposerUITextView)?.updatePlaceholder()
             textView.invalidateIntrinsicContentSize()
@@ -152,6 +155,13 @@ struct ComposerTextView: UIViewRepresentable {
 /// The terminal composer's text view: Return starts a new line.
 final class ComposerUITextView: ComposerReturnTextView {
     var focusWhenInWindow = false
+
+    #if DEBUG
+    override func insertText(_ text: String) {
+        ComposerKeyTrace.key(text)
+        super.insertText(text)
+    }
+    #endif
 
     override func didMoveToWindow() {
         super.didMoveToWindow()

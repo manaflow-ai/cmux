@@ -1,0 +1,541 @@
+{
+  "protocol": "cmux.api/1",
+  "service": "device-hub",
+  "transport": "https",
+  "methods": [
+    {
+      "name": "health",
+      "method": "GET",
+      "path": "/v1/health",
+      "auth": "none",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "auth.stack",
+      "method": "POST",
+      "path": "/v1/auth/stack",
+      "auth": "none",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "auth.device",
+      "method": "POST",
+      "path": "/v1/auth/device",
+      "auth": "none",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "auth.machine",
+      "method": "POST",
+      "path": "/v1/auth/machine",
+      "auth": "none",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "api.list",
+      "method": "GET",
+      "path": "/v1/api",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "me.get",
+      "method": "GET",
+      "path": "/v1/me",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "devices.register",
+      "method": "POST",
+      "path": "/v1/devices",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "devices.list",
+      "method": "GET",
+      "path": "/v1/devices",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "devices.rename",
+      "method": "PATCH",
+      "path": "/v1/devices/:id",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "devices.remove",
+      "method": "DELETE",
+      "path": "/v1/devices/:id",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "devices.mac-screen",
+      "method": "PUT",
+      "path": "/v1/devices/:id/mac-screen",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "devices.screen-share",
+      "method": "PUT",
+      "path": "/v1/devices/:id/screen-share",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "devices.sign-out",
+      "method": "POST",
+      "path": "/v1/devices/:id/sign-out",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "devices.share-approval",
+      "method": "POST",
+      "path": "/v1/devices/:id/share-approval",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "devices.control-approval",
+      "method": "POST",
+      "path": "/v1/devices/:id/control-approval",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "auth.device.anchor",
+      "method": "POST",
+      "path": "/v1/auth/device/anchor",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "permissions.list",
+      "method": "GET",
+      "path": "/v1/permissions",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "permissions.set",
+      "method": "PUT",
+      "path": "/v1/permissions/:hostId/:viewerId",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "sessions.list",
+      "method": "GET",
+      "path": "/v1/sessions",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "sessions.request",
+      "method": "POST",
+      "path": "/v1/sessions",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "sessions.move",
+      "method": "POST",
+      "path": "/v1/sessions/:id/move",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "sessions.decision",
+      "method": "POST",
+      "path": "/v1/sessions/:id/decision",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "sessions.reattach",
+      "method": "POST",
+      "path": "/v1/sessions/:id/reattach",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "sessions.end",
+      "method": "POST",
+      "path": "/v1/sessions/:id/end",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "sessions.ice",
+      "method": "POST",
+      "path": "/v1/sessions/:id/ice",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "relays.list",
+      "method": "GET",
+      "path": "/v1/relays",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "relays.put",
+      "method": "PUT",
+      "path": "/v1/relays/:id",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "relays.delete",
+      "method": "DELETE",
+      "path": "/v1/relays/:id",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "settings.get",
+      "method": "GET",
+      "path": "/v1/settings",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "settings.put",
+      "method": "PUT",
+      "path": "/v1/settings",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "audit.list",
+      "method": "GET",
+      "path": "/v1/audit",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "user.websocket",
+      "method": "GET",
+      "path": "/v1/user/ws",
+      "auth": "session+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "sessions.websocket",
+      "method": "GET",
+      "path": "/v1/sessions/:id/ws",
+      "auth": "ticket+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    }
+  ],
+  "events": [
+    {
+      "name": "devices.changed",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "permissions.changed",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "settings.changed",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "session.ticket",
+      "schema": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "session.revoked",
+      "schema": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
+    }
+  ]
+}

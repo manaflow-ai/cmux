@@ -130,7 +130,7 @@ jobs:
       # lease); its holder process keeps the lease until the job ends, so this stays a workflow step.
       - name: Keep Swift package builds on this owned Mac
         id: spm-root
-        if: steps.tiers.outputs.fast_tier == 'true' && contains(runner.name, '-glaeda')
+        if: steps.tiers.outputs.fast_tier == 'true' && (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))
         continue-on-error: true
         env:
           # GitHub 403s anonymous fetches from the office Macs' address: scripts/ci/github_fetch_auth.py
@@ -148,7 +148,7 @@ jobs:
       # The fast tier's warm start: the newest base seed cmux-next-fast-tier-seed.yml saved (restore only).
       - name: Compute fast-tier cache keys
         id: fast-cache-key
-        if: steps.tiers.outputs.fast_tier == 'true' && (!contains(runner.name, '-glaeda') || steps.spm-root.outputs.seed == '1')
+        if: steps.tiers.outputs.fast_tier == 'true' && (!(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) || steps.spm-root.outputs.seed == '1')
         env:
           CMUX_FAST_CACHE_WORKSPACE: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/fast-tier-cache-key.sh "$CMUX_FAST_CACHE_WORKSPACE" >> "$GITHUB_OUTPUT"

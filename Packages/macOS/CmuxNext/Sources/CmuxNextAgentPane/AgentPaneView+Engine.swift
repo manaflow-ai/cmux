@@ -17,11 +17,11 @@ extension AgentPaneView {
         return page.engineDecision.engine == .cef && !page.showsChromium
     }
 
-    /// A picture of the page as it draws now; nil when there is none.
-    public func pageSnapshot() async -> NSImage? {
+    /// A picture of the page as it draws now, its scroll rail left clear (`clearAreas`: fast PNG in Chromium).
+    public func pageSnapshot(clearAreas: Bool = false) async -> NSImage? {
         model.transport.beforePageWork?()
-        if let page { return await page.snapshot() }
-        return try? await webView.takeSnapshot(configuration: nil)
+        if let page { return clearAreas ? await page.clearAreaSnapshot() : await page.snapshot() }
+        return await webView.stillWithoutOmissions()
     }
 
     /// Whether ``pageSnapshot()`` can stand in for the page under a pane (``PageWebView/snapshotKeepsClearAreas``).

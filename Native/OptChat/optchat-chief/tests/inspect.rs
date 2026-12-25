@@ -3,7 +3,7 @@
 //! with the agent's zoom; the HTTP server is loopback only, needs its token,
 //! takes GET only, and never writes the memory.
 
-mod common;
+use crate::common;
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -52,6 +52,25 @@ fn starts(h: &Harness) -> Vec<Value> {
         .into_iter()
         .filter(|e| e["ev"] == "turn.start")
         .collect()
+}
+
+#[test]
+fn probes_and_review_requests_are_not_memory_nodes_on_the_timeline() {
+    use serde_json::json;
+    let h = harness(false, 0);
+    let trace = Trace::open(&h.dir.path().join("traces"), false).unwrap();
+    trace.emit("node", json!({"node":"probe","ms":233}));
+    trace.emit("node", json!({"node":"memory_review","ms":127}));
+    trace.emit("node", json!({"node":"0+1","ms":41}));
+    trace.emit("turn.start", json!({"turn":"sample"}));
+    trace.emit("node", json!({"node":"describe"}));
+    trace.emit("node", json!({"node":"reaction"}));
+    trace.emit("node", json!({"node":"0+2"}));
+    let list = inspector(&h).answer("/api/turns", &[]).unwrap();
+    let row = list["turns"].as_array().unwrap().last().unwrap();
+    assert_eq!(row["nodes_before"], 1);
+    assert_eq!(row["nodes_before_ms"], 41);
+    assert_eq!(row["nodes_during"], 1);
 }
 
 /// The cached layout (Claude harness, a preset system prompt): the system

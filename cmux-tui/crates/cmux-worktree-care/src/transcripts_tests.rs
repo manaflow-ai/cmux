@@ -68,6 +68,7 @@ fn options<'a>(
         never,
         store,
         off: &[],
+        automatic: false,
     }
 }
 

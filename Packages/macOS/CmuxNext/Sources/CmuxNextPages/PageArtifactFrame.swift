@@ -10,7 +10,7 @@ public nonisolated struct PageArtifactFrame {
     public static let parentIDs: Set<String> = [pageID, "cmux.artifacts"]
     public static let prefix = "__artifact"
     public static func extraDynamicPrefixes(for pageID: String) -> Set<String> {
-        parentIDs.contains(pageID.lowercased()) ? ["__shared", prefix] : ["__shared"]
+        parentIDs.contains(pageID.lowercased()) ? ["__shared", "locales", "pane-locales", prefix] : ["__shared", "locales", "pane-locales"]
     }
     static let path = "/__artifact"
     static let csp = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors cmux-page://cmux.agent cmux-page://cmux.artifacts"
@@ -156,6 +156,8 @@ public nonisolated struct PageArtifactFrame {
           }
         }, true);
       }
+      var lastHeight = -1;
+      var sizeRaf = 0;
       function size() {
         try {
           var docEl = document.documentElement;
@@ -176,8 +178,20 @@ public nonisolated struct PageArtifactFrame {
               height = Math.max(bottom + pb + mb, body.scrollHeight > docEl.clientHeight ? Math.max(docEl.scrollHeight, body.scrollHeight) : 0);
             }
           }
-          post({type:"cmux-render-size",height:Math.ceil(height)},"*");
+          var next = Math.ceil(height);
+          if (next !== lastHeight) {
+            lastHeight = next;
+            post({type:"cmux-render-size",height:next},"*");
+          }
         } catch (e) {}
+      }
+      function scheduleSize() {
+        if (sizeRaf) return;
+        if (typeof requestAnimationFrame === "function") {
+          sizeRaf = requestAnimationFrame(function () { sizeRaf = 0; size(); });
+        } else {
+          size();
+        }
       }
       function show(event) {
         var data = event.data;
@@ -193,10 +207,12 @@ public nonisolated struct PageArtifactFrame {
         theme.textContent = typeof data.css === "string" ? data.css : "";
         var head = document.head || document.documentElement;
         head.insertBefore(theme,head.firstChild);
-        var ro = new ResizeObserver(size);
-        if (document.documentElement) ro.observe(document.documentElement);
-        if (document.body) ro.observe(document.body);
-        addEventListener("load",size); size();
+        if (data.measureHeight !== false) {
+          var ro = new ResizeObserver(scheduleSize);
+          if (document.documentElement) ro.observe(document.documentElement);
+          if (document.body) ro.observe(document.body);
+          addEventListener("load",scheduleSize); size();
+        }
       }
       addEventListener("message",show);
       post({type:"cmux-render-ready"},"*");

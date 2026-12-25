@@ -49,6 +49,14 @@ class AppcastRequireArm64Test(unittest.TestCase):
             text = path.read_text()
             self.assertIn('sparkle:edSignature="sig"', text)
 
+    def test_thin_arm64_item_requires_explicit_selection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "appcast.xml"
+            path.write_text(APPCAST.replace("/cmux-macos.dmg", "/cmux-macos-arm64.dmg"))
+            self.assertNotEqual(self.run_script(path).returncode, 0)
+            subprocess.run([sys.executable, str(SCRIPT), str(path), "--thin"], check=True)
+            self.assertEqual(requirements(path), {"114": "arm64", "113": None})
+
     def test_running_twice_changes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "appcast.xml"

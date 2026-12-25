@@ -32,7 +32,8 @@ pub(crate) async fn run(
     // `--keep-agents` is a compatibility no-op; only the explicit restart
     // command or --restart updater flag requests service-restart signaling.
     let _ = keep_agents;
-    let Some(was) = run_on(&*TokioClock::new(), end_agents, json_out, false, restart).await? else {
+    let Some(was) = run_on(&*TokioClock::new(), end_agents, json_out, false, restart, None).await?
+    else {
         return Ok(());
     };
     // With `acpmux.v2` `start` a restart never exits: the installed build runs in its place.
@@ -105,8 +106,10 @@ pub(crate) async fn restart(json_out: bool) -> Result<()> {
     let mut status = Value::Null;
     for attempt in 1..=RESTART_ATTEMPTS {
         // A holder stopped by its pid left nothing to shut down on the first attempt.
-        let handed_off = if before.is_some() || attempt > 1 {
-            run_on(&*TokioClock::new(), false, json_out, true, true).await?
+        let target = if attempt == 1 { before.as_ref() } else { Some(&status) };
+        let handed_off = if let Some(target) = target {
+            let pid = target.get("pid").and_then(Value::as_u64);
+            run_on(&*TokioClock::new(), false, json_out, true, true, pid).await?
         } else {
             None
         };
@@ -323,6 +326,7 @@ async fn run_on(
     json_out: bool,
     quiet: bool,
     restart: bool,
+    expected_pid: Option<u64>,
 ) -> Result<Option<u64>> {
     let keep_agents = !end_agents;
     let hosts = agent_host::hosts_dir();
@@ -331,10 +335,13 @@ async fn run_on(
     // The daemon this stop ends, by the pid it wrote in its lock: its exit is what the wait below
     // looks for, also when the next daemon takes the lock before the wait sees it free.
     #[cfg(unix)]
-    let stopping = crate::daemon::live_holder_pid(&crate::config::home().join("daemon.lock"));
+    let stopping = crate::daemon::live_holder_owner(&crate::config::home().join("daemon.lock"));
     #[cfg(not(unix))]
-    let stopping: Option<u32> = None;
+    let stopping: Option<crate::daemon::LockOwner> = None;
     let mut params = if keep_agents { json!({}) } else { json!({"endAgents": true}) };
+    if let Some(pid) = expected_pid {
+        params.set("expectedPid", json!(pid));
+    }
     if restart {
         params.set("restart", json!(true));
     }
@@ -352,8 +359,10 @@ async fn run_on(
     // A restart whose installed build failed its check: the daemon serves on, unchanged.
     if let Err(e) = &answer
         && e.downcast_ref::<crate::client::DaemonError>().is_some_and(|e| {
-            e.0.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str)
-                == Some("restart.handoff_check_failed")
+            matches!(
+                e.0.data.as_ref().and_then(|data| data.get("reason")).and_then(Value::as_str),
+                Some("restart.handoff_check_failed" | "shutdown.stale_daemon")
+            )
         })
     {
         return Err(anyhow!("{e}; the daemon is still running"));
@@ -367,11 +376,12 @@ async fn run_on(
     drop(client);
     // The daemon holds its lock until it exits, so a `daemon start` right
     // after this cannot lose the lock to the stopping one.
-    match crate::daemon::wait_for_exit_of(stopping).await {
+    let stopping_pid = stopping.as_ref().map(|owner| owner.pid());
+    match crate::daemon::wait_for_exit_of(stopping.clone()).await {
         crate::daemon::Exited::Released => {}
         // A daemon that still runs still owns its hosts: none is touched.
         crate::daemon::Exited::StillHeld => {
-            let pid = stopping.map(|p| format!(" (pid {p})")).unwrap_or_default();
+            let pid = stopping_pid.map(|pid| format!(" (pid {pid})")).unwrap_or_default();
             return Err(anyhow!(
                 "the daemon{pid} did not exit after `_acpmux/shutdown`; its agent hosts were not checked"
             ));

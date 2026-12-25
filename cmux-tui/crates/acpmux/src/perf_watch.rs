@@ -1012,7 +1012,7 @@ pub fn request_done(started: Option<Instant>, method: &str, origin: crate::conn_
     if let Some(started) = started
         && on()
     {
-        let cheap = crate::server::is_cheap_read(method);
+        let cheap = crate::hub_parts::is_cheap_read(method);
         GLOBAL.request(method, &format!("{origin:?}"), started.elapsed(), cheap);
     }
 }

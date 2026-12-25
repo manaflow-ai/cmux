@@ -1,6 +1,7 @@
 // The pieces every changelog design shares (cx-urd.61): release meta, the hero, the grouped
 // change rows and the folded commit list by area. Colors are theme tokens, sizes the type scale
 // (styles.css); nothing here knows which design it sits in.
+import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog } from "../../ui/Dialog";
 import { DialogButton } from "../../ui/DialogButton";
@@ -93,20 +94,19 @@ function LazyVideo({ src, alt }: { src: string; alt: string }) {
   useEffect(() => {
     const element = player.current;
     if (!element) return;
-    if (typeof IntersectionObserver === "undefined") {
+    if (!hasIntersectionObserver(element)) {
       setNear(true);
       return;
     }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        observer.disconnect();
+    return observeElementIntersection(
+      element,
+      (entry, stop) => {
+        if (!entry.isIntersecting) return;
+        stop();
         setNear(true);
       },
       { rootMargin: "200px 0px" },
     );
-    observer.observe(element);
-    return () => observer.disconnect();
   }, []);
   return (
     <video

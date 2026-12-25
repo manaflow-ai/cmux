@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixture tasks and commands, not shipped UI.
 import { describe, expect, test } from "bun:test";
-import { crownGroups, formatCrownBadge } from "./crownModel";
+import { crownGroups, crownHeadStatus, formatCrownBadge } from "./crownModel";
 import type { TrayCard } from "./trayAttention";
 import type { Subagent } from "./subagentFold";
 import type { BackgroundCommand } from "../session-info/processes";
@@ -117,5 +117,25 @@ describe("crownModel", () => {
     const g = crownGroups([newer, older]);
     expect(g.leadAgent).toBe(older);
     expect(g.lead).toBe(older);
+  });
+});
+
+describe("crownHeadStatus", () => {
+  test("every item ended while the chat's turn runs: running, never done or stopped (cmux#85070)", () => {
+    expect(crownHeadStatus(["done", "stopped", "stopped"], false, true)).toBe("running");
+    expect(crownHeadStatus(["stopped", "stopped"], false, true)).toBe("running");
+    expect(crownHeadStatus(["done"], false, true)).toBe("running");
+  });
+
+  test("the turn ended: done, or stopped when every item was stopped", () => {
+    expect(crownHeadStatus(["done", "stopped"], false, false)).toBe("done");
+    expect(crownHeadStatus(["stopped", "stopped"], false, false)).toBe("stopped");
+  });
+
+  test("waiting, running and failed keep their order, turn or not", () => {
+    expect(crownHeadStatus(["waiting", "failed"], true, true)).toBe("waiting");
+    expect(crownHeadStatus(["running", "failed"], true, false)).toBe("running");
+    expect(crownHeadStatus(["failed", "done"], false, true)).toBe("failed");
+    expect(crownHeadStatus(["failed", "done"], false, false)).toBe("failed");
   });
 });

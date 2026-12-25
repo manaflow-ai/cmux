@@ -6,6 +6,8 @@
 [step.superseded-paths]
 job = "linux"
 pr_scope = false
+# reuse = false: scripts/ci/superseded_paths.py diffs against HEAD^1 on merge commits, which step_key does not hash.
+reuse = false
 timeout = 120
 title = "Superseded paths: no new code on a replaced path"
 about = "scripts/ci/superseded_paths.py: added lines inside, or calls into, a docs/superseded.toml path fail unless they name it (superseded-ok: ID); and its tests"

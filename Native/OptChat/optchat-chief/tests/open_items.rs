@@ -13,7 +13,7 @@
 //! whether a post named it since that report), and the finished subagents whose
 //! outcome no post told yet.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

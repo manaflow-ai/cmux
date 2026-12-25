@@ -9,18 +9,24 @@ import CmuxMobileDesign
 /// (regular width and height: iPhone Duo's inner display), which people hold either way. The
 /// layout comes from size classes only (``CmuxMobileLayoutClass``), never a screen size.
 @Suite struct ScreenSharingOrientationTests {
+    @Test func iPadAllowsAllOrientationsEvenInANarrowWindow() {
+        for layout in [CmuxMobileLayoutClass.phone, .wide] {
+            #expect(ScreenSharingOrientation.resting(layout, idiom: .pad) == .all)
+        }
+    }
+
     @Test func everyIPhoneScreenStaysPortraitHoweverItIsHeld() {
         // Portrait: compact × regular. Landscape: compact × compact, or regular × compact on a
         // Plus or Pro Max. iPhone Duo's cover display reads the same.
         for (h, v) in [(UIUserInterfaceSizeClass.compact, UIUserInterfaceSizeClass.regular),
                        (.compact, .compact), (.regular, .compact)] {
-            #expect(ScreenSharingOrientation.resting(CmuxMobileLayoutClass(horizontal: h, vertical: v)) == .portrait)
+            #expect(ScreenSharingOrientation.resting(CmuxMobileLayoutClass(horizontal: h, vertical: v), idiom: .phone) == .portrait)
         }
     }
 
     @Test func iPhoneDuosInnerDisplayTurnsInEitherOrientation() {
         // Regular × regular in portrait (669 × 951 pt) and landscape (951 × 669 pt).
-        #expect(ScreenSharingOrientation.resting(CmuxMobileLayoutClass(horizontal: UIUserInterfaceSizeClass.regular, vertical: .regular)) == .allButUpsideDown)
+        #expect(ScreenSharingOrientation.resting(CmuxMobileLayoutClass(horizontal: UIUserInterfaceSizeClass.regular, vertical: .regular), idiom: .phone) == .allButUpsideDown)
     }
 
     @Test func halfOfTheInnerDisplayInSplitViewIsAPhoneLayout() {
@@ -28,7 +34,7 @@ import CmuxMobileDesign
     }
 
     @Test func noSizeClassYetIsPortrait() {
-        #expect(ScreenSharingOrientation.resting(CmuxMobileLayoutClass(horizontal: UIUserInterfaceSizeClass.unspecified, vertical: .unspecified)) == .portrait)
+        #expect(ScreenSharingOrientation.resting(CmuxMobileLayoutClass(horizontal: UIUserInterfaceSizeClass.unspecified, vertical: .unspecified), idiom: .phone) == .portrait)
     }
 
     /// UIKit calls a refused geometry request's error handler on a background queue. A handler

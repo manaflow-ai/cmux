@@ -3,6 +3,7 @@ public import CmuxMobileDesign
 import CmuxMobileDiff
 import CmuxMobileMarkdown
 import CmuxMobileModel
+import CmuxMobileTransport
 import Foundation
 import Observation
 
@@ -42,6 +43,11 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     /// cache timer ran while the chat sat idle, a host's line): drawn under the turn's footer,
     /// outside its "Worked for" fold, where the Mac's transcript has them.
     public var trailNotices: [AgentNotice] = []
+    /// The records between the turn's prompt and the newest of them read are still on the Mac
+    /// (an older turn longer than a page, shown from its prompt and its newest records): its
+    /// opened fold draws a loading row where they go, never a turn that looks whole without
+    /// them. Nil: every record of the turn is here.
+    public var missingSteps: MissingSteps?
 
     public init(id: String, prompt: String, promptID: String? = nil, attachments: [AgentAttachment] = [], promptAt: Date) {
         self.id = id
@@ -151,6 +157,18 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     }
 }
 
+/// The part of a turn that is not read yet: its records after `after` (its prompt's seq) and
+/// before `before` (the oldest of its records read after the prompt).
+public struct MissingSteps: Hashable, Sendable, Codable {
+    public var after: Int
+    public var before: Int
+
+    public init(after: Int, before: Int) {
+        self.after = after
+        self.before = before
+    }
+}
+
 public enum TurnItem: Hashable, Sendable, Codable, Identifiable {
     case message(id: String, markdown: String)
     case thought(id: String, text: String)
@@ -222,6 +240,9 @@ public struct QueuedPrompt: Hashable, Sendable, Identifiable {
 @Observable
 public final class AgentChatStore {
     public let source: any AgentSessionSource
+    /// The composer's attachments' uploads to the Mac, started as each is added: one per chat,
+    /// so a draft's uploads go on while its composer is rebuilt (collapsed, the keyboard down).
+    public let uploads = AttachmentUploads()
     public private(set) var summary: AgentSessionSummary
     public private(set) var turns: [AgentTurn] = []
     public private(set) var queue: [QueuedPrompt] = []
@@ -473,6 +494,7 @@ public final class AgentChatStore {
     public init(source: any AgentSessionSource, quietStatus: QuietStatusGate = QuietStatusGate(),
                 linkGrace: QuietStatusGate = QuietStatusGate(delay: LinkNoticeGrace.delay)) {
         self.source = source
+        uploads.uploader = source.attachmentUploader
         self.summary = source.summary
         self.isLoadingHistory = source.loadsHistory
         self.isStarting = source.isStarting
@@ -740,6 +762,12 @@ public final class AgentChatStore {
     /// or read for a started chat by its tab, ``AgentChatTabActions/agents``): the composer's picker
     /// offers the others below the chat's own, as the Mac's picker lists every harness.
     public internal(set) var harnessChoices: [AgentHarnessChoice] = []
+    /// A chat that has not started whose folder the person may still choose: the folder on the
+    /// Mac its first message starts in (``AgentSessionEvent/newChatFolder(_:)``). nil: fixed.
+    public private(set) var newChatFolder: String?
+    /// The composer shows the folder chip: before the first message, on a source that lets the
+    /// person choose the folder (the Mac's composer's folder chip, gone once the chat starts).
+    public var choosesFolder: Bool { isNewChat && newChatFolder != nil }
 
     // MARK: Intents
 
@@ -1040,6 +1068,11 @@ public final class AgentChatStore {
         }
     }
     public func setConfig(_ id: String, value: String) { source.send(.setConfigOption(id: id, value: value)) }
+    /// The folder chip's pick before the first message: the chat starts in `path` on its Mac.
+    public func chooseFolder(_ path: String) {
+        guard choosesFolder else { return }
+        source.send(.setFolder(path))
+    }
     public func removeQueued(_ id: String) { source.send(.removeQueued(promptId: id)) }
 
     /// The user bubble's Edit and Resend: returns the text the composer gets to edit. It
@@ -1153,6 +1186,7 @@ public final class AgentChatStore {
         lastChangeWasReplay = false
         placeBottomStackInstantly = false
         if gapFiller != nil { noteNewer(event) }
+        if inBatch, !Self.keepsToolIDs(event) { batchToolIDs = nil }
         switch event {
         case .turnRetried(let previousTurnID, let turnID):
             // acpmux's next attempt continues the turn it names whatever the chat has of that
@@ -1412,14 +1446,13 @@ public final class AgentChatStore {
             if newChatPickerLoading != loading { newChatPickerLoading = loading }
         case .harnessChoices(let harnesses):
             if harnessChoices != harnesses { harnessChoices = harnesses }
+        case .newChatFolder(let folder):
+            if newChatFolder != folder { newChatFolder = folder }
         case .earlierHistory(let earlier):
             sourceHasEarlier = earlier
             if !earlier { dropFirstPage() }
             refreshEarlierHistory()
             if !earlier { assign(\.olderNeedsMac, false) }
-            // The newest page says older turns are on the Mac: the chat's first page is asked for beside it,
-            // at the open, so a jump to the top has it (a chosen jump route only; `pages` asks for nothing).
-            if earlier, Self.readsFirstPageAtOpen { readFirstPageAhead() }
         case .historyLoading(let loading):
             if isLoadingHistory != loading { isLoadingHistory = loading }
         case .earlierPage(let events, let hasEarlier):
@@ -1445,6 +1478,10 @@ public final class AgentChatStore {
             openGap(before: beforeTurnID)
         case .gapPage(let events, let done):
             fillGap(events, done: done)
+        case .turnMissing(let turnId, let missing):
+            if let index = turns.lastIndex(where: { $0.id == turnId }) { turns[index].missingSteps = missing }
+        case .turnRebuilt(let turnId, let events, let missing):
+            rebuildTurn(turnId, events: events, missing: missing)
         case .status(let status):
             summary.status = status
             if status != .disconnected { assign(\.olderNeedsMac, false) }
@@ -1495,7 +1532,13 @@ public final class AgentChatStore {
         case .subagent(let change):
             applySubagent(change)
         case .batch(let events):
+            let outer = !inBatch
+            inBatch = true
             for event in events { applyEvent(event) }
+            if outer {
+                inBatch = false
+                batchToolIDs = nil
+            }
             inSpilledTurn = false
             markReplayed()
             lastChangeWasReplay = true
@@ -1975,6 +2018,13 @@ public final class AgentChatStore {
         return turns[..<edge]
     }
 
+    /// The chat's newest turns, held in memory below the reader's window while newer turns are on disk
+    /// (what `collapseToNewest` makes the list); empty when the window reaches them.
+    public var newestTurns: ArraySlice<AgentTurn> {
+        guard let edge = newerEdge else { return [] }
+        return turns[edge...]
+    }
+
     /// Moves the turns more than `keeping` below `reader` (the last turn the reader sees) to
     /// disk, short of the newest ones. Scrolling down brings them back (`loadNewer`).
     @discardableResult
@@ -2111,14 +2161,16 @@ public final class AgentChatStore {
         return base
     }
 
-    /// The chat's first turns are on this phone's disk, and none is still on the Mac: a jump to
-    /// the top can show them at once (`collapseToOldest`).
-    public var oldestOnDisk: Bool { turnsOnDisk > 0 && !macEarlier && !onFirstPage }
+    /// The oldest turn this phone holds is on its disk: the reader paged up to it (from disk or from
+    /// the Mac) and it was spilled since. A jump to the top shows it at once (`collapseToOldest`),
+    /// whether or not the Mac has turns before it: those the reader has not reached stay there.
+    public var oldestOnDisk: Bool { turnsOnDisk > 0 && !onFirstPage }
 
-    /// The reader goes to the chat's first turn (Jump to top) while it is on disk: the older
-    /// history, then the turns the reader was on, all become newer history on disk in order, and
-    /// the first page comes back. Only that page is read (`joined` moves the smaller spill).
-    /// Whether it started.
+    /// The reader goes to the oldest turn this phone holds (Jump to top) while it is on disk: the
+    /// older history, then the turns the reader was on, all become newer history on disk in order,
+    /// and the oldest page held comes back. Only that page is read (`joined` moves the smaller
+    /// spill). Turns still on the Mac before it are not read: the reader's own paging up from there
+    /// reads them, as from any page. Whether it started.
     @discardableResult
     public func collapseToOldest() -> Bool {
         guard oldestOnDisk, let spill, !isLoadingEarlier, !isLoadingNewer, gapFiller == nil else { return false }
@@ -2154,10 +2206,15 @@ public final class AgentChatStore {
         return true
     }
 
-    // MARK: The chat's first page (Jump to top while older history is on the Mac)
+    // MARK: The chat's first page (read from the Mac on its own)
     //
-    // The first turns of the chat are read once per open, ahead of any jump (`readFirstPageAhead`),
-    // and kept here built. Jump to top then shows them at once (`showFirstPage`): the turns the
+    // Jump to top no longer asks for it (Aziz, 2026-12-15: it goes to the top of the pages the reader
+    // has been through, `collapseToOldest`, never to turns still on the Mac), and the open no longer
+    // reads it ahead. What follows is the page's reader as it was, for its source
+    // (`AgentSessionSource.loadFirstPage`) and its tests.
+    //
+    // The first turns of the chat are read on request (`readFirstPageAhead`),
+    // and kept here built. `showFirstPage` then shows them at once: the turns the
     // reader was on, and those on disk either side, all become newer history on disk in order, as
     // in `collapseToOldest`, and the window is the first page. The turns between the first page
     // and the ones held are still on the Mac: scrolling down reads them forward (`loadNewer`)
@@ -2194,19 +2251,6 @@ public final class AgentChatStore {
     public func readFirstPageAhead() {
         guard sourceHasEarlier, !startJoined, !firstPageHeld, gapFiller == nil else { return }
         source.loadFirstPage()
-    }
-
-    /// Whether the first page is asked for when the chat's newest page arrives: a chosen jump route
-    /// (`ChatJumpTop.swaps`), and not the bench's jump before any first page (`CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD=1`).
-    private static var readsFirstPageAtOpen: Bool {
-        #if os(iOS)
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD"] == "1" { return false }
-        #endif
-        return ChatJumpTop.swaps
-        #else
-        return false
-        #endif
     }
 
     private func dropFirstPage() {
@@ -2549,6 +2593,44 @@ public final class AgentChatStore {
         lastChangeWasReplay = true
     }
 
+    // MARK: A long older turn's middle (``AgentTurn/missingSteps``)
+
+    /// The opened fold of `turnID` shows its loading row: the source reads what the turn is missing.
+    public func loadMissingSteps(turnID: String) {
+        guard let missing = turns.last(where: { $0.id == turnID })?.missingSteps else { return }
+        source.loadMissingSteps(turnID: turnID, missing)
+    }
+
+    /// The turn read again from its prompt with more of its records: built on its own, as an
+    /// older page is (``prependEarlier(_:)``), and put in the place of the one shown. A record
+    /// that goes on across where the shown turn started (a tool call begun in its middle and
+    /// finished in its newest records) is whole only this way: the turn is never merged.
+    #if DEBUG
+    /// How long each ``AgentSessionEvent/turnRebuilt(turnId:events:missing:)`` took, with its
+    /// event count (tests: where a long turn's fill spends its time).
+    @ObservationIgnored public private(set) var rebuildTimes: [(events: Int, took: Duration)] = []
+    #endif
+
+    private func rebuildTurn(_ turnID: String, events: [AgentSessionEvent], missing: MissingSteps?) {
+        #if DEBUG
+        let began = ContinuousClock.now
+        defer { rebuildTimes.append((events.count, ContinuousClock.now - began)) }
+        #endif
+        guard let index = turns.lastIndex(where: { $0.id == turnID }) else { return }
+        let older = AgentChatStore.scratch(summary: summary)
+        older.nextFrame = nil
+        older.apply(.batch(events))
+        guard var rebuilt = older.turns.last(where: { $0.id == turnID }) else { return }
+        rebuilt.missingSteps = missing
+        turnSeqs.merge(older.turnSeqs) { current, _ in current }
+        promptSeqs.merge(older.promptSeqs) { current, _ in current }
+        let known = Set(subagents.map(\.id))
+        subagents.insert(contentsOf: older.subagents.filter { !known.contains($0.id) }, at: 0)
+        for row in rebuilt.rows { replayedIDs.insert(row.id) }
+        turns[index] = rebuilt
+        lastChangeWasReplay = true
+    }
+
     // MARK: Reconnect gap (tail-first)
 
     /// A reattach after a long time away showed the newest records first; the records between
@@ -2854,10 +2936,12 @@ public final class AgentChatStore {
         case .toolCall(var call):
             call.startedAt = call.startedAt ?? Date()
             if call.status == .completed || call.status == .failed { call.endedAt = Date() }
-            if !replaceTool(call.id, with: { _ in call }) {
+            if !(mayHoldTool(call.id) && replaceTool(call.id, with: { _ in call })) {
                 appendItem(.tool(call))
+                batchToolIDs?.insert(call.id)
             }
         case .toolCallUpdate(let update):
+            guard mayHoldTool(update.toolCallId) else { break }
             _ = replaceTool(update.toolCallId) { existing in
                 var call = existing
                 call.apply(update)
@@ -2965,6 +3049,41 @@ public final class AgentChatStore {
     private func mutateTurn(_ id: String, _ body: (inout AgentTurn) -> Void) {
         guard let index = turns.lastIndex(where: { $0.id == id }) else { return }
         body(&turns[index])
+    }
+
+    /// While a `.batch` applies (a page, a turn rebuilt from its records): the id of every tool call
+    /// in ``turns``, so a new call is appended without looking through every item for it. Looking
+    /// made a batch quadratic: a 3,000-call turn rebuilt in 4.7 s on the main actor (2026-12-19,
+    /// `ChatLongTurnMiddleLiveTests`). Nil when not known; read from ``turns`` again on the next call.
+    /// It may hold an id no longer there (an item removed), never miss one that is.
+    @ObservationIgnored private var batchToolIDs: Set<String>?
+    @ObservationIgnored private var inBatch = false
+
+    /// The events that bring a tool call into ``turns`` only as a `toolCall` update does
+    /// (``appendItem(_:)``, which keeps ``batchToolIDs``): any other keeps none of it.
+    private static func keepsToolIDs(_ event: AgentSessionEvent) -> Bool {
+        switch event {
+        case .update(let update):
+            switch update {
+            case .toolCall, .toolCallUpdate, .agentMessageChunk, .agentThoughtChunk: true
+            default: false
+            }
+        case .userMessage, .turnStarted, .turnResult: true
+        default: false
+        }
+    }
+
+    /// Whether ``turns`` may hold the tool call `id`: always outside a batch (no set kept).
+    private func mayHoldTool(_ id: String) -> Bool {
+        guard inBatch else { return true }
+        if batchToolIDs == nil {
+            var ids = Set<String>()
+            for turn in turns {
+                for item in turn.items { if case .tool(let call) = item { ids.insert(call.id) } }
+            }
+            batchToolIDs = ids
+        }
+        return batchToolIDs?.contains(id) ?? true
     }
 
     @discardableResult

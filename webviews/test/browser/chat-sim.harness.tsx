@@ -10,6 +10,8 @@
 // move. `?width=` sets the pane's width (default 720). `?motion=on` leaves the pane's motion on, for
 // `window.__chatSim.watch` (scripts/chat-sim-watch.ts): it plays a scenario, or records the page is
 // handed (any fixture), on scaled real time, so a person (or a video) sees the chat stream and fold.
+// `?clock=frames` (layout-every-case): the page's timers and performance.now move only with drawn frames.
+import "./frameClock";
 import { useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";

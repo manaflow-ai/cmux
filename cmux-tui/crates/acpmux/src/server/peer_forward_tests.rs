@@ -15,7 +15,13 @@ async fn a_moved_chat_wakes_its_parked_destination_through_its_original_id() {
     let peer = hub.peer_by_name("m0").unwrap();
     assert!(peer.idle_parked());
     assert!(target(&hub, method::SESSION_PROMPT, id).is_none());
-    for m in [method::SESSION_PROMPT, method::MUX_ATTACH] {
+    for m in [
+        method::SESSION_PROMPT,
+        method::MUX_ATTACH,
+        method::MUX_PERMISSION_GROUPS,
+        method::MUX_PERMISSION_GROUP_RESPOND,
+        method::MUX_PERMISSION_CHAT_REVOKE,
+    ] {
         let (route, to, _, moved) = demand_target(&hub, m, &params).unwrap();
         assert!(moved && Arc::ptr_eq(&peer, &route));
         assert_eq!(to, "m0-chat");
@@ -45,6 +51,15 @@ async fn a_moved_chat_wakes_its_parked_destination_through_its_original_id() {
     assert_eq!(to, "m0-chat");
     hub.begin_shutdown();
     crate::peer::test_dial::clear();
+}
+
+#[test]
+fn a_permission_group_read_uses_the_bounded_peer_read_wait() {
+    // Reopening a remote chat must not leave this panel on the generic ten-minute peer deadline
+    // when the peer restarted while the read was in flight.
+    assert!(peer_read_method(method::MUX_PERMISSION_GROUPS));
+    assert!(!peer_read_method(method::MUX_PERMISSION_GROUP_RESPOND));
+    assert!(!peer_read_method(method::MUX_PERMISSION_CHAT_REVOKE));
 }
 
 #[tokio::test]

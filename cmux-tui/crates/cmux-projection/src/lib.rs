@@ -23,7 +23,7 @@ pub mod link;
 pub mod listing_patch;
 pub mod lower;
 pub mod manifest;
-#[cfg(unix)]
+#[cfg(all(unix, feature = "nfs"))]
 pub mod nfs;
 #[cfg(unix)]
 pub mod overlay;

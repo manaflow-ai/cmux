@@ -53,7 +53,7 @@ import Testing
         #expect(gate.isOpen)
     }
 
-    @Test func aFrontThatDrawsNoChatOpensAtTheBackstopAfterTheFirstFrame() async throws {
+    @Test(.timeLimit(.minutes(1))) func aFrontThatDrawsNoChatOpensAtTheBackstopAfterTheFirstFrame() async throws {
         let clock = ManualClock()
         let firstFrame = FirstFrameGate(backstop: DemandTimer(owner: "test", clock: ManualClock()))
         let gate = FrontChatPaintGate.make(after: firstFrame, backstop: .milliseconds(1500), timings: AgentPaneLaunchTimings(),
@@ -64,7 +64,9 @@ import Testing
         for _ in 0..<20 { await Task.yield() }
         #expect(!gate.isOpen)
         clock.advance(by: .milliseconds(1))
-        for _ in 0..<50 where !gate.isOpen { await Task.yield() }
+        // The backstop's sleep resumes on the cooperative pool and hops to the main actor to open the gate: under a
+        // loaded shard that takes longer than 50 yields. Wait for the opening itself (the suite's time limit bounds it).
+        await gate.opened()
         #expect(gate.isOpen)
     }
 }

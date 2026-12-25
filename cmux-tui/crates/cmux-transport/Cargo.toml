@@ -6,16 +6,20 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Pure core of the cmux overlay transport: datagram classes, STUN, relay frames, probes and the path selector"
+autotests = false
 
 [features]
+default = ["hub-seal"]
+# The three-way hub's end-to-end seal (`hub::seal`, `hub::open`, `hub::HubKey`, `hub_truth` via `blake3` and `chacha20poly1305`).
+hub-seal = ["dep:blake3", "dep:chacha20poly1305"]
 # getifaddrs for `medium::local_networks`; the rest of the crate stays pure.
 local-networks = ["dep:libc"]
 
 [dependencies]
 libc = { version = "0.2", optional = true }
 # The three-way hub's end-to-end seal (src/hub.rs); both already in the workspace graph.
-blake3 = "1"
-chacha20poly1305 = "0.10"
+blake3 = { version = "1", optional = true }
+chacha20poly1305 = { version = "0.10", optional = true }
 
 [dev-dependencies]
 cmux-wire-lockstep.workspace = true
@@ -23,3 +27,21 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "hub_scoreboard"
+path = "tests/hub_scoreboard.rs"
+required-features = ["hub-seal"]
+
+[[test]]
+name = "hub_vectors"
+path = "tests/hub_vectors.rs"
+required-features = ["hub-seal"]
+
+[[test]]
+name = "wire_lockstep"
+path = "tests/wire_lockstep.rs"

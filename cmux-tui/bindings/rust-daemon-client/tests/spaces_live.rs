@@ -98,9 +98,10 @@ fn space_writes_report_personal_changed_and_list_personal_reads_as_spaces_live_d
     let raw_config =
         cmux::raw::ClientConfig::from_socket_path(&socket).with_timeout(Duration::from_secs(10));
     let mut raw = cmux::raw::Client::connect(raw_config).unwrap();
-    let before =
-        Spaces::from_personal(&raw.list_personal(cmux::raw::ListPersonalRequest {}).unwrap())
-            .unwrap();
+    let before = Spaces::from_personal(
+        &raw.list_personal(cmux::raw::ListPersonalRequest::default()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(before.spaces.first().map(|s| s.id.as_str()), Some(DEFAULT_SPACE));
 
     raw.create_profile(cmux::raw::CreateProfileRequest {
@@ -121,9 +122,10 @@ fn space_writes_report_personal_changed_and_list_personal_reads_as_spaces_live_d
     let DaemonEvent::PersonalChanged { personal_revision } = changed else { unreachable!() };
     assert!(personal_revision > before.revision);
 
-    let after =
-        Spaces::from_personal(&raw.list_personal(cmux::raw::ListPersonalRequest {}).unwrap())
-            .unwrap();
+    let after = Spaces::from_personal(
+        &raw.list_personal(cmux::raw::ListPersonalRequest::default()).unwrap(),
+    )
+    .unwrap();
     let live = after.space("prof_live").expect("the new space");
     assert_eq!((live.name.as_str(), live.color.as_deref()), ("Live", Some("green")));
     assert_eq!(after.position("prof_live"), Some(after.spaces.len() - 1));
@@ -165,9 +167,10 @@ fn space_writes_report_personal_changed_and_list_personal_reads_as_spaces_live_d
         "personal-changed after the pin",
         |e| matches!(e, DaemonEvent::PersonalChanged { personal_revision } if *personal_revision > after.revision),
     );
-    let pinned =
-        Spaces::from_personal(&raw.list_personal(cmux::raw::ListPersonalRequest {}).unwrap())
-            .unwrap();
+    let pinned = Spaces::from_personal(
+        &raw.list_personal(cmux::raw::ListPersonalRequest::default()).unwrap(),
+    )
+    .unwrap();
     let workspace = WorkspaceRef { session: session.clone(), key };
     assert_eq!(pinned.spaces_of(&workspace), ["prof_live"]);
     assert!(pinned.closes(&workspace, "prof_live"), "only prof_live shows it");

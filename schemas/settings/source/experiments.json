@@ -128,7 +128,7 @@
         },
         {
           "key": "experiments.lookDescriptions",
-          "note": "Taste prototype (Leo 2026-11-27: \"im not a fan of the descriptions on our themes and whatnot\"): how Settings > Appearance > Looks words each tile (webviews LooksGalleryCard.tsx, lookDescriptions.ts). A, the shipped one: one short plain phrase. B: the name and preview only. C: the phrase over a two or three word tag line from the catalog's traits (Dark · Compact). Default A; B and C change nothing else.",
+          "note": "Taste prototype (Leo 2026-11-27: \"im not a fan of the descriptions on our themes and whatnot\"): how Settings > Appearance > Looks words each tile (webviews LooksGalleryCard.tsx, lookDescriptions.ts). A, the shipped one: one short plain phrase. B: the name and preview only. C: the phrase over a two or three word tag line from the catalog's traits (Dark \u00b7 Compact). Default A; B and C change nothing else.",
           "title": {
             "key": "settings.experiments.lookDescriptions",
             "text": "Look Descriptions"
@@ -237,7 +237,7 @@
           },
           "help": {
             "key": "settings.experiments.palettePreview.help",
-            "text": "Shows the selected workspace or session's details beside the results, with its primary action and Actions ⌘K at the bottom."
+            "text": "Shows the selected workspace or session's details beside the results, with its primary action and Actions \u2318K at the bottom."
           },
           "kind": "toggle",
           "default": false,
@@ -627,7 +627,7 @@
         },
         {
           "key": "experiments.themedPrompts",
-          "note": "Prompts that float over every app (the join consent, the device-control prompt, App Health, cmux Remote's device-control banner and Computer Use question) draw the theme-tinted prompt glass (SurfaceRole.prompt) with inks fit over any app, a small icon beside the title, a quieter note, and the join consent's Settings… button (CmuxDialogView.overApps, DesignSettings.experiment(\"themedPrompts\"); cmux Remote reads the theme the app writes to prompt-theme.json only while this is on). Off by default (Leo's UI merge hold, 2026-11-24); off keeps today's system-glass prompts, unchanged.",
+          "note": "Prompts that float over every app (the join consent, the device-control prompt, App Health, cmux Remote's device-control banner and Computer Use question) draw the theme-tinted prompt glass (SurfaceRole.prompt) with inks fit over any app, a small icon beside the title, a quieter note, and the join consent's Settings\u2026 button (CmuxDialogView.overApps, DesignSettings.experiment(\"themedPrompts\"); cmux Remote reads the theme the app writes to prompt-theme.json only while this is on). Off by default (Leo's UI merge hold, 2026-11-24); off keeps today's system-glass prompts, unchanged.",
           "title": {
             "key": "settings.experiments.themedPrompts",
             "text": "Themed Floating Prompts"
@@ -950,7 +950,7 @@
         },
         {
           "key": "experiments.terminalHistory",
-          "note": "A local Claude Code or Codex terminal pane with a known session ID shows an \"Earlier history — open as chat\" button that opens the agent's whole transcript as a read-only, paginated chat tab (TerminalHistoryButton, PaneController.showTerminalHistoryLink, DesignSettings.experiment(\"terminalHistory\")). Off by default (Leo's UI merge hold, 2026-11-24); off draws no button, so the terminal pane is unchanged. Applies from the next tab switch.",
+          "note": "A local Claude Code or Codex terminal pane with a known session ID shows an \"Earlier history \u2014 open as chat\" button that opens the agent's whole transcript as a read-only, paginated chat tab (TerminalHistoryButton, PaneController.showTerminalHistoryLink, DesignSettings.experiment(\"terminalHistory\")). Off by default (Leo's UI merge hold, 2026-11-24); off draws no button, so the terminal pane is unchanged. Applies from the next tab switch.",
           "title": {
             "key": "settings.experiments.terminalHistory",
             "text": "Terminal Agent History"
@@ -1001,14 +1001,14 @@
         },
         {
           "key": "experiments.quietConnect",
-          "note": "Taste prototype: quiet connections (Leo, 2026-11-14: \"i also want all our connectivity stuff to be quiet and load faster/percievably load faster\"). A paused Cloud machine resuming for an attach shows no \"Resuming…\" in its sidebar header until the resume lasts past the shared connection quiet time (SidebarPlaceholderGrace.quietConnect, from DesignSettings.experiments). Off by default (Leo's UI merge hold, 2026-11-24); off says \"Resuming…\" at once, as before.",
+          "note": "Taste prototype: quiet connections (Leo, 2026-11-14: \"i also want all our connectivity stuff to be quiet and load faster/percievably load faster\"). A paused Cloud machine resuming for an attach shows no \"Resuming\u2026\" in its sidebar header until the resume lasts past the shared connection quiet time (SidebarPlaceholderGrace.quietConnect, from DesignSettings.experiments). Off by default (Leo's UI merge hold, 2026-11-24); off says \"Resuming\u2026\" at once, as before.",
           "title": {
             "key": "settings.experiments.quietConnect",
             "text": "Quiet Connections"
           },
           "help": {
             "key": "settings.experiments.quietConnect.help",
-            "text": "Hide Resuming… and connection waits that end within 10 seconds."
+            "text": "Hide Resuming\u2026 and connection waits that end within 10 seconds."
           },
           "kind": "toggle",
           "default": false,
@@ -1073,7 +1073,7 @@
         },
         {
           "key": "experiments.foldSummaryCounts",
-          "note": "Fold summary: duration only (off, today's line) or with counts (on). A finished turn's closed \"Worked for\" names the work it hides after its time, as the tool runs name theirs: \"Worked for 36s · ran 4 commands, edited 2 files\", failed calls as the runs' \"(1 failed)\" in the failure tone (webviews conversation/turns.ts workedCountsText, useExperimentSwitch(\"foldSummaryCounts\")). Off by default until Leo picks; off keeps today's duration-only line.",
+          "note": "Fold summary: duration only (off, today's line) or with counts (on). A finished turn's closed \"Worked for\" names the work it hides after its time, as the tool runs name theirs: \"Worked for 36s \u00b7 ran 4 commands, edited 2 files\", failed calls as the runs' \"(1 failed)\" in the failure tone (webviews conversation/turns.ts workedCountsText, useExperimentSwitch(\"foldSummaryCounts\")). Off by default; off keeps today's duration-only line.",
           "title": {
             "key": "settings.experiments.foldSummaryCounts",
             "text": "Fold Summary Counts"
@@ -1190,6 +1190,60 @@
             "compaction",
             "context",
             "tokens"
+          ]
+        },
+        {
+          "key": "experiments.fileLanguageIcons",
+          "note": "File Language Icons: show crisp 14px brand-colored file-type language icons (Rust gear, Swift, TypeScript, JavaScript, Python, Go, Markdown, HTML, CSS, data, shell, SQL, media, logs) on inline path chips in chat. Off by default while trying out before promoting.",
+          "title": {
+            "key": "settings.experiments.fileLanguageIcons",
+            "text": "File Language Icons"
+          },
+          "help": {
+            "key": "settings.experiments.fileLanguageIcons.help",
+            "text": "Show crisp brand-colored language icons on inline file links in chat."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "experiments",
+            "experimental",
+            "appearance",
+            "chat",
+            "file",
+            "icons",
+            "language",
+            "code",
+            "chips",
+            "links",
+            "rust",
+            "swift",
+            "typescript"
+          ]
+        },
+        {
+          "key": "experiments.keepRunningCount",
+          "note": "Taste prototype (cmuxterm-hq RFD 0135, Onboarding): the keep-running switch shows how many chats the plan keeps (\"2 of 3 kept running\"), the awake hours used, and what turning it on or off will do (webviews keep-count/KeepRunningCount.tsx, useKeepCountShown; the numbers from cmux-cloud-start-core keep_count, op cloud_hybrid_keep_count). Off by default; off keeps the switch as it is.",
+          "title": {
+            "key": "settings.experiments.keepRunningCount",
+            "text": "Keep Running Count"
+          },
+          "help": {
+            "key": "settings.experiments.keepRunningCount.help",
+            "text": "The Keep Running switch shows how many chats your plan keeps running, the hours used, and what turning it on will do."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "experiments",
+            "experimental",
+            "prototype",
+            "keep running",
+            "cloud",
+            "plan",
+            "slots",
+            "hours",
+            "count"
           ]
         }
       ]

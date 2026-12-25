@@ -163,7 +163,7 @@ extension AddressBarView {
         // every press over the text.
         if let editor = field.currentEditor() as? NSTextView { hit = editor }
         if right {
-            let editor = (field.cell as? AddressFieldCell)?.editor
+            let editor = (field.cell as? AddressFieldCell)?.editorIfCreated
             editor?.suppressesContextMenu = true
             defer { editor?.suppressesContextMenu = false }
             pendingFocusSource = .mouse

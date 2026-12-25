@@ -43,6 +43,8 @@ use run::Run;
 mod run;
 mod table;
 
+pub mod debounce;
+
 #[cfg(test)]
 pub use table::table;
 pub use table::{SAMPLE, sample_events, sample_states};

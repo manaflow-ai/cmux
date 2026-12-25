@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDaemon
+import CmuxNextTestSupport
 import CmuxNextWakeups
 import CmuxNextWakeupsTestSupport
 @testable import CmuxNextApps
@@ -9,7 +10,7 @@ import Testing
 /// per row, medium the full width), each tile mounts `cmux.widget/1` with `{place, size, instance}`,
 /// edits go out as the person's `apps.widgets.layout.edit`, the layout is read again on
 /// `apps-widgets-changed`, and a widget whose render throws keeps its last scene, marked stale.
-@MainActor @Suite(.serialized) struct AppWidgetSidebarTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct AppWidgetSidebarTests {
     final class Transport: AppsTransport {
         var availability: AppsAvailability = .available(epoch: 1)
         var onEvent: ((AppsTransportEvent) -> Void)?

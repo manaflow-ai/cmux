@@ -43,9 +43,11 @@ list may only shrink: a listed site that is fixed must leave it (the guard says 
 
   python3 scripts/cmux-next/check-concentric-containers.py [ROOT] [--write-baseline]
 """
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 SWIFT_ROOT = "Packages/macOS/CmuxNext/Sources"
 WEB_ROOT = "webviews/src"
@@ -151,15 +153,26 @@ def subject_is_container(selector):
     return False
 
 
+_CSS_BRACE_RE = re.compile(r"[{}]")
+_CSS_NON_NL_RE = re.compile(r"[^\n]")
+_SKIP_DIRS = frozenset((
+    "node_modules", "dist", "build", "__tests__", "test", "tests",
+    "gallery", "prototypes", "prototype", "Playground", "Debug",
+))
+
+
 def css_findings(text):
+    if "border" not in text or "-radius" not in text:
+        return []
     allowed = {text.count("\n", 0, m.start()) + 1 for m in ALLOW_CSS.finditer(text)}
-    bare = CSS_COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), text)
+    bare = CSS_COMMENT.sub(lambda m: _CSS_NON_NL_RE.sub(" ", m.group()), text) if "/*" in text else text
     out, stack, start = [], [], 0
-    for index, char in enumerate(bare):
-        if char == "{":
+    for brace_match in _CSS_BRACE_RE.finditer(bare):
+        index = brace_match.start()
+        if brace_match.group() == "{":
             stack.append(bare[start:index].strip().split(";")[-1].strip())
             start = index + 1
-        elif char == "}":
+        else:
             body = bare[start:index]
             if stack:
                 selector = stack.pop()
@@ -180,33 +193,168 @@ def css_findings(text):
 
 
 def walk(root, base, suffix):
-    for directory, dirs, files in os.walk(os.path.join(root, base)):
-        dirs[:] = [d for d in dirs if d not in ("node_modules", "dist", "build", "__tests__", "test", "tests",
-                                                 "gallery", "prototypes", "prototype", "Playground", "Debug")]
-        for name in sorted(files):
-            if name.endswith(suffix) and ".test." not in name and ".gallery" not in name and "Gallery" not in name \
-                    and "Playground" not in name:
-                path = os.path.join(directory, name)
-                yield os.path.relpath(path, root).replace(os.sep, "/"), path
+    base_dir = os.path.join(root, base)
+    if not os.path.isdir(base_dir):
+        return
+    sep = os.sep
+    root_prefix = root.rstrip(sep) + sep
+    prefix_len = len(root_prefix)
+    items = []
+    stack = [base_dir]
+    while stack:
+        directory = stack.pop()
+        try:
+            with os.scandir(directory) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            name = entry.name
+            try:
+                is_dir = entry.is_dir(follow_symlinks=True)
+            except OSError:
+                continue
+            if is_dir:
+                try:
+                    is_link = entry.is_symlink()
+                except OSError:
+                    continue
+                if not is_link and name not in _SKIP_DIRS:
+                    stack.append(entry.path)
+                continue
+            if (
+                name.endswith(suffix)
+                and ".test." not in name
+                and ".gallery" not in name
+                and "Gallery" not in name
+                and "Playground" not in name
+            ):
+                path = entry.path
+                if path.startswith(root_prefix):
+                    rel = path[prefix_len:] if sep == "/" else path[prefix_len:].replace(sep, "/")
+                else:
+                    rel = os.path.relpath(path, root).replace(sep, "/")
+                items.append((rel, path))
+    items.sort(key=lambda pair: pair[0])
+    yield from items
+
+
+_SURFACE_NEEDLES_B = (b"Glass.make", b"CardSurfaceView(", b"OverlaySurfaceView(")
+_CARD_NEEDLES_B = (b"CardSurfaceView(", b"GlassPanelView(", b"OverlaySurfaceView(", b"Glass.make")
+_SWIFT_FAST_B_RE = re.compile(
+    rb"buttonContainer\(|cornerRadius|Glass\.make|CardSurfaceView\(|OverlaySurfaceView\(|GlassPanelView\("
+)
+
+
+def _usable_cpus():
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _scan_swift_chunk(items):
+    derived_set = set()
+    candidates = []
+    fast_re = _SWIFT_FAST_B_RE
+    for rel, path in items:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        if fast_re.search(raw) is None:
+            continue
+        has_token_decl = b"buttonContainer(" in raw
+        has_corner = b"cornerRadius" in raw
+        may_swift = b"Button" in raw and (has_corner or any(n in raw for n in _SURFACE_NEEDLES_B))
+        may_close = b".frame" in raw and any(n in raw for n in _CARD_NEEDLES_B)
+        may_keycap = has_corner and bool(KEYCAP_FILE.search(rel))
+        if not (has_token_decl or may_swift or may_close or may_keycap):
+            continue
+        text = raw.decode("utf-8")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        if has_token_decl:
+            for token in TOKEN_DECL.findall(text):
+                if token != "cornerRadius":
+                    derived_set.add(token)
+        if may_swift or may_close or may_keycap:
+            candidates.append((rel, text, may_swift, may_close, may_keycap))
+    return derived_set, candidates
+
+
+def _scan_css_chunk(items):
+    found = []
+    for rel, path in items:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        if b"border" not in raw or b"-radius" not in raw:
+            continue
+        text = raw.decode("utf-8")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        found += [f"{rel}: {line}" for line in css_findings(text)]
+    return found
 
 
 def findings(root):
+    swift_items = list(walk(root, SWIFT_ROOT, ".swift"))
+    css_items = list(walk(root, WEB_ROOT, ".css"))
+    derived_set = set()
+    candidates = []
+    css_found = []
+    workers = min(_usable_cpus(), 8)
+    can_fork = (
+        workers >= 2
+        and sys.platform != "win32"
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_swift_chunk", None) is _scan_swift_chunk
+        and getattr(sys.modules.get(__name__), "_scan_css_chunk", None) is _scan_css_chunk
+    )
+    if can_fork and (len(swift_items) >= 256 or len(css_items) >= 256):
+        try:
+            ctx = multiprocessing.get_context("fork")
+            pool = ctx.Pool(processes=workers)
+        except (OSError, ValueError):
+            derived_set, candidates = _scan_swift_chunk(swift_items)
+            css_found = _scan_css_chunk(css_items)
+        else:
+            try:
+                if len(swift_items) >= 256:
+                    s_chunk = max(64, (len(swift_items) + workers * 4 - 1) // (workers * 4))
+                    s_chunks = [swift_items[i:i + s_chunk] for i in range(0, len(swift_items), s_chunk)]
+                    for d_part, c_part in pool.map(_scan_swift_chunk, s_chunks):
+                        derived_set.update(d_part)
+                        candidates.extend(c_part)
+                else:
+                    derived_set, candidates = _scan_swift_chunk(swift_items)
+                if len(css_items) >= 256:
+                    c_chunk = max(64, (len(css_items) + workers * 4 - 1) // (workers * 4))
+                    c_chunks = [css_items[i:i + c_chunk] for i in range(0, len(css_items), c_chunk)]
+                    for part in pool.map(_scan_css_chunk, c_chunks):
+                        css_found.extend(part)
+                else:
+                    css_found = _scan_css_chunk(css_items)
+                pool.close()
+                pool.join()
+            except BaseException:
+                pool.terminate()
+                pool.join()
+                raise
+    else:
+        derived_set, candidates = _scan_swift_chunk(swift_items)
+        css_found = _scan_css_chunk(css_items)
+
     found = []
-    sources = []
-    for rel, path in walk(root, SWIFT_ROOT, ".swift"):
-        with open(path, encoding="utf-8") as handle:
-            sources.append((rel, handle.read()))
     # A corner token declared from the buttons anywhere (`BrowserMetrics.promptCornerRadius`) is derived everywhere.
     # The bare name `cornerRadius` is every view's own; it never counts as a token.
-    derived = frozenset(token for _, text in sources for token in TOKEN_DECL.findall(text) if token != "cornerRadius")
-    for rel, text in sources:
-        found += [f"{rel}: {line}" for line in swift_findings(text, derived)]
-        found += [f"{rel}: {line}" for line in close_swift_findings(text)]
-        if KEYCAP_FILE.search(rel):
+    derived = frozenset(derived_set)
+    for rel, text, may_swift, may_close, may_keycap in candidates:
+        if may_swift:
+            found += [f"{rel}: {line}" for line in swift_findings(text, derived)]
+        if may_close:
+            found += [f"{rel}: {line}" for line in close_swift_findings(text)]
+        if may_keycap:
             found += [f"{rel}: {line}" for line in keycap_swift_findings(text)]
-    for rel, path in walk(root, WEB_ROOT, ".css"):
-        with open(path, encoding="utf-8") as handle:
-            found += [f"{rel}: {line}" for line in css_findings(handle.read())]
+    found.extend(css_found)
     return found
 
 

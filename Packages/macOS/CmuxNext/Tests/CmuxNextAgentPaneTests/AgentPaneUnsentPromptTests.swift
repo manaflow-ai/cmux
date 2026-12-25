@@ -151,8 +151,9 @@ struct AgentPaneUnsentPromptTests {
         try await daemon.start()
         defer { daemon.stop() }
         let run = try await Self.pane(daemon, journal: AgentPanePromptJournal(url: url))
+        // A mode that widens permissions: a safe downgrade (default, plan) needs no gesture since #77010.
         let mode = { (id: Int) in
-            #"{"jsonrpc":"2.0","id":\#(id),"method":"session/set_mode","params":{"sessionId":"s-1","modeId":"default"}}"#
+            #"{"jsonrpc":"2.0","id":\#(id),"method":"session/set_mode","params":{"sessionId":"s-1","modeId":"acceptEdits"}}"#
         }
         run.transport.gestures.record()
         #expect(await run.transport.send(connection: run.id, frames: [mode(3)]) == nil, "a fresh gesture pays for a mode")

@@ -104,6 +104,46 @@ class PinFormat(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
+    def test_android_16k_segments(self):
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["android"]["steps"]
+        build = next(step["run"] for step in steps if step["name"] == "Build Android libraries")
+        self.assertIn("link-arg=-Wl,-z,max-page-size=16384", build)
+        self.assertIn("llvm-readelf", build)
+        self.assertIn("align < 16384", build)
+
+        # Exercise the local check without Rust, an SDK or a network connection.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ndk = root / "toolchains/llvm/prebuilt/test/bin"
+            ndk.mkdir(parents=True)
+            cargo = root / "cargo"
+            cargo.write_text("""#!/bin/bash
+set -eu
+case "$1" in
+    ndk) [[ "$RUSTFLAGS" == *link-arg=-Wl,-z,max-page-size=16384* ]] ;;
+    run) [[ "$*" == *"$CARGO_TARGET_DIR/debug/libcmux_mobile_ffi."* ]] ;;
+    build) [[ "$RUSTFLAGS" == "-C opt-level=1" ]] ;;
+    *) exit 1 ;;
+esac
+""")
+            cargo.chmod(0o755)
+            (root / "cargo-ndk").symlink_to(cargo)
+            readelf = ndk / "llvm-readelf"
+            readelf.write_text("""#!/bin/bash
+echo "  LOAD 0x0 0x4000"
+if [[ "$2" == */x86_64/* ]]; then echo "  LOAD 0x0 $ALIGN"; fi
+""")
+            readelf.chmod(0o755)
+            env = dict(PATH=f"{root}:/usr/bin:/bin", ANDROID_NDK_HOME=tmp, PROFILE="dev",
+                       CARGO_TARGET_DIR=str(root / "cargo target"), RUSTFLAGS="-C opt-level=1",
+                       CMUX_ANDROID_FFI_OUT=str(root / "generated"))
+            script = ROOT / "cmux-next-android/scripts/build-shared-ffi.sh"
+            for align in ("0x4000", "0x10000"):
+                run(["bash", str(script)], env=dict(env, ALIGN=align))
+            bad = run(["bash", str(script)], env=dict(env, ALIGN="0x1000"), check=False)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("x86_64/libcmux_mobile_ffi.so needs 16 KiB", bad.stderr)
+
     def test_push_paths_cover_inputs(self):
         workflow = yaml.safe_load(WORKFLOW.read_text())
         on = workflow.get("on", workflow.get(True))

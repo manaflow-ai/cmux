@@ -242,4 +242,29 @@ struct WindowRecordPatchTests {
         #expect(store.records["w1"]?.image.workspaceKeys == Self.keys(0..<5))
         #expect(store.records["w1"]?.image.selectedTabs == ["pane-1": "tab-1"])
     }
+
+    @Test func docksMirrorIntoWindowRecordHeadAndUnsetWhenUndocked() async throws {
+        let store = FakeWindowRecords()
+        let mirror = WindowRecordMirror()
+        var docked = Self.window(["stage-1", "dock-1"])
+        docked.docks = [WindowDockRecord(edge: "right", workspaceKey: WorkspaceKey(rawValue: "dock-1"),
+                                         mode: "docked", extentPermille: 300, hidden: false)]
+        #expect(await mirror.sync([docked], installID: "i", client: store, patches: true, log: { _ in }) == nil)
+        let expected: JSONValue = .array([.object(["edge": .string("right"), "workspace_key": .string("dock-1")])])
+        #expect(store.records["w1"]?.image.head["docks"] == expected)
+
+        // Resize and hide/show do not churn window_records; the workspace stays docked.
+        store.patches = []
+        docked.docks = [WindowDockRecord(edge: "right", workspaceKey: WorkspaceKey(rawValue: "dock-1"),
+                                         mode: "floating", extentPermille: 450, hidden: true)]
+        #expect(await mirror.sync([docked], installID: "i", client: store, patches: true, log: { _ in }) == nil)
+        #expect(store.patches.isEmpty)
+
+        // Undocking removes `docks` from the daemon head so a later last-tab close closes the workspace again.
+        store.patches = []
+        docked.docks = nil
+        #expect(await mirror.sync([docked], installID: "i", client: store, patches: true, log: { _ in }) == nil)
+        #expect(store.records["w1"]?.image.head["docks"] == nil)
+        #expect(store.patches == [.object(["unset": .array([.string("docks")])])])
+    }
 }

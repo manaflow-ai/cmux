@@ -46,13 +46,18 @@ struct AgentSubagentPanesShowAgainTests {
         #expect(recorder.focused == ["tab-1"])
     }
 
-    @Test func anOpenNobodyAskedForLeavesAnOpenTabAlone() {
+    /// Before #78037 an unfocused open of an open subagent tab revealed its subagent there too; #78037 dropped that,
+    /// outside Leo's ask. It reveals again and leaves focus where it is.
+    @Test func anUnfocusedOpenOfAnOpenTabRevealsWithoutFocus() {
         let panes = AgentSubagentPanes()
         let recorder = Recorder()
         #expect(panes.open("feed", focus: true, chat: "chat", hooks: recorder.hooks))
         recorder.focused.removeAll()
+        recorder.revealed.removeAll()
         #expect(panes.open("feed", focus: false, chat: "chat", hooks: recorder.hooks))
-        #expect(recorder.revealed.isEmpty, "what the person shows there stays")
-        #expect(recorder.focused.isEmpty)
+        #expect(recorder.places == 1, "no second pane")
+        #expect(recorder.revealed.map(\.key) == ["tab-1"])
+        #expect(recorder.revealed.map(\.reveal) == [AgentSubagentPanes.reveal("feed")])
+        #expect(recorder.focused.isEmpty, "the chat keeps focus")
     }
 }

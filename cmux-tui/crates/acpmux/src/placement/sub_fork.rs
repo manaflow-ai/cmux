@@ -205,6 +205,7 @@ impl CloudMachines {
                 team: set(TEAM_ENV),
                 app_version: None,
                 local_only: false,
+                cloud_backend: None,
                 args: serde_json::Map::new(),
             },
         })

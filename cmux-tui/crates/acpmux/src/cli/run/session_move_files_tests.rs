@@ -101,3 +101,29 @@ fn the_wt_mirrors_folder_stays_behind() {
     assert!(there.join("a.txt").exists());
     assert!(!there.join(".wt-mirrors").exists());
 }
+
+#[test]
+fn ai_provider_oauth_credentials_and_acpmux_state_are_never_packed() {
+    let base = tempfile::tempdir().unwrap();
+    let src = base.path().join("workspace");
+    write(&src.join("notes.md"), "ok");
+    write(&src.join(".codex/auth.json"), "{\"refresh_token\":\"rt-chatgpt-secret\"}");
+    write(&src.join(".claude/.credentials.json"), "{\"oauth\":\"claude-secret\"}");
+    write(&src.join(".claude.json"), "{\"oauthAccount\":\"secret\"}");
+    write(&src.join(".config/claude/oauth-token"), "sk-ant-oat01-secret");
+    write(&src.join(".acpmux/auth.token"), "local-daemon-token");
+    write(&src.join("cert.p12"), "pkcs12");
+    write(&src.join("id_ecdsa"), "ecdsa-key");
+    let Packed::Files(pack) = pack_folder(None, &src).unwrap() else { panic!("not packed") };
+    let there = PathBuf::from(
+        unpack_folder("", &base.path().join("dst").to_string_lossy(), &pack).unwrap(),
+    );
+    assert_eq!(std::fs::read_to_string(there.join("notes.md")).unwrap(), "ok");
+    assert!(!there.join(".codex").exists());
+    assert!(!there.join(".claude/.credentials.json").exists());
+    assert!(!there.join(".claude.json").exists());
+    assert!(!there.join(".config/claude/oauth-token").exists());
+    assert!(!there.join(".acpmux").exists());
+    assert!(!there.join("cert.p12").exists());
+    assert!(!there.join("id_ecdsa").exists());
+}

@@ -74,16 +74,18 @@ export const join = async (id: string, ok: (w: Principal, o: string, p: unknown,
 
 export const text = (t: string) => ({ type: "text", text: t })
 export const bytesOf = (s: string) => new TextEncoder().encode(s)
+export { patternBytes } from "./setup/pattern-bytes.ts"
 export const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex")
 export const intent = (who: Who, conversation: string, body: Uint8Array, over: Record<string, unknown> = {}) =>
-  post("/v1/home/attachments/intent", who.token, { conversation, sha256: sha(body), byte_count: body.byteLength, mime_type: "image/png", name: "pic.png", width: 2, height: 2, ...over })
+  post("/v1/home/attachments/intent", who.token, { conversation, ...("sha256" in over ? {} : { sha256: sha(body) }), byte_count: body.byteLength, mime_type: "image/png", name: "pic.png", width: 2, height: 2, ...over })
 export const put = (url: string, body: Uint8Array) => worker.fetch(url, { method: "PUT", body, headers: { "content-length": String(body.byteLength) } })
 /** Intent + upload; returns the hash. */
 export const upload = async (who: Who, conversation: string, body: Uint8Array, over: Record<string, unknown> = {}) => {
-  const r = await intent(who, conversation, body, over)
+  const hash = sha(body)
+  const r = await intent(who, conversation, body, { sha256: hash, ...over })
   expect(r.json.ok).toBe(true)
   if (r.json.value.state === "upload") expect((await put(r.json.value.upload_url, body)).status).toBe(200)
-  return sha(body)
+  return hash
 }
 export const urlFor = (who: Who, conversation: string, hash: string, at?: { message_id: string; part_index: number }) => post("/v1/home/attachments/url", who.token, { conversation, hash, ...at })
 /** The opaque object id in a minted download URL. */

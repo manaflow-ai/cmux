@@ -258,13 +258,8 @@ impl Hub {
         // sort alike, the one a whole list puts first stays first (a stable sort).
         let mut rows: Vec<Unbuilt> = own.into_iter().map(Unbuilt::local).collect();
         // The chats that left memory: listed from their kept rows (`evict.rs`).
-        rows.extend(
-            self.evicted
-                .rows()
-                .into_iter()
-                .filter(|row| !live_only || row.status() != SessionStatus::Closed)
-                .map(Unbuilt::evicted),
-        );
+        let evicted = if live_only { self.evicted.open_rows() } else { self.evicted.rows() };
+        rows.extend(evicted.into_iter().map(Unbuilt::evicted));
         if reach.peers {
             // The peers' rows in list order from their index (`remote_rows.rs`): a live list reads
             // no closed row.
@@ -363,12 +358,7 @@ impl Hub {
     /// (`live_session_ids`), none closed, with the chats that left memory open (`evict.rs`), as
     /// [`Self::list_rows`] lists them.
     fn own_live_from(&self, from: Option<u64>, most: usize) -> (Vec<Unbuilt>, bool) {
-        let evicted = self
-            .evicted
-            .rows()
-            .into_iter()
-            .filter(|row| row.status() != SessionStatus::Closed)
-            .map(Unbuilt::evicted);
+        let evicted = self.evicted.open_rows_from(from, most).into_iter().map(Unbuilt::evicted);
         let mut rows: Vec<Unbuilt> = self
             .live_session_handles()
             .into_iter()

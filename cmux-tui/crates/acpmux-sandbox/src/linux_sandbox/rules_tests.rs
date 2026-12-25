@@ -54,6 +54,10 @@ fn checked_in_profile_write_decisions() {
         ("/home/u/work/.git", false), // create, rename and remove use this same check
         ("/home/u/work/.git/objects/x", true),
         ("/home/u/work/sub/.git/hooks/pre-commit", false),
+        ("/home/u/work/.git/modules/sub/config", false),
+        ("/home/u/work/.git/modules/sub/config.lock", false),
+        ("/home/u/work/.git/modules/sub/hooks/pre-commit", false),
+        ("/home/u/work/.git/modules/sub/hooks/HEAD", false),
         ("/home/u/work/.git/worktrees/w/config.worktree", false),
         ("/home/u/work/.git/commondir", false),
         ("/home/u/work/.git/worktrees/w/gitdir", false),
@@ -62,8 +66,9 @@ fn checked_in_profile_write_decisions() {
         ("/home/u/work/HEAD", false),
         ("/home/u/work/.git/HEAD", true),
         ("/home/u/work/.git/refs/heads/HEAD", true),
-        ("/home/u/work/.git/hooks/HEAD", true), // last matching rule wins
-        ("/elsewhere/.git/HEAD", true),         // profile exception; bwrap constrains actual writes
+        ("/home/u/work/.git/hooks/HEAD", false),
+        ("/home/u/work/.git/modules/sub/HEAD", true), // refs remain writable
+        ("/elsewhere/.git/HEAD", true), // profile exception; bwrap constrains actual writes
         ("/home/u/work/not.git/HEAD", false),
         ("/home/u/.claude/projects/project/t.jsonl", true),
         ("/home/u/.claude/projects/project/CLAUDE.md", true),
@@ -96,6 +101,9 @@ fn persistence_names_are_denied_at_every_depth() {
         for name in [
             ".git",
             ".git/config",
+            ".git/config.lock",
+            ".git/modules/sub/config",
+            ".git/modules/sub/hooks/x",
             ".git/worktrees/w/config.worktree",
             ".git/hooks/x",
             ".codex/auth.json",
@@ -208,6 +216,19 @@ fn unsupported_or_malformed_file_rules_fail_closed() {
         r#"(allow file-write* (regex #"/\w+$"))"#,
         r#"(allow file-write* (regex #"(?i)/a$"))"#,
         r#"(allow file-write* (regex #"[a-z]"))"#,
+        r#"(allow file-write* (regex #"/[^a]*$"))"#,
+        r#"(allow file-write* (regex #"/[/]*$"))"#,
+        r#"(allow file-write* (regex #"/[^/a]*$"))"#,
+        r#"(allow file-write* (regex #"/[^a/]*$"))"#,
+        r#"(allow file-write* (regex #"/[]^/]$"))"#,
+        r#"(allow file-write* (regex #"/[^/"))"#,
+        r#"(allow file-write* (regex #"/[^"))"#,
+        r#"(allow file-write* (regex #"/["))"#,
+        r#"(allow file-write* (regex #"/a]"))"#,
+        r#"(allow file-write* (regex #"/[^/]+$"))"#,
+        r#"(allow file-write* (regex #"/[^/]?$"))"#,
+        r#"(allow file-write* (regex #"/[^/]**$"))"#,
+        r#"(allow file-write* (regex #"/[^/]*?$"))"#,
         r#"(allow file-write* (regex #"/a.*?$"))"#,
         r#"(allow file-write* (regex #"/a{2}$"))"#,
         r#"(allow file-write* (regex #"("))"#,
@@ -230,6 +251,20 @@ fn unsupported_or_malformed_file_rules_fail_closed() {
     let mut missing = params();
     missing.remove("CWD");
     assert!(WritePolicy::from_profile(PROFILE, &missing).is_err());
+}
+
+/// `[^/]` stays within one path component: what an allow rule names with it never reaches deeper.
+#[test]
+fn a_component_bracket_never_matches_a_slash() {
+    let sb = r#"(allow file-write* (regex #"^/a/config(\.[^/]*)?$"))
+            (allow file-write* (regex #"^/b/[^/]$"))"#;
+    let policy = WritePolicy::from_profile(sb, &params()).unwrap();
+    for path in ["/a/config", "/a/config.", "/a/config.lock", "/a/config.a.b", "/b/x"] {
+        assert!(policy.check(Path::new(path)).is_ok(), "{path}");
+    }
+    for path in ["/a/config.lock/x", "/a/config.d/x/y", "/a/x/config.lock", "/b/x/y", "/b/xy"] {
+        assert!(policy.check(Path::new(path)).is_err(), "{path}");
+    }
 }
 
 #[test]

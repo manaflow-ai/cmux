@@ -356,7 +356,7 @@ const NOTES: Record<ToolMentionId, string> = {
   "computer-use":
     "The person wrote @computer-use: do this with cmux Computer Use, which drives the apps on this Mac (the cmux-computer-use skill and its tools). Use it for the steps that need an app's own window.",
   "browser-use":
-    "The person wrote @browser-use: do this in the cmux browser (the cmux-browser skill, or `cmux browser` in your shell), not in a separate or headless browser.",
+    "The person wrote @browser-use: do this in the cmux browser with the browser REPL (`browser_repl_eval` of the cmux tools; the cmux-browser skill): `tabs.list({ all: true })` lists the person's open tabs and splits, signed-in ones too, and `tabs.use(id)` drives one in place with the agent cursor. Not in a separate or headless browser.",
 };
 
 /// The note a send that names tools adds for the agent; undefined when it names none. It starts on

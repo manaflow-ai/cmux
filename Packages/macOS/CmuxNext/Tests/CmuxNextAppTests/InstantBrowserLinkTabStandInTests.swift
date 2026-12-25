@@ -45,6 +45,8 @@ import Testing
         let store: DaemonStore
         let model: PaneModel
         let pane: PaneController
+        /// PaneController holds its WindowState weakly; the fixture owns it, as a window controller does.
+        let state: WindowState
         let window: NSWindow
 
         init(surfaces: [UInt64] = [1, 2]) throws {
@@ -57,8 +59,9 @@ import Testing
             store.apply(snapshot: InstantBrowserLinkTabStandInTests.tree(surfaces))
             let model = try #require(store.workspaces.first?.screens.first?.panes.first)
             let record = try JSONDecoder().decode(WindowRecord.self, from: Data(#"{"id":"w1","workspace_key":"w1"}"#.utf8))
+            let state = WindowState(record: record)
             let pane = PaneController(pane: model, daemon: services.daemon, layoutPaneID: LayoutPaneID(model.id),
-                                      services: services, state: WindowState(record: record))
+                                      services: services, state: state)
             let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 900, height: 300),
                                   styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
@@ -68,7 +71,7 @@ import Testing
             pane.syncStripFromStore()
             pane.view.stripView.syncFromModel()
             pane.view.layoutSubtreeIfNeeded()
-            self.services = services; self.store = store; self.model = model; self.pane = pane; self.window = window
+            self.services = services; self.store = store; self.model = model; self.pane = pane; self.state = state; self.window = window
         }
 
         func close() {

@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextDesign
+import CmuxNextTestSupport
 import Testing
 import CmuxNextWakeupsTestSupport
 
@@ -11,7 +12,7 @@ import CmuxNextWakeupsTestSupport
 /// under the pointer exactly where a press grabs it (or pages the track), and a grabbed knob follows
 /// the pointer 1:1, also once the pointer leaves the bar.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .closesItsWindows)
 struct ThinScrollerGrabZoneTests {
     /// A borderless window with a 240 x 200 scroll view (the shared thin scroller on both bars) over
     /// content four times its size, scrolled to the top left.

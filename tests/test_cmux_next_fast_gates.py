@@ -1321,7 +1321,13 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn(f"steps.{restore['id']}.outcome == 'failure'", drop["if"])
         self.assertIn(f"steps.{restore['id']}.outcome == 'cancelled'", drop["if"])
         self.assertIn("steps.bun-r2.outcome == 'failure'", drop["if"])
-        self.assertIn("~/.bun/install/cache", drop["run"])
+        # The timed-out restore's orphaned tar kept writing, so a bare `rm -rf` failed the job (job 152115724579,
+        # 2026-12-14): the drop stops it first and never fails the job (the action always exits 0).
+        self.assertEqual(drop["uses"], "./.github/actions/drop-partial-dir")
+        self.assertEqual(drop["with"]["path"], "~/.bun/install/cache")
+        self.assertEqual(drop["with"]["env-name"], "BUN_INSTALL_CACHE_DIR")
+        # A slow R2 restore (its own bound hit) installs cold at once: the GitHub fallback is only for a real miss.
+        self.assertIn("steps.bun-r2.outcome == 'success'", restore["if"])
         self.assertEqual(steps.index(drop), steps.index(restore) + 1)
         gates = step_named(steps, "Fast gates on the merge")
         self.assertLess(steps.index(drop), steps.index(gates))
@@ -1446,19 +1452,28 @@ class WorkflowShape(unittest.TestCase):
 
     def test_format_never_hides_lint_or_type_errors(self):
         # `vp check` stops at its first red: one unformatted file on the base hid every lint and type error
-        # (#23763's fast gates log shows only "Formatting issues found"). Format and lint are separate pieces.
+        # (#23763's fast gates log shows only "Formatting issues found"). Format and lint are separate pieces,
+        # and `vp lint` already runs the full tsgolint type check via config/vite-plus/check.ts (`typeAware: true,
+        # typeCheck: true`), so running `vp check --no-fmt --no-lint` beside `vp lint` duplicates tsgolint.
+        shared_cfg = (ROOT / "config/vite-plus/check.ts").read_text(encoding="utf-8")
+        self.assertRegex(shared_cfg, r"\btypeAware\s*:\s*true\b")
+        self.assertRegex(shared_cfg, r"\btypeCheck\s*:\s*true\b")
         for package in ("webviews", "cmux-tui/frontends/web"):
             path = ROOT / package / "package.json"
             if not path.is_file():
                 continue
             scripts = json.loads(path.read_text())["scripts"]
             pieces = [p.strip() for p in scripts.get("check:pieces", scripts["check"]).split("&&")]
+            vite_cfg = (ROOT / package / "vite.config.ts").read_text(encoding="utf-8")
             with self.subTest(package=package):
+                self.assertIn("cmuxCheckConfig", vite_cfg)
                 self.assertNotIn("vp check", pieces)
                 self.assertIn("vp fmt --check", pieces)
                 self.assertIn("vp lint", pieces)
-                # Every caller of `check` (the hook, the fast gates, ci-web off feat-cmux-next) gets the type check.
-                self.assertIn("vp check --no-fmt --no-lint", pieces)
+                # `vp lint` already runs tsgolint (`typeAware: true, typeCheck: true`); don't run it twice.
+                self.assertNotIn("vp check --no-fmt --no-lint", pieces)
+                # Standalone `typecheck` keeps the lint-free type-check command for typecheck-only jobs.
+                self.assertIn("vp check --no-fmt --no-lint", scripts.get("typecheck", ""))
 
     def test_the_type_check_covers_every_webviews_test_file(self):
         tsconfig = json.loads((ROOT / "webviews/tsconfig.json").read_text())

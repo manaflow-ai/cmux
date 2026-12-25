@@ -215,6 +215,7 @@ pub(crate) fn request(
         team: set(cloud.team.clone()).or_else(|| set(env(TEAM_ENV))),
         app_version: None,
         local_only: false,
+        cloud_backend: None,
         args: args.as_object().cloned().unwrap_or_else(Map::new),
     })
 }

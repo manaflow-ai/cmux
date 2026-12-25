@@ -126,7 +126,25 @@ pub fn probe_name() -> String {
 /// store, checked once per process: `false` without one, and on a Mac whose
 /// session has no writable login keychain (ssh to a headless Mac).
 pub fn os_usable() -> bool {
-    *USABLE.get_or_init(|| probe(&OsStore))
+    *USABLE.get_or_init(|| os_takes_a_write_without_ui() && probe(&OsStore))
+}
+
+/// The check before [`probe`] writes through `/usr/bin/security`, which may
+/// show a SecurityAgent panel: on a Mac, whether the default keychain exists,
+/// is unlocked and takes an item, asked in this process with user interaction
+/// off, so it fails fast and never draws a panel. With no default keychain
+/// (a user whose search list lost its login keychain) the probe's write put
+/// "A keychain cannot be found to store env/<home-id>/.probe-<pid>-0" on
+/// an unattended CI Mac (2026-12-16). Elsewhere: `true`.
+pub fn os_takes_a_write_without_ui() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::default_keychain_takes_a_write()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
 }
 
 static USABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

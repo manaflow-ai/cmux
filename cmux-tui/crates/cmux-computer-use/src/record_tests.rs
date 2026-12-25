@@ -102,10 +102,8 @@ fn recording_is_published_only_after_it_finishes() {
         )
         .unwrap();
 
-    let paths: Vec<_> = std::fs::read_dir(&recorder.dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
+    let paths: Vec<_> =
+        std::fs::read_dir(&recorder.dir).unwrap().map(|entry| entry.unwrap().path()).collect();
     assert_eq!(paths.len(), 1);
     let partial = &paths[0];
     assert_eq!(partial.extension().and_then(|ext| ext.to_str()), Some("part"));

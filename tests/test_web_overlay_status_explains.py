@@ -6,11 +6,14 @@ blank: status printed raw JSON and never said which of the app's checks sent it 
 web UI. Each case below is one of those checks, in the order the app makes them (WebDevOverride.swift).
 """
 
+from concurrent.futures import ThreadPoolExecutor
+import functools
 import hashlib
 import hmac
 import http.server
 import json
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -24,7 +27,7 @@ SCRIPT = ROOT / "scripts/cmux-next/web-overlay.sh"
 TOKEN = "a" * 48
 
 
-def serve(token: str | None):
+def serve(token):
     """A loopback server for /agent-pane/index.html that proves `token` (None: sends no proof)."""
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -41,21 +44,87 @@ def serve(token: str | None):
             pass
 
     server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     return server
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _parallel_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        exc = self._case_results[fn.__name__]
+        if exc is not None:
+            raise exc
+
+    wrapper._is_parallel_case = True
+    return wrapper
+
+
 class WebOverlayStatusExplainsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Pre-write static executable stubs on the main thread before ThreadPoolExecutor to avoid ETXTBSY.
+        cls._shared_bins = Path(tempfile.mkdtemp(prefix="web-overlay-status-bins-"))
+        cls.addClassCleanup(shutil.rmtree, cls._shared_bins, True)
+        cls._bin_for = {}
+        for value in ("true", "false"):
+            bdir = cls._shared_bins / value
+            bdir.mkdir()
+            fake = bdir / "cmux"
+            fake.write_text(f"#!/bin/sh\necho {value}\n")
+            fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+            cls._bin_for[value] = bdir
+
+        case_names = sorted(
+            name for name, val in cls.__dict__.items()
+            if getattr(val, "_is_parallel_case", False)
+        )
+
+        def run_one(name: str):
+            inst = cls(methodName=name)
+            inst._running_in_pool = True
+            try:
+                try:
+                    inst.setUp()
+                    try:
+                        getattr(inst, name)()
+                    finally:
+                        inst.tearDown()
+                finally:
+                    inst.doCleanups()
+                return name, None
+            except BaseException as exc:
+                return name, exc
+
+        workers = min(_usable_cpus(), len(case_names), 8)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            cls._case_results = dict(pool.map(run_one, case_names))
+
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False):
+            return
         self.tmp = Path(tempfile.mkdtemp(prefix="web-overlay-status-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.config = self.tmp / "config"
         self.state = self.tmp / "state"
-        self.bin = self.tmp / "bin"
-        for folder in (self.config, self.state, self.bin):
+        for folder in (self.config, self.state):
             folder.mkdir()
         self.setting("true")
 
     def setting(self, value: str):
+        if value in self._bin_for:
+            self.bin = self._bin_for[value]
+            return
+        self.bin = self.tmp / f"bin-{value}"
+        self.bin.mkdir(exist_ok=True)
         fake = self.bin / "cmux"
         fake.write_text(f"#!/bin/sh\necho {value}\n")
         fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
@@ -78,6 +147,7 @@ class WebOverlayStatusExplainsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.split("\n\n", 1)[0]
 
+    @_parallel_case
     def test_setting_off(self):
         self.setting("false")
         self.web_dev({"server": "http://127.0.0.1:9/", "token": TOKEN})
@@ -86,11 +156,13 @@ class WebOverlayStatusExplainsTests(unittest.TestCase):
         self.assertIn("from the web UI it shipped with", out)
         self.assertIn("cmux Live is off", out)
 
+    @_parallel_case
     def test_no_web_dev_json(self):
         out = self.status()
         self.assertIn("from the web UI it shipped with", out)
         self.assertIn("there is no", out)
 
+    @_parallel_case
     def test_server_does_not_answer_and_stopped_on_its_own(self):
         server = serve(TOKEN)
         port = server.server_address[1]
@@ -103,6 +175,7 @@ class WebOverlayStatusExplainsTests(unittest.TestCase):
         self.assertIn("stopped on its own at 2026-11-09T10:00:00Z: bun exited with status 1", out)
         self.assertIn("from the web UI it shipped with", out)
 
+    @_parallel_case
     def test_server_cleared_after_it_stopped_on_its_own(self):
         # The exit watch removes `server` from web-dev.json when the server it started exits.
         self.web_dev({"token": TOKEN})
@@ -112,6 +185,7 @@ class WebOverlayStatusExplainsTests(unittest.TestCase):
         self.assertIn("stopped on its own at 2026-11-09T10:00:00Z: it served port 4200.", out)
         self.assertIn("from the web UI it shipped with", out)
 
+    @_parallel_case
     def test_server_with_another_token_falls_back_to_the_overlay(self):
         server = serve("b" * 48)
         self.addCleanup(server.server_close)
@@ -126,6 +200,7 @@ class WebOverlayStatusExplainsTests(unittest.TestCase):
         self.assertIn("not with the token in web-dev.json", out)
         self.assertIn(f"from the overlay at {overlay} (commit abc123)", out)
 
+    @_parallel_case
     def test_server_without_proof(self):
         server = serve(None)
         self.addCleanup(server.server_close)
@@ -133,6 +208,7 @@ class WebOverlayStatusExplainsTests(unittest.TestCase):
         self.web_dev({"server": f"http://127.0.0.1:{server.server_address[1]}/", "token": TOKEN})
         self.assertIn("(it sent no proof)", self.status())
 
+    @_parallel_case
     def test_server_that_proves_its_token(self):
         server = serve(TOKEN)
         self.addCleanup(server.server_close)
@@ -145,6 +221,7 @@ class WebOverlayStatusExplainsTests(unittest.TestCase):
 
 
     # The app uses only a loopback server (PageDevServer.loopbackURL), so status asks no other host.
+    @_parallel_case
     def test_server_off_loopback_is_never_asked(self):
         asked = []
 
@@ -158,7 +235,7 @@ class WebOverlayStatusExplainsTests(unittest.TestCase):
                 pass
 
         server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         port = server.server_address[1]
@@ -170,6 +247,7 @@ class WebOverlayStatusExplainsTests(unittest.TestCase):
             self.assertIn("from the web UI it shipped with", out)
         self.assertEqual(asked, [])
 
+    @_parallel_case
     def test_a_redirect_is_not_followed(self):
         target = []
 
@@ -183,7 +261,7 @@ class WebOverlayStatusExplainsTests(unittest.TestCase):
                 pass
 
         elsewhere = http.server.HTTPServer(("127.0.0.1", 0), Elsewhere)
-        threading.Thread(target=elsewhere.serve_forever, daemon=True).start()
+        threading.Thread(target=elsewhere.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.addCleanup(elsewhere.server_close)
         self.addCleanup(elsewhere.shutdown)
 
@@ -197,7 +275,7 @@ class WebOverlayStatusExplainsTests(unittest.TestCase):
                 pass
 
         server = http.server.HTTPServer(("127.0.0.1", 0), Redirect)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         self.web_dev({"server": f"http://127.0.0.1:{server.server_address[1]}/", "token": TOKEN})
@@ -205,6 +283,7 @@ class WebOverlayStatusExplainsTests(unittest.TestCase):
         self.assertEqual(target, [])
 
     # WebDevOverride.validToken: the app trusts only 32+ of A-Z, a-z, 0-9, - and _.
+    @_parallel_case
     def test_a_token_the_app_refuses(self):
         token = "a" * 40 + "!"
         server = serve(token)
@@ -217,6 +296,7 @@ class WebOverlayStatusExplainsTests(unittest.TestCase):
 
     # WebDevOverride.overlayRoot / abiRefusal: an overlay without the files is not used, and one
     # that names a web ABI says the app needs the same one.
+    @_parallel_case
     def test_overlay_without_files_and_with_an_abi(self):
         empty = self.tmp / "empty-overlay"
         empty.mkdir()

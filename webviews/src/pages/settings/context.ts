@@ -11,7 +11,11 @@ import {
 import type { AnyRouter } from "@tanstack/react-router";
 import type { ManagedInfo, RowNoteData } from "./ops";
 import { HARNESS_PLACEMENT_KEY } from "../../ui/harnessPlacement";
-import { managedOf, valueOf, type RowError, type SettingsState, type SettingsStore } from "./store";
+import { deepEqual } from "./queries";
+import { rowsByKey } from "./schema";
+import type { RowError, SettingsState, SettingsStore } from "./store";
+
+export { deepEqual };
 
 export type SettingsContextValue = { store: SettingsStore; router: AnyRouter };
 
@@ -105,24 +109,58 @@ export type RowState = {
   readable: boolean;
 };
 
-/** One row's state; the row renders only when one of these parts changes. */
+/** One row's state; the row renders only when one of these parts changes. Compares directly
+ * against the cached row state on a single `rows.get(key)` lookup so unrelated store emits allocate
+ * no intermediate object per mounted row. */
 export function useRowState(key: string): RowState {
-  return useSettingsSelector(
-    (state): RowState => ({
-      value: valueOf(state, key),
-      customized: state.rows.get(key)?.customized ?? false,
-      managed: managedOf(state, key),
-      diagnostics: state.diagnostics.get(key),
-      notes: state.notes.get(key),
-      error: state.errors.get(key),
-      connected: state.connected,
-      readable: state.readable && (key !== HARNESS_PLACEMENT_KEY || state.host !== null),
-    }),
-    shallowEqual,
-  );
+  const store = useStore();
+  const last = useRef<{ state: SettingsState; key: string; value: RowState } | null>(null);
+  const read = () => {
+    const state = store.getSnapshot();
+    const previous = last.current;
+    if (previous && previous.state === state && previous.key === key) return previous.value;
+    const row = state.rows.get(key);
+    const value = row ? row.value : rowsByKey.get(key)?.default;
+    const customized = row?.customized ?? false;
+    const managed = row?.managed ?? state.managed.get(key) ?? null;
+    const diagnostics = state.diagnostics.get(key);
+    const notes = state.notes.get(key);
+    const error = state.errors.get(key);
+    const connected = state.connected;
+    const readable = state.readable && (key !== HARNESS_PLACEMENT_KEY || state.host !== null);
+    if (
+      previous &&
+      previous.key === key &&
+      Object.is(previous.value.value, value) &&
+      previous.value.customized === customized &&
+      previous.value.managed === managed &&
+      previous.value.diagnostics === diagnostics &&
+      previous.value.notes === notes &&
+      previous.value.error === error &&
+      previous.value.connected === connected &&
+      previous.value.readable === readable
+    ) {
+      previous.state = state;
+      return previous.value;
+    }
+    const next: RowState = { value, customized, managed, diagnostics, notes, error, connected, readable };
+    last.current = { state, key, value: next };
+    return next;
+  };
+  return useSyncExternalStore(store.subscribe, read, read);
 }
 
-export function shallowEqual<T extends object>(a: T, b: T): boolean {
-  for (const key in a) if (!Object.is(a[key], b[key])) return false;
-  return true;
+export function shallowEqual<T>(a: T, b: T): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  let keysA = 0;
+  for (const key in objA) {
+    keysA += 1;
+    if (!(key in objB) || !Object.is(objA[key], objB[key])) return false;
+  }
+  let keysB = 0;
+  for (const _ in objB) keysB += 1;
+  return keysA === keysB;
 }

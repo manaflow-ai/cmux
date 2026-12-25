@@ -7,12 +7,14 @@ so the installed trusted copy of the gate is what runs. Not on CI (Lawrence 2026
 gates/tests in CI, but you have to run them yourself"; lifted 2026-11-18): run it yourself after every change
 to guardrails.py, prepush-gate.py's guardrails path or install-git-hooks.sh: python3 tests/test_cmux_next_guardrails.py
 """
+import atexit
 import contextlib
 import dataclasses
 import fcntl
 import importlib.util
 import io
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import re
@@ -140,6 +142,48 @@ CASES = {
 
 
 class Fixture(unittest.TestCase):
+    _BASE_TEMPLATE = None  # (tpl_root_str, tpl_origin_path, tpl_repo_path, base_sha)
+
+    @classmethod
+    def _ensure_base_template(cls):
+        if cls._BASE_TEMPLATE is not None:
+            return cls._BASE_TEMPLATE
+        tpl_root = Path(tempfile.mkdtemp(prefix="cmux-guardrails-tpl-"))
+        owner_pid = os.getpid()
+        atexit.register(lambda p=tpl_root, pid=owner_pid: shutil.rmtree(p, True) if os.getpid() == pid else None)
+        tpl_origin = tpl_root / "origin.git"
+        tpl_repo = tpl_root / "repository"
+        cfg = tpl_root / "gitconfig"
+        cfg.write_text("[user]\n\tname = Fixture\n\temail = fixture@example.com\n")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k not in AGENT_VARS}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(cfg), HOME=str(tpl_root),
+                   CMUX_LINT_TOOLS_DIR=str(TOOLS))
+        git_fixture_env.without_auto_maintenance(env)
+        git_fixture_env.init_repo(tpl_origin, "--bare", "--initial-branch=feat-cmux-next", env=env)
+        tpl_repo.mkdir()
+        subprocess.run(["git", "-C", str(tpl_repo), "init", "--quiet", "--initial-branch=feat-cmux-next"],
+                       env=env, check=True, capture_output=True, timeout=120)
+        subprocess.run(["git", "-C", str(tpl_repo), "remote", "add", "origin", str(tpl_origin)],
+                       env=env, check=True, capture_output=True, timeout=120)
+        for rel, body in (
+            (f"{KIT}/Router.swift", HOT),
+            (f"{KIT}/WorkspaceRow.swift", ROW),
+            (f"{KIT}/Old.swift", OLD),
+            ("plans/cmux-next/OWNERS.md", OWNERS),
+            ("scripts/cmux-next/perf-hot-benches.json", BENCHES),
+        ):
+            dst = tpl_repo / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(body)
+        subprocess.run(["git", "-C", str(tpl_repo), "add", "-A"],
+                       env=env, check=True, capture_output=True, timeout=120)
+        subprocess.run(["git", "-C", str(tpl_repo), "commit", "--quiet", "--no-verify", "-m", "base"],
+                       env=env, check=True, capture_output=True, timeout=120)
+        base_sha = subprocess.run(["git", "-C", str(tpl_repo), "rev-parse", "HEAD"],
+                                  env=env, text=True, check=True, capture_output=True, timeout=120).stdout.strip()
+        cls._BASE_TEMPLATE = (str(tpl_root), tpl_origin, tpl_repo, base_sha)
+        return cls._BASE_TEMPLATE
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="cmux-guardrails-")
         self.addCleanup(self.temporary.cleanup)
@@ -152,17 +196,12 @@ class Fixture(unittest.TestCase):
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(config), HOME=str(self.root),
                         CMUX_LINT_TOOLS_DIR=str(TOOLS))
         git_fixture_env.without_auto_maintenance(self.env)
-        git_fixture_env.init_repo(self.origin, "--bare", "--initial-branch=feat-cmux-next", env=self.env)
-        self.repo.mkdir()
-        self.git("init", "--quiet", "--initial-branch=feat-cmux-next")
-        self.git("remote", "add", "origin", str(self.origin))
-        self.write(f"{KIT}/Router.swift", HOT)
-        self.write(f"{KIT}/WorkspaceRow.swift", ROW)
-        self.write(f"{KIT}/Old.swift", OLD)  # base debt
-        self.write("plans/cmux-next/OWNERS.md", OWNERS)
-        self.write("scripts/cmux-next/perf-hot-benches.json", BENCHES)
-        self.commit("base")
-        self.base = self.git("rev-parse", "HEAD").stdout.strip()
+        _, tpl_origin, tpl_repo, base_sha = self._ensure_base_template()
+        shutil.copytree(tpl_origin, self.origin)
+        shutil.copytree(tpl_repo, self.repo)
+        git_cfg = self.repo / ".git" / "config"
+        git_cfg.write_text(git_cfg.read_text().replace(str(tpl_origin), str(self.origin)))
+        self.base = base_sha
 
     def git(self, *args, check=True):
         return subprocess.run(["git", "-C", str(self.repo), *args], env=self.env, text=True, capture_output=True,
@@ -2955,5 +2994,136 @@ class HookTests(Fixture):
                 self.assertNotIn("guardrails", result.stdout + result.stderr)
 
 
+
+def _available_cpus_guardrails():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool_guardrails(workers):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated above
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: pool closed after all tests finished
+
+
+def _run_one_guardrails_test(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_guardrails():
+    t0 = time.perf_counter()
+    loader = unittest.defaultTestLoader
+    work = []
+    for obj in list(globals().values()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+    work.sort()
+    if not work:
+        return 0
+    Fixture._ensure_base_template()
+
+    workers = min(len(work), min(_available_cpus_guardrails(), 8))
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+    with _managed_fork_pool_guardrails(workers) as pool:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_guardrails_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_CMUX_NEXT_GUARDRAILS_SERIAL") != "1"
+        and _available_cpus_guardrails() > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_guardrails())
     unittest.main()

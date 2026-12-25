@@ -1,0 +1,17 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 29).
+[step.hook-context-dedup-bound-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "Hook context dedup bound unit tests"
+about = "unit tests for scripts/measure/hook-context-dedup-bound.py"
+needs = []
+inputs = [
+  "ci/steps.d/hook-context-dedup-bound-unit.toml",
+  "tests/test_hook_context_dedup_bound.py",
+  "scripts/measure/hook-context-dedup-bound.py",
+]
+ignore = ["**/*.md"]
+run = "python3 tests/test_hook_context_dedup_bound.py"

@@ -2,7 +2,11 @@
 // Run: bun run bench/artifact-version-lookup.bench.ts (from webviews).
 // No React, row acquisition, or Markdown parsing is included in the timed lookup.
 import assert from "node:assert/strict";
-import { artifactVersions, finishedReplyDocuments, type ArtifactSourceRow } from "../src/agent-session/acpmux/conversation/artifactVersions";
+import {
+  artifactVersions,
+  finishedReplyDocuments,
+  type ArtifactSourceRow,
+} from "../src/agent-session/acpmux/conversation/artifactVersions";
 import { documentName, type Artifact } from "../src/agent-session/acpmux/conversation/artifactPreview";
 
 function reference(documents: readonly Artifact[], artifact: Artifact): Artifact[] {
@@ -42,7 +46,14 @@ for (const n of [10, 1000, 10000, 50000]) {
     id: String(i),
     version: 1,
     kind: "assistant",
-    text: "\x60\x60\x60html\n<html><head><title>Report " + i + "</title></head><body><p>" + i + " " + "content ".repeat(64) + "</p></body></html>\n\x60\x60\x60",
+    text:
+      "\x60\x60\x60html\n<html><head><title>Report " +
+      i +
+      "</title></head><body><p>" +
+      i +
+      " " +
+      "content ".repeat(64) +
+      "</p></body></html>\n\x60\x60\x60",
   }));
   const docs = finishedReplyDocuments(rows);
   assert.equal(docs.length, n);

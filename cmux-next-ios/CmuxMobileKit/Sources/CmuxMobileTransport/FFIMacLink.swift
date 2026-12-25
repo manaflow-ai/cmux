@@ -256,6 +256,23 @@ extension FFIMacLink: BrowserStreamOpening {
         }
     }
 
+    func openBrowserPreview(tab: String, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection {
+        // `preview`: the Mac starts the host only when it stops no other, and stops it with this
+        // channel (`browser-preview-v1`; the caller asks only a Mac that says it).
+        // `video` named: the library asks for the media lane only when the open names none, and
+        // the Mac gives the lane only to `track`. The preview's frames stay on its channel.
+        let args: [String: Any] = ["tab": tab, "video": "channel", "preview": true]
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
+        do {
+            return FFIBrowserStream(
+                handle: try await handle.openBrowser(argsJson: json, observer: BrowserObserverBridge(sink: sink)),
+                transport: transport
+            )
+        } catch let error as CmuxMobileError {
+            throw error.linkError
+        }
+    }
+
     func warmMedia() {
         handle.warmMedia()
     }

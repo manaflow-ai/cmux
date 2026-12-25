@@ -1,13 +1,14 @@
 import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
 /// Archived workspaces stay in their group, move to the end of it and draw dimmed (`SidebarLayoutOptions.sinksArchived`,
 /// on by default): the sidebar's look before cmux#51635, restored at Aziz's ask (2026-11-28). The model's order never
 /// changes, so unarchiving puts a row back in its manual place. Settings > Sidebar > Archived Workspaces still lists them.
-@MainActor @Suite(.serialized) struct SidebarArchivedAtGroupEndTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarArchivedAtGroupEndTests {
     static let local = SidebarMachine(id: .local, name: "This Mac", kind: .local)
 
     static func ws(_ id: String, archived: Bool = false) -> SidebarWorkspace {

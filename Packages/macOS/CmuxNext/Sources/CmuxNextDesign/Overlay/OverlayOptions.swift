@@ -35,6 +35,9 @@ public struct OverlayOptions: Equatable, Sendable {
     public var kind: Kind
     /// Window coordinates (AppKit, bottom-left origin). Nil: the kind's default place.
     public var anchor: NSRect?
+    /// A page that draws its own scrim needs the exact anchor origin, while
+    /// keeping the host's dialog animation and focus handling.
+    package var pinsToAnchor = false
     /// Focus trap: the overlay takes the keyboard, Tab cycles inside it, and
     /// the previous first responder comes back when it is dismissed. Clicks
     /// anywhere in the window are blocked, or only inside `modalRegion` when
@@ -98,6 +101,17 @@ public final class OverlayHandle {
     public var onWindowGeometryChange: (() -> Void)?
     public private(set) var isDismissed = false
     weak var host: WindowOverlayHost?
+
+    /// A later confirmation dialog owns keyboard input until it closes.
+    package var isTopModal: Bool {
+        host?.handles.last(where: { $0.options.isModal }) === self
+    }
+
+    /// Deliver the key that reactivated the host to its child panel once.
+    package func forwardKeyDown(_ event: NSEvent, to panel: NSWindow) {
+        guard isTopModal, panel === content.window else { return }
+        panel.sendEvent(WindowOverlayHost.retargeted(event, to: panel))
+    }
     /// The scrim and mid-close resume state of a dialog whose entrance waits (``OverlayOptions/holdsEntrance``).
     var heldEntrance: (scrim: NSView?, waiting: Bool, closing: Bool, fromOpacity: Float?) = (nil, false, false, nil)
     let id: Int

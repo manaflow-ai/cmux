@@ -348,8 +348,7 @@ async fn remote_workflow_terminal_cancel_reaches_pending_child_and_preserves_sib
     checkpoint("origin", "sibling_preserved");
     let receipt = remote.briefs.get(brief).expect("paired peer cancellation receipt missing");
     assert_eq!(
-        receipt["dispatchCancelled"],
-        true,
+        receipt["dispatchCancelled"], true,
         "terminal failure must send the exact remote cancellation tombstone"
     );
     assert!(receipt.get("receiptToken").is_none(), "receipt leaked its capability");

@@ -193,7 +193,7 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: "ios-billing's runner: auto (the iOS simulator pick), owned (an owned glaeda-ios-sim mini), or a Blacksmith macOS 26 label"
+        description: "ios-billing's runner: auto (the iOS simulator pick), owned (an owned iOS simulator mini), or a Blacksmith macOS 26 label"
         required: false
         default: auto
         type: string
@@ -250,7 +250,7 @@ jobs:
       storekit_kind: ${{ steps.route.outputs.storekit_kind }}
       storekit_path: ${{ steps.route.outputs.storekit_path }}
       # ios-billing's runner (ios_runner_pool.py, lane billing): an owned pool
-      # label with glaeda-ios-sim, or the iOS lane's Blacksmith macOS 26 default.
+      # label with the iOS simulator capability, or the iOS lane's Blacksmith macOS 26 default.
       runs_on: ${{ steps.pool.outputs.runs_on }}
       mac_label: ${{ steps.pool.outputs.label }}
     services:
@@ -282,6 +282,11 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
       - name: Test the lane's routing and selection
         run: python3 tests/test_ci_billing_lane.py
 
@@ -302,12 +307,12 @@ jobs:
 
       # ios-billing's runner. Its StoreKit slot needs an iOS 26 simulator
       # runtime, which a plain Mac label does not promise: the side lane
-      # (cmux17-glaeda-3, nightly run 45151017348) had no iOS runtime, and the
+      # (an owned mini, nightly run 45151017348) had no iOS runtime, and the
       # ultra2 hosts carry only iOS 27.0, which Xcode 26.6 cannot use. So the
       # job takes the iOS simulator lane's pick (scripts/ci/ios_runner_pool.py,
       # lane billing, as ios-reliability-matrix.yml and cmux-next-ios-kit.yml
-      # pick): an owned pool label together with glaeda-ios-sim, the label
-      # glaeda puts only on minis with an iOS 26.x runtime, when
+      # pick): an owned pool label together with the iOS simulator capability
+      # label, which the fleet puts only on minis with an iOS 26.x runtime, when
       # CI_PR_POOL_OWNED and CI_IOS_OWNED allow and a simulator mini is free;
       # else the iOS lane's default (MACOS_RUNNER_TESTS, then
       # MACOS_RUNNER_IOS, a Blacksmith macOS 26 label, which has iOS 26
@@ -595,7 +600,7 @@ jobs:
     needs: billing
     # Runs even when a web billing step failed, from the routing billing wrote.
     # An iOS simulator host from billing's pick (an owned mini with
-    # glaeda-ios-sim), Blacksmith macOS 26 for a fork: never a
+    # the iOS simulator capability), Blacksmith macOS 26 for a fork: never a
     # plain Mac label, which may have no iOS 26 runtime for the StoreKit slot.
     if: ${{ (!cancelled() && (needs.billing.outputs.ios == 'true' || needs.billing.outputs.storekit_kind != '')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON(needs.billing.outputs.runs_on || '"cmux-mac"') }}
@@ -707,7 +712,7 @@ jobs:
           XCODEGEN_VERSION: 2.46.0
           XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
         # billing's pick puts this job on an iOS simulator host (an owned
-        # glaeda-ios-sim mini or Blacksmith macOS 26); before it, a side-lane
+        # iOS simulator mini or Blacksmith macOS 26); before it, a side-lane
         # Mac had no ready-made iPhone simulator (push run 44618497833 on
         # ultra2) and no iOS runtime (run 45151017348). This step always makes
         # its own iPhone (ios_sim_runtime.py --prefer-pin: the pinned runtime,

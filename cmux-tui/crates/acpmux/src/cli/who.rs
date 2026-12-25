@@ -40,9 +40,9 @@ struct Snapshot {
 async fn snapshot() -> Result<Snapshot> {
     let binary = crate::login_env::cmux_cli_or(crate::tool_env::var("CMUX_BIN"));
     let mut command = tokio::process::Command::new(binary);
+    crate::tool_env::child(&mut command);
     command
         .args(["--json", "session", "current", "snapshot"])
-        .envs(crate::tool_env::scoped())
         .stdin(Stdio::null())
         .kill_on_drop(true);
     // A bound on a hung app, not on a busy one: a loaded host answers a full snapshot in seconds.

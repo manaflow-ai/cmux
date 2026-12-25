@@ -103,3 +103,10 @@ fn opt_in_features_are_off_unless_switched_on() {
     assert!(crate::claude_stdio::dedupe_enabled_with(None, Some("1")));
     assert!(!super::super::surgery::enabled_with(None, Some("1")));
 }
+
+/// The Claude translator's `pathRules` is a registered feature (its gate is base's, its row the hub's).
+#[test]
+fn path_rules_is_a_registered_feature() {
+    let name = crate::claude_stdio::PATH_RULES_FEATURE;
+    assert!(FEATURES.iter().any(|f| f.name == name));
+}

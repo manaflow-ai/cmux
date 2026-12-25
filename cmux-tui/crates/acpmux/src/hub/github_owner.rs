@@ -21,7 +21,7 @@
 use super::{Hub, Session};
 use crate::server::Conn;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
 
 /// One lending link and its record.
@@ -65,13 +65,13 @@ pub(crate) enum Outcome {
 }
 
 pub(crate) struct Owners {
-    list: Mutex<Vec<Owner<Conn>>>,
+    list: Mutex<VecDeque<Owner<Conn>>>,
     next_call: std::sync::atomic::AtomicU64,
 }
 
 impl Default for Owners {
     fn default() -> Self {
-        Self { list: Mutex::new(Vec::new()), next_call: 1.into() }
+        Self { list: Mutex::new(VecDeque::new()), next_call: 1.into() }
     }
 }
 
@@ -80,7 +80,7 @@ const OWNERS_MAX: usize = 16;
 
 /// `new` becomes the newest of `list`, once: closed links and an earlier entry for it go. A link
 /// listed again keeps its record.
-fn register<T>(list: &mut Vec<Owner<T>>, new: &Arc<T>, open: impl Fn(&T) -> bool) {
+fn register<T>(list: &mut VecDeque<Owner<T>>, new: &Arc<T>, open: impl Fn(&T) -> bool) {
     let mut record = Record::default();
     list.retain(|o| match o.link.upgrade() {
         Some(c) if Arc::ptr_eq(&c, new) => {
@@ -91,13 +91,13 @@ fn register<T>(list: &mut Vec<Owner<T>>, new: &Arc<T>, open: impl Fn(&T) -> bool
         None => false,
     });
     if list.len() >= OWNERS_MAX {
-        list.remove(0);
+        list.pop_front();
     }
-    list.push(Owner { link: Arc::downgrade(new), record });
+    list.push_back(Owner { link: Arc::downgrade(new), record });
 }
 
 /// The open owners, healthiest first (module docs).
-fn ranked<T>(list: &[Owner<T>], open: impl Fn(&T) -> bool, now_ms: u64) -> Vec<Arc<T>> {
+fn ranked<T>(list: &VecDeque<Owner<T>>, open: impl Fn(&T) -> bool, now_ms: u64) -> Vec<Arc<T>> {
     let mut live: Vec<(usize, &Record, Arc<T>)> = list
         .iter()
         .enumerate()
@@ -107,19 +107,19 @@ fn ranked<T>(list: &[Owner<T>], open: impl Fn(&T) -> bool, now_ms: u64) -> Vec<A
     live.into_iter().map(|(_, _, c)| c).collect()
 }
 
-fn find<'a, T>(list: &'a mut [Owner<T>], link: &Arc<T>) -> Option<&'a mut Record> {
+fn find<'a, T>(list: &'a mut VecDeque<Owner<T>>, link: &Arc<T>) -> Option<&'a mut Record> {
     list.iter_mut()
         .find(|o| o.link.upgrade().is_some_and(|c| Arc::ptr_eq(&c, link)))
         .map(|o| &mut o.record)
 }
 
-fn begin<T>(list: &mut [Owner<T>], link: &Arc<T>, call: u64, now_ms: u64) {
+fn begin<T>(list: &mut VecDeque<Owner<T>>, link: &Arc<T>, call: u64, now_ms: u64) {
     if let Some(r) = find(list, link) {
         r.running.insert(call, now_ms);
     }
 }
 
-fn end<T>(list: &mut [Owner<T>], link: &Arc<T>, call: u64, outcome: Outcome, now_ms: u64) {
+fn end<T>(list: &mut VecDeque<Owner<T>>, link: &Arc<T>, call: u64, outcome: Outcome, now_ms: u64) {
     let Some(r) = find(list, link) else { return };
     let Some(sent) = r.running.remove(&call) else { return };
     match outcome {

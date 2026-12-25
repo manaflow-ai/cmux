@@ -104,7 +104,7 @@ struct ConversationSideInsetsTests {
 
     @Test func photoViewerDetailsHeaderAndEffectPickerAreUnchangedWithoutSideInsets() {
         for (width, _) in Self.phones {
-            for style in [ConversationPhotoViewerLayout.Style.quickLook26, .zoom27] {
+            for style in [ConversationPhotoViewerLayout.Style.quickLook26, .topBar27] {
                 #expect(ConversationPhotoViewerLayout.closeFrame(style, width: width, safeTop: 62, sides: .zero)
                     == ConversationPhotoViewerLayout.closeFrame(style, width: width, safeTop: 62))
                 #expect(ConversationPhotoViewerLayout.shareFrame(style, width: width, safeTop: 62, bottom: 874, sides: .zero)
@@ -226,7 +226,7 @@ struct ConversationSideInsetsTests {
     @Test func photoViewerChromeStaysOutOfTheBar() {
         let width = Self.duoWidth
         for safe in Self.duoSides {
-            for style in [ConversationPhotoViewerLayout.Style.quickLook26, .zoom27] {
+            for style in [ConversationPhotoViewerLayout.Style.quickLook26, .topBar27] {
                 #expect(Self.inside(ConversationPhotoViewerLayout.closeFrame(style, width: width, safeTop: 24, sides: safe), width, safe))
                 #expect(Self.inside(ConversationPhotoViewerLayout.shareFrame(style, width: width, safeTop: 24, bottom: 678, sides: safe), width, safe))
             }

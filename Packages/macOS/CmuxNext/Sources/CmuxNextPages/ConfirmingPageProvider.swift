@@ -1,6 +1,6 @@
 public import AppKit
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// Puts a native confirmation in front of the page calls that need a person (react-pages.md 3.3,
 /// coordinator Q4). For each call `describe` returns the sheet to show, or nil for a call that

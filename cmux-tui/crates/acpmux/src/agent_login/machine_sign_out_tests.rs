@@ -215,6 +215,9 @@ fn google_sign_ins_name_their_account() {
         r#"{"token":{"access_token":"x"},"auth_method":"oauth","id_token_email":" ada@example.com "}"#,
     )
     .unwrap();
+    assert_eq!(agy.stored_sign_in_email(Agent::Antigravity), None);
+    assert_eq!(super::super::google_account::auth_source(&agy, Agent::Antigravity), None);
+    agy.env.insert("GEMINI_HOME".into(), String::new());
     assert_eq!(agy.stored_sign_in_email(Agent::Antigravity).as_deref(), Some("ada@example.com"));
 
     let gemini_home = root.join("gemini-home");

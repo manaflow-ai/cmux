@@ -65,8 +65,13 @@ pub mod caps {
     /// its switching screen usage, not camera usage. A viewer that does not offer it gets the
     /// host's shipped usage. `CMUX_RD_OPENH264_USAGE` on the host still wins.
     pub const SHARP_TEXT: &str = "video.sharp_text";
+    /// Trackpad scroll phases: the viewer sends `InputEvent::ScrollPhased` (tag 6) with
+    /// AppKit's gesture and momentum phases, and the host posts them as scroll-wheel phases
+    /// (cmux-rd-core `scroll_phase`). Listed by a macOS host; a viewer whose welcome does not
+    /// list it sends plain `Scroll` events.
+    pub const SCROLL_PHASE: &str = "input.scroll_phase";
     /// Every named cap.
-    pub const ALL: [&str; 16] = [
+    pub const ALL: [&str; 17] = [
         INPUT_SERVICE,
         TILE,
         UP_MEDIA,
@@ -83,6 +88,7 @@ pub mod caps {
         H264_BASELINE,
         SHARP_TEXT,
         LTR,
+        SCROLL_PHASE,
     ];
 }
 

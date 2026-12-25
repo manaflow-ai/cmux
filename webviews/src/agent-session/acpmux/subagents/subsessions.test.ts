@@ -184,6 +184,23 @@ test("a single departure keeps the indexed views of the chats around it", () => 
   expect(store.find("right")).toBe("right");
 });
 
+test("a departure with a reordered list removes the departed chat", () => {
+  const store = new SubsessionStore();
+  const left = summary("left", { name: "left" });
+  const departed = summary("departed", { name: "departed" });
+  const right = summary("right", { name: "right" });
+  store.set([left, departed, right]);
+
+  // A list refresh can reorder surviving rows while one chat leaves. The identity-diff path must
+  // report the actual departed row, rather than treating the first reordered row as removed.
+  store.set([right, left]);
+
+  expect(store.has("departed")).toBe(false);
+  expect(store.find("departed")).toBeUndefined();
+  expect(store.has("left")).toBe(true);
+  expect(store.has("right")).toBe(true);
+});
+
 test("a sender name shared by live chats never chooses the first one arbitrarily", () => {
   const store = new SubsessionStore();
   let changes = 0;

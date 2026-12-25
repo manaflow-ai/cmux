@@ -14,7 +14,7 @@ workspace = true
 base64.workspace = true
 # The phone's approve proof: ECDSA P-256 SHA-256 over the canonical message, as CryptoKit checks it.
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
-regex.workspace = true
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

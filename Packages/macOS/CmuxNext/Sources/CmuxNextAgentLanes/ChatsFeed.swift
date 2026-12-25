@@ -1,6 +1,6 @@
 import CmuxNextAgentActivity
 public import CmuxNextAgentPane
-public import CmuxNextWakeups
+import CmuxNextWakeups
 public import Foundation
 
 /// The app's connection to acpmux's device-wide chat index. acpmux owns the list (P-RUST,

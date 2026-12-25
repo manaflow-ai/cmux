@@ -39,9 +39,11 @@ jobs:
     name: workflow file lint (a change that stops a workflow starting)
     # Owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"): they take only container jobs, and their hook
     # runs the steps on a pool machine without pulling the image. Fork and non-manaflow runs get no container.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}
-    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
-    timeout-minutes: 10
+    # Secret-free: with CI_OVERFLOW_LINUX on it runs there, no container, not waiting on a full pool (cmux-linux).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-ctl-linux-x64' }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !vars.CI_OVERFLOW_LINUX && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
+    # The container hook can spend 17 minutes finding a runner before any lint step starts.
+    timeout-minutes: 27
     steps:
       # A persistent pool VM keeps the last job's checkout as a git cache. One left sparse (patterns, skip-worktree
       # bits) or with a ref to a missing object makes actions/checkout leave files out or fail (runs 44739498261 and

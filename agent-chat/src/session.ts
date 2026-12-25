@@ -457,7 +457,9 @@ export function restoreHistoryWithOptimisticUsers(
   for (const evt of events) {
     if (evt.kind === "user") {
       historyUserCounts.set(evt.text, (historyUserCounts.get(evt.text) ?? 0) + 1);
-      if (consumeOptimisticUserEcho(queue, evt.text, historyUserCounts)) continue;
+      // Replay starts with no visible blocks. Retire the placeholder, then
+      // fold the confirmed event in transcript order with its stable ID.
+      consumeOptimisticUserEcho(queue, evt.text, historyUserCounts);
     }
     blocks = foldEvent(blocks, evt);
   }

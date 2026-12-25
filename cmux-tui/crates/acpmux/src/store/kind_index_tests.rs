@@ -521,6 +521,7 @@ const PROMPT_KINDS: &[&str] = &[
     "turn_started",
     "turn_result",
     "prompt_refused",
+    "steer_withdrawn",
     "queue_declined",
     "queue_removed",
     "dequeued",
@@ -570,15 +571,14 @@ fn a_keyed_scan_parses_only_the_records_it_keeps_and_sees_what_was_appended() {
         parsed <= 60,
         "60 keyed scans of an unchanged log, one record each, parsed {parsed} lines"
     );
-    let mut seq = log.last().unwrap().seq;
-    for kind in ["queued", "tool_call_update", "user_message", "turn_result"] {
-        seq += 1;
-        let r = rec(seq, kind);
+    for kind in PROMPT_KINDS.iter().copied().chain(["tool_call_update"]) {
+        let r = rec(log.last().unwrap().seq + 1, kind);
         store.append("c", &r).unwrap();
         log.push(r);
     }
     store.flush().unwrap();
-    for prompt in ["p2", "p289", "p291", "p292"] {
+    for seq in std::iter::once(2).chain(289..=log.last().unwrap().seq) {
+        let prompt = &format!("p{seq}");
         assert_eq!(keyed(&store, prompt), naming(&log, prompt), "{prompt} after the appends");
     }
     let _ = std::fs::remove_dir_all(&root);
@@ -1391,12 +1391,11 @@ fn a_copy_carried_to_a_copied_segment_is_read_and_one_of_other_bytes_is_not() {
     let _ = std::fs::remove_dir_all(&to_root);
 }
 
-/// A chat written but never scanned (a new or seeded chat, one moved in) does not write kind
-/// copies at rotation. Its first strict scan makes copies saying all their lines read, so a first
-/// start's transfer authority reads the copies and the open segment, not the history (a seeded
-/// 1 GB chat read 1.18 GB at its first start).
+/// A chat never scanned (new, seeded, moved in) has a copy of every segment its appends filled,
+/// made at rotation (`store/segment_writer.rs`) and saying all its lines read: its first strict
+/// scan reads the copies and the open segment, not the history (a 1 GB chat read 1.18 GB).
 #[test]
-fn a_chat_never_scanned_makes_copies_on_its_first_strict_scan() {
+fn a_chat_never_scanned_has_a_copy_of_every_filled_segment() {
     let root = root();
     let (store, log) = store_with_log(&root, 40);
     let segments = store.segments("c").unwrap();
@@ -1407,7 +1406,8 @@ fn a_chat_never_scanned_makes_copies_on_its_first_strict_scan() {
         if stamp.id.2 == 0 {
             return; // No birth time on this file system: no copies kept.
         }
-        assert!(store.read_kind_index("c", *index, &stamp).is_none(), "segment {index}");
+        let copy = store.read_kind_index("c", *index, &stamp).expect("a copy");
+        assert!(copy.len == stamp.len && copy.parsed, "segment {index}: a whole, parsed copy");
     }
     assert!(!root.join("c").join(DIR).join(format!("{:06}.ndjson", open.0)).exists());
     let kinds = ["queued", "turn_result"];

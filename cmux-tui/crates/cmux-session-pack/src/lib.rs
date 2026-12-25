@@ -68,7 +68,9 @@ pub mod ship;
 mod store;
 
 pub use manifest::{Manifest, Params, RangeId, SCHEMA, Segment, TURN_RULE};
-pub use pack::{PackStats, SegmentCheck, pack, pack_after, pack_kept};
+pub use pack::{
+    PackStats, SegmentCheck, encode_workers, pack, pack_after, pack_kept, with_encode_workers,
+};
 pub use read::Pack;
 pub use store::{Id, MISSING, Store, Swept, chunk_id, encode_chunk, hex, unhex};
 

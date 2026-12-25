@@ -450,6 +450,7 @@ impl HostConfig {
             // build has one (`CMUX_MOBILE_BROWSER_HOSTS=1`; Release builds ship none yet).
             (Some(supplied), _) if env("CMUX_MOBILE_BROWSER_HOSTS").as_deref() == Some("1") => {
                 crate::browser::BrowserConfig::new(Some(supplied.browser.launcher()), max_tabs)
+                    .with_preview_gate(supplied.browser.preview_gate())
             }
             (Some(_), _) => crate::browser::BrowserConfig::new(None, max_tabs),
             (None, Some(exe)) => crate::browser::BrowserConfig::process(

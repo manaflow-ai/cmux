@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A daily window (local time) in which banners and sounds stay quiet.
 public nonisolated struct QuietHours: Hashable, Sendable, Codable {

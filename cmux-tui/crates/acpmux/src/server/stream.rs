@@ -150,7 +150,7 @@ pub(super) async fn serve_stream_from(
         }
         Ok(Some(Taken::Pipe(pipe))) => {
             if let Ok(wr) = writer.await {
-                pipe.serve(wr, v1).await;
+                pipe.serve(wr, v1, hand_pipe).await;
             }
         }
         Ok(Some(Taken::PhoneLane(lane))) => {
@@ -186,14 +186,23 @@ struct Pipe<R> {
     params: Value,
 }
 
+/// The bytes read past a pipe's request line and the rest of its connection.
+type PipeReader<R> = tokio::io::Chain<std::io::Cursor<Vec<u8>>, R>;
+
 impl<R: AsyncRead + Unpin + Send> Pipe<R> {
-    async fn serve<W: AsyncWrite + Unpin + Send>(self, writer: W, hub: Arc<Hub>) {
+    /// `hand`: take the connection whole, for a pipe the pipe host holds.
+    async fn serve<W, H>(self, writer: W, hub: Arc<Hub>, hand: H)
+    where
+        W: AsyncWrite + Unpin + Send,
+        H: FnOnce(PipeReader<R>, W) -> Option<(crate::local_stream::HandedStream, Vec<u8>)>,
+    {
         #[cfg(feature = "hub-carrier")]
-        crate::cmux_tui_service::serve_pipe(hub, self.id, self.params, self.reader, writer).await;
+        crate::cmux_tui_service::serve_pipe(hub, self.id, self.params, self.reader, writer, hand)
+            .await;
         #[cfg(not(feature = "hub-carrier"))]
         {
             let mut writer = writer;
-            let _ = (hub, self.params, self.reader);
+            let _ = (hub, self.params, self.reader, hand);
             let error = RpcError::new(-32000, "this acpmux was built without the hub carrier")
                 .with_data(json!({"reason": "carrier.off"}));
             let _ = writer.write_all(Message::err(self.id, error).to_line().as_bytes()).await;
@@ -201,11 +210,43 @@ impl<R: AsyncRead + Unpin + Send> Pipe<R> {
     }
 }
 
+/// A pipe's connection taken whole from this daemon: its socket, both halves back together and
+/// never shut down here, and the bytes read past the request line and not yet carried. None: it
+/// could not be put back together (and is closed).
+#[cfg(unix)]
+fn hand_pipe(
+    reader: PipeReader<crate::local_stream::ReadHalf>,
+    writer: super::conn_handover::KeepOpen<crate::local_stream::WriteHalf>,
+) -> Option<(crate::local_stream::HandedStream, Vec<u8>)> {
+    let (cursor, read) = reader.into_inner();
+    let at = usize::try_from(cursor.position()).unwrap_or(usize::MAX);
+    let pending = cursor.into_inner().get(at..).unwrap_or_default().to_vec();
+    let write = writer.into_inner()?;
+    let stream = read.reunite(write).ok()?.into_std().ok()?;
+    Some((stream, pending))
+}
+
+/// No connection is taken whole off unix.
+#[cfg(not(unix))]
+fn hand_pipe<R, W>(_: R, _: W) -> Option<(crate::local_stream::HandedStream, Vec<u8>)> {
+    None
+}
+
+/// A `remote.pipe` request, or a `remote.circuit` one (a pipe this daemon does not hold, marked
+/// `circuit` in its params).
 fn pipe_request(line: &str) -> Option<(Value, Value)> {
     let Message::Request { id, method, params } = Message::parse(line).ok()? else {
         return None;
     };
-    (method == crate::rpc::method::MUX_REMOTE_PIPE).then(|| (id, params.unwrap_or(Value::Null)))
+    let circuit = method == crate::remote_circuit::METHOD;
+    if method != crate::rpc::method::MUX_REMOTE_PIPE && !circuit {
+        return None;
+    }
+    let mut params = params.unwrap_or(Value::Null);
+    if circuit && let Some(fields) = params.as_object_mut() {
+        fields.insert("circuit".into(), Value::Bool(true));
+    }
+    Some((id, params))
 }
 
 /// Each upgraded connection's number, as chat actors tell its subscriptions apart.

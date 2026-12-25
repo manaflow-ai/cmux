@@ -46,6 +46,8 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
+import subprocess
 import sys
 
 CRATES_DIR = os.path.join("cmux-tui", "crates")
@@ -61,7 +63,7 @@ RAW_LOCK = re.compile(
 )
 COMMENT = re.compile(r"^\s*(//|/\*|\*(\s|/|$))")
 # Every pattern needs one of these words: a file without them is skipped unread past its bytes.
-TRIGGERS = (b"flock", b"Flock", b"lock_exclusive", b"lock_shared", b"FileExt::", b"File::")
+TRIGGERS = (b"flock", b"Flock", b"lock_exclusive", b"lock_shared", b"FileExt::lock", b"FileExt::try_lock", b"File::lock", b"File::try_lock")
 
 
 def matching_lines(text: str) -> list[tuple[int, str]]:
@@ -74,34 +76,114 @@ def matching_lines(text: str) -> list[tuple[int, str]]:
     return [(n, lines[n - 1].rstrip()) for n in numbers if not COMMENT.match(lines[n - 1])]
 
 
+def _rg_candidate_paths(src_dirs: list[str]) -> list[str] | None:
+    if not src_dirs or shutil.which("rg") is None:
+        return None
+    cmd = [
+        "rg", "--no-config", "--no-ignore", "--hidden", "--case-sensitive", "-a", "-l", "-F", "-0",
+        "-g", "*.rs",
+        "-g", "!target/**", "-g", "!**/target/**",
+        "-g", "!.build/**", "-g", "!**/.build/**",
+    ]
+    for word in TRIGGERS:
+        cmd.extend(["-e", word.decode("ascii")])
+    cmd.append("--")
+    cmd.extend(src_dirs)
+    try:
+        res = subprocess.run(cmd, capture_output=True)
+    except OSError:
+        return None
+    if res.returncode not in (0, 1):
+        return None
+    return [p for p in res.stdout.decode("utf-8", errors="surrogateescape").split("\0") if p]
+
+
 def scan(root: str) -> dict[str, list[tuple[int, str]]]:
     hits: dict[str, list[tuple[int, str]]] = {}
     crates = os.path.join(root, CRATES_DIR)
     if not os.path.isdir(crates):
         return hits
+    src_dirs = []
     for crate in sorted(os.listdir(crates)):
         base = os.path.join(crates, crate, "src")
         if crate == OWN_CRATE or not os.path.isdir(base):
             continue
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-            for name in sorted(filenames):
-                if not name.endswith(".rs"):
+        src_dirs.append(base)
+    rg_paths = _rg_candidate_paths(src_dirs)
+    if rg_paths is not None:
+        crates_norm = os.path.normpath(crates)
+        crates_prefix = crates_norm.rstrip(os.sep) + os.sep
+        candidates: list[tuple[str, str]] = []
+        for path in rg_paths:
+            name = os.path.basename(path)
+            if not name.endswith(".rs") or name == "tests.rs" or name.endswith(("_tests.rs", "_test.rs")):
+                continue
+            # Check SKIP_DIRS only on directories inside <crate>/src/
+            norm_path = os.path.normpath(path)
+            if norm_path.startswith(crates_prefix):
+                sub_parts = norm_path[len(crates_prefix):].split(os.sep)
+                if len(sub_parts) >= 3 and (SKIP_DIRS & set(sub_parts[2:-1])):
                     continue
-                if name == "tests.rs" or name.endswith(("_tests.rs", "_test.rs")):
-                    continue
-                path = os.path.join(dirpath, name)
-                rel = os.path.relpath(path, root).replace(os.sep, "/")
-                try:
-                    with open(path, "rb") as f:
-                        raw = f.read()
-                except OSError:
-                    continue
-                if not any(word in raw for word in TRIGGERS):
-                    continue
-                found = matching_lines(raw.decode("utf-8", errors="replace"))
-                if found:
-                    hits[rel] = found
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            candidates.append((rel, path))
+        candidates.sort(key=lambda pair: pair[0])
+        for rel, path in candidates:
+            try:
+                with open(path, "rb") as f:
+                    raw = f.read()
+            except OSError:
+                continue
+            if not any(word in raw for word in TRIGGERS):
+                continue
+            found = matching_lines(raw.decode("utf-8", errors="replace"))
+            if found:
+                hits[rel] = found
+        return hits
+    for base in src_dirs:
+        if not os.path.isdir(base):
+            continue
+        base_rel = os.path.relpath(base, root).replace(os.sep, "/").strip("/")
+        init_prefix = "" if not base_rel or base_rel == "." else f"{base_rel}/"
+        stack = [(base, init_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            subdirs = []
+            rs_files = []
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in SKIP_DIRS:
+                                    subdirs.append((name, entry.path, f"{rel_prefix}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith(".rs"):
+                            continue
+                        if name == "tests.rs" or name.endswith(("_tests.rs", "_test.rs")):
+                            continue
+                        rs_files.append((name, entry.path, f"{rel_prefix}{name}"))
+            except OSError:
+                continue
+            if rs_files:
+                rs_files.sort(key=lambda item: item[0])
+                for _, path, rel in rs_files:
+                    try:
+                        with open(path, "rb") as f:
+                            raw = f.read()
+                    except OSError:
+                        continue
+                    if not any(word in raw for word in TRIGGERS):
+                        continue
+                    found = matching_lines(raw.decode("utf-8", errors="replace"))
+                    if found:
+                        hits[rel] = found
+            if subdirs:
+                subdirs.sort(key=lambda item: item[0], reverse=True)
+                for _, dpath, dprefix in subdirs:
+                    stack.append((dpath, dprefix))
     return hits
 
 

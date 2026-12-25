@@ -9,7 +9,7 @@ extension ChiefMigration {
     /// An old Chief: its memory through the store's export when it has the
     /// SQLite store (`memory.sqlite3`), else its JSONL day files; its host
     /// cursor from the store's state table or `host.json`.
-    nonisolated static func readSource(_ old: Old, tool: (any ChiefMemoryTool)? = nil, scratch: URL? = nil) async -> ChiefMigrationSource? {
+    @concurrent nonisolated static func readSource(_ old: Old, tool: (any ChiefMemoryTool)? = nil, scratch: URL? = nil) async -> ChiefMigrationSource? {
         let optchat = old.muxHome.appendingPathComponent("optchat", isDirectory: true)
         let database = optchat.appendingPathComponent("memory.sqlite3")
         var textDir = optchat.appendingPathComponent("chat", isDirectory: true)

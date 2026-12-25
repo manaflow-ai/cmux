@@ -39,8 +39,10 @@ extension UpdaterService {
     /// marks the next launch as updated, runs `updaterWillRelaunchApplication()` (recording
     /// `UpdateRelaunchFront`, capturing geometry, flushing layout cache and launch record, and hiding
     /// windows through `UpdateWindowHandoff`), then quits and reopens this app bundle.
-    public func simulateUpdateRelaunch() {
-        guard let relaunch = relaunchInstalledBuild else { return }
+    /// Returns whether it relaunched (false when this build has no relaunch hook).
+    @discardableResult
+    public func simulateUpdateRelaunch() -> Bool {
+        guard let relaunch = relaunchInstalledBuild else { return false }
         log.append("simulate update relaunch: running \(identity.build); quitting and reopening bundle")
         automaticInstallInFlight = false
         installingBuild = identity.build
@@ -48,5 +50,6 @@ extension UpdaterService {
         _ = whatsNew.debugPretendUpdated(from: "0.0.1")
         updaterWillRelaunchApplication()
         relaunch()
+        return true
     }
 }

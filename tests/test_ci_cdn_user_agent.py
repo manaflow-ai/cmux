@@ -115,6 +115,8 @@ def marked(lines: list[str], lineno: int) -> bool:
 
 def bare_opens(text: str) -> list[int]:
     """Lines of urlopen/urlretrieve calls whose first argument is not a Request naming a User-Agent, unmarked."""
+    if text.isascii() and not any(op in text for op in OPENERS):
+        return []
     tree, lines, out = ast.parse(text), text.splitlines(), []
     for scope in (n for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef))):
         requests = {t.id for n in ast.walk(scope) if isinstance(n, ast.Assign) and is_request(n.value)
@@ -135,7 +137,7 @@ def bare_opens(text: str) -> list[int]:
 
 def unread_headers(text: str) -> list[int]:
     """Lines of Request(...) calls with headers this check cannot read, unmarked, in a file naming no User-Agent."""
-    if "user-agent" in text.lower():
+    if "user-agent" in text.lower() or (text.isascii() and "Request" not in text):
         return []
     tree, lines = ast.parse(text), text.splitlines()
     return sorted({n.lineno for n in ast.walk(tree) if is_request(n) and request_headers(n) is not None
@@ -165,7 +167,7 @@ class CdnRefusal(http.server.BaseHTTPRequestHandler):
 def fake_cdn(answer: bytes = b"{}"):
     CdnRefusal.agents, CdnRefusal.ANSWER = [], answer
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), CdnRefusal)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True)
     thread.start()
     try:
         yield f"http://127.0.0.1:{server.server_address[1]}"

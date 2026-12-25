@@ -15,6 +15,51 @@ export const STILL_MAX_BYTES = 20 * 1024 * 1024;
 /** The most pixels a still may have: a small file can still decode to gigabytes. */
 export const STILL_MAX_PIXELS = 50_000_000;
 
+/** A still's pixel size, as its `<img>` reads it at `url`; null when it does not load. */
+export type ImageSizer = (url: string) => Promise<{ width: number; height: number } | null>;
+
+/** A still ready to place: a URL the page may draw and its size in pixels. */
+export type StillPreview = { url: string; size: { width: number; height: number } };
+
+/** The still `file` as the editor draws it, or why not. The URL is a `data:` URL: the pages that
+ * host the editor (Home's right side, Settings) allow `img-src 'self' data:` and never `blob:`
+ * (PageCSP.swift), so an object URL of the file never loaded there and every still was refused as
+ * a wrong type. Bytes and pixels are checked before anything is drawn: a small file can still
+ * decode to gigabytes. */
+export async function readStill(
+  file: Blob,
+  sizeOf: ImageSizer = naturalSize,
+  read: (file: Blob) => Promise<string | null> = dataURL,
+): Promise<StillPreview | PictureRefusal> {
+  if (file.size > STILL_MAX_BYTES) return { error: "tooBig" };
+  const url = await read(file);
+  const size = url ? await sizeOf(url) : null;
+  if (!url || !size) return { error: "unreadable" };
+  if (!withinPixels(size)) return { error: "pixels" };
+  return { url, size };
+}
+
+/** `file` as a `data:` URL, read by the page itself (never a `blob:` URL; see ``readStill``). */
+export function dataURL(file: Blob): Promise<string | null> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+}
+
+/** The pixel size of the image at `url`, as an `<img>` loads it (its header, before it is drawn). */
+export function naturalSize(url: string): Promise<{ width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () =>
+      resolve(image.naturalWidth > 0 ? { width: image.naturalWidth, height: image.naturalHeight } : null);
+    image.onerror = () => resolve(null);
+    image.src = url;
+  });
+}
+
 /** Whether a picture of `size` may be shown or drawn at all. */
 export function withinPixels(size: { width: number; height: number }): boolean {
   return size.width > 0 && size.height > 0 && size.width * size.height <= STILL_MAX_PIXELS;

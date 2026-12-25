@@ -17,6 +17,9 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     }
 
     var onDrag: ((Phase) -> Void)?
+    private let onboardingLocked: () -> Bool
+    private var blockedByOverlay = false
+    private var isLocked: Bool { blockedByOverlay || onboardingLocked() }
     private(set) var isDragging = false { didSet { updateLine() } }
     /// Set by the hover owner (`PointerHover`, cx-3wu5).
     private(set) var isHovered = false { didSet { updateLine() } }
@@ -73,13 +76,14 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     /// In the rounded shell (`CornerFlush.isShellActive`) no line or glow is drawn.
     var isLineVisible: Bool {
         guard !CornerFlush.isShellActive else { return false }
-        return restingLineWidth > 0 || ((isHovered || isDragging) && !Metrics.cardEdgeIsSidebarSeam)
+        return restingLineWidth > 0 || (!isLocked && (isHovered || isDragging) && !Metrics.cardEdgeIsSidebarSeam)
     }
 
     /// The drawn width: the border's, else the divider hairline.
     var lineWidth: CGFloat { restingLineWidth > 0 ? restingLineWidth : Metrics.lineWidth(Metrics.dividerThickness) }
 
-    override init(frame: NSRect) {
+    init(frame: NSRect = .zero, isLocked: @escaping () -> Bool = { false }) {
+        self.onboardingLocked = isLocked
         super.init(frame: frame)
         wantsLayer = true
         line.opacity = 0
@@ -102,6 +106,7 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     }
 
     override func resetCursorRects() {
+        guard !isLocked else { return }
         addCursorRect(bounds, cursor: Self.resizeCursor)
     }
 
@@ -135,6 +140,7 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         ResizeBands.register(self) // the band has priority over any scroller's knob under it
+        refreshOverlayLock()
         applyLineTheme()
     }
 
@@ -156,7 +162,20 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     }
 
     /// Recomputes the hover now (the catcher panels moved under a still pointer).
-    func refreshHover() { pointerHover?.refresh() }
+    func refreshHover() {
+        refreshOverlayLock()
+        pointerHover?.refresh()
+    }
+
+    // WindowOverlayLayer refreshes the handle when the modal opens or closes.
+    // AppKit keeps the previous cursor rect even after the catcher panel goes away.
+    private func refreshOverlayLock() {
+        let blocked = window.flatMap { WindowOverlayHost.existingHost(for: $0) }?.blocksWholeWindow == true
+        guard blocked != blockedByOverlay else { return }
+        blockedByOverlay = blocked
+        window?.invalidateCursorRects(for: self)
+        updateLine()
+    }
 
     /// Hidden with the sidebar under a still pointer: no exit comes.
     override func viewDidHide() {
@@ -181,8 +200,9 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     }
 
     private func updateLine() {
-        // Hover and drag light it in every style, except in the rounded shell where the resize edge stays invisible.
-        glow.set(CornerFlush.isShellActive ? .rest : (isDragging ? .dragging : isHovered ? .hovered : .rest))
+        // Hover and drag light it in every style, except in the rounded shell or while onboarding-locked.
+        let locked = isLocked
+        glow.set((CornerFlush.isShellActive || locked) ? .rest : (isDragging ? .dragging : isHovered ? .hovered : .rest))
         let target: Float = isLineVisible ? 1 : 0
         guard line.opacity != target else { return }
         Motion.sidebar.set(line, "opacity", to: target, fade: .hover)
@@ -197,6 +217,7 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
+        guard !isLocked else { return }
         isDragging = true
         startX = event.locationInWindow.x
         onDrag?(.began)

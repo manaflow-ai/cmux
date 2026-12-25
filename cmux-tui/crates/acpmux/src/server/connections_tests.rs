@@ -1426,7 +1426,7 @@ async fn connections_remove_handles_optional_subscription_instance_and_api_key_c
     );
 
     // Built-in CLI logins are refused cleanly without requiring an instance.
-    for builtin in [routes::CODEX_LOGIN_ROUTE_ID, CLAUDE_LOGIN_ID] {
+    for builtin in [routes::CODEX_LOGIN_ROUTE_ID, CLAUDE_LOGIN_ID, ANTIGRAVITY_LOGIN_ID] {
         assert!(
             handle(&hub, Origin::Local, method::MUX_CONNECTIONS_REMOVE, &json!({"id": builtin}))
                 .await

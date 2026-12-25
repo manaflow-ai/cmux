@@ -124,7 +124,8 @@ export const TURN_LIFECYCLE: TurnLifecycleRow[] = [
     state: "queued",
     what: "A turn runs with a prompt waiting behind it.",
     snapshot: running({ queue: queued }),
-    expect: { stop: "stop", send: "steer", stopWithDraft: false, escStops: true, edit: false, queueDelete: true },
+    // Plain Return/Send queues FIFO behind the existing queued follow-up instead of steering ahead of it.
+    expect: { stop: "stop", send: "queue", stopWithDraft: false, escStops: true, edit: false, queueDelete: true },
   },
   {
     state: "stopping",

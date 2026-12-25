@@ -8282,6 +8282,138 @@
         }
       }
     },
+    "classicImport.toast.importedBelow": {
+      "comment": "A toast after the launch brought classic cmux's saved workspaces into a sidebar that already held the person's own: they were added below them.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspaces from classic cmux were added at the bottom of the sidebar."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Arbeitsbereiche aus dem klassischen cmux wurden unten in der Seitenleiste hinzugefügt."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les espaces de travail de cmux classique ont été ajoutés en bas de la barre latérale."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أُضيفت مساحات العمل من cmux الكلاسيكي في أسفل الشريط الجانبي."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los espacios de trabajo de cmux clásico se añadieron al final de la barra lateral."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "經典版 cmux 的工作區已加入側邊欄底部。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "经典版 cmux 的工作区已添加到侧边栏底部。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "클래식 cmux의 작업 공간을 사이드바 맨 아래에 추가했습니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クラシック版 cmux のワークスペースをサイドバーの一番下に追加しました。"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Radni prostori iz klasičnog cmux-a dodani su na dno bočne trake."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Arbejdsområderne fra klassisk cmux blev tilføjet nederst i sidepanelet."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Gli spazi di lavoro di cmux classico sono stati aggiunti in fondo alla barra laterale."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "កន្លែងធ្វើការពី cmux បុរាណត្រូវបានបន្ថែមនៅខាងក្រោមរបារចំហៀង។"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Arbeidsområdene fra klassisk cmux ble lagt til nederst i sidefeltet."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Obszary robocze z klasycznego cmux dodano na dole paska bocznego."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Os espaços de trabalho do cmux clássico foram adicionados ao final da barra lateral."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Рабочие пространства из классического cmux добавлены в конец боковой панели."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เพิ่มพื้นที่ทำงานจาก cmux แบบคลาสสิกไว้ที่ด้านล่างของแถบด้านข้างแล้ว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Klasik cmux'taki çalışma alanları kenar çubuğunun en altına eklendi."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Робочі простори з класичного cmux додано внизу бічної панелі."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Các không gian làm việc từ cmux cổ điển đã được thêm vào cuối thanh bên."
+          }
+        }
+      }
+    },
     "classicImport.toast.imported": {
       "comment": "A toast after Import Workspaces from Classic cmux opened the workspaces classic cmux (the older app) had saved.",
       "extractionState": "manual",
@@ -10786,138 +10918,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@（經典版）正在執行，因此未匯入其工作區。請結束它並重新開啟此 App，或在 設定 › 匯入 中匯入。"
-          }
-        }
-      }
-    },
-    "classicImport.toast.inUseBefore": {
-      "comment": "A toast on the first launch when this app already had workspaces, so classic cmux's workspaces were recorded but not imported.",
-      "extractionState": "manual",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "لم تُستورد مساحات عمل cmux الكلاسيكي لأن هذا التطبيق يحتوي بالفعل على مساحات عمل خاصة به. استوردها في أي وقت من الإعدادات › الاستيراد."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Klasični cmux radni prostori nisu uvezeni jer ova aplikacija već ima svoje. Uvezite ih bilo kada iz Postavke › Uvoz."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Arbejdsområder fra klassisk cmux blev ikke importeret, fordi denne app allerede havde sine egne. Importér dem når som helst fra Indstillinger › Import."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Arbeitsbereiche aus dem klassischen cmux wurden nicht importiert, weil diese App bereits eigene hatte. Importiere sie jederzeit unter Einstellungen › Import."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Classic cmux workspaces weren’t imported because this app already had its own. Import them any time from Settings › Import."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Los espacios de trabajo de cmux clásico no se importaron porque esta app ya tenía los suyos. Impórtalos cuando quieras desde Ajustes › Importar."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Les espaces de travail de cmux classique n’ont pas été importés, car cette app avait déjà les siens. Importez-les à tout moment depuis Réglages › Importer."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gli spazi di lavoro di cmux classico non sono stati importati perché questa app ne aveva già di propri. Importali quando vuoi da Impostazioni › Importa."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このアプリにはすでに独自のワークスペースがあるため、クラシック cmux のワークスペースは読み込まれませんでした。設定 › 読み込みからいつでも読み込めます。"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "កន្លែងធ្វើការ cmux បុរាណមិនត្រូវបាននាំចូលទេ ព្រោះកម្មវិធីនេះមានកន្លែងធ្វើការផ្ទាល់ខ្លួនរួចហើយ។ នាំចូលពេលណាក៏បានពី ការកំណត់ › នាំចូល។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 앱에 이미 자체 작업 공간이 있어 클래식 cmux 작업 공간을 가져오지 않았습니다. 언제든지 설정 › 가져오기에서 가져올 수 있습니다."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Arbeidsområder fra klassisk cmux ble ikke importert fordi denne appen allerede hadde sine egne. Importer dem når som helst fra Innstillinger › Import."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Obszary robocze klasycznego cmux nie zostały zaimportowane, ponieważ ta aplikacja miała już własne. Zaimportuj je w dowolnej chwili w Ustawienia › Import."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Os espaços de trabalho do cmux clássico não foram importados porque este app já tinha os seus. Importe-os quando quiser em Ajustes › Importar."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Рабочие пространства классического cmux не импортированы, так как в этом приложении уже были свои. Импортируйте их в любое время в разделе Настройки › Импорт."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ไม่ได้นำเข้าพื้นที่ทำงานจาก cmux คลาสสิก เพราะแอปนี้มีพื้นที่ทำงานของตัวเองอยู่แล้ว นำเข้าได้ทุกเมื่อจาก การตั้งค่า › นำเข้า"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bu uygulamanın zaten kendi çalışma alanları olduğu için klasik cmux çalışma alanları içe aktarılmadı. İstediğiniz zaman Ayarlar › İçe Aktar bölümünden aktarabilirsiniz."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Робочі простори класичного cmux не імпортовано, бо цей застосунок уже мав власні. Імпортуйте їх будь-коли в Параметри › Імпорт."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Không gian làm việc từ cmux cổ điển chưa được nhập vì ứng dụng này đã có không gian làm việc riêng. Nhập bất cứ lúc nào từ Cài đặt › Nhập."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此应用已有自己的工作区，因此未导入经典版 cmux 的工作区。可随时在 设置 › 导入 中导入。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此 App 已有自己的工作區，因此未匯入經典版 cmux 的工作區。可隨時在 設定 › 匯入 中匯入。"
           }
         }
       }

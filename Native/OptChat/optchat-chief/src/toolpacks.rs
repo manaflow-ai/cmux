@@ -25,38 +25,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// The packs cmux ships, as `(name, pack.toml, SKILL.md)`, by name.
-pub const BUILTIN: [(&str, &str, &str); 5] = [
-    (
-        "browser",
-        include_str!("../toolpacks/browser/pack.toml"),
-        include_str!("../toolpacks/browser/SKILL.md"),
-    ),
-    (
-        "cmux",
-        include_str!("../toolpacks/cmux/pack.toml"),
-        include_str!("../toolpacks/cmux/SKILL.md"),
-    ),
-    (
-        "gdocs",
-        include_str!("../toolpacks/gdocs/pack.toml"),
-        include_str!("../toolpacks/gdocs/SKILL.md"),
-    ),
-    (
-        "github",
-        include_str!("../toolpacks/github/pack.toml"),
-        include_str!("../toolpacks/github/SKILL.md"),
-    ),
-    (
-        "vercel",
-        include_str!("../toolpacks/vercel/pack.toml"),
-        include_str!("../toolpacks/vercel/SKILL.md"),
-    ),
-];
+pub static BUILTIN: std::sync::LazyLock<[(&'static str, &'static str, &'static str); 5]> =
+    std::sync::LazyLock::new(crate::packed_assets::toolpacks);
 
 /// The scripts shipped packs carry as their CLI (`[tool] script`), as
 /// `(pack, file name, text)`: written beside pack.toml, mode 0755.
-pub const BUILTIN_SCRIPTS: [(&str, &str, &str); 1] =
-    [("gdocs", "gdocs", include_str!("../toolpacks/gdocs/gdocs"))];
+pub static BUILTIN_SCRIPTS: std::sync::LazyLock<[(&'static str, &'static str, &'static str); 1]> =
+    std::sync::LazyLock::new(crate::packed_assets::toolpack_scripts);
 
 /// The line that marks a pack file the host may rewrite.
 const MANAGED: &str = "# cmux-managed: true";
@@ -328,7 +303,7 @@ pub fn chief_dir(mux_home: &Path) -> PathBuf {
 /// the names written.
 pub fn install_builtin(dir: &Path) -> std::io::Result<Vec<String>> {
     let mut written = Vec::new();
-    for (name, toml, skill) in BUILTIN {
+    for &(name, toml, skill) in BUILTIN.iter() {
         let mut wrote = false;
         let scripts = BUILTIN_SCRIPTS
             .iter()
@@ -389,7 +364,7 @@ pub fn set_enabled(mux_home: &Path, key: &str, on: bool) -> Result<(), String> {
 /// A pack that does not parse is skipped with a line on stderr.
 pub fn load_all(mux_home: &Path) -> Vec<Pack> {
     let mut by_name = std::collections::BTreeMap::new();
-    for (name, toml, _) in BUILTIN {
+    for &(name, toml, _) in BUILTIN.iter() {
         if let Ok(p) = parse(toml) {
             by_name.insert(name.to_owned(), p);
         }

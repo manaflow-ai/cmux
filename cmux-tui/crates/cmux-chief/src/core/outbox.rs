@@ -9,7 +9,7 @@ impl Core {
     /// Sends the outbox head; the next entry waits for its result.
     pub(super) fn flush_outbox(&mut self) {
         while self.daemon_up && self.outbox_inflight.is_none() {
-            let Some(entry) = self.state.outbox.first() else { return };
+            let Some(entry) = self.state.outbox.front() else { return };
             if let Some(at) = entry.not_before
                 && self.now < at
             {
@@ -30,7 +30,7 @@ impl Core {
             };
             let Some(op) = op else {
                 // An edit of a card whose send was never confirmed: nothing to edit.
-                self.state.outbox.remove(0);
+                self.state.outbox.pop_front();
                 self.dirty = true;
                 continue;
             };
@@ -59,7 +59,7 @@ impl Core {
             return;
         }
         self.outbox_inflight = None;
-        let Some(head) = self.state.outbox.first_mut() else { return };
+        let Some(head) = self.state.outbox.front_mut() else { return };
         match reason {
             None => {
                 if let (Some(child), Op::MessageSend { .. }, Some(Change::Message { message })) =
@@ -86,7 +86,7 @@ impl Core {
             }
             Some(reason) => self.log(format!("dropping rejected op {key}: {reason}")),
         }
-        self.state.outbox.remove(0);
+        self.state.outbox.pop_front();
         self.dirty = true;
         self.flush_outbox();
     }

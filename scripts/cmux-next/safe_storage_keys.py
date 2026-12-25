@@ -207,7 +207,9 @@ def nightly(repo: str, env: dict[str, str]) -> int:
     # reads three small files at each commit, fetched on demand.
     shallow = subprocess.run(["git", "-C", repo, "rev-parse", "--is-shallow-repository"], capture_output=True,
                              text=True).stdout.strip() == "true"
-    fetch = subprocess.run(["bash", str(TOOLS / "scripts/ci/nightly-steps/net-retry.sh"), "--timeout", "90", "--",
+    tries = env.get("SAFE_STORAGE_FETCH_TRIES", "").strip()
+    fetch = subprocess.run(["bash", str(TOOLS / "scripts/ci/nightly-steps/net-retry.sh"),
+                            *(["--tries", tries] if tries else []), "--timeout", "90", "--",
                             "git", "-C", repo, "fetch", "--no-recurse-submodules", "--no-tags", "--quiet",
                             *(["--depth=1"] if shallow else []), "--filter=blob:none", "origin", head, live])
     if fetch.returncode != 0:

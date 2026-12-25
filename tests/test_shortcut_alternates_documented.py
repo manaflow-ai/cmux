@@ -451,7 +451,9 @@ class AlternatesDocumentedTests(unittest.TestCase):
         Only cmux NEXT requires Cmd or Ctrl in a chord's first stroke; classic
         ships bare-first chords (`] f`). A blanket rule either way sends agents
         to a binding one of the builds refuses, so the chord guidance has to say
-        which build it is talking about.
+        which build it is talking about. Since #83447 the skill has a section per
+        build: the Chord bullet says what classic takes, and the cmux NEXT section
+        states NEXT's first-stroke rule.
         """
         text = SHORTCUTS_SKILL.read_text()
         chord_section = text.partition("- Chord:")[2].partition("\n- ")[0]
@@ -462,28 +464,44 @@ class AlternatesDocumentedTests(unittest.TestCase):
             "the chord rule must say classic takes a wider first stroke (it ships bare-first "
             f"chords such as `] f`). Got: {chord_section!r}",
         )
-        self.assertTrue(
-            "next" in lowered,
-            "the chord rule must name cmux NEXT as the build that requires Cmd or Ctrl. Got: "
-            f"{chord_section!r}",
+        next_section = text.partition("\n## cmux NEXT\n")[2].partition("\n## ")[0]
+        self.assertTrue(next_section, "the cmux NEXT section moved; update this test")
+        self.assertRegex(
+            " ".join(next_section.split()), r"[Ff]irst[^.]* needs Cmd or Ctrl",
+            "the cmux NEXT section must state that NEXT's first stroke needs Cmd or Ctrl. Got: "
+            f"{next_section!r}",
         )
 
     def test_settings_skill_quick_reference_names_the_form(self):
-        """The inline quick reference, not just references/all-keys.md."""
+        """The inline quick reference, not just references/all-keys.md.
+
+        Since #83447 the cmux-settings Shortcuts line sends agents to the
+        cmux-keyboard-shortcuts skill for binding syntax instead of listing the
+        values itself, so the values it routes to must name the alternates form.
+        """
         lines = [
             line for line in SETTINGS_SKILL.read_text().splitlines()
-            if "`shortcuts.bindings.<actionId>`" in line
+            if line.startswith("- Shortcuts:")
         ]
         self.assertEqual(
             len(lines), 1,
-            "expected one shortcuts.bindings quick-reference line in skills/cmux-settings/SKILL.md",
+            "expected one Shortcuts quick-reference line in skills/cmux-settings/SKILL.md",
+        )
+        self.assertIn(
+            "(../cmux-keyboard-shortcuts/SKILL.md)", lines[0],
+            "the Shortcuts line of skills/cmux-settings/SKILL.md must route agents to the skill "
+            f"that lists the binding values. Got: {lines[0]!r}",
+        )
+        model = SHORTCUTS_SKILL.read_text().partition("\n## Shortcut model\n")[2].partition("\n## ")[0]
+        self.assertIn(
+            "`shortcuts.bindings.<actionId>`", model,
+            "the Shortcut model of skills/cmux-keyboard-shortcuts/SKILL.md must name the setting path",
         )
         self.assertTrue(
-            names_the_any_form(lines[0]),
-            "the shortcuts.bindings line of skills/cmux-settings/SKILL.md enumerates the "
-            "accepted values an agent may write and must name the alternates form; an agent "
-            "following this skill would otherwise never learn the feature. Got: "
-            f"{lines[0]!r}",
+            names_the_any_form(model),
+            "the Shortcut model the cmux-settings skill routes to enumerates the accepted values "
+            "an agent may write and must name the alternates form; an agent following the "
+            f"settings skill would otherwise never learn the feature. Got: {model!r}",
         )
 
 

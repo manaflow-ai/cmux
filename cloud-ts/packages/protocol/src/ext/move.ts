@@ -113,7 +113,16 @@ export type PresenceRequest = {
 };
 export type PresenceResponse = { leaseMs: number; renewMs: number; actions: MoveAction[] };
 
+/** A terminal readiness probe run on the target machine before the local harness is stopped. */
+export type ReadyRequest = { agent: AgentKind; size?: MachineSize; machineId?: string };
+export type ReadyResponse = { machineId: string; agent: AgentKind };
+
 // ---- control plane <-> machine (Ext bodies, ns "move") ----
+export type MachineReadyRequest = { agent: AgentKind; cwd?: string };
+export type MachineReadyResponse =
+  | { ok: true; agent: AgentKind; cwd: string }
+  | { ok: false; code: string; message: string; details?: Record<string, unknown> };
+
 export type MachineHavesRequest = { chatId: string };
 export type MachineHavesResponse = { haves: string[] };
 export type MachineRestoreRequest = { chatId: string; sessionId: string; manifest: MoveManifest; skipUserTurns: number };

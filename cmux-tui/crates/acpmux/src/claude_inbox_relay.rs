@@ -142,8 +142,8 @@ pub async fn deliver(pid: u32, socket: &Path, frames: &str) -> Option<Result<(),
 /// The session the relay process `relay` runs under: the nearest of its ancestors (below this
 /// daemon) that `live` lists.
 pub(crate) fn session_of(relay: u32, live: &[crate::claude_peers::Peer]) -> Option<u32> {
-    let ancestry = crate::hub::register::below_daemon(crate::sender_harness::ancestors(relay));
-    crate::hub::register::nearest_claude(&ancestry, live, None).map(|p| p.pid)
+    let ancestry = crate::hub_parts::below_daemon(crate::sender_harness::ancestors(relay));
+    crate::hub_parts::nearest_claude(&ancestry, live, None).map(|p| p.pid)
 }
 
 /// `_acpmux/inbox_relay` from the local process `relay`: settles the deliveries it wrote

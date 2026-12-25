@@ -1,4 +1,4 @@
-public import CmuxNextWakeups
+import CmuxNextWakeups
 
 /// Whether what a parked New Tab page draws (the chat list's first page and the picked model:
 /// ``AgentPaneNewTabFrame/generation``) has rested, and for how long. The spare pool takes a parked page's pictures

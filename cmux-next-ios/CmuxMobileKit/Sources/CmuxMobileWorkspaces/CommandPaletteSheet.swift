@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxAgentBrands
 import CmuxMobileDesign
 import SwiftUI
 
@@ -84,7 +85,7 @@ private struct PaletteRow: View {
     var body: some View {
         Button(action: pick) {
             HStack(spacing: 14) {
-                Image(systemName: command.systemImage)
+                PaletteCommandIcon(command: command, trioSize: 16)
                     .frame(width: 24)
                     .foregroundStyle(command.isDestructive ? Color.red : theme.colors.label2.color)
                 VStack(alignment: .leading, spacing: 2) {
@@ -126,6 +127,22 @@ struct PaletteKeys: View {
         .opacity(0)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+/// A palette row's icon: its symbol, or New Agent Chat's trio of the person's most used agents
+/// (``PaletteCommand/agents``). The trio is wider than a symbol's column; framed to the column it
+/// overhangs it evenly, so every row's title stays aligned.
+struct PaletteCommandIcon: View {
+    let command: PaletteCommand
+    /// One of the trio's tiles: the fan about as wide as the symbol column allows.
+    var trioSize: CGFloat = 13
+
+    var body: some View {
+        if command.agents.isEmpty {
+            Image(symbol: command.systemImage)
+        } else {
+            AgentTrioMark(agents: command.agents, size: trioSize)
+        }
     }
 }
 #endif

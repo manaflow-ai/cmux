@@ -4,9 +4,8 @@ use super::*;
 
 #[test]
 fn cf_array_iterates_large_prefix_and_retains_returned_items() {
-    let names: Vec<Cf> = (0..4096)
-        .map(|n| Cf::string(&n.to_string()).expect("fixture string"))
-        .collect();
+    let names: Vec<Cf> =
+        (0..4096).map(|n| Cf::string(&n.to_string()).expect("fixture string")).collect();
     let ptrs: Vec<CFTypeRef> = names.iter().map(Cf::ptr).collect();
     let array = Cf::array(&ptrs).expect("fixture array");
     let prefix: Vec<_> = array.iter_items().take(3).filter_map(|item| item.as_string()).collect();

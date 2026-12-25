@@ -338,7 +338,12 @@ pub fn help() -> String {
         };
         out.push_str(&format!("  {line:28} {help}\n"));
     }
-    out.push_str("\nGlobal flags: --json --idempotency-key K\n");
+    out.push('\n');
+    out.push_str(&crate::service::startup::manual_session(
+        "cmux",
+        cmux_server_core::units::DEFAULT_SESSION,
+    ));
+    out.push_str("\n\nGlobal flags: --json --idempotency-key K\n");
     out.push_str("Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 rejected, 5 unreachable or deadline, 6 idempotency conflict, 7 verification failed\n");
     out
 }

@@ -162,7 +162,7 @@
 use super::*;
 #[path = "inbox_admit.rs"]
 mod admit;
-pub(super) use admit::codex_unanswered;
+pub(super) use admit::{bind_relay_thread, chief_relay, codex_unanswered, reads_inbox};
 #[path = "inbox_deadline.rs"]
 pub(super) mod deadline;
 #[path = "inbox_fold.rs"]
@@ -521,16 +521,6 @@ pub(super) fn takes(
 /// message waits behind its running turn instead of steering in (`turns.rs`).
 pub(super) fn review_box(session: &Session) -> bool {
     crate::review_box::of_meta(&session.meta.lock().unwrap_or_else(|e| e.into_inner()))
-}
-
-/// Whether the chat's agent can read its inbox: it has cmux's tools (`inbox_read`), as its agent
-/// was launched (`hub/tools.rs`), or will be by this daemon. Not one of a remote origin, nor any
-/// while the daemon-wide switch turns the tools off (`agent_tools::SWITCH_ENV`).
-pub(super) fn reads_inbox(session: &Session) -> bool {
-    let switch = std::env::var_os(crate::agent_tools::SWITCH_ENV);
-    !session.meta.lock().unwrap_or_else(|e| e.into_inner()).remote_origin
-        && switch.is_none_or(|v| v != "0")
-        && session.launched_with_tools.load(Ordering::SeqCst) != 2
 }
 
 /// Takes the chat's first work for `prompt_id` when a message now would be it: the chat never ran
@@ -1479,8 +1469,20 @@ impl Hub {
         ids: &[String],
         result: super::queue::Answer,
     ) {
+        // A transport failure is only the cut turn's first result: its automatic continuation
+        // still owns the notice's answer. Keep the written notice and its waiters until that
+        // continuation finishes, otherwise the inbox reports the failure and drops the carried
+        // messages before the retry can answer them.
+        let continuation = result.is_err() && self.continuation_pending(session);
         let answered = {
             let mut inbox = session.inbox();
+            if continuation && inbox.written.iter().any(|id| id == notice_id) {
+                if inbox.in_flight.as_ref().is_some_and(|(id, _)| id == notice_id) {
+                    inbox.in_flight = None;
+                }
+                inbox.settled.notify_waiters();
+                return;
+            }
             if inbox.in_flight.as_ref().is_some_and(|(id, _)| id == notice_id) {
                 inbox.in_flight = None;
             }
@@ -1569,6 +1571,29 @@ impl Hub {
             self.append(session, "mux", "inbox_answered", msg);
         }
         self.inbox_review(session);
+    }
+
+    /// Settles an inbox notice after one of its automatic continuation attempts. The original
+    /// notice id is the continuation's `auto_resume` root prompt id, so attempts can keep the
+    /// same carried messages until the retry chain finally succeeds or ends.
+    pub(super) fn inbox_auto_resume_done(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        notice_id: &str,
+        result: super::queue::Answer,
+    ) {
+        if !notice_id.starts_with(NOTICE_ID_PREFIX) {
+            return;
+        }
+        let ids = session
+            .inbox()
+            .carrying
+            .iter()
+            .find(|carry| carry.notice == notice_id)
+            .map(|carry| carry.ids.clone());
+        if let Some(ids) = ids {
+            self.notice_done(session, notice_id, &ids, result);
+        }
     }
 
     /// A notice's own turn that a restart adopted ended (`hosts.rs` `recover_work`): the

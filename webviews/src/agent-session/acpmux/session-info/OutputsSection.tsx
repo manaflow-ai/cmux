@@ -185,11 +185,12 @@ export function OutputsSection({
   const fold = useFoldMotion<HTMLDivElement>(all, (box) =>
     heightAbove(box, box.querySelector("ul")?.children[OUTPUTS_SHOWN]),
   );
+  const { ref: foldRef } = fold;
   // Reuse the shared passive scroll/resize tracking; the ref removes it on unmount.
   const scrollEdges = useScrollEdges();
   return (
     <>
-      <div ref={fold.ref} className="acpmux-outputs-edges">
+      <div ref={foldRef} className="acpmux-outputs-edges">
         {/* Unfolded, the list scrolls past about eight rows, its edges faded (outputsEdge.css). */}
         <ul ref={scrollEdges} className="acpmux-session-info-list acpmux-session-info-scroll" data-section="outputs">
           <WindowedRows count={folds && !fold.drawn ? OUTPUTS_SHOWN : total} renderAt={renderAt} />

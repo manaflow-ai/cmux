@@ -290,6 +290,36 @@
   margin-top: 0;
   margin-bottom: 0;
 }
+
+/* Tables are first-class prompt blocks. Keep their grid inside the composer and let wide pasted
+   tables scroll in their own box, so they never widen the composer or the surrounding pane. */
+.acpmux-md .tableWrapper {
+  max-width: 100%;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+}
+.acpmux-md table {
+  border-collapse: separate;
+  border-spacing: 0;
+  border-top: 1px solid color-mix(in srgb, var(--agent-text) 18%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--agent-text) 18%, transparent);
+  min-width: 100%;
+  white-space: normal;
+}
+.acpmux-md th,
+.acpmux-md td {
+  min-width: 100px;
+  padding: 4px 8px;
+  border-right: 1px solid color-mix(in srgb, var(--agent-text) 18%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--agent-text) 18%, transparent);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.acpmux-md th {
+  background: color-mix(in srgb, var(--agent-text) 6%, transparent);
+  font-weight: 600;
+}
+
 /* The draft never widens the composer (https://github.com/manaflow-ai/cmux/issues/28672): a run of
    spaces, a long word or a URL wraps inside the text column, and no line's content can ask the box
    for more width. `anywhere` (the deprecated `word-break: break-word` above names it too) also lets

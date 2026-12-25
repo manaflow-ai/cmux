@@ -7,7 +7,7 @@ import XCTest
 ///
 /// The chat's own bench drives the jump in the app (`ChatScrollBench`, the `jumptop` pass, 0.6 s after the
 /// chat's rows show) and counts, frame by frame, the frames the list rested with its first row on screen
-/// while the chat's first turn was not in it, and the rows put in above after the landing. Both are 0.
+/// while the oldest turn this phone holds was not in it, and the rows put in above after the landing. Both are 0.
 final class ChatJumpTopLandsUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -49,24 +49,23 @@ final class ChatJumpTopLandsUITests: XCTestCase {
         XCTAssertTrue(result.hasSuffix("ok 1"), result)
     }
 
-    /// A long chat whose first page is still on the Mac and comes 2 s late: the reader is held where they
-    /// are (no row moves), then lands on the first turn.
+    /// A long chat with older pages still on the Mac (Aziz, 2026-12-15: "jump to top should jump to the top
+    /// of the highest traversed page ... instead of trying to traverse through all pages forcibly and with
+    /// delay"): the jump lands on the oldest turn this phone holds at once, and no row goes in above it
+    /// after. The Mac's first page would come 2 s late if it were asked for; nothing waits for it.
     ///
-    /// The tap comes 0.5 s after the rows show, and again 0.25 s after: while the chat still opens. At
-    /// 8012a22176c0 this case counted 7 frames of rows moving in the hold. The hold moved nothing: the
-    /// composer was collapsing on its spring (the history's `historyLoading` had landed before the composer's
-    /// view update, so the collapse was not taken for the chat opening), the rows rode the stack down 47 pt,
-    /// and a frame of that spring beside the list's reload placed them 2,449 pt off, to rise back in the hold.
-    /// `CMUX_MOBILE_CHAT_BENCH_OPEN_EVENT` makes every launch open that way (3 of 16 did by themselves);
-    /// `chat.stackStill` at `on` is what keeps the rows still.
+    /// The tap comes 0.5 s after the rows show, and again 0.25 s after: while the chat still opens.
+    /// `CMUX_MOBILE_CHAT_BENCH_OPEN_EVENT` makes every launch open with an event planted behind the history,
+    /// and `chat.stackStill` at `on` keeps the rows still while the composer settles (see the history of
+    /// this test for the 7 frames of motion it caught at 8012a22176c0).
     @MainActor
-    func testAJumpBeforeTheFirstPageHoldsTheReaderThenLandsOnTheFirstTurn() {
+    func testAJumpInALongChatLandsOnTheOldestTurnHeldAtOnce() {
         for early in [500, 250] {
             let result = run(history: 300, early: early, extra: [
                 "CMUX_MOBILE_STRESS_FIRST_PAGE_MS": "2000", "CMUX_MOBILE_CHAT_BENCH_OPEN_EVENT": "1", "CMUX_MOBILE_CHAT_STACKSTILL": "on",
             ])
             XCTAssertTrue(result.hasPrefix("short 0 inserts 0 holdMoves 0 "),
-                          "tap \(early) ms after the rows: the jump rested short, moved during its hold, or rows went in above after: \(result)")
+                          "tap \(early) ms after the rows: the jump rested short of the oldest turn held, moved during a hold, or rows went in above after: \(result)")
             XCTAssertTrue(result.hasSuffix("ok 1"), result)
         }
     }

@@ -18,14 +18,8 @@ import type { Strings } from "../shared/i18n";
 import { Avatar } from "./Avatar";
 import { ChiefBackendPicker, type BackendCheck } from "./ChiefBackendPicker";
 import { describeError, engineChange, type ChiefEditorService } from "./chiefEditing";
-import {
-  CENTERED,
-  preparePicture,
-  STILL_MAX_BYTES,
-  withinPixels,
-  type PictureCrop as Crop,
-  type PreparedPicture,
-} from "./picture";
+import { AVATAR_TYPES } from "./daemonPeople";
+import { CENTERED, preparePicture, readStill, type PictureCrop as Crop, type PreparedPicture } from "./picture";
 import { PictureCrop } from "./PictureCrop";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
@@ -108,6 +102,7 @@ export function ChiefPage({
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement | null>(null);
+  const pictureSeq = useRef(0);
   const first = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     if (!embedded) first.current?.focus({ preventScroll: true });
@@ -184,23 +179,22 @@ export function ChiefPage({
     );
   const choose = async (file: File | undefined) => {
     if (!file) return;
+    const seq = ++pictureSeq.current;
     setImageError(undefined);
+    if (!(AVATAR_TYPES as readonly string[]).includes(file.type)) return refuse("type");
     if (file.type !== "image/gif") {
-      // A still is placed first and drawn when the page saves. Its bytes and pixels are checked
-      // before the preview decodes it: a small file can decode to gigabytes.
-      if (file.size > STILL_MAX_BYTES) return refuse("tooBig");
-      const url = URL.createObjectURL(file);
-      const size = await naturalSize(url);
-      if (!size || !withinPixels(size)) {
-        URL.revokeObjectURL(url);
-        return refuse(size ? "pixels" : "unreadable");
-      }
+      // A still is placed first and drawn when the page saves (readStill: a data: URL, which the
+      // page's CSP allows; a blob: URL never loaded, so every still was refused).
+      const still = await readStill(file);
+      if (seq !== pictureSeq.current) return;
+      if ("error" in still) return refuse(still.error);
       setImage(undefined);
       setCrop(CENTERED);
-      setPlacing({ file, url, size });
+      setPlacing({ file, ...still });
       return;
     }
     const read = await preparePicture(file, CENTERED, { width: 1, height: 1 });
+    if (seq !== pictureSeq.current) return;
     if ("error" in read) return refuse(read.error);
     setPlacing(undefined);
     setImage({ ...read, url: `data:${read.mediaType};base64,${read.data}` });
@@ -380,6 +374,7 @@ export function ChiefPage({
                         className="ce-picture-btn ce-picture-reset"
                         disabled={!chief && readOnly}
                         onClick={() => {
+                          pictureSeq.current += 1;
                           setPlacing(undefined);
                           setImageError(undefined);
                           setImage(chief?.avatar ? null : undefined);
@@ -425,9 +420,13 @@ export function ChiefPage({
                 ref={fileInput}
                 className="ce-hidden"
                 type="file"
-                accept="image/png,image/jpeg,image/gif,image/webp"
+                accept={AVATAR_TYPES.join(",")}
                 aria-label={t("chief.field.picture")}
-                onChange={(event) => void choose(event.target.files?.[0])}
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  void choose(file);
+                }}
               />
               {imageError && <span className="ce-error">{imageError}</span>}
               {placing && (
@@ -483,6 +482,7 @@ export function ChiefPage({
                 onClick={() => {
                   setProfile(profileOf(chief));
                   setImage(undefined);
+                  pictureSeq.current += 1;
                   setPlacing(undefined);
                   setImageError(undefined);
                   setError(undefined);
@@ -563,12 +563,22 @@ export function ChiefPage({
 /** Vertical textarea resizer with explicit `ns-resize` cursor (macOS Chromium keeps I-beam on native resizer). */
 function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const dragRef = useRef<{ pointerId: number; startY: number; startHeight: number; minHeight: number } | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startHeight: number;
+    minHeight: number;
+    frame: number;
+    pendingHeight: number | null;
+    lastHeight: string;
+  } | null>(null);
   const [resizing, setResizing] = useState(false);
 
   useEffect(
     () => () => {
-      if (dragRef.current) {
+      const drag = dragRef.current;
+      if (drag) {
+        if (drag.frame) cancelAnimationFrame(drag.frame);
         document.documentElement.style.cursor = "";
         dragRef.current = null;
       }
@@ -588,6 +598,9 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
       startY: event.clientY,
       startHeight: el.getBoundingClientRect().height,
       minHeight,
+      frame: 0,
+      pendingHeight: null,
+      lastHeight: el.style.height,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
     document.documentElement.style.cursor = "ns-resize";
@@ -598,13 +611,33 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
     const drag = dragRef.current;
     const el = textareaRef.current;
     if (!drag || !el || drag.pointerId !== event.pointerId) return;
-    const next = Math.min(600, Math.max(drag.minHeight, drag.startHeight + (event.clientY - drag.startY)));
-    el.style.height = `${Math.round(next)}px`;
+    const next = Math.round(Math.min(600, Math.max(drag.minHeight, drag.startHeight + (event.clientY - drag.startY))));
+    drag.pendingHeight = next;
+    if (drag.frame) return;
+    drag.frame = requestAnimationFrame(() => {
+      drag.frame = 0;
+      if (dragRef.current !== drag || drag.pendingHeight === null) return;
+      const height = `${drag.pendingHeight}px`;
+      drag.pendingHeight = null;
+      if (height !== drag.lastHeight) {
+        drag.lastHeight = height;
+        el.style.height = height;
+      }
+    });
   };
 
   const endResize = (event: ReactPointerEvent<HTMLSpanElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    if (drag.frame) cancelAnimationFrame(drag.frame);
+    const el = textareaRef.current;
+    if (el && drag.pendingHeight !== null) {
+      const height = `${drag.pendingHeight}px`;
+      if (height !== drag.lastHeight) {
+        drag.lastHeight = height;
+        el.style.height = height;
+      }
+    }
     dragRef.current = null;
     document.documentElement.style.cursor = "";
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -641,15 +674,4 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
       )}
     </div>
   );
-}
-
-/** An image's pixel size, or null when the browser cannot decode it. */
-function naturalSize(url: string): Promise<{ width: number; height: number } | null> {
-  return new Promise((resolve) => {
-    const image = new Image();
-    image.onload = () =>
-      resolve(image.naturalWidth > 0 ? { width: image.naturalWidth, height: image.naturalHeight } : null);
-    image.onerror = () => resolve(null);
-    image.src = url;
-  });
 }

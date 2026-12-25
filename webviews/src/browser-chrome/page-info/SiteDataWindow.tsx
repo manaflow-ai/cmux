@@ -2,7 +2,8 @@
 // page was open, each with a delete button, and Done. The web twin of the native SiteDataWindow; the
 // host (PageInfoWindows) deletes and pushes the new list.
 import type { FormEvent } from "react";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
+import { SubsetIcon } from "../../agent-session/acpmux/icons/SubsetIcon";
+import { SITE_DATA_ICONS } from "./siteDataIcons";
 import type { Strings } from "../../pages/shared/i18n";
 import { Button } from "../../ui/Button";
 import { DialogButton } from "../../ui/DialogButton";
@@ -53,7 +54,7 @@ function Entries({
           <WindowRow
             key={entry.domain}
             id={`pageInfo.siteData.${entry.domain}`}
-            icon="link.web"
+            icon={<SubsetIcon catalog={SITE_DATA_ICONS} name="link.web" size={16} row />}
             title={entry.domain}
             subtitle={siteDataDetails(strings, entry, withParty) || undefined}
             trailing={
@@ -65,7 +66,7 @@ function Entries({
                 title={label}
                 onClick={() => send({ type: "deleteSiteData", domain: entry.domain })}
               >
-                <Icon name="action.delete" size={14} row />
+                <SubsetIcon catalog={SITE_DATA_ICONS} name="action.delete" size={14} row />
               </Button>
             }
           />

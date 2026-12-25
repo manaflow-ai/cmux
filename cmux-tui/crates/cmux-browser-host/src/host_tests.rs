@@ -408,3 +408,53 @@ fn tabs_use_takes_the_link_the_person_sent() {
     assert!(error.contains(&format!("cmux browser {id}")), "{out}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// An app engine stand-in: `cef` lists the person's tab, `headless` lists
+/// none, and `auto` is the app's engine for a named session (the app is
+/// connected), as `HostEngines` answers.
+struct AppConnectedEngines(Value);
+
+impl Engines for AppConnectedEngines {
+    fn auto_engine(&self, named: bool) -> &'static str {
+        if named { "cef" } else { "headless" }
+    }
+
+    fn driver(
+        &self,
+        engine: &str,
+        _events: crate::driver::EventSink,
+        _session: &SessionContext,
+    ) -> Result<Arc<dyn Driver>, DriverError> {
+        let rows = if engine == "cef" { self.0.clone() } else { json!([]) };
+        Ok(Arc::new(ListDriver(rows)))
+    }
+}
+
+/// 2026-12-16: an agent chat's first `browser_repl_eval` named no engine,
+/// listed `tabs.list({ all: true })` and got `[]` while the person's signed-in
+/// split was open beside the chat, then fell back to `cmux browser <tab>`.
+/// A named session with no engine lists and takes the app's tabs; the shared
+/// `default` session stays headless.
+#[test]
+fn an_agent_chat_session_with_no_engine_sees_the_apps_tabs() {
+    let id = "tab_8c438e0bf705aa05b5fb6e9f84139b6f";
+    let root = std::env::temp_dir().join(format!("auto-app-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let host =
+        Host::new(Arc::new(AppConnectedEngines(json!([tab_row(id)]))), root.display().to_string());
+    let code = format!(
+        "const all = await tabs.list({{ all: true }}); const p = await tabs.use({id:?}); \
+         console.log(JSON.stringify([all.map((t) => t.id), p.id]))"
+    );
+    let params = json!({"session": "agent-01a281b9", "code": code});
+    let out = host.dispatch(&mcp(), "browser.repl.eval", &params).unwrap();
+    assert_eq!(out["error"], Value::Null, "{out}");
+    assert_eq!(out["output"].as_str().map(str::trim), Some(format!("[[{id:?}],{id:?}]").as_str()));
+    let sessions = host.dispatch(&mcp(), "browser.repl.list", &json!({})).unwrap();
+    assert_eq!(sessions[0]["engine"], "cef", "{sessions}");
+    // The shared default session (no name) is headless: no app tab.
+    let params = json!({"code": "console.log((await tabs.list({ all: true })).length)"});
+    let out = host.dispatch(&mcp(), "browser.repl.eval", &params).unwrap();
+    assert_eq!(out["output"].as_str().map(str::trim), Some("0"), "{out}");
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -16,16 +16,19 @@ export function installGalleryClock(start = GALLERY_NOW): void {
   const RealDate = Date;
   const origin = performance.now();
   const now = () => start + Math.round(performance.now() - origin);
-  class GalleryDate extends RealDate {
-    constructor(...args: unknown[]) {
-      if (args.length === 0) super(now());
-      else super(...(args as [number, number, number, number, number, number, number]));
-    }
-    static now(): number {
-      return now();
-    }
-  }
-  globalThis.Date = GalleryDate as DateConstructor;
+  // Date is both a function and a constructor. A class cannot implement Date() without new.
+  // Forward explicit constructor arguments, static helpers and subclass construction unchanged.
+  globalThis.Date = new Proxy(RealDate, {
+    apply() {
+      return new RealDate(now()).toString();
+    },
+    construct(target, args, newTarget) {
+      return Reflect.construct(target, args.length === 0 ? [now()] : args, newTarget);
+    },
+    get(target, key, receiver) {
+      return key === "now" ? now : Reflect.get(target, key, receiver);
+    },
+  });
 }
 
 /// How long ago a scene's finished work ended, at most, in minutes: a finished line stays in the

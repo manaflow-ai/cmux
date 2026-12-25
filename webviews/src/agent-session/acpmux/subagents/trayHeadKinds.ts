@@ -426,19 +426,30 @@ const BACKGROUND_ICON = "terminal";
 /// as its line lingers: the hat is where a background task's completion shows, not the transcript,
 /// and it leaves with the lines (trayLinger.ts).
 /// Empty when there is nothing to say. Computed when the tray's lists change, never per tick.
-export function trayHeadLine(
+export function trayHeadLine(t: Translate, input: TrayHeadLineInput): string {
+  return joinLine(
+    t,
+    trayHeadLineParts(t, input).map((part) => part.text),
+  );
+}
+
+type TrayHeadLineInput = {
+  items: readonly TrayItem[];
+  finished: readonly TrayItem[];
+  waiting: ReadonlySet<string>;
+};
+
+/// One phrase of the one line. `agents` lists the subagents and started chats a subagent phrase
+/// counts ("3 subagents working", "1 subagent finished"), so a click on those words reaches them
+/// (`subagentWordsClick`); other phrases list none.
+export type TrayHeadLinePart = { readonly text: string; readonly agents?: readonly TrayItem[] };
+
+/// The one line's phrases in order, each left out at 0 (`trayHeadLine` joins them).
+export function trayHeadLineParts(
   t: Translate,
-  {
-    items,
-    finished,
-    waiting,
-  }: {
-    items: readonly TrayItem[];
-    finished: readonly TrayItem[];
-    waiting: ReadonlySet<string>;
-  },
-): string {
-  let agents = 0;
+  { items, finished, waiting }: TrayHeadLineInput,
+): readonly TrayHeadLinePart[] {
+  const agents: TrayItem[] = [];
   let commands = 0;
   let waits = 0;
   for (const item of items) {
@@ -449,12 +460,12 @@ export function trayHeadLine(
       item.kind === "agent" ? subagentStatus(item.agent, waiting) === "waiting" : item.session.state === "waiting"
     )
       waits += 1;
-    else agents += 1;
+    else agents.push(item);
   }
   let failed = 0;
-  let agentsDone = 0;
+  const agentsDone: TrayItem[] = [];
   let commandsDone = 0;
-  let agentsStopped = 0;
+  const agentsStopped: TrayItem[] = [];
   let commandsStopped = 0;
   for (const item of finished) {
     if (item.kind === "turn") continue;
@@ -469,23 +480,68 @@ export function trayHeadLine(
     if (state === "failed") failed += 1;
     else if (state === "stopped") {
       if (item.kind === "command") commandsStopped += 1;
-      else agentsStopped += 1;
+      else agentsStopped.push(item);
     } else if (item.kind === "command") commandsDone += 1;
-    else agentsDone += 1;
+    else agentsDone.push(item);
   }
-  const parts = [
-    agents > 0 && t("tray.line.subagents", { n: agents }),
-    commands > 0 && t("tray.line.commands", { n: commands }),
+  const parts: (TrayHeadLinePart | false)[] = [
+    agents.length > 0 && { text: t("tray.line.subagents", { n: agents.length }), agents },
+    commands > 0 && { text: t("tray.line.commands", { n: commands }) },
     // What ended counts while something still runs too: its line is still listed under the header,
     // so the header's counts and the hat's lines agree (cmux#65782: "4 background commands running"
     // over five lines, the fifth a finished subagent). Cancelled or disconnected items say stopped,
     // never finished, matching the crown's stopped glyph (SubagentTray.tsx).
-    agentsDone > 0 && t("tray.line.subagentsDone", { n: agentsDone }),
-    commandsDone > 0 && t("tray.line.commandsDone", { n: commandsDone }),
-    agentsStopped > 0 && t("tray.line.subagentsStopped", { n: agentsStopped }),
-    commandsStopped > 0 && t("tray.line.commandsStopped", { n: commandsStopped }),
-    waits > 0 && t("summary.subagents.waiting", { n: waits }),
-    failed > 0 && t("summary.subagents.failed", { n: failed }),
-  ].filter((part): part is string => Boolean(part));
-  return parts.reduce((line, part) => (line ? t("tray.line.join", { first: line, rest: part }) : part), "");
+    agentsDone.length > 0 && { text: t("tray.line.subagentsDone", { n: agentsDone.length }), agents: agentsDone },
+    commandsDone > 0 && { text: t("tray.line.commandsDone", { n: commandsDone }) },
+    agentsStopped.length > 0 && {
+      text: t("tray.line.subagentsStopped", { n: agentsStopped.length }),
+      agents: agentsStopped,
+    },
+    commandsStopped > 0 && { text: t("tray.line.commandsStopped", { n: commandsStopped }) },
+    waits > 0 && { text: t("summary.subagents.waiting", { n: waits }) },
+    failed > 0 && { text: t("summary.subagents.failed", { n: failed }) },
+  ];
+  return parts.filter((part): part is TrayHeadLinePart => Boolean(part));
+}
+
+function joinLine(t: Translate, texts: readonly string[]): string {
+  return texts.reduce((line, part) => (line ? t("tray.line.join", { first: line, rest: part }) : part), "");
+}
+
+/// Marks a phrase's place in the joined line; no translation carries it.
+const PART_MARK = "\u0000";
+
+/// The one line cut around its subagent words (Leo, 2026-12-14: "still cant see subagent
+/// transcripts"): `words` is the first phrase that names subagents, the running ones before what
+/// ended, and `agents` the subagents it counts. The join is the locale's (`tray.line.join`), so the
+/// cut finds the phrase by a mark joined in its place, never by searching the text. No subagent
+/// phrase: all of the line is `before`.
+export function trayHeadLineSplit(
+  t: Translate,
+  input: TrayHeadLineInput,
+): { before: string; words: string; after: string; agents: readonly TrayItem[] } {
+  const parts = trayHeadLineParts(t, input);
+  const at = parts.findIndex((part) => part.agents !== undefined && part.agents.length > 0);
+  const named = parts[at];
+  if (!named)
+    return {
+      before: joinLine(
+        t,
+        parts.map((part) => part.text),
+      ),
+      words: "",
+      after: "",
+      agents: [],
+    };
+  const marked = joinLine(
+    t,
+    parts.map((part, index) => (index === at ? PART_MARK : part.text)),
+  );
+  const cut = marked.indexOf(PART_MARK);
+  return {
+    before: marked.slice(0, cut),
+    words: named.text,
+    after: marked.slice(cut + PART_MARK.length),
+    agents: named.agents ?? [],
+  };
 }

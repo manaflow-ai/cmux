@@ -204,37 +204,37 @@ export class AppsStore {
     const lifetime = ++this.lifetime;
     this.starting = true;
     try {
-      try {
-        const unwatch = await this.client.subscribe<AppsChanged>(AppsOps.watch, () => {
+      const [watchResult, pageResult] = await Promise.allSettled([
+        this.client.subscribe<AppsChanged>(AppsOps.watch, () => {
           if (lifetime === this.lifetime) void this.reload();
-        });
-        if (lifetime !== this.lifetime) {
-          unwatch();
-          return;
-        }
-        this.unwatch = unwatch;
-      } catch (error) {
-        if (lifetime !== this.lifetime) return;
-        // Older owners without a change stream can still answer reads.
-        if (!(isPageError(error) && error.code === "cmux.protocol.unknown_op")) {
-          this.set({ connection: "disconnected", loading: false, error: message(error) });
-          return;
-        }
-      }
-      try {
-        const unpage = await subscribePageStreams(this.client, {
+        }),
+        subscribePageStreams(this.client, {
           onConnection: (connected) => {
             if (lifetime === this.lifetime) this.onConnection(connected);
           },
-        });
-        if (lifetime !== this.lifetime) {
-          unpage();
+        }),
+      ]);
+      const unwatch = watchResult.status === "fulfilled" ? watchResult.value : undefined;
+      const unpage = pageResult.status === "fulfilled" ? pageResult.value : undefined;
+      if (lifetime !== this.lifetime) {
+        unwatch?.();
+        unpage?.();
+        return;
+      }
+      if (watchResult.status === "rejected") {
+        // Older owners without a change stream can still answer reads.
+        if (!(isPageError(watchResult.reason) && watchResult.reason.code === "cmux.protocol.unknown_op")) {
+          unpage?.();
+          this.set({ connection: "disconnected", loading: false, error: message(watchResult.reason) });
           return;
         }
+      } else {
+        this.unwatch = unwatch;
+      }
+      if (pageResult.status === "rejected") {
+        this.set(failure(pageResult.reason));
+      } else {
         this.unpage = unpage;
-      } catch (error) {
-        if (lifetime !== this.lifetime) return;
-        this.set(failure(error));
       }
       if (lifetime === this.lifetime) {
         // Whether the Features tab shows comes from the daemon's gate; a flip of the switch re-reads.

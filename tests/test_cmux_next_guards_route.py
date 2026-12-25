@@ -11,12 +11,25 @@ branch nightly-next ships from (tests/test_nightly_cmux_tui_resolve.py stayed
 red there unseen).
 """
 
+import contextlib
+import io
 import json
+import multiprocessing
+import os
+import pathlib
 import sys
+import threading
+import time
 from pathlib import Path
 import unittest
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -31,7 +44,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def callers():
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-        workflow = yaml.safe_load(path.read_text())
+        workflow = _safe_load_yaml(path.read_text())
         triggers = workflow.get(True) or workflow.get("on") or {}
         for job in (workflow.get("jobs") or {}).values():
             if job.get("uses") == "./.github/workflows/ci-guards.yml":
@@ -40,7 +53,7 @@ def callers():
 
 class CmuxNextGuardsRouteTests(unittest.TestCase):
     def test_control_plane_guards_use_the_small_linux_pool(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         jobs = workflow["jobs"]
         for name in ("fast-check-route", "security-holes", "workflow-start-lint"):
             with self.subTest(job=name):
@@ -67,7 +80,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "scripts/ci"))
         import run_ci_guards  # noqa: PLC0415
 
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         triggers = workflow.get(True) or workflow.get("on") or {}
         push = triggers.get("push") or {}
         self.assertIn("feat-cmux-next", push.get("branches") or [])
@@ -101,7 +114,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         self.assertIn("--keep-going", args)
         self.assertIn('python3 scripts/ci/guards_new_reds.py --tip "$RUNNER_TEMP/release-notary.json"', script)
         # The command runs every step of the group (no step dropped), as one parallel unit.
-        workflow_steps = yaml.safe_load((ROOT / ".github/workflows/ci-guards.yml").read_text())
+        workflow_steps = _safe_load_yaml((ROOT / ".github/workflows/ci-guards.yml").read_text())
         group_steps = [step["name"] for step in workflow_steps["jobs"]["workflow-guard-tests"]["steps"]
                        if "'release-notary'" in str(step.get("if", ""))
                        and step["name"] not in run_ci_guards.DEPENDENCY_STEPS and "uses" not in step]
@@ -121,13 +134,13 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         # 2026-11-05 08:24Z). A pull request runs the group in the CI guard group's head-and-base comparison
         # (guards_new_reds.py), which fails on a step red on the change and not on its base; a push runs
         # the release-notary job, judged at its tip, so a base red fails the push that caused it.
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         triggers = workflow.get(True) or workflow.get("on") or {}
         # Since #75106 a pull request into feat-cmux-next runs this as pr-router.yml's callee, not by a trigger of its
         # own: the router starts on every feat-cmux-next pull request and calls it.
         self.assertNotIn("pull_request", triggers)
         self.assertIn("workflow_call", triggers)
-        router = yaml.safe_load((ROOT / ".github/workflows/pr-router.yml").read_text())
+        router = _safe_load_yaml((ROOT / ".github/workflows/pr-router.yml").read_text())
         router_pull = (router.get(True) or router.get("on") or {})["pull_request"]
         self.assertIn("feat-cmux-next", router_pull.get("branches") or [])
         self.assertNotIn("paths", router_pull)
@@ -177,7 +190,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         # head. In the PR's shared group (cancel-in-progress) the ready_for_review run cancelled the draft's run and
         # then skipped, so the head had no guard verdict: 4 of the 10 heads marked ready while their run was going,
         # 03:34Z-04:40Z 2026-11-27 (cmux#60334's b44fdf65, run 45929725137). So that event gets a group of its own.
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         # A pr-router.yml callee since #75106: the router's event types for it (pr_router.json) still include it.
         callee = json.loads((ROOT / "scripts/ci/pr_router.json").read_text())["callees"]["cmux-next-guards.yml"]
         self.assertIn("ready_for_review", callee["types"])
@@ -198,7 +211,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "scripts/ci"))
         import detect_linux_guard_changes  # noqa: PLC0415
 
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         group = workflow["jobs"]["ci-guard-group"]
         steps = {step.get("name"): step for step in group["steps"]}
         changes = steps["Changed files"]["run"]
@@ -219,7 +232,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
     def test_release_notary_has_ghostty_next_for_the_toolchain_notices(self):
         # toolchain_notices.py fails on a missing ghostty-next/build.zig.zon by
         # design; the guard checkout has no submodules.
-        workflow = yaml.safe_load((ROOT / ".github/workflows/ci-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/ci-guards.yml").read_text())
         steps = workflow["jobs"]["workflow-guard-tests"]["steps"]
         init = [s for s in steps if s.get("name") == "Initialize ghostty-next for the toolchain notices"]
         self.assertEqual(len(init), 1, "release-notary must initialize ghostty-next before the license compliance test")
@@ -238,7 +251,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         import subprocess  # noqa: PLC0415
         import tempfile  # noqa: PLC0415
 
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         jobs = workflow["jobs"]
         bounds = jobs["ios-placeholder-bounds"]
         self.assertIn("workflow-start-lint", bounds["needs"])
@@ -290,7 +303,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         import subprocess  # noqa: PLC0415
         import tempfile  # noqa: PLC0415
 
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         jobs = workflow["jobs"]
         # A step of workflow-start-lint, not a job of its own (2026-11-30): the job billed a whole minute for a
         # runner start, a checkout and under a second of git (3,183 jobs a day). The lint job's checkout is depth 2,
@@ -350,7 +363,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         import subprocess  # noqa: PLC0415
         import tempfile  # noqa: PLC0415
 
-        jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())["jobs"]
+        jobs = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())["jobs"]
         shelf = jobs["app-store-shelf-pr"]
         self.assertIn("workflow-start-lint", shelf["needs"])
         self.assertIn("(needs.workflow-start-lint.outputs.app_store_shelf != 'false' || "
@@ -406,7 +419,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         import subprocess  # noqa: PLC0415
         import tempfile  # noqa: PLC0415
 
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         jobs = workflow["jobs"]
         job = jobs["spec-checks"]
         self.assertIn("workflow-start-lint", job["needs"])
@@ -414,15 +427,19 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         self.assertIn("!cancelled()", job["if"])
         # No land tier skip: a cheap head runs it (tests/test_head_tier.py KEEP_ON_EVERY_HEAD).
         self.assertNotIn("ready-to-land') && vars.CI_LAND_FULL_PER_PR", job["if"])
-        # Own branches take the owned ctl-linux slots (#78308), named literally: no variable read (goal
-        # linux-pickers-gone, tests/test_ci_linux_runs_on_no_variable.py). Fork pull requests and other owners stay on
+        # Own branches take the owned ctl-linux slots (#78308), named literally. The one variable read is the
+        # overflow switch (#84377: a secret-free check on the packed slot waited in its hook for a pool machine while
+        # the pool was full), with the ctl label as its fallback and no container while it is on: the one form
+        # tests/test_ci_linux_runs_on_no_variable.py allows. Fork pull requests and other owners stay on
         # GitHub-hosted Ubuntu (Blacksmith retired, #68244).
         sys.path.insert(0, str(ROOT / "tests"))
         import workflow_jobs  # noqa: PLC0415
 
         values, unresolved = workflow_jobs.runs_on_values(job)
         self.assertEqual(values, {"ubuntu-24.04", "cmux-ctl-linux-x64"})
-        self.assertEqual(unresolved, set())
+        self.assertEqual(unresolved, {"vars.CI_OVERFLOW_LINUX"})
+        self.assertTrue(job["runs-on"].endswith("|| vars.CI_OVERFLOW_LINUX || 'cmux-ctl-linux-x64' }}"), job["runs-on"])
+        self.assertIn("!vars.CI_OVERFLOW_LINUX && ", job["container"])
         runs = [s.get("run", "") for s in job["steps"]]
         self.assertIn("python3 -I tests/test_ci_spec_checks.py", runs)
         self.assertTrue(any('python3 -I scripts/ci/spec_checks.py run "${base[@]}"' in r and "--base HEAD^1" in r
@@ -495,7 +512,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         import subprocess  # noqa: PLC0415
         import tempfile  # noqa: PLC0415
 
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         lint = workflow["jobs"]["workflow-start-lint"]
         check = next(s for s in lint["steps"] if s.get("if") == "steps.touched.outputs.vt_link_graph == 'true'")
         static = next(s for s in workflow["jobs"]["static-checks"]["steps"]
@@ -536,5 +553,141 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                                capture_output=True)
                 self.assertIn(f"vt_link_graph={want}", out.read_text().splitlines())
 
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = pathlib.Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, quota // period))
+    except (OSError, ValueError):
+        try:
+            q = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            p = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if q > 0 and p > 0:
+                cpus = min(cpus, max(1, q // p))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: reaps terminated fork workers
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: reaps finished fork workers
+
+
+def _run_case_worker(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=1)
+    result = runner.run(suite)
+    failures = [(str(t), tb) for t, tb in result.failures]
+    errors = [(str(t), tb) for t, tb in result.errors]
+    unexpected = [str(t) for t in result.unexpectedSuccesses]
+    return (result.testsRun, len(result.skipped), len(result.expectedFailures), failures, errors, unexpected)
+
+
+def _run_parallel_or_main() -> None:
+    if (
+        len(sys.argv) != 1
+        or os.environ.get('TEST_CMUX_NEXT_GUARDS_ROUTE_SERIAL') == "1"
+        or _available_cpus() <= 1
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or not hasattr(os, "fork")
+    ):
+        unittest.main()
+        return
+
+    loader = unittest.defaultTestLoader
+    work = []
+    for name, obj in list(globals().items()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method_name in loader.getTestCaseNames(obj):
+                work.append((name, method_name))
+
+    if len(work) <= 1:
+        unittest.main()
+        return
+
+    workers = min(len(work), min(_available_cpus(), 8))
+    t0 = time.monotonic()
+    total_run = 0
+    total_skipped = 0
+    total_expected_failures = 0
+    all_failures = []
+    all_errors = []
+    all_unexpected = []
+    with _managed_fork_pool(workers) as pool:
+        for tests_run, skipped, exp_fail, failures, errors, unexpected in pool.imap_unordered(
+            _run_case_worker, work, chunksize=1
+        ):
+            total_run += tests_run
+            total_skipped += skipped
+            total_expected_failures += exp_fail
+            all_failures.extend(failures)
+            all_errors.extend(errors)
+            all_unexpected.extend(unexpected)
+
+    elapsed = time.monotonic() - t0
+    for kind, items in (("ERROR", all_errors), ("FAIL", all_failures)):
+        for test_id, tb in items:
+            sys.stderr.write("=" * 70 + "\n")
+            sys.stderr.write(f"{kind}: {test_id}\n")
+            sys.stderr.write("-" * 70 + "\n")
+            sys.stderr.write(tb + "\n")
+    for test_id in all_unexpected:
+        sys.stderr.write("=" * 70 + "\n")
+        sys.stderr.write(f"UNEXPECTED SUCCESS: {test_id}\n")
+    sys.stderr.write("-" * 70 + "\n")
+    sys.stderr.write(f"Ran {total_run} tests in {elapsed:.3f}s\n\n")
+    if all_failures or all_errors or all_unexpected:
+        parts = []
+        if all_failures:
+            parts.append(f"failures={len(all_failures)}")
+        if all_errors:
+            parts.append(f"errors={len(all_errors)}")
+        if total_skipped:
+            parts.append(f"skipped={total_skipped}")
+        if total_expected_failures:
+            parts.append(f"expected failures={total_expected_failures}")
+        if all_unexpected:
+            parts.append(f"unexpected successes={len(all_unexpected)}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+        sys.exit(1)
+    infos = []
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_expected_failures:
+        infos.append(f"expected failures={total_expected_failures}")
+    if infos:
+        sys.stderr.write(f"OK ({', '.join(infos)})\n")
+    else:
+        sys.stderr.write("OK\n")
+    sys.exit(0)
+
+
 if __name__ == "__main__":
-    unittest.main()
+    _run_parallel_or_main()

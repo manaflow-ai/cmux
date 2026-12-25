@@ -585,8 +585,26 @@ def _setup_zig_failures(
         fail("expected exactly one Ghostty Zig resolver step")
     if len(helper_events) != 1:
         fail("resolver must execute scripts/ghostty-zig-version.sh exactly once")
-    if len(setup_steps) != 1:
-        fail("expected exactly one setup-zig action")
+    primary_setup_steps = [
+        (index, step)
+        for index, step in setup_steps
+        if "retry" not in step.name.casefold()
+    ]
+    retry_setup_steps = [
+        (index, step)
+        for index, step in setup_steps
+        if "retry" in step.name.casefold()
+    ]
+    if len(primary_setup_steps) != 1:
+        fail("expected exactly one primary setup-zig action")
+    if len(retry_setup_steps) > 1 or len(setup_steps) > 2:
+        fail("expected at most one named setup-zig retry action")
+    if (
+        retry_setup_steps
+        and primary_setup_steps
+        and retry_setup_steps[0][0] <= primary_setup_steps[0][0]
+    ):
+        fail("setup-zig retry must follow the primary action")
 
     if len(resolver_steps) == 1 and len(helper_events) == 1:
         resolver_index, _ = resolver_steps[0]
@@ -596,21 +614,25 @@ def _setup_zig_failures(
         if not helper_event.failure_propagates:
             fail("Ghostty Zig resolver step must propagate version helper failures")
 
-    if len(setup_steps) == 1:
-        _, setup_step = setup_steps[0]
+    if primary_setup_steps:
+        _, setup_step = primary_setup_steps[0]
         if setup_step.inputs.get("version") != SETUP_ZIG_VERSION:
             fail("setup-zig must use the resolver output in its own step")
+    for _, retry_step in retry_setup_steps:
+        if retry_step.inputs.get("version") != SETUP_ZIG_VERSION:
+            fail("setup-zig retry must use the resolver output in its own step")
 
     if (
         len(init_events) == 1
         and len(resolver_steps) == 1
         and len(helper_events) == 1
-        and len(setup_steps) == 1
+        and len(primary_setup_steps) == 1
+        and not retry_setup_steps
     ):
         init_index, _ = init_events[0]
         resolver_index, _ = resolver_steps[0]
         helper_index, _ = helper_events[0]
-        setup_index, _ = setup_steps[0]
+        setup_index, _ = primary_setup_steps[0]
         if not (
             init_index < resolver_index
             and resolver_index == helper_index

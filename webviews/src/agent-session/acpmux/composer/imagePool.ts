@@ -5,6 +5,7 @@
 // Worker, or the engine cannot draw in one, the work runs on the page as before; a worker that fails
 // or stops answering fails its jobs (the file then goes as a file) and is replaced, never handing
 // them to the page.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { prepareImage, thumbnailOf, type PreparedImage, type Thumb } from "./imageWork";
 
 /// The worker's file, beside the bundled page.
@@ -12,6 +13,9 @@ export const IMAGE_WORKER_FILE = "image-worker.js";
 /// A job the worker has not answered in this long fails, and the worker is replaced (a test may
 /// shorten it).
 export const imageJobDeadline = { ms: 20_000 };
+/// How long idle image workers stay warm after their last job on a visible page before terminating
+/// to release DedicatedWorker V8 isolates (a test may shorten it).
+export const imageIdleTerminate = { ms: 30_000 };
 
 export type ImageJob =
   | { id: number; kind: "prepare"; file: Blob }
@@ -21,19 +25,29 @@ export type ImageJob =
 export type ImageJobResult = { id: number; value: PreparedImage | Thumb | undefined; unsupported?: boolean };
 type Job = ImageJob extends infer J ? (J extends ImageJob ? Omit<J, "id"> : never) : never;
 
-/// The worker; null where none can serve this page (the page does the work, as before workers).
-let worker: Worker | null | undefined;
+/// Maximum image workers kept alive: pasting several Retina screenshots runs their decode/encode
+/// in parallel instead of serializing behind one worker.
+const MAX_WORKERS = 4;
+
+type WorkerSlot = { worker: Worker; active: number };
+/// The worker pool; null when workers are unsupported on this page (the page does the work).
+let pool: WorkerSlot[] | null | undefined;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+let stopLifecycle: (() => void) | undefined;
 let nextId = 1;
-/// Each job the worker holds, with the worker it went to: a late event of a worker already
+/// Each job a worker holds, with the worker it went to: a late event of a worker already
 /// replaced never touches its successor's jobs.
 const waiting = new Map<
   number,
-  { worker: Worker; settle(value: PreparedImage | Thumb | undefined, onPage?: boolean): void }
+  { slot: WorkerSlot; settle(value: PreparedImage | Thumb | undefined, onPage?: boolean): void }
 >();
 
-function startWorker(): Worker | null {
-  if (worker !== undefined) return worker;
-  worker = null;
+function maxWorkers(): number {
+  const cores = typeof navigator !== "undefined" && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 2;
+  return Math.max(1, Math.min(MAX_WORKERS, cores));
+}
+
+function spawnWorker(): WorkerSlot | null {
   if (typeof Worker === "undefined" || typeof location === "undefined") return null;
   // The bundled page ships the worker beside it; the Vite dev server (import.meta.hot) serves the
   // module. Anywhere else (a unit test's DOM) the work runs here, in the engine the test gave it.
@@ -45,33 +59,128 @@ function startWorker(): Worker | null {
     const started = bundled
       ? new Worker(new URL(IMAGE_WORKER_FILE, location.href), { type: "module" })
       : new Worker(new URL("./imageWorker.ts", import.meta.url), { type: "module" });
+    const slot: WorkerSlot = { worker: started, active: 0 };
     started.onmessage = ({ data }: MessageEvent<ImageJobResult>) => {
-      if (data.unsupported) return stopWorker(started, "page");
+      if (data.unsupported) return stopWorker(slot, "page");
       const job = waiting.get(data.id);
-      if (job?.worker !== started) return;
+      if (job?.slot !== slot) return;
       waiting.delete(data.id);
+      slot.active = Math.max(0, slot.active - 1);
       job.settle(data.value);
+      scheduleIdleCleanup();
     };
     // A worker that failed (its script did not load, or it crashed): its jobs fail, never rerun on
     // the page, and the next job starts a new one. Only a worker that says it cannot draw hands
     // work to the page.
-    started.onerror = () => stopWorker(started, "fresh");
-    worker = started;
+    started.onerror = () => stopWorker(slot, "fresh");
+    return slot;
   } catch {
-    worker = null;
+    return null;
   }
-  return worker;
 }
 
-/// Ends `stopped` if it is still the worker. `page`: the engine cannot draw in a worker, its jobs
+function clearIdleTimer(): void {
+  if (idleTimer !== undefined) {
+    clearTimeout(idleTimer);
+    idleTimer = undefined;
+  }
+}
+
+/// Terminates every idle image worker (active === 0) while leaving pool reusable (`[]`, not `null`).
+function terminateIdleWorkers(): void {
+  clearIdleTimer();
+  if (!pool || pool.length === 0) return;
+  for (let i = pool.length - 1; i >= 0; i -= 1) {
+    const slot = pool[i]!;
+    if (slot.active === 0) {
+      slot.worker.terminate();
+      pool.splice(i, 1);
+    }
+  }
+}
+
+function scheduleIdleCleanup(): void {
+  clearIdleTimer();
+  if (!pool || pool.length === 0) return;
+  const doc = typeof document === "undefined" ? undefined : document;
+  if (isPageHidden(doc)) {
+    terminateIdleWorkers();
+    return;
+  }
+  if (waiting.size > 0) return;
+  const wait = imageIdleTerminate.ms;
+  if (wait <= 0) {
+    terminateIdleWorkers();
+    return;
+  }
+  idleTimer = setTimeout(() => {
+    idleTimer = undefined;
+    if (waiting.size === 0) terminateIdleWorkers();
+  }, wait);
+}
+
+function ensureLifecycle(): void {
+  if (stopLifecycle || typeof document === "undefined") return;
+  const doc = document;
+  const onPageHide = () => terminateIdleWorkers();
+  const unsubscribe = onPageVisibilityChange((hidden) => {
+    if (hidden) terminateIdleWorkers();
+    else scheduleIdleCleanup();
+  }, doc);
+  const view = doc.defaultView;
+  view?.addEventListener("pagehide", onPageHide);
+  stopLifecycle = () => {
+    clearIdleTimer();
+    unsubscribe();
+    view?.removeEventListener("pagehide", onPageHide);
+  };
+}
+
+function pickWorker(): WorkerSlot | null {
+  if (pool === null) return null;
+  clearIdleTimer();
+  ensureLifecycle();
+  if (!pool) pool = [];
+  let best: WorkerSlot | undefined;
+  for (const slot of pool) {
+    if (!best || slot.active < best.active) best = slot;
+  }
+  if ((!best || best.active > 0) && pool.length < maxWorkers()) {
+    const started = spawnWorker();
+    if (started) {
+      pool.push(started);
+      return started;
+    }
+    if (pool.length === 0) {
+      pool = null;
+      return null;
+    }
+  }
+  return best ?? null;
+}
+
+/// Ends `stopped` if it is still in the pool. `page`: the engine cannot draw in a worker, its jobs
 /// run here. `fresh`: it failed or stopped answering; its jobs fail (never rerun on the page, where a Retina
 /// screenshot would stall typing) and the next job starts a new worker.
-function stopWorker(stopped: Worker, then: "page" | "fresh") {
-  stopped.terminate();
-  if (worker === stopped) worker = then === "page" ? null : undefined;
+function stopWorker(stopped: WorkerSlot, then: "page" | "fresh") {
+  stopped.worker.terminate();
+  if (then === "page") {
+    if (pool) {
+      for (const slot of pool) {
+        if (slot !== stopped) slot.worker.terminate();
+      }
+    }
+    pool = null;
+    stopLifecycle?.();
+    stopLifecycle = undefined;
+  } else if (pool) {
+    const index = pool.indexOf(stopped);
+    if (index >= 0) pool.splice(index, 1);
+  }
   for (const [id, job] of waiting) {
-    if (job.worker !== stopped) continue;
+    if (then !== "page" && job.slot !== stopped) continue;
     waiting.delete(id);
+    job.slot.active = Math.max(0, job.slot.active - 1);
     job.settle(undefined, then === "page");
   }
 }
@@ -83,26 +192,29 @@ function here(job: Job): Promise<PreparedImage | Thumb | undefined> {
 }
 
 function run(job: Job): Promise<PreparedImage | Thumb | undefined> {
-  const started = startWorker();
-  if (!started) return here(job);
+  const slot = pickWorker();
+  if (!slot) return here(job);
   const id = nextId++;
+  slot.active += 1;
   return new Promise((resolve) => {
     const deadline = setTimeout(() => {
-      if (waiting.has(id)) stopWorker(started, "fresh");
+      if (waiting.has(id)) stopWorker(slot, "fresh");
     }, imageJobDeadline.ms);
     const fallback = job.kind === "fileThumb" ? undefined : job;
     waiting.set(id, {
-      worker: started,
+      slot,
       settle: (value, onPage) => {
         clearTimeout(deadline);
         resolve(onPage && fallback ? here(fallback) : value);
       },
     });
     try {
-      started.postMessage({ ...job, id });
+      slot.worker.postMessage({ ...job, id });
     } catch {
       waiting.delete(id);
+      slot.active = Math.max(0, slot.active - 1);
       clearTimeout(deadline);
+      scheduleIdleCleanup();
       resolve(undefined);
     }
   });

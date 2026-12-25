@@ -8,9 +8,9 @@
 //!
 //! - `sign_in {account}` signs a listed account (`_acpmux/accounts`) in, in its own home;
 //!   `sign_in {family, name?}` adds another one of `codex`, `claude` or `github`;
-//!   `sign_in {family: "antigravity"}` runs Antigravity's own Google sign-in (`agy acp --login`,
-//!   its one login, no account home: the page shows a code the person pastes into
-//!   `sign_in.finish`). OpenCode signs in with a key only (`_acpmux/agent_login/api_key`), so a
+//!   `sign_in {family: "antigravity"}` adds an Antigravity account home and runs its own Google
+//!   sign-in (`agy acp --login`); the page shows a code the person pastes into
+//!   `sign_in.finish`. OpenCode signs in with a key only (`_acpmux/agent_login/api_key`), so a
 //!   start for it is `unsupported`. A Codex or
 //!   Claude add takes the id, name and home the Mac's Settings picks
 //!   (`SettingsHarnesses+Accounts.swift` `newAccount`: `<family>-<n>`, `ChatGPT <n>` /
@@ -30,15 +30,18 @@
 //!   `_acpmux/route/remove` does (built-ins refused); GitHub runs `gh auth logout`.
 //! - `sign_out {account}`: the CLI's own logout in the account's home (`codex logout`,
 //!   `claude auth logout`, as the Mac's Settings `accountSignOut`; built-in logins too), and
-//!   the row stays, signed out; GitHub runs `gh auth logout` (as `remove`).
+//!   the row stays, signed out; GitHub runs `gh auth logout` (as `remove`). A native sign-in of
+//!   Settings > Models (`grok-native-login`, `cursor-native-login`, `gemini-login`,
+//!   `muse-native-login`) runs `grok logout`, `cursor-agent logout`, `muse logout`, or takes
+//!   Gemini CLI's `oauth_creds.json` off (it has no logout), and its row leaves Models.
 //! - `readiness {families?}`: `{providers: [{family, state, ways, account?, label?}]}`, for
 //!   onboarding: `github`, `codex`, `claude` in that order (the first-run Agents step), or the
 //!   `families` asked for, in [`READINESS_FAMILIES`]' order, which adds `antigravity` and
 //!   `opencode` (Meet Chief's harness step); an unknown name is skipped. `state` is `notInstalled` (its CLI is not found, the check `sign_in` refuses
 //!   with), `signInRequired`, or `ready`: for Codex, Claude and GitHub a signed-in, enabled
 //!   account (`account` is the default one's id, else the first's, and `label` its email or
-//!   login); for Antigravity and OpenCode, which keep one login and list no accounts, their own
-//!   store as `agent_login` reads it (Antigravity's Google token or a Gemini key; OpenCode's
+//!   login); for OpenCode, which keeps one login and lists no accounts, its own store as
+//!   `agent_login` reads it (OpenCode's
 //!   `auth.json`), with no `account` or `label`. A store that cannot be read counts as not signed
 //!   in. Codex with no signed-in account is still `ready`, with `route` saying how, when it runs
 //!   through a route of its own (the sr2 wrapper, a `model_provider` with its credential:
@@ -177,7 +180,7 @@ pub fn resolve(id: &str, accounts: &[Value]) -> Result<Target, LoginError> {
     }
     let row = accounts.iter().find(|a| field(a, "id") == Some(id)).ok_or_else(|| unknown(id))?;
     let family = field(row, "family").unwrap_or_default();
-    if !matches!(family, "codex" | "claude") {
+    if !matches!(family, "codex" | "claude" | "antigravity") {
         return Err(unknown(id));
     }
     if flag(row, "key") {
@@ -212,6 +215,7 @@ pub fn new_account(
     let base = match family {
         "codex" => "ChatGPT",
         "claude" => "Claude",
+        "antigravity" => "Antigravity",
         other => other,
     };
     let mut n = accounts
@@ -232,10 +236,7 @@ pub fn new_account(
     }
 }
 
-/// The folder a new account's login lives in: `<home>/.cmux/accounts/<id>`.
-pub fn account_home(user_home: &Path, id: &str) -> PathBuf {
-    user_home.join(".cmux/accounts").join(id)
-}
+pub use crate::agent_login::account::account_home;
 
 /// The route a new Codex or Claude account writes once signed in (the Mac's `route/add` params).
 pub fn add_file(family: &str, name: &str, home: &Path) -> Result<RouteFile, RpcError> {
@@ -342,7 +343,14 @@ impl ReservedId {
     ) -> (String, String, Self) {
         let mut reserved = lock_reserved();
         let (id, name) = new_account(family, listed, typed, |id| {
-            reserved.contains(id) || adding_pending(id) || account_home(user_home, id).exists()
+            // A failed add can leave a valid private login behind after its store is gone.
+            // Never count that old credential as proof of a fresh sign-in.
+            let store = account_home(user_home, id);
+            reserved.contains(id)
+                || adding_pending(id)
+                || store.exists()
+                || (family == "antigravity"
+                    && crate::agent_login::antigravity_home::private_home_of(&store).exists())
         });
         reserved.insert(id.clone());
         (id.clone(), name, Self(Some(id)))
@@ -429,9 +437,10 @@ fn need<'a>(params: &'a Value, key: &str) -> Result<&'a str, RpcError> {
 
 /// The accounts list (`_acpmux/accounts` without GitHub's rows).
 async fn accounts(hub: &Hub) -> Result<Vec<Value>, RpcError> {
-    let (dir, state) = routes::places(&*hub.config.read().await);
+    let config = hub.config.read().await.clone();
+    let (dir, state) = routes::places(&config);
     tokio::task::spawn_blocking(move || {
-        super::accounts::list(dir.as_deref(), &state, &routes::bindings(&state))
+        super::accounts::with_native(&config, dir.as_deref(), &state)
     })
     .await
     .map_err(|e| RpcError::internal(e.to_string()))
@@ -468,7 +477,7 @@ fn agent_of(family: &str) -> Option<Agent> {
 /// An agent that keeps one login of its own and lists no accounts: a sign-in names its family
 /// and adds no account home (GitHub's add names its login only at finish).
 fn one_login(agent: Agent) -> bool {
-    matches!(agent, Agent::Github | Agent::Antigravity | Agent::OpenCode)
+    matches!(agent, Agent::Github | Agent::OpenCode)
 }
 
 pub(super) async fn handle(
@@ -727,6 +736,7 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             let new_login = tokio::task::spawn_blocking(move || match add_agent {
                 Agent::Codex => super::accounts::codex_login(&add_home),
                 Agent::Claude => super::accounts::claude_login(Some(&add_home)),
+                Agent::Antigravity => super::accounts::antigravity_login(Some(&add_home)),
                 _ => super::accounts::Login::default(),
             })
             .await
@@ -758,10 +768,16 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             let config = hub.config.read().await.clone();
             let (dir, state) = routes::places(&config);
             let (id, file) = (add.id.clone(), add.file.clone());
+            let native_active = p.agent == Agent::Antigravity
+                && listed.iter().any(|row| {
+                    field(row, "id") == Some(super::accounts::ANTIGRAVITY_LOGIN_ID)
+                        && flag(row, "default")
+                });
             let family_for_bind = family.clone();
             let written = tokio::task::spawn_blocking(move || {
                 let res = routes::add(dir.as_deref(), &id, &file, false)?;
-                if !family_for_bind.is_empty()
+                if !native_active
+                    && !family_for_bind.is_empty()
                     && !super::accounts::has_usable_default(
                         dir.as_deref(),
                         &state,
@@ -821,6 +837,8 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
                     super::accounts::enable_account(dir.as_deref(), &state, &account_id);
                 })
                 .await;
+            }
+            if p.account.is_some() {
                 super::connections::announce_later(hub);
             }
             p.account.clone()
@@ -889,7 +907,14 @@ async fn remove(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
             "{id} is the CLI's own login: sign it out in the CLI instead"
         ))
         .with_data(json!({"reason": reason::UNSUPPORTED}))),
-        Target::Listed { id, .. } => {
+        Target::Listed { id, family, home, .. } => {
+            if family == "antigravity" {
+                machine(hub).refuse_shared().map_err(error)?;
+                let store = home.ok_or_else(|| error(unknown(&id)))?;
+                let cli = cli(hub, Agent::Antigravity).await?;
+                login::sign_out_in(&cli, Agent::Antigravity, Some(&store)).await.map_err(error)?;
+                let _ = hub.login_changed(&family, &store, Some(&id)).await;
+            }
             let (dir, state) = routes::places(&*hub.config.read().await);
             let removing = id.clone();
             let (backup, was_default_families) = tokio::task::spawn_blocking(move || {
@@ -911,6 +936,9 @@ async fn remove(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
 }
 
 async fn sign_out(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
+    if let Some(native) = super::connections::native_sign_out(id) {
+        return sign_out_native(hub, id, native).await;
+    }
     let listed = accounts(hub).await?;
     match resolve(id, &listed).map_err(error)? {
         Target::Github { login } => {
@@ -919,6 +947,9 @@ async fn sign_out(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
         Target::Listed { id, family, home, .. } => {
             let agent = agent_of(&family).ok_or_else(|| error(unknown(&id)))?;
             let cli = cli(hub, agent).await?;
+            if agent == Agent::Antigravity {
+                machine(hub).refuse_shared().map_err(error)?;
+            }
             login::sign_out_in(&cli, agent, home.as_deref()).await.map_err(error)?;
             let store = home.unwrap_or_else(|| cli.store(agent));
             let route = listed
@@ -932,6 +963,41 @@ async fn sign_out(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
             super::connections::announce_later(hub);
         }
     }
+    Ok(json!({"account": id, "signedIn": false}))
+}
+
+/// A native sign-in's sign-out (`connections::native_sign_out`): Grok's and Cursor's own
+/// logout, Gemini CLI's sign-in file, `muse logout`. The CLI keeps that login for the whole
+/// machine, so a team machine refuses it as it refuses the sign-in. The row then leaves Models.
+async fn sign_out_native(
+    hub: &Arc<Hub>,
+    id: &str,
+    native: super::connections::NativeSignOut,
+) -> Result<Value, RpcError> {
+    use super::connections::NativeSignOut;
+    machine(hub).refuse_shared().map_err(error)?;
+    let family = match native {
+        NativeSignOut::Agent(agent) => {
+            let cli = cli(hub, agent).await?;
+            login::sign_out_in(&cli, agent, None).await.map_err(error)?;
+            if let Err(e) = hub.login_changed(agent.name(), &cli.store(agent), None).await {
+                tracing::warn!(agent = agent.name(), error = %e.message, "native sign-out: mark chats");
+            }
+            agent.name()
+        }
+        NativeSignOut::Muse => {
+            let cli = super::connections::muse_cli(&*hub.config.read().await).ok_or_else(|| {
+                error(LoginError::new(
+                    reason::CLI_MISSING,
+                    "Muse Code is not installed on this machine",
+                ))
+            })?;
+            login::run_logout(&cli, &["logout"], "Muse Code").await.map_err(error)?;
+            "muse"
+        }
+    };
+    fallback_default_after_sign_out(hub, family, id).await;
+    super::connections::announce_later(hub);
     Ok(json!({"account": id, "signedIn": false}))
 }
 
@@ -975,17 +1041,11 @@ fn fallback_default_in_config(
 ) {
     let (dir, state) = routes::places(config);
     let bindings = routes::bindings(&state);
-    let builtin_excluded = excluded_id == super::accounts::CLAUDE_LOGIN_ID
-        || excluded_id == routes::CODEX_LOGIN_ROUTE_ID;
+    let builtin_excluded = crate::route_account::is_builtin_login_route_id(excluded_id);
     let was_global_default = bindings.global.as_deref() == Some(excluded_id);
     if !force_was_default {
-        let builtin_active = if excluded_id == super::accounts::CLAUDE_LOGIN_ID {
-            super::accounts::claude_login_enabled(&bindings)
-        } else if excluded_id == routes::CODEX_LOGIN_ROUTE_ID {
-            routes::find(dir.as_deref(), excluded_id).is_ok_and(|r| !r.file.disabled)
-        } else {
-            false
-        };
+        let builtin_active =
+            super::accounts::builtin_enabled(dir.as_deref(), &bindings, excluded_id);
         let was_default =
             super::accounts::is_default(&bindings, family, excluded_id, builtin_active);
         if !was_default {
@@ -1006,8 +1066,7 @@ fn fallback_default_in_config(
     let mut candidates: Vec<(usize, u8, String, Option<String>)> = Vec::new();
     for route in routes::load(dir.as_deref()).0 {
         if route.id == excluded_id
-            || route.id == routes::CODEX_LOGIN_ROUTE_ID
-            || route.id == super::accounts::CLAUDE_LOGIN_ID
+            || crate::route_account::is_builtin_login_route_id(&route.id)
             || route.file.disabled
             || !route.serves(family)
         {
@@ -1015,18 +1074,10 @@ fn fallback_default_in_config(
         }
         let usable = match route.file.kind {
             routes::RouteKind::DirectSubscription => {
-                let folder = route.file.account_home.as_deref().map(PathBuf::from);
-                match family {
-                    "codex" => folder.as_deref().is_some_and(|p| {
-                        login::signed_in_at(Agent::Codex, p)
-                            || super::accounts::codex_login(p).signed_in
-                    }),
-                    "claude" => {
-                        folder.as_deref().is_some_and(|p| login::signed_in_at(Agent::Claude, p))
-                            || super::accounts::claude_login(folder.as_deref()).signed_in
-                    }
-                    _ => false,
-                }
+                route.file.account_home.as_deref().is_some_and(|p| {
+                    matches!(family, "codex" | "claude" | "antigravity")
+                        && crate::route_account::home_signed_in(family, Path::new(p))
+                })
             }
             routes::RouteKind::ClaudeToken => {
                 route.file.secret.is_some()
@@ -1053,37 +1104,10 @@ fn fallback_default_in_config(
         let tier = if route.file.kind == routes::RouteKind::DirectApiKey { 1 } else { 0 };
         candidates.push((order(&route.id), tier, route.id.clone(), Some(route.id.clone())));
     }
-    if family == "codex"
-        && excluded_id != routes::CODEX_LOGIN_ROUTE_ID
-        && let Ok(builtin) = routes::find(dir.as_deref(), routes::CODEX_LOGIN_ROUTE_ID)
-        && !builtin.file.disabled
+    if let Some(id) =
+        super::accounts::builtin_fallback_id(dir.as_deref(), &bindings, family, excluded_id)
     {
-        let folder = builtin
-            .file
-            .account_home
-            .as_deref()
-            .map(PathBuf::from)
-            .or_else(crate::route_shadow::codex_base);
-        if folder.as_deref().is_some_and(|p| super::accounts::codex_login(p).signed_in) {
-            candidates.push((
-                order(routes::CODEX_LOGIN_ROUTE_ID),
-                0,
-                routes::CODEX_LOGIN_ROUTE_ID.to_owned(),
-                None,
-            ));
-        }
-    }
-    if family == "claude"
-        && excluded_id != super::accounts::CLAUDE_LOGIN_ID
-        && super::accounts::claude_login_enabled(&bindings)
-        && super::accounts::claude_login(None).signed_in
-    {
-        candidates.push((
-            order(super::accounts::CLAUDE_LOGIN_ID),
-            0,
-            super::accounts::CLAUDE_LOGIN_ID.to_owned(),
-            None,
-        ));
+        candidates.push((order(id), 0, id.to_owned(), None));
     }
     candidates
         .sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
@@ -1157,7 +1181,8 @@ async fn readiness(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
     for (family, agent) in families {
         let found = cli(hub, agent).await.ok();
         let own = match (&found, agent) {
-            (Some(cli), Agent::Antigravity | Agent::OpenCode) => Some(own_sign_in(hub, cli, agent)),
+            (Some(cli), Agent::Antigravity) if own_sign_in(hub, cli, agent) => Some(true),
+            (Some(cli), Agent::OpenCode) => Some(own_sign_in(hub, cli, agent)),
             _ => None,
         };
         let answer = provider(family, found.is_some(), own, &rows);
@@ -1173,16 +1198,8 @@ async fn readiness(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
 /// Whether a one-login agent's own store holds its sign-in, read as `agent_login` reads it
 /// (`_acpmux/agent_login/status`, `agent_login::signed_in_at`), never the values. A refusal or a
 /// store that cannot be read is not signed in.
-fn own_sign_in(hub: &Hub, cli: &Cli, agent: Agent) -> bool {
-    match agent {
-        Agent::Antigravity => {
-            login::google_oauth_status(&machine(hub), cli, agent).is_ok_and(|s| {
-                s.get("signedIn").and_then(Value::as_bool) == Some(true)
-                    || s.get("apiKey").and_then(Value::as_bool) == Some(true)
-            })
-        }
-        _ => login::signed_in_at(agent, &cli.store(agent)),
-    }
+fn own_sign_in(_hub: &Hub, cli: &Cli, agent: Agent) -> bool {
+    login::signed_in_at(agent, &cli.store(agent))
 }
 
 /// A family that no account signs in but that runs through a working route of its own is

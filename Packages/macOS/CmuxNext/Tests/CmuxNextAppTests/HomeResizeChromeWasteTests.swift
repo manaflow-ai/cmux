@@ -104,10 +104,12 @@ import Testing
     }
 
     /// The empty Home (its first-run panel shows): a width change that keeps the panel's column draws no label again.
-    @Test func aWidthChangeOfTheEmptyHomeDrawsNoLabelAgain() {
+    @Test func aWidthChangeOfTheEmptyHomeDrawsNoLabelAgain() async {
         let window = LabelRedraws.window()
         let (services, home) = home(in: window)
         defer { withExtendedLifetime(services) { window.closeAfterTest() } }
+        for _ in 0..<20_000 where !home.transcript.debugFirstRunShown { await Task.yield() }
+        #expect(home.transcript.debugFirstRunShown, "SETUP: the empty Home's first-run panel is shown")
         let result = LabelRedraws.redrawn(in: home, widths: LabelRedraws.widths) { LabelRedraws.show(window) }
         #expect(result.drewAtFirst > 0, "SETUP: this test's display pass draws labels (\(LabelRedraws.labels(in: home).count) below Home)")
         #expect(result.names.isEmpty, "labels drawn again in 6 width changes of the empty Home: \(result.names.joined(separator: "; "))")

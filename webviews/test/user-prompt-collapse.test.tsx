@@ -500,6 +500,81 @@ try {
     }
   });
 
+  test("multiple mounted PromptText instances share a single ResizeObserver per window", () => {
+    act(() => root.unmount());
+    resetTranscriptDisclosure();
+    root = createRoot(host);
+    const computed = dom.window.getComputedStyle;
+    const savedRO = scope.ResizeObserver;
+    let observerCount = 0;
+    let callback: ((entries: ResizeObserverEntry[]) => void) | undefined;
+    const observed = new Set<Element>();
+    let unobserved = 0;
+    const undoLayout = laidOut(() => 480);
+    Object.assign(dom.window, { getComputedStyle: () => ({ lineHeight: "20px" }) });
+    scope.ResizeObserver = class {
+      constructor(cb: (entries: ResizeObserverEntry[]) => void) {
+        observerCount += 1;
+        callback = cb;
+      }
+      observe(target: Element) {
+        observed.add(target);
+      }
+      unobserve(target: Element) {
+        observed.delete(target);
+        unobserved += 1;
+      }
+      disconnect() {
+        observed.clear();
+      }
+    };
+    const show = (text: string) => text;
+    try {
+      act(() =>
+        root.render(
+          <>
+            <div className="cv-user__bubble" data-b="1">
+              <PromptText rowId="shared-ro-1" text="short one" show={show} />
+            </div>
+            <div className="cv-user__bubble" data-b="2">
+              <PromptText rowId="shared-ro-2" text="short two" show={show} />
+            </div>
+            <div className="cv-user__bubble" data-b="3">
+              <PromptText rowId="shared-ro-3" text="short three" show={show} />
+            </div>
+          </>,
+        ),
+      );
+      expect(observerCount).toBe(1);
+      expect(observed.size).toBe(3);
+
+      // Deliver one batched ResizeObserver notification for all 3 bubbles: all 3 disagree with their
+      // short guess and clamp together via a single batched flushSync.
+      const entries = [...observed].map(
+        (target) =>
+          ({
+            target,
+            borderBoxSize: [{ inlineSize: 320, blockSize: 480 }],
+            contentRect: { width: 320, height: 480 },
+          }) as unknown as ResizeObserverEntry,
+      );
+      act(() => callback?.(entries));
+      expect(host.querySelectorAll(".cv-user__text.is-clamped").length).toBe(3);
+      expect(observerCount).toBe(1);
+      expect(observed.size).toBe(3);
+
+      const unobservedBeforeUnmount = unobserved;
+      act(() => root.unmount());
+      expect(unobserved - unobservedBeforeUnmount).toBe(3);
+      expect(observed.size).toBe(0);
+      root = createRoot(host);
+    } finally {
+      scope.ResizeObserver = savedRO;
+      Object.assign(dom.window, { getComputedStyle: computed });
+      undoLayout();
+    }
+  });
+
   test("paste ranges are read defensively: sorted, inside the text, never overlapping", () => {
     const text = "abcdefghij";
     expect(pasteRanges(undefined, text)).toEqual([]);

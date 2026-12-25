@@ -41,11 +41,12 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 
@@ -255,40 +256,59 @@ function build(key) {
   }
 }
 
-// A sparse checkout without the crate (gallery-advisory.yml's capture job checks out webviews but no cmux-tui crate) has nothing
-// to hash or build: --best-effort warns and leaves the store as it is, as for a missing cargo.
-const missing = missingInputs();
-if (missing) {
-  const message = `gen-github-refs-wasm: ${missing}`;
-  if (!bestEffort) {
-    console.error(message);
-    process.exit(1);
-  }
-  console.warn(`${message}; continuing (--best-effort)`);
-  process.exit(0);
+/** Fast in-process freshness check used by test/preload.ts to avoid spawning a subprocess when current. */
+export function isGithubRefsWasmCurrent() {
+  if (missingInputs()) return false;
+  const key = sources();
+  return (
+    !(key instanceof Error) && existsSync(out) && readFileSync(out, "utf8").split("\n", 2)[1] === `// source ${key}`
+  );
 }
 
-const key = sources();
-if (process.argv.includes("--print-key")) {
-  console.log(key);
-  process.exit(0);
-}
-const current = existsSync(out) && readFileSync(out, "utf8").split("\n", 2)[1] === `// source ${key}`;
-if (!current) {
+const canonical = (p) => {
   try {
-    if (key instanceof Error) throw key;
-    let text = fromCache(key);
-    if (!text) {
-      text = (await fromPublished(key)) || build(key);
-      remember(key, text);
-    }
-    write(out, text);
-  } catch (error) {
-    const message = `gen-github-refs-wasm: ${error instanceof Error ? error.message : String(error)} (needs cargo and \`rustup target add ${TARGET}\`)`;
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+};
+
+if (process.argv[1] && canonical(process.argv[1]) === canonical(fileURLToPath(import.meta.url))) {
+  // A sparse checkout without the crate (gallery-advisory.yml's capture job checks out webviews but no cmux-tui crate) has nothing
+  // to hash or build: --best-effort warns and leaves the store as it is, as for a missing cargo.
+  const missing = missingInputs();
+  if (missing) {
+    const message = `gen-github-refs-wasm: ${missing}`;
     if (!bestEffort) {
       console.error(message);
       process.exit(1);
     }
     console.warn(`${message}; continuing (--best-effort)`);
+    process.exit(0);
+  }
+
+  const key = sources();
+  if (process.argv.includes("--print-key")) {
+    console.log(key);
+    process.exit(0);
+  }
+  const current = existsSync(out) && readFileSync(out, "utf8").split("\n", 2)[1] === `// source ${key}`;
+  if (!current) {
+    try {
+      if (key instanceof Error) throw key;
+      let text = fromCache(key);
+      if (!text) {
+        text = (await fromPublished(key)) || build(key);
+        remember(key, text);
+      }
+      write(out, text);
+    } catch (error) {
+      const message = `gen-github-refs-wasm: ${error instanceof Error ? error.message : String(error)} (needs cargo and \`rustup target add ${TARGET}\`)`;
+      if (!bestEffort) {
+        console.error(message);
+        process.exit(1);
+      }
+      console.warn(`${message}; continuing (--best-effort)`);
+    }
   }
 }

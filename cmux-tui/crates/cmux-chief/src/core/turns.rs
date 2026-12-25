@@ -210,7 +210,7 @@ impl Core {
                             turn.turn_seq,
                             self.state.acpmux_epoch,
                         );
-                        self.state.outbox.push(OutboxEntry {
+                        self.state.outbox.push_back(OutboxEntry {
                             conversation: conversation.clone(),
                             idempotency_key: key.clone(),
                             rate_retried: false,

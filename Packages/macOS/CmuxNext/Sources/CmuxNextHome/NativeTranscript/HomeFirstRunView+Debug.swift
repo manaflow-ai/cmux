@@ -20,7 +20,8 @@ extension HomeFirstRunView {
     /// Which of the hero, the Switching card and the action rows show.
     var debugShownParts: [String: Bool] {
         ["hero": !hero.isHiddenOrHasHiddenAncestor, "switch_card": !switchCard.isHiddenOrHasHiddenAncestor,
-         "action_rows": actionRows.contains { !$0.isHiddenOrHasHiddenAncestor }]
+         "action_rows": actionRows.contains { !$0.isHiddenOrHasHiddenAncestor },
+         "classic_row": offersClassic && !classic.isHiddenOrHasHiddenAncestor]
     }
 
     /// Clicks agent row `index`: a mouse down and up at its centre sent

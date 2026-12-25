@@ -343,6 +343,9 @@ export const MemoSessionInfoSections = memo(function MemoSessionInfoSections(pro
 
 const NO_AGENT_SIDE: readonly AgentSideRow[] = [];
 
+const EMPTY_WAITING: ReadonlySet<string> = new Set();
+const EMPTY_ROWS: readonly AcpmuxRow[] = [];
+
 /// The sections for one chat.
 export function SessionInfo({
   summary: drawnSummary,
@@ -354,12 +357,12 @@ export function SessionInfo({
   made,
   artifacts = 0,
   documents = [],
-  rows = [],
+  rows = EMPTY_ROWS,
   outputFiles,
   produced: givenProduced,
   toolCalls,
   agents = [],
-  waiting = new Set(),
+  waiting = EMPTY_WAITING,
   onOpenSubagent,
   resumeSubagent,
   statuses = {},
@@ -563,10 +566,7 @@ export function SessionInfo({
   const local = opensProcessTerminal(summary);
   const showsCalls =
     !!onShowCall && ((!local && commands.some((command) => command.toolCallId)) || (made?.scheduled?.length ?? 0) > 0);
-  const calls = useMemo(
-    () => (showsCalls ? (toolCalls ?? toolCallIds(rows)) : undefined),
-    [showsCalls, toolCalls, rows],
-  );
+  const calls = showsCalls ? (toolCalls ?? toolCallIds(rows)) : undefined;
   const body = useRef<HTMLDivElement>(null);
   // Rows scrolled past the body's top or bottom fade at that edge (scrollEdges.ts, sessionInfo.css).
   // Stops following when the body unmounts.

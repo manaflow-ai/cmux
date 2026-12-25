@@ -96,6 +96,20 @@ class RetryPrompts(unittest.TestCase):
         self.assertIn("Screen.swift", out)
         self.assertIn("chats.rs", out)
 
+    def test_a_file_name_that_starts_with_reload_is_not_a_prompt(self) -> None:
+        # cmux-tui/crates/cmux-tui/src/cli/app/inner.rs (#84853) names a script in its error; the check read
+        # "(reload" as a prompt and turned the base red.
+        self.write("cmux-tui/crates/cmux-tui/src/cli/app/inner.rs", """\
+            fn f() { fail("swift needs --log XCODEBUILD_LOG (reload-log-path.sh did not answer)"); }
+            fn g() { fail("Stopped; reconnect_state.json was empty"); }
+        """)
+        code, out = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.write("cmux-tui/crates/x/src/page.rs", 'fn h() { fail("The page went away (reload it to see it)"); }\n')
+        code, out = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("page.rs", out)
+
     def test_marked_prompt_passes(self) -> None:
         self.write("webviews/src/pages/Send.tsx", """\
             export function Send() {
@@ -254,6 +268,40 @@ class RetryPrompts(unittest.TestCase):
         self.assertNotIn("line 1", out)
 
 
+
+    def test_hyphen_only_xcstrings_key_and_jsx_comment_are_flagged(self) -> None:
+        self.write(
+            "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/Localizable.xcstrings",
+            json.dumps({
+                "strings": {
+                    "action-refresh": {"localizations": {"en": {"stringUnit": {"value": "Try Again"}}}},
+                    "my.key": {"localizations": {"en": {"stringUnit": {"value": "Retry"}}}},
+                }
+            }),
+        )
+        self.write("Packages/macOS/CmuxNext/Sources/Feature/Hyphen.swift", 'let label = String(localized: "action-refresh")\n')
+        self.write("webviews/src/pages/Commented.tsx", "export const C = () => <div>my.key/* ok */</div>;\n")
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("Hyphen.swift", out)
+        self.assertIn("Commented.tsx", out)
+
+    def test_jsx_key_surrounded_by_nbsp_without_retry_words_is_flagged(self) -> None:
+        self.write(
+            "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/Localizable.xcstrings",
+            json.dumps({
+                "strings": {
+                    "dialog.confirm": {"localizations": {"en": {"stringUnit": {"value": "Try again"}}}},
+                }
+            }),
+        )
+        self.write(
+            "webviews/src/pages/NbspRetry.tsx",
+            "export const C = () => <p>\u00a0dialog.confirm\u00a0</p>;\n",
+        )
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("NbspRetry.tsx", out)
 
 if __name__ == "__main__":
     unittest.main()

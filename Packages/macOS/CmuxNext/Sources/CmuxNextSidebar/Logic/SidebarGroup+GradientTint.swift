@@ -1,5 +1,5 @@
 public import CmuxNextDesign
-public import CmuxTheme
+import CmuxTheme
 
 extension SidebarGroup {
     /// What each group draws in under the gradient palette (`sidebar.groupPalette` `gradient`, Leo 2026-11-07: "imagine

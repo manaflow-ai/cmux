@@ -182,3 +182,163 @@ async fn a_stalled_drawn_machine_holds_a_placement_no_longer_than_the_first_wait
     let (waited, _) = place_once(&scope, Fleet { after }).await;
     assert_eq!(waited, FIRST_WAIT);
 }
+
+#[tokio::test(start_paused = true)]
+async fn background_refresh_is_nonblocking_coalesced_and_refreshes_stale_reading() {
+    let cache: Arc<StdMutex<HubHealth>> = Arc::default();
+    let now = crate::store::now_ms();
+    let stale_at = now.saturating_sub(85 * 60_000);
+    cache.lock().unwrap().answered("lane-0", Some(serde_json::json!({"cpus": 4})), stale_at);
+
+    let hosts: Hosts = Arc::new(|_| HealthHosts {
+        listed: BTreeSet::from(["lane-0".to_owned()]),
+        pull: vec!["lane-0".to_owned()],
+    });
+    let ask_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let via: Via = {
+        let ask_count = ask_count.clone();
+        Arc::new(move |host| {
+            ask_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(format!("{host}-session"))
+        })
+    };
+    let fleet = Arc::new(Fleet {
+        after: BTreeMap::from([("lane-0".to_owned(), Some(Duration::from_secs(1)))]),
+    });
+    let scope = cmux_scope::Scope::new("hub health background refresh test");
+
+    // Two rapid calls return immediately (non-blocking) and coalesce to a single ask.
+    let began = tokio::time::Instant::now();
+    trigger_background(&scope, fleet.clone(), cache.clone(), hosts.clone(), via.clone(), now);
+    trigger_background(&scope, fleet, cache.clone(), hosts, via, now);
+    assert_eq!(
+        began.elapsed(),
+        Duration::ZERO,
+        "background refresh must never block _acpmux/peers"
+    );
+    assert_eq!(ask_count.load(std::sync::atomic::Ordering::SeqCst), 1, "asks must coalesce");
+
+    // Once the background ask answers, the stale reading is replaced with a fresh one.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let (refreshed_at, _) = cache.lock().unwrap().reading("lane-0").expect("refreshed reading");
+    assert!(refreshed_at > stale_at, "stale reading should refresh in background");
+}
+
+#[tokio::test(start_paused = true)]
+async fn placement_awaits_in_flight_background_refresh_for_missing_host() {
+    let cache: Arc<StdMutex<HubHealth>> = Arc::default();
+    let now = crate::store::now_ms();
+    let stale_at = now.saturating_sub(85 * 60_000);
+    cache.lock().unwrap().answered("lane-0", Some(serde_json::json!({"cpus": 4})), stale_at);
+
+    let hosts: Hosts = Arc::new(|_| HealthHosts {
+        listed: BTreeSet::from(["lane-0".to_owned()]),
+        pull: vec!["lane-0".to_owned()],
+    });
+    let via: Via = Arc::new(|host| Some(format!("{host}-session")));
+    let fleet = Arc::new(Fleet {
+        after: BTreeMap::from([("lane-0".to_owned(), Some(Duration::from_secs(1)))]),
+    });
+    let scope = cmux_scope::Scope::new("hub health drain race test");
+
+    // Simulate `_acpmux/peers` starting a non-blocking background refresh immediately before
+    // `_acpmux/place` (e.g., `acpmux machine drain --to auto`).
+    trigger_background(&scope, fleet.clone(), cache.clone(), hosts.clone(), via.clone(), now);
+    assert!(cache.lock().unwrap().in_flight("lane-0"));
+
+    // Placement must await the already-in-flight read instead of returning with a stale/missing
+    // reading.
+    let began = tokio::time::Instant::now();
+    refresh_drawn(&scope, fleet, cache.clone(), hosts, via, FIRST_WAIT, SEED).await;
+    assert_eq!(began.elapsed(), Duration::from_secs(1));
+    let (refreshed_at, _) = cache.lock().unwrap().reading("lane-0").expect("refreshed reading");
+    assert!(refreshed_at > stale_at, "placement must see the landed reading");
+}
+
+#[tokio::test]
+async fn refresh_background_triggers_pull_for_live_hub_peer_with_stale_health() {
+    use crate::config::{Config, StoreMode};
+    use crate::mesh::{AddressBook, BookDaemon, BookSession};
+
+    let mut config: Config = serde_json::from_value(serde_json::json!({})).expect("config");
+    config.store.mode = StoreMode::Memory;
+    let store =
+        crate::store::open(&config.store, std::path::Path::new("/nonexistent")).expect("store");
+    let hub = Hub::new(config, store);
+    let fleet = Arc::new(Fleet {
+        after: BTreeMap::from([("machine-b".to_owned(), Some(Duration::from_millis(10)))]),
+    });
+    hub.mesh.set(fleet);
+
+    let now = crate::store::now_ms();
+    let stale_at = now.saturating_sub(85 * 60_000);
+    hub.apply_mesh_book(
+        AddressBook {
+            daemons: vec![BookDaemon {
+                daemon_id: "d-b".into(),
+                host: "machine-b".into(),
+                user: "person-1".into(),
+                last_seen_at: now,
+                ..Default::default()
+            }],
+            sessions: vec![BookSession {
+                name: "s1".into(),
+                session_id: "0198f2a4-0000-7000-8000-00000000000b".into(),
+                host: "machine-b".into(),
+                daemon_id: "d-b".into(),
+                harness: "claude".into(),
+                state: "ready".into(),
+                last_seen_at: now,
+                ..Default::default()
+            }],
+        },
+        "person-1",
+        Some("d-a"),
+    );
+    hub.hub_health.lock().unwrap().answered(
+        "machine-b",
+        Some(serde_json::json!({"cpus": 4})),
+        stale_at,
+    );
+    assert!(needs_background_refresh(&hub, now));
+
+    refresh_background(&hub);
+
+    // Wait briefly for the spawned ask to land and refresh the reading.
+    let refreshed = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let Some((at, _)) = hub.hub_health.lock().unwrap().reading("machine-b")
+                && at > stale_at
+            {
+                return at;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("refresh_background should refresh stale reading for live hub peer");
+    assert!(refreshed > stale_at);
+    assert!(!needs_background_refresh(&hub, crate::store::now_ms()));
+
+    // An offline peer (stale lastSeen) does not trigger background refreshes.
+    hub.apply_mesh_book(
+        AddressBook {
+            daemons: vec![BookDaemon {
+                daemon_id: "d-b".into(),
+                host: "machine-b".into(),
+                user: "person-1".into(),
+                last_seen_at: now.saturating_sub(10 * 60_000),
+                ..Default::default()
+            }],
+            sessions: Vec::new(),
+        },
+        "person-1",
+        Some("d-a"),
+    );
+    hub.hub_health.lock().unwrap().answered(
+        "machine-b",
+        Some(serde_json::json!({"cpus": 4})),
+        stale_at,
+    );
+    assert!(!needs_background_refresh(&hub, now));
+}

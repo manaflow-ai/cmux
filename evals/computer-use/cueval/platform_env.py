@@ -95,7 +95,7 @@ def python_for_fixtures() -> str:
     return os.environ.get("CUEVAL_FIXTURE_PYTHON", sys.executable)
 
 
-WEB_APP_KINDS = {"catalog", "prefs", "upload"}  # browser fixtures on every platform
+WEB_APP_KINDS = {"catalog", "prefs", "upload", "site"}  # browser fixtures on every platform
 
 
 def web_app_kind(kind: str) -> bool:
@@ -105,7 +105,10 @@ def web_app_kind(kind: str) -> bool:
 
 
 def start_fixture(kind: str, state_path: str, work: str, **opts) -> subprocess.Popen:
-    if kind == "upload":
+    if kind == "site":
+        cmd = [python_for_fixtures(), "-I", os.path.join(FIXTURES, "web_site.py"), "--root", opts["root"],
+               "--port", str(opts["port"]), "--state", state_path, "--vars", opts.get("vars") or "{}"]
+    elif kind == "upload":
         cmd = [python_for_fixtures(), "-I", os.path.join(FIXTURES, "web_upload.py"),
                "--port", str(opts["port"]), "--state", state_path, "--code", str(opts["code"])]
     elif web_app_kind(kind):
@@ -147,6 +150,11 @@ MAC_APPS = {  # harness app name: (app bundle name for `open -a`, process name, 
 MAC_MULTI_INSTANCE = {"calculator", "editor"}
 
 
+def _applescript_text(text: str) -> str:
+    """TEXT inside an AppleScript string literal."""
+    return text.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def app_command(app: str, arg, already_running: bool = False) -> list[str]:
     """The command that opens a built-in app without raising it where the OS allows."""
     plat = platform_name()
@@ -156,6 +164,12 @@ def app_command(app: str, arg, already_running: bool = False) -> list[str]:
         # -g: do not bring it to the front; -F: do not restore old windows;
         # -n: a fresh copy when the app is already running (a shared test Mac)
         flags = ["-g", "-F"] + (["-n"] if already_running and app in MAC_MULTI_INSTANCE else [])
+        if app == "browser" and already_running and len(args) == 1 and "://" in str(args[0]):
+            # `open` hands a running Safari the URL as a tab of its front window, whatever its
+            # TabCreationPolicy says (that pref governs links, not Apple Events), and multi-agent's second
+            # form then has no window of its own. A new document is always a new window, opened in the back.
+            return ["osascript", "-e", f'tell application "{bundle}" to make new document with properties '
+                    f'{{URL:"{_applescript_text(str(args[0]))}"}}']
         return ["open", *flags, "-a", bundle] + args
     if plat == "windows":
         exe = {"browser": "msedge", "editor": "notepad", "calculator": "calc"}[app]
@@ -250,20 +264,41 @@ def mac_close_window(window_id: str) -> None:
         {"action": "perform_action", "perform": "press", "target": {"role": "close_button"}}]})
 
 
+# Windows this harness opened and could not close (by app id): the next start_app of that app closes them
+# again before it decides what is foreign, so one scenario's leftovers never fail the next one.
+_LEFT_OPEN: dict[str, set[str]] = {}
+
+
+def mac_close_windows(app_id: str, ids: set[str], timeout: float = 5.0) -> set[str]:
+    """Close these windows of the app and wait until they are gone; returns the ones still open."""
+    left = set(ids) & mac_window_ids(app_id)
+    deadline = time.monotonic() + timeout
+    while left and time.monotonic() < deadline:
+        for wid in left:
+            mac_close_window(wid)
+        time.sleep(0.3)
+        left &= mac_window_ids(app_id)
+    return left
+
+
 def _pids(proc_name: str) -> set[int]:
     r = subprocess.run(["pgrep", "-x", proc_name], capture_output=True, text=True)
     return {int(x) for x in r.stdout.split()}
 
 
-def start_app(app: str, arg, work: str) -> dict:
-    """Open an app; returns a handle that stop_app uses to close only what this call opened."""
+def start_app(app: str, arg, work: str, own: set[str] | frozenset = frozenset()) -> dict:
+    """Open an app; returns a handle that stop_app uses to close only what this call opened. OWN: the
+    windows this trial already opened (an earlier web fixture's browser window), which are not foreign."""
     if platform_name() == "macos":
         bundle, proc, app_id = MAC_APPS[app]
+        if _LEFT_OPEN.get(app_id):
+            _LEFT_OPEN[app_id] = mac_close_windows(app_id, _LEFT_OPEN[app_id])
         before = _pids(proc)
         wins = mac_window_ids(app_id)
-        if app == "browser" and wins:
+        foreign = wins - {str(w) for w in own}
+        if app == "browser" and foreign:
             # a URL opened in a browser with windows becomes a tab in someone else's window
-            raise RuntimeError(f"{bundle} has windows this harness did not open ({sorted(wins)}); close them or wait")
+            raise RuntimeError(f"{bundle} has windows this harness did not open ({sorted(foreign)}); close them or wait")
         subprocess.run(app_command(app, arg, already_running=bool(before)), cwd=work,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
         return {"app": app, "bundle": bundle, "proc": proc, "app_id": app_id, "pids_before": before,
@@ -276,7 +311,14 @@ def stop_app(handle: dict) -> None:
     plat = platform_name()
     app = handle["app"]
     if plat == "macos":
+        # The trial's windows are closed first, also in a copy it started and quits next: a quit app
+        # restores the windows it had at its next launch (Safari's "Failed to open page" for a fixture
+        # port that is gone), and those read as someone else's to the next scenario.
+        mine = mac_window_ids(handle["app_id"]) - handle["windows_before"]
+        left = mac_close_windows(handle["app_id"], mine) if mine else set()
         new = _pids(handle["proc"]) - handle["pids_before"]
+        if left and not new:
+            _LEFT_OPEN.setdefault(handle["app_id"], set()).update(left)
         if new:  # a copy this trial started: quit it
             for pid in new:
                 subprocess.run(["kill", str(pid)], capture_output=True)
@@ -286,9 +328,6 @@ def stop_app(handle: dict) -> None:
                 time.sleep(0.1)
             for pid in _pids(handle["proc"]) & new:
                 subprocess.run(["kill", "-9", str(pid)], capture_output=True)
-        else:  # an app that was already running (Finder, Safari): close only the windows this trial opened
-            for wid in mac_window_ids(handle["app_id"]) - handle["windows_before"]:
-                mac_close_window(wid)
         return
     p = handle.get("popen")
     if p and p.poll() is None:

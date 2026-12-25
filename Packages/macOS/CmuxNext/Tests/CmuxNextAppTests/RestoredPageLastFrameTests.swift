@@ -22,8 +22,11 @@ import Testing
         return cache
     }
 
+    /// A restored browser tab as the daemon lists it: its id is its `tab_<hex>` resource id. A snapshot with none is
+    /// keyed `surface:<n>`, which ``LaunchFrameFiles/isFileSafe(_:)`` refuses, so no picture of it is ever kept.
     private func restoredTab(_ surface: UInt64, engine: String = "cef") -> TabModel {
-        TabModel(TabSnapshot(surface: SurfaceID(rawValue: surface), kind: .browser, url: Self.address, browserRenderer: "frontend", browserEngine: engine))
+        TabModel(TabSnapshot(surface: SurfaceID(rawValue: surface), tabResourceID: ResourceID(rawValue: "tab_\(String(surface, radix: 16))"),
+                             kind: .browser, url: Self.address, browserRenderer: "frontend", browserEngine: engine))
     }
 
     private static func picture() throws -> CGImage {

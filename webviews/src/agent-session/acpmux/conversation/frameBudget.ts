@@ -128,14 +128,20 @@ export class FrameBudgetState {
 
 /// Whether a rows commit is work: a row came, went or moved on (id or version). The pane hands fresh row
 /// objects for commits changing none (a switch's second events page, a reconcile); poking for those read
-/// IDLE_FRAMES frames at rest (bench/chat-switch.bench.ts: 58 to 91 frames in 5 s). O(rows) per commit.
+/// IDLE_FRAMES frames at rest (bench/chat-switch.bench.ts: 58 to 91 frames in 5 s). Check the live
+/// tail first, then scan from the front for earlier edits or a reconcile.
 export function rowsMoved(
   before: readonly { id: string; version: number }[],
   after: readonly { id: string; version: number }[],
 ): boolean {
   if (before === after) return false;
   if (before.length !== after.length) return true;
-  for (let index = 0; index < after.length; index += 1) {
+  const last = after.length - 1;
+  if (last < 0) return false;
+  const prev = before[last]!;
+  const tail = after[last]!;
+  if (prev !== tail && (prev.id !== tail.id || prev.version !== tail.version)) return true;
+  for (let index = 0; index < last; index += 1) {
     const was = before[index]!;
     const now = after[index]!;
     if (was !== now && (was.id !== now.id || was.version !== now.version)) return true;

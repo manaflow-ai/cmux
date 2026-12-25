@@ -134,3 +134,27 @@ nonisolated struct ChromiumPageHostWire {
         return "globalThis.\(ChromiumPageHostBridge.resolveName)?.(\(seq), \(value));"
     }
 }
+
+extension ChromiumPageHostBridge {
+    /// DevTools events after which a context number may name another document's context.
+    nonisolated static func endsContexts(_ method: String?) -> Bool {
+        method == "Page.frameNavigated" || method == "Runtime.executionContextsCleared" || method == "Runtime.executionContextDestroyed"
+    }
+
+    /// A binding call, parsed off the caller's actor.
+    nonisolated enum ParsedCall {
+        case call(ChromiumPageHostWire.Message, context: Int)
+        case refused
+        /// Another binding's call, or no binding call at all.
+        case other
+    }
+
+    /// The parse makes its result and keeps no reference to it, so the result is `sending`.
+    @concurrent
+    nonisolated static func parse(_ json: String) async -> sending ParsedCall {
+        guard let call = ChromiumPageHostWire.BindingCall(event: json), call.name == bindingName else { return .other }
+        guard call.payload.utf8.count <= maximumPayloadBytes,
+              let message = ChromiumPageHostWire.Message(payload: call.payload) else { return .refused }
+        return .call(message, context: call.contextID)
+    }
+}

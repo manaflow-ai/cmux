@@ -8,11 +8,12 @@ publish.workspace = true
 description = "The NEXT Cloud start's decisions (pure; the macOS app asks them over the app FFI): a cloud.startChat start's refusal, account and folder checks, the vm-kind word, and the machine bootstrap, .cmux/machine.toml applier and create retry rules"
 
 [dependencies]
+cmux-embed = { path = "../cmux-embed" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
-toml = { workspace = true }
+toml = { version = "0.8", default-features = false, features = ["parse"] }
 
 [lints]
 workspace = true

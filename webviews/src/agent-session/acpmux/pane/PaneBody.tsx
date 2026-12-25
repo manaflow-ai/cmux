@@ -47,7 +47,6 @@ import { newTabPageSubmit } from "../newtab/pageSubmit";
 import type { ComposerAttachment, DroppedKind, KnownPaths } from "../attachments";
 import { LocalCloneStart, type HeldCloneDraft } from "../localCloneStart";
 import { EmptyState } from "../EmptyState";
-import { projectName } from "../emptyStateModel";
 import { TourStartContext } from "../repoTour/tourBlockModel";
 import { ChatUnavailableState } from "../ChatUnavailableState";
 import { PastChat } from "../PastChat";
@@ -142,14 +141,13 @@ import type { ComposerWake } from "../Composer";
 import type { Handoff } from "../handoff/protocol";
 import type { HandoffStrings } from "../handoff/strings";
 import type { PastTurn } from "../pastChatModel";
-import type { TourOfferActions } from "../repoTour/TourOffer";
 import type { TourTask } from "../repoTour/tourModel";
 import type { PerfSend } from "../perfReporter";
 import type { NoticeQueue } from "../../../ui/NoticeStack";
 import type { Artifact } from "../conversation/artifactPreview";
 import type { BackgroundGroup } from "../backgroundTasks/backgroundTasks";
 import type { BackgroundFocus } from "../backgroundTasks/openBackgroundTasks";
-import type { WorkflowDetailRequest } from "../summary/foldWorkflows";
+import type { TranscriptRead } from "../summary/workflowTranscript";
 import type { BackgroundCommand } from "../session-info/processes";
 import type { ChatImage } from "../conversation/chatImages";
 import type { WorkflowSummary, WorkflowAgent } from "../summary/workflow";
@@ -424,7 +422,6 @@ export type PaneBodyDeps = NewTabShown &
     githubRepository: string | undefined;
     sandboxView: SandboxRun | undefined;
     sandboxHoldsChat: boolean;
-    tourOffer: TourOfferActions | undefined;
     chatTones: Map<string, number> | undefined;
     chatAgentNames: ReadonlyMap<string, string>;
     chatAgentOpen: { views: ReadonlyMap<string, string>; open: (id: string) => undefined };
@@ -462,6 +459,10 @@ export type PaneBodyDeps = NewTabShown &
     backgroundList: BackgroundGroup[];
     /// acpmux's list of the chat's subagents has not answered yet (backgroundTasks/useListedSubagents.ts).
     backgroundListing: boolean;
+    backgroundOmittedFinished: number;
+    backgroundHasMoreFinished: boolean;
+    backgroundLoadingMoreFinished: boolean;
+    onLoadMoreBackgroundFinished?: () => void;
     clientEpoch: number;
     backgroundFocus: BackgroundFocus | undefined;
     stopSubagent: ((id: string) => Promise<unknown>) | undefined;
@@ -470,14 +471,14 @@ export type PaneBodyDeps = NewTabShown &
           sessionId: string | undefined;
           chat: string;
           connection: string;
-          read: (
-            request: WorkflowDetailRequest & { before?: number | undefined; after?: number | undefined },
-          ) => Promise<unknown>;
+          read: TranscriptRead;
         }
       | undefined;
     backgroundOwnLogReads: {
       chat: { session: string | undefined; harness: string | undefined };
       read: (id: string) => Promise<EventRecord[]>;
+      readTranscript?: TranscriptRead;
+      connection?: string;
       connected: boolean;
     };
     stopProcess: (id: string) => Promise<unknown>;
@@ -738,7 +739,6 @@ export function drawPaneBody({
   cloudStartShown,
   sandboxView,
   sandboxHoldsChat,
-  tourOffer,
   chatTones,
   chatAgentNames,
   chatAgentOpen,
@@ -770,6 +770,10 @@ export function drawPaneBody({
   backgroundPanel,
   backgroundList,
   backgroundListing,
+  backgroundOmittedFinished,
+  backgroundHasMoreFinished,
+  backgroundLoadingMoreFinished,
+  onLoadMoreBackgroundFinished,
   clientEpoch,
   backgroundFocus,
   stopSubagent,
@@ -1242,10 +1246,10 @@ export function drawPaneBody({
                               (allowReconnect || directClient.current === client);
                           },
                           // The chat's composer glides from where New Tab's drew (composer/composerHandover.ts).
-                          leave: () => {
+                          leave: (sent) => {
                             holdComposerPlace();
                             // Kept until the start opens a chat or fails (`startLeftNewTab`).
-                            leaveNewTabForStart();
+                            leaveNewTabForStart(sent);
                           },
                           selectSession,
                           showAllChats,
@@ -1758,7 +1762,6 @@ export function drawPaneBody({
                   />
                 ) : freshView && !premountsChatView ? (
                   <EmptyState
-                    {...(projectName(composerSnapshot.summary?.cwd) && tourOffer ? { tour: tourOffer } : {})}
                     // Once per chat: the empty state remounted by this chat (picker, reconnect) is at rest.
                     entranceKey={snapshot.sessionId ?? "new-chat"}
                   />
@@ -1861,6 +1864,10 @@ export function drawPaneBody({
               <BackgroundTasksPanel
                 groups={backgroundList}
                 loading={backgroundListing}
+                omittedFinished={backgroundOmittedFinished}
+                hasMoreFinished={backgroundHasMoreFinished}
+                loadingMoreFinished={backgroundLoadingMoreFinished}
+                onLoadMoreFinished={onLoadMoreBackgroundFinished}
                 readsOutput={
                   chatProcessesHere(snapshot.summary) &&
                   clientEpoch > 0 &&

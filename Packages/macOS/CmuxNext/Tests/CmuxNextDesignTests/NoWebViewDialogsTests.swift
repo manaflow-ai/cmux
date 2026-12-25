@@ -21,6 +21,17 @@ struct NoWebViewDialogsTests {
         "CmuxNextSidebar/Views/GroupEditor/GroupEditorService.swift": "the sidebar's group editor, an editor popover, no dialog",
         "CmuxNextApp/IconPicker/IconPickerService.swift": "the icon picker, a picker popover, no dialog",
         "CmuxNextServer/ServerPage/ServerPanelPopover.swift": "the menu bar item's server panel, a status popover, no dialog",
+        "CmuxNextOnboarding/Immersive/ImmersiveOnboardingController.swift": "the immersive onboarding's stage windows (#75091), windows with pages, no dialog",
+        "CmuxNextOnboarding/SetupModal/SetupModalController.swift": "the first run's setup page (#86725), the onboarding page over the first workspace's whole window, no dialog",
+        "CmuxNextPages/GlassParity/GlassParityPlayground.swift": "Debug: Liquid Glass Parity, a DEV and NIGHTLY playground window laying native and web glass side by side, no dialog",
+    ].merging(reactSheets) { listed, _ in listed }
+
+    /// Sheets drawn by a page on purpose: #77080 ("polish Cloud pricing, Add Device, Chief popover, Settings, and Keyboard
+    /// Shortcuts") made these two React (`webviews/src/pages/cloud-pricing`, `webviews/src/pages/add-device`) in a
+    /// transparent glass shell. Only these two; any other sheet or dialog is drawn natively.
+    static let reactSheets: [String: String] = [
+        "CmuxNextCloudUI/CloudPricingSheet.swift": "the Cmd+Shift+P Cloud pricing sheet, React since #77080 (the chat's Studio Cards UI)",
+        "CmuxNextServer/AddDevice/AddDeviceSheet.swift": "the Add a Device and Pair Another Machine sheet, React since #77080",
     ]
 
     /// Cards of a floating web card panel still drawn by a page, each with the work that moves it. Empty: every

@@ -582,7 +582,9 @@ test("the enabled minimap reads rows only while it can be drawn", async () => {
       expect(canvas()).toBeNull();
       expect(reads).toBe(0);
     }
-    await act(async () => setChatDisplay({ "agentPane.display.vscodeMinimap": true, "agentPane.display.fullWidth": true }));
+    await act(async () =>
+      setChatDisplay({ "agentPane.display.vscodeMinimap": true, "agentPane.display.fullWidth": true }),
+    );
     reads = 0;
     await render();
     expect(canvas()).toBeNull();
@@ -633,6 +635,80 @@ test("while a reply streams above the reader, the value follows the growing rang
     expect(control.getAttribute("aria-valuenow")).toBe(String(Math.round((100 * 700) / (page.height - VIEWPORT))));
     expect(pane.draws()).toBe(draws);
     expect(pane.box().style.transform).toBe(box);
+  } finally {
+    await pane.done();
+    setChatDisplay({});
+  }
+});
+
+test("dragging the minimap caches track bounds, coalesces pointermove seeks per frame, and flushes on release", async () => {
+  setChatDisplay({ "agentPane.display.vscodeMinimap": true });
+  const pane = await mount();
+  try {
+    await pane.render("Done.");
+    await act(async () => flushFrames());
+    const control = pane.host.querySelector<HTMLElement>(".acpmux-chat-minimap [role=scrollbar]")!;
+    const scroller = pane.scroller();
+    content(scroller, 20_000);
+
+    let rectReads = 0;
+    control.getBoundingClientRect = () => {
+      rectReads += 1;
+      return { top: 10, bottom: 510, left: 0, right: 60, width: 60, height: 500, x: 0, y: 10 } as DOMRect;
+    };
+    let ariaReads = 0;
+    const origGetAttribute = control.getAttribute.bind(control);
+    control.getAttribute = (name: string) => {
+      if (name === "aria-valuenow") ariaReads += 1;
+      return origGetAttribute(name);
+    };
+
+    // Steady scroll frames do not read aria-valuenow back from the DOM.
+    await scrollTo(scroller, 1000);
+    await scrollTo(scroller, 2000);
+    expect(ariaReads).toBe(0);
+
+    const pe = (type: string, clientY: number) =>
+      Object.assign(
+        new dom.window.MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: type === "pointerup" ? 0 : 1,
+          clientY,
+        }),
+        {
+          pointerId: 7,
+        },
+      );
+
+    scroller.scrollTop = 0;
+    await act(async () => {
+      control.dispatchEvent(pe("pointerdown", 110));
+    });
+    expect(rectReads).toBe(1);
+    const afterDown = scroller.scrollTop;
+
+    // Multiple pointermove events in the same frame do zero extra getBoundingClientRect reads and defer scrollTop until rAF.
+    await act(async () => {
+      control.dispatchEvent(pe("pointermove", 150));
+      control.dispatchEvent(pe("pointermove", 200));
+      control.dispatchEvent(pe("pointermove", 260));
+    });
+    expect(rectReads).toBe(1);
+    expect(scroller.scrollTop).toBe(afterDown);
+
+    await act(async () => runFrames());
+    const afterFrame = scroller.scrollTop;
+    expect(afterFrame).toBeGreaterThan(afterDown);
+
+    // Moving and immediately releasing before the next rAF flushes the final drag position synchronously.
+    await act(async () => {
+      control.dispatchEvent(pe("pointermove", 360));
+      dom.window.document.dispatchEvent(pe("pointerup", 360));
+    });
+    expect(rectReads).toBe(1);
+    expect(scroller.scrollTop).toBeGreaterThan(afterFrame);
   } finally {
     await pane.done();
     setChatDisplay({});

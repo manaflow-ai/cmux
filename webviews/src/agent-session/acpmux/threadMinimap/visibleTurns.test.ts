@@ -1,9 +1,18 @@
 import { expect, test } from "bun:test";
-import { keptBand, type MinimapTurn, railFade, railScrollTop, type RowTops, rowTopsOf, visibleTurns } from "./model";
+import {
+  keptBand,
+  type MinimapTurn,
+  railFade,
+  railScrollTop,
+  type RowTops,
+  rowTopsOf,
+  THREAD_PADDING_TOP,
+  visibleTurns,
+} from "./model";
 
 // A chat of 4 turns. A turn is a prompt (a box 40 high) and, a gap of 32 under it, a reply 1,000
 // high; the next prompt starts a gap of 28 under that, 1,100 under the prompt before it. A row
-// draws 16 under its layout top (THREAD_PADDING_TOP). The view is 600 high.
+// draws THREAD_PADDING_TOP under its layout top. The view is 600 high.
 const TURN = 1100;
 const BOX = 40;
 const geometry = (from = 0) => ({
@@ -22,13 +31,13 @@ const lit = ({ lit: from, end }: { lit: number; end: number }) =>
 
 test("a prompt at its landing is the one lit tick", () => {
   // Prompt 1 draws 35 under the view's top.
-  const at = band(TURN + 16 - 35);
+  const at = band(TURN + THREAD_PADDING_TOP - 35);
   expect(at).toEqual({ first: 1, last: 1, lit: 1, end: 1 });
   expect(lit(at)).toEqual([1]);
 });
 
 test("a prompt stays lit until the last px of its box leaves the view's top", () => {
-  const boxEnd = TURN + 16 + BOX;
+  const boxEnd = TURN + THREAD_PADDING_TOP + BOX;
   expect(lit(band(boxEnd - 1))).toEqual([1]);
   // The gap under the box is not the message.
   expect(lit(band(boxEnd))).toEqual([]);
@@ -43,13 +52,13 @@ test("a reader deep in a reply, with no prompt in the view, lights no tick and k
 
 test("the next prompt lights alone once it enters under a reply", () => {
   // Prompt 2 draws 516 under the view's top; prompt 1 left the view long before.
-  const at = band(2 * TURN + 16 - 516);
+  const at = band(2 * TURN + THREAD_PADDING_TOP - 516);
   expect(at.first).toBe(1);
   expect(lit(at)).toEqual([2]);
 });
 
 test("what a floating tab row covers of the view's top shows no prompt", () => {
-  const boxEnd = TURN + 16 + BOX;
+  const boxEnd = TURN + THREAD_PADDING_TOP + BOX;
   expect(lit(band(boxEnd - 20))).toEqual([1]);
   expect(lit(band(boxEnd - 20, rowTopsOf(geometry()), 30))).toEqual([]);
 });
@@ -63,8 +72,8 @@ test("two short prompts above the landing line are both lit", () => {
   const at = (scrollTop: number) => visibleTurns(pair, reader, 2044, scrollTop, VIEW);
   // Both tops are above the landing line: the reader is in turn 1, and prompt 0 still shows.
   expect(at(0)).toEqual({ first: 1, last: 1, lit: 0, end: 1 });
-  // Prompt 0's box left the view (it ends 36 down the content); prompt 1's has not.
-  expect(at(36)).toEqual({ first: 1, last: 1, lit: 1, end: 1 });
+  // Prompt 0's box left the view (it ends THREAD_PADDING_TOP + 20 down the content); prompt 1's has not.
+  expect(at(THREAD_PADDING_TOP + 20)).toEqual({ first: 1, last: 1, lit: 1, end: 1 });
 });
 
 test("with every prompt under the view no tick is lit", () => {
@@ -76,7 +85,7 @@ test("with every prompt under the view no tick is lit", () => {
 
 test("a reader of tops alone counts a prompt up to the next row's top", () => {
   const { topAt, count } = geometry();
-  const boxEnd = TURN + 16 + BOX;
+  const boxEnd = TURN + THREAD_PADDING_TOP + BOX;
   expect(lit(band(boxEnd + 31, rowTopsOf({ topAt, count })))).toEqual([1]);
   expect(lit(band(boxEnd + 32, rowTopsOf({ topAt, count })))).toEqual([]);
 });
@@ -87,7 +96,7 @@ const SEEN = VIEW + 56;
 
 test("a prompt in the gap above the bottom stack is lit before the band holds it", () => {
   // Prompt 2's box starts 1 px above the stack's top: under the band's foot, in the view.
-  const top = 2 * TURN + 16;
+  const top = 2 * TURN + THREAD_PADDING_TOP;
   const at = band(top - SEEN + 1, undefined, 0, SEEN);
   expect(at.first).toBe(1);
   expect(at.last).toBe(1);
@@ -107,13 +116,13 @@ test("the reader's prompt and the next one above the stack are both lit", () => 
     heightAt: (index: number) => (index === 1 ? 2800 : BOX),
   };
   const pair = [{ index: 2 }, { index: 3 }] as MinimapTurn[];
-  const at = visibleTurns(pair, rowTopsOf(close), 5000, 3000 + 16 - 35, VIEW, 0, 0, SEEN);
+  const at = visibleTurns(pair, rowTopsOf(close), 5000, 3000 + THREAD_PADDING_TOP - 35, VIEW, 0, 0, SEEN);
   expect(at).toEqual({ first: 0, last: 0, lit: 0, end: 1 });
 });
 
 test("a prompt the band holds is not lit under a stack that grew over it", () => {
   // The stack grew 200 px: its top is above the band's foot.
-  const top = 2 * TURN + 16;
+  const top = 2 * TURN + THREAD_PADDING_TOP;
   const grown = VIEW - 144;
   const at = band(top - VIEW + 10, undefined, 0, grown);
   expect(at.last).toBe(2);
@@ -128,7 +137,7 @@ test("with no turn loaded no tick is lit", () => {
 
 test("the rail's own list keeps a lit tick past the band in its view, clear of its fade", () => {
   // The band holds prompt 1 alone; prompt 2 shows above the stack and is lit.
-  const top = 2 * TURN + 16;
+  const top = 2 * TURN + THREAD_PADDING_TOP;
   const at = band(top - SEEN + 1, undefined, 0, SEEN);
   expect(keptBand(at)).toEqual({ first: 1, last: 2 });
   // No tick lit: the band's own place.

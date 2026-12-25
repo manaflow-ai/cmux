@@ -401,6 +401,9 @@ class LiveModeTests(unittest.TestCase):
         source.write_text("B")
         built = live_mode.swift_sources(tree)
         source.write_text("A")  # reverted after the replacement build compiled B
+        # A coarse mtime clock (Linux) can stamp B and this revert alike: the scan would keep B's hash.
+        reverted = built[str(source.relative_to(tree))][0] + 10**9
+        os.utime(source, ns=(reverted, reverted))
         app = self.bundle("live.app")
         entry = root / "new"
         entry.mkdir()
@@ -685,6 +688,27 @@ class LiveModeTests(unittest.TestCase):
         live_mode.save_sources(root / ("f" * 12) / "sources.json", live_mode.swift_sources(tree))
         (root / ("f" * 12) / "reusable").write_text("f" * 40 + "\n")
         self.assertIsNone(live_mode.reusable_build(root, tree))
+
+    def test_dirty_submodule_cannot_be_hidden_from_live_build_reuse(self):
+        tree, source = self.app_tree()
+        sub = Path(self.dir) / "sub"
+        sub.mkdir()
+
+        def run(directory, *args):
+            subprocess.run(["git", "-C", str(directory), *args], check=True, capture_output=True)
+
+        run(sub, "init", "-q")
+        (sub / "lib.txt").write_text("original")
+        run(sub, "add", "-A")
+        run(sub, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "sub")
+        run(tree, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "vendor/sub")
+        run(tree, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "submodule")
+        commit = self.commit_of(tree)
+        run(tree, "config", "diff.ignoreSubmodules", "all")
+        source.write_text("two")
+        self.assertTrue(live_mode.only_app_swift_changed(tree, commit))
+        (tree / "vendor/sub/lib.txt").write_text("changed build input")
+        self.assertFalse(live_mode.only_app_swift_changed(tree, commit))
 
     def test_a_change_that_cannot_patch_in_builds_instead(self):
         tree, _ = self.app_tree()

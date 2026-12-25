@@ -7,10 +7,13 @@ commit walked more of them and throughput fell from about 2,000 to about 100 tes
 1,500 s limit with 466 tests unfinished. Several processes give each its own main thread and its own windows.
 
 `plan` splits the selected targets into shards: a target is one unit, and a target holding more than its share of
-the tests is split by suite-name prefix, each level ending in a negated class so every suite falls in exactly one
-shard. Units are packed largest first into about twice as many shards as run at once. `run` runs the
+the pass is split by suite-name prefix, each level ending in a negated class so every suite falls in exactly one
+shard. Units are packed longest first into about twice as many shards as run at once, by seconds: what
+swift-test-suite-seconds.json measured for a slow suite, else its tests at SECONDS_PER_TEST. `run` runs the
 shards through swift-test-with-hang-sampler.sh, at most `width` at a time (from the runner's cores and memory),
 each with the same skips, prints each shard's log as one group when it ends, and fails when any shard failed.
+A suite that hangs or crashes its process is named, and its shard goes on without it. The suites a shard never got
+to, whatever ended it, are counted and named in one red of their own (`never_ran`).
 A shard that would start with less than SHARD_FLOOR_SECONDS left before the deadline is written to `--spill`
 instead, and `spilled` runs those in the next step, with a deadline of their own.
 """
@@ -18,6 +21,7 @@ instead, and `spilled` runs those in the next step, with a deadline of their own
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -33,20 +37,35 @@ SUITE = re.compile(r"^(?:@\w+(?:\([^\n]*?\))?(?:[ \t]+|\n))*(?:(?:public|package
                    r"(?:struct|class|enum|actor|extension)[ \t]+([A-Za-z_][A-Za-z0-9_]*)", re.M)
 TEST = re.compile(r"@Test\b|\bfunc test[A-Z0-9_]\w*\(")
 FUNC = re.compile(r"\bfunc[ \t]+([A-Za-z_][A-Za-z0-9_]*)")
+# The name a suite or a free test function shows in the log when it has a display name.
+TITLE = re.compile(r'@Suite\(\s*"((?:[^"\\\n]|\\.)*)"')
+FREE_TITLE = re.compile(r'@Test\(\s*"((?:[^"\\\n]|\\.)*)"')
+# Code this debug test build leaves out: a bench or a Release-only check.
+NOT_BUILT = re.compile(r"#if (?:!DEBUG|CMUX_)")
 # A whole-line comment: a doc comment that names `@Test(arguments:)` (SessionFixtureSize.swift) declares no test.
 COMMENT_LINE = re.compile(r"^[ \t]*//[^\n]*", re.M)
 # Memory one test process takes at its peak (the whole test bundle, AppKit and WebKit loaded): it bounds the width.
 PROCESS_GB = 4
-# Suite families that run in a shard of their own, never packed beside other suites: (target, suite-name
-# prefix). The Cloud suites drive brokers and daemons under 30-60 s deadlines; packed with CmuxNextAppTests'
-# Cl/I/Sw suites and five other targets, three of them sat 300 s until the stuck watchdog ended the shard
-# (#26809, run 40723548016, shard 4), and the same three pass alone (cmux-ci 67ca029f and f020c796).
+# Suite families that run in own shards, never packed beside other suites: (target, suite-name prefix). The Cloud
+# suites drive brokers and daemons under 30-60 s deadlines; packed with CmuxNextAppTests' Cl/I/Sw suites and five
+# other targets, three of them sat 300 s until the stuck watchdog ended the shard (#26809, run 40723548016, shard 4),
+# and the same three pass alone (cmux-ci 67ca029f and f020c796). Cloud later grew to 282 tests and its one own
+# process deadlocked before printing a test, so a large own family is split across own processes below.
 OWN_SHARDS = (("CmuxNextAppTests", "Cloud"),)
 # A process costs seconds to start (the whole test bundle loads), so a shard holds at least this many tests.
 MIN_SHARD_TESTS = 150
 # Shards to split the selected targets into at the least: about 700 tests each for all targets, the size that ran
 # without the window pile-up in run 40874507839 (14 packed shards and the Cloud one).
 SHARDS = 14
+# Seconds a full run took in each suite of 10 s or more ("Target.Suite"), read from its log by `seconds`. By test count
+# alone a shard of about 1,900 tests took from 4 to 27 minutes (job 5a00a5b22e93, 2026-12-24): seven suites, 40 tests,
+# were 2,200 of the pass's 6,000 s, and the two shards that got most of them ran out of time with tests unfinished.
+SUITE_SECONDS = Path(__file__).with_name("swift-test-suite-seconds.json")
+# What a test of any other suite took in that run, on average (3,267 suites).
+SECONDS_PER_TEST = 0.1
+# A shard holds at most this many times the mean test count, however little time its tests take: a process's windows
+# pile up over its run (see above).
+TESTS_OVER_MEAN = 1.25
 
 
 def test_targets(package: Path) -> list[str]:
@@ -76,63 +95,179 @@ def suite_counts(target_dir: Path) -> dict[str, int]:
     return counts
 
 
-def prefix_units(counts: dict[str, int], share: float, prefix: str = "") -> list[tuple[str, int]]:
-    """Regex fragments over suite-name prefixes, each at most about `share` tests where a longer prefix can split
-    it. Each level lists one fragment per next character the names use, then a negated class of those characters,
-    so every suite (any first character, or a name that ends at the prefix) falls in exactly one fragment."""
-    names = {n: c for n, c in counts.items() if n.startswith(prefix)}
-    total = sum(names.values())
-    longer = {n: c for n, c in names.items() if len(n) > len(prefix)}
+def built_here(text: str) -> str:
+    """The source without the blocks this build leaves out (NOT_BUILT, up to their own #else or #endif)."""
+    kept, depth = [], 0
+    for line in text.splitlines(keepends=True):
+        if depth:
+            if line.startswith("#if"):
+                depth += 1
+            elif line.startswith("#endif") or (depth == 1 and line.startswith("#else")):
+                depth -= 1
+        elif NOT_BUILT.match(line):
+            depth = 1
+        else:
+            kept.append(line)
+    return "".join(kept)
+
+
+def suites_to_run(target_dir: Path) -> dict[str, str]:
+    """Every top-level suite and free test function of a target that this build compiles, with the name the log prints for
+    it. `suite_counts` balances the shards and may credit a free @Test to the type above it; this list may not."""
+    names: dict[str, str] = {}
+    for path in sorted(target_dir.rglob("*.swift")):
+        text = built_here(source_code(path))
+        starts = list(SUITE.finditer(text))
+        for m in TEST.finditer(text):
+            line = text.rfind("\n", 0, m.start()) + 1
+            suite = next((s for s in reversed(starts) if s.end() <= m.start()), None)
+            if text[line] in " \t" or (suite and suite.end() > line):
+                if suite:  # none: a type whose attributes SUITE does not read; its name is not known
+                    shown = TITLE.search(suite.group(0))
+                    names[suite.group(1)] = shown.group(1) if shown else names.get(suite.group(1), suite.group(1))
+            elif m.group(0) == "@Test" and (func := FUNC.search(text, m.start())):  # not a helper `func testHub()`
+                shown = FREE_TITLE.match(text, m.start())
+                names[func.group(1)] = shown.group(1) if shown else func.group(1)
+    return names
+
+
+def suite_sizes(target: str, counts: dict[str, int], measured: dict[str, float]) -> dict[str, tuple[float, int]]:
+    """Each suite's (seconds, tests): the measured seconds, else its tests at SECONDS_PER_TEST."""
+    return {name: (measured.get(f"{target}.{name}", n * SECONDS_PER_TEST), n) for name, n in counts.items()}
+
+
+def total_size(sizes) -> tuple[float, int]:
+    sizes = list(sizes)
+    return sum(s for s, _ in sizes), sum(n for _, n in sizes)
+
+
+def prefix_units(sizes: dict[str, tuple[float, int]], share: float, most: float,
+                 prefix: str = "") -> list[tuple[str, tuple[float, int]]]:
+    """Regex fragments over suite-name prefixes, each at most about `share` seconds and `most` tests where a longer
+    prefix can split it. Each level lists one fragment per next character the names use, then a negated class of those
+    characters, so every suite (any first character, or a name that ends at the prefix) falls in exactly one fragment."""
+    names = {n: size for n, size in sizes.items() if n.startswith(prefix)}
+    seconds, tests = total_size(names.values())
+    longer = [n for n in names if len(n) > len(prefix)]
     # No depth cap: a family that shares a long prefix (CmuxNextAgentPaneTests' AgentPane*, 489 of its 737 tests
     # under a 4-character cap) still splits; it stops where one suite holds the rest.
-    if total <= share or not longer:
-        return [(re.escape(prefix), total)]
+    if (seconds <= share and tests <= most) or not longer:
+        return [(re.escape(prefix), (seconds, tests))]
     chars = sorted({n[len(prefix)] for n in longer})
-    units: list[tuple[str, int]] = []
+    units: list[tuple[str, tuple[float, int]]] = []
     for c in chars:
-        units += prefix_units(names, share, prefix + c)
-    rest = total - sum(n for _, n in units)
-    units.append((re.escape(prefix) + "[^" + "".join(re.escape(c) for c in chars) + "]", rest))
+        units += prefix_units(names, share, most, prefix + c)
+    units.append((re.escape(prefix) + "[^" + "".join(re.escape(c) for c in chars) + "]",
+                  names.get(prefix, (0.0, 0))))
     return units
 
 
-def plan(tests_root: Path, package: Path, selected: str, shards: int, exclude: set[str] = frozenset()) -> list[dict]:
+def pack_units(units: list[tuple[str, tuple[float, int]]], bins: int, most: float) -> list[dict]:
+    """Pack indivisible suite-prefix units into bins of about equal seconds, of at most `most` tests where one has room."""
+    packed: list[dict] = [{"units": [], "seconds": 0.0, "tests": 0} for _ in range(min(bins, len(units)) or 1)]
+    for unit, (seconds, tests) in sorted(units, key=lambda u: (-u[1][0], -u[1][1])):
+        room = [b for b in packed if b["tests"] + tests <= most] or packed
+        lightest = min(room, key=lambda b: (b["seconds"], b["tests"]))
+        lightest["units"].append(unit)
+        lightest["seconds"] += seconds
+        lightest["tests"] += tests
+    return packed
+
+
+def plan(tests_root: Path, package: Path, selected: str, shards: int, exclude: set[str] = frozenset(),
+         measured: dict[str, float] | None = None) -> list[dict]:
+    """The shards, longest first. `measured`: seconds per "Target.Suite" (default: SUITE_SECONDS)."""
+    if measured is None:
+        measured = json.loads(SUITE_SECONDS.read_text(encoding="utf-8"))
     targets = [t for t in test_targets(package) if t not in exclude]
     if selected.strip() != "all":
         wanted = set(selected.split())
         targets = [t for t in targets if t in wanted]
     counts = {t: suite_counts(tests_root / t) for t in targets}
+    sizes = {t: suite_sizes(t, counts[t], measured) for t in targets}
+
+    def shard(packed: dict, pattern: str, skip: list[str]) -> dict:
+        return {"filter": pattern, "tests": packed["tests"], "seconds": round(packed["seconds"]), "skip": skip}
+
     own: list[dict] = []
     for target, prefix in OWN_SHARDS:
-        if target not in counts:
+        if target not in sizes:
             continue
-        family = {n: c for n, c in counts[target].items() if n.startswith(prefix)}
+        family = {n: sizes[target].pop(n) for n in list(sizes[target]) if n.startswith(prefix)}
         if family:
-            counts[target] = {n: c for n, c in counts[target].items() if n not in family}
-            own.append({"filter": rf"^({re.escape(target)}\.{re.escape(prefix)})", "tests": sum(family.values()),
-                        "skip": []})
+            seconds, tests = total_size(family.values())
+            own_count = max(1, (tests + MIN_SHARD_TESTS - 1) // MIN_SHARD_TESTS)
+            most = TESTS_OVER_MEAN * tests / own_count
+            for packed in pack_units(prefix_units(family, seconds / own_count, most, prefix), own_count, most):
+                own.append(shard(packed, rf"^({re.escape(target)}\.(?:{'|'.join(sorted(packed['units']))}))", []))
     # Every other shard skips the families, whose names its prefix fragments could also match.
-    skip = [rf"{re.escape(t)}\.{re.escape(p)}" for t, p in OWN_SHARDS if t in counts]
-    total = sum(sum(c.values()) for c in counts.values())
-    shards = max(1, min(shards, total // MIN_SHARD_TESTS))
-    share = max(total / shards, 1)
-    units: list[tuple[str, int]] = []
+    skip = [rf"{re.escape(t)}\.{re.escape(p)}" for t, p in OWN_SHARDS if t in sizes]
+    seconds, tests = total_size(size for t in targets for size in sizes[t].values())
+    shards = max(1, min(shards, tests // MIN_SHARD_TESTS))
+    share, most = max(seconds / shards, 1), max(TESTS_OVER_MEAN * tests / shards, 1)
+    units: list[tuple[str, tuple[float, int]]] = []
     for target in targets:
-        if sum(counts[target].values()) <= share:
-            units.append((rf"{re.escape(target)}\.", sum(counts[target].values())))
+        of_target = total_size(sizes[target].values())
+        if of_target[0] <= share and of_target[1] <= most:
+            units.append((rf"{re.escape(target)}\.", of_target))
         else:
-            units += [(rf"{re.escape(target)}\.{frag}", n) for frag, n in prefix_units(counts[target], share)]
-    bins: list[dict] = [{"units": [], "tests": 0} for _ in range(min(shards, len(units)) or 1)]
-    for unit, n in sorted(units, key=lambda u: -u[1]):
-        lightest = min(bins, key=lambda b: b["tests"])
-        lightest["units"].append(unit)
-        lightest["tests"] += n
-    packed = [{"filter": "^(" + "|".join(sorted(b["units"])) + ")", "tests": b["tests"], "skip": skip}
-              for b in bins if b["units"]]
-    out = sorted(packed + own, key=lambda shard: -shard["tests"])
-    for index, shard in enumerate(out, 1):
-        shard["name"] = f"shard {index}"
+            units += [(rf"{re.escape(target)}\.{frag}", size) for frag, size in prefix_units(sizes[target], share, most)]
+    packed = [shard(b, "^(" + "|".join(sorted(b["units"])) + ")", skip)
+              for b in pack_units(units, shards, most) if b["units"]]
+    out = sorted(packed + own, key=lambda s: -s["seconds"])
+    to_run = {t: suites_to_run(tests_root / t) for t in targets}
+    for index, one in enumerate(out, 1):
+        one["name"] = f"shard {index}"
+        chosen: dict[str, list[str]] = {}
+        for target in targets:
+            for name in counts[target]:
+                if re.search(one["filter"], f"{target}.{name}/"):
+                    chosen.setdefault(name, []).append(target)
+        # What never_ran compares the log with: each suite the filter selects, and the name the log prints for it.
+        one["suites"] = {f"{t}.{name}": shown for t in targets for name, shown in to_run[t].items()
+                         if re.search(one["filter"], f"{t}.{name}/")}
+        # A suite's line in the log names no target: after_cut reads here which names stand for two suites.
+        if twice := {name: where for name, where in chosen.items() if len(where) > 1}:
+            one["twice"] = twice
     return out
+
+
+# A finished test's line, and the lines around a shard's log that name its filter.
+FINISHED = re.compile(r"^[✔✘] Test ([A-Za-z_]\w*)\(.*?\).*? (?:passed|failed) after ([0-9.]+) seconds")
+STARTED_SHARD = re.compile(r"^started (shard \d+(?: after \w+)*) \(.*?\): (.*)$")
+SHARD_LOG = re.compile(r"^::group::(shard \d+(?: after \w+)*): ")
+
+
+def seconds_from_log(tests_root: Path, package: Path, log: str) -> dict[str, int]:
+    """Seconds per "Target.Suite" of 10 s or more in a pass's LOG. A test's line names no suite, so its suite is the one
+    that declares it, among those the shard's filter selects."""
+    declared: dict[str, set[str]] = {}
+    for target in test_targets(package):
+        for path in sorted((tests_root / target).rglob("*.swift")):
+            text = source_code(path)
+            starts = [(m.start(), m.group(1)) for m in SUITE.finditer(text)]
+            for i, (at, name) in enumerate(starts):
+                body = text[at:starts[i + 1][0] if i + 1 < len(starts) else len(text)]
+                for m in TEST.finditer(body):
+                    if func := FUNC.search(body, m.start()):
+                        declared.setdefault(func.group(1), set()).add(f"{target}.{name}")
+    filters: dict[str, re.Pattern] = {}
+    selects: re.Pattern | None = None
+    longest: dict[tuple[str, str], float] = {}
+    for line in log.splitlines():
+        if m := STARTED_SHARD.match(line):
+            filters[m.group(1)] = re.compile(m.group(2))
+        elif m := SHARD_LOG.match(line):
+            selects = filters.get(m.group(1))
+        elif selects and (m := FINISHED.match(line)):
+            suites = [s for s in declared.get(m.group(1), ()) if selects.search(f"{s}/")]
+            for suite in suites:
+                key = (suite, m.group(1))
+                longest[key] = max(longest.get(key, 0.0), float(m.group(2)) / len(suites))
+    total: dict[str, float] = {}
+    for (suite, _), seconds in longest.items():
+        total[suite] = total.get(suite, 0.0) + seconds
+    return {suite: round(seconds) for suite, seconds in sorted(total.items()) if seconds >= 10}
 
 
 def width(cores: int, memory_gb: float, override: str = "") -> int:
@@ -165,6 +300,25 @@ RAN = re.compile(r"^(?:[◇✔✘↪━] Test |Test Suite ')", re.M)
 # A test actually ran: a swift-testing run or an XCTest pass that counted one. "◇ Test run started." and XCTest's
 # "Executed 0 tests" match RAN even when the filter found no test, as a shard whose bundle is gone or misnamed does.
 RAN_TESTS = re.compile(r"(?:Test run with [1-9][0-9]* tests?\b|Executed [1-9][0-9]* tests?\b)")
+# A suite's own lines, by type name. A suite with a display name prints it quoted, which no filter matches.
+SUITE_OPENED = re.compile(r"^◇ Suite ([A-Za-z_][A-Za-z0-9_]*) started\.$")
+SUITE_PASSED = re.compile(r"^✔ Suite ([A-Za-z_][A-Za-z0-9_]*) passed after ", re.M)
+SUITE_ENDED = re.compile(r"^[✔✘] Suite ([A-Za-z_][A-Za-z0-9_]*) (?:passed|failed) after ")
+TEST_OPENED = re.compile(r"^◇ Test (?!run |case )(.+) started\.$")
+TEST_ENDED = re.compile(r"^\S+ Test (?!run |case )(.+?)(?: with \d+ test cases?)? (?:(?:passed|failed) after |skipped)")
+# The wrapper's own line for a run that ended before its tests did, and what ended it. The whole-run limit is not
+# here: such a shard ran out of time, no suite of it hung.
+CUT_SHORT = re.compile(r"cut short by (the stall rule|the test process ending before its summary|a crash of the test helper)")
+# The wrapper's line for a shard that ran into the pass's deadline (its whole-run limit is the time left to it).
+OUT_OF_TIME = re.compile(r"cut short by the whole-run limit")
+NO_VERDICT = "cut off, no verdict"
+# The same line whatever ended the run, the whole-run limit too.
+ENDED_EARLY = re.compile(r"^::error title=cmux-next swift test cut short::", re.M)
+# Every suite and test the log shows started, ended or skipped, by the name it prints; and XCTest's classes.
+SEEN = re.compile(r"""^\S+ (?:Suite|Test) (?!run |case )(?:"(.+)"|([A-Za-z_]\w*)(?:\(.*?\))?) (?:started\.|passed after |failed after |skipped)""", re.M)
+SEEN_XCTEST = re.compile(r"^Test Suite '(?:\w+\.)?(\w+)' started", re.M)
+# How many suites of a shard the annotation names; the log lists them all.
+NAMED = 20
 # How long a shard may take to get its helper running before the next one starts anyway.
 START_SECONDS = 180
 # The least time a shard starts with. Each shard's hang limit was the time left to the pass's deadline, so one slow
@@ -200,8 +354,108 @@ def end_group(proc: subprocess.Popen) -> None:
             continue
 
 
+def after_cut(shard: dict, text: str) -> tuple[dict, str, list[str]] | None:
+    """What is left of a shard whose test process hung or crashed: the shard without the suites that ended and without
+    the suite of each test that started and never ended, how it ended ("hung" or "crashed") and those suites. A shard
+    runs one test at a time (the step sets a parallelization width of 1), so a test belongs to the suite opened last; a
+    suite around it is open too, did not hang, and runs again. None when the log names no such suite, or one that was
+    left out already: another run would only end the same way."""
+    cut = CUT_SHORT.search(text)
+    if not cut:
+        return None
+    ended: set[str] = set()
+    opened: list[str] = []
+    tests: list[tuple[str, str]] = []
+    for line in text.splitlines():
+        if m := SUITE_OPENED.match(line):
+            opened.append(m.group(1))
+        elif m := SUITE_ENDED.match(line):
+            ended.add(m.group(1))
+            opened = [name for name in opened if name != m.group(1)]
+        elif m := TEST_OPENED.match(line):
+            tests.append((m.group(1), opened[-1] if opened else ""))
+        elif m := TEST_ENDED.match(line):
+            if at := [i for i, (name, _) in enumerate(tests) if name == m.group(1)]:
+                del tests[at[0]]
+    lost = list(dict.fromkeys(suite for _, suite in tests if suite)) or opened[-1:]
+    if not lost or set(lost) & set(shard.get("lost", [])):
+        return None
+    # A name two of the shard's targets use: one of the two may not have run, so it is not taken as done.
+    done = ended - set(shard.get("twice", {}))
+    lost_so_far = [*shard.get("lost", []), *lost]
+    skip = r"[./](" + "|".join(sorted(done | set(lost))) + ")/"
+    rest = dict(shard, name=f"{shard['name']} after {lost[-1]}", lost=lost_so_far, skip=[*shard.get("skip", []), skip])
+    return rest, "hung" if cut.group(1) == "the stall rule" else "crashed", lost
+
+
+def out_of_time(shard: dict, text: str) -> dict:
+    """What the next step runs of a shard the deadline ended: the shard without the suites that passed. It used to start
+    over: in run 51798684256, on a busy Mac, five shards ran the same suites in both steps and got no further, and
+    seven shards never started. A suite that failed runs again, so its red is in the step that finishes the shard."""
+    passed = set(SUITE_PASSED.findall(text)) - set(shard.get("twice", {}))
+    rest = dict(shard, ran=sorted(seen(text) | set(shard.get("ran", []))))
+    if passed:
+        rest.update(resumed=True, skip=[*shard.get("skip", []), r"[./](" + "|".join(sorted(passed)) + ")/"])
+    return rest
+
+
+def seen(text: str) -> set[str]:
+    """The names of the suites and tests a shard's log shows it got to."""
+    return {a or b for a, b in SEEN.findall(text)} | set(SEEN_XCTEST.findall(text))
+
+
+def spill_rest(rest: dict, seconds: float, spilled: list[dict]) -> None:
+    spilled.append(rest)
+    print(f"::warning title=cmux-next swift test shard cut off, no verdict::{rest['name']} ran {seconds:.0f} s, to the "
+          "pass deadline; the suites that did not pass yet run in the next step", flush=True)
+
+
+def never_ran(shard: dict, extra: list[str]) -> list[str]:
+    """The suites the shard's filter selects, that no --skip leaves to another step, and that no process of the shard
+    (`ran`) got to. A name two targets share counts as run once either of them ran: the log does not name the target."""
+    skips = [*shard.get("skip", []), *(b for a, b in zip(extra, extra[1:]) if a == "--skip")]
+    ran = set(shard.get("ran", []))
+    return [suite for suite, shown in sorted(shard.get("suites", {}).items())
+            if shown not in ran and not any(re.search(skip, f"{suite}/") for skip in skips)]
+
+
+def report_never_ran(never: dict[str, list[str]]) -> int:
+    """One red for every suite the pass lost, so a process that died never reads as a pass with fewer reds."""
+    never = {name: suites for name, suites in never.items() if suites}
+    lost = sum(map(len, never.values()))
+    if not lost:
+        return 0
+    print("::group::suites that never ran", flush=True)
+    for name, suites in never.items():
+        print("\n".join(f"never ran ({name}): {suite}" for suite in suites), flush=True)
+    print("::endgroup::", flush=True)
+    parts = [f"{name}: {len(suites)} ({', '.join(suites[:NAMED])}{', ...' if len(suites) > NAMED else ''})"
+             for name, suites in never.items()]
+    print(f"::error title=cmux-next swift test suites never ran::{lost} suites never ran, because the test process of "
+          f"their shard ended before it got to them. The red tests of this run are not all there are. {'; '.join(parts)}",
+          flush=True)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as out:
+            out.write(f"### {lost} Swift suites never ran\n\n" + "".join(f"- {part}\n" for part in parts) + "\n")
+    return lost
+
+
 class Ended(Exception):
     """The step ended the pass (its timeout or a cancel signalled it)."""
+
+
+@contextlib.contextmanager
+def ended_with_the_pass(running: list):
+    """When the step ends the pass, ends the shards still running and leaves in RUNNING what the next step runs of each.
+    Inside the logs' directory: once it is gone, nothing says what a shard had passed."""
+    try:
+        yield
+    except Ended:
+        for at, (shard, proc, log, began) in enumerate(running):
+            end_group(proc)
+            rest = out_of_time(shard, log.read_text(encoding="utf-8", errors="replace"))
+            running[at] = (rest, proc, log, began)
+        raise
 
 
 def starting(item: tuple) -> bool:
@@ -217,7 +471,7 @@ def starting(item: tuple) -> bool:
 
 def run(shards: list[dict], at_once: int, wrapper: str, extra: list[str], deadline: float,
         spill: Path | None = None) -> int:
-    """Runs every shard, at most `at_once` at a time, largest first. Each shard's hang limit is the time left to
+    """Runs every shard, at most `at_once` at a time, longest first. Each shard's hang limit is the time left to
     `deadline` when it starts. With SPILL, a shard with less than SHARD_FLOOR_SECONDS left is written there for the
     `spilled` step instead of started; without it (the spilled step itself) a shard with less than a minute left
     still starts, so its stacks are sampled.
@@ -231,6 +485,7 @@ def run(shards: list[dict], at_once: int, wrapper: str, extra: list[str], deadli
     failed: list[str] = []
     rows: list[str] = []
     retried: set[str] = set()
+    never: dict[str, list[str]] = {}
 
     def ended(signum, _frame):
         raise Ended(signum)
@@ -242,18 +497,21 @@ def run(shards: list[dict], at_once: int, wrapper: str, extra: list[str], deadli
         except ValueError:  # not the main thread: no handler, the step's signal ends the pass as before
             pass
     try:
-        status = _run(pending, spilled, running, failed, rows, retried, at_once, wrapper, extra, deadline, spill)
+        status = _run(pending, spilled, running, failed, rows, retried, never, at_once, wrapper, extra, deadline,
+                      spill)
     except Ended as signum:
         print(f"the pass was signalled ({signum}): ending {len(running)} running shards; "
               f"{len(running) + len(pending)} go to the spill file", flush=True)
-        for shard, proc, _, _ in running:
-            end_group(proc)
-            spilled.append(shard)
+        spilled.extend(shard for shard, _, _, _ in running)
         spilled.extend(pending)
+        if spill is None:  # no step after this one runs them
+            never.update({shard["name"]: never_ran(shard, extra) for shard in spilled})
         status = 143
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
+    # A shard that never started goes before one that was cut off, which had its turn.
+    spilled.sort(key=lambda shard: "ran" in shard)
     if spill is not None:
         # Written even when empty, so the next step tells "nothing spilled" from "this step never got here".
         spill.write_text(json.dumps({"width": at_once, "extra": extra, "shards": spilled,
@@ -263,13 +521,16 @@ def run(shards: list[dict], at_once: int, wrapper: str, extra: list[str], deadli
             out.write(f"### Swift test shards ({at_once} at once)\n\n| shard | tests | seconds | exit |\n| --- | --- | --- | --- |\n")
             out.write("\n".join(rows) + "\n")
             out.write("".join(f"| {shard['name']} | {shard['tests']} | spilled | |\n" for shard in spilled) + "\n")
+    if report_never_ran(never):
+        status = status or 1
     return status
 
 
 def _run(pending: list[dict], spilled: list[dict], running: list, failed: list[str], rows: list[str],
-         retried: set[str], at_once: int, wrapper: str, extra: list[str], deadline: float,
-         spill: Path | None) -> int:
-    with tempfile.TemporaryDirectory(prefix="swift-test-shards-", dir=os.environ.get("RUNNER_TEMP")) as tmp:
+         retried: set[str], never: dict[str, list[str]], at_once: int, wrapper: str, extra: list[str],
+         deadline: float, spill: Path | None) -> int:
+    with tempfile.TemporaryDirectory(prefix="swift-test-shards-", dir=os.environ.get("RUNNER_TEMP")) as tmp, \
+            ended_with_the_pass(running):
         while pending or running:
             # One SwiftPM start at a time: each `swift test` opens .build/build.db before it runs the test
             # helper, and two at once fail with "database is locked" and run no test (run 40734897241).
@@ -289,7 +550,8 @@ def _run(pending: list[dict], spilled: list[dict], running: list, failed: list[s
                     # Its own process group, so the deadline ends the wrapper and everything under it.
                     proc = subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, env=env, start_new_session=True)
                 running.append((shard, proc, log, time.time()))
-                print(f"started {shard['name']} (~{shard['tests']} tests): {shard['filter']}", flush=True)
+                print(f"started {shard['name']} (~{shard['tests']} tests, ~{shard.get('seconds', 0)} s): "
+                      f"{shard['filter']}", flush=True)
             time.sleep(1)
             if time.time() >= deadline + KILL_GRACE_SECONDS:
                 for item in [r for r in running if r[1].poll() is None]:
@@ -301,14 +563,15 @@ def _run(pending: list[dict], spilled: list[dict], running: list, failed: list[s
                           f"{seconds:.0f} s; ended", flush=True)
                     sys.stdout.write(log.read_text(encoding="utf-8", errors="replace"))
                     print("::endgroup::", flush=True)
-                    rows.append(f"| {shard['name']} | {shard['tests']} | {seconds:.0f} | ended at the deadline |")
+                    rows.append(f"| {shard['name']} | {shard['tests']} | {seconds:.0f} | {NO_VERDICT} |")
+                    rest = out_of_time(shard, log.read_text(encoding="utf-8", errors="replace"))
                     if spill is not None:
-                        spilled.append(shard)
-                        print(f"::warning title=cmux-next swift test shard past the deadline::{shard['name']} ran "
-                              f"{seconds:.0f} s, past the pass deadline; it runs again in the next step", flush=True)
+                        spill_rest(rest, seconds, spilled)
                     else:
+                        shard = dict(shard, ran=rest["ran"])
                         failed.append(shard["name"])
-                        print(f"::error title=cmux-next swift test shard past the deadline::{shard['name']} ran "
+                        never[shard["name"]] = never_ran(shard, extra)
+                        print(f"::error title=cmux-next swift test shard cut off, no verdict::{shard['name']} ran "
                               f"{seconds:.0f} s, past the step deadline: {shard['filter']}", flush=True)
             for item in [r for r in running if r[1].poll() is not None]:
                 shard, proc, log, began = item
@@ -325,8 +588,32 @@ def _run(pending: list[dict], spilled: list[dict], running: list, failed: list[s
                     print(f"{shard['name']}: the build database was locked before any test ran; starting it again",
                           flush=True)
                     continue
-                rows.append(f"| {shard['name']} | {shard['tests']} | {seconds:.0f} | {proc.returncode} |")
-                if proc.returncode == 0 and shard.get("tests", 0) > 0 and not RAN_TESTS.search(text):
+                cut_off = proc.returncode != 0 and OUT_OF_TIME.search(text)
+                rows.append(f"| {shard['name']} | {shard['tests']} | {seconds:.0f} | "
+                            f"{NO_VERDICT if cut_off else proc.returncode} |")
+                if cut_off and spill is not None:
+                    spill_rest(out_of_time(shard, text), seconds, spilled)
+                    continue
+                ended_early = ENDED_EARLY.search(text) or shard.get("lost")
+                if ended_early:
+                    shard = dict(shard, ran=sorted(seen(text) | set(shard.get("ran", []))))
+                if proc.returncode != 0 and (cut := after_cut(shard, text)):
+                    # One hung suite used to end every later suite of its shard: each whole run of 2026-12-24 lost
+                    # suites in six shards that way. The shard goes on without the suite that ended it.
+                    rest, how, suites = cut
+                    failed.append(shard["name"])
+                    for suite in suites:
+                        both = shard.get("twice", {}).get(suite)
+                        print(f"::error title=cmux-next swift test suite {how}::{suite} {how} in {shard['name']}; "
+                              "the shard's other suites run on without it"
+                              + (f" ({' and '.join(both)} each have a suite of that name, and both are left out)"
+                                 if both else ""), flush=True)
+                    pending.insert(0, rest)
+                    continue
+                if ended_early:
+                    never[shard["name"]] = never_ran(shard, extra)
+                if (proc.returncode == 0 and shard.get("tests", 0) > 0 and not shard.get("lost")
+                        and not shard.get("resumed") and not RAN_TESTS.search(text)):
                     # Exit 0 with no test run is no pass: the shard's filter matched nothing in the bundle it found.
                     failed.append(shard["name"])
                     print(f"::error title=cmux-next swift test shard ran no test::{shard['name']} exited 0 but ran none "
@@ -334,7 +621,8 @@ def _run(pending: list[dict], spilled: list[dict], running: list, failed: list[s
                     continue
                 if proc.returncode != 0:
                     failed.append(shard["name"])
-                    print(f"::error title=cmux-next swift test shard red::{shard['name']} exited {proc.returncode}: "
+                    print(f"::error title=cmux-next swift test shard {NO_VERDICT if cut_off else 'red'}::"
+                          f"{shard['name']} exited {proc.returncode}: "
                           f"{shard['filter']}", flush=True)
     return 1 if failed else 0
 
@@ -375,9 +663,18 @@ def main(argv: list[str] | None = None) -> int:
     sub.choices["run"].add_argument("--spill", type=Path, help="write shards with under SHARD_FLOOR_SECONDS left here")
     sub.choices["run"].add_argument("extra", nargs=argparse.REMAINDER, help="-- then arguments every shard gets")
     sub.add_parser("width")
+    seconds = sub.add_parser("seconds", help="write swift-test-suite-seconds.json from a full pass's log")
+    seconds.add_argument("log", type=Path)
+    seconds.add_argument("--package", type=Path, default=Path("Package.swift"))
+    seconds.add_argument("--tests-root", type=Path, default=Path("Tests"))
     args = parser.parse_args(argv)
     if args.command == "width":
         print(runner_width())
+        return 0
+    if args.command == "seconds":
+        found = seconds_from_log(args.tests_root, args.package, args.log.read_text(encoding="utf-8", errors="replace"))
+        SUITE_SECONDS.write_text(json.dumps(found, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        print(f"{len(found)} suites of 10 s or more, {sum(found.values())} s: {SUITE_SECONDS}")
         return 0
     if args.command == "spilled":
         return run_spilled(args.spill, args.wrapper, args.deadline)

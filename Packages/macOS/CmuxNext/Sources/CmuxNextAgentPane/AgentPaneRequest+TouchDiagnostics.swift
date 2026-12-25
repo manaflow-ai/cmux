@@ -77,6 +77,7 @@ extension AgentPaneRequest {
         case .cloudLimitAsk: return "cloudLimitAsk"
         case .sandboxState: return "sandboxState"
         case .cloudMachine: return "cloudMachine"
+        case .cloudHybridKeepCount: return "cloudHybridKeepCount"
         case .cloudRepository: return "cloudRepository"
         case .gitHub: return "gitHub"
         case .cloudEnvironment: return "cloudEnvironment"

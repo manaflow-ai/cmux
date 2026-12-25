@@ -10,7 +10,10 @@
 # its checks and Resources/bin are what the phase made before.
 set -euo pipefail
 state="$RUNNER_TEMP/nightly-helper-builds"
-if [[ "$NIGHTLY_COMPILE_ARCHS" == "arm64" ]]; then archs="arm64"; else archs="arm64 x86_64"; fi
+# The app build matrix passes the exact slice set for this variant. Keep the
+# helper bundling phase on that same set. Expanding an x86_64 release to a
+# universal helper request makes the x86 job reject its correctly thin binary.
+archs="$NIGHTLY_COMPILE_ARCHS"
 phase_env=(SRCROOT="$PWD" CONFIGURATION=Release ARCHS="$archs"
   TARGET_BUILD_DIR="$PWD/build-universal/Build/Products/Release"
   UNLOCALIZED_RESOURCES_FOLDER_PATH=cmux.app/Contents/Resources

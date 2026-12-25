@@ -608,3 +608,21 @@ async fn a_chat_done_or_waiting_for_hours_does_not_count_toward_the_cap() {
     );
     hub.shutdown_all().await;
 }
+
+/// Saturated RAM/CPU refusal waits in the slot queue; flat session counts (`lanes.max_lanes`)
+/// never produce a refusal of their own.
+#[test]
+fn saturated_refusal_waits_for_a_slot_and_never_blames_lane_cap() {
+    let held = saturated_refusal(
+        16,
+        "a claude session costs 1.00 cores and 1.00 GiB here (measured); the host has 0.2 GiB and -0.5 cores of room",
+        "saturated:cpu",
+        None,
+        false,
+    );
+    assert!(is_slot_refusal(&held));
+    let note = slot_note(&held);
+    assert_eq!(note["queued"], json!(true));
+    assert!(note["warning"].as_str().unwrap().contains("saturated"), "{note}");
+    assert!(!held.message.contains("lanes.max_lanes"), "{}", held.message);
+}

@@ -51,7 +51,7 @@ public struct WorkspaceAddressSuggestions: View {
                     hit.run()
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: hit.systemImage).font(.system(size: 17))
+                        Image(symbol: hit.systemImage).font(.system(size: 17))
                             .frame(width: 24, height: 24)
                             .foregroundStyle(theme.colors.secondaryLabel)
                         VStack(alignment: .leading, spacing: 2) {

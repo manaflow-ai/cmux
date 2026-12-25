@@ -85,6 +85,111 @@ def test_mirror_only_gives_zig_no_route_out() -> None:
         FAKE_ZIG = saved
 
 
+def test_local_fallback_cache_reused_before_seed_and_fetch() -> None:
+    tmp = Path(tempfile.mkdtemp())
+    work = tmp / "repo"
+    scripts_next = work / "scripts" / "cmux-next"
+    scripts_ci = work / "scripts" / "ci"
+    scripts_next.mkdir(parents=True)
+    scripts_ci.mkdir(parents=True)
+    target_script = scripts_next / "zig-fetch-all.sh"
+    target_script.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+    target_script.chmod(0o755)
+    # Seed script records which archives were already present before seeding runs.
+    seed_seen = tmp / "seed_seen.txt"
+    seed = scripts_ci / "seed-zig-package-archives.sh"
+    seed.write_text(
+        f"#!/bin/sh\nls \"$1/p\" | sort > {seed_seen}\n",
+        encoding="utf-8",
+    )
+    seed.chmod(0o755)
+    bin_dir, project = tmp / "bin", tmp / "project"
+    bin_dir.mkdir()
+    project.mkdir()
+    zig = bin_dir / "zig"
+    zig.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    zig.chmod(0o755)
+    primary = tmp / "primary-cache"
+    fallback = tmp / "fallback-cache"
+    (primary / "p").mkdir(parents=True)
+    (fallback / "p").mkdir(parents=True)
+    (primary / "p" / "existing.tar.gz").write_bytes(b"keep-primary")
+    (fallback / "p" / "existing.tar.gz").write_bytes(b"stale-fallback")
+    (fallback / "p" / "from-fallback.tar.gz").write_bytes(b"cached-bytes")
+    (fallback / "p" / "unpacked-dir").mkdir()
+    (fallback / "p" / "unpacked-dir" / "LICENSE").write_text("mit", encoding="utf-8")
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "ZIG_GLOBAL_CACHE_DIR": str(primary),
+        "CMUX_ZIG_FALLBACK_CACHE_DIR": str(fallback),
+        "CMUX_ZIG_FETCH_ATTEMPTS": "1",
+        "CMUX_ZIG_FETCH_BACKOFF_S": "0",
+        "CMUX_ZIG_SEED": "1",
+        "CI": "true",
+    }
+    result = subprocess.run(["bash", str(target_script), str(project)], env=env, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert (primary / "p" / "from-fallback.tar.gz").read_bytes() == b"cached-bytes"
+    assert (primary / "p" / "existing.tar.gz").read_bytes() == b"keep-primary"
+    assert not (primary / "p" / "unpacked-dir").exists(), "fallback reuse must copy archive files only, not directories"
+    assert "from-fallback.tar.gz" in seed_seen.read_text(encoding="utf-8").splitlines()
+
+
+def test_mirror_only_seed_failure_distinguished_from_unmirrored_lock_entry() -> None:
+    tmp = Path(tempfile.mkdtemp())
+    work = tmp / "repo"
+    scripts_next = work / "scripts" / "cmux-next"
+    scripts_ci = work / "scripts" / "ci"
+    scripts_next.mkdir(parents=True)
+    scripts_ci.mkdir(parents=True)
+    target_script = scripts_next / "zig-fetch-all.sh"
+    target_script.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+    target_script.chmod(0o755)
+    seed = scripts_ci / "seed-zig-package-archives.sh"
+    seed.write_text(
+        "#!/bin/sh\necho 'seed: 32 mirrored package(s) could not be downloaded from https://example.invalid/' >&2\nexit 0\n",
+        encoding="utf-8",
+    )
+    seed.chmod(0o755)
+    bin_dir, project = tmp / "bin", tmp / "project"
+    bin_dir.mkdir()
+    project.mkdir()
+    zig = bin_dir / "zig"
+    zig.write_text(
+        "#!/bin/sh\necho './build.zig.zon:20:20: error: server connection failed: ConnectionRefused' >&2\nexit 1\n",
+        encoding="utf-8",
+    )
+    zig.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "ZIG_GLOBAL_CACHE_DIR": str(tmp / "cache"),
+        "CMUX_ZIG_FALLBACK_CACHE_DIR": "",
+        "CMUX_ZIG_FETCH_ATTEMPTS": "1",
+        "CMUX_ZIG_FETCH_BACKOFF_S": "0",
+        "CMUX_ZIG_SEED": "1",
+        "CI": "true",
+        "CMUX_ZIG_MIRROR_ONLY": "1",
+    }
+    result = subprocess.run(["bash", str(target_script), str(project)], env=env, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 1
+    assert "cache/network fetch failure" in result.stderr, result.stderr
+    assert "not in scripts/ci/zig-packages.lock" not in result.stderr, result.stderr
+
+
+def test_non_mirror_network_failure_reports_connection_error() -> None:
+    global FAKE_ZIG
+    saved = FAKE_ZIG
+    FAKE_ZIG = "#!/bin/sh\necho './build.zig.zon:20:20: error: server connection failed: ConnectionRefused' >&2\nexit 1\n"
+    try:
+        result, _, _ = run(failures=9, attempts=1, extra={"CI": "false", "CMUX_ZIG_MIRROR_ONLY": "0"})
+        assert result.returncode == 1
+        assert "network/connection failure" in result.stderr, result.stderr
+    finally:
+        FAKE_ZIG = saved
+
+
 def main() -> int:
     tests = [value for name, value in globals().items() if name.startswith("test_")]
     for test in tests:

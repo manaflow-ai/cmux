@@ -116,6 +116,9 @@ import Testing
     /// The switch goes on in a running app: the app stays up and its samples arrive, with the numbers
     /// other code reports; turned off and on again and again it keeps going; off, nothing more is sent.
     @Test func theSwitchOnSendsSamplesToTheCollectorAndOffSendsNoMore() async throws {
+        // The simulator keeps its defaults between runs: a run that ended inside this test (the
+        // switch on) left `devswitch.perf.dashboard` on, and the next run read it at the first check.
+        for key in Self.keys { UserDefaults.standard.removeObject(forKey: key) }
         let collector = try Collector()
         defer {
             for key in Self.keys { UserDefaults.standard.removeObject(forKey: key) }

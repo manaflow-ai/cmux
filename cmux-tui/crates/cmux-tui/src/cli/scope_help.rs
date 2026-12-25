@@ -2,7 +2,10 @@
 //! `status` and `conversation`,
 //! kept out of `cli.rs` for its line budget.
 
-use super::{APP_ACTION_TOPIC, Surface, UsageError, app_action_help, completion, grammar_runs, internal, listed_scope, suggestion};
+use super::{
+    APP_ACTION_TOPIC, Surface, UsageError, app_action_help, completion, grammar_runs, internal,
+    listed_scope, suggestion,
+};
 
 pub(super) const BROWSER_HELP: &str = "\
 USAGE
@@ -442,8 +445,8 @@ pub(super) fn unknown_scope(scope: &str, surface: Surface) -> UsageError {
     } else {
         root_scopes.iter().map(String::as_str).collect()
     };
-    let suggestion = internal::classic_verbs::resource_command(scope)
-        .or_else(|| suggestion(scope, &candidates));
+    let suggestion =
+        internal::classic_verbs::resource_command(scope).or_else(|| suggestion(scope, &candidates));
     UsageError::new(crate::localization::catalog().local_server.unknown_scope(scope, suggestion))
 }
 
@@ -521,10 +524,16 @@ mod help_topic_parity_tests {
             (&["machine", "list"][..], "machine ls"),
             (&["machine", "reconnect"][..], "machine reconnect app-action"),
         ] {
-            let prefix = std::iter::once("help").chain(words.iter().copied())
-                .map(str::to_owned).collect::<Vec<_>>();
-            let suffix = words.iter().copied().chain(std::iter::once("--help"))
-                .map(str::to_owned).collect::<Vec<_>>();
+            let prefix = std::iter::once("help")
+                .chain(words.iter().copied())
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let suffix = words
+                .iter()
+                .copied()
+                .chain(std::iter::once("--help"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
             for args in [prefix, suffix] {
                 let Ok(ParsedCommand::Help(Some(topic))) = parse(&args, Surface::Cmux) else {
                     panic!("expected help for {args:?}");

@@ -1,5 +1,5 @@
-public import CmuxNextDesign
-public import CoreGraphics
+import CmuxNextDesign
+import CoreGraphics
 
 /// Column and split defaults in cmux.json (plans/cmux-next/column-sizing.md):
 /// `layout.splitSizing`, `layout.newColumnWidth`, `layout.dockColumnEdge`,

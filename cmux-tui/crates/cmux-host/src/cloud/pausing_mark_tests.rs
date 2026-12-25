@@ -30,3 +30,47 @@ fn a_mark_from_before_the_process_is_not_this_ones() {
     assert!(!watch.fresh(Some(mark), SystemTime::now()));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn inotify_wakes_immediately_and_ignores_siblings_and_prior_mark() {
+    use std::sync::mpsc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mark = dir.path().join("cmux-pausing");
+    std::fs::File::create(&mark)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(5))
+        .unwrap();
+
+    let (tx, rx) = mpsc::channel();
+    let mark_for_thread = mark.clone();
+    let handle = std::thread::spawn(move || {
+        super::pausing_mark::linux_watch::watch(
+            &mark_for_thread,
+            Duration::from_secs(3600),
+            move || {
+                let _ = tx.send(());
+                false
+            },
+        );
+    });
+
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::write(dir.path().join("unrelated"), b"x").unwrap();
+    assert!(
+        rx.recv_timeout(Duration::from_millis(50)).is_err(),
+        "unrelated sibling writes must not wake the pausing-mark hook"
+    );
+
+    let tmp = dir.path().join("cmux-pausing.tmp");
+    std::fs::File::create(&tmp)
+        .unwrap()
+        .set_modified(SystemTime::now() + Duration::from_secs(1))
+        .unwrap();
+    std::fs::rename(&tmp, &mark).unwrap();
+
+    rx.recv_timeout(Duration::from_secs(2))
+        .expect("inotify must wake immediately on pausing mark rename");
+    handle.join().unwrap();
+}

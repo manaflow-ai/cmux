@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextAgentPane
 import CmuxNextPages
+import CmuxNextTestSupport
 import CmuxNextWakeups
 import CmuxNextWakeupsTestSupport
 import Testing
@@ -16,7 +17,7 @@ import Testing
 /// The rule now: the close's turn and the release's turn move no page and lay none out, however many pages close
 /// before the app rests. The page waits where its pane left it, hidden. One page a turn becomes a spare: in a turn at
 /// rest, or when its caller needs a page at once (the pool's warm, a New Tab key that finds no page ready).
-@MainActor @Suite(.serialized) struct ClosedNewTabPageReturnsAtRestTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct ClosedNewTabPageReturnsAtRestTests {
     private actor NoHost: AgentPaneHostProviding {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
     }

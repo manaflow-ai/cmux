@@ -39,6 +39,8 @@ pub(crate) mod claude_usage;
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
 /// A read this recent answers again: a page refresh after each gesture starts no new Codex.
 const FRESH: Duration = Duration::from_secs(60);
+/// Cap on in-memory usage answers kept per login folder (`LAST`) and persisted account (`KEPT`).
+const MAX_CACHED_ACCOUNTS: usize = 128;
 /// At most this many Codex processes read at once, however many accounts or callers ask.
 static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 /// The last answer per login folder: when it was read (for [`FRESH`]), when in unix ms (the
@@ -85,10 +87,35 @@ async fn kept_answers() -> tokio::sync::MutexGuard<'static, Option<serde_json::M
 }
 
 /// Keeps `id`'s newest answer for the next `keptOnly` ask, on disk too.
+fn record_kept(map: &mut serde_json::Map<String, Value>, id: String, entry: Value) {
+    if !map.contains_key(&id) && map.len() >= MAX_CACHED_ACCOUNTS {
+        let oldest = map
+            .iter()
+            .min_by_key(|(_, v)| v.get("updatedAt").and_then(Value::as_i64).unwrap_or(i64::MIN))
+            .map(|(k, _)| k.clone());
+        if let Some(oldest) = oldest {
+            map.remove(&oldest);
+        }
+    }
+    map.insert(id, entry);
+}
+
+fn record_last(map: &mut HashMap<PathBuf, Read>, key: PathBuf, read: Read, now: Instant) {
+    if !map.contains_key(&key) && map.len() >= MAX_CACHED_ACCOUNTS {
+        map.retain(|_, r| now.saturating_duration_since(r.at) < FRESH);
+        if map.len() >= MAX_CACHED_ACCOUNTS
+            && let Some(oldest) = map.iter().min_by_key(|(_, r)| r.at).map(|(k, _)| k.clone())
+        {
+            map.remove(&oldest);
+        }
+    }
+    map.insert(key, read);
+}
+
 async fn keep(id: &str, limits: &Value, at_ms: i64) {
     let mut kept = kept_answers().await;
     let map = kept.get_or_insert_with(Default::default);
-    map.insert(id.to_owned(), json!({"usageLimits": limits, "updatedAt": at_ms}));
+    record_kept(map, id.to_owned(), json!({"usageLimits": limits, "updatedAt": at_ms}));
     if let Ok(bytes) = serde_json::to_vec(&Value::Object(map.clone())) {
         crate::config::write_atomic_later(&kept_path(), bytes);
     }
@@ -131,8 +158,9 @@ where
         Ok(limits) => {
             let at_ms = now_ms();
             if let Ok(mut last) = LAST.lock() {
-                let read = Read { at: Instant::now(), at_ms, limits: limits.clone() };
-                last.insert(key, read);
+                let now = Instant::now();
+                let read = Read { at: now, at_ms, limits: limits.clone() };
+                record_last(&mut last, key, read, now);
             }
             if !limits.is_null() {
                 keep(id, &limits, at_ms).await;
@@ -170,8 +198,8 @@ enum Target {
     Read(PathBuf),
     /// A Claude login: in this folder, or the CLI's own (None).
     Claude(Option<PathBuf>),
-    /// Antigravity's own login: agy answers for it (`antigravity_usage.rs`).
-    Antigravity,
+    /// Antigravity's login (default or per-account home): agy answers for it (`antigravity_usage.rs`).
+    Antigravity(Option<PathBuf>),
     Skip(&'static str),
 }
 
@@ -206,7 +234,7 @@ pub(super) async fn handle(
     let home = match target {
         Target::Skip(why) => return Ok(json!({"id": id, "usageLimits": null, "skipped": why})),
         Target::Claude(home) => return claude(hub, id, home, params).await,
-        Target::Antigravity => return antigravity(hub, id).await,
+        Target::Antigravity(home) => return antigravity(hub, id, home).await,
         Target::Read(home) => home,
     };
     let read = async { read(configured, &home).await.map_err(|e| e.message) };
@@ -254,7 +282,11 @@ async fn claude(
 
 /// Antigravity's own login's usage: agy's answer, read again only after [`FRESH`]. agy not
 /// installed, signed out, or agent launches turned off answer `skipped` and start nothing.
-async fn antigravity(hub: &Arc<Hub>, id: String) -> Result<Value, RpcError> {
+async fn antigravity(
+    hub: &Arc<Hub>,
+    id: String,
+    account_home: Option<PathBuf>,
+) -> Result<Value, RpcError> {
     use crate::agent_login::Agent;
     if crate::launch_policy::agent_launch_disabled() {
         return Ok(json!({"id": id, "usageLimits": null, "skipped": "launchesOff"}));
@@ -266,12 +298,13 @@ async fn antigravity(hub: &Arc<Hub>, id: String) -> Result<Value, RpcError> {
     let Some(cli) = cli else {
         return Ok(json!({"id": id, "usageLimits": null, "skipped": "notInstalled"}));
     };
-    let store = cli.store(Agent::Antigravity);
+    let store = account_home.clone().unwrap_or_else(|| cli.store(Agent::Antigravity));
     // A Google sign-in only: a Gemini key has no plan quota to read.
     let check = store.clone();
     let signed_in = tokio::task::spawn_blocking(move || {
         check.join("antigravity-cli/antigravity-oauth-token").is_file()
             || check.join("antigravity-acp/acp_token.json").is_file()
+            || crate::agent_login::antigravity_keychain::present(&check)
     })
     .await
     .map_err(|e| RpcError::internal(e.to_string()))?;
@@ -281,7 +314,7 @@ async fn antigravity(hub: &Arc<Hub>, id: String) -> Result<Value, RpcError> {
     let read = async {
         let _turn = READS.acquire().await.map_err(|e| e.to_string())?;
         let home = dirs::home_dir().unwrap_or_else(|| store.clone());
-        antigravity_usage::read(&cli, &home).await.map_err(|e| e.message)
+        antigravity_usage::read(&cli, &home, account_home.as_deref()).await.map_err(|e| e.message)
     };
     cached(&id, store.clone(), read, None).await
 }
@@ -292,7 +325,7 @@ fn target(dir: Option<&Path>, id: &str) -> Result<Target, RpcError> {
         return Ok(Target::Claude(None));
     }
     if id == antigravity_usage::LOGIN_ID {
-        return Ok(Target::Antigravity);
+        return Ok(Target::Antigravity(None));
     }
     let route = routes::find(dir, id).map_err(|e| crate::hub::route_error(&e))?;
     let builtin = id == routes::CODEX_LOGIN_ROUTE_ID;
@@ -305,6 +338,9 @@ fn target(dir: Option<&Path>, id: &str) -> Result<Target, RpcError> {
         [f] if f == "codex" => {}
         [f] if f == "claude" => {
             return Ok(Target::Claude(route.file.account_home.clone().map(PathBuf::from)));
+        }
+        [f] if f == "antigravity" => {
+            return Ok(Target::Antigravity(route.file.account_home.clone().map(PathBuf::from)));
         }
         _ if builtin => {}
         _ => return Err(RpcError::invalid_params(format!("{id} is not an account"))),

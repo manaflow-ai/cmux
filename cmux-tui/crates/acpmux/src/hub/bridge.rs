@@ -109,7 +109,7 @@ static PENDING: LazyLock<Mutex<Deliveries>> = LazyLock::new(Default::default);
 static DELIVERED: LazyLock<Mutex<HashMap<String, HashSet<String>>>> =
     LazyLock::new(Default::default);
 
-fn delivered_ids() -> std::sync::MutexGuard<'static, HashMap<String, HashSet<String>>> {
+pub(super) fn delivered_ids() -> std::sync::MutexGuard<'static, HashMap<String, HashSet<String>>> {
     DELIVERED.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
@@ -1213,8 +1213,7 @@ fn reply(prompt_id: &str, turn_id: Option<&str>, app: Option<&Value>) -> Value {
     })
 }
 
-#[cfg(test)]
-fn forget_delivered_ids(session_id: &str) {
+pub(crate) fn forget_delivered_ids(session_id: &str) {
     delivered_ids().remove(session_id);
 }
 

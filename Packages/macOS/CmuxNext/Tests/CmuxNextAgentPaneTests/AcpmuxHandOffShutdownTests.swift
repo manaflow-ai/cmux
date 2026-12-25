@@ -21,7 +21,10 @@ struct AcpmuxHandOffShutdownTests {
         let signals = Signals()
         try await AcpmuxVersionHandoff.handOffShutdown(
             Self.environment, pid: 4242, reason: "test",
-            shutdown: { _, _, _ in throw AgentPaneDeadlineExceeded(label: "acpmux _acpmux/shutdown") },
+            shutdown: { _, pid, _, _ in
+                #expect(pid == 4242)
+                throw AgentPaneDeadlineExceeded(label: "acpmux _acpmux/shutdown")
+            },
             finish: { _, pid in signals.pids.withLock { $0.append(pid) }; return true })
         #expect(signals.pids.withLock { $0 } == [4242])
     }
@@ -30,7 +33,7 @@ struct AcpmuxHandOffShutdownTests {
         await #expect(throws: AgentPaneDeadlineExceeded(label: "acpmux _acpmux/shutdown")) {
             try await AcpmuxVersionHandoff.handOffShutdown(
                 Self.environment, pid: 4242, reason: "test",
-                shutdown: { _, _, _ in throw AgentPaneDeadlineExceeded(label: "acpmux _acpmux/shutdown") },
+                shutdown: { _, _, _, _ in throw AgentPaneDeadlineExceeded(label: "acpmux _acpmux/shutdown") },
                 finish: { _, _ in false })
         }
     }
@@ -40,9 +43,9 @@ struct AcpmuxHandOffShutdownTests {
         let finish: @Sendable (AcpmuxEnvironment, Int32) async -> Bool = { _, pid in signals.pids.withLock { $0.append(pid) }; return true }
         await #expect(throws: AcpmuxStatusClient.Failure.otherHome("/elsewhere")) {
             try await AcpmuxVersionHandoff.handOffShutdown(
-                Self.environment, pid: 4242, reason: "test", shutdown: { _, _, _ in throw AcpmuxStatusClient.Failure.otherHome("/elsewhere") }, finish: finish)
+                Self.environment, pid: 4242, reason: "test", shutdown: { _, _, _, _ in throw AcpmuxStatusClient.Failure.otherHome("/elsewhere") }, finish: finish)
         }
-        try? await AcpmuxVersionHandoff.handOffShutdown(Self.environment, pid: 4242, reason: "test", shutdown: { _, _, _ in }, finish: finish)
+        try? await AcpmuxVersionHandoff.handOffShutdown(Self.environment, pid: 4242, reason: "test", shutdown: { _, _, _, _ in }, finish: finish)
         #expect(signals.pids.withLock { $0 }.isEmpty)
     }
 

@@ -12,6 +12,9 @@
 //     every row on screen before is back where it was;
 //   - provoked acts (resize, zoom, a font change) may move each box once, to its new place
 //     (`firstMoveFree`); a second move is a bounce and flags.
+// Frames are the page clock's (support/layoutEveryCase.ts opens it with `?clock=frames`, frameClock.ts): each
+// `frame()` is one exact slot of virtual time, so QUIET/MIN/MAX_FRAMES and what a step draws in them do
+// not move with how busy the host is.
 // Leo, 2026-11-22: "EVERY POSSIBLE CASE, NO MATTER HOW WILD".
 import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
 import type { createSimulation } from "../../src/agent-session/acpmux/sim/run";

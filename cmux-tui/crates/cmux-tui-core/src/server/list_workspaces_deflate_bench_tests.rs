@@ -401,6 +401,8 @@ fn cpu(mux: &Arc<Mux>, row_shape: RowShape) -> Vec<String> {
         RowShape::Full => "full",
         RowShape::OmitEmpty => "omit-empty",
         RowShape::Slim => "slim",
+        RowShape::Slim2 => "slim-v2",
+        RowShape::Slim2Stamped => "slim-v2-digest",
     };
     let mut texts = Vec::new();
     let mut after = None::<u64>;

@@ -9,8 +9,8 @@
 //! - The Mac serves only a peer whose saved config says `githubBroker`
 //!   (`PeerConfig::github_broker`); any other peer is refused, as every request from a peer was.
 //! - Only these actions exist: read a repository or a pull request, open an issue, comment on
-//!   one, open a draft pull request, and `token`. There is no merge, close, delete, edit,
-//!   settings, secret or `gh api` passthrough.
+//!   one, open a draft pull request, land one exact pull-request head, and `token`. There is no
+//!   arbitrary merge, close, delete, edit, settings, secret or `gh api` passthrough.
 //! - `token` (remote-integrations slice 2) is how git, `gh` and GitHub MCP on the machine push
 //!   and open pull requests: the Mac mints a GitHub App installation token for one repository
 //!   with the permissions asked (from `TOKEN_PERMISSIONS`, at most an hour), with the cmux
@@ -106,7 +106,7 @@ pub struct OwnerPermit {
 pub fn is_read(params: &Value) -> bool {
     !matches!(
         params.get("action").and_then(Value::as_str),
-        Some("token" | "issue" | "comment" | "draft_pr")
+        Some("token" | "issue" | "comment" | "draft_pr" | "pr_create" | "land")
     )
 }
 
@@ -147,6 +147,8 @@ pub enum GithubAction {
     Issue,
     Comment,
     DraftPr,
+    PrCreate,
+    Land,
     Token,
 }
 
@@ -157,6 +159,8 @@ impl GithubAction {
             Self::Issue => "issue",
             Self::Comment => "comment",
             Self::DraftPr => "draft_pr",
+            Self::PrCreate => "pr_create",
+            Self::Land => "land",
             Self::Token => "token",
         }
     }
@@ -179,6 +183,9 @@ pub struct GithubActionParams {
     /// The issue or pull request number of a comment or a pull request read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<u64>,
+    /// The exact 40-character head commit a `land` action may merge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -186,6 +193,13 @@ pub struct GithubActionParams {
     /// The permissions a `token` asks for, by GitHub's names (`TOKEN_PERMISSIONS`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permissions: Option<serde_json::Map<String, Value>>,
+    /// Whether the repository may contain private fleet text. The Mac's configured repository
+    /// list takes precedence when one is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private: Option<bool>,
+    /// Private words that must not be posted to a public repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leak_words: Option<Vec<String>>,
     /// Unix ms, by the machine's clock: when it stops waiting for the answer
     /// ([`deadline_from`]). The lane sets it; the Mac starts nothing that could finish later.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -221,6 +235,17 @@ fn valid_token_permissions(asked: &serde_json::Map<String, Value>) -> bool {
                 _ => false,
             }
         })
+}
+
+const LEAK_WORDS_MAX: usize = 64;
+const LEAK_WORD_MAX: usize = 256;
+
+fn valid_leak_words(words: &[String]) -> bool {
+    !words.is_empty()
+        && words.len() <= LEAK_WORDS_MAX
+        && words
+            .iter()
+            .all(|word| !word.is_empty() && word.len() <= LEAK_WORD_MAX && !word.contains('\0'))
 }
 
 /// The deadline the lane gives an action it sends at `now_ms`.
@@ -292,6 +317,10 @@ fn valid_branch(branch: &str) -> bool {
         && branch.bytes().all(|c| c.is_ascii_graphic() && !b"\\~^?*[".contains(&c))
 }
 
+fn valid_commit(commit: &str) -> bool {
+    commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// Check one request completely, with no I/O. The lane runs it before anything is sent or
 /// recorded (an event row holds only checked strings), and the Mac runs it again: the Mac
 /// trusts nothing the lane sends.
@@ -312,18 +341,23 @@ pub fn validate(r: &GithubActionParams) -> Result<(), RpcError> {
     // Each action takes exactly its own fields, so nothing reaches `gh` that its command ignores.
     let (needs, allows): (&[&str], &[&str]) = match r.action {
         GithubAction::Read => (&[], &["issue"]),
-        GithubAction::Issue => (&["title"], &["body"]),
-        GithubAction::Comment => (&["issue", "body"], &[]),
-        GithubAction::DraftPr => (&["branch", "title"], &["base", "body"]),
+        GithubAction::Issue => (&["title"], &["body", "private", "leakWords"]),
+        GithubAction::Comment => (&["issue", "body"], &["private", "leakWords"]),
+        GithubAction::DraftPr => (&["branch", "title"], &["base", "body", "private", "leakWords"]),
+        GithubAction::PrCreate => (&["branch", "title"], &["base", "body", "private", "leakWords"]),
+        GithubAction::Land => (&["issue", "head"], &[]),
         GithubAction::Token => (&["permissions"], &[]),
     };
     let given = [
         ("branch", r.branch.is_some()),
         ("base", r.base.is_some()),
         ("issue", r.issue.is_some()),
+        ("head", r.head.is_some()),
         ("title", r.title.is_some()),
         ("body", r.body.is_some()),
         ("permissions", r.permissions.is_some()),
+        ("private", r.private.is_some()),
+        ("leakWords", r.leak_words.is_some()),
     ];
     for (field, present) in given {
         if present && !needs.contains(&field) && !allows.contains(&field) {
@@ -336,11 +370,19 @@ pub fn validate(r: &GithubActionParams) -> Result<(), RpcError> {
     if r.issue.is_some_and(|n| !(1..=1_000_000_000).contains(&n)) {
         return Err(invalid("issue must be a positive number"));
     }
+    if r.head.as_deref().is_some_and(|head| !valid_commit(head)) {
+        return Err(invalid("head must be the exact 40-character commit SHA"));
+    }
     if r.permissions.as_ref().is_some_and(|p| !valid_token_permissions(p)) {
         return Err(invalid(
             "permissions must be read or write of contents, pull_requests, issues or workflows, \
              or read of checks, actions, statuses or metadata",
         ));
+    }
+    if r.leak_words.as_deref().is_some_and(|words| !valid_leak_words(words)) {
+        return Err(invalid(format!(
+            "leakWords must contain 1..{LEAK_WORDS_MAX} non-empty words of at most {LEAK_WORD_MAX} bytes without NUL"
+        )));
     }
     bounded_text("title", r.title.as_deref())?;
     bounded_text("body", r.body.as_deref())
@@ -367,6 +409,13 @@ pub fn gh_args(r: &GithubActionParams) -> Vec<String> {
         (GithubAction::Comment, _) => {
             vec!["issue".into(), "comment".into(), n, opt("--body", &r.body)]
         }
+        (GithubAction::Land, _) => vec![
+            "pr".into(),
+            "merge".into(),
+            n,
+            "--squash".into(),
+            opt("--match-head-commit", &r.head),
+        ],
         // A token runs no `gh` (`serve_owner` mints it instead).
         (GithubAction::Token, _) => Vec::new(),
         (GithubAction::DraftPr, _) => vec![
@@ -377,11 +426,25 @@ pub fn gh_args(r: &GithubActionParams) -> Vec<String> {
             opt("--title", &r.title),
             opt("--body", &r.body),
         ],
+        (GithubAction::PrCreate, _) => vec![
+            "pr".into(),
+            "create".into(),
+            opt("--head", &r.branch),
+            opt("--title", &r.title),
+            opt("--body", &r.body),
+        ],
     };
-    if r.action == GithubAction::DraftPr && r.base.is_some() {
+    if matches!(r.action, GithubAction::DraftPr | GithubAction::PrCreate) && r.base.is_some() {
         a.push(opt("--base", &r.base));
     }
-    if matches!(r.action, GithubAction::Issue | GithubAction::Comment | GithubAction::DraftPr) {
+    if matches!(
+        r.action,
+        GithubAction::Issue
+            | GithubAction::Comment
+            | GithubAction::DraftPr
+            | GithubAction::PrCreate
+            | GithubAction::Land
+    ) {
         a.push(repo);
     }
     a
@@ -626,6 +689,46 @@ pub async fn serve_owner(
     if request.action == GithubAction::Token {
         return serve_token(peer, &request, app).await;
     }
+    let owner_args = if matches!(
+        request.action,
+        GithubAction::Issue
+            | GithubAction::Comment
+            | GithubAction::DraftPr
+            | GithubAction::PrCreate
+            | GithubAction::Land
+    ) {
+        let args = gh_args(&request);
+        let mut guard = crate::server::github_write_leaks::Guard {
+            private: request.private.unwrap_or(false),
+            words: request.leak_words.clone().unwrap_or_default(),
+        };
+        if let Some(list) = crate::server::github_write_leaks::private_list() {
+            let repo = crate::server::github_write_leaks::named_repo(&args);
+            guard.private = crate::server::github_write_leaks::is_private(
+                guard.private,
+                repo.as_deref(),
+                Some(&list),
+            );
+        }
+        let mut sessions = vec![peer.to_owned()];
+        if let Some(session) = request.session_id.as_deref() {
+            sessions.push(session.to_owned());
+        }
+        crate::server::github_write_leaks::check(&args, None, &guard, &sessions)?;
+        let target = if crate::server::github_write_pr_target::enabled() {
+            crate::server::github_write_pr_target::check(&args, None).await?
+        } else {
+            crate::server::github_write_pr_target::Target { args, warning: None }
+        };
+        if request.action == GithubAction::Land {
+            crate::server::github_write::check_remote_judge(&target.args).await?;
+        }
+        let caller = format!("{peer}/{}", request.session_id.as_deref().unwrap_or("-"));
+        crate::github_pool::admit_write(&caller, crate::github_pool::write_class_of(&target.args))?;
+        Some(target.args)
+    } else {
+        None
+    };
     let (source, chosen) = crate::github_app_token::choose(&request, app).await;
     let result = match &chosen {
         // Again once the login is chosen (`gh auth status` and a mint take time): `gh` still
@@ -659,7 +762,7 @@ pub async fn serve_owner(
                     Err(e) => Err(e),
                 }
             }
-            Ok(()) => execute(gh_args(&request), login, app).await,
+            Ok(()) => execute(owner_args.unwrap_or_else(|| gh_args(&request)), login, app).await,
             Err(e) => Err(e),
         },
         Err(e) => Err(e.clone()),

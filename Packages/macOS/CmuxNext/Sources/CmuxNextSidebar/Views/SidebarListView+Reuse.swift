@@ -29,6 +29,7 @@ extension SidebarListViewComponents {
     func release(_ view: SidebarRowView) {
         // Invalidate before stopping springs: their completion may still arrive after this view is reused.
         view.reuseGeneration &+= 1
+        if view.closingEnd != nil { geometryPass.foldingRows[ObjectIdentifier(view)] = nil }
         view.closingEnd = nil
         fadingRows[ObjectIdentifier(view)] = nil
         view.clearFoldClip()
@@ -47,6 +48,7 @@ extension SidebarListViewComponents {
     /// A close owns only the lifetime it started in; a calm reload can already have reused its view.
     func finishLeaving(_ view: SidebarRowView, generation: Int) {
         guard view.reuseGeneration == generation else { return }
+        geometryPass.foldingRows[ObjectIdentifier(view)] = nil
         fadingRows[ObjectIdentifier(view)] = nil
         guard !rowViews.values.contains(where: { $0 === view }) else { return }
         recycle(view)

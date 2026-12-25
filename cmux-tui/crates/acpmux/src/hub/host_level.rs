@@ -270,7 +270,9 @@ impl Hub {
         idle: std::time::Duration,
     ) -> std::time::Duration {
         if !self.host_moves(session) {
-            if self.pool_pressure_sleeps(session) {
+            if self.rss_recycle_armed(session) {
+                super::idle::quiet_respawn().min(idle)
+            } else if self.pool_pressure_sleeps(session) {
                 super::pool_pressure::SHED_IDLE.min(idle)
             } else {
                 let base = super::idle_governor::period_for(self.next_event(session), idle);

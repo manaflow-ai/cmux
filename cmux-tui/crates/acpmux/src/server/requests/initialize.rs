@@ -223,6 +223,7 @@ const FEATURES: &[&str] = &[
     crate::hub::MEDIA_READ_FEATURE,
     crate::hub::NATIVE_HISTORY_FEATURE,
     crate::hub::SUBAGENT_TRANSCRIPT_FEATURE,
+    crate::hub::SUBAGENT_TRANSCRIPT_TOOL_USE_FEATURE,
     crate::hub::cancel::PERSON_STOP_FEATURE,
     crate::hub::create_key::FEATURE,
     crate::hub::file_uploads::CHUNKS_FEATURE,
@@ -339,6 +340,14 @@ pub(super) fn initialize(
     }
     // This link carries the v2 list stream (`link_v2.rs`): the one change `peers` makes
     // to what v1 sends a link.
+    if matches!(conn.origin, Origin::Local | Origin::LocalApp)
+        && let Some(features) =
+            reply.pointer_mut("/_meta/acpmux/features").and_then(Value::as_array_mut)
+    {
+        features.push(json!(crate::hub::cancel::TEXT_FEATURE));
+        features.push(json!(crate::hub::cancel::PROMPT_FEATURE));
+        features.push(json!(crate::hub::cancel::STEER_FEATURE));
+    }
     if conn.list_stream
         && let Some(features) =
             reply.pointer_mut("/_meta/acpmux/features").and_then(Value::as_array_mut)
@@ -377,6 +386,17 @@ pub(super) fn initialize(
         && bundled_cli_is_executable(std::path::Path::new(&path))
     {
         reply.set_path(&["_meta", "acpmux", "cliPath"], json!(path));
+    }
+    // Where this daemon's host sender token is, to a local unix client only: a client that runs
+    // with another home (a Chief's shell reaching the app's daemon) or reached the socket by
+    // `ACPMUX_SOCKET` presents this daemon's token, not its own home's (`sender_token::for_daemon`).
+    // The path is no secret; the file is owner-only, and a token from any other origin is dropped
+    // unread.
+    if conn.origin == Origin::Local {
+        reply.set_path(
+            &["_meta", "acpmux", acpmux_client::sender_token::HOME_KEY],
+            json!(crate::config::home()),
+        );
     }
     if matches!(conn.origin, Origin::Local | Origin::LocalApp) {
         hub.mark_local_ready();

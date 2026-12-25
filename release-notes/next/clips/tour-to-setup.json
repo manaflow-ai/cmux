@@ -1,0 +1,15 @@
+{
+  "caption": "Finish the tour, then choose Terminal or Chat in optional setup.",
+  "frameInterval": 0.25,
+  "steps": [
+    { "title": "Open a fresh workspace", "wait": 4 },
+    {
+      "title": "Show the final welcome and open setup",
+      "rpc": { "method": "debug.onboarding", "params": { "action": "immersive", "stage": "finale", "mute": true } },
+      "wait": 6,
+      "clip": true
+    },
+    { "title": "Show the work style options", "wait": 1 }
+  ],
+  "crop": [0.13, 0.12, 0.74, 0.76]
+}

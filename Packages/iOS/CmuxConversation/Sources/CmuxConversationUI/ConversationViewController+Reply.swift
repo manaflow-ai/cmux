@@ -206,18 +206,15 @@ extension ConversationViewController {
         // A reply whose parent is not loaded here (older than the window, or a message this phone
         // never keeps, as Chief's failed-turn notes in a thread) roots its own thread: before I27 the
         // swipe committed and then opened nothing.
-        let rootID = Self.replyRootID(for: message) { self.store.message(id: $0) }
-        openThread(rootID: rootID, replyTo: message, dragOffset: dragOffset, anchorStart: anchorStart)
+        openThread(rootID: message.id, replyTo: message, dragOffset: dragOffset, anchorStart: anchorStart)
     }
 
-    /// The thread a reply to `message` opens: its parent's when that parent is loaded, else its own.
-    static func replyRootID(for message: ConversationMessage, loaded: (String) -> ConversationMessage?) -> String {
-        guard let parent = message.replyToID, loaded(parent) != nil else { return message.id }
-        return parent
-    }
-
+    /// Opens the thread `rootID` is in. It may be a reply itself (a quote or a reply count of a
+    /// reply to a reply): the thread still starts at the message the chain began with.
     func openThread(rootID: String, replyTo: ConversationMessage? = nil, dragOffset: CGFloat = 0, anchorStart: CGRect? = nil) {
-        guard let root = store.message(id: rootID) else { return }
+        guard let opened = store.message(id: rootID) else { return }
+        let root = ConversationRunPlan.loadedThreadRoot(of: opened) { store.message(id: $0) }
+        let rootID = root.id
         // A thread still closing gives way at once.
         replyOverlay?.removeFromSuperview()
         replyTarget = replyTo ?? root
@@ -332,7 +329,7 @@ extension ConversationViewController {
     }
 
     private func threadMessages(rootID: String) -> [ConversationMessage] {
-        store.messages.filter { $0.id == rootID || $0.replyToID == rootID }
+        ConversationRunPlan.threadMessages(rootID: rootID, in: store.messages) { store.message(id: $0) }
     }
 
     /// `followsBottom` false keeps the thread where the reader scrolled it.

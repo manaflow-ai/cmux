@@ -33,7 +33,7 @@ public struct StreamedSimulatorPage: View {
                         RetryButton(action: retry).accessibilityIdentifier("simulator.retry")
                     }
                     .padding(.horizontal, 16).padding(.vertical, 12)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 18))
+                    .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 18))
                 } else {
                     retryStatus(reason)
                 }
@@ -79,7 +79,7 @@ public struct StreamedSimulatorPage: View {
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 14).padding(.vertical, 8)
-            .glassEffect(.regular, in: .capsule)
+            .cmuxMobileGlassEffect(.regular, in: .capsule)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -111,7 +111,7 @@ public struct StreamedSimulatorAccessory: View {
                 .frame(width: 44, height: 44)
         }
         .buttonStyle(.cmuxPressGlass)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .cmuxMobileGlassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(title)
         .accessibilityIdentifier("simulator.\(id)")
     }

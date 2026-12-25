@@ -50,6 +50,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
+
 HERE = Path(__file__).resolve().parent
 
 
@@ -136,12 +139,14 @@ def _read_yaml(path: Path) -> Any:
 
 
 if yaml is not None:
-    class _Loader(yaml.SafeLoader):
+    _BASE_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+    class _Loader(_BASE_SAFE_LOADER):
         pass
     # `on`, `yes`, `no` stay strings, as GitHub reads them.
     _Loader.yaml_implicit_resolvers = {
         k: [(tag, rx) for tag, rx in v if tag != "tag:yaml.org,2002:bool"]
-        for k, v in yaml.SafeLoader.yaml_implicit_resolvers.items()
+        for k, v in _BASE_SAFE_LOADER.yaml_implicit_resolvers.items()
     }
 else:  # pragma: no cover
     _Loader = None
@@ -190,7 +195,7 @@ def _literals(runs_on: Any) -> tuple[str, ...]:
         if "${{" not in t:
             out.append(t.strip())
             continue
-        for expr_text in re.findall(r"\$\{\{(.*?)\}\}", t, re.S):
+        for expr_text in gh_expressions.EXPRESSION.findall(t):
             for alt in _split_or(expr_text):
                 if re.search(r"repository_owner\s*!=|head\.repo\.full_name\s*!=|head\.repo\.fork", alt):
                     continue

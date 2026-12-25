@@ -935,6 +935,25 @@ class SignerTests(unittest.TestCase):
         ents = self.s.entitlements(ext, '7WLXT3NR37', 'dev.cmux.mobile.t.notification-service', 'dev.cmux.mobile.t')
         self.assertEqual(ents['keychain-access-groups'], ['7WLXT3NR37.dev.cmux.mobile.t.push'])
 
+    def test_share_group_only_where_the_profile_grants_it(self):
+        """The Share extension hands files over through group.<app>: signed in when an exact-id profile
+        carries the group, left out under the team wildcard (the extension then says it can't share)."""
+        source = (ROOT / 'cmux-next-ios/ShareExtension/ShareExtension.entitlements').read_text()
+        ents = self.s.entitlements(source, '7WLXT3NR37', 'dev.cmux.mobile.t.share', 'dev.cmux.mobile.t')
+        self.assertNotIn('com.apple.security.application-groups', ents)
+        wild = self.profile()
+        self.assertEqual(self.s.with_share_group(ents, 'CmuxMobileShareExtension.appex', wild, 'dev.cmux.mobile.t'), ents)
+        exact = self.profile(app_id='7WLXT3NR37.dev.cmux.mobile.t.share')
+        exact['Entitlements']['com.apple.security.application-groups'] = ['group.dev.cmux.mobile.t']
+        signed = self.s.with_share_group(ents, 'CmuxMobileShareExtension.appex', exact, 'dev.cmux.mobile.t')
+        self.assertEqual(signed['com.apple.security.application-groups'], ['group.dev.cmux.mobile.t'])
+        self.assertIsNone(self.s.allowed(signed, exact))
+        self.assertIn('app group group.dev.cmux.mobile.t is not in the profile', self.s.allowed(signed, wild))
+        # The notification extensions never take the group from here.
+        self.assertNotIn('com.apple.security.application-groups',
+                         self.s.with_share_group(ents, 'CmuxMobileNotificationContent.appex', exact, 'dev.cmux.mobile.t'))
+        self.assertIn('CmuxMobileShareExtension.appex', self.s.ENTITLEMENTS)
+
     def test_each_bundle_gets_its_own_profile(self):
         with tempfile.TemporaryDirectory() as temp:
             app = Path(temp) / 'CmuxMobileApp.app'
@@ -1241,7 +1260,7 @@ fleet_start_sim; fleet_finish_sim || echo "SIM=$REPORT_SIM"''', {'CMUX_CI': str(
         self.assertIn('not on feat-cmux-next yet', r.stdout)
 
     def test_handoff_mode_takes_one_tag(self):
-        for args, want in ((['handoff'], 'handoff takes one argument, tag=TAG'),
+        for args, want in ((['handoff'], 'handoff takes tag=TAG and optionally nightly=latest|BUILD'),
                            # The shared tag rule (scripts/lib/mobile-attach.sh cmux_attach_validate_dev_tag).
                            (['handoff', 'tag=Bad_Tag'], "'Bad_Tag' is not a canonical tag"),
                            (['handoff', 'tag=bad--tag'], "'bad--tag' is not a canonical tag"),
@@ -1697,6 +1716,8 @@ class MacInstallTests(unittest.TestCase):
 source "{REVIEW}"
 HOME="{home}" SLUG={TAG} SHA={SHA} MAC_JOB=job2 STATE="{state}" TAG_STATE="{root / 'state'}"
 safe_unzip() {{ :; }}
+# ditto is macOS's; on Linux the same copy of one app bundle to a new path is cp -R.
+command -v ditto >/dev/null || ditto() {{ cp -R "$1" "$2"; }}
 mac_py() {{ case "$1" in socket) echo /tmp/s ;; space) echo dev:{TAG} ;; *) return 0 ;; esac; }}
 mac_quit_installed() {{ echo QUIT_CALLED; }}
 if mac_install; then echo OK; else echo "BLOCKED $REPORT_MAC"; fi

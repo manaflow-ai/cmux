@@ -62,15 +62,17 @@ public struct AppSymbolMap: Sendable {
     public init?(data: Data, uuid: UUID) {
         var file = Reader(bytes: [UInt8](data))
         guard let magic = file.take(8), let count = file.uint32() else { return nil }
-        let sharesPrefixes = magic == Array("CMXSYM2\0".utf8)
+        let isLZMA = magic == Array("CMXSYM3\0".utf8)
+        let sharesPrefixes = isLZMA || magic == Array("CMXSYM2\0".utf8)
         guard sharesPrefixes || magic == Array("CMXSYM1\0".utf8) else { return nil }
+        let algorithm: NSData.CompressionAlgorithm = isLZMA ? .lzma : .zlib
         let wanted = withUnsafeBytes(of: uuid.uuid) { Array($0) }
         for _ in 0..<count {
             guard let slice = file.take(16), let size = file.uint32(),
                   let payload = file.take(Int(truncatingIfNeeded: size))
             else { return nil }
             guard slice == wanted else { continue }
-            guard let inflated = try? (Data(payload) as NSData).decompressed(using: .zlib),
+            guard let inflated = try? (Data(payload) as NSData).decompressed(using: algorithm),
                   let table = Self.table(Reader(bytes: [UInt8](inflated as Data)), sharesPrefixes: sharesPrefixes)
             else { return nil }
             offsets = table.offsets

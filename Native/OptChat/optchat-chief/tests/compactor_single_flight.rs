@@ -4,7 +4,7 @@
 //! with the same prefix waits until that response begins, then reads the
 //! entry instead of writing it again. A node with another prefix never waits.
 
-mod common;
+use crate::common;
 
 use std::time::{Duration, Instant};
 

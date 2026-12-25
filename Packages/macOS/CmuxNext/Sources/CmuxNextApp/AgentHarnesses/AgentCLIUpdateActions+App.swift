@@ -1,11 +1,7 @@
-import CmuxNextAgentUpdates
+import CmuxNextAgentUpdates; import CmuxNextDaemon; import CmuxNextDaemonService; import CmuxNextSettings
 
 extension AgentCLIUpdateActions {
-    /// The module captures the owner route; the app supplies its daemons and strings.
-    convenience init(services: AppServices) {
-        self.init(daemons: .init(active: { [weak services] in services?.activeDaemon }, all: { [weak services] in services?.machines.daemons ?? [] },
-                                 machine: { [weak services] in services?.machines.daemon(machine: $0) }),
-                  unsupported: { AgentHarnessStrings.unsupported }, nothingToUpdate: { AgentHarnessStrings.nothingToUpdate },
-                  stillUpdating: AgentHarnessStrings.stillUpdating, localMachine: MachineRegistry.localID)
-    }
+    convenience init(services: AppServices) { self.init(daemons: .init(active: { [weak services] in services?.activeDaemon }, all: { [weak services] in services?.machines.daemons ?? [] }, machine: { [weak services] in services?.machines.daemon(machine: $0) }), unsupported: { AgentHarnessStrings.unsupported }, nothingToUpdate: { AgentHarnessStrings.nothingToUpdate }, stillUpdating: { AgentHarnessStrings.stillUpdating($0) }, personOnlyMessage: { RefusalStrings.personOnlyFromPage }, describeError: RefusalStrings.describe, localMachine: MachineRegistry.localID) }
+    static func toSettings(_ v: CmuxNextDaemon.JSONValue) -> CmuxNextSettings.JSONValue { switch v { case .null: .null; case .bool(let b): .bool(b); case .number(let n): .number(n); case .string(let s): .string(s); case .array(let a): .array(a.map(toSettings)); case .object(let o): .object(o.mapValues(toSettings)) } }
+    static func fromSettings(_ v: CmuxNextSettings.JSONValue) -> CmuxNextDaemon.JSONValue { switch v { case .null: .null; case .bool(let b): .bool(b); case .number(let n): .number(n); case .string(let s): .string(s); case .array(let a): .array(a.map(fromSettings)); case .object(let o): .object(o.mapValues(fromSettings)) } }
 }

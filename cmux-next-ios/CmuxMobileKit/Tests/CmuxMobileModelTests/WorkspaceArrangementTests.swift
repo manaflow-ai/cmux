@@ -411,6 +411,30 @@ import Testing
         #expect(store.workspaces.first { $0.id == "c" }?.sidebarIndex == 2)
     }
 
+    /// Rows with no Mac place (mock data, a Mac that sends none): Move Up swaps the two rows and
+    /// keeps every other row where it was. It used to place only the two, and the list sorts placed
+    /// rows ahead of unplaced ones, so the first row dropped below them.
+    @Test func moveAmongUnplacedRowsKeepsTheOthersInPlace() async {
+        let (store, creator, recorder) = setup()
+        store.workspaces = store.workspaces.map { var ws = $0; ws.sidebarIndex = nil; return ws }
+        let order = store.workspaces
+        creator.move(order[2], by: -1, among: order)
+        func place(_ id: String) -> Int? { store.workspaces.first { $0.id == id }?.sidebarIndex }
+        #expect([place("a"), place("c"), place("b")] == [0, 1, 2])
+        // A second move from the new order never gives two rows one place.
+        let now = order.sorted { (place($0.id) ?? .max) < (place($1.id) ?? .max) }
+        creator.move(now[1], by: -1, among: now)
+        #expect([place("c"), place("a"), place("b")] == [0, 1, 2])
+        await creator.settle()
+        #expect(recorder.calls.count == 2)
+        // A refusal puts every row's place back.
+        recorder.fail = "busy"
+        let last = order.sorted { (place($0.id) ?? .max) < (place($1.id) ?? .max) }
+        creator.move(last[2], by: -1, among: last)
+        await creator.settle()
+        #expect([place("c"), place("a"), place("b")] == [0, 1, 2])
+    }
+
     @Test func iconAndClearName() async {
         let (store, creator, recorder) = setup()
         creator.setIcon(store.workspaces[0], "hammer")

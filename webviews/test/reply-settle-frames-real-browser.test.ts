@@ -1,6 +1,6 @@
 // cmux-web-test-timeout: 300
 // l10n-allow-file: probe.
-// The turn-end fold's arriving reply, read from painted frames in real Chromium: real Web Animations,
+// The turn-end fold's arriving reply, read from painted frames in Chromium and WebKit: real Web Animations,
 // real layout, `getComputedStyle(reply).opacity` and `getBoundingClientRect()` sampled on every
 // requestAnimationFrame (reply-settle-place-browser.test.ts mocks `animate` in JSDOM instead).
 // - cmux#48689 F1: a relayout during the fold (the reply's row placed again, as when a row above it
@@ -14,7 +14,7 @@
 // runs on the settle fallback (180 ms) and nothing else animates.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
-import { chromium, type Browser } from "playwright";
+import { chromium, webkit, type Browser } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 
@@ -27,8 +27,9 @@ type Frame = {
   folding: boolean;
   animations: number;
 };
-type Run = { frames: Frame[]; relayoutAt: number; ms: number; holds: number[] };
+type Run = { frames: Frame[]; relayoutAt: number; ms: number; holds: number[]; heldAtStart: boolean };
 type Stage = {
+  stallBetweenReads?: boolean;
   /** Where the kept row was drawn when the turn ended, and its place after the swap. */
   keptWas: number;
   keptTop: number;
@@ -67,8 +68,8 @@ await requireBrowserLane("reply-settle-frames-real-browser.test.ts", async () =>
   });
 
   /** Stages one turn end on a blank same-origin page and samples every painted frame until it settles. */
-  const run = async (stage: Stage): Promise<Run> => {
-    const page = await browser.newPage({ viewport: { width: 800, height: 900 } });
+  const run = async (stage: Stage, engine = browser): Promise<Run> => {
+    const page = await engine.newPage({ viewport: { width: 800, height: 900 } });
     try {
       const origin = `http://127.0.0.1:${(vite!.httpServer!.address() as { port: number }).port}`;
       // A blank page through Vite's HTML transform, so it carries the React refresh preamble the
@@ -125,6 +126,11 @@ await requireBrowserLane("reply-settle-frames-real-browser.test.ts", async () =>
           const ms = Number.parseFloat(getComputedStyle(thread).getPropertyValue("--cmux-motion-settle")) || 180;
           const fold = playTurnEnd(thread, capture, "chat", thread);
           if (!fold) throw new Error("playTurnEnd played nothing");
+          // A pending play can advance one row before the fold's first frame. Check the real
+          // animations here, before the frame callback can overwrite their start times.
+          const heldAtStart = [...fold.animations].every(
+            (animation: Animation) => animation.playState === "paused" && animation.currentTime === 0,
+          );
           const holds = () =>
             reply
               .getAnimations()
@@ -141,10 +147,18 @@ await requireBrowserLane("reply-settle-frames-real-browser.test.ts", async () =>
                 const rect = node.getBoundingClientRect();
                 return { top: rect.top, bottom: rect.bottom };
               };
+              const keptBox = box(kept);
+              if (stage.stallBetweenReads && keptBelow) {
+                // Simulate work between sampling adjacent rows in one frame, as in the stream replay.
+                const until = performance.now() + 13;
+                while (performance.now() < until) {
+                  // Keep the main thread busy without yielding to another animation frame.
+                }
+              }
               frames.push({
                 t: time - first,
                 reply: { ...box(reply), opacity: Number.parseFloat(getComputedStyle(reply).opacity) },
-                kept: box(kept),
+                kept: keptBox,
                 ...(keptBelow && { keptBelow: box(keptBelow) }),
                 folding: thread.hasAttribute(TURN_END_ATTR),
                 animations: reply.getAnimations().length,
@@ -167,7 +181,7 @@ await requireBrowserLane("reply-settle-frames-real-browser.test.ts", async () =>
             requestAnimationFrame(step);
           });
           settleTurnEnd(thread, fold);
-          return { frames, relayoutAt, ms, holds: seen };
+          return { frames, relayoutAt, ms, holds: seen, heldAtStart };
         },
         { stage, fold: `${base}turnEndFold.ts`, turns: `${base}turns.ts` },
       );
@@ -177,6 +191,38 @@ await requireBrowserLane("reply-settle-frames-real-browser.test.ts", async () =>
   };
 
   const overlap = (a: Box, b: Box) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+
+  const checkRetainedRows = async (engine: Browser, stallBetweenReads: boolean) => {
+    const result = await run(
+      {
+        keptWas: 504,
+        keptTop: 100,
+        keptBelowWas: 555,
+        keptBelowTop: 151,
+        replyTop: 700,
+        relayoutFrame: -1,
+        stallBetweenReads,
+      },
+      engine,
+    );
+    expect(result.heldAtStart).toBe(true);
+    expect(result.frames[0]!.kept.top).toBeCloseTo(504, 0);
+    expect(result.frames.at(-1)!.kept.top).toBeCloseTo(100, 0);
+    for (const frame of result.frames) {
+      expect(frame.keptBelow!.top - frame.kept.top).toBeCloseTo(51, 0);
+    }
+  };
+
+  test("two retained rows wait for the first frame and travel together", () => checkRetainedRows(browser, false));
+
+  test("WebKit keeps retained rows together across a stall within one frame", async () => {
+    const engine = await webkit.launch({ headless: true });
+    try {
+      await checkRetainedRows(engine, true);
+    } finally {
+      await engine.close();
+    }
+  });
 
   test("F1: a relayout that makes a kept row cross the reply holds the reply's ink again", async () => {
     // At the first pass the kept row slides 520 -> 100 and the reply sits at 600: nothing crosses it,

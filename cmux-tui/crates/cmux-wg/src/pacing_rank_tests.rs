@@ -37,12 +37,112 @@ fn tcp(from: u16, to: u16, seq: u32, ack: Option<u32>, payload: usize) -> Vec<u8
     packet
 }
 
+/// The link's ranks with the transfers' share off: the order between ranks alone, which is
+/// what most tests here are about. [`shared`] has the share the link runs with.
 fn ranked() -> Pacer {
+    let mut pacer = shared();
+    pacer.set_transfer_share(0);
+    pacer
+}
+
+/// The link's ranks as it runs them: the weighted ranks keep their share under the strict ones.
+fn shared() -> Pacer {
     let mut pacer = Pacer::default();
     pacer.set_port_rank(CHAT, 40);
     pacer.set_port_rank(BODY, 200);
     pacer.set_port_rank(LIST, 50);
     pacer
+}
+
+/// One packet leaves each millisecond for `ms` milliseconds while the stream to `busy` always
+/// has twenty packets waiting: how many data packets each port sent.
+fn pour(pacer: &mut Pacer, busy: u16, ms: u64) -> std::collections::HashMap<u16, u64> {
+    let start = Instant::now();
+    let mut sent = std::collections::HashMap::new();
+    let mut next = 0;
+    for at in 0..ms {
+        let now = start + Duration::from_millis(at);
+        let more = if at == 0 { 21 } else { 1 };
+        push(pacer, busy, next, next + more, now);
+        next += more;
+        let (port, _) = pop_data(pacer, now).expect("something leaves each millisecond");
+        *sent.entry(port).or_default() += 1;
+    }
+    sent
+}
+
+fn of(sent: &std::collections::HashMap<u16, u64>, port: u16) -> u64 {
+    sent.get(&port).copied().unwrap_or(0)
+}
+
+/// Media and files are weighted, not strictly last (Aziz, 2026-12-14): under an open chat that
+/// never stops sending, a transfer keeps about a twentieth of the bytes for ten seconds. With
+/// the starve rule alone it had 40 packets of 10,000 (one each [`STARVE_AFTER`]).
+#[test]
+fn a_transfer_under_a_saturated_open_chat_keeps_a_twentieth() {
+    let mut pacer = shared();
+    push(&mut pacer, BODY, 0, 2000, Instant::now());
+    let sent = pour(&mut pacer, CHAT, 10_000);
+    let body = of(&sent, BODY);
+    assert!((450..=550).contains(&body), "the transfer sent {body} of 10000 packets: {sent:?}");
+    assert_eq!(of(&sent, CHAT) + body, 10_000);
+}
+
+/// Two weighted streams under the open chat split the share by weight: the unranked one two
+/// packets for each of the transfer's, a twentieth between them.
+#[test]
+fn weighted_ranks_split_the_share_under_a_strict_rank_by_weight() {
+    let mut pacer = shared();
+    let start = Instant::now();
+    push(&mut pacer, BODY, 0, 1000, start);
+    push(&mut pacer, PLAIN, 0, 1000, start);
+    let sent = pour(&mut pacer, CHAT, 10_000);
+    let (body, plain) = (of(&sent, BODY), of(&sent, PLAIN));
+    assert!((450..=550).contains(&(body + plain)), "{sent:?}");
+    assert!((body * 17..=body * 23).contains(&(plain * 10)), "{sent:?}");
+}
+
+/// The list's floor is of the whole link (Aziz, 2026-12-14: at least 20 % under a busy tab on
+/// screen): with a transfer waiting too, its share comes out of the open chat's part, not the
+/// list's. Chat, list and transfer all busy split 75 / 20 / 5. Shares are banked in whole
+/// packets, so a count may be one packet short of its share at any moment.
+#[test]
+fn with_a_transfer_active_the_list_still_keeps_a_fifth_of_the_link() {
+    let mut pacer = shared();
+    let start = Instant::now();
+    push(&mut pacer, LIST, 0, 2500, start);
+    push(&mut pacer, BODY, 0, 1000, start);
+    let sent = pour(&mut pacer, CHAT, 10_000);
+    let (list, body, chat) = (of(&sent, LIST), of(&sent, BODY), of(&sent, CHAT));
+    assert_eq!(list + body + chat, 10_000);
+    assert!(list + 1 >= 2000, "the list sent {list} of 10000, under a fifth: {sent:?}");
+    assert!(list <= 2040, "the list sent {list} of 10000: {sent:?}");
+    assert!((495..=520).contains(&body), "the transfer sent {body} of 10000: {sent:?}");
+    assert!((7440..=7510).contains(&chat), "the open chat sent {chat} of 10000: {sent:?}");
+}
+
+/// Keys are first outright: while the input rank has a backlog the weighted ranks get the
+/// starve rule's packet and no share.
+#[test]
+fn under_the_input_rank_a_transfer_has_the_starve_rule_alone() {
+    let mut pacer = shared();
+    pacer.set_port_rank(INPUT, 25);
+    push(&mut pacer, BODY, 0, 1000, Instant::now());
+    let sent = pour(&mut pacer, INPUT, 4000);
+    let window = u64::try_from(STARVE_AFTER.as_millis()).unwrap();
+    let body = of(&sent, BODY);
+    assert!((4000 / window - 1..=4000 / window + 1).contains(&body), "{sent:?}");
+}
+
+/// With the share off a transfer under the open chat has the starve rule alone, as before.
+#[test]
+fn with_the_share_off_a_transfer_has_the_starve_rule_alone() {
+    let mut pacer = ranked();
+    push(&mut pacer, BODY, 0, 1000, Instant::now());
+    let sent = pour(&mut pacer, CHAT, 4000);
+    let window = u64::try_from(STARVE_AFTER.as_millis()).unwrap();
+    let body = of(&sent, BODY);
+    assert!((4000 / window - 1..=4000 / window + 1).contains(&body), "{sent:?}");
 }
 
 /// Queue data segments number `from` up to `to` (not included) of the stream to `port`.
@@ -558,4 +658,22 @@ fn a_tab_on_screen_between_two_bursts_holds_nothing() {
         push(&mut pacer, waiting, 0, 100, gap);
         assert_eq!(pop_data(&mut pacer, gap).map(|(port, _)| port), Some(waiting));
     }
+}
+
+/// The repair log names the connection the delay window holds: its window, what it has on
+/// the wire and what waits behind it. With nothing queued there is none.
+#[test]
+fn the_connection_held_by_its_window_is_named_with_its_window_and_flight() {
+    let start = Instant::now();
+    let mut pacer = ranked();
+    assert_eq!(pacer.held_most(), None);
+    first_window(&mut pacer, BODY, start);
+    assert_eq!(pacer.held_most(), None, "all of it left: nothing is held");
+    push(&mut pacer, BODY, 10, 110, start);
+    while pop_data(&mut pacer, start).is_some() {}
+    let (window, flight, queued) = pacer.held_most().expect("the window holds the rest");
+    assert!(queued > 0, "{queued} segments wait");
+    assert!(flight <= window, "{flight} bytes on the wire within a window of {window}");
+    let waiting = u32::try_from(queued).unwrap() * SEGMENT;
+    assert_eq!(flight + waiting, 110 * SEGMENT, "what left is on the wire, the rest waits");
 }

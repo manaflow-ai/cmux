@@ -7,7 +7,6 @@
 :root {
   --hl-r: calc(var(--cmux-button-radius, 6px) + 2px);
   --ds-radius-card: var(--hl-r);
-  --ds-radius-composer: var(--hl-r);
   --ds-radius-popup: var(--hl-r);
   --ds-radius-lg: var(--hl-r);
   --ds-radius-md: var(--cmux-button-radius, 6px);

@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextCompat
+import CmuxNextTestSupport
 import Testing
 
 /// The debug and perf verbs that synthesize a scroll (`debug.sidebar_wheel`, `debug.mouse {scroll}`,
@@ -7,7 +8,7 @@ import Testing
 /// skip the application's `sendEvent`: no local event monitor saw a bench's scroll, so whatever the app does or holds
 /// back while a person scrolls did not happen in the run a bench timed, and the view read a screen point as the
 /// event's place in its window. ``SyntheticInput/send(_:addressedTo:)`` is the one way in they share now.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct SyntheticInputSendTests {
     private final class Recorder: NSView {
         var scrolls: [NSPoint] = []

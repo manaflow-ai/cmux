@@ -1,6 +1,7 @@
 // Page-owned repeating work: a hidden page owns no timer, and the last subscriber releases
 // both the timer and its visibility listener. Diagnostics count allocated timers, not callbacks.
 import { useEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 type Clock = { name: string; running: boolean; subscribers: () => number; document?: Document };
 const clocks = new Set<Clock>();
@@ -35,7 +36,7 @@ export function visibleInterval(
     clock.running = false;
   };
   const schedule = () => {
-    if (stopped || doc?.visibilityState === "hidden") return;
+    if (stopped || isPageHidden(doc)) return;
     const delay = typeof every === "function" ? every() : every;
     if (delay === null || !Number.isFinite(delay)) return;
     clock.running = true;
@@ -43,7 +44,7 @@ export function visibleInterval(
       () => {
         timer = undefined;
         clock.running = false;
-        if (stopped || doc?.visibilityState === "hidden") return;
+        if (stopped || isPageHidden(doc)) return;
         tick();
         schedule();
       },
@@ -52,17 +53,17 @@ export function visibleInterval(
   };
   const sync = () => {
     clear();
-    if (stopped || doc?.visibilityState === "hidden") return;
+    if (stopped || isPageHidden(doc)) return;
     options.onShow?.();
     schedule();
   };
   clocks.add(clock);
-  doc?.addEventListener("visibilitychange", sync);
+  const stopVisibility = onPageVisibilityChange(() => sync(), doc);
   sync();
   return () => {
     stopped = true;
     clear();
-    doc?.removeEventListener("visibilitychange", sync);
+    stopVisibility();
     clocks.delete(clock);
   };
 }
@@ -87,7 +88,7 @@ function sharedClock(name: string, every: number, aligned = false) {
       at = Date.now();
       stop = visibleInterval(name, tick, every, { onShow: tick, aligned, subscribers: () => listeners.size });
     }
-    if (pageDocument()?.visibilityState !== "hidden") notify(at ?? Date.now());
+    if (!isPageHidden(pageDocument())) notify(at ?? Date.now());
     return () => {
       listeners.delete(notify);
       if (listeners.size === 0) {
@@ -98,7 +99,7 @@ function sharedClock(name: string, every: number, aligned = false) {
     };
   };
   /** The clock's last sample while it has listeners on a shown page, else undefined. */
-  const sample = () => (listeners.size > 0 && pageDocument()?.visibilityState !== "hidden" ? at : undefined);
+  const sample = () => (listeners.size > 0 && !isPageHidden(pageDocument()) ? at : undefined);
   return Object.assign(subscribe, { sample });
 }
 
@@ -144,7 +145,7 @@ export function subscribePageDeadline(notify: () => void, next: () => number): (
   deadlines.add(label);
   // A timer that already fires at or before this label's change covers it; a hidden page's sets
   // its deadline from every label when the page shows.
-  if (!stopDeadlines || (label.at < deadlineDue && pageDocument()?.visibilityState !== "hidden")) scheduleDeadlines();
+  if (!stopDeadlines || (label.at < deadlineDue && !isPageHidden(pageDocument()))) scheduleDeadlines();
   return () => {
     if (!deadlines.delete(label)) return;
     if (deadlines.size === 0) scheduleDeadlines();

@@ -77,10 +77,13 @@ const drawn = (agentFamily: string, open: ReadonlySet<string> = new Set(), rows 
 const ids = (rows: readonly AcpmuxRow[]) => rows.map((row) => row.id);
 
 test("the table is the one place a family's fold is named", () => {
-  expect(Object.keys(TURN_FOLD_STYLES).sort()).toEqual(["claude", "codex", "gemini", "muse"]);
+  expect(Object.keys(TURN_FOLD_STYLES).sort()).toEqual(["agy", "antigravity", "claude", "codex", "gemini", "muse"]);
   // Variants share their agent's row, and an unknown family folds as Codex does.
   expect(turnFoldStyle("claude-sr2")).toBe(TURN_FOLD_STYLES.claude!);
   expect(turnFoldStyle("muse-code")).toBe(TURN_FOLD_STYLES.muse!);
+  expect(turnFoldStyle("antigravity")).toBe(TURN_FOLD_STYLES.antigravity!);
+  expect(turnFoldStyle("antigravity-pro")).toBe(TURN_FOLD_STYLES.antigravity!);
+  expect(turnFoldStyle("agy")).toBe(TURN_FOLD_STYLES.agy!);
   expect(turnFoldStyle("opencode")).toBe(TURN_FOLD_STYLES.codex!);
   expect(turnFoldStyle(undefined)).toBe(TURN_FOLD_STYLES.codex!);
   // Claude folds a whole turn unless the in-place arm is on; no other family has that arm.

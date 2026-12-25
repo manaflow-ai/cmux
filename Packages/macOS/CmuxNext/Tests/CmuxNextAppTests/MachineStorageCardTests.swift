@@ -49,6 +49,21 @@ import Testing
         #expect(spec.cancelButton?.id == MachineStorageCard.doneID)
     }
 
+    @Test func reportShowsStoreUsageAndRefusedWorktrees() throws {
+        let reply = try JSONDecoder().decode(WorktreeCareReportReply.self, from: Self.fixture())
+        var state = MachineStorageState()
+        state.measured(reply)
+        let spec = MachineStorageCard.spec(state)
+        #expect(reply.report.store?.cap == 21_474_836_480)
+        #expect(reply.report.store?.used == 6_442_450_944)
+        #expect(reply.report.refused?.count == 2)
+        #expect(spec.lines.contains(Self.line(MachineStorageStrings.store,
+                                               MachineStorageStrings.storeUsage(
+                                                   MachineStorageCard.bytes(6_442_450_944),
+                                                   of: MachineStorageCard.bytes(21_474_836_480)))))
+        #expect(spec.lines.contains(Self.line(MachineStorageStrings.refused, 2.formatted())))
+    }
+
     /// No pass that acted since the daemon started (`last: null`) and automatic cleanup off: the
     /// card says so rather than leaving the lines out.
     @Test func noLastPassAndAutomaticOffAreSaid() throws {

@@ -1,6 +1,6 @@
 #if canImport(CoreGraphics)
 public import CoreGraphics
-public import Darwin
+import Darwin
 
 /// SECURITY: the windows cmux's own screen captures leave out (screen sharing, `cmux rd serve`, its screen
 /// recorders): every on-screen window of a process with `NSWindow.sharingType = .none`, such as the join

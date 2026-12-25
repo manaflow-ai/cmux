@@ -50,8 +50,14 @@ export class StreamReveal {
   /// Frame time with long gaps clamped, so a pause does not make the backlog overdue.
   private clock = 0;
   private lastArrival: number | undefined;
-  private arrivals: [number, number][] = [];
-  private gaps: number[] = [];
+  private arrivalTimes: number[] = [];
+  private arrivalCounts: number[] = [];
+  private arrivalHead = 0;
+  private arrivalSum = 0;
+  private gapRing: number[] = [];
+  private gapHead = 0;
+  private gapCount = 0;
+  private cachedLagMs: number | undefined;
   private smoothedRate = 0;
   private drainUntil: number | undefined;
   /// The arrival rate while the stream last flowed: a stall empties the rate window, so a delta
@@ -86,8 +92,14 @@ export class StreamReveal {
     this.received = text.length;
     this.lastFrame = undefined;
     this.lastArrival = undefined;
-    this.arrivals = [];
-    this.gaps = [];
+    this.arrivalTimes = [];
+    this.arrivalCounts = [];
+    this.arrivalHead = 0;
+    this.arrivalSum = 0;
+    this.gapRing = [];
+    this.gapHead = 0;
+    this.gapCount = 0;
+    this.cachedLagMs = undefined;
     this.drainUntil = undefined;
     this.flowRate = 0;
     this.resumed = false;
@@ -122,6 +134,12 @@ export class StreamReveal {
     return StreamReveal.cut(text, Math.floor(this.shown));
   }
 
+  private pushArrival(time: number, chars: number): void {
+    this.arrivalTimes.push(time);
+    this.arrivalCounts.push(chars);
+    this.arrivalSum += chars;
+  }
+
   private arrived(time: number, chars: number): void {
     if (this.lastArrival !== undefined && time - this.lastArrival > StreamReveal.stallMs) {
       // The stream resumes after a stall: a fresh deadline for the new backlog. The gap itself is
@@ -129,30 +147,62 @@ export class StreamReveal {
       this.resumed = true;
       this.drainUntil = undefined;
       this.lastArrival = time;
-      this.arrivals.push([time, chars]);
+      this.pushArrival(time, chars);
       return;
     }
     if (this.resumed) this.drainUntil = undefined;
     if (this.lastArrival !== undefined) {
-      this.gaps.push(time - this.lastArrival);
-      if (this.gaps.length > GAP_SAMPLES) this.gaps.shift();
+      const gap = time - this.lastArrival;
+      if (this.gapCount < GAP_SAMPLES) {
+        this.gapRing.push(gap);
+        this.gapCount += 1;
+      } else {
+        this.gapRing[this.gapHead] = gap;
+        this.gapHead = this.gapHead + 1 === GAP_SAMPLES ? 0 : this.gapHead + 1;
+      }
+      this.cachedLagMs = undefined;
     }
     this.lastArrival = time;
-    this.arrivals.push([time, chars]);
+    this.pushArrival(time, chars);
   }
 
   /// The lag the reveal aims for, from the recent gaps between deltas.
   private lagMs(): number {
-    if (this.gaps.length < 3) return 120;
-    const sorted = [...this.gaps].sort((a, b) => a - b);
+    if (this.cachedLagMs !== undefined) return this.cachedLagMs;
+    if (this.gapCount < 3) return 120;
+    const sorted = this.gapRing.slice();
+    sorted.sort((a, b) => a - b);
     const p90 = sorted[Math.min(sorted.length - 1, Math.round((sorted.length - 1) * 0.9))]!;
-    return Math.min(StreamReveal.maxLagMs, Math.max(StreamReveal.minLagMs, p90 * StreamReveal.gapFactor));
+    const lag = Math.min(StreamReveal.maxLagMs, Math.max(StreamReveal.minLagMs, p90 * StreamReveal.gapFactor));
+    this.cachedLagMs = lag;
+    return lag;
   }
 
   private rate(time: number): number {
-    while (this.arrivals.length && this.arrivals[0]![0] < time - StreamReveal.rateWindowMs) this.arrivals.shift();
-    const chars = this.arrivals.reduce((sum, [, count]) => sum + count, 0);
-    const instant = (chars / StreamReveal.rateWindowMs) * 1000;
+    const cutoff = time - StreamReveal.rateWindowMs;
+    const times = this.arrivalTimes;
+    const counts = this.arrivalCounts;
+    let head = this.arrivalHead;
+    const len = times.length;
+    while (head < len && times[head]! < cutoff) {
+      this.arrivalSum -= counts[head]!;
+      head += 1;
+    }
+    if (head === len) {
+      if (len > 0) {
+        this.arrivalTimes = [];
+        this.arrivalCounts = [];
+        this.arrivalHead = 0;
+        this.arrivalSum = 0;
+      }
+    } else if (head >= 64 && head * 2 >= len) {
+      this.arrivalTimes = times.slice(head);
+      this.arrivalCounts = counts.slice(head);
+      this.arrivalHead = 0;
+    } else {
+      this.arrivalHead = head;
+    }
+    const instant = (this.arrivalSum / StreamReveal.rateWindowMs) * 1000;
     // Smoothed, so one burst does not double the speed for a frame.
     this.smoothedRate = this.smoothedRate === 0 ? instant : this.smoothedRate * 0.9 + instant * 0.1;
     return Math.max(this.smoothedRate, StreamReveal.minCharsPerSecond);
@@ -196,8 +246,28 @@ export class StreamReveal {
   }
 }
 
+/// Non-ASCII whitespace fallback (ASCII handled inline by code-unit range).
+const UNICODE_SPACE = /\s/;
+
+function isSpaceAt(text: string, index: number): boolean {
+  const c = text.charCodeAt(index);
+  if (c < 128) return c === 32 || (c >= 9 && c <= 13);
+  return UNICODE_SPACE.test(text[index]!);
+}
+
 /// Han, kana, Hangul and full-width punctuation: scripts that write no spaces between words.
-const CJK = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/;
+/// Exact BMP code-unit range equivalent of `/[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/`.
+function isCjkCode(c: number): boolean {
+  if (c < 0x3000) return false;
+  return (
+    c <= 0x30ff ||
+    (c >= 0x3400 && c <= 0x4dbf) ||
+    (c >= 0x4e00 && c <= 0x9fff) ||
+    (c >= 0xac00 && c <= 0xd7af) ||
+    (c >= 0xf900 && c <= 0xfaff) ||
+    (c >= 0xff00 && c <= 0xffef)
+  );
+}
 
 /// A word longer than this (a URL, a hash) shows as it arrives instead of waiting for its end.
 export const LONG_WORD_CHARS = 48;
@@ -207,19 +277,44 @@ export const LONG_WORD_CHARS = 48;
 /// word at a time and nothing trails the last word. `raw` is the reveal's length; `shown` what
 /// already shows (the result never shrinks it); `done` once the stream ended, when all of it shows.
 export function wordEdge(text: string, raw: number, done: boolean, shown: number): number {
-  const limit = Math.min(raw, text.length);
-  if (done && limit >= text.length) return text.length;
+  const len = text.length;
+  const limit = Math.min(raw, len);
+  if (done && limit >= len) return len;
   let end = limit;
   // The word ending at `end` is whole when what follows it has arrived and is a space. Chinese,
   // Japanese and Korean put no spaces between words: each of their characters is whole.
-  const whole = (at: number) =>
-    (at < text.length && /\s/.test(text[at]!) && !/\s/.test(text[at - 1]!)) ||
-    CJK.test(text[at - 1]!) ||
-    (at < text.length && CJK.test(text[at]!));
   // Measured from the word's start, not from what shows: once part of a long word shows, the
   // rest grows as it arrives. Past LONG_WORD_CHARS the answer is known, so a run with no space in
   // it (a data URL, a minified line) costs at most that many steps a frame.
-  while (end > 0 && limit - end <= LONG_WORD_CHARS && !whole(end)) end -= 1;
-  if (limit - end > LONG_WORD_CHARS) return limit;
-  return Math.max(end, Math.min(shown, text.length));
+  const floor = Math.max(0, limit - LONG_WORD_CHARS);
+  while (end > floor) {
+    const prevCode = text.charCodeAt(end - 1);
+    if (isCjkCode(prevCode)) break;
+    if (end < len) {
+      const nextCode = text.charCodeAt(end);
+      if (isCjkCode(nextCode)) break;
+      const nextSpace = nextCode < 128 ? nextCode === 32 || (nextCode >= 9 && nextCode <= 13) : isSpaceAt(text, end);
+      if (nextSpace) {
+        const prevSpace =
+          prevCode < 128 ? prevCode === 32 || (prevCode >= 9 && prevCode <= 13) : isSpaceAt(text, end - 1);
+        if (!prevSpace) break;
+      }
+    }
+    end -= 1;
+  }
+  if (end === floor && limit - end === LONG_WORD_CHARS && end > 0) {
+    // Check boundary at `end` itself (matches `while (end > 0 && limit - end <= LONG_WORD_CHARS && !whole(end))`).
+    const prevCode = text.charCodeAt(end - 1);
+    let isWhole = isCjkCode(prevCode);
+    if (!isWhole && end < len) {
+      const nextCode = text.charCodeAt(end);
+      if (isCjkCode(nextCode)) {
+        isWhole = true;
+      } else if (isSpaceAt(text, end) && !isSpaceAt(text, end - 1)) {
+        isWhole = true;
+      }
+    }
+    if (!isWhole) return limit;
+  }
+  return Math.max(end, Math.min(shown, len));
 }

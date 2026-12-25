@@ -21,6 +21,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runs_on_labels  # noqa: E402
@@ -35,7 +41,7 @@ NAMESPACE = re.compile(r"nscloud-")
 def secret_jobs():
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
         text = path.read_text()
-        doc = yaml.safe_load(text)
+        doc = _safe_load_yaml(text)
         for name, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict) or "runs-on" not in job:
                 continue
@@ -46,7 +52,7 @@ def secret_jobs():
 
 def need_secret_jobs():
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-        doc = yaml.safe_load(path.read_text())
+        doc = _safe_load_yaml(path.read_text())
         for name, job in (doc.get("jobs") or {}).items():
             if isinstance(job, dict) and "cmux-need-secret" in str(job.get("runs-on", "")):
                 yield path.name, name, str(job["runs-on"])

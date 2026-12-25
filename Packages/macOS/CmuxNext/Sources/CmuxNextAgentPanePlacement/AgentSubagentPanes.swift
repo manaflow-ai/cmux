@@ -44,6 +44,7 @@ public final class AgentSubagentPanes {
     public init() {}
 
     private static var sessions: [String: AgentSubagentPanes] = [:]
+    private var dropped = false
 
     /// The tracker identified by `id` (the app scopes this to the acpmux session and source chat).
     public static func session(_ id: String) -> AgentSubagentPanes {
@@ -51,6 +52,18 @@ public final class AgentSubagentPanes {
         let panes = AgentSubagentPanes()
         sessions[id] = panes
         return panes
+    }
+
+    /// Drops trackers owned by source chat tab `source` when that chat tab closes.
+    /// A tracker with an open in flight is marked dropped and removed once its final open settles.
+    public static func drop(source: String) {
+        for (key, panes) in sessions where panes.source == source {
+            if panes.opening == nil, panes.queue.isEmpty {
+                sessions[key] = nil
+            } else {
+                panes.dropped = true
+            }
+        }
     }
 
     /// The open tab of subagent `agent`; `isOpen` says whether a tab key still exists.
@@ -106,6 +119,9 @@ public final class AgentSubagentPanes {
             stopWatching?()
             stopWatching = nil
         }
+        if dropped, request == nil, opening == nil, queue.isEmpty {
+            Self.sessions = Self.sessions.filter { $0.value !== self }
+        }
         return request
     }
 
@@ -156,13 +172,11 @@ public final class AgentSubagentPanes {
     /// subagent this chat already showed, and hands its turn to the next waiting request. False when nothing opened.
     public func open(_ agent: String, focus: Bool, asked: Bool? = nil, chat: String, hooks: Hooks) -> Bool {
         if let open = tab(for: agent, isOpen: hooks.isOpen) {
-            // The person's open shows the subagent in its tab, not only that tab: its page may show the chat by now
-            // (Escape, a page built again), and a focus alone left the click looking like it did nothing (Leo,
-            // 2026-12-08: "me clicking the subagent does not show it"). An open nobody asked for leaves the tab alone.
-            if focus {
-                hooks.reveal(open, Self.reveal(agent))
-                hooks.focus(open, false)
-            }
+            // Every open shows the subagent in its tab, not only that tab: its page may show the chat by now (Escape,
+            // a page built again), and a focus alone left the click looking like it did nothing (Leo, 2026-12-08: "me
+            // clicking the subagent does not show it"). Only the person's open (`focus`) also moves focus there.
+            hooks.reveal(open, Self.reveal(agent))
+            if focus { hooks.focus(open, false) }
             return true
         }
         let asked = asked ?? focus

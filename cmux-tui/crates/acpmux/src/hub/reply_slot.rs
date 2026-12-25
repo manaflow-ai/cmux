@@ -227,7 +227,7 @@ fn answer(fold: &ReplyFold, count: usize) -> Vec<String> {
 /// The newest of `replies` (oldest first) whose JSON fits in `budget` bytes; the newest one
 /// always, cut to fit.
 fn within_budget(mut replies: Vec<String>, budget: usize) -> Vec<String> {
-    let json_len = |r: &str| serde_json::to_string(r).map_or(r.len(), |s| s.len()) + 1;
+    let json_len = |r: &str| super::page_bytes::string_bytes(r) + 1;
     // The array's brackets; each reply counts its comma.
     let mut used = 2;
     let mut keep = 0;

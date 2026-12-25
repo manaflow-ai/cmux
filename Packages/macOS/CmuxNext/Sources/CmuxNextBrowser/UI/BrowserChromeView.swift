@@ -1,7 +1,6 @@
-public import AppKit
+public import AppKit; public import CmuxNextBrowserCore; public import CmuxNextWakeups
 public import CmuxNextDesign
 import CmuxNextIcons
-import CmuxNextPages
 
 /// A browser pane: toolbar, progress line, and tab content with find/prompt/error overlays.
 public final class BrowserChromeView: NSView {
@@ -12,7 +11,7 @@ public final class BrowserChromeView: NSView {
 
     public let addressBar: AddressBarView
     /// Page Info, made when it first opens (`pageInfo`), and its command route (the App's registry).
-    var pageInfoIfMade: PageInfoController?
+    var pageInfoIfMade: PageInfoController?; public var makePageInfoWebContent: (@MainActor (BrowserChromeWebPage) -> (any BrowserChromeWebContent)?)?
     public var pageInfoCommandRouter: ((PageInfoCommand) -> Bool)? { didSet { pageInfoIfMade?.commandRouter = pageInfoCommandRouter } }
 
     /// Which part of the chrome holds a responder view.
@@ -349,10 +348,10 @@ public final class BrowserChromeView: NSView {
             contentContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
         pageBars.onCloseFind = { [weak self] in self?.hideFindBar() }
-        // Re-read when an observed token changes (the flush corner's value among them).
+        // Re-read when an observed token changes (the flush corner's value among them). `render()` alone syncs the site's
+        // color: read here, the tab's state would repaint the whole toolbar on every title and history change.
         density.update { [weak self] in
             guard let self else { return }
-            syncToolbarChromeTheme(animated: false)
             updateColors()
             // A New Tab page places its hosted omnibar row from `toolbarRowHeight`, so ask it to re-lay out on density changes.
             (superview as? NewTabOmnibarRow)?.superview?.needsLayout = true
@@ -436,6 +435,13 @@ public final class BrowserChromeView: NSView {
             self?.updateOcclusion()
         }
         linkStatusObservation = ObservationLoop { [weak self] in self?.renderLinkStatus() }
+        bindProgressLine()
+    }
+
+    /// The load progress line follows `tab` (`ProgressLineView.bind`): on attach, and when the same tab comes back
+    /// from a wait for a new tab.
+    func bindProgressLine() {
+        progressLine.bind(tab: tab, design: design) { [weak self] in self?.isAwaitingTab ?? true }
     }
 
     /// Permission prompts in the bar; JavaScript dialogs as cmux dialogs on this tab.
@@ -450,7 +456,8 @@ public final class BrowserChromeView: NSView {
     }
 
     func render() {
-        guard !isAwaitingTab else { return }; let state = tab.state
+        // The tab's state is read before the wait check, so the render loop stays armed through a wait for a new tab.
+        let state = tab.state; guard !isAwaitingTab else { return }
         backButton.isEnabled = state.canGoBack; forwardButton.isEnabled = state.canGoForward
         reloadButton.isEnabled = !hosted.rowField.isNewTabRow
 
@@ -461,8 +468,6 @@ public final class BrowserChromeView: NSView {
         }
         let shown = updateAddress(for: state)
         BrowserWakingAddress.syncTrailingControls(on: self, shown: shown)
-        // Off by default (`browser.showLoadingBar`): Stop is the loading cue; the line stays hidden.
-        progressLine.set(progress: state.progress, visible: loading && design.browserShowsLoadingBar)
 
         pageStatus.render(state)
 

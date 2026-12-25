@@ -84,7 +84,7 @@ extension CEFPaneHost {
             } else {
                 return
             }
-            self.runtime.shim?.loadURL(browser, targetURL)
+            CEFTabNavigationOrder.loadAdopted(tab, browser: browser, url: targetURL)
             // A user navigation deferred while the placeholder was frozen is already the user's
             // own load. Do not let the generic safety net replay it after thaw.
             if let deferredURL, !deferredURL.isEmpty { return }

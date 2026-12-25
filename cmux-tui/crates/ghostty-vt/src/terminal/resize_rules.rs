@@ -33,6 +33,15 @@ pub(super) fn configure(raw: sys::GhosttyTerminal) -> Result<()> {
     // The pull of a grow stops at the last shell prompt row (OSC 133). A
     // terminal built again from a replay has no such row until the next
     // prompt, and pulls as upstream does with the cursor on the last row.
+    //
+    // The same option covers a change of the column count, once the program
+    // showed that it repaints from the top row (a whole picture after a
+    // resize that reached row 0): each row of the screen then stays one row,
+    // cut at a narrower width, and the program's repaint lays it out again.
+    // Without it each narrower width wrapped the wide rows, the top rows of
+    // the picture became scrollback, and the repaint showed them again (one
+    // more copy per width step). The terminal learns this from the bytes it
+    // parses; a shell prompt (OSC 133) ends it.
     check(unsafe {
         sys::ghostty_terminal_set(
             raw,

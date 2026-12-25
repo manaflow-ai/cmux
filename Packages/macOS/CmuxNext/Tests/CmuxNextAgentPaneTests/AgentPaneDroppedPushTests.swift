@@ -140,4 +140,23 @@ struct AgentPaneDroppedPushTests {
         ]))
         #expect((reply["error"] as? [String: Any])?["code"] as? String == "unsupported")
     }
+
+    @Test func aPastedFilePushesLocalPathsAndRemotePutTokens() throws {
+        let paths = AgentPaneDroppedPaths()
+        paths.stash([], kind: .paste)
+        #expect(paths.pushed(local: true, kind: .paste) == nil)
+        #expect(paths.pushed(local: false, kind: .paste) == nil)
+
+        let url = URL(fileURLWithPath: "/Users/you/pasted-video.mov")
+        paths.stash([url], kind: .paste)
+        let localItem = try #require(Self.items(paths.pushed(local: true, kind: .paste)).first)
+        #expect(localItem["path"] as? String == "/Users/you/pasted-video.mov")
+        #expect(localItem["token"] == nil)
+
+        let remoteItem = try #require(Self.items(paths.pushed(local: false, kind: .paste)).first)
+        let token = try #require(remoteItem["token"] as? String)
+        #expect(AgentPaneDroppedPaths.isPutToken(token))
+        #expect(paths.takePut(token, name: "pasted-video.mov")?.path == "/Users/you/pasted-video.mov")
+        #expect(paths.takePut(token, name: "pasted-video.mov") == nil)
+    }
 }

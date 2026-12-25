@@ -15,6 +15,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/**/*.rs",
   "cmux-tui/crates/acpmux-*/src/**/*.rs",
   "cmux-tui/crates/cmux-wallpaper/src/**/*.rs",
+  "cmux-tui/crates/cmux-wallpaper-signature/src/**/*.rs",
   "cmux-tui/crates/acpmux/spec/**",
   "scripts/ci/acpmux_protocol_ir_gate.py",
   "scripts/ci/new_red_only.sh",

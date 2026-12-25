@@ -16,6 +16,8 @@
 //
 // Libraries with their own scrollers (Monaco, @pierre/diffs, @pierre/trees) follow the same rule: hidden at rest and on hover, shown while scrolling.
 
+import { observeRootAttributes } from "./ui/rootAttributeObserver";
+import { observeElementsResize } from "./ui/sharedResizeObserver";
 export type ScrollerStyle = "overlay" | "legacy";
 
 /** On a scrolling element until `SCROLLING_HIDE_MS` after its last scroll. */
@@ -168,11 +170,10 @@ export function followShownScrollerFade(
   };
   const marks = new view.MutationObserver(fade);
   marks.observe(element, { attributes: true, attributeFilter: [SCROLLING_ATTRIBUTE, NEAR_ATTRIBUTE] });
-  const fadeSetting = new view.MutationObserver(fade);
-  fadeSetting.observe(root, { attributes: true, attributeFilter: [SCROLLER_FADE_ATTRIBUTE] });
+  const stopFadeSetting = observeRootAttributes(element.ownerDocument, [SCROLLER_FADE_ATTRIBUTE], fade);
   return () => {
     marks.disconnect();
-    fadeSetting.disconnect();
+    stopFadeSetting();
     settle();
     if (nearMotion === "thin") element.style.removeProperty("--cmux-shown-scroller-near-border");
   };
@@ -185,15 +186,19 @@ export function scrollerStyle(root: Element | null = globalThis.document?.docume
 
 /** Calls `onChange` when the host changes the style. Returns the stop function. */
 export function onScrollerStyleChange(onChange: (style: ScrollerStyle) => void, root: Element): () => void {
-  const view = root.ownerDocument.defaultView;
-  if (!view?.MutationObserver) return () => {};
   let last = scrollerStyle(root);
-  const observer = new view.MutationObserver(() => {
+  const check = () => {
     const next = scrollerStyle(root);
     if (next === last) return;
     last = next;
     onChange(next);
-  });
+  };
+  if (root === root.ownerDocument?.documentElement) {
+    return observeRootAttributes(root.ownerDocument, ["data-scrollers"], check);
+  }
+  const view = root.ownerDocument.defaultView;
+  if (!view?.MutationObserver) return () => {};
+  const observer = new view.MutationObserver(check);
   observer.observe(root, { attributes: true, attributeFilter: ["data-scrollers"] });
   return () => observer.disconnect();
 }
@@ -208,33 +213,106 @@ const defaultTimers: ScrollTimers = {
   clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
-const pending = new WeakMap<Element, unknown>();
+type PendingScrollMark =
+  | {
+      kind: "trailing";
+      handle: ReturnType<typeof setTimeout> | undefined;
+      due: number;
+      armedFor: number;
+      fire: () => void;
+    }
+  | {
+      kind: "custom";
+      handle: unknown;
+    };
+
+const pending = new WeakMap<Element, PendingScrollMark>();
 
 /** Marks `element` scrolling now; clears `SCROLLING_HIDE_MS` after the last call. */
 export function markScrolling(element: Element, timers: ScrollTimers = defaultTimers): void {
   const previous = pending.get(element);
-  if (previous !== undefined) timers.clear(previous);
   if (element.hasAttribute(HIDDEN_SCROLLER_ATTRIBUTE)) {
-    pending.delete(element);
+    if (previous !== undefined) {
+      if (previous.kind === "trailing") {
+        if (previous.handle !== undefined) clearTimeout(previous.handle);
+      } else {
+        timers.clear(previous.handle);
+      }
+      pending.delete(element);
+    }
     element.removeAttribute(SCROLLING_ATTRIBUTE);
     return;
   }
   // Set once per scroll: each set restyles the scroller and wakes every observer (Session Info's body took one per frame).
   if (!element.hasAttribute(SCROLLING_ATTRIBUTE)) element.setAttribute(SCROLLING_ATTRIBUTE, "");
-  pending.set(
-    element,
-    timers.set(() => {
+  // Default production timers use a trailing deadline: 120Hz wheel+scroll bursts only bump `due`
+  // in O(1) with zero clearTimeout/setTimeout churn, rescheduling once on early wakeup.
+  if (timers === defaultTimers) {
+    const due = Date.now() + SCROLLING_HIDE_MS;
+    if (previous?.kind === "trailing") {
+      previous.due = due;
+      if (previous.handle !== undefined && previous.armedFor <= due) return;
+      if (previous.handle !== undefined) clearTimeout(previous.handle);
+      previous.armedFor = due;
+      previous.handle = setTimeout(previous.fire, SCROLLING_HIDE_MS);
+      return;
+    }
+    if (previous !== undefined) defaultTimers.clear(previous.handle);
+    const entry: Extract<PendingScrollMark, { kind: "trailing" }> = {
+      kind: "trailing",
+      handle: undefined,
+      due,
+      armedFor: due,
+      fire: () => {
+        entry.handle = undefined;
+        entry.armedFor = Number.POSITIVE_INFINITY;
+        if (pending.get(element) !== entry) return;
+        if (element.hasAttribute(HIDDEN_SCROLLER_ATTRIBUTE)) {
+          pending.delete(element);
+          element.removeAttribute(SCROLLING_ATTRIBUTE);
+          return;
+        }
+        const left = entry.due - Date.now();
+        if (left > 0) {
+          entry.armedFor = entry.due;
+          entry.handle = setTimeout(entry.fire, left);
+          return;
+        }
+        pending.delete(element);
+        element.removeAttribute(SCROLLING_ATTRIBUTE);
+      },
+    };
+    entry.handle = setTimeout(entry.fire, SCROLLING_HIDE_MS);
+    pending.set(element, entry);
+    return;
+  }
+  if (previous !== undefined) {
+    if (previous.kind === "trailing") {
+      if (previous.handle !== undefined) clearTimeout(previous.handle);
+    } else {
+      timers.clear(previous.handle);
+    }
+  }
+  pending.set(element, {
+    kind: "custom",
+    handle: timers.set(() => {
       pending.delete(element);
       element.removeAttribute(SCROLLING_ATTRIBUTE);
     }, SCROLLING_HIDE_MS),
-  );
+  });
 }
 
 /** Drops `element`'s scrolling mark now (a scroll its own motion made, not the reader's: composer/fieldGrowth.ts). */
 export function unmarkScrolling(element: Element, timers: ScrollTimers = defaultTimers): void {
   const previous = pending.get(element);
-  if (previous !== undefined) timers.clear(previous);
-  pending.delete(element);
+  if (previous !== undefined) {
+    if (previous.kind === "trailing") {
+      if (previous.handle !== undefined) clearTimeout(previous.handle);
+    } else {
+      timers.clear(previous.handle);
+    }
+    pending.delete(element);
+  }
   if (element.hasAttribute(SCROLLING_ATTRIBUTE)) element.removeAttribute(SCROLLING_ATTRIBUTE);
 }
 
@@ -267,8 +345,14 @@ export function wheelTarget(event: Pick<WheelEvent, "composedPath" | "deltaX" | 
 
 const installed = new WeakSet<Document>();
 
-/** The user's last wheel, key or button in a document: time (ms, `now()`), target, `path` (composed, innermost first), and `key` for a key. */
-export type UserInput = { at: number; target: EventTarget | null; path?: readonly EventTarget[]; key?: string };
+/** The user's last wheel, key or button in a document: time (ms, `now()`), target, `path` (composed, innermost first), event `type`, and `key` for a key. */
+export type UserInput = {
+  at: number;
+  target: EventTarget | null;
+  path?: readonly EventTarget[];
+  type?: string;
+  key?: string;
+};
 
 /** The user's last input in each document. */
 const lastUserInput = new WeakMap<Document, UserInput>();
@@ -280,6 +364,9 @@ const lastScrolled = new WeakMap<Document, Element>();
 export function lastScrolledElement(document: Document): Element | null {
   return lastScrolled.get(document) ?? null;
 }
+
+/** Keys that explicitly page or jump a text input's scroll position (never ordinary typing). */
+const EXPLICIT_SCROLL_KEYS = new Set(["PageUp", "PageDown", "Home", "End"]);
 
 /** Keys that scroll the page wherever focus is (outside a text field). "Spacebar" is an older engine's " ". */
 const SCROLLING_KEYS = new Set([
@@ -330,6 +417,15 @@ export function isUserScroll(element: Element, lastInput: UserInput | undefined,
   // outlived the motion by SCROLLING_HIDE_MS and the thumb faded in on a field a rounding pixel over its box (Leo,
   // 2026-12-08: "the scroll thumb flickers intermittently").
   if (element.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE)) return false;
+  // Scroll-only thumb fields (the annotation comment input: Leo, 2026-12-15) never flash a thumb
+  // on mount, focus, hover, click or typing auto-scroll; only an explicit scroll inside the field
+  // (wheel/trackpad or PageUp/PageDown/Home/End) reveals it.
+  if (element.hasAttribute(SCROLL_ONLY_THUMB_ATTRIBUTE)) {
+    if (lastInput === undefined || now - lastInput.at > SCROLLING_HIDE_MS) return false;
+    if (!reaches(lastInput, element)) return false;
+    if (lastInput.type === "wheel") return true;
+    return lastInput.type === "keydown" && lastInput.key !== undefined && EXPLICIT_SCROLL_KEYS.has(lastInput.key);
+  }
   if (lastInput !== undefined && now - lastInput.at <= SCROLLING_HIDE_MS) return reaches(lastInput, element);
   return !element.hasAttribute(SHOWN_SCROLLER_ATTRIBUTE) && !element.hasAttribute(MINIMAL_SCROLLER_ATTRIBUTE);
 }
@@ -353,13 +449,20 @@ export function installScrollingMarks(document: Document, timers: ScrollTimers =
       let target: Element | null;
       if (
         cachedWheel &&
-        cachedWheel.target === wheel.target &&
         cachedWheel.axis === axis &&
-        t - cachedWheel.at < 50 &&
-        (cachedWheel.scroller === null ||
-          (cachedWheel.scroller.isConnected && cachedWheel.scroller.hasAttribute(SCROLLING_ATTRIBUTE)))
+        t - cachedWheel.at < 200 &&
+        (cachedWheel.target === wheel.target
+          ? cachedWheel.scroller === null ||
+            (cachedWheel.scroller.isConnected && cachedWheel.scroller.hasAttribute(SCROLLING_ATTRIBUTE))
+          : cachedWheel.scroller !== null &&
+            cachedWheel.scroller.isConnected &&
+            cachedWheel.scroller.hasAttribute(SCROLLING_ATTRIBUTE) &&
+            lastScrolled.get(document) === cachedWheel.scroller &&
+            typeof (wheel.target as Node | null)?.nodeType === "number" &&
+            cachedWheel.scroller.contains(wheel.target as Node))
       ) {
         target = cachedWheel.scroller;
+        cachedWheel.at = t;
       } else {
         target = wheelTarget(wheel);
         cachedWheel = { target: wheel.target, axis, scroller: target, at: t };
@@ -373,6 +476,7 @@ export function installScrollingMarks(document: Document, timers: ScrollTimers =
       at: now(),
       target: event.target,
       path: event.composedPath?.(),
+      type: event.type,
       key: event.type === "keydown" ? (event as KeyboardEvent).key : undefined,
     });
   for (const type of ["wheel", "keydown", "pointerdown"])
@@ -424,7 +528,16 @@ export const RESIZE_HANDLE_CSS = `
 /** Whether `node` is a resize handle (an event's path holds every element it is inside). */
 function inResizeHandle(node: EventTarget): boolean {
   const element = node as Element;
+  if (typeof element.hasAttribute === "function") return element.hasAttribute(RESIZE_HANDLE_ATTRIBUTE);
   return typeof element.matches === "function" && element.matches(RESIZE_HANDLE_SELECTOR);
+}
+
+function thumbShownWithFade(element: Element, fade: boolean): boolean {
+  if (element.hasAttribute(SCROLLING_ATTRIBUTE)) return true;
+  if (element.hasAttribute(MINIMAL_SCROLLER_ATTRIBUTE) && element.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE))
+    return false;
+  if (fade) return false;
+  return element.hasAttribute(SHOWN_SCROLLER_ATTRIBUTE) || element.hasAttribute(SIDEWAYS_ATTRIBUTE);
 }
 
 /**
@@ -433,29 +546,42 @@ function inResizeHandle(node: EventTarget): boolean {
  * the composer's minimal one unless settling, while the page has no scrollbar fade).
  */
 export function thumbShown(element: Element): boolean {
-  if (element.hasAttribute(SCROLLING_ATTRIBUTE)) return true;
-  if (element.hasAttribute(MINIMAL_SCROLLER_ATTRIBUTE) && element.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE))
-    return false;
-  if (element.ownerDocument.documentElement.hasAttribute(SCROLLER_FADE_ATTRIBUTE)) return false;
-  return element.hasAttribute(SHOWN_SCROLLER_ATTRIBUTE) || element.hasAttribute(SIDEWAYS_ATTRIBUTE);
+  return thumbShownWithFade(element, element.ownerDocument.documentElement.hasAttribute(SCROLLER_FADE_ATTRIBUTE));
 }
 
 type Box = { left: number; right: number; top: number; bottom: number };
 
-/** `element`'s border widths in px (its scrollbars sit inside them). */
-function borders(element: Element): Box {
-  const style = element.ownerDocument.defaultView?.getComputedStyle(element) as unknown as
-    | Record<string, string>
-    | undefined;
-  const width = (side: string) => Number.parseFloat(style?.[`border${side}Width`] ?? "") || 0;
-  return { left: width("Left"), right: width("Right"), top: width("Top"), bottom: width("Bottom") };
+const EMPTY_BOX: Box = { left: 0, right: 0, top: 0, bottom: 0 };
+
+type CachedLaneBox = {
+  inside: Box;
+  rectWidth: number;
+  rectHeight: number;
+  laneY: number;
+  laneX: number;
+  scrollableY: boolean;
+  scrollableX: boolean;
+  roInitialized: boolean;
+  outsideVerified: boolean;
+};
+
+/** `element`'s border widths in px from an already-read computed style (its scrollbars sit inside them). */
+function bordersFromStyle(style: CSSStyleDeclaration | undefined): Box {
+  if (!style) return EMPTY_BOX;
+  return {
+    left: Number.parseFloat(style.borderLeftWidth) || 0,
+    right: Number.parseFloat(style.borderRightWidth) || 0,
+    top: Number.parseFloat(style.borderTopWidth) || 0,
+    bottom: Number.parseFloat(style.borderBottomWidth) || 0,
+  };
 }
 
-/**
- * Thickness in px of `element`'s own scrollbar on `axis` (`y`: width, `x`: height): the lane the
- * engine draws and hit-tests. 0 for an overlay scrollbar, which takes no layout.
- */
-export function scrollbarLane(element: Element, axis: "x" | "y"): number {
+/** `element`'s border widths in px (its scrollbars sit inside them). */
+function borders(element: Element): Box {
+  return bordersFromStyle(element.ownerDocument.defaultView?.getComputedStyle(element));
+}
+
+function scrollbarLaneWithBorders(element: Element, axis: "x" | "y", border: Box | undefined): number {
   const document = element.ownerDocument;
   const view = document.defaultView;
   const box = element as HTMLElement;
@@ -463,13 +589,21 @@ export function scrollbarLane(element: Element, axis: "x" | "y"): number {
     return view
       ? Math.max(0, axis === "y" ? view.innerWidth - box.clientWidth : view.innerHeight - box.clientHeight)
       : 0;
-  const border = borders(element);
+  const b = border ?? borders(element);
   return Math.max(
     0,
     axis === "y"
-      ? box.offsetWidth - box.clientWidth - border.left - border.right
-      : box.offsetHeight - box.clientHeight - border.top - border.bottom,
+      ? box.offsetWidth - box.clientWidth - b.left - b.right
+      : box.offsetHeight - box.clientHeight - b.top - b.bottom,
   );
+}
+
+/**
+ * Thickness in px of `element`'s own scrollbar on `axis` (`y`: width, `x`: height): the lane the
+ * engine draws and hit-tests. 0 for an overlay scrollbar, which takes no layout.
+ */
+export function scrollbarLane(element: Element, axis: "x" | "y"): number {
+  return scrollbarLaneWithBorders(element, axis, undefined);
 }
 
 /** Whether `x`, `y` is over the sideways bar of a box whose inside is `rect`: its bottom `lane` px. Half-open. */
@@ -482,18 +616,89 @@ export function nearTrailingEdge(rect: Box, x: number, y: number, lane: number):
   return lane > 0 && x < rect.right && x >= rect.right - lane && y >= rect.top && y < rect.bottom;
 }
 
-// The computed overflow first: it needs only style, while scrollHeight and clientHeight lay the page
-// out. Under a streaming transcript that layout was a forced one every frame for each element on the
-// pointer's path (Leo: "we should be abel to get a buttry 120hz even when stuff's going terribly");
-// most elements are not scrollers and now cost no layout at all.
-function overflows(element: Element, axis: "x" | "y"): boolean {
-  const style = element.ownerDocument.defaultView?.getComputedStyle(element);
-  if (!style) return false;
-  const value = axis === "y" ? style.overflowY : style.overflowX;
-  const root = element === element.ownerDocument.documentElement;
-  const scrolls = root ? value !== "hidden" && value !== "clip" : ["auto", "scroll", "overlay"].includes(value);
-  if (!scrolls) return false;
-  return axis === "y" ? element.scrollHeight > element.clientHeight : element.scrollWidth > element.clientWidth + 0.5;
+function pointInBox(rect: Box, x: number, y: number): boolean {
+  return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+}
+
+function sameBox(a: Box, b: Box): boolean {
+  return a.left === b.left && a.right === b.right && a.top === b.top && a.bottom === b.bottom;
+}
+
+function isScrollableOverflow(value: string, root: boolean): boolean {
+  return root ? value !== "hidden" && value !== "clip" : value === "auto" || value === "scroll" || value === "overlay";
+}
+
+function measureLaneBox(element: Element): CachedLaneBox | null {
+  // Avoid invoking the `scrollHeight` getter before checking computed overflow style.
+  if (!element || typeof element.getBoundingClientRect !== "function" || !("scrollHeight" in element)) return null;
+  const document = element.ownerDocument;
+  const view = document.defaultView;
+  const style = view?.getComputedStyle(element);
+  if (!style) return null;
+  const isRoot = element === document.documentElement;
+  const scrollableY = isScrollableOverflow(style.overflowY, isRoot);
+  const scrollableX = isScrollableOverflow(style.overflowX, isRoot);
+  if (!scrollableY && !scrollableX) {
+    return {
+      inside: EMPTY_BOX,
+      rectWidth: -1,
+      rectHeight: -1,
+      laneY: 0,
+      laneX: 0,
+      scrollableY: false,
+      scrollableX: false,
+      roInitialized: false,
+      outsideVerified: false,
+    };
+  }
+  let inside: Box;
+  let rectWidth: number;
+  let rectHeight: number;
+  let border: Box | undefined;
+  if (isRoot && view) {
+    rectWidth = view.innerWidth;
+    rectHeight = view.innerHeight;
+    inside = { left: 0, top: 0, right: rectWidth, bottom: rectHeight };
+  } else {
+    const rect = element.getBoundingClientRect();
+    rectWidth = rect.width;
+    rectHeight = rect.height;
+    border = bordersFromStyle(style);
+    inside = {
+      left: rect.left + border.left,
+      right: rect.right - border.right,
+      top: rect.top + border.top,
+      bottom: rect.bottom - border.bottom,
+    };
+  }
+  const laneY = scrollableY ? scrollbarLaneWithBorders(element, "y", border) : 0;
+  const laneX = scrollableX ? scrollbarLaneWithBorders(element, "x", border) : 0;
+  return {
+    inside,
+    rectWidth,
+    rectHeight,
+    laneY,
+    laneX,
+    scrollableY,
+    scrollableX,
+    roInitialized: false,
+    outsideVerified: false,
+  };
+}
+
+/**
+ * Checks whether `(x, y)` lands inside an overflowing scrollbar lane of `element` using a
+ * pre-measured `box`. Testing lane bounds before `scrollHeight`/`scrollWidth` ensures pointer
+ * sweeps over content never force synchronous layout to measure overflow.
+ */
+function boxLaneHolds(element: Element, box: CachedLaneBox, x: number, y: number): boolean {
+  if (box.laneY > 0 && nearTrailingEdge(box.inside, x, y, box.laneY) && element.scrollHeight > element.clientHeight) {
+    return true;
+  }
+  if (box.laneX > 0 && nearBottomEdge(box.inside, x, y, box.laneX) && element.scrollWidth > element.clientWidth + 0.5) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -511,29 +716,8 @@ export function nearScroller(path: readonly EventTarget[], x: number, y: number)
 /** Whether `node` is a scroller whose vertical or sideways bar lane holds `x`, `y` (one step of `nearScroller`). */
 function laneHolds(node: EventTarget, x: number, y: number): boolean {
   const element = node as Element;
-  // Avoid invoking the `scrollHeight` getter before `overflows()` checks computed overflow style.
-  if (!element || typeof element.getBoundingClientRect !== "function" || !("scrollHeight" in element)) return false;
-  const vertical = overflows(element, "y");
-  const sideways = overflows(element, "x");
-  if (!vertical && !sideways) return false;
-  const view = element.ownerDocument.defaultView;
-  let inside: Box;
-  if (element === element.ownerDocument.documentElement && view) {
-    inside = { left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight };
-  } else {
-    const rect = element.getBoundingClientRect();
-    const border = borders(element);
-    inside = {
-      left: rect.left + border.left,
-      right: rect.right - border.right,
-      top: rect.top + border.top,
-      bottom: rect.bottom - border.bottom,
-    };
-  }
-  return (
-    (vertical && nearTrailingEdge(inside, x, y, scrollbarLane(element, "y"))) ||
-    (sideways && nearBottomEdge(inside, x, y, scrollbarLane(element, "x")))
-  );
+  const box = measureLaneBox(element);
+  return box !== null && boxLaneHolds(element, box, x, y);
 }
 
 /**
@@ -551,19 +735,40 @@ export function nearMarkable(
   y: number,
   markable: (element: Element) => boolean,
 ): Element | null {
-  const isMarkable = (node: EventTarget) =>
-    typeof (node as Element).hasAttribute === "function" && markable(node as Element);
-  if (!path.some(isMarkable) || path.some(inResizeHandle)) return null;
+  const markableIndices: number[] = [];
   for (let index = 0; index < path.length; index++) {
-    const node = path[index];
-    if (!isMarkable(node) || !laneHolds(node, x, y)) continue;
-    for (let inner = 0; inner < index; inner++)
-      if (!isMarkable(path[inner]) && laneHolds(path[inner], x, y)) return null;
+    const node = path[index]!;
+    if (inResizeHandle(node)) return null;
+    if (typeof (node as Element).hasAttribute === "function" && markable(node as Element)) markableIndices.push(index);
+  }
+  if (markableIndices.length === 0) return null;
+  for (let m = 0; m < markableIndices.length; m++) {
+    const index = markableIndices[m]!;
+    const node = path[index]!;
+    if (!laneHolds(node, x, y)) continue;
+    for (let inner = 0; inner < index; inner++) {
+      const innerNode = path[inner]!;
+      if (typeof (innerNode as Element).hasAttribute === "function" && markable(innerNode as Element)) continue;
+      if (laneHolds(innerNode, x, y)) return null;
+    }
     return node as Element;
   }
   return null;
 }
 
+function isStrictDescendant(ancestor: Element, element: Element): boolean {
+  if (ancestor === element) return false;
+  if (ancestor.contains(element)) return true;
+  let root = element.getRootNode?.();
+  while (root && "host" in root && root.host) {
+    const host = (root as ShadowRoot).host;
+    if (host === ancestor || ancestor.contains(host)) return true;
+    root = host.getRootNode?.();
+  }
+  return false;
+}
+
+const MAX_OBSERVED_SCROLLERS = 32;
 const proximityInstalled = new WeakSet<Document>();
 
 /**
@@ -588,49 +793,258 @@ export function installScrollerProximity(document: Document): void {
     marked = next;
     marked?.setAttribute(NEAR_ATTRIBUTE, "");
   };
+  // Per-element scrollbar-lane geometry cache backed by ResizeObserver, window resize, ancestor
+  // scroll, and root `data-scrollers` invalidation. Avoids forcing synchronous style+layout on
+  // every pointermove frame when the scroller box has not moved or resized and the pointer is
+  // outside the 8 px scrollbar lane.
+  const laneCache = new WeakMap<Element, CachedLaneBox>();
+  const observed = new Set<Element>();
+  const ResizeObserverCtor = view.ResizeObserver;
+  const ro =
+    typeof ResizeObserverCtor === "function"
+      ? new ResizeObserverCtor((entries) => {
+          for (const entry of entries) {
+            const target = entry.target;
+            const cached = laneCache.get(target);
+            if (!cached) {
+              ro?.unobserve(target);
+              observed.delete(target);
+              continue;
+            }
+            const borderBox = entry.borderBoxSize?.[0];
+            if (!cached.roInitialized && borderBox) {
+              const bw = borderBox.inlineSize;
+              const bh = borderBox.blockSize;
+              if (cached.rectWidth < 0) {
+                cached.rectWidth = bw;
+                cached.rectHeight = bh;
+                cached.roInitialized = true;
+                continue;
+              }
+              if (Math.abs(bw - cached.rectWidth) <= 0.5 && Math.abs(bh - cached.rectHeight) <= 0.5) {
+                cached.roInitialized = true;
+                continue;
+              }
+            }
+            laneCache.delete(target);
+            ro?.unobserve(target);
+            observed.delete(target);
+          }
+        })
+      : null;
+  const clearLaneCache = () => {
+    if (observed.size === 0) return;
+    ro?.disconnect();
+    for (const el of observed) laneCache.delete(el);
+    observed.clear();
+  };
+  const observeScroller = (element: Element) => {
+    if (!ro || observed.has(element)) return;
+    if (observed.size >= MAX_OBSERVED_SCROLLERS) {
+      for (const el of observed) {
+        if (!el.isConnected) {
+          ro.unobserve(el);
+          laneCache.delete(el);
+          observed.delete(el);
+        }
+      }
+      if (observed.size >= MAX_OBSERVED_SCROLLERS) {
+        const oldest = observed.values().next().value;
+        if (oldest) {
+          ro.unobserve(oldest);
+          laneCache.delete(oldest);
+          observed.delete(oldest);
+        }
+      }
+    }
+    observed.add(element);
+    ro.observe(element);
+  };
+  const cachedLaneHolds = (element: Element, x: number, y: number): boolean => {
+    if (!ro) {
+      const fresh = measureLaneBox(element);
+      return fresh !== null && boxLaneHolds(element, fresh, x, y);
+    }
+    let cached = laneCache.get(element);
+    if (cached) {
+      // Self-heal if an element shifted on screen without resizing or scrolling (e.g. a sibling
+      // banner inserted above a fixed-height card). A position:fixed descendant outside the box
+      // verifies once and stops re-measuring.
+      if ((cached.scrollableY || cached.scrollableX) && !cached.outsideVerified && !pointInBox(cached.inside, x, y)) {
+        const fresh = measureLaneBox(element);
+        if (!fresh) return false;
+        if (sameBox(fresh.inside, cached.inside) && fresh.laneY === cached.laneY && fresh.laneX === cached.laneX) {
+          cached.outsideVerified = true;
+        } else {
+          fresh.roInitialized = cached.roInitialized;
+          cached = fresh;
+          laneCache.set(element, cached);
+        }
+      }
+      return boxLaneHolds(element, cached, x, y);
+    }
+    const fresh = measureLaneBox(element);
+    if (!fresh) return false;
+    laneCache.set(element, fresh);
+    observeScroller(element);
+    return boxLaneHolds(element, fresh, x, y);
+  };
+  if (ro) {
+    view.addEventListener("resize", clearLaneCache, { passive: true });
+    observeRootAttributes(document, ["data-scrollers"], clearLaneCache);
+  }
   // Read after the frame renders, from a task that frame posts, not in the frame callback: a frame
   // callback runs before the frame's own style and layout, so under a streaming transcript (a scroll
   // and new rows every frame) each read recalculated the page's style from script, 177 times in a
   // 4 s hover sweep at 120 records a second. After rendering the reads find it clean. The mark
-  // lands one frame later, which a widening thumb does not show. Without MessageChannel, in the frame.
+  // lands one frame later, which a widening thumb does not show. Reuses one MessageChannel per
+  // document to avoid per-frame channel allocation/close churn. Without MessageChannel, in the frame.
+  let channel: MessageChannel | null = null;
   const afterFrame = (run: () => void) => {
-    const Channel = (view as Window & { MessageChannel?: typeof MessageChannel }).MessageChannel;
-    if (typeof Channel !== "function") return run();
-    const channel = new Channel();
-    channel.port1.onmessage = () => {
-      channel.port1.close();
-      run();
-    };
+    if (!channel) {
+      const Channel = (view as Window & { MessageChannel?: typeof MessageChannel }).MessageChannel;
+      if (typeof Channel !== "function") return run();
+      channel = new Channel();
+      channel.port1.onmessage = () => run();
+    }
     channel.port2.postMessage(null);
+  };
+  // Cheap attribute-only signature of which elements on `pointer.path` currently have a shown thumb.
+  // When the pointer is stationary during a 120Hz wheel/scroll fling and `marked === null`, if no
+  // element on `pointer.path` changed `thumbShown` since the last evaluation at this exact pointer
+  // position, re-running geometry/style reads every frame cannot change the proximity result.
+  let lastCheckedPointer: { path: EventTarget[]; x: number; y: number } | null = null;
+  let lastHadResizeHandle = false;
+  const lastMarkable: Element[] = [];
+  const markableIndices: number[] = [];
+  const sameMarkable = (path: EventTarget[], fade: boolean): boolean => {
+    let matched = 0;
+    for (let i = 0; i < path.length; i++) {
+      const node = path[i] as Element;
+      if (node && typeof node.hasAttribute === "function" && (node === marked || thumbShownWithFade(node, fade))) {
+        if (matched >= lastMarkable.length || lastMarkable[matched] !== node) return false;
+        matched += 1;
+      }
+    }
+    return matched === lastMarkable.length;
   };
   const near = () => {
     frame = 0;
     if (held || !pointer) return;
+    const { path, x, y } = pointer;
+    lastCheckedPointer = pointer;
+    const fade = document.documentElement.hasAttribute(SCROLLER_FADE_ATTRIBUTE);
+    lastMarkable.length = 0;
+    markableIndices.length = 0;
+    let hasResizeHandle = false;
+    for (let i = 0; i < path.length; i++) {
+      const node = path[i]!;
+      if (inResizeHandle(node)) {
+        hasResizeHandle = true;
+        break;
+      }
+      const element = node as Element;
+      if (typeof element.hasAttribute === "function" && (element === marked || thumbShownWithFade(element, fade))) {
+        lastMarkable.push(element);
+        markableIndices.push(i);
+      }
+    }
+    lastHadResizeHandle = hasResizeHandle;
+    if (hasResizeHandle || markableIndices.length === 0) {
+      mark(null);
+      return;
+    }
     // Only a marked scroller or one whose thumb shows can be marked (hover alone never shows a
     // hidden thumb; a marked one holds), so only those, and what lies inside one the pointer is
     // near, are read: with neither on the path the answer is none, from attributes alone.
-    mark(nearMarkable(pointer.path, pointer.x, pointer.y, (element) => element === marked || thumbShown(element)));
+    let next: Element | null = null;
+    for (let m = 0; m < markableIndices.length; m++) {
+      const index = markableIndices[m]!;
+      const element = path[index] as Element;
+      if (!cachedLaneHolds(element, x, y)) continue;
+      let blockedByInner = false;
+      for (let inner = 0; inner < index; inner++) {
+        const innerNode = path[inner] as Element;
+        if (
+          typeof innerNode.hasAttribute === "function" &&
+          (innerNode === marked || thumbShownWithFade(innerNode, fade))
+        ) {
+          continue;
+        }
+        if (cachedLaneHolds(innerNode, x, y)) {
+          blockedByInner = true;
+          break;
+        }
+      }
+      next = blockedByInner ? null : element;
+      break;
+    }
+    mark(next);
   };
   const read = () => {
     if (frame || held || !pointer) return;
     // Nonzero from the request until the read: one read per frame however many events.
     frame = view.requestAnimationFrame(() => afterFrame(near));
   };
+  const readOnScroll = (event: Event) => {
+    let invalidatedDescendant = false;
+    if (event.type === "scroll" && observed.size > 0) {
+      const scrollTarget = event.target === document ? document.documentElement : (event.target as Element | null);
+      if (scrollTarget && typeof scrollTarget.contains === "function") {
+        for (const el of observed) {
+          if (isStrictDescendant(scrollTarget, el)) {
+            laneCache.delete(el);
+            ro?.unobserve(el);
+            observed.delete(el);
+            invalidatedDescendant = true;
+          }
+        }
+      }
+    }
+    if (frame || held || !pointer) return;
+    if (
+      !invalidatedDescendant &&
+      marked === null &&
+      lastCheckedPointer === pointer &&
+      (lastHadResizeHandle ||
+        sameMarkable(pointer.path, document.documentElement.hasAttribute(SCROLLER_FADE_ATTRIBUTE)))
+    ) {
+      return;
+    }
+    read();
+  };
   document.addEventListener(
     "pointermove",
     (event) => {
       const move = event as PointerEvent;
-      held = move.buttons !== 0;
+      const nextHeld = move.buttons !== 0;
+      if (held && !nextHeld) clearLaneCache();
+      held = nextHeld;
       if (held) return;
       pointer = { path: move.composedPath(), x: move.clientX, y: move.clientY };
       read();
     },
     { capture: true, passive: true },
   );
+  document.addEventListener(
+    "pointerup",
+    () => {
+      if (!held) return;
+      held = false;
+      clearLaneCache();
+      read();
+    },
+    { capture: true, passive: true },
+  );
   // After installScrollingMarks' listeners (installScrollers installs them first), so the scrolling mark is set by this frame.
-  for (const type of ["wheel", "scroll"]) document.addEventListener(type, read, { capture: true, passive: true });
+  for (const type of ["wheel", "scroll"])
+    document.addEventListener(type, readOnScroll, { capture: true, passive: true });
   const leave = () => {
     pointer = null;
+    lastCheckedPointer = null;
+    lastHadResizeHandle = false;
+    lastMarkable.length = 0;
+    clearLaneCache();
     mark(null);
   };
   document.documentElement.addEventListener("pointerleave", leave, { passive: true });
@@ -959,22 +1373,27 @@ export function markSidewaysEdges(box: Element): void {
  * nothing to still. Returns the stop function.
  */
 export function installScrollEdges(element: HTMLElement): () => void {
+  let lastAbove = element.hasAttribute(MORE_ABOVE_ATTRIBUTE);
+  let lastBelow = element.hasAttribute(MORE_BELOW_ATTRIBUTE);
   const update = () => {
     const edges = scrollEdges(element);
-    element.toggleAttribute(MORE_ABOVE_ATTRIBUTE, edges.above);
-    element.toggleAttribute(MORE_BELOW_ATTRIBUTE, edges.below);
+    if (edges.above !== lastAbove) {
+      lastAbove = edges.above;
+      element.toggleAttribute(MORE_ABOVE_ATTRIBUTE, edges.above);
+    }
+    if (edges.below !== lastBelow) {
+      lastBelow = edges.below;
+      element.toggleAttribute(MORE_BELOW_ATTRIBUTE, edges.below);
+    }
   };
   update();
   element.addEventListener("scroll", update, { passive: true });
-  const Observer = element.ownerDocument.defaultView?.ResizeObserver;
-  const observer = Observer ? new Observer(update) : null;
-  if (observer) {
-    observer.observe(element);
-    for (const child of element.children) observer.observe(child);
-  }
+  const targets: Element[] = [element];
+  for (const child of element.children) targets.push(child);
+  const stopResize = observeElementsResize(targets, update);
   return () => {
     element.removeEventListener("scroll", update);
-    observer?.disconnect();
+    stopResize();
   };
 }
 
@@ -1068,6 +1487,42 @@ export const MINIMAL_SCROLLER_CSS = `
 }
 `;
 
+/** On a compact scrollable input (the annotation comment textarea) whose thumb must never flash on mount, focus, hover, resize or typing, and only appears while actively scrolling inside it. See `SCROLL_ONLY_THUMB_CSS`. */
+export const SCROLL_ONLY_THUMB_ATTRIBUTE = "data-cmux-scroll-only-thumb";
+
+/**
+ * Scroll-only thumb styling across both macOS overlay and legacy scrollbar modes (Leo, 2026-12-15:
+ * "remove the thumb from flashing in/appearing whatsoever bc it just appears for such a short stint
+ * that it's meaningless!!! only when someone's SCROLLING inside it or something should it maybe
+ * appear"). Defining `::-webkit-scrollbar` suppresses OS native overlay flashes during auto-grow or
+ * caret scrolling while keeping the thumb transparent until `SCROLLING_ATTRIBUTE` (or thumb drag).
+ */
+export const SCROLL_ONLY_THUMB_CSS = `
+:root [${SCROLL_ONLY_THUMB_ATTRIBUTE}] {
+  --cmux-scroll-only-thumb: transparent;
+}
+:root [${SCROLL_ONLY_THUMB_ATTRIBUTE}][${SCROLLING_ATTRIBUTE}] {
+  --cmux-scroll-only-thumb: color-mix(in srgb, var(--cmux-text, var(--agent-text, currentColor)) 38%, transparent);
+}
+:root [${SCROLL_ONLY_THUMB_ATTRIBUTE}]::-webkit-scrollbar {
+  width: var(--cmux-scroller-size, 8px);
+  height: var(--cmux-scroller-size, 8px);
+  background: transparent;
+}
+:root [${SCROLL_ONLY_THUMB_ATTRIBUTE}]::-webkit-scrollbar-track,
+:root [${SCROLL_ONLY_THUMB_ATTRIBUTE}]::-webkit-scrollbar-corner {
+  background: transparent;
+}
+:root [${SCROLL_ONLY_THUMB_ATTRIBUTE}]::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--cmux-scroller-size, 8px);
+  background: var(--cmux-scroll-only-thumb) padding-box;
+}
+:root [${SCROLL_ONLY_THUMB_ATTRIBUTE}]::-webkit-scrollbar-thumb:active {
+  background: color-mix(in srgb, var(--cmux-text, var(--agent-text, currentColor)) 55%, transparent) padding-box;
+}
+`;
+
 /** On a scroller whose track stops short of its ends: `--cmux-inset-scroller-start` below the top (clear of a sticky header) and `--cmux-inset-scroller-end` above the bottom (clear of a rounded corner; the edited-files card). Only a drawn scrollbar has a track ("Show scroll bars: Always", `data-scrollers="legacy"`); WebKit's overlay one keeps its own. */
 export const INSET_SCROLLER_ATTRIBUTE = "data-cmux-inset-scroller";
 
@@ -1087,6 +1542,7 @@ export function installScrollers(document: Document, timers: ScrollTimers = defa
       SCROLLER_ROOT_CSS +
       CARD_SCROLLER_CSS +
       MINIMAL_SCROLLER_CSS +
+      SCROLL_ONLY_THUMB_CSS +
       INSET_SCROLLER_CSS +
       MONACO_SCROLLER_CSS +
       RESIZE_HANDLE_CSS;

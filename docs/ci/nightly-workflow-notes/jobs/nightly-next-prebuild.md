@@ -17,3 +17,4 @@ nightly.yml carries one `# Why:` line per job, pointing here; each step's notes 
 - step `Expect this job's digest`: [2026-12-11-signer-digest.md](../2026-12-11-signer-digest.md) (checked here, off the signer)
 - step `Seed the direct LAN handoff`: [2026-12-12-nightly-next-prebuild.md](../2026-12-12-nightly-next-prebuild.md)
 - step `Record arm64 product for RC reuse`: [2026-12-12-rc-arm64-product-reuse.md](../2026-12-12-rc-arm64-product-reuse.md)
+- step `Restore the published web bundles (cmux-next)`: [nightly-workflow-notes.md#note-56](../../nightly-workflow-notes.md#note-56)

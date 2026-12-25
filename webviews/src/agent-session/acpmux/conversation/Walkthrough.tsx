@@ -81,6 +81,7 @@ export const Walkthrough = memo(function Walkthrough({
   const [open, setOpen] = useTranscriptDisclosure(`walkthrough:${id}`, true, true);
   // Opens and closes as every fold does: the strip under it moves with it, no pop-in.
   const fold = useAnchoredCollapse({ open, onOpenChange: setOpen });
+  const { headerRef } = fold;
   const { steps, passed, error, url } = walkthrough;
   const done = steps.filter((s) => s.ok).length;
   const failedAt = steps.find((s) => !s.ok && !s.skipped);
@@ -97,7 +98,7 @@ export const Walkthrough = memo(function Walkthrough({
         className="cv-walk__head"
         aria-expanded={open}
         aria-controls={open ? bodyId : undefined}
-        ref={fold.headerRef}
+        ref={headerRef}
         onClick={fold.toggle}
       >
         {passed ? (

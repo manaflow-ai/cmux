@@ -1,4 +1,5 @@
 // l10n-allow-file: DEV gallery Run board timeline prototype, not shipped UI.
+import { startVisibleInterval } from "../../../../../ui/visibleInterval";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useAutoRetry } from "../../../autoRetry";
 import { KeyHint } from "../../../../../ui/KeyHint";
@@ -358,13 +359,12 @@ export function TimelineRunBoard({
 
   useEffect(() => {
     if (!client || disconnected || !session.current || pollMs <= 0) return;
-    const timer = setInterval(() => {
+    return startVisibleInterval(() => {
       void session.current
         ?.replay(stateRef.current.snapshot)
         .then((next) => dispatch({ type: "receive", snapshot: next }))
         .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
     }, pollMs);
-    return () => clearInterval(timer);
   }, [client, disconnected, pollMs]);
 
   const attempt = selectedAttempt(state);

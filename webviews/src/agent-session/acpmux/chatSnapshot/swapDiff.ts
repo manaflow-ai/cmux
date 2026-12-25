@@ -5,6 +5,9 @@
 // layout_watch` (layoutWatch.ts) and the relaunch-shift bench, which ask after the swap may be over.
 // Leo, 2026-11-14: "too much render shift when the thing restarts to update".
 
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { SNAPSHOT_CHROME_ONLY_ATTRIBUTE } from "./shared";
+
 type Box = { x: number; y: number; w: number; h: number };
 
 const ROWS = ".cv-message, .cv-worked, .cv-tool, .cv-turn-actions";
@@ -59,8 +62,13 @@ function boxesIn(scope: ParentNode): Record<string, Box> {
   add("dock", scope.querySelector(".acpmux-dock"));
   add("header", scope.querySelector("header, [role=banner]"));
   for (const chip of scope.querySelectorAll<HTMLElement>("button[data-menu]")) add(`chip:${chip.dataset.menu}`, chip);
-  const rows = [...scope.querySelectorAll(ROWS)].slice(-3);
-  rows.forEach((row, index) => add(`row-${rows.length - index}`, row));
+  // A chrome-only copy hides its old-width rows with `visibility: hidden`, which still reports
+  // non-zero bounding rects at the old width; comparing them against the live new-width rows would
+  // fail every check and stall `swapChatSnapshot` for the full `SWAP_MATCH_MS` (600 ms).
+  if (!scope.querySelector(`[${SNAPSHOT_CHROME_ONLY_ATTRIBUTE}]`)) {
+    const rows = [...scope.querySelectorAll(ROWS)].slice(-3);
+    rows.forEach((row, index) => add(`row-${rows.length - index}`, row));
+  }
   // The scroll rail and its first and last drawn ticks. A chat's ticks draw the frame after its first
   // paint (ThreadMinimap `ticksDrawn`), its list one spacer as tall until then: the rail's box was the
   // same, so the swap took that frame and the rail the copy drew whole went empty for about 120 ms,
@@ -149,14 +157,15 @@ export function noteSwap(
       after: [],
     };
     last = diff;
-    if (!dock || typeof ResizeObserver !== "function") return;
+    if (!dock) return;
     const start = view.performance.now();
     let height = Math.round(dock.getBoundingClientRect().height);
-    const observer = new ResizeObserver(() => {
+    let stopResize: () => void = () => {};
+    stopResize = observeElementResize(dock, () => {
       const at = view.performance.now() - start;
       const now = Math.round(dock.getBoundingClientRect().height);
       if (at > AFTER_MS || diff.after.length >= MAX_CHANGES) {
-        observer.disconnect();
+        stopResize();
         return;
       }
       if (now === height) return;
@@ -168,8 +177,7 @@ export function noteSwap(
         diff.vars.liveDetail = scaleVars(live.querySelector(".acpmux-trust-ask-detail"));
       }
     });
-    observer.observe(dock);
-    view.setTimeout(() => observer.disconnect(), AFTER_MS);
+    view.setTimeout(() => stopResize(), AFTER_MS);
   } catch {
     // A report only: the swap goes on.
   }

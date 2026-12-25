@@ -618,7 +618,7 @@ struct QuickSlideLayer: View {
             // ground did not: fleet shots, 2026-12-03); glass only while the finger is on it.
             Group {
                 if live {
-                    Capsule().fill(theme.colors.pageBackground.opacity(0.9)).glassEffect(.regular, in: .capsule)
+                    Capsule().fill(theme.colors.pageBackground.opacity(0.9)).cmuxTabsGlassEffect(.regular, in: .capsule)
                 } else {
                     Capsule().fill(Color(white: 0.5, opacity: 0.38))
                 }
@@ -679,7 +679,7 @@ struct QuickSlideLayer: View {
         return ZStack(alignment: .topLeading) {
             Capsule()
                 .fill(theme.colors.pageBackground.opacity(0.92))
-                .glassEffect(.regular, in: .capsule)
+                .cmuxTabsGlassEffect(.regular, in: .capsule)
                 .frame(width: s.width, height: s.height)
                 .position(x: s.midX, y: s.midY)
             ForEach(Array(entries.enumerated()), id: \.element.id) { pair in
@@ -724,7 +724,7 @@ struct QuickSlideLayer: View {
                 .accessibilityHidden(true)
             RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .fill(.clear)
-                .glassEffect(.regular, in: .rect(cornerRadius: 26))
+                .cmuxTabsGlassEffect(.regular, in: .rect(cornerRadius: 26))
                 .frame(width: grid.frame.width, height: grid.height)
                 .position(x: grid.frame.midX, y: grid.frame.minY + grid.height / 2)
             ForEach(Array(entries.enumerated()), id: \.element.id) { pair in
@@ -784,7 +784,7 @@ struct QuickSlideLayer: View {
             .foregroundStyle(theme.colors.label)
             .padding(.horizontal, 12)
             .frame(height: 28)
-            .glassEffect(.regular, in: .capsule)
+            .cmuxTabsGlassEffect(.regular, in: .capsule)
             .frame(maxWidth: g.bandWidth - 80)
             .position(x: g.bandMinX + g.bandWidth / 2, y: g.strip.maxY + 22)
             .allowsHitTesting(false)
@@ -819,7 +819,7 @@ struct QuickSlideLayer: View {
         }
         .padding(8)
         .frame(width: Self.calloutWidth, height: Self.calloutHeight)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .cmuxTabsGlassEffect(.regular, in: .rect(cornerRadius: 18))
         .accessibilityHidden(true)
     }
 
@@ -862,7 +862,7 @@ struct QuickSlideLayer: View {
 
     @ViewBuilder private func glyph(_ i: Int, size: CGFloat) -> some View {
         if entries.indices.contains(i), case .tab(let tab) = entries[i] {
-            Image(systemName: tab.systemImage).font(.system(size: size, weight: .semibold))
+            Image(tabsSymbol: tab.systemImage).font(.system(size: size, weight: .semibold))
         } else {
             Image(systemName: "plus").font(.system(size: size + 1, weight: .bold))
         }
@@ -985,7 +985,7 @@ private nonisolated struct DockShelf: View, Animatable {
     @MainActor var body: some View {
         RoundedRectangle(cornerRadius: height / 2, style: .continuous)
             .fill(.clear)
-            .glassEffect(.regular, in: .rect(cornerRadius: height / 2))
+            .cmuxTabsGlassEffect(.regular, in: .rect(cornerRadius: height / 2))
             .frame(width: width - 16, height: height)
             .position(x: leading + width / 2, y: top + height / 2 + (1 - open) * -16)
             .frame(width: leading + width, height: top + height + 20, alignment: .topLeading)
@@ -1062,7 +1062,7 @@ private nonisolated struct DockRow: View, Animatable {
                 guard size >= 12 else { continue }
                 let key = glyphs[i]
                 if resolved[key] == nil {
-                    resolved[key] = context.resolve(Image(systemName: key).renderingMode(.template))
+                    resolved[key] = context.resolve(Image(tabsSymbol: key).renderingMode(.template))
                 }
                 guard var image = resolved[key] else { continue }
                 image.shading = .color(hovered ? .white : colors.label)
@@ -1095,7 +1095,7 @@ private struct DockPreviewLabel: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: symbol).font(.footnote.weight(.semibold))
+            Image(tabsSymbol: symbol).font(.footnote.weight(.semibold))
             Text(title).font(.footnote.weight(.semibold)).lineLimit(1)
             Text("\(entry + 1) of \(count)").font(.caption2.weight(.medium).monospacedDigit()).opacity(0.7).fixedSize()
         }
@@ -1103,7 +1103,7 @@ private struct DockPreviewLabel: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .frame(minHeight: 26)
-        .glassEffect(.regular, in: .capsule)
+        .cmuxTabsGlassEffect(.regular, in: .capsule)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 }

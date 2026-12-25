@@ -50,6 +50,9 @@ Env: CMUX_DAEMON_SOCKET, MUX_HOME (~/.cmux/mux), MUX_AGENT_TOKEN_FILE,
      CMUX_SOCKET_PATH, OPTCHAT_ANTHROPIC_BASE_URL (compactor; the team subrouter)";
 
 fn main() -> std::process::ExitCode {
+    // Install the per-commit build stamp from this leaf binary so changing
+    // `OPTCHAT_BUILD_COMMIT` never recompiles `liboptchat_chief`.
+    optchat_chief::host::install_build_commit(option_env!("OPTCHAT_BUILD_COMMIT"));
     let started_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);

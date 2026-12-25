@@ -308,6 +308,8 @@ pub const SAVED: Argument = Argument { name: "saved", title: t("ScreenActions", 
 pub const ON: Argument = Argument { name: "on", title: t("Localizable", "argument.on", "On"), kind: ArgKind::Bool, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const APP: Argument = Argument { name: "app", title: t("Localizable", "argument.app", "App"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+#[rustfmt::skip]
+pub const APP_PANE_WINDOW: Argument = Argument { name: "window", title: t("ActionCatalog", "argument.appPane.window", "Window ID"), kind: ArgKind::Int(Some((1, 4294967295))), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 /// Open In ▸'s right-click choices: the most used editors of cmux-window-rules `EDITORS` (ids from that table);
 /// More… opens the palette's full list of installed ones.
 #[rustfmt::skip]

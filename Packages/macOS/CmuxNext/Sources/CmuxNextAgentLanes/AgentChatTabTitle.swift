@@ -1,4 +1,4 @@
-public import CmuxNextAgentPane
+import CmuxNextAgentPane
 public import CmuxNextBridge
 public import CmuxNextDaemon
 import CmuxNextSidebar

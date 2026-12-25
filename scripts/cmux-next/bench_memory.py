@@ -284,9 +284,71 @@ class GpuSampler:
         return gpu_summary(self.samples)
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_DEFAULT_OS_LSTAT = os.lstat
+
+
+def _linux_process_table(proc: str = "/proc") -> list[tuple[int, int, str]]:
+    rows: list[tuple[int, int, str]] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    with open(f"{proc}/{name}/stat", "rb") as fh:
+                        stat_raw = fh.read()
+                    with open(f"{proc}/{name}/cmdline", "rb") as fh:
+                        cmd_raw = fh.read()
+                except OSError:
+                    continue
+                if not cmd_raw:
+                    continue
+                rparen = stat_raw.rfind(b")")
+                if rparen < 0:
+                    continue
+                fields = stat_raw[rparen + 2:].split()
+                if len(fields) < 2 or not fields[1].isdigit():
+                    continue
+                cmd = cmd_raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                if cmd:
+                    rows.append((int(name), int(fields[1]), cmd))
+    except OSError:
+        return []
+    return rows
+
+
+def _linux_proc_env_string(pid: int, proc: str = "/proc") -> str:
+    try:
+        with open(f"{proc}/{pid}/environ", "rb") as fh:
+            env_raw = fh.read()
+    except OSError:
+        return ""
+    if not env_raw:
+        return ""
+    try:
+        with open(f"{proc}/{pid}/cmdline", "rb") as fh:
+            cmd_raw = fh.read()
+    except OSError:
+        cmd_raw = b""
+    cmd = cmd_raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+    env_parts = [item.decode("utf-8", "replace") for item in env_raw.split(b"\x00") if item]
+    return f"{cmd} {' '.join(env_parts)}".strip()
+
+
+def _read_ps_env(pid: int) -> str:
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_proc_env_string(int(pid))
+    return subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True,
+                          text=True, timeout=10).stdout
+
+
 def process_table():
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_process_table()
     rows = []
-    out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=10).stdout
     for line in out.splitlines():
         parts = line.strip().split(None, 2)
         if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
@@ -336,9 +398,7 @@ def acpmux_daemon_home(socket_path: str | None, rows=None, read_env=None) -> str
         return None
     want = {socket_path, os.path.realpath(socket_path)}
     if read_env is None:
-        def read_env(pid):
-            return subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True,
-                                  text=True, timeout=10).stdout
+        read_env = _read_ps_env
     for pid, _ppid, cmd in (process_table() if rows is None else rows):
         if " daemon run" not in cmd:
             continue
@@ -361,9 +421,7 @@ def daemon_socket_for_home(home: str | None, rows=None, read_env=None) -> str | 
         return None
     want = {home, os.path.realpath(home)}
     if read_env is None:
-        def read_env(pid):
-            return subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True,
-                                  text=True, timeout=10).stdout
+        read_env = _read_ps_env
     for pid, _ppid, cmd in (process_table() if rows is None else rows):
         if " daemon run" not in cmd:
             continue
@@ -389,9 +447,7 @@ def bundle_daemon_sockets(bundle: str, rows=None, read_env=None) -> list:
     `unknown harness "bench-memory-fake"`, so memory-agents opened 1 of 10 chats (step 5da3bd7b1d70, 2026-12-03).
     `rows` and `read_env` stand in for the process table and `ps -E` in tests."""
     if read_env is None:
-        def read_env(pid):
-            return subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True,
-                                  text=True, timeout=10).stdout
+        read_env = _read_ps_env
     found = []
     for pid, ppid, cmd in (process_table() if rows is None else rows):
         if in_bundle(cmd, bundle) is None or " daemon run" not in cmd:
@@ -518,7 +574,7 @@ def app_gates(pid: int | None, launch_env: dict) -> dict:
     """What the app process runs with for each of APP_GATES: read from its environment (`source: process`), else the
     environment this run gave it plus launchd's (`open` merges `launchctl setenv` values in; `source: launch`)."""
     if pid:
-        out = subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+        out = _read_ps_env(pid)
         read = env_gates(out)
         if read is not None:
             return {"source": "process", "values": read}
@@ -910,7 +966,12 @@ class FsUsage:
             rows = sorted(table.items(), key=lambda item: -item[1])[:top]
             return [{"process": p, "call": c, "path": w, "bytes": b, "mb_per_h": round(b * per_hour, 2)}
                     for (p, c, w), b in rows]
-        return {"traced": True, "device": ranked(device), "syscalls": ranked(calls),
+        device_rows, syscall_rows = ranked(device), ranked(calls)
+        if not device_rows and not syscall_rows:
+            return {"traced": False, "reason": "fs_usage produced no parseable write events",
+                    "exit_code": self.proc.returncode, "device": [], "syscalls": [],
+                    "device_mb_per_h": 0.0, "syscall_mb_per_h": 0.0}
+        return {"traced": True, "device": device_rows, "syscalls": syscall_rows,
                 "device_mb_per_h": round(sum(device.values()) * per_hour, 2),
                 "syscall_mb_per_h": round(sum(calls.values()) * per_hour, 2)}
 
@@ -1001,18 +1062,29 @@ def rewritten_in_place(before: dict, after: dict) -> list[dict]:
 
 def store_files(bundle: str, limit: int = 200_000) -> dict[str, tuple[int, int]]:
     """Path -> (size, mtime ns) under store_roots(), at most `limit` files (a busy fleet home has many)."""
+    use_entry_stat = os.lstat is _DEFAULT_OS_LSTAT
     files = {}
     for root in store_roots(bundle):
-        for top, _, names in os.walk(root):
-            for name in names:
-                path = os.path.join(top, name)
-                try:
-                    st = os.lstat(path)
-                except OSError:
-                    continue
-                files[path] = (st.st_size, st.st_mtime_ns)
-                if len(files) >= limit:
-                    return files
+        if not os.path.isdir(root):
+            continue
+        stack = [root]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                                continue
+                            st = entry.stat(follow_symlinks=False) if use_entry_stat else os.lstat(entry.path)
+                        except OSError:
+                            continue
+                        files[entry.path] = (st.st_size, st.st_mtime_ns)
+                        if len(files) >= limit:
+                            return files
+            except OSError:
+                pass
     return files
 
 
@@ -1079,10 +1151,23 @@ def keep_daemon_logs(bundle: str, out: str | None, *, samples=()) -> None:
     scratch = os.path.dirname(STORE_HOME) if STORE_HOME else None
     paths = set()
     for root in {os.path.realpath(path) for path in (scratch, saved) if path}:
-        for top, _, names in os.walk(root):
-            for name in names:
-                if name.startswith("daemon.log"):
-                    paths.add(os.path.join(top, name))
+        if not os.path.isdir(root):
+            continue
+        stack = [root]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.name.startswith("daemon.log"):
+                                paths.add(entry.path)
+                        except OSError:
+                            pass
+            except OSError:
+                pass
     if scratch and saved and samples:
         # A synthetic DEV launch can use the account's real home. Archive only logs held by the
         # measured daemons in isolated build/Chief homes. The shared acpmux and Chief homes can hold user chats.

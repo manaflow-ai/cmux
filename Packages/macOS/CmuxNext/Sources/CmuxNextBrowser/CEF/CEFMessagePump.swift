@@ -62,14 +62,19 @@ final class CEFMessagePump {
         guard !isRunning else { return }
         isRunning = true
         timer.onFire = { [weak self] in self?.timerFired() }
+        if let runLoopTimer = timer as? CEFRunLoopPumpTimer {
+            runLoopTimer.onImmediateFire = { [weak self] in self?.immediateSourceFired() }
+            gate.attachImmediateSource(runLoopTimer.immediateSource)
+        }
         schedule.request(milliseconds: 0, now: clock())
         rearm()
     }
 
-    /// Cancels the timer for good; no `CefDoMessageLoopWork` runs after this
+    /// Cancels the timer and immediate source for good; no `CefDoMessageLoopWork` runs after this
     /// (CefShutdown may follow).
     func stop() {
         isRunning = false
+        gate.attachImmediateSource(nil)
         _ = gate.take()
         timer.invalidate()
     }
@@ -167,6 +172,31 @@ final class CEFMessagePump {
         fire()
     }
 
+    /// Main thread: the `CFRunLoopSource0` fired in `__CFRunLoopDoSources0`, before Core Animation
+    /// commits this turn. Runs `CefDoMessageLoopWork` when immediate or already-due work is pending;
+    /// skips cleanly if `runIfDue()` / `runIfDueAtStep()` / `pumpNow()` already drained it.
+    private func immediateSourceFired() {
+        guard isRunning else { return }
+        mergeKeptRequests()
+        let now = clock()
+        guard let wake = schedule.nextWake, wake.deadline <= now else {
+            if schedule.isWorking, schedule.isImmediatePending {
+                fire()
+                return
+            }
+            rearm()
+            return
+        }
+        #if DEBUG || CMUX_BENCH_HOOKS
+        let detail = Self.delayBucket(wake.deadline.isFinite ? max(0, wake.deadline - now) : nil)
+        ledger.record("CEFMessagePump", reason: wake.reason == .scheduled ? "scheduled (\(detail))" : wake.reason.rawValue)
+        #else
+        ledger.record("CEFMessagePump", reason: wake.reason.rawValue)
+        #endif
+        if wake.reason == .fallback { counters.followUpRuns += 1 }
+        fire()
+    }
+
     private func fire() {
         guard isRunning else { return }
         // Before any work: no request is kept against a fire that is already running, and those
@@ -231,9 +261,15 @@ final class CEFMessagePump {
     }
     #endif
 
-    /// Takes the requests the gate kept (it keeps none from now until the next publish) into the
-    /// schedule: no later than the earliest of them.
+    /// Takes both kept delayed requests and direct `CFRunLoopSource0` immediate requests from the
+    /// gate into the schedule.
     private func mergeKeptRequests() {
+        let immediateCount = gate.takeImmediate()
+        if immediateCount > 0 {
+            counters.immediateRequests += immediateCount
+            pumpMark("pump-req-0")
+            schedule.request(milliseconds: 0, now: clock())
+        }
         guard let earliest = gate.take() else { return }
         schedule.requestNoLater(than: TimeInterval(earliest) / 1e9)
     }
@@ -248,6 +284,12 @@ let cefScheduleCallback: CEFShimLibrary.ScheduleFn = { context, delayMillisecond
     if let gate, !gate.admit(delayMilliseconds: delayMilliseconds, nowNanos: clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) {
         return // kept for the main thread's next pass or re-arm, with no wake (CEFPumpCrossThreadGate)
     }
+    // Immediate cross-thread work (`delay <= 0`): signal the main run loop's CFRunLoopSource0
+    // directly with no block allocation and no CFRunLoopTimer double-hop, so CefDoMessageLoopWork
+    // runs in __CFRunLoopDoSources0 before Core Animation commits this turn.
+    if !Thread.isMainThread, delayMilliseconds <= 0, let gate, gate.signalImmediate() {
+        return
+    }
     let deliver: @Sendable () -> Void = {
         MainActor.assumeIsolated { // main-proof: deliver runs only in the Thread.isMainThread branch or as a CFRunLoopGetMain() block (below)
             CEFRuntime.from(address)?.pump?.request(milliseconds: delayMilliseconds)
@@ -255,15 +297,15 @@ let cefScheduleCallback: CEFShimLibrary.ScheduleFn = { context, delayMillisecond
     }
     if Thread.isMainThread {
         deliver()
-    } else {
-        // An immediate request on its way counts as due work for a resize step's pass (lever 4e, when it runs).
-        let counted = delayMilliseconds <= 0 && gate?.immediatePosted() == true ? gate : nil
-        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
-            deliver()
-            counted?.immediateDelivered()
-        }
-        CFRunLoopWakeUp(CFRunLoopGetMain())
+        return
     }
+    // An immediate request on its way counts as due work for a resize step's pass (lever 4e, when it runs).
+    let counted = delayMilliseconds <= 0 && gate?.immediatePosted() == true ? gate : nil
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+        deliver()
+        counted?.immediateDelivered()
+    }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
 }
 
 /// Tab switch timeline marks (cx-asb1): each pump pass and CEF request with

@@ -1,5 +1,6 @@
 import CCmuxLayoutReducerFFI
 import Foundation
+import CmuxNextCompat
 
 /// Where a relaunched tab's saved back/forward entries sit around the engine's own list, answered by
 /// Rust (cmux-tui/crates/cmux-browser-rules `restored_history.rs`, with its tests) over the app FFI's
@@ -37,7 +38,7 @@ nonisolated enum BrowserRestoredHistoryRules {
     private static func call<Reply: Decodable>(_ name: String, _ request: [String: Any], as: Reply.Type) -> Reply? {
         guard let data = try? JSONSerialization.data(withJSONObject: request),
               let reply = callData("browser_rules_restored_history_" + name, data),
-              let decoded = try? JSONDecoder().decode(Reply.self, from: reply) else { return nil }
+              let decoded = try? JSONCoders.decode(Reply.self, from: reply) else { return nil }
         return decoded
     }
 

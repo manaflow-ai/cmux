@@ -16,7 +16,18 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 /// How often the ping tick asks, measured in time, not ticks, so a faster ping does not ask more.
-pub(super) const HEALTH_EVERY: Duration = Duration::from_secs(60);
+pub(crate) const HEALTH_EVERY_MS: u64 = 60_000;
+pub(super) const HEALTH_EVERY: Duration = Duration::from_millis(HEALTH_EVERY_MS);
+/// A cached reading is usable for two health intervals; after that it cannot prove a host is
+/// healthy enough to diagnose a silent lane.
+pub(crate) const HEALTH_FRESH_MS: u64 = 2 * HEALTH_EVERY_MS;
+
+static HEALTH_CHANGED: std::sync::OnceLock<Arc<tokio::sync::Notify>> = std::sync::OnceLock::new();
+
+/// Wakes consumers whose decision depends on the newest peer health reading.
+pub(crate) fn changes() -> Arc<tokio::sync::Notify> {
+    HEALTH_CHANGED.get_or_init(|| Arc::new(tokio::sync::Notify::new())).clone()
+}
 
 /// Whether the ping tick at `now` asks: the first ready tick does, then one every `HEALTH_EVERY`.
 pub(super) fn health_due(last: Option<tokio::time::Instant>, now: tokio::time::Instant) -> bool {
@@ -59,6 +70,7 @@ impl Peer {
             };
             if let Some(v) = kept {
                 *me.health.lock_or_recover() = Some((crate::store::now_ms(), v));
+                changes().notify_waiters();
             }
             me.health_asking.store(false, Ordering::SeqCst);
         });
@@ -91,6 +103,8 @@ pub(crate) fn trim(v: Value) -> Value {
         "liveSessions",
         "pressure",
         "pressureAgeMs",
+        "progressSessions",
+        "progressAgeMs",
         // Auto chat placement weighs a peer's lid, battery and network (`host_power.rs`).
         "power",
         "network",
@@ -142,10 +156,15 @@ pub(crate) fn wire(v: &Value) -> Value {
             out.insert("load".into(), Value::Array(load));
         }
     }
-    for key in ["cpus", "liveSessions"] {
+    for key in ["cpus", "liveSessions", "progressSessions"] {
         if let Some(n) = v.get(key).filter(|x| x.as_u64().is_some_and(|n| n <= 1_000_000)) {
             out.insert(key.into(), n.clone());
         }
+    }
+    if let Some(age) =
+        v.get("progressAgeMs").filter(|x| x.as_u64().is_some_and(|n| n <= 31 * 24 * 60 * 60 * 1000))
+    {
+        out.insert("progressAgeMs".into(), age.clone());
     }
     let mut pressure = serde_json::Map::new();
     if let Some(ok) = v.pointer("/pressure/ok").filter(|x| x.is_boolean()) {

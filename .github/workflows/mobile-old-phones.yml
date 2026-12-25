@@ -284,8 +284,12 @@ jobs:
           PHONES: ${{ needs.phones.outputs.list }}
           API: ${{ matrix.api }}
           OUT: ${{ runner.temp }}/old-phones
+          # Pass safe.directory via env instead of `git config --global` to avoid
+          # /home/runner/.gitconfig.lock contention across packed elastic workers.
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: safe.directory
+          GIT_CONFIG_VALUE_0: "*"
         run: |
-          git config --global --add safe.directory '*'
           [[ -n "$STACK_EMAIL" && -n "$STACK_PASSWORD" ]] || { echo "::error::CMUX_DOGFOOD_STACK_EMAIL/_PASSWORD missing for the $API API"; exit 1; }
           # shellcheck disable=SC2086 # PHONES is space-separated SHA:CREATED words
           macs=(head=. nightly=.old-phones/mac-nightly)

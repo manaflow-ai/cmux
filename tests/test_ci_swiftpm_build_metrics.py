@@ -21,6 +21,13 @@ _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/swiftpm_build_metrics.py"
 sys.path.insert(0, str(SCRIPT.parent))
@@ -273,16 +280,22 @@ class SwiftPMBuildMetricsTests(unittest.TestCase):
         self.assertIsNone(state["cache_hit"])
 
     def test_actual_workflow_commands_leave_failed_build_receipts_in_upload_directory(self):
-        jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())["jobs"]
+        jobs = _safe_load_yaml((ROOT / ".github/workflows/cmux-next.yml").read_text())["jobs"]
         (self.root / "scripts").mkdir()
         (self.root / "scripts/ci").symlink_to(SCRIPT.parent, target_is_directory=True)
+        # A runner's RUNNER_TEMP always exists; github-egress-run.sh makes its log there before the build runs.
         runner_temp = Path(self.temporary.name) / "runner"
+        runner_temp.mkdir()
         for role in ("swift-test", "daemon-test", "generated-files"):
             steps = jobs[role]["steps"]
             build = next(step for step in steps if step.get("name") == "Build package and tests")
             upload = next(step for step in steps if step.get("name") == "Upload the test build measurement and log")
+            # The job's overmac-shell.py runs the step as `/bin/bash SCRIPT` (no -e), so the step's exit is its last
+            # command's: daemon-test's folded build (CMUX_NEXT_FOLD_GENERATED) is followed by a step-summary line, so
+            # that build ends `|| exit` or its failure is lost.
             result = run_bounded(["bash", "-c", build["run"]], cwd=self.package, env=dict(
                 os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", RUNNER_TEMP=str(runner_temp), FAKE_EXIT="9",
+                CMUX_NEXT_FOLD_GENERATED="true", GITHUB_STEP_SUMMARY=str(runner_temp / "summary.md"),
             ))
             self.assertEqual(result.returncode, 9, result.stderr)
             directory = Path(upload["with"]["path"].replace("${{ runner.temp }}", str(runner_temp)))

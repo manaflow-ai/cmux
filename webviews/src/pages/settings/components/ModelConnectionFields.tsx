@@ -23,18 +23,23 @@ export function useModelAccess() {
     pending.current = true;
     setChecking(true);
     setResult(null);
-    try {
-      const answer = await store.checkModelsAccess(run);
-      setResult(answer);
-      return answer;
-    } catch {
-      const answer = { failure: t("settingsWindow.models.access.unavailable") };
-      setResult(answer);
-      return answer;
-    } finally {
-      pending.current = false;
-      setChecking(false);
-    }
+    return store
+      .checkModelsAccess(run)
+      .then(
+        (answer) => {
+          setResult(answer);
+          return answer;
+        },
+        () => {
+          const answer = { failure: t("settingsWindow.models.access.unavailable") };
+          setResult(answer);
+          return answer;
+        },
+      )
+      .finally(() => {
+        pending.current = false;
+        setChecking(false);
+      });
   };
   return { state: checking ? "checking" : "idle", result, check, clear: () => setResult(null) };
 }

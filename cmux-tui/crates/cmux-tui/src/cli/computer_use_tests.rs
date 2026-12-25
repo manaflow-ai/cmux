@@ -244,10 +244,7 @@ mod doctor_checks {
         });
         assert!(verified.ok && verified.detail.contains("verified copy"), "{verified:?}");
         let path_only = helper(&body, &|_| Marker::Unread);
-        assert!(
-            path_only.ok && path_only.detail.contains("digest not checked"),
-            "{path_only:?}"
-        );
+        assert!(path_only.ok && path_only.detail.contains("digest not checked"), "{path_only:?}");
         for (marker, detail) in [
             (Marker::Missing, "missing"),
             (Marker::Differs, "does not match"),
@@ -411,10 +408,8 @@ mod doctor_checks {
             "mode": "not_running",
             "reason": "no daemon socket",
         }));
-        let unavailable = Reply::Failed {
-            code: "daemon_not_running".into(),
-            message: "no daemon socket".into(),
-        };
+        let unavailable =
+            Reply::Failed { code: "daemon_not_running".into(), message: "no daemon socket".into() };
         let checks = evaluate(None, &ready(), &status, &unavailable);
         assert_eq!(failing(&checks), ["status"]);
         let check = checks.iter().find(|c| c.name == "status").unwrap();
@@ -569,4 +564,21 @@ fn the_cli_session_key_is_cli_or_its_named_one() {
     assert_eq!(session_key(Some(" fleet-a ")), "cli:fleet-a");
     assert_eq!(session_key(Some("a\u{7}b")), "cli:ab");
     assert_eq!(session_key(Some(&"x".repeat(200))), format!("cli:{}", "x".repeat(64)));
+}
+
+#[test]
+fn display_body_prints_ui_tree_outline_in_human_mode_and_keeps_full_json() {
+    let body = json!({
+        "window_id": "62",
+        "truncated": false,
+        "root": {"id": "1", "role": "window", "children": [{"id": "2", "role": "button", "name": "7"}]},
+        "tree": "[1] window \"Calculator\"\n  [2] button \"7\""
+    });
+    assert_eq!(
+        display_body(body.clone(), super::super::OutputMode::Human),
+        json!("[1] window \"Calculator\"\n  [2] button \"7\"")
+    );
+    assert_eq!(display_body(body.clone(), super::super::OutputMode::Json), body);
+    let empty_tree = json!({"window_id": "62", "truncated": false, "tree": ""});
+    assert_eq!(display_body(empty_tree.clone(), super::super::OutputMode::Human), empty_tree);
 }

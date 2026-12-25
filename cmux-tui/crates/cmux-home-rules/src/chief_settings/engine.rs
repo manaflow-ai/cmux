@@ -26,6 +26,10 @@ pub struct Engine {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub compactor_harness: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compactor_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub classifier_harness: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub classifier_model: Option<String>,
@@ -88,6 +92,10 @@ pub struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effective: Option<Engine>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub compactor_harness: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compactor_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub classifier_harness: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub classifier_model: Option<String>,
@@ -116,8 +124,8 @@ pub struct Titles {
     pub default_model: String,
     pub default_effort: String,
     /// The model row that stands for what runs while no model is chosen, so a picker selects it
-    /// instead of a "Default" item: the row of the release Default runs, else the menu's first row
-    /// (acpmux lists the harness's default model first). None when a model is chosen or no row is.
+    /// instead of a "Default" item: the row of the release Default runs. Never infer it
+    /// from menu order, which groups releases by family.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub standing_model: Option<String>,
     /// The effort level that stands for what runs while no effort is chosen: the brain's, else the
@@ -155,13 +163,16 @@ pub fn titles(
         }
     }
     let engine = snapshot.effective.as_ref();
-    let default_runs: Option<String> =
-        engine.and_then(|engine| engine.model.clone()).or_else(|| {
+    let default_runs: Option<String> = engine
+        .and_then(|engine| engine.model.clone())
+        .filter(|id| !id.is_empty() && id != "default")
+        .or_else(|| {
             snapshot
                 .models
                 .iter()
                 .find(|model| model.id == "default")
                 .and_then(|model| model.resolved_model.clone())
+                .filter(|id| !id.is_empty() && id != "default")
         });
     let running = snapshot
         .model
@@ -228,11 +239,16 @@ pub fn titles(
     let standing_model = if snapshot.model.is_some() {
         None
     } else {
-        default_runs
-            .as_deref()
-            .filter(|id| *id != "default")
-            .and_then(|id| row_of(id, &models, &snapshot.models))
-            .or_else(|| models.first().map(|pick| pick.value.clone()))
+        default_runs.as_deref().map(|id| {
+            row_of(id, &models, &snapshot.models).unwrap_or_else(|| {
+                // A running release missing from a stale catalog still needs its own row.
+                models.push(Pick {
+                    value: id.to_owned(),
+                    title: display_name_of(id, &snapshot.models, strings),
+                });
+                id.to_owned()
+            })
+        })
     };
     let standing_effort = if snapshot.effort.is_some() {
         None
@@ -562,6 +578,8 @@ pub fn engine_choice(choice: &Value, profile: &Value, route_configured: bool) ->
         speed: text(choice, "speed"),
         avatar: filled(text(profile, "avatar")),
         route_configured,
+        compactor_harness: text(choice, "compactor_harness"),
+        compactor_model: text(choice, "compactor_model"),
         classifier_harness: text(choice, "classifier_harness"),
         classifier_model: text(choice, "classifier_model"),
         classifier_prompt: text(choice, "classifier_prompt"),
@@ -578,7 +596,15 @@ pub fn snapshot_offering(snapshot: &Snapshot, report: &Report) -> Snapshot {
     out.efforts = report.offered.efforts.clone();
     out.speeds = report.offered.speeds.clone();
     out.effective = Some(report.engine.clone());
+    // The local file was read before the round trip and may already be stale.
+    // Keep an inherited model implicit so opening the picker never pins it.
     let choice = &report.choice;
+    out.model = choice.model.clone();
+    out.harness = choice.harness.clone();
+    out.effort = choice.effort.clone();
+    out.speed = choice.speed.clone();
+    out.compactor_harness = choice.compactor_harness.clone();
+    out.compactor_model = choice.compactor_model.clone();
     if choice.classifier_harness.is_some()
         || choice.classifier_model.is_some()
         || choice.classifier_prompt.is_some()

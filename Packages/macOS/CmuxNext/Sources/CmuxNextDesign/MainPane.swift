@@ -1,6 +1,6 @@
 public import CoreGraphics
 public import AppKit
-public import Foundation
+import Foundation
 public import CmuxNextDesignTokens
 public import CmuxTheme
 

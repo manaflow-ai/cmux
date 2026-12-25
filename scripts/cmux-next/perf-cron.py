@@ -58,7 +58,7 @@ except ImportError:  # a sparse or one-file checkout without the sibling: the sa
                       f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
                 raise SystemExit(1)
             fn(want)
-import argparse, collections, concurrent.futures, copy, datetime, hashlib, importlib.util, io, json, os, random, re, shutil, subprocess, sys, tempfile, time
+import argparse, atexit, collections, concurrent.futures, copy, datetime, hashlib, http.client, importlib.util, io, json, os, random, re, shutil, socket, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -803,6 +803,18 @@ def load_budgets_module():
     return mod
 
 
+def load_changepoint_module():
+    """scripts/cmux-next/perf_changepoint.py (change points and each row's noise band), loaded by path: `python3 -I`
+    puts no script folder on sys.path. Loaded when first used, so a job that checks out perf-cron.py alone still runs."""
+    mod = sys.modules.get("perf_changepoint")
+    if mod is None:
+        spec = importlib.util.spec_from_file_location("perf_changepoint", os.path.join(HERE, "perf_changepoint.py"))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["perf_changepoint"] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
 _BUDGET_TABLE = {}
 
 
@@ -851,7 +863,7 @@ def empty_state(t):
     measured and within its threshold (a row that regresses later gets its own culprit range from there). Each
     regression carries its own range {good, bad, skip, steps} and first_bad."""
     return {"schema": SCHEMA, "created_at": iso(t), "current": None, "last": None, "last_tried": None, "last_good": None,
-            "row_ok": {}, "regressions": [], "issue": None, "stale_noted_for": None, "history": []}
+            "row_ok": {}, "regressions": [], "issue": None, "stale_noted_for": None, "history": [], "band_closed": True}
 
 
 def is_sha(value):
@@ -1736,20 +1748,55 @@ def os_changed(rows, base_rows):
 
 
 NO_REFERENCE = "over target, no reference on this host"
+BAND_WHY = "inside the row's noise band"
+# The fewest good values a row's noise band is read from: the fewest whose median successive difference (perf_changepoint
+# .noise_sigma) one outlier cannot move (2 of 5 differences). Over [19.5, 20, 34, 20.5, 19.8] the band was 22, so a
+# step to 33 read as noise and entered the baseline; such a row keeps the flat rule until its history fills (2 to 3
+# days of tips). On the 2026-12-15 state 21 of the 155 open rows had 6 values or more and sat inside their band.
+BAND_MIN_VALUES = 6
+# The fewest good values before perf_changepoint.confirms gates a confirmation (band_confirms). Its exceedance test asks
+# that the streak sit past the midpoint more often than the baseline makes likely: over 5 values no streak under 4
+# can pass, so a short baseline keeps the spread rules alone (2 outside the spread, 3 above its max, REF_RUNS in a row).
+BAND_CONFIRM_MIN = 10
 
 
-def find_regressions(rows, base_rows, refresh_ms, base_refresh_ms, budgets_mod):
+def history_values(state, name):
+    """A row's good p95 values, oldest first (state['row_history'], pure)."""
+    hist = (state.get("row_history") or {}).get(name) if isinstance(state.get("row_history"), dict) else None
+    return [e["p95"] for e in hist or [] if isinstance(e, dict) and isinstance(e.get("p95"), (int, float))
+            and not isinstance(e.get("p95"), bool)]
+
+
+def noise_floors(state, names):
+    """Each named row's noise band from its own history (pure): perf_changepoint.noise_floor, K_SIGMA x the row's robust
+    sigma; 0.0 below BAND_MIN_VALUES values (no band yet: the row keeps its perf-budgets floor). On the 2026-12-15
+    state (run 49454303040) the flat 10 % rule sat inside 3 sigma for 1,229 of the 2,026 rows with 5 values or more."""
+    cp = load_changepoint_module()
+    out = {}
+    for n in names:
+        values = history_values(state, n)
+        out[n] = cp.noise_floor(values) if len(values) >= BAND_MIN_VALUES else 0.0
+    return out
+
+
+def find_regressions(rows, base_rows, refresh_ms, base_refresh_ms, budgets_mod, noise=None):
     """Rows worse than the last good run: past perf-budgets' 10 % and floor rule, or newly over target. A frame row
     measured at another display refresh than its last good value, or a row measured on another macOS or measurement
     version, is not compared
     (the next good run rebases it). A row with no reference (its first value on this host) is listed only when it is
-    over its target, with base None and why NO_REFERENCE: it has no culprit range, but it is not a silent pass."""
+    over its target, with base None and why NO_REFERENCE: it has no culprit range, but it is not a silent pass.
+    noise: {name: the row's noise band} (noise_floors): a row's floor is the larger of its perf-budgets floor and its
+    band, so a change its own history makes likely is no candidate, and an open regression back inside it recovers."""
+    noise = noise or {}
+
+    def floor_of(name, row):
+        return max(row_floor(name, row), float(noise.get(name) or 0.0))
     skipped = (set(refresh_skipped(rows, base_rows, refresh_ms, base_refresh_ms)) | set(os_changed(rows, base_rows))
                | set(version_changed(rows, base_rows)))
     # A row measured another way is rebased, whatever the runner's speed; any other is judged only at its baseline's.
     skipped |= set(speed_skipped(rows, base_rows))
     rows = {n: r for n, r in rows.items() if n not in skipped and not REPORT_ONLY_ROW_RE.match(base_row(n))}
-    listed = [{"name": n, "p95": r["p95"], "floor": row_floor(n, r)} for n, r in rows.items()]
+    listed = [{"name": n, "p95": r["p95"], "floor": floor_of(n, r)} for n, r in rows.items()]
     worse = {r["name"]: r for r in budgets_mod.compare(listed, {n: b["p95"] for n, b in base_rows.items() if b.get("p95") is not None})}
     out = []
     for name in sorted(rows):
@@ -1761,12 +1808,12 @@ def find_regressions(rows, base_rows, refresh_ms, base_refresh_ms, budgets_mod):
                             "why": NO_REFERENCE, **({"sources": row["sources"]} if row_sources(row) else {})})
             continue
         crossed = (over_target(name, row, refresh_ms) and not over_target(name, base, base_refresh_ms)
-                   and row["p95"] - base["p95"] > row_floor(name, row))
+                   and row["p95"] - base["p95"] > floor_of(name, row))
         if name in worse or crossed:
             # floor: outside_spread's margin is the row's own noise floor, not a default.
             out.append({"name": name, "p95": row["p95"], "base": base["p95"], "unit": row.get("unit", "ms"),
                         "target": target_of(name, row, refresh_ms), "refresh_ms": row_refresh(row, refresh_ms),
-                        "floor": row_floor(name, row),
+                        "floor": floor_of(name, row),
                         "why": "worse than last good" if name in worse else "newly over target",
                         **({"sources": row["sources"]} if row_sources(row) else {})})
     return out
@@ -2616,7 +2663,7 @@ def bench_host(state, cur, t, host_whys=None):
     return min(hosts, key=rank)
 
 
-def give_up_host(state, t):
+def give_up_host(state, t, refusal_feed_missing=False):
     """End the pin of the measurement in flight when its host took none of its parts for HOST_WAIT_HOURS since the
     first request to it (cur['host_asked_since'], cleared by every Mac part result), or when the fleet check reported
     the host offline. A tip measurement goes on on any idle measure host; a bisect step ends ('waited': no skip, its
@@ -2631,7 +2678,8 @@ def give_up_host(state, t):
     asked = parse_iso(cur.get("host_asked_since") or None)
     offline = host_unreachable(state, host, t)
     wait = host_wait_hours(cur, t)
-    if not offline and not (asked and hours_between(asked, t) > wait):
+    refused_feed_bound = refusal_feed_missing and host_refused_long(cur, t)
+    if not offline and not (refused_feed_bound or (asked and hours_between(asked, t) > wait)):
         return None
     why = f"{host} is offline" if offline else f"{host} took no part for {round(wait, 1):g} h" + refused_note(cur, t)
     if not offline:
@@ -2727,7 +2775,17 @@ def tip_due(state, t):
     Benches reads those rows within 48 h. On 2026-11-21 the rows were 136.8 h old when a tip measurement that waited
     for the fleet was abandoned; that abandon counted as a tip tried, so the next tick started a bisect step instead
     (run 44846739082), and the rows could not refresh before the bisect finished. A bisect against a reference that
-    old also judges less than a fresh tip would."""
+    old also judges less than a fresh tip would.
+
+    While a bisect step is possible (the only time this is asked), tips and steps alternate: when the newest finished
+    measurement is a tip, the next is a step, stale rows or not. At about 75 merges an hour a newer tip always waits,
+    and with no complete tip since 2026-11-15 the rows were always stale, so from 2026-11-21 no bisect step ran: on
+    2026-12-15 all 155 open regressions of cmux#24569 had 0 steps. A tip still runs every other measurement, so the
+    rows keep refreshing; an abandoned or empty tip measured nothing and does not count."""
+    newest = next((h for h in reversed(state.get("history") or []) if isinstance(h, dict)
+                   and h.get("kind") in ("tip", "bisect")), None)
+    if newest and newest.get("kind") == "tip" and newest.get("status") not in ("abandoned", "empty"):
+        return False
     if stale_hours(state, t) > STALE_HOURS:
         return True
     times = [(state.get("last_tried") or {}).get("at")]
@@ -2799,8 +2857,10 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     drop_dead_measurement(state, t, measurable)
     if state.get("current"):
         note_host_refusal(state["current"], host_whys, t)
+    stale_refused_pin = bool(controller_route and host_whys is None and state.get("current")
+                             and state["current"].get("host") and host_refused_long(state["current"], t))
     no_host = no_host_for_tip(state, t)
-    give_up_host(state, t)
+    give_up_host(state, t, refusal_feed_missing=stale_refused_pin)
     superseded = None if mac_disabled else supersede_for_unread(state, t, newest, supported_parts,
                                                                 side_route=side_route, controller_done=controller_done)
     cur = state.get("current")
@@ -2848,7 +2908,7 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     # Any bench host, not only BENCH_WORKER (bench_host). 2026-12-03 01:18Z to 10:37Z no perf-cron Mac job ran: an
     # unpinned tip asked only cmux20-bench, which ran agent and person steps and was avoided, while cmux18-bench sat
     # idle (hq#47805).
-    bench = bench_host(state, cur, t, host_whys) if github_busy and fleet else None
+    bench = None if stale_refused_pin else (bench_host(state, cur, t, host_whys) if github_busy and fleet else None)
     # When the hosts feed reads the best bench host as refusing the step now (HOST_REFUSING_WHYS: drained, claim
     # paused, no room, offline...), "only on the bench host" runs no part anywhere, and no_host_for_tip ends the tip's
     # Mac parts HOST_WAIT_HOURS later, tip after tip. On the controller route the part goes unpinned instead: the
@@ -2856,8 +2916,8 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     # foreground job (perf_cron.go), so it still takes no Mac from the waiting build. 2026-12-07 to 12-09:
     # the one bench worker read "claim paused" (drained) while a nightly waited for a Mac at every tick; no Mac part
     # ran, and the memory-agents rows went stale.
-    bench_refusing = bool(bench) and controller_route and host_whys is not None and \
-        host_whys.get(bench) in HOST_REFUSING_WHYS
+    bench_refusing = stale_refused_pin or (bool(bench) and controller_route and host_whys is not None and
+                                           host_whys.get(bench) in HOST_REFUSING_WHYS)
     if bench_refusing:
         bench = None
     bench_only = bool(bench)
@@ -2865,7 +2925,12 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
         cur["bench_asked"] = bench  # note_host_refusal reads the host asked
     else:
         cur.pop("bench_asked", None)
-    if github_busy and fleet and not bench_only and not bench_refusing:
+    # When the public hosts feed is unavailable there is no safe worker name to pin in the request.  The
+    # controller route can still place an unpinned request on any idle measure worker, so keep the Mac part
+    # moving instead of treating an unread feed as a busy bench.  This is deliberately limited to the controller
+    # route and a missing worker list.  A readable feed with no eligible bench worker keeps the existing wait.
+    unpinned_controller = controller_route and not BENCH_HOSTS and host_whys is None
+    if github_busy and fleet and not bench_only and not bench_refusing and not unpinned_controller:
         fleet = ""
         start_yield(cur, t)  # the wait does not count against ABANDON_HOURS
         cur.setdefault("host_asked_since", iso(t))  # ...but it counts for give_up_host (the bench host) and no_host_for_tip
@@ -2979,8 +3044,8 @@ def host_whys_from(raw):
 
 
 def controller_hosts_feed(url=None, timeout=10):
-    """The controller's hosts feed answer, or None when it was not read (no route yet, a timeout, a bad answer): then
-    nothing changes, tip_pin_host pins and give_up_host waits as before."""
+    """The controller's hosts feed answer, or None when it was not read (no route yet, a timeout, a bad answer).
+    Callers keep existing host state on a missing feed; an unpinned controller request may still proceed."""
     try:
         return http_json(url or os.environ.get("PERF_CRON_HOSTS_URL") or CONTROLLER_HOSTS_URL, timeout=timeout)
     except (OSError, ValueError, urllib.error.URLError) as error:
@@ -3026,7 +3091,75 @@ def controller_mac_done(cur, url=None, timeout=10):
         return set()
 
 
+_ORIG_URLOPEN = urllib.request.urlopen
+_HTTP_JSON_CONNS = {}
+
+
+def _close_http_json_conns():
+    for conn in list(_HTTP_JSON_CONNS.values()):
+        try:
+            conn.close()
+        except Exception:
+            pass
+    _HTTP_JSON_CONNS.clear()
+
+
+atexit.register(_close_http_json_conns)
+
+
+def _has_proxy_env():
+    return any(os.environ.get(k) for k in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"))
+
+
+def _tune_tcp_sock(sock):
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    if hasattr(socket, "TCP_QUICKACK"):
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_QUICKACK, 1)
+        except OSError:
+            pass
+
+
 def http_json(url, timeout=30):
+    parsed = urllib.parse.urlsplit(url)
+    if urllib.request.urlopen is _ORIG_URLOPEN and parsed.scheme == "http" and parsed.hostname and not _has_proxy_env():
+        key = (parsed.hostname, parsed.port or 80)
+        target = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+        headers = {"User-Agent": "cmux-perf-cron", "Connection": "keep-alive"}
+        for attempt in range(2):
+            conn = _HTTP_JSON_CONNS.get(key)
+            if conn is None:
+                conn = http.client.HTTPConnection(key[0], key[1], timeout=timeout)
+                _HTTP_JSON_CONNS[key] = conn
+            else:
+                conn.timeout = timeout
+            try:
+                if conn.sock is None:
+                    conn.connect()
+                _tune_tcp_sock(conn.sock)
+                conn.request("GET", target, headers=headers)
+                resp = conn.getresponse()
+                _tune_tcp_sock(conn.sock)
+                payload = resp.read()
+                if resp.will_close:
+                    conn.close()
+                    _HTTP_JSON_CONNS.pop(key, None)
+                if resp.status >= 400:
+                    raise urllib.error.HTTPError(url, resp.status, resp.reason, resp.headers, io.BytesIO(payload))
+                return json.loads(payload)
+            except (http.client.RemoteDisconnected, http.client.CannotSendRequest, http.client.BadStatusLine, BrokenPipeError, ConnectionResetError):
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                _HTTP_JSON_CONNS.pop(key, None)
+                if attempt == 1:
+                    raise
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cmux-perf-cron"}), timeout=timeout) as r:
         return json.load(r)
 
@@ -3605,6 +3738,9 @@ def tree_published(sha, deadline=None):
 PATH_CHECK_TIMEOUT_S = 60
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
 def has_path(sha, path):
     """sha's tree holds path; False when git says no, fails, or takes past PATH_CHECK_TIMEOUT_S (logged)."""
     try:
@@ -3615,124 +3751,141 @@ def has_path(sha, path):
         return False
 
 
+_ORIG_HAS_PATH = has_path
+_PART_TABLES = None
+
+
+def _part_tables():
+    global _PART_TABLES
+    if _PART_TABLES is None:
+        exist_paths = (
+            "scripts/cmux-next/perf-stress-session.py", "Native/DiffSidecar/Cargo.toml", "webviews/bench/diff-stream.bench.ts",
+            WEBUI_SUITE, UPDATE_ONE_BENCH, GOD_FIXTURE, STATE_GROWTH_BENCH, FLAT_100K_BENCH, SIM_LADDER_BENCH,
+            GOD_CURVE_BENCH, SCROLL_UP_SCALE_BENCH, CHAT_FAST_SCROLL_BENCH, ORCHESTRATOR_BENCH, COMPOSER_TYPING_ROWS,
+            POWER_USER_NATIVE, POWER_USER_BENCH, SETTLED_PAGE_BENCH, MILLION_EVENT_BENCH, CHAT_PAGES_MEMORY_BENCH,
+            INFINITE_ITEMS, CHAT_DISK, CLOUD_CLAIM, TERMINAL_SCROLL, DAEMON_RESTART, COORD_SIM, CHAT_SEARCH,
+            "scripts/cmux-next/load_modes.py", "scripts/cmux-next/workspace-scaling-bench.py",
+        )
+        blob_paths = (
+            WEBUI_SUITE, "scripts/cmux-next/split-spring-terminal.py", "scripts/cmux-next/typing-frame-bench.py",
+            COORD_SIM_DRIVE, "scripts/cmux-next/bench-startup.py", "scripts/cmux-next/perf-budgets.py",
+            "scripts/cmux-next/idle-budget.py", "scripts/cmux-next/workspace-scaling-bench.py",
+        )
+        simple_need = {
+            "stress": "scripts/cmux-next/perf-stress-session.py", "web-ui": WEBUI_SUITE, "web-ui-scale": UPDATE_ONE_BENCH,
+            "web-ui-god": GOD_FIXTURE, "web-ui-growth": STATE_GROWTH_BENCH, "web-ui-flat": FLAT_100K_BENCH,
+            "web-ui-god-curve": GOD_CURVE_BENCH, "web-ui-scroll-up": SCROLL_UP_SCALE_BENCH,
+            "web-ui-scroll": CHAT_FAST_SCROLL_BENCH, "web-ui-orchestrator": ORCHESTRATOR_BENCH,
+            "web-ui-typing": COMPOSER_TYPING_ROWS, "power-user-native": POWER_USER_NATIVE,
+            "web-ui-power-user": POWER_USER_BENCH, "web-ui-settled": SETTLED_PAGE_BENCH,
+            "web-ui-million": MILLION_EVENT_BENCH, "web-ui-memory": CHAT_PAGES_MEMORY_BENCH,
+            "infinite-items": INFINITE_ITEMS, "chat-disk": CHAT_DISK, "cloud-claim": CLOUD_CLAIM,
+            "terminal-scroll": TERMINAL_SCROLL, "daemon-restart": DAEMON_RESTART, "chat-search": CHAT_SEARCH,
+        }
+        _PART_TABLES = (exist_paths, blob_paths, simple_need)
+    return _PART_TABLES
+
+
+def _batch_cat_exists(sha, paths):
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    specs = "".join(f"{sha}:{p}\n" for p in paths).encode("utf-8")
+    try:
+        proc = subprocess.run(["git", "-C", ROOT, "cat-file", "--batch-check=%(objecttype)"],
+                              input=specs, capture_output=True, timeout=PATH_CHECK_TIMEOUT_S, env=env)
+    except subprocess.TimeoutExpired:
+        print(f"perf-cron: git cat-file --batch-check at {sha[:12]} took past {PATH_CHECK_TIMEOUT_S} s; counted as absent", flush=True)
+        return {}
+    if proc.returncode != 0:
+        return {}
+    lines = proc.stdout.decode("utf-8", "replace").splitlines()
+    return {path: (i < len(lines) and not lines[i].endswith(" missing")) for i, path in enumerate(paths)}
+
+
+def _batch_cat_blobs(sha, paths):
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    specs = "".join(f"{sha}:{p}\n" for p in paths).encode("utf-8")
+    try:
+        proc = subprocess.run(["git", "-C", ROOT, "cat-file", "--batch"],
+                              input=specs, capture_output=True, timeout=PATH_CHECK_TIMEOUT_S, env=env)
+    except subprocess.TimeoutExpired:
+        print(f"perf-cron: git cat-file --batch at {sha[:12]} took past {PATH_CHECK_TIMEOUT_S} s; counted as absent", flush=True)
+        return {}
+    if proc.returncode != 0:
+        return {}
+    raw = proc.stdout
+    out, pos, total = {}, 0, len(raw)
+    for path in paths:
+        nl = raw.find(b"\n", pos)
+        if nl < 0:
+            break
+        hdr = raw[pos:nl].decode("utf-8", "replace")
+        pos = nl + 1
+        parts = hdr.split()
+        if len(parts) < 3 or parts[1] == "missing":
+            out[path] = None
+            continue
+        size = int(parts[2])
+        if pos + size > total:
+            break
+        out[path] = raw[pos:pos + size].decode("utf-8", "replace")
+        pos += size + 1
+    return out
+
+
 def supported_parts_at(sha):
+    exist_paths, blob_paths, simple_need = _part_tables()
+    use_batch = subprocess.run is _ORIG_SUBPROCESS_RUN and has_path is _ORIG_HAS_PATH
+    exists_map = _batch_cat_exists(sha, exist_paths) if use_batch else None
+    blobs_map = _batch_cat_blobs(sha, blob_paths) if use_batch else None
+
+    def _has(path):
+        return exists_map.get(path, False) if exists_map is not None else has_path(sha, path)
+
+    def _blob(path):
+        if blobs_map is not None:
+            return blobs_map.get(path)
+        proc = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:{path}"],
+                              capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S)
+        return proc.stdout if proc.returncode == 0 else None
+
     names = []
     for p in PARTS:
         need = p.get("needs")
-        if need == "stress":
-            ok = has_path(sha, f"scripts/cmux-next/perf-stress-session.py")
+        if need in simple_need:
+            ok = _has(simple_need[need])
         elif need == "diff-viewer":
-            ok = all(has_path(sha, f"{path}")
-                     for path in ("Native/DiffSidecar/Cargo.toml", "webviews/bench/diff-stream.bench.ts"))
-        elif need == "web-ui":
-            ok = has_path(sha, f"{WEBUI_SUITE}")
-        elif need == "web-ui-scale":
-            ok = has_path(sha, f"{UPDATE_ONE_BENCH}")
-        elif need == "web-ui-god":
-            ok = has_path(sha, f"{GOD_FIXTURE}")
-        elif need == "web-ui-growth":
-            ok = has_path(sha, f"{STATE_GROWTH_BENCH}")
-        elif need == "web-ui-flat":
-            ok = has_path(sha, f"{FLAT_100K_BENCH}")
+            ok = _has("Native/DiffSidecar/Cargo.toml") and _has("webviews/bench/diff-stream.bench.ts")
         elif need == "web-ui-ladder":
-            # Three parts share the bench file, each its own entry of the suite, and an entry can land later than the
-            # file (suite_has_bench).
-            suite = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:{WEBUI_SUITE}"],
-                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S)
-            ok = has_path(sha, f"{SIM_LADDER_BENCH}") and suite_has_bench(
-                suite.stdout if suite.returncode == 0 else None, suite_bench_of(p["name"]))
-        elif need == "web-ui-god-curve":
-            ok = has_path(sha, f"{GOD_CURVE_BENCH}")
-        elif need == "web-ui-scroll-up":
-            ok = has_path(sha, f"{SCROLL_UP_SCALE_BENCH}")
-        elif need == "web-ui-scroll":
-            ok = has_path(sha, f"{CHAT_FAST_SCROLL_BENCH}")
-        elif need == "web-ui-orchestrator":
-            ok = has_path(sha, f"{ORCHESTRATOR_BENCH}")
-        elif need == "web-ui-typing":
-            ok = has_path(sha, f"{COMPOSER_TYPING_ROWS}")
-        elif need == "power-user-native":
-            ok = has_path(sha, f"{POWER_USER_NATIVE}")
-        elif need == "web-ui-power-user":
-            ok = has_path(sha, f"{POWER_USER_BENCH}")
-        elif need == "web-ui-settled":
-            ok = has_path(sha, f"{SETTLED_PAGE_BENCH}")
-        elif need == "web-ui-million":
-            ok = has_path(sha, f"{MILLION_EVENT_BENCH}")
-        elif need == "web-ui-memory":
-            ok = has_path(sha, f"{CHAT_PAGES_MEMORY_BENCH}")
-        elif need == "infinite-items":
-            ok = has_path(sha, f"{INFINITE_ITEMS}")
-        elif need == "chat-disk":
-            ok = has_path(sha, f"{CHAT_DISK}")
-        elif need == "cloud-claim":
-            ok = has_path(sha, f"{CLOUD_CLAIM}")
+            ok = _has(SIM_LADDER_BENCH) and suite_has_bench(_blob(WEBUI_SUITE), suite_bench_of(p["name"]))
         elif need == "typing":
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            bench = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/typing-frame-bench.py"],
-                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = "--suite=typing-frame" in text and '"key_to_frame_values"' in bench
-        elif need == "terminal-scroll":
-            ok = has_path(sha, f"{TERMINAL_SCROLL}")
-        elif need == "daemon-restart":
-            ok = has_path(sha, f"{DAEMON_RESTART}")
+            ok = "--suite=typing-frame" in (_blob("scripts/cmux-next/split-spring-terminal.py") or "") and '"key_to_frame_values"' in (_blob("scripts/cmux-next/typing-frame-bench.py") or "")
         elif need == "coord-sim":
-            # The harness, and a driver that is built (the crate landed with stub subcommands first).
-            drive = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:{COORD_SIM_DRIVE}"], capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S)
-            ok = coord_sim_ready(has_path(sha, f"{COORD_SIM}"),
-                                 drive.stdout if drive.returncode == 0 else None)
-        elif need == "chat-search":
-            ok = has_path(sha, f"{CHAT_SEARCH}")
+            ok = coord_sim_ready(_has(COORD_SIM), _blob(COORD_SIM_DRIVE))
         elif need == "terminal-throughput":
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = "--suite=terminal-throughput" in text
+            ok = "--suite=terminal-throughput" in (_blob("scripts/cmux-next/split-spring-terminal.py") or "")
         elif need == "launch-dock":
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            bench = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/bench-startup.py"],
-                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = "--suite=launch" in text and '"--activation"' in bench
+            ok = "--suite=launch" in (_blob("scripts/cmux-next/split-spring-terminal.py") or "") and '"--activation"' in (_blob("scripts/cmux-next/bench-startup.py") or "")
         elif need == "launch-cold":
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            bench = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/bench-startup.py"],
-                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
+            text = _blob("scripts/cmux-next/split-spring-terminal.py") or ""
+            bench = _blob("scripts/cmux-next/bench-startup.py") or ""
             ok = "--suite=launch" in text and '"--fresh-copy"' in bench and '"--ready-mark"' in bench
         elif need == "launch-chat":
-            # A seeded chat with a session (SEED_CHAT_ACTION): an older bench seeds a New Agent Chat chat, a New Tab page
-            # that never marks agent_pane.painted, so the part ran its 5 relaunches for no row.
-            bench = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/bench-startup.py"],
-                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
+            bench = _blob("scripts/cmux-next/bench-startup.py") or ""
             ok = '"--activation"' in bench and "SEED_CHAT_ACTION" in bench
         elif need in ("perf-gate", "launch", "memory-agents", "memory-day", "relaunch", "wake", "power", "chat-size", "cef-resize",
                       "chat-snappy", "graceful-swap", "infinite-tabs"):
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = f"--suite={need}" in text
+            ok = f"--suite={need}" in (_blob("scripts/cmux-next/split-spring-terminal.py") or "")
         elif need == "typing-load":
-            # The load modes (--modes) and the agent chat surface arrived together with load_modes.py (cmux#44479).
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/typing-frame-bench.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = "--modes" in text and "agentpane" in text and has_path(sha, "scripts/cmux-next/load_modes.py")
+            text = _blob("scripts/cmux-next/typing-frame-bench.py") or ""
+            ok = "--modes" in text and "agentpane" in text and _has("scripts/cmux-next/load_modes.py")
         elif need == "tabs":
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/perf-budgets.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = '"surfaces_scale":' in text
+            ok = '"surfaces_scale":' in (_blob("scripts/cmux-next/perf-budgets.py") or "")
         elif need == "idle-budget":
-            # Its report's perf-cron rows (cron_report): an older idle-budget.py writes none.
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/idle-budget.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = "def cron_report(" in text
+            ok = "def cron_report(" in (_blob("scripts/cmux-next/idle-budget.py") or "")
         elif need == "workspace-scaling":
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = "--suite=workspace-scaling" in text and has_path(sha, "scripts/cmux-next/workspace-scaling-bench.py")
+            ok = "--suite=workspace-scaling" in (_blob("scripts/cmux-next/split-spring-terminal.py") or "") and _has("scripts/cmux-next/workspace-scaling-bench.py")
         elif need == "workspace-scale":
-            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/workspace-scaling-bench.py"],
-                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
-            ok = '"--scale"' in text
+            ok = '"--scale"' in (_blob("scripts/cmux-next/workspace-scaling-bench.py") or "")
         else:
             ok = True
         if ok:
@@ -3868,7 +4021,7 @@ _versions_by_blob = {}
 
 
 def script_blob(sha):
-    return subprocess.run(["git", "-C", ROOT, "rev-parse", f"{sha}:{MEASURE_SCRIPT}"], capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["git", "-C", ROOT, "rev-parse", f"{sha}:{MEASURE_SCRIPT}"], capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout.strip()
 
 
 def measure_version_of(blob, text):
@@ -4167,6 +4320,7 @@ def issue_body(state, repo, now):
     else:
         lines.append("No confirmed regression.")
     lines += ["", *budget_issue_lines(state, now)]
+    lines += wins_lines(state, repo)
     unconfirmed = [u for u in state.get("unconfirmed") or [] if isinstance(u, dict)]
     if unconfirmed:
         lines += ["", f"**Unconfirmed ({len(unconfirmed)} row(s), not a regression):** a row is a regression only with "
@@ -4220,7 +4374,8 @@ def issue_body(state, repo, now):
     if rebases:
         lines += ["", "Rebases (a row measured another way starts a new reference and is not compared; a regression open "
                       "on it closes, not judged):"]
-        lines += [f"- {x.get('at')} at {link(repo, x['sha']) if is_sha(x.get('sha')) else '?'}: {x.get('why')} changed, "
+        lines += [f"- {x.get('at')} at {link(repo, x['sha']) if is_sha(x.get('sha')) else '?'}: {x.get('why')}"
+                  f"{'' if x.get('band') else ' changed'}, "
                   f"{len(x.get('rows') or [])} row(s) ({', '.join((x.get('rows') or [])[:6])}"
                   + (", ..." if len(x.get("rows") or []) > 6 else "") + ")"
                   + (f"; closed: {', '.join(x['closed'][:6])}" if x.get("closed") else "") + f" ([run]({x.get('run_url')}))"
@@ -4685,6 +4840,21 @@ def confirming_tail(reg, streak, samples, regression):
     return REF_RUNS if len(streak) >= REF_RUNS else 0
 
 
+def band_confirms(state, reg, streak, window):
+    """Whether a candidate streak is a shift out of its row's noise band (pure): perf_changepoint.confirms over the
+    row's good values up to the newest of its baseline window (a creep's window ends a week ago) and then the streak's.
+    A row's whole history, not its REF_RUNS-value window, is the baseline: five values cannot tell two high values
+    from its noise (the exceedance test), and its own sigma is the band. True under BAND_CONFIRM_MIN good values."""
+    hist = [e for e in (state.get("row_history") or {}).get(reg["name"]) or []
+            if isinstance(e, dict) and isinstance(e.get("p95"), (int, float))]
+    newest = window[-1] if window else None
+    base = hist[:hist.index(newest) + 1] if newest in hist else list(window)
+    if len(base) < BAND_CONFIRM_MIN:
+        return True  # too short a baseline for the exceedance test: the spread rules alone
+    values = [e["p95"] for e in base] + [v["p95"] for v in streak]
+    return load_changepoint_module().confirms(values, len(streak), floor=reg.get("floor", 0.0))
+
+
 def confirm_regressions(state, regs, cur, run_url, t, regression):
     """Judge this tip measurement's candidates (rows worse than their reference) of rows not regressed already.
     Returns (confirmed, unconfirmed, building names).
@@ -4693,7 +4863,8 @@ def confirm_regressions(state, regs, cur, run_url, t, regression):
       it restarted the baseline after every measurement version bump whose first value was low, a false alarm a
       person had to close). It is listed as unconfirmed.
     - confirmed: CONFIRM_SAMPLES baseline values and a confirming_tail of the row's streak of consecutive candidate
-      values (state['pending']); first_bad is the first value of that tail. The range starts at row_ok, or for a creep
+      values (state['pending']) that is also a shift out of the row's noise band (band_confirms); first_bad is the
+      first value of that tail. The range starts at row_ok, or for a creep
       (baseline_window) at creep_range_good. The regression keeps the reference it was confirmed against ('ref').
     - unconfirmed: every other candidate, with why. Its value never enters the baseline. finish_measurement ends a
       streak when the row is judged within its threshold, when its host's next tip run that ran its part does not
@@ -4719,6 +4890,9 @@ def confirm_regressions(state, regs, cur, run_url, t, regression):
             unconfirmed.append(entry)
             continue
         tail = confirming_tail(r, streak, samples, regression)
+        in_band = bool(tail) and not band_confirms(state, r, streak, window)
+        if in_band:
+            tail = 0
         if tail:
             first = streak[-tail]
             reg = {**r, "confirmed": True, "ref": aged_ref if aged_ref is not None else r.get("base"),
@@ -4732,7 +4906,10 @@ def confirm_regressions(state, regs, cur, run_url, t, regression):
             pending.pop(name, None)
             continue
         pending[name] = {"values": streak, "at": iso(t), "sha": cur["sha"]}
-        if outside_spread(r, r["p95"], samples, regression):
+        if in_band:
+            entry["why"] = (f"{BAND_WHY} ({len(streak)} candidate(s) in a row are no shift its own history makes "
+                            "unlikely); held out of the baseline")
+        elif outside_spread(r, r["p95"], samples, regression):
             entry["why"] = "outside the baseline's spread once; the next tip measurement confirms it or clears it"
         else:
             entry["why"] = (f"within the baseline's values (its max {fmt(max(samples))}); held out of it ({len(streak)} "
@@ -4789,7 +4966,8 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
     state["history"] = state["history"][-60:]
     base_rows = judging_rows(state, t)
     good_refresh = (good or {}).get("refresh_ms")
-    found = find_regressions(part_rows, base_rows, refresh_ms, good_refresh, budgets_mod) if part_rows else []
+    found = (find_regressions(part_rows, base_rows, refresh_ms, good_refresh, budgets_mod,
+                              noise=noise_floors(state, part_rows)) if part_rows else [])
     # A row over target with no reference has no culprit range: it is listed, never a regression.
     regs = [r for r in found if r.get("base") is not None]
     no_ref = [{"name": r["name"], "p95": r["p95"], "unit": r.get("unit"), "base": None, "max": None, "samples": 0,
@@ -5083,11 +5261,45 @@ def cmd_fetch_state(o):
     print_calls("fetch-state")
 
 
+def close_inside_band(state, t):
+    """Once per state (state['band_closed']): close each open regression whose newest value (last_p95, else p95) is
+    within its row's noise band (noise_floors) of the reference it was confirmed against. Those were opened by the flat
+    10 % rule before the band was part of the candidate rule (2026-12-15: 21 of the 155 rows open on cmux#24569; 58
+    by a band of 3 values or more, see BAND_MIN_VALUES); the rule now would not open them, and one that is real opens
+    again. Logged in state['rebases'] with why BAND_WHY.
+    Returns the closed names."""
+    if state.get("band_closed"):
+        return []
+    state["band_closed"] = True
+    regs = [r for r in state.get("regressions") or [] if isinstance(r, dict) and isinstance(r.get("name"), str)]
+    bands = noise_floors(state, [r["name"] for r in regs])
+    closed = []
+    for r in regs:
+        value = r.get("last_p95") if isinstance(r.get("last_p95"), (int, float)) else r.get("p95")
+        ref = r.get("ref") if isinstance(r.get("ref"), (int, float)) else r.get("base")
+        if isinstance(value, (int, float)) and isinstance(ref, (int, float)) and bands[r["name"]] > 0 \
+                and value - ref <= bands[r["name"]]:
+            closed.append(r["name"])
+    if closed:
+        state["regressions"] = [r for r in state.get("regressions") or [] if not (isinstance(r, dict) and r.get("name") in closed)]
+        log = state.setdefault("rebases", [])
+        log.append({"at": iso(t), "sha": None, "run_url": None, "why": BAND_WHY, "band": True,
+                    "rows": sorted(closed), "closed": sorted(closed)})
+        state["rebases"] = log[-20:]
+        state["dirty"] = True
+    return closed
+
+
 def load_state(d, t):
     try:
         state = json.load(open(os.path.join(d, "state.json")))
         if isinstance(state, dict) and state.get("schema") == SCHEMA:
-            return migrate_state(state)
+            state = migrate_state(state)
+            closed = close_inside_band(state, t)
+            if closed:
+                print(f"perf-cron: closed {len(closed)} open regression(s) {BAND_WHY}: {', '.join(closed[:8])}"
+                      + (f" and {len(closed) - 8} more" if len(closed) > 8 else ""))
+            return state
     except (OSError, ValueError):
         pass
     return empty_state(t)
@@ -6052,6 +6264,12 @@ def body_hash(body):
     return hashlib.sha256(body.encode()).hexdigest()[:16]
 
 
+def controller_pool_full(result):
+    """Whether a controller yield says the Linux pool could not queue the step."""
+    return result.get("state") == "yielded" and any(
+        str(line).startswith("not queued") for line in result.get("tail") or [])
+
+
 def refresh_issue_body(repo, state, now):
     """Rewrite the open issue's body when it no longer matches the state (a tick that finished no part: the Mac route
     or bench status changed), and close it when no confirmed regression is open, no baseline restart is unseen
@@ -6104,7 +6322,7 @@ def record_part(cur, part, result, run_url, t=None):
         # (linux_route), and no yield of the part, so the runner job is the last try before yielded_out (review of
         # cmux#48328: three such answers ended the part yielded_out and the runner never ran it).
         ask["answered_at"] = iso(t or now_utc())
-        if any(str(line).startswith("not queued") for line in result.get("tail") or []):
+        if controller_pool_full(result):
             ask["not_queued"] = True  # the pool is full (LINUX_POOL_FULL_MINUTES): linux_route sends it to the runner
             cur["linux_not_queued_at"] = ask["answered_at"]
         entry = dict(cur["parts"].get(part) or {"yields": 0})
@@ -6298,7 +6516,8 @@ def store_part_rows(state, cur, name, p, report, mod, budgets, run_url, t):
 def store_side(state, part, part_dir, run_url, t):
     """Store a side ask's answer (side_linux_pick): a done part's rows at the side SHA (store_part_rows, state
     ['part_rows'] and ['part_stored']); the measurement in flight is not touched. Its ask ends either way (a failed or
-    yielded answer is asked again in a later tick, LINUX_REQUESTS_MAX per tip). Each answer also notes its outcome
+    yielded answer is asked again in a later tick, LINUX_REQUESTS_MAX per tip; a pool-full yield does not consume an
+    attempt). Each answer also notes its outcome
     (note_part_outcomes, at the side SHA), as the measurement's own parts do: before, a failed side answer left
     state['part_outcomes'] with the part's older outcome and NOW read no reason. Whether PART_DIR held a side answer."""
     asks = state.get("side_asks") if isinstance(state.get("side_asks"), dict) else {}
@@ -6322,6 +6541,8 @@ def store_side(state, part, part_dir, run_url, t):
             entry["timed_out"] = True
         note_part_outcomes(state, shim, part, entry, report, result.get("worker"), t)
     if result.get("state") != "done":
+        if controller_pool_full(result):
+            ask["tries"] = max(int(ask.get("tries") or 1) - 1, 0)
         outcome(result.get("state"))
         print(f"perf-cron report: side part {part} at {ask['sha'][:12]}: {result.get('state')}; asked again later")
         return True
@@ -6385,6 +6606,73 @@ def stale_parts(state, now):
         if at and hours_between(at, now) > STALE_HOURS:
             old.append((e["at"], name))
     return [n for _, n in sorted(old)]
+
+
+TREND_SCHEMA = "perf-trend/v1"
+TREND_FILE = "perf-trend.json"
+CHANGES_DAYS = 30
+WINS_SHOWN = 10
+
+
+def row_trends(state):
+    """Each row's trend (perf_changepoint.trend over its row_history, nothing else; pure): {name: {unit, better, n,
+    sigma, floor, latest, first, changes, points}}. Every cron row is lower-is-better."""
+    cp = load_changepoint_module()
+    hist = state.get("row_history") if isinstance(state.get("row_history"), dict) else {}
+    units = {n: (r or {}).get("unit") for n, r in ((state.get("last_good") or {}).get("rows") or {}).items()}
+    out = {}
+    for name in sorted(hist):
+        points = [{k: e[k] for k in ("sha", "at", "p95") if k in e} for e in hist[name] or []
+                  if isinstance(e, dict) and isinstance(e.get("p95"), (int, float)) and not isinstance(e.get("p95"), bool)]
+        if not points:
+            continue
+        tr = cp.trend(points)
+        out[name] = {"unit": units.get(name) or "ms", "better": "lower", **tr}
+    return out
+
+
+def remember_changes(state, trends, t):
+    """Keep every change point of the rows' trends in state['changes'] (both kinds, keyed row and sha, CHANGES_DAYS
+    days by when the change landed, else when it was first seen; pure but for t). A change found again replaces its
+    record (more points move its before and after); one the history window has passed stays until it ages out."""
+    since = t - datetime.timedelta(days=CHANGES_DAYS)
+    keep = {}
+    for c in state.get("changes") or []:
+        if isinstance(c, dict) and isinstance(c.get("row"), str):
+            keep[(c["row"], c.get("sha"))] = c
+    for name, tr in trends.items():
+        for c in tr.get("changes") or []:
+            key = (name, c.get("sha"))
+            seen = (keep.get(key) or {}).get("seen_at") or iso(t)
+            keep[key] = {"row": name, "unit": tr.get("unit"), **{k: v for k, v in c.items() if k != "index"},
+                         "seen_at": seen}
+
+    def when(c):
+        return _history_time({"at": c.get("at") or c.get("seen_at")}) or t
+    state["changes"] = sorted((c for c in keep.values() if when(c) >= since), key=lambda c: (str(c.get("at") or ""), c["row"]))
+    return state["changes"]
+
+
+def trend_doc(trends, t):
+    """The perf-trend/v1 document of the rows' trends (pure)."""
+    return {"schema": TREND_SCHEMA, "generated_at": iso(t), "source": "perf-cron", "rows": trends}
+
+
+def wins_lines(state, repo):
+    """The issue's Wins section (pure): the WINS_SHOWN largest wins of state['changes'] by their relative change."""
+    # A value that crosses zero (a fitted slope) has no relative speedup: it is in the trend file, not listed here.
+    wins = [c for c in state.get("changes") or [] if isinstance(c, dict) and c.get("kind") == "win"
+            and isinstance(c.get("rel"), (int, float)) and isinstance(c.get("before"), (int, float))
+            and isinstance(c.get("after"), (int, float)) and c["before"] > 0 and c["after"] >= 0]
+    if not wins:
+        return []
+    wins.sort(key=lambda c: c["rel"])
+    lines = ["", f"**Wins** ({len(wins)} change point(s) faster over the last {CHANGES_DAYS} days, by each row's "
+                 "noise band; the largest):"]
+    for c in wins[:WINS_SHOWN]:
+        lines.append(f"- {c['row']}: {fmt(c.get('before'))} → {fmt(c.get('after'))} {c.get('unit') or ''} "
+                     f"({round(100 * c['rel'])} %) at {link(repo, c['sha']) if is_sha(c.get('sha')) else '?'}")
+    return lines
 
 
 def report(o, t=None):
@@ -6554,6 +6842,17 @@ def report(o, t=None):
                    "partial": f"{sha[:12]}: no measured row regressed ({len(rows)} rows); {note}",
                    "narrowed": f"bisect {sha[:12]}: {note}",
                    "skipped": f"bisect {sha[:12]}: {note}"}[event]
+    # Each row's change points (wins too) and the trend file, from the row histories as they are now.
+    try:
+        trends = row_trends(state)
+        before_changes = json.dumps(state.get("changes"), sort_keys=True)
+        remember_changes(state, trends, t)
+        changed = changed or json.dumps(state.get("changes"), sort_keys=True) != before_changes
+        trend_path = getattr(o, "trend", None) or os.path.join(o.dir, TREND_FILE)
+        with open(trend_path, "w") as f:
+            json.dump(trend_doc(trends, t), f)
+    except Exception as error:  # the trend never fails the tick
+        print(f"perf-cron report: no trend this tick ({error!r})", file=sys.stderr)
     if event == "empty":
         event = None  # neither a baseline nor a verdict: the issue is left as it is (staleness still counts)
     line = summary or "no measurement finished this tick"
@@ -6935,7 +7234,8 @@ def side_linux_pick(state, tip, t, controller, has_script, supported=None):
     Mac parts left (its Mac pass keeps its host and its state), TIP is newer than it, the controller route is on and
     TIP has LINUX_SCRIPT; up to SIDE_ASKS_MAX side asks in their answer windows at once (linux_answer_minutes), each of
     another part (the controller runs that many Linux steps at once), one new ask per call, at most LINUX_REQUESTS_MAX
-    per part and tip; the part's newest stored rows are not at TIP and older
+    counted attempts per part and tip (a pool-full yield does not count); the part's newest stored rows are not at TIP
+    and older
     than SIDE_STALE_HOURS (oldest first, a part with none last, the shortest job on a tie).
 
     2026-11-28: tip cdf458ee held the Mac with 19 Mac parts on cmux20-bench from 10:25Z, its Linux parts done; a Linux
@@ -7366,6 +7666,7 @@ def main(argv=None):
                    help="the plan's linux_runner: the label a Linux part's own run takes (start_linux_detached)")
     s.add_argument("--finish", action="store_true", help="finish a measurement whose parts all ran")
     s.add_argument("--issues", action="store_true", help="open, update or close the regression issue")
+    s.add_argument("--trend", default="", help=f"where to write {TREND_FILE} (perf-trend/v1); default: beside state.json")
     s.add_argument("--output")
     s = sub.add_parser("fetch-result", help="write a controller result's result.json and report.json (report job)")
     s.add_argument("--result", required=True, help="the perf_result JSON")

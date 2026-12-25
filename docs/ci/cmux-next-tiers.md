@@ -384,8 +384,8 @@ between a merge and the base autofix's commit, so CI never runs `check-fresh` on
 an event. The base autofix
 rewrites it after each merge. No check judges a pull request's default changes: the
 defaults guard that did was deleted (Leo, 2026-11-25: "what is a defaults guard for.
-if it's not useful, get rid of it"). Flipping a default still needs Leo's say-so, quoted in
-the pull request.
+if it's not useful, get rid of it"). A pull request that flips a default says so and why in its
+body.
 
 ## Warm sources
 

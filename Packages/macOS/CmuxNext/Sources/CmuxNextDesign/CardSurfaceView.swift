@@ -1,8 +1,8 @@
 public import AppKit
 
-/// The surface of the sidebar's cards (Update Ready, the notices and tips): the shared neutral
-/// glass (``FloatingGlassStyle/card``, user 2026-10-20 after Rex), a gray veil over the sidebar's
-/// own glass with the top-lit rim (and, in light mode, a one-pixel hairline on every side,
+/// The surface of the sidebar's cards (Update Ready, Now Playing, the notices and tips): the shared
+/// card glass (``FloatingGlassStyle/card``, user 2026-10-20 after Rex), a theme-tinted veil over the
+/// sidebar's own glass with the top-lit rim (and, in light mode, a one-pixel hairline on every side,
 /// ``lightEdgeShare``), never a second glass layer on glass, and no shadow. Under
 /// Reduce Transparency it is the opaque elevated fill with a hairline, as every translucent
 /// surface is. (Before 2026-10-20: the composer's 13% text fill and 18% edge.)
@@ -20,10 +20,10 @@ public final class CardSurfaceView: NSView {
 
     /// The veil takes the theme's cast: the theme's glass tint (``Palette/glassTint``, the theme
     /// background the popovers and menus tint their glass with) at the card's veil opacity, instead
-    /// of the neutral gray. The sidebar's Updated card sets it (Leo 2026-11-02, on the gray card
-    /// over a themed sidebar: "why is the update thing unthemed"); the rim, the light hairline and
-    /// the Reduce Transparency fill stay the card role's.
-    public var takesThemeTint = false {
+    /// of the neutral gray. On by default from ``SurfaceRole/card`` (Leo 2026-11-02 on the update
+    /// card, and 2026-12-19 on the Now Playing media card: "our media player thingy is unthemed
+    /// glass"); the rim, the light hairline and the Reduce Transparency fill stay the card role's.
+    public var takesThemeTint = CardSurfaceView.style.veilTakesThemeTint {
         didSet { if takesThemeTint != oldValue { needsDisplay = true } }
     }
 
@@ -75,8 +75,9 @@ public final class CardSurfaceView: NSView {
         }
     }
 
-    /// The veil over the sidebar's glass: the card role's neutral gray, or with ``takesThemeTint``
-    /// the theme's glass tint at the same opacity (theme-scoped: call inside `performWithTheme`).
+    /// The veil over the sidebar's glass: the theme's glass tint at the card veil's opacity
+    /// (``takesThemeTint``, on by default), or the neutral gray when turned off (theme-scoped:
+    /// call inside `performWithTheme`).
     func veil(_ look: FloatingGlassLook) -> NSColor {
         guard takesThemeTint else { return look.veil.nsColor }
         return Palette.glassTint.withAlphaComponent(look.veil.alpha)

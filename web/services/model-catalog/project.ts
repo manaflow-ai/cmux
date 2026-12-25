@@ -70,10 +70,10 @@ function projectHarness(override: HarnessOverride, providers: Map<string, FeedPr
     if (!provider) continue;
     for (const model of provider.models) if (selected(model, source)) listed.push({ model, provider });
   }
-  const models = listed
+  const visible = listed
     .map(({ model, provider }) => harnessModel(override, model, provider, providers))
-    .filter((model) => !override.models?.[model.id]?.hidden)
-    .sort(byGroupThenNewest(override, listed));
+    .filter((model) => !override.models?.[model.id]?.hidden);
+  const models = dropSpecializedVariants(override, visible, listed).sort(byGroupThenNewest(override, listed));
   addFamilyAliases(override, models, listed);
   const defaultModel = models.some((model) => model.id === override.defaultModel)
     ? override.defaultModel
@@ -140,6 +140,40 @@ function harnessModel(
     Object.entries(override.models?.[model.id] ?? {}).filter(([key]) => key !== "hidden"),
   ) as Partial<HarnessModel>;
   return { ...result, ...extra };
+}
+
+function releaseLine(id: string): string {
+  const leaf = id.includes("/") ? id.slice(id.lastIndexOf("/") + 1) : id;
+  return leaf
+    .split("-")
+    .filter((part) => part.length > 0 && !/^[0-9.]+$/.test(part))
+    .join("-");
+}
+
+/** Omits specialized sub-line variants whose id extends a canonical family model in the same
+ *  family (for example `model-2-a-specialized` alongside `model-2-a` in family `model-a`),
+ *  so later-dated variants never jump ahead of the flagship line in catalog fallbacks. */
+function dropSpecializedVariants(
+  override: HarnessOverride,
+  models: HarnessModel[],
+  listed: { model: FeedModel }[],
+): HarnessModel[] {
+  if (override.modelSource !== "catalog" || override.runsAnyModel || override.groupByProvider) {
+    return models;
+  }
+  const familyById = new Map(listed.map(({ model }) => [model.id, text(model.family)]));
+  const bases = models.filter((model) => {
+    const fam = familyById.get(model.id);
+    return fam !== undefined && releaseLine(model.id) === fam;
+  });
+  return models.filter((model) => {
+    if (model.id === override.defaultModel) return true;
+    const fam = familyById.get(model.id);
+    if (!fam || !releaseLine(model.id).startsWith(`${fam}-`)) return true;
+    return !bases.some(
+      (base) => base.id !== model.id && familyById.get(base.id) === fam && model.id.startsWith(`${base.id}-`),
+    );
+  });
 }
 
 /** Groups follow the override's family order, then the newest member (the feed's key order is

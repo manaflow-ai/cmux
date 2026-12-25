@@ -1,12 +1,13 @@
 #if canImport(AppKit)
 import AppKit
 import CmuxNextCompat
+import CmuxNextTestSupport
 import Testing
 
 /// manaflow-ai/cmux#71459 (`NSEvent.menuEditAction`, `NSTextView.performMenuEditShortcut`): ⌘A did nothing in the workspace menu's name field. While a menu tracks, the main menu's
 /// Edit items can't run, so every text field in a menu runs ⌘A, ⌘C, ⌘V, ⌘X, ⌘Z and ⇧⌘Z in its own editor.
 @MainActor
-@Suite struct MenuEditShortcutTests {
+@Suite(.closesItsWindows) struct MenuEditShortcutTests {
     private static func key(_ character: String, _ modifiers: NSEvent.ModifierFlags = .command, keyCode: UInt16 = 0) throws -> NSEvent {
         try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
                                       characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: keyCode))

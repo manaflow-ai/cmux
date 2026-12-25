@@ -26,24 +26,53 @@ public final class AgentLaneStore {
             return storage
         }
         set {
-            let before = stateWatchers.isEmpty ? [:] : storage
-            defer { if !stateWatchers.isEmpty { tellStates(from: before) } }
-            if storage != newValue { revision &+= 1 }
-            // This write tells every whole-map reader: a pending step notice has nothing left to tell.
-            if stepNoticePending {
-                stepNoticePending = false
-                stepNotice.cancel()
-            }
-            withMutation(keyPath: \.lanes) { storage = newValue }
-            waiting = Set(newValue.compactMap { $0.value.state == .input ? $0.key : nil })
-            if waitingSessions != waiting { waitingSessions = waiting }
-            working = Set(newValue.compactMap { $0.value.state == .working ? $0.key : nil })
-            if workingSessions != working { workingSessions = working }
-            unread = Set(newValue.compactMap { $0.value.unread ? $0.key : nil })
-            syncCells()
-            syncChiefParticipants()
-            syncNames()
+            applyWholeLanes(newValue, changed: storage != newValue)
         }
+    }
+
+    /// Replaces the whole lane map only when it differs from the stored map, avoiding a redundant
+    /// full-dictionary comparison and building all derived sets/indexes in a single pass.
+    public func replaceIfChanged(_ newValue: [String: AgentActivityLane]) {
+        guard storage != newValue else { return }
+        applyWholeLanes(newValue, changed: true)
+    }
+
+    private func applyWholeLanes(_ newValue: [String: AgentActivityLane], changed: Bool) {
+        let before = stateWatchers.isEmpty ? [:] : storage
+        defer { if !stateWatchers.isEmpty { tellStates(from: before) } }
+        if changed { revision &+= 1 }
+        // This write tells every whole-map reader: a pending step notice has nothing left to tell.
+        if stepNoticePending {
+            stepNoticePending = false
+            stepNotice.cancel()
+        }
+        withMutation(keyPath: \.lanes) { storage = newValue }
+        var nextWaiting = Set<String>()
+        var nextWorking = Set<String>()
+        var nextUnread = Set<String>()
+        var nextChief = ChiefOwnershipIndex()
+        var nextNames = LaneNameIndex(capacity: newValue.count)
+        for (session, lane) in newValue {
+            if lane.state == .input { nextWaiting.insert(session) }
+            else if lane.state == .working { nextWorking.insert(session) }
+            if lane.unread { nextUnread.insert(session) }
+            nextChief.insert(session, lane)
+            nextNames.insert(session, name: lane.name, createdAt: lane.createdAt)
+        }
+        waiting = nextWaiting
+        if waitingSessions != nextWaiting { waitingSessions = nextWaiting }
+        working = nextWorking
+        if workingSessions != nextWorking { workingSessions = nextWorking }
+        unread = nextUnread
+        syncCells()
+        chiefIndex = nextChief
+        let identities = nextChief.participants
+        if chiefParticipants != identities { chiefParticipants = identities }
+        nameIndex = nextNames
+        let currentNames = nextNames.names
+        if names != currentNames { names = currentNames }
+        let starts = nextNames.starts
+        if sessionStarts != starts { sessionStarts = starts }
     }
 
     /// The sessions whose lane waits for the person (`.input`: a permission prompt or a question),
@@ -180,13 +209,6 @@ public final class AgentLaneStore {
     }
 
     /// ``names`` and ``sessionStarts`` from the whole store (a whole-store write): O(lanes).
-    private func syncNames() {
-        nameIndex = LaneNameIndex(storage)
-        let current = nameIndex.names
-        if names != current { names = current }
-        let starts = nameIndex.starts
-        if sessionStarts != starts { sessionStarts = starts }
-    }
 
     /// ``names`` and ``sessionStarts`` for `name` alone, from the index: O(sessions of that name). Each is written
     /// only when it changed, so its readers are told only when a name comes, goes or its start moves.
@@ -203,12 +225,6 @@ public final class AgentLaneStore {
     @ObservationIgnored private var nameIndex = LaneNameIndex()
 
     @ObservationIgnored private var chiefIndex = ChiefOwnershipIndex()
-
-    private func syncChiefParticipants() {
-        chiefIndex = ChiefOwnershipIndex(storage)
-        let identities = chiefIndex.participants
-        if chiefParticipants != identities { chiefParticipants = identities }
-    }
 
     private func syncChiefParticipant(_ key: String) {
         let next = chiefIndex.participant(for: key, keeping: chiefParticipants[key])
@@ -308,21 +324,36 @@ public final class AgentLaneStore {
 /// ``sessionStarts``: moving one session costs the sessions sharing its old and new names, never every lane.
 struct LaneNameIndex {
     private var sessions: [String: [String: Date?]] = [:]
+    private var maxStarts: [String: Date] = [:]
 
     init() {}
 
+    init(capacity: Int) {
+        sessions.reserveCapacity(capacity)
+        maxStarts.reserveCapacity(capacity)
+    }
+
     init(_ lanes: [String: AgentActivityLane]) {
-        for (session, lane) in lanes { sessions[lane.name, default: [:]][session] = .some(lane.createdAt) }
+        sessions.reserveCapacity(lanes.count)
+        maxStarts.reserveCapacity(lanes.count)
+        for (session, lane) in lanes { insert(session, name: lane.name, createdAt: lane.createdAt) }
+    }
+
+    mutating func insert(_ session: String, name: String, createdAt: Date?) {
+        sessions[name, default: [:]][session] = .some(createdAt)
+        if let createdAt {
+            if let existing = maxStarts[name] {
+                if createdAt > existing { maxStarts[name] = createdAt }
+            } else {
+                maxStarts[name] = createdAt
+            }
+        }
     }
 
     var names: Set<String> { Set(sessions.keys) }
 
     /// The newest start of each name that has one (as `Dictionary(uniquingKeysWith: max)` made it).
-    var starts: [String: Date] {
-        var starts: [String: Date] = [:]
-        for name in sessions.keys { if let start = start(of: name) { starts[name] = start } }
-        return starts
-    }
+    var starts: [String: Date] { maxStarts }
 
     func has(_ name: String) -> Bool { sessions[name] != nil }
 
@@ -336,9 +367,17 @@ struct LaneNameIndex {
     mutating func move(_ session: String, from old: String?, to new: (name: String, start: Date?)?) -> [String] {
         if let old {
             sessions[old]?[session] = nil
-            if sessions[old]?.isEmpty == true { sessions[old] = nil }
+            if sessions[old]?.isEmpty == true {
+                sessions[old] = nil
+                maxStarts[old] = nil
+            } else {
+                maxStarts[old] = start(of: old)
+            }
         }
-        if let new { sessions[new.name, default: [:]][session] = .some(new.start) }
+        if let new {
+            sessions[new.name, default: [:]][session] = .some(new.start)
+            maxStarts[new.name] = start(of: new.name)
+        }
         return [old, new?.name].compactMap { $0 }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 }

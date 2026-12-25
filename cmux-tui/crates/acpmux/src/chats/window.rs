@@ -212,6 +212,18 @@ impl PartialEq for WindowRows {
     }
 }
 
+fn home_relative_suffix<'a>(cwd: &'a str, home: Option<&str>) -> Option<&'a str> {
+    let home = home.filter(|h| !h.is_empty())?;
+    cwd.strip_prefix(home).filter(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+fn write_key_text(buf: &mut String, harness: &str, session_id: &str) {
+    buf.clear();
+    buf.push_str(harness);
+    buf.push(':');
+    buf.push_str(session_id);
+}
+
 /// One chat as the palette ranker reads it: what the palette's chats page showed and searched
 /// (its title, its folder with `~` for the home folder, and the harness and folder as keywords),
 /// and its frecency key (`chat:<key>`, the palette row's id the choice history is kept under).
@@ -223,19 +235,28 @@ pub fn rank_entry(
     harness: &str,
     home: Option<&str>,
 ) -> cmux_palette_ranker::Entry {
-    let subtitle = cwd.map(|cwd| match home {
-        Some(home) if !home.is_empty() && (cwd == home || cwd.starts_with(&format!("{home}/"))) => {
-            format!("~{}", &cwd[home.len()..])
+    let subtitle = cwd.map(|cwd| match home_relative_suffix(cwd, home) {
+        Some(rest) => {
+            let mut out = String::with_capacity(1 + rest.len());
+            out.push('~');
+            out.push_str(rest);
+            out
         }
-        _ => cwd.to_owned(),
+        None => cwd.to_owned(),
     });
-    let mut keywords = vec![harness.to_owned()];
-    keywords.extend(cwd.map(str::to_owned));
+    let mut keywords = Vec::with_capacity(1 + usize::from(cwd.is_some()));
+    keywords.push(harness.to_owned());
+    if let Some(cwd) = cwd {
+        keywords.push(cwd.to_owned());
+    }
+    let mut frecency_key = String::with_capacity(5 + key.len());
+    frecency_key.push_str("chat:");
+    frecency_key.push_str(key);
     cmux_palette_ranker::Entry {
         title: title.filter(|t| !t.is_empty()).unwrap_or(untitled).to_owned(),
         keywords,
         subtitle,
-        frecency_key: Some(format!("chat:{key}")),
+        frecency_key: Some(frecency_key),
         ..Default::default()
     }
 }
@@ -249,12 +270,13 @@ pub fn ranked(
 ) -> Vec<usize> {
     let count = i64::try_from(entries.len()).unwrap_or(i64::MAX);
     let request = rank_request(query, Some(entries), count, history);
-    let mut rows: Vec<(i64, usize)> = Vec::new();
-    for section in cmux_palette_ranker::rank_request(&request) {
-        rows.extend(section.rows.into_iter().map(|row| (row.score, row.index)));
-    }
     // Every entry is in section 0, so this is the ranker's own order; kept stable by position.
-    rows.into_iter().map(|(_, index)| index).collect()
+    let mut rows = Vec::new();
+    for section in cmux_palette_ranker::rank_request(&request) {
+        rows.reserve(section.rows.len());
+        rows.extend(section.rows.into_iter().map(|row| row.index));
+    }
+    rows
 }
 
 /// A request for every one of `count` entries the query finds, without highlights.
@@ -295,22 +317,219 @@ pub(crate) const TITLE_RANKER_WINDOWS: usize = 8;
 
 struct Held {
     version: i64,
-    entries: Vec<cmux_palette_ranker::Entry>,
+    entry_count: usize,
+    /// Exact length-prefixed packed representation of the installed entries' ranked fields
+    /// (`title`, `keywords`, `subtitle`, `frecency_key`). One contiguous buffer avoids retaining a
+    /// duplicate `Vec<Entry>` and lets warm keystrokes verify identity in a single zero-allocation
+    /// pass over borrowed chat fields.
+    signature: Vec<u8>,
     ranker: cmux_palette_ranker::Ranker,
 }
 
-fn same_entries(a: &[cmux_palette_ranker::Entry], b: &[cmux_palette_ranker::Entry]) -> bool {
-    a.len() == b.len()
-        && a.iter().zip(b).all(|(a, b)| {
-            a.title == b.title
-                && a.keywords == b.keywords
-                && a.subtitle == b.subtitle
-                && a.frecency_key == b.frecency_key
+fn push_u32(out: &mut Vec<u8>, v: usize) {
+    out.extend_from_slice(&(u32::try_from(v).unwrap_or(u32::MAX)).to_le_bytes());
+}
+
+fn push_str(out: &mut Vec<u8>, s: &str) {
+    push_u32(out, s.len());
+    out.extend_from_slice(s.as_bytes());
+}
+
+fn push_opt_str(out: &mut Vec<u8>, s: Option<&str>) {
+    match s {
+        Some(s) => {
+            out.push(1);
+            push_str(out, s);
+        }
+        None => out.push(0),
+    }
+}
+
+fn encode_entries_signature(entries: &[cmux_palette_ranker::Entry]) -> Vec<u8> {
+    let est_bytes: usize = 4 + entries
+        .iter()
+        .map(|e| {
+            16 + e.title.len()
+                + e.keywords.iter().map(|k| 4 + k.len()).sum::<usize>()
+                + e.subtitle.as_ref().map_or(0, |s| 4 + s.len())
+                + e.frecency_key.as_ref().map_or(0, |s| 4 + s.len())
         })
+        .sum::<usize>();
+    let mut out = Vec::with_capacity(est_bytes);
+    push_u32(&mut out, entries.len());
+    for entry in entries {
+        push_str(&mut out, &entry.title);
+        push_u32(&mut out, entry.keywords.len());
+        for kw in &entry.keywords {
+            push_str(&mut out, kw);
+        }
+        push_opt_str(&mut out, entry.subtitle.as_deref());
+        push_opt_str(&mut out, entry.frecency_key.as_deref());
+    }
+    out
+}
+
+struct SigCursor<'a>(&'a [u8]);
+
+impl<'a> SigCursor<'a> {
+    fn take_u8(&mut self) -> Option<u8> {
+        let (&first, rest) = self.0.split_first()?;
+        self.0 = rest;
+        Some(first)
+    }
+
+    fn take_u32(&mut self) -> Option<usize> {
+        let (head, rest) = self.0.split_at_checked(4)?;
+        self.0 = rest;
+        Some(u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize)
+    }
+
+    fn expect_str(&mut self, s: &str) -> bool {
+        let Some(len) = self.take_u32() else { return false };
+        if len != s.len() {
+            return false;
+        }
+        let Some((head, rest)) = self.0.split_at_checked(len) else { return false };
+        self.0 = rest;
+        head == s.as_bytes()
+    }
+
+    fn expect_parts(&mut self, parts: &[&str]) -> bool {
+        let total: usize = parts.iter().map(|p| p.len()).sum();
+        let Some(len) = self.take_u32() else { return false };
+        if len != total {
+            return false;
+        }
+        let Some((mut head, rest)) = self.0.split_at_checked(len) else { return false };
+        self.0 = rest;
+        for part in parts {
+            let bytes = part.as_bytes();
+            let Some((seg, next)) = head.split_at_checked(bytes.len()) else { return false };
+            if seg != bytes {
+                return false;
+            }
+            head = next;
+        }
+        true
+    }
+
+    #[cfg(all(test, acpmux_tests_rest))]
+    fn expect_opt_str(&mut self, s: Option<&str>) -> bool {
+        match (self.take_u8(), s) {
+            (Some(0), None) => true,
+            (Some(1), Some(s)) => self.expect_str(s),
+            _ => false,
+        }
+    }
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+fn matches_entries_signature(sig: &[u8], entries: &[cmux_palette_ranker::Entry]) -> bool {
+    let mut cur = SigCursor(sig);
+    if cur.take_u32() != Some(entries.len()) {
+        return false;
+    }
+    for entry in entries {
+        if !cur.expect_str(&entry.title) || cur.take_u32() != Some(entry.keywords.len()) {
+            return false;
+        }
+        for kw in &entry.keywords {
+            if !cur.expect_str(kw) {
+                return false;
+            }
+        }
+        if !cur.expect_opt_str(entry.subtitle.as_deref())
+            || !cur.expect_opt_str(entry.frecency_key.as_deref())
+        {
+            return false;
+        }
+    }
+    cur.0.is_empty()
+}
+
+fn matches_chats_signature(
+    sig: &[u8],
+    candidates: &[&IndexedChat],
+    untitled: &str,
+    home: Option<&str>,
+) -> bool {
+    let mut cur = SigCursor(sig);
+    if cur.take_u32() != Some(candidates.len()) {
+        return false;
+    }
+    for chat in candidates {
+        let entry = &chat.entry;
+        let title = entry.title.as_deref().filter(|t| !t.is_empty()).unwrap_or(untitled);
+        let harness = entry.harness.id();
+        let cwd = entry.cwd.as_deref();
+        if !cur.expect_str(title) || cur.take_u32() != Some(1 + usize::from(cwd.is_some())) {
+            return false;
+        }
+        if !cur.expect_str(harness) {
+            return false;
+        }
+        if let Some(cwd) = cwd
+            && !cur.expect_str(cwd)
+        {
+            return false;
+        }
+        match cwd {
+            None => {
+                if cur.take_u8() != Some(0) {
+                    return false;
+                }
+            }
+            Some(cwd) => {
+                if cur.take_u8() != Some(1) {
+                    return false;
+                }
+                let ok = match home_relative_suffix(cwd, home) {
+                    Some(rest) => cur.expect_parts(&["~", rest]),
+                    None => cur.expect_str(cwd),
+                };
+                if !ok {
+                    return false;
+                }
+            }
+        }
+        if cur.take_u8() != Some(1)
+            || !cur.expect_parts(&["chat:", harness, ":", &entry.session_id])
+        {
+            return false;
+        }
+    }
+    cur.0.is_empty()
+}
+
+fn run_installed_rank(
+    held: &Held,
+    query: &str,
+    history: Option<(f64, cmux_palette_ranker::Frecency)>,
+) -> Vec<usize> {
+    let count = i64::try_from(held.entry_count).unwrap_or(i64::MAX);
+    let (now, frecency) =
+        history.map_or((None, None), |(now, frecency)| (Some(now), Some(frecency)));
+    let request = cmux_palette_ranker::RankRequest {
+        operation: "rank".to_owned(),
+        version: Some(held.version),
+        query: Some(query.to_owned()),
+        frecency,
+        now,
+        row_limit: Some(count),
+        highlight_limit: Some(0),
+        ..Default::default()
+    };
+    let mut rows = Vec::new();
+    for section in held.ranker.rank(&request).unwrap_or_default() {
+        rows.reserve(section.rows.len());
+        rows.extend(section.rows.into_iter().map(|row| row.index));
+    }
+    rows
 }
 
 impl TitleRanker {
     /// [`ranked`], reusing what `window`'s last call installed when `entries` are the same.
+    #[cfg(all(test, acpmux_tests_rest))]
     pub fn rank(
         &self,
         window: &str,
@@ -322,36 +541,63 @@ impl TitleRanker {
         if !windows.contains_key(window) && windows.len() >= TITLE_RANKER_WINDOWS {
             windows.clear();
         }
-        let held = windows.get(window);
-        let version = match held {
-            Some(h) if same_entries(&h.entries, &entries) => h.version,
-            other => {
-                let version = other.map_or(0, |h| h.version + 1);
-                let mut ranker = cmux_palette_ranker::Ranker::new();
-                ranker.install(version, entries.clone());
-                windows.insert(window.to_owned(), Held { version, entries, ranker });
-                version
-            }
-        };
-        let Some(h) = windows.get(window) else { return Vec::new() };
-        let count = i64::try_from(h.entries.len()).unwrap_or(i64::MAX);
-        let (now, frecency) =
-            history.map_or((None, None), |(now, frecency)| (Some(now), Some(frecency)));
-        let request = cmux_palette_ranker::RankRequest {
-            operation: "rank".to_owned(),
-            version: Some(version),
-            query: Some(query.to_owned()),
-            frecency,
-            now,
-            row_limit: Some(count),
-            highlight_limit: Some(0),
-            ..Default::default()
-        };
-        let mut rows: Vec<(i64, usize)> = Vec::new();
-        for section in h.ranker.rank(&request).unwrap_or_default() {
-            rows.extend(section.rows.into_iter().map(|row| (row.score, row.index)));
+        let hit =
+            windows.get(window).is_some_and(|h| matches_entries_signature(&h.signature, &entries));
+        if !hit {
+            let version = windows.get(window).map_or(0, |h| h.version + 1);
+            let entry_count = entries.len();
+            let signature = encode_entries_signature(&entries);
+            let mut ranker = cmux_palette_ranker::Ranker::new();
+            ranker.install(version, entries);
+            windows.insert(window.to_owned(), Held { version, entry_count, signature, ranker });
         }
-        rows.into_iter().map(|(_, index)| index).collect()
+        let Some(h) = windows.get(window) else { return Vec::new() };
+        run_installed_rank(h, query, history)
+    }
+
+    /// [`Self::rank`] directly over borrowed [`IndexedChat`] candidates: on a cache hit (the warm
+    /// keystroke path), verifies the candidate list against the packed signature without
+    /// allocating any [`cmux_palette_ranker::Entry`] structs or per-chat strings.
+    fn rank_chats(
+        &self,
+        window: &str,
+        query: &str,
+        candidates: &[&IndexedChat],
+        untitled: &str,
+        home: Option<&str>,
+        history: Option<(f64, cmux_palette_ranker::Frecency)>,
+    ) -> Vec<usize> {
+        let mut windows = self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !windows.contains_key(window) && windows.len() >= TITLE_RANKER_WINDOWS {
+            windows.clear();
+        }
+        let hit = windows
+            .get(window)
+            .is_some_and(|h| matches_chats_signature(&h.signature, candidates, untitled, home));
+        if !hit {
+            let version = windows.get(window).map_or(0, |h| h.version + 1);
+            let mut key_buf = String::with_capacity(64);
+            let mut entries = Vec::with_capacity(candidates.len());
+            for chat in candidates {
+                let entry = &chat.entry;
+                write_key_text(&mut key_buf, entry.harness.id(), &entry.session_id);
+                entries.push(rank_entry(
+                    &key_buf,
+                    entry.title.as_deref(),
+                    untitled,
+                    entry.cwd.as_deref(),
+                    entry.harness.id(),
+                    home,
+                ));
+            }
+            let entry_count = entries.len();
+            let signature = encode_entries_signature(&entries);
+            let mut ranker = cmux_palette_ranker::Ranker::new();
+            ranker.install(version, entries);
+            windows.insert(window.to_owned(), Held { version, entry_count, signature, ranker });
+        }
+        let Some(h) = windows.get(window) else { return Vec::new() };
+        run_installed_rank(h, query, history)
     }
 }
 
@@ -426,67 +672,92 @@ fn ranked_rows(
     text: Option<&ChatText>,
 ) -> WindowRows {
     let home = dirs::home_dir().map(|home| home.to_string_lossy().trim_end_matches('/').to_owned());
-    let mut candidates: Vec<(String, &IndexedChat)> = Vec::new();
-    let mut entries = Vec::new();
+    let mut candidates: Vec<&IndexedChat> = Vec::new();
     let mut folded = HashSet::new();
+    let need_key = !spec.exclude.is_empty() || spec.top_level;
+    let mut key_buf = String::with_capacity(if need_key || spec.content { 64 } else { 0 });
     for chat in index.newest_first() {
         if !spec.filter.matches(chat) {
             continue;
         }
-        let key = key_text(&chat.entry.key());
-        if spec.exclude.contains(&key) {
-            continue;
+        if need_key {
+            write_key_text(&mut key_buf, chat.entry.harness.id(), &chat.entry.session_id);
+            if spec.exclude.contains(&key_buf) {
+                continue;
+            }
+            if spec.top_level && activity.has_parent(&key_buf) {
+                // Every one: one that unfolds counts in `total` (`WindowState::shows_activity_of`).
+                folded.insert(key_buf.clone());
+                continue;
+            }
         }
-        if spec.top_level && activity.has_parent(&key) {
-            // Every one: one that unfolds counts in `total` (`WindowState::shows_activity_of`).
-            folded.insert(key);
-            continue;
-        }
-        let entry = &chat.entry;
-        entries.push(rank_entry(
-            &key,
-            entry.title.as_deref(),
-            &spec.untitled,
-            entry.cwd.as_deref(),
-            entry.harness.id(),
-            home.as_deref(),
-        ));
-        candidates.push((key, chat));
+        candidates.push(chat);
     }
     let history = spec.history.as_ref().map(|h| (h.now, h.frecency.clone()));
     let order = match text {
-        Some(text) => text.titles().rank(&spec.window, query, entries, history),
-        None => ranked(query, entries, history),
+        Some(text) => text.titles().rank_chats(
+            &spec.window,
+            query,
+            &candidates,
+            &spec.untitled,
+            home.as_deref(),
+            history,
+        ),
+        None => {
+            let mut entries = Vec::with_capacity(candidates.len());
+            for chat in &candidates {
+                let entry = &chat.entry;
+                write_key_text(&mut key_buf, entry.harness.id(), &entry.session_id);
+                entries.push(rank_entry(
+                    &key_buf,
+                    entry.title.as_deref(),
+                    &spec.untitled,
+                    entry.cwd.as_deref(),
+                    entry.harness.id(),
+                    home.as_deref(),
+                ));
+            }
+            ranked(query, entries, history)
+        }
     };
     let mut total = order.len();
     let mut rows: Vec<Row> = order
         .iter()
         .take(spec.filter.limit)
-        .filter_map(|&i| candidates.get(i))
-        .map(|(key, chat)| (key.clone(), row_value(chat, activity)))
+        .filter_map(|&i| candidates.get(i).copied())
+        .map(|chat| (key_text(&chat.entry.key()), row_value(chat, activity)))
         .collect();
     let needle = text.filter(|_| spec.content).zip(Needle::of_words(spec.words.clone()).ok());
     let mut filling = false;
     if let Some((text, needle)) = needle {
         filling = !text.filled();
         let found = text.search(&needle);
-        let titled: HashSet<usize> = order.into_iter().collect();
-        // The candidates are in the index's order: newest first.
-        for (i, (key, chat)) in candidates.iter().enumerate() {
-            let Some(hit) = found.get(key) else { continue };
-            if titled.contains(&i) {
-                continue;
+        if !found.is_empty() {
+            let mut titled = vec![false; candidates.len()];
+            for i in order {
+                if let Some(slot) = titled.get_mut(i) {
+                    *slot = true;
+                }
             }
-            total += 1;
-            if rows.len() >= spec.filter.limit {
-                continue;
+            // The candidates are in the index's order: newest first.
+            for (i, chat) in candidates.iter().enumerate() {
+                if titled[i] {
+                    continue;
+                }
+                write_key_text(&mut key_buf, chat.entry.harness.id(), &chat.entry.session_id);
+                let Some(hit) = found.get(key_buf.as_str()) else { continue };
+                total += 1;
+                if rows.len() >= spec.filter.limit {
+                    continue;
+                }
+                let mut value = row_value(chat, activity);
+                if let (Some(said), Some(object)) =
+                    (ChatText::hit(hit, &needle), value.as_object_mut())
+                {
+                    object.insert("match".into(), said);
+                }
+                rows.push((key_buf.clone(), value));
             }
-            let mut value = row_value(chat, activity);
-            if let (Some(said), Some(object)) = (ChatText::hit(hit, &needle), value.as_object_mut())
-            {
-                object.insert("match".into(), said);
-            }
-            rows.push((key.clone(), value));
         }
     }
     WindowRows { rows, has_more: total > spec.filter.limit, total: Some(total), filling, folded }

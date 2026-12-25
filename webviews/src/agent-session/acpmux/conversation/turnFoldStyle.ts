@@ -48,6 +48,8 @@ export const TURN_FOLD_STYLES: Readonly<Record<string, TurnFoldStyle>> = {
   // look, cmux#30176) are the `runs` arm of claudeTurnFold.experiment.ts.
   claude: WORKED_FOR,
   gemini: WORKED_FOR,
+  antigravity: WORKED_FOR,
+  agy: WORKED_FOR,
   muse: WORKED_FOR,
 };
 

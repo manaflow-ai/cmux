@@ -1,0 +1,74 @@
+# The session move matrix (acpmux tests/transfer_cli.rs): moving a chat back and forth between
+# hosts with its history, paused state, and images. Migrated off feat-cmux-next pull_request
+# triggers in .github/workflows/session-move-tests.yml so the step-table linux job and land gates
+# run it directly with content-addressed step caching while push runs keep warming the R2 cache.
+[step.session-move-tests]
+job = "linux"
+# reads_diff = false: pure-tree cargo test -p acpmux --test transfer_cli; inputs_from closes the full acpmux crate graph.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+timeout = 900
+title = "Session move tests (transfer_cli)"
+about = "cargo test --locked -p acpmux --test transfer_cli --no-fail-fast with cgroup-bounded jobs and threads"
+needs = ["rust"]
+# ci/steps.d/acpmux-icount.reads (`inputs_from`): every path cargo test -p acpmux reads (scripts/ci/cargo_step_reads.py --write).
+inputs_from = "ci/steps.d/acpmux-icount.reads"
+inputs = [
+  "ci/steps.d/session-move-tests.toml",
+  "cmux-tui/crates/acpmux/src/**/*transfer*",
+  "cmux-tui/crates/acpmux/src/**/*move*",
+  "cmux-tui/crates/acpmux/src/**/*native*",
+  "cmux-tui/crates/acpmux/src/**/*pause*",
+  "cmux-tui/crates/acpmux/src/**/*attachment*",
+  "cmux-tui/crates/acpmux/src/**/session_store*",
+  "cmux-tui/crates/acpmux/src/store.rs",
+  "cmux-tui/crates/acpmux/src/store/**",
+  "cmux-tui/crates/acpmux/tests/transfer_cli.rs",
+  "cmux-tui/crates/acpmux/tests/transfer_cli/**",
+  "cmux-tui/crates/acpmux/tests/support/**",
+  "cmux-tui/crates/acpmux/tests/fake_agent.py",
+  "cmux-tui/Cargo.lock",
+  "cmux-tui/rust-toolchain.toml",
+  ".github/workflows/session-move-tests.yml",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
+]
+# acpmux compiles SKILL.md and docs/*.md via include_str!, so **/*.md must not be ignored wholesale (Wave 16 false-hit closure).
+run = '''
+set -euo pipefail
+root="$PWD"
+if [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$root/scripts/ci/cargo-mem-jobs.sh" ]]; then
+  jobs="$(bash "$root/scripts/ci/cargo-mem-jobs.sh" --gib-per-job 4 --max 8 --cpu-quota --quota-floor 2 2>/dev/null || true)"
+  if [[ -n "$jobs" ]]; then
+    export CARGO_BUILD_JOBS="$jobs"
+    echo "CARGO_BUILD_JOBS=$jobs"
+  fi
+fi
+source "$root/scripts/ci/cargo-mem-env.sh"
+export CARGO_TERM_COLOR=never CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+export CARGO_INCREMENTAL=0
+bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true
+if [[ -z "${RUST_TEST_THREADS:-}" ]]; then
+  threads="$(env -u CARGO_BUILD_JOBS bash "$root/scripts/ci/cargo-mem-jobs.sh" --mib-per-job 512 --max 8 --cpu-quota --quota-floor 2 2>/dev/null || true)"
+  if [[ -n "$threads" ]]; then
+    export RUST_TEST_THREADS="$threads"
+    echo "RUST_TEST_THREADS=$threads"
+  fi
+fi
+cd "$root/cmux-tui"
+cargo test --locked -p acpmux --test transfer_cli --no-run
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+rc=0
+timeout -k 30s 10m cargo test --locked -p acpmux --test transfer_cli --no-fail-fast 2>&1 | tee "$log" || rc=$?
+if [[ "$rc" == 124 || "$rc" == 137 ]]; then
+  echo "transfer_cli ran past its 10 min deadline; still running:"
+  grep -E 'has been running for over' "$log" || true
+fi
+exit "$rc"
+'''

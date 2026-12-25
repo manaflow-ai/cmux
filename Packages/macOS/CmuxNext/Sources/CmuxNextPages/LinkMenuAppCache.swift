@@ -16,6 +16,8 @@ nonisolated final class LinkMenuAppCache: Sendable {
         var refreshing = false
     }
 
+    private static let maxEntries = 128
+    private static let maxIcons = 128
     private let entries = Mutex<[String: Entry]>([:])
 
     /// The apps for `key`: the kept answer (and a refresh in the background), else `compute()` now.
@@ -31,14 +33,20 @@ nonisolated final class LinkMenuAppCache: Sendable {
         switch lookup {
         case .missing:
             let apps = compute()
-            entries.withLock { $0[key] = Entry(apps: apps) }
+            entries.withLock { map in
+                if map[key] == nil, map.count >= Self.maxEntries { map.removeAll(keepingCapacity: true) }
+                map[key] = Entry(apps: apps)
+            }
             return apps
         case let .kept(apps, refresh):
             if refresh {
                 // task-owner: one LaunchServices refresh per key at a time; it only updates this cache
                 Task.detached(priority: .utility) { [self] in
                     let fresh = compute()
-                    entries.withLock { $0[key] = Entry(apps: fresh) }
+                    entries.withLock { map in
+                        if map[key] == nil, map.count >= Self.maxEntries { map.removeAll(keepingCapacity: true) }
+                        map[key] = Entry(apps: fresh)
+                    }
                 }
             }
             return apps
@@ -52,6 +60,7 @@ nonisolated final class LinkMenuAppCache: Sendable {
         if let icon = icons[app.path] { return icon }
         let icon = NSWorkspace.shared.icon(forFile: app.path)
         icon.size = NSSize(width: 16, height: 16)
+        if icons.count >= Self.maxIcons { icons.removeAll(keepingCapacity: true) }
         icons[app.path] = icon
         return icon
     }

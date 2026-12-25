@@ -7,13 +7,20 @@ attempt (the ephemeral runner the signing-secret rules allow; GitHub-hosted Ubun
 only a fork's branch names it), the light placed controls and decide on our own runners, the early native jobs on the owned nightly
 slot, build-nightly-app and every other job on the nightly-only Mac pool.
 """
+import concurrent.futures
+import contextlib
 import copy
+import io
 import json
+import multiprocessing
 import os
+import pathlib
 import re
 import subprocess
-import tempfile
 import sys
+import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -38,6 +45,12 @@ def holds_secret(job):
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 sys.path.insert(0, str(Path(__file__).parent))
 try:  # the readers' new home once the cmux-infra pin carries it; the retired guard's file until then
     from fork_runner_routing import parse_expression  # noqa: E402
@@ -61,12 +74,12 @@ TAIL_CONTROL_JOBS = (
 )
 # Our runners' fallback labels (nightly.yml): the nightly-only Mac pool (vars.CI_NIGHTLY_ONLY_RUNNER), the
 # owned nightly slot (vars.CI_NIGHTLY_NEXT_BUILD_RUNNER) and, for a fork only, GitHub-hosted Ubuntu.
-NIGHTLY_ONLY = 'glaeda-nightly-only-m4pro'
+NIGHTLY_ONLY = 'mac-nightly-only'
 # RFD 0185 phase 2 (#61222, Leo 2026-11-27: "unify labels to simplify things"): the slot's unified label.
 NIGHTLY_SLOT = 'mac-nightly'
 # The signer's label: only a trusted-only mini that runs no pull request job carries it, and the secret-bearing
 # jobs end on it as a literal, never on a label nightly builds or PR side lanes share.
-SIGNING_SLOT = 'glaeda-trusted-next-signing'
+SIGNING_SLOT = 'mac-trusted-signing'
 HOSTED = 'ubuntu-24.04'
 OUR_LABELS = {NIGHTLY_ONLY, NIGHTLY_SLOT, SIGNING_SLOT, HOSTED}
 # The light jobs that hold no routing key run on our Linux pool under the NIGHTLY's own label: a runner started for a
@@ -124,12 +137,8 @@ JIT_ARM_JOBS = frozenset({'sentry-dsyms-nightly', 'sign-release-notes', 'publish
 
 
 def hosted_route(name: str, attempt: object) -> str:
-    """The label a hosted tail or loop job resolves to on a manaflow-ai run at `attempt`: the nightly's reserved Linux
-    label on every attempt. GitHub-hosted Ubuntu starts nothing in manaflow-ai, and since #75351 (2026-12-06) the
-    `nightly-jit-runs-on` anchor names RESERVED_LINUX: only GCP VMs serve the JIT label, offline under the cost
-    ceiling, while the owned elastic runners serve RESERVED_LINUX, which no PR job may name either
-    (tests/test_ci_nightly_labels_reserved.py)."""
-    return RESERVED_LINUX
+    """Source admission shares the publisher's reserved route. Other loop and tail jobs keep their route."""
+    return CMUX_LINUX if name == 'admit-nightly-next-source' else RESERVED_LINUX
 
 
 # Runner preflight left the reserved Linux label for the nightly-only Mac pool (RFD 0021 step 2: on
@@ -145,7 +154,6 @@ NIGHTLY_NEXT_ONLY_OWNED = ('republish-nightly-deltas',)
 OWNED_SECRET_JOBS = {
     "place-nightly-next-hedge": "polls the hedge placement with the CI pool tokens (POOL_TOKENS) on the ephemeral nightly Linux label (#81145)",
     "retry-nightly-next": "dispatches nightly-next loop retries with CMUX_RELEASE_APP_ID/KEY on the ephemeral nightly Linux label",
-    "report-nightly-failure": "posts or updates nightly failure incidents with CMUX_BOT_APP_KEY on the owned nightly-only pool",
     "nightly-next-deltas": "signs the prebuilt post-feed deltas on the owned signing Mac behind its own whole-Mac claim",
     "nightly-next-deltas-prebuild": "the CI pool tokens (ci-routing-agent) for its artifact reads; keyless BinaryDelta on the nightly-only Mac pool",
     "nightly-next-deltas-publish": "feed R2 keys to upload the signed deltas; the one-job secret nightly Linux label",
@@ -371,6 +379,89 @@ def tail_control_route(job, name):
     return runs_on_text(job, name)
 
 
+class EarlyWebviewProof(unittest.TestCase):
+    def setUp(self):
+        import runpy
+        self.proof = runpy.run_path(str(ROOT / ".github/scripts/nightly/early-webview-proof.py"))
+        self.sha = "a" * 40
+        self.env = dict(GITHUB_REPOSITORY="manaflow-ai/cmux", GITHUB_EVENT_NAME="push",
+                        GITHUB_REF="refs/heads/nightly-next", GITHUB_RUN_ATTEMPT="1", GITHUB_RUN_ID="123",
+                        GITHUB_SHA=self.sha, GITHUB_WORKFLOW_SHA=self.sha, CHECK_SHA=self.sha)
+        self.early = DOC["jobs"]["early-nightly-webviews"]
+        self.presign = DOC["jobs"]["nightly-next-one-presign"]
+        self.steps = {s.get("id"): s for s in self.early["steps"]}
+        self.job = dict(name=self.early["name"], head_sha=self.sha, run_id=123, run_attempt=1,
+                        status="completed", conclusion="success", steps=[
+                            dict(name=self.steps[key]["name"], status="completed", conclusion="success")
+                            for key in ("checks", "clean-proof")])
+
+    def test_same_attempt_only_after_success(self):
+        accepts = self.proof["accepts"]
+        self.assertTrue(accepts([self.job], 123, self.sha))
+        for field, value in (("head_sha", "b" * 40), ("run_id", 124), ("run_attempt", 2),
+                             ("status", "in_progress"), ("conclusion", "cancelled"),
+                             ("conclusion", "failure"), ("steps", [])):
+            self.assertFalse(accepts([{**self.job, field: value}], 123, self.sha), field)
+        for i in range(2):
+            job = copy.deepcopy(self.job)
+            job["steps"][i]["conclusion"] = "skipped"
+            self.assertFalse(accepts([job], 123, self.sha))
+        for jobs in ([], [self.job, self.job], [None], [{}]):
+            self.assertFalse(accepts(jobs, 123, self.sha))
+
+    def test_only_the_push_source_and_clean_report_qualify(self):
+        eligible = self.proof["eligible"]
+        self.assertTrue(eligible(self.env))
+        for field in self.env:
+            self.assertFalse(eligible({**self.env, field: ""}), field)
+        for field, value in (("CHECK_SHA", "b" * 40), ("GITHUB_WORKFLOW_SHA", "b" * 40),
+                             ("GITHUB_EVENT_NAME", "workflow_dispatch"), ("GITHUB_RUN_ATTEMPT", "2")):
+            self.assertFalse(eligible({**self.env, field: value}))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lint.json"
+            clean = self.proof["clean"]
+            self.assertFalse(clean(path))
+            for bad in ("{", "{}", "null", '{"failed":[{"check":"lint"}]}', '{"failed":[],"other":1}',
+                        '{"failed":[{"check":"lint"}],"failed":[]}'):
+                path.write_text(bad)
+                self.assertFalse(clean(path))
+            path.write_text(json.dumps({"failed": []}, indent=2) + "\n")
+            self.assertTrue(clean(path))
+
+    def test_tool_mismatch_and_incomplete_pages_fall_back(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(subprocess, "check_output") as read:
+            env = dict(self.env, RUNNER_TEMP=tmp)
+            report = Path(tmp) / "webview-lint.json"
+            node = "v" + (ROOT / ".node-version").read_text().strip()
+            check = self.proof["check"]
+            with mock.patch.object(sys, "platform", "linux"), mock.patch.object(os, "uname") as uname:
+                uname.return_value.machine = "x86_64"
+                read.side_effect = [self.sha, node, "1.0.0"]
+                self.assertFalse(check("reuse", env))
+                self.assertEqual(read.call_count, 3)
+                for total in (2, 1):
+                    read.reset_mock()
+                    page = json.dumps({"total_count": total, "jobs": [self.job]})
+                    read.side_effect = [self.sha, node, "1.4.4", "", page]
+                    self.assertEqual(check("reuse", env), total == 1)
+                    self.assertEqual(report.exists(), total == 1)
+                    self.assertEqual(read.call_count, 5)
+                    self.assertIn("/runs/123/attempts/1/jobs?", read.call_args.args[0][-1])
+            self.assertEqual(report.read_text(), json.dumps({"failed": []}, indent=2) + "\n")
+
+    def test_reuse_preserves_the_original_check_and_report(self):
+        self.assertNotIn("early-nightly-webviews", self.presign["needs"])
+        self.assertEqual(self.presign["permissions"], {"contents": "read"})
+        self.assertIn("steps.checks.outcome == 'success'", self.steps["verify-clean"]["if"])
+        self.assertIn("steps.verify-clean.outcome == 'success'", self.steps["clean-proof"]["if"])
+        self.assertEqual(self.steps["verify-clean"]["env"]["CHECK_SHA"], "${{ needs.decide.outputs.head_sha }}")
+        step = next(s for s in self.presign["steps"] if s.get("id") == "webview-checks")
+        self.assertEqual(step["env"]["CHECK_SHA"], "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}")
+        self.assertIn(self.steps["checks"]["run"], step["run"])
+        self.assertIn("early-webview-proof.py reuse", step["run"])
+        self.assertEqual(self.presign["outputs"]["webview_check"], "${{ steps.webview-checks.outcome }}")
+
+
 class NightlyTrustedRouting(unittest.TestCase):
     def test_tail_controls_ignore_stale_prebuild_placement(self):
         prefix = 'needs.pick-nightly-build-runner.outputs.'
@@ -396,7 +487,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                                              'ubuntu-24.04')
 
     def test_tail_controls_prefer_only_the_activated_nightly_mini(self):
-        dedicated = 'glaeda-nightly-only-m4pro'
+        dedicated = NIGHTLY_ONLY
         for name in TAIL_CONTROL_JOBS:
             job = DOC['jobs'][name]
             self.assertIn('decide', job['needs'])
@@ -433,7 +524,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         # never the warm builder label, which only its idle pick names (test_ci_runs_on_fallback.py).
         self.assertEqual(select(**{**picked, 'needs.pick-nightly-build-runner.outputs.owned': ''}), NIGHTLY_ONLY)
         self.assertEqual(select(**{**picked, 'needs.pick-nightly-build-runner.outputs.owned': '',
-                                   'vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER': 'glaeda-nightly-only-m4pro-builder'}),
+                                   'vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER': 'mac-nightly-only-builder'}),
                          NIGHTLY_ONLY)
 
     def test_main_keeps_its_worker_and_writer_environment(self):
@@ -929,7 +1020,7 @@ class NightlyTrustedRouting(unittest.TestCase):
             for mini in ('', 'glaeda-nightly-mini', 'label"with-quote'):
                 for owner in ('manaflow-ai', 'fork'):
                     with self.subTest(job=job, owner=owner, mini=mini):
-                        expected = 'macos-26' if owner != 'manaflow-ai' else 'glaeda-trusted-next-signing'
+                        expected = 'macos-26' if owner != 'manaflow-ai' else SIGNING_SLOT
                         self.assertEqual(evaluate(route, {'github.repository_owner': owner,
                                                          'vars.CI_NIGHTLY_MINI': mini}), expected)
 
@@ -983,28 +1074,61 @@ class NightlyTrustedRouting(unittest.TestCase):
         source = (ROOT / 'tests/test_ci_self_hosted_guard.sh').read_text()
         function = re.search(r'^check_no_self_hosted_fleet_runners\(\) \{\n.*?^\}',
                              source, re.M | re.S).group()
-        with tempfile.TemporaryDirectory() as directory:
-            fixture = Path(directory)
-            workflows = fixture / '.github/workflows'
-            workflows.mkdir(parents=True)
-            nightly = workflows / 'nightly.yml'
-            script = 'ROOT_DIR="$1"\n' + function + '\ncheck_no_self_hosted_fleet_runners'
-            def check(route):
-                nightly.write_text('runs-on: ' + route + '\n')
-                result = subprocess.run(['bash', '-c', script, 'guard', str(fixture)],
-                                        capture_output=True, text=True)
-                return result.returncode
-            for name in TAIL_CONTROL_JOBS:
-                with self.subTest(job=name):
-                    self.assertEqual(check(runs_on_text(DOC['jobs'][name], name)), 0)
-            route = workflow_jobs.single_runs_on(DOC['jobs'][TAIL_CONTROL_JOBS[0]])
+        script = 'ROOT_DIR="$1"\n' + function + '\ncheck_no_self_hosted_fleet_runners'
+        route = workflow_jobs.single_runs_on(DOC['jobs'][TAIL_CONTROL_JOBS[0]])
+        handoff = DOC['jobs']['nightly-handoff-gate']
+        handoff_name = Path(handoff['uses']).name
+        handoff_route = _safe_load_yaml((ROOT / handoff['uses']).read_text())['jobs']['nightly-handoff-gate']['runs-on']
+
+        # (workflow_file, route_text, expect_zero, subtest_kwargs)
+        cases = [
+            ('nightly.yml', runs_on_text(DOC['jobs'][name], name), True, {'job': name})
+            for name in TAIL_CONTROL_JOBS
+        ] + [
+            ('nightly.yml', route.replace(old, new), False, {'mutation': new})
             for old, new in (("github.repository == 'manaflow-ai/cmux'", "github.repository == 'manaflow-ai/other'"),
                              ("track == 'nightly-next'", "track == 'nightly'"),
                              ("github.run_attempt == 1", "github.run_attempt >= 1"),
-                             ('glaeda-nightly-only-m4pro', 'glaeda-unregistered')):
-                with self.subTest(mutation=new):
-                    self.assertNotEqual(check(route.replace(old, new)), 0)
-            self.assertNotEqual(check('glaeda-nightly-only-m4pro'), 0)
+                             ('mac-nightly-only', 'mac-nightly-only-unregistered'))
+        ] + [
+            ('nightly.yml', 'mac-nightly-only', False, None),
+            # The reusable handoff also checks repository identity. Neither
+            # runner operand may hide a bare label behind that predicate.
+            (handoff_name, handoff_route, True, None),
+            (handoff_name, handoff_route.replace(OWN_LABEL, 'cmux'), False, None),
+            (handoff_name, handoff_route.replace('inputs.runner_label', "'self-hosted'"), False, None),
+        ]
+
+        with tempfile.TemporaryDirectory() as directory:
+            root_dir = Path(directory)
+
+            def run_one(idx_case):
+                idx, (wf_name, route_text, _expect_zero, _st) = idx_case
+                fixture = root_dir / f'case-{idx}'
+                wf_dir = fixture / '.github/workflows'
+                wf_dir.mkdir(parents=True)
+                (wf_dir / wf_name).write_text('runs-on: ' + route_text + '\n')
+                result = subprocess.run(['bash', '-c', script, 'guard', str(fixture)],
+                                        capture_output=True, text=True, timeout=60)
+                return result.returncode
+
+            if os.environ.get('TEST_NIGHTLY_TRUSTED_ROUTING_SERIAL') == '1' or _available_cpus() <= 1:
+                rcs = [run_one(item) for item in enumerate(cases)]
+            else:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(cases), min(_available_cpus(), 8))) as ex:
+                    rcs = list(ex.map(run_one, enumerate(cases)))
+
+            for (_wf_name, _route_text, expect_zero, st), rc in zip(cases, rcs):
+                if st is not None:
+                    with self.subTest(**st):
+                        if expect_zero:
+                            self.assertEqual(rc, 0)
+                        else:
+                            self.assertNotEqual(rc, 0)
+                elif expect_zero:
+                    self.assertEqual(rc, 0)
+                else:
+                    self.assertNotEqual(rc, 0)
 
     @unittest.skipUnless('nightly_next_unsigned_run' in DOC[True]['workflow_dispatch']['inputs'],
                          'unsigned resume is owned by PR 21161, not landed on this base yet')
@@ -1200,6 +1324,28 @@ class ManualSourceAdmission(unittest.TestCase):
                 }))
 
 
+class ClassicHandoff(unittest.TestCase):
+    def test_only_next_push_uses_the_nightly_linux_pool(self):
+        caller = DOC['jobs']['nightly-handoff-gate']
+        workflow = _safe_load_yaml((ROOT / caller['uses']).read_text(encoding='utf-8'))
+        job = workflow['jobs']['nightly-handoff-gate']
+        self.assertNotIn('if', job)
+        self.assertEqual(caller['if'], DOC['jobs']['decide']['if'])
+        route = parse_expression(job['runs-on'].removeprefix('${{').removesuffix('}}').strip())
+        for repo, event, branch, expected in (
+            ('manaflow-ai/cmux', 'push', 'nightly-next', OWN_LABEL),
+            ('manaflow-ai/cmux', 'push', 'main', 'caller'),
+            ('manaflow-ai/cmux', 'push', 'rc/v2', 'caller'),
+            ('manaflow-ai/cmux', 'schedule', 'main', 'caller'),
+            ('manaflow-ai/cmux', 'workflow_dispatch', 'nightly-next', 'caller'),
+            ('fork/cmux', 'push', 'nightly-next', 'caller'),
+        ):
+            with self.subTest(repo=repo, event=event, branch=branch):
+                ctx = {'github.repository': repo, 'github.event_name': event,
+                       'github.ref': 'refs/heads/' + branch, 'inputs.runner_label': 'caller'}
+                self.assertEqual(evaluate(route, ctx), expected)
+
+
 class SourceAdmission(unittest.TestCase):
     job_name = 'admit-nightly-next-source'
     context = {
@@ -1213,7 +1359,6 @@ class SourceAdmission(unittest.TestCase):
         'needs.decide.outputs.push_like': 'true',
         'needs.decide.outputs.should_build': 'true',
         'needs.decide.outputs.should_publish': 'true',
-        'needs.decide.outputs.push_like': 'true',
         'needs.runner-preflight.result': 'success',
         'needs.resolve-nightly-cmux-tui-client.result': 'success',
     }
@@ -1221,6 +1366,29 @@ class SourceAdmission(unittest.TestCase):
     def enabled(self, name, changes):
         condition = DOC['jobs'][name]['if']
         return bool(evaluate(parse_expression(condition), {**self.context, **changes}))
+
+    def test_resolver_mirror_miss_limits_only_the_same_commit_one_job_checkout(self):
+        steps = DOC['jobs']['resolve-nightly-cmux-tui-client']['steps']
+        first, retry = [step for step in steps if step.get('uses', '').startswith('actions/checkout@')]
+        self.assertEqual(first['if'], "steps.mirror.outputs.served != 'true'")
+        self.assertEqual(retry['if'], "steps.checkout.outcome == 'failure'")
+        options = dict(first['with'])
+        sparse = parse_expression(options.pop('sparse-checkout').removeprefix('${{').removesuffix('}}'))
+        self.assertEqual(options, retry['with'])
+        self.assertEqual(options['fetch-depth'], 64)
+        self.assertFalse(options['persist-credentials'])
+        pack = next(s['run'] for s in steps if s.get('id') == 'scripts-pack')
+        self.assertIn('git config --bool core.sparseCheckout', pack)
+        self.assertIn('"$(git rev-parse HEAD)" == "$GITHUB_SHA"', pack)
+        self.assertIn('attrs=(--worktree-attributes)', pack)
+        self.assertIn('GIT_NO_LAZY_FETCH=1 git archive "${attrs[@]}"', pack)
+        for one_job in ('true', 'false'):
+            for ref in ('tip', 'older'):
+                with self.subTest(one_job=one_job, ref=ref):
+                    ctx = {'needs.decide.outputs.one_job': one_job, 'needs.decide.outputs.head_sha': ref,
+                           'github.sha': 'tip'}
+                    expected = '.github\nscripts' if one_job == 'true' and ref == 'tip' else ''
+                    self.assertEqual(evaluate(sparse, ctx), expected)
 
     def test_superseding_queued_runs_requires_a_successful_preflight(self):
         name = 'supersede-queued-nightly-next'
@@ -1230,6 +1398,19 @@ class SourceAdmission(unittest.TestCase):
         for result in ('failure', 'cancelled', 'skipped'):
             with self.subTest(result=result):
                 self.assertFalse(self.enabled(name, {'needs.runner-preflight.result': result}))
+
+    def test_admission_uses_the_publication_control_runner(self):
+        job = DOC['jobs'][self.job_name]
+        self.assertEqual(job['permissions'], {'contents': 'read'})
+        self.assertEqual(job['environment'], {'name': 'release-next', 'deployment': False})
+        self.assertEqual(job['needs'], ['decide', 'resolve-nightly-cmux-tui-client'])
+        selector = parse_expression(runs_on_text(job, self.job_name).removeprefix('${{').removesuffix('}}'))
+        for owner, expected in (('manaflow-ai', CMUX_LINUX), ('fork', 'ubuntu-24.04')):
+            for attempt in (1, 2):
+                ctx = {**self.context, 'github.repository_owner': owner, 'github.run_attempt': attempt}
+                with self.subTest(owner=owner, attempt=attempt):
+                    self.assertEqual(evaluate(selector, ctx), expected)
+        self.assertFalse(self.enabled(self.job_name, {'github.repository': 'fork/cmux'}))
 
     def test_automated_source_builds_reserve_and_special_dispatches_keep_their_path(self):
         self.assertTrue(self.enabled(self.job_name, {}))
@@ -1294,25 +1475,38 @@ class SourceAdmission(unittest.TestCase):
             scripts = Path(temp) / 'scripts' / 'ci'
             scripts.mkdir(parents=True)
             (scripts / 'timeout.sh').write_text('shift\nexec "$@"\n')
-            for force, blocked, published, expected, actions in (
+            cases = (
                 ('false', 'false', 'true', 'published=true\n', ['proof', 'release']),
                 ('false', 'false', 'false', 'attempt=2\n', ['proof', 'acquire', 'proof']),
                 ('true', 'false', 'true', 'attempt=2\n', ['acquire']),
                 ('false', 'true', 'false', '', ['proof', 'acquire']),
-            ):
+            )
+
+            def run_one(idx_case):
+                idx, (force, blocked, published, _expected, _actions) = idx_case
+                output = Path(temp) / f'output-{idx}'
+                commands = Path(temp) / f'commands-{idx}'
+                output.write_text('')
+                commands.write_text('')
+                result = subprocess.run(['bash', '-c', step['run']], cwd=temp, capture_output=True, env={
+                    **os.environ, 'PATH': f"{temp}:{os.environ['PATH']}", 'GITHUB_OUTPUT': str(output),
+                    'COMMANDS': str(commands), 'FORCE_BUILD': force, 'BLOCKED': blocked,
+                    'PUBLISHED': published, 'GITHUB_RUN_ATTEMPT': '2', 'BUILD_SHA': 'a' * 40,
+                }, check=False, timeout=60)
+                return result.returncode, output.read_text(), commands.read_text()
+
+            if os.environ.get('TEST_NIGHTLY_TRUSTED_ROUTING_SERIAL') == '1' or _available_cpus() <= 1:
+                outcomes = [run_one(item) for item in enumerate(cases)]
+            else:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(cases), min(_available_cpus(), 4))) as ex:
+                    outcomes = list(ex.map(run_one, enumerate(cases)))
+
+            for (force, blocked, published, expected, actions), (rc, out_text, cmd_text) in zip(cases, outcomes):
                 with self.subTest(force=force, blocked=blocked, published=published):
-                    output, commands = Path(temp) / 'output', Path(temp) / 'commands'
-                    output.write_text('')
-                    commands.write_text('')
-                    result = subprocess.run(['bash', '-c', step['run']], cwd=temp, capture_output=True, env={
-                        **os.environ, 'PATH': f"{temp}:{os.environ['PATH']}", 'GITHUB_OUTPUT': str(output),
-                        'COMMANDS': str(commands), 'FORCE_BUILD': force, 'BLOCKED': blocked,
-                        'PUBLISHED': published, 'GITHUB_RUN_ATTEMPT': '2', 'BUILD_SHA': 'a' * 40,
-                    }, check=False)
-                    self.assertEqual(result.returncode == 0, blocked == 'false')
-                    self.assertEqual(output.read_text(), expected)
+                    self.assertEqual(rc == 0, blocked == 'false')
+                    self.assertEqual(out_text, expected)
                     calls = ['proof' if 'nightly_next_same_sha.py' in line else line.split()[1]
-                             for line in commands.read_text().splitlines()]
+                             for line in cmd_text.splitlines()]
                     self.assertEqual(calls, actions)
 
 
@@ -1484,7 +1678,7 @@ class DaemonBesideTheApp(unittest.TestCase):
                 'github.ref': 'refs/heads/nightly-next', 'github.run_attempt': 1,
                 'needs.decide.outputs.track': 'nightly-next',
                 'vars.LINUX_RUNNER': 'blacksmith-32vcpu-ubuntu-2404',
-                'vars.CI_NIGHTLY_ONLY_RUNNER': 'glaeda-nightly-only-m4pro',
+                'vars.CI_NIGHTLY_ONLY_RUNNER': NIGHTLY_ONLY,
                 'needs.pick-nightly-build-runner.outputs.attempt': '1',
                 'needs.pick-nightly-build-runner.outputs.helper': mini,
                 'needs.pick-nightly-build-runner.outputs.dedicated': 'glaeda-nightly-dedicated'}
@@ -1495,7 +1689,7 @@ class DaemonBesideTheApp(unittest.TestCase):
                         {'github.ref': 'refs/heads/main', 'needs.decide.outputs.track': 'nightly'},
                         {'needs.pick-nightly-build-runner.outputs.helper': '', 'vars.CI_NIGHTLY_ONLY_RUNNER': ''}):
             with self.subTest(changes=changes):
-                self.assertEqual(evaluate(parse_expression(source), {**base, **changes}), 'glaeda-nightly-only-m4pro')
+                self.assertEqual(evaluate(parse_expression(source), {**base, **changes}), NIGHTLY_ONLY)
         self.assertNotIn('RUNNER_POOLS', source)
         self.assertNotIn('blacksmith', source)
         self.assertEqual(evaluate(parse_expression(source), {**base, 'github.repository_owner': 'fork'}), 'ubuntu-24.04')
@@ -1694,5 +1888,122 @@ class CredentialedControls(unittest.TestCase):
                 self.assertEqual(DOC['jobs'][job][field], expected)
 
 
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = pathlib.Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, quota // period))
+    except (OSError, ValueError):
+        try:
+            q = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            p = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if q > 0 and p > 0:
+                cpus = min(cpus, max(1, q // p))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: reaps terminated fork workers
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: reaps finished fork workers
+
+
+def _run_case_worker(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=1)
+    result = runner.run(suite)
+    failures = [(str(t), tb) for t, tb in result.failures]
+    errors = [(str(t), tb) for t, tb in result.errors]
+    return (result.testsRun, len(result.skipped), failures, errors)
+
+
+def _run_parallel_or_main() -> None:
+    if (
+        len(sys.argv) != 1
+        or os.environ.get('TEST_NIGHTLY_TRUSTED_ROUTING_SERIAL') == "1"
+        or _available_cpus() <= 1
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or not hasattr(os, "fork")
+    ):
+        unittest.main()
+        return
+
+    loader = unittest.defaultTestLoader
+    work = []
+    for name, obj in list(globals().items()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method_name in loader.getTestCaseNames(obj):
+                work.append((name, method_name))
+
+    if len(work) <= 1:
+        unittest.main()
+        return
+
+    workers = min(len(work), min(_available_cpus(), 8))
+    t0 = time.monotonic()
+    total_run = 0
+    total_skipped = 0
+    all_failures = []
+    all_errors = []
+    with _managed_fork_pool(workers) as pool:
+        for tests_run, skipped, failures, errors in pool.imap_unordered(_run_case_worker, work, chunksize=1):
+            total_run += tests_run
+            total_skipped += skipped
+            all_failures.extend(failures)
+            all_errors.extend(errors)
+
+    elapsed = time.monotonic() - t0
+    for kind, items in (("ERROR", all_errors), ("FAIL", all_failures)):
+        for test_id, tb in items:
+            sys.stderr.write("=" * 70 + "\n")
+            sys.stderr.write(f"{kind}: {test_id}\n")
+            sys.stderr.write("-" * 70 + "\n")
+            sys.stderr.write(tb + "\n")
+    sys.stderr.write("-" * 70 + "\n")
+    sys.stderr.write(f"Ran {total_run} tests in {elapsed:.3f}s\n\n")
+    if all_failures or all_errors:
+        parts = []
+        if all_failures:
+            parts.append(f"failures={len(all_failures)}")
+        if all_errors:
+            parts.append(f"errors={len(all_errors)}")
+        if total_skipped:
+            parts.append(f"skipped={total_skipped}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+        sys.exit(1)
+    if total_skipped:
+        sys.stderr.write(f"OK (skipped={total_skipped})\n")
+    else:
+        sys.stderr.write("OK\n")
+    sys.exit(0)
+
+
 if __name__ == '__main__':
-    unittest.main()
+    _run_parallel_or_main()

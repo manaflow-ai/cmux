@@ -16,7 +16,8 @@ public final class CloseTerminalRequest implements WireValue {
     private final Field<UInt64> expectedRevision;
     private final Field<String> mutationId;
     private final Field<String> origin;
-    private final String terminalId;
+    private final Field<String> tab;
+    private final Field<String> terminalId;
     private final Field<String> terminalIncarnation;
 
     private CloseTerminalRequest(Builder builder) {
@@ -24,8 +25,8 @@ public final class CloseTerminalRequest implements WireValue {
         this.expectedRevision = builder.expectedRevision;
         this.mutationId = builder.mutationId;
         this.origin = builder.origin;
-        if (!builder.terminalIdSet) throw new IllegalArgumentException("terminal_id is required");
-        this.terminalId = Wire.nonNull(builder.terminalId, "terminal_id");
+        this.tab = builder.tab;
+        this.terminalId = builder.terminalId;
         this.terminalIncarnation = builder.terminalIncarnation;
     }
 
@@ -35,7 +36,8 @@ public final class CloseTerminalRequest implements WireValue {
     public Field<UInt64> expectedRevision() { return expectedRevision; }
     public Field<String> mutationId() { return mutationId; }
     public Field<String> origin() { return origin; }
-    public String terminalId() { return terminalId; }
+    public Field<String> tab() { return tab; }
+    public Field<String> terminalId() { return terminalId; }
     public Field<String> terminalIncarnation() { return terminalIncarnation; }
 
     public static CloseTerminalRequest fromWire(Object value) {
@@ -57,8 +59,14 @@ public final class CloseTerminalRequest implements WireValue {
         if (!Wire.isMissing(rawOrigin)) {
             builder.origin(rawOrigin == null ? null : Wire.string(rawOrigin, "CloseTerminalRequest.origin"));
         }
-        Object rawTerminalId = Wire.required(object, "terminal_id");
-        builder.terminalId(Wire.string(rawTerminalId, "CloseTerminalRequest.terminal_id"));
+        Object rawTab = Wire.optional(object, "tab");
+        if (!Wire.isMissing(rawTab)) {
+            builder.tab(rawTab == null ? null : Wire.string(rawTab, "CloseTerminalRequest.tab"));
+        }
+        Object rawTerminalId = Wire.optional(object, "terminal_id");
+        if (!Wire.isMissing(rawTerminalId)) {
+            builder.terminalId(rawTerminalId == null ? null : Wire.string(rawTerminalId, "CloseTerminalRequest.terminal_id"));
+        }
         Object rawTerminalIncarnation = Wire.optional(object, "terminal_incarnation");
         if (!Wire.isMissing(rawTerminalIncarnation)) {
             builder.terminalIncarnation(rawTerminalIncarnation == null ? null : Wire.string(rawTerminalIncarnation, "CloseTerminalRequest.terminal_incarnation"));
@@ -73,6 +81,7 @@ public final class CloseTerminalRequest implements WireValue {
         Wire.put(object, "expected_revision", expectedRevision);
         Wire.put(object, "mutation_id", mutationId);
         Wire.put(object, "origin", origin);
+        Wire.put(object, "tab", tab);
         Wire.put(object, "terminal_id", terminalId);
         Wire.put(object, "terminal_incarnation", terminalIncarnation);
         return Collections.unmodifiableMap(object);
@@ -81,11 +90,11 @@ public final class CloseTerminalRequest implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof CloseTerminalRequest that)) return false;
-        return Objects.equals(expectedGeneration, that.expectedGeneration) && Objects.equals(expectedRevision, that.expectedRevision) && Objects.equals(mutationId, that.mutationId) && Objects.equals(origin, that.origin) && Objects.equals(terminalId, that.terminalId) && Objects.equals(terminalIncarnation, that.terminalIncarnation);
+        return Objects.equals(expectedGeneration, that.expectedGeneration) && Objects.equals(expectedRevision, that.expectedRevision) && Objects.equals(mutationId, that.mutationId) && Objects.equals(origin, that.origin) && Objects.equals(tab, that.tab) && Objects.equals(terminalId, that.terminalId) && Objects.equals(terminalIncarnation, that.terminalIncarnation);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(expectedGeneration, expectedRevision, mutationId, origin, terminalId, terminalIncarnation); }
+    public int hashCode() { return Objects.hash(expectedGeneration, expectedRevision, mutationId, origin, tab, terminalId, terminalIncarnation); }
 
     @Override
     public String toString() { return "CloseTerminalRequest" + toWire(); }
@@ -95,8 +104,8 @@ public final class CloseTerminalRequest implements WireValue {
         private Field<UInt64> expectedRevision = Field.omitted();
         private Field<String> mutationId = Field.omitted();
         private Field<String> origin = Field.omitted();
-        private String terminalId;
-        private boolean terminalIdSet;
+        private Field<String> tab = Field.omitted();
+        private Field<String> terminalId = Field.omitted();
         private Field<String> terminalIncarnation = Field.omitted();
 
         public Builder expectedGeneration(String value) {
@@ -115,9 +124,12 @@ public final class CloseTerminalRequest implements WireValue {
             this.origin = Field.ofNullable(value);
             return this;
         }
+        public Builder tab(String value) {
+            this.tab = Field.ofNullable(value);
+            return this;
+        }
         public Builder terminalId(String value) {
-            this.terminalId = value;
-            this.terminalIdSet = true;
+            this.terminalId = Field.ofNullable(value);
             return this;
         }
         public Builder terminalIncarnation(String value) {

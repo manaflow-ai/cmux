@@ -6,6 +6,7 @@ use super::*;
 use crate::SurfaceOptions;
 use crate::server::remote_relay::MuxRemoteRelayTestExt;
 use crate::server::{Command, handle_command};
+use crate::tree_wire::tree_json::RowShape;
 use cmux_json::JsonSet as _;
 
 fn cursor(ring: &WorkspaceDeltaRing, seq: u64) -> DeltaCursor {
@@ -339,8 +340,9 @@ fn a_slim_catch_up_leaves_out_rows_that_changed_only_outside_the_slim_row() {
             .collect(),
     );
     let ask = |slim: bool| {
+        let rows = if slim { RowShape::Slim } else { RowShape::Full };
         delta
-            .reply_or_stale(|| "r2".to_string(), || Ok(after.clone()), &cursor, true, slim)
+            .reply_or_stale(|| "r2".to_string(), || Ok(after.clone()), &cursor, true, rows)
             .unwrap()
     };
     let whole = ask(false);
@@ -370,9 +372,172 @@ fn a_slim_catch_up_still_carries_rows_that_came_or_went() {
         [1, 2, 4, 5, 6].into_iter().map(|id| restored_row(id, "w", "running", 80)).collect(),
     );
     let slim = delta
-        .reply_or_stale(|| "r2".to_string(), || Ok(after.clone()), &cursor, true, true)
+        .reply_or_stale(|| "r2".to_string(), || Ok(after.clone()), &cursor, true, RowShape::Slim)
         .unwrap();
     assert_eq!(slim["changed"].as_array().unwrap().len(), 1, "{slim}");
     assert_eq!(slim["changed"][0]["id"], json!(6));
     assert_eq!(slim["removed"], json!([3]));
+}
+
+/// A restored workspace's row as the daemon lists it (fleet capture, 2026-12-13): its one tab
+/// parked (`started` false: dead, `relaunch.on_show`, no terminal identity) or started.
+fn lazy_row(id: u64, started: bool) -> Value {
+    let terminal = |value: String| if started { json!(value) } else { Value::Null };
+    let mut tab = json!({
+        "surface": id * 1000, "kind": "pty", "title": "", "short_id": "0000ac",
+        "tab_resource_id": format!("tab_{id:032x}"),
+        "content_resource_id": format!("term_{id:032x}"),
+        "dead": !started,
+        "terminal_id": terminal(format!("{id:032x}")),
+        "terminal_incarnation": terminal(format!("{:032x}", id + 7)),
+        "terminal_resource_id": terminal(format!("term_{id:032x}")),
+        "supports_clear_history_key_fallback": started,
+    });
+    let state = if started {
+        json!({"relaunch": null, "cwd": "/Users/me/src", "terminal_state": "running",
+               "size": {"cols": 80, "rows": 24}, "end": null})
+    } else {
+        json!({"relaunch": {"cwd": "/Users/me/src", "on_show": true}, "cwd": null,
+               "terminal_state": "exited", "size": null,
+               "end": {"detail": "not-started-until-shown", "kind": "host_lost", "reason": "other"}})
+    };
+    for (key, value) in state.as_object().unwrap() {
+        tab[key.as_str()] = value.clone();
+    }
+    let pane = json!({
+        "id": id * 100, "active_tab": 0, "focused_at": 0, "short_id": "0000ab",
+        "resource_id": format!("pane_{id:032x}"), "tabs": [tab],
+    });
+    let screen = json!({
+        "id": id * 10, "active": true, "active_pane": id * 100, "short_id": "0000aa",
+        "layout": {"pane": id * 100, "type": "leaf"}, "panes": [pane],
+    });
+    json!({
+        "id": id, "key": format!("k{id}"), "kind": "normal", "name": format!("w{id}"),
+        "resource_id": format!("ws_{id:032x}"), "unread_count": 0, "screens": [screen],
+    })
+}
+
+/// After the Mac's daemon restarts, its terminals are parked and start when shown. A third of
+/// 1,002 workspaces started theirs while a phone read the list, and its catch-up was those 334
+/// rows again, 249 KB (fleet capture) to 258 KB (shaped pair), 18 to 46 s on a slow link. A
+/// reader of the second slim row (`list-workspaces-slim-v2`) holds no terminal identity and
+/// reads a parked tab as the tab it becomes, so those starts change no row of its.
+#[test]
+fn a_slim_v2_catch_up_after_a_restart_and_334_lazy_starts_is_under_1_kb() {
+    let delta = crate::workspace_delta::WorkspaceDelta::new(256);
+    let before = restored_tree((1..=1002).map(|id| lazy_row(id, false)).collect());
+    let (cursor, _pin) = delta.pinned_cursor(|| "r1".to_string(), || Ok(before.clone())).unwrap();
+    let after = restored_tree((1..=1002).map(|id| lazy_row(id, id % 3 == 0)).collect());
+    let ask = |rows: RowShape| {
+        let mut reply = delta
+            .reply_or_stale(|| "r2".to_string(), || Ok(after.clone()), &cursor, true, rows)
+            .unwrap();
+        for row in reply["changed"].as_array_mut().into_iter().flatten() {
+            rows.apply(row);
+        }
+        reply
+    };
+    // An older phone (`list-workspaces-slim-v1`) is answered as before: each started row.
+    let v1 = ask(RowShape::Slim);
+    assert_eq!(v1["changed"].as_array().map(Vec::len), Some(334), "the first slim row's reader");
+    assert!(v1["changed"][0]["screens"][0]["panes"][0]["tabs"][0]["terminal_id"].is_string());
+    let v2 = ask(RowShape::Slim2);
+    println!(
+        "SLIM-V2-CATCH-UP rows=1002 started=334 v1_bytes={} v2_bytes={} v2_rows={}",
+        v1.to_string().len(),
+        v2.to_string().len(),
+        v2["changed"].as_array().map_or(0, Vec::len)
+    );
+    assert_eq!(v2["delta"], json!(true), "{v2}");
+    assert_eq!(v2["changed"], json!([]), "a start changes no second slim row");
+    assert!(v2.to_string().len() < 1024, "{} bytes", v2.to_string().len());
+    assert_eq!(v2["seq"], v1["seq"], "the cursor moves all the same");
+}
+
+/// What the second slim row says, and that it still carries a change the phone draws.
+#[test]
+fn the_second_slim_row_reads_a_parked_tab_as_the_tab_it_becomes() {
+    let shaped = |started: bool, shape: RowShape| {
+        let mut row = lazy_row(3, started);
+        shape.apply(&mut row);
+        row
+    };
+    let parked = shaped(false, RowShape::Slim2);
+    assert_eq!(parked, shaped(true, RowShape::Slim2), "parked and started read the same");
+    let tab = &parked["screens"][0]["panes"][0]["tabs"][0];
+    assert_eq!(tab["cwd"], json!("/Users/me/src"), "its kept folder");
+    for gone in [
+        "dead",
+        "relaunch",
+        "terminal_id",
+        "terminal_incarnation",
+        "terminal_resource_id",
+        "short_id",
+        "content_resource_id",
+    ] {
+        assert!(tab.get(gone).is_none(), "{gone} is not in the second slim row: {tab}");
+    }
+    assert_eq!(
+        tab["tab_resource_id"],
+        json!(format!("tab_{:032x}", 3)),
+        "the tab names its terminal"
+    );
+    // The first slim row is what it was.
+    let v1 = shaped(false, RowShape::Slim);
+    let tab = &v1["screens"][0]["panes"][0]["tabs"][0];
+    assert_eq!(tab["dead"], json!(true));
+    assert_eq!(tab["relaunch"], json!({"cwd": "/Users/me/src", "on_show": true}));
+    assert_eq!(tab["content_resource_id"], json!(format!("term_{:032x}", 3)));
+    let v1 = shaped(true, RowShape::Slim);
+    assert!(v1["screens"][0]["panes"][0]["tabs"][0]["terminal_id"].is_string());
+
+    // A tab that ended and is not parked stays dead, and a rename is still a change.
+    let delta = crate::workspace_delta::WorkspaceDelta::new(256);
+    let before = restored_tree((1..=4).map(|id| lazy_row(id, true)).collect());
+    let (cursor, _pin) = delta.pinned_cursor(|| "r1".to_string(), || Ok(before.clone())).unwrap();
+    let mut ended = lazy_row(2, false);
+    ended["screens"][0]["panes"][0]["tabs"][0]["relaunch"] = json!({"cwd": "/Users/me/src"});
+    let mut renamed = lazy_row(4, true);
+    renamed["name"] = json!("renamed");
+    let after = restored_tree(vec![lazy_row(1, true), ended.clone(), lazy_row(3, true), renamed]);
+    let reply = delta
+        .reply_or_stale(|| "r2".to_string(), || Ok(after.clone()), &cursor, true, RowShape::Slim2)
+        .unwrap();
+    let ids = reply["changed"].as_array().unwrap().iter().map(|row| row["id"].as_u64().unwrap());
+    assert_eq!(ids.collect::<Vec<_>>(), [2, 4]);
+    RowShape::Slim2.apply(&mut ended);
+    assert_eq!(
+        ended["screens"][0]["panes"][0]["tabs"][0]["dead"],
+        json!(true),
+        "ended, not parked"
+    );
+}
+
+/// `set-client-info`: the second slim row wins when a connection declares both, so a phone
+/// declares both and a daemon that knows only the first answers the first.
+#[test]
+fn declaring_the_second_slim_row_wins_over_the_first() {
+    let mux = Mux::new_for_test("slim-v2-declared", SurfaceOptions::default());
+    for (capabilities, shape) in [
+        (json!(["list-workspaces-slim-v1", "list-workspaces-slim-v2"]), RowShape::Slim2),
+        (json!(["list-workspaces-slim-v2"]), RowShape::Slim2),
+        (json!(["list-workspaces-slim-v1"]), RowShape::Slim),
+        (json!(["list-workspaces-omit-empty-v1"]), RowShape::OmitEmpty),
+        (json!([]), RowShape::Full),
+    ] {
+        let (writer, _) = captured_writer();
+        let client = mux
+            .control_clients()
+            .register(crate::server::client_registry::ClientTransport::Unix, writer.clone());
+        let command: Command = serde_json::from_value(json!({
+            "cmd": "set-client-info", "name": "iPhone", "kind": "ios", "capabilities": capabilities,
+        }))
+        .unwrap();
+        handle_command(&mux, client, command, &writer).unwrap();
+        assert_eq!(writer.row_shape(), shape, "{capabilities}");
+    }
+    let listed = crate::server::capabilities::identify_capabilities(&mux);
+    assert!(listed.contains(&"list-workspaces-slim-v2") && listed.contains(&"terminal-by-tab-v1"));
+    mux.shutdown();
 }

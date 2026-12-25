@@ -345,8 +345,12 @@ impl LocalStore {
             let mut reader =
                 BufReader::with_capacity(256 * 1024, zstd::stream::read::Decoder::new(file)?);
             let mut line = Vec::new();
+            let session_dir = self.dir(id);
+            let mut cache = blob_offload::BlobReadCache::default();
             while reader.read_until(b'\n', &mut line)? > 0 {
-                if let Ok(record) = parse_record(&line) {
+                if let blob_offload::ParsedLine::Ok(record) =
+                    blob_offload::parse_record_hydrated(&session_dir, &line, Some(&mut cache))
+                {
                     visit(record);
                 }
                 line.clear();
@@ -363,8 +367,10 @@ impl LocalStore {
             while reader.read_until(b'\n', &mut line)? > 0 {
                 hash.update(&line);
                 copied += line.len() as u64;
+                let session_dir = self.dir(id);
                 if super::text_index::wanted(&line)
-                    && let Ok(record) = parse_record(&line)
+                    && let blob_offload::ParsedLine::Ok(record) =
+                        blob_offload::parse_record_hydrated(&session_dir, &line, None)
                 {
                     visit(record);
                 }
@@ -793,7 +799,14 @@ impl LocalStore {
         let _ = crate::home_fs::remove_dir_all(dir.join(super::kind_index::DIR));
         let _ = crate::home_fs::remove_dir_all(dir.join(super::text_index::DIR));
         let _ = crate::home_fs::remove_dir_all(dir.join(super::turn_index::DIR));
+        self.kind_heads.forget(id);
+        self.kind_index_checks.forget(id);
+        self.kind_lines.forget(id);
         self.turn_index.forget(id);
+        self.segment_starts.forget(id);
+        self.segment_kinds.forget(id);
+        self.segment_table.forget(id);
+        self.forget_stamp(id);
         Ok(true)
     }
 

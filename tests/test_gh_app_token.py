@@ -124,6 +124,43 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(token.stat().st_mode), 0o600)
         self.assertNotIn(FALLBACK, "".join(p.read_text() for p in (h.runner_temp / "gh-app-token").rglob("*") if p.is_file()))
 
+    def _reserve_run(self, h: "Harness") -> subprocess.CompletedProcess[str]:
+        """One bash step as the runner starts it (BASH_ENV loads the api_call_log shim ahead of this wrapper) whose
+        real gh reports github.token's hour spent and the App's whole."""
+        real = Path(h.env["PATH"].split(":")[0]) / "gh"
+        real.write_text(r'''#!/bin/bash
+if [ "$1 $2" = "api rate_limit" ]; then
+  if [ "$GH_TOKEN" = "''' + FALLBACK + r'''" ]; then left=0; else left=1000; fi
+  printf '5000\t%s\t%s\n' "$left" "$(($(date +%s) + 600))"
+  exit 0
+fi
+echo "${GH_TOKEN:-none} $*" >> "$FAKE_STATE/log"
+echo "ok $*"
+''')
+        env = {**h.env, "BASH_ENV": str(SCRIPT.parent / "api_call_log" / "env.sh"),
+               "RUNNER_OS": "macOS" if sys.platform == "darwin" else "Linux"}
+        env["PATH"] = f"{h.shim.parent}:{env['PATH']}"
+        return subprocess.run(["bash", "-ec", "gh api repos/o/r/statuses/abc -f state=success"], env=env,
+                              capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+
+    def test_a_spent_job_token_hour_does_not_hold_a_call_the_app_sends(self) -> None:
+        """cmux run 49146291759 (2026-12-13): the api_call_log reserve held the golden verdict's status and ref
+        writes on github.token's spent hour before this wrapper could send them as the App, whose hour was whole."""
+        h = self.harness()
+        result = self._reserve_run(h)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(h.calls(), [f"{APP} api repos/o/r/statuses/abc -f state=success"])
+        pending = h.runner_temp / "api-call-log" / "pending.log"
+        self.assertNotIn("job-token-reserve", result.stderr + (pending.read_text() if pending.exists() else ""))
+
+    def test_the_reserve_still_holds_a_job_token_call_with_no_app_token(self) -> None:
+        h = self.harness()
+        (h.runner_temp / "gh-app-token" / "token").unlink()
+        result = self._reserve_run(h)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("held for NIGHTLY attest", result.stderr)
+        self.assertEqual(h.calls(), [])
+
     def test_rate_limit_reads_report_github_token_s_budget(self) -> None:
         h = self.harness()
         h.gh("api", "rate_limit", "--jq", ".resources.core.remaining")
@@ -368,7 +405,7 @@ class PublisherTests(unittest.TestCase):
 
         server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
         port = server.server_address[1]
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
         self.addCleanup(server.shutdown)
         client = publisher.GitHub("o/r", APP, fallback=FALLBACK)

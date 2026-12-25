@@ -47,7 +47,16 @@ fn browser_assets() -> Result<()> {
     }
     generated.push_str("];\n");
     let out = std::env::var_os("OUT_DIR").ok_or_else(|| Error::other("OUT_DIR is unset"))?;
-    std::fs::write(PathBuf::from(out).join("browser_app_assets.rs"), generated)
+    write_if_changed(&PathBuf::from(out).join("browser_app_assets.rs"), generated.as_bytes())
+}
+
+/// Writes `content` to `path` only when the file is missing or its bytes differ,
+/// preserving mtime so Cargo does not recompile the crate after an identical regeneration.
+fn write_if_changed(path: &Path, content: &[u8]) -> Result<()> {
+    if std::fs::read(path).ok().as_deref() == Some(content) {
+        return Ok(());
+    }
+    std::fs::write(path, content)
 }
 
 /// Every file of the pane at `root`, as (path under `/app/`, file). Each must be one the
@@ -127,8 +136,10 @@ fn test_shards() {
 /// name, declared in `mod.rs`) whose `METHOD` is the request's method.
 fn methods_dispatch() -> Result<()> {
     let folder = Path::new("src/server/methods");
-    // Package-relative, sorted paths so warm targets reused across worktrees/slots stay fresh.
+    // Package-relative paths: this script reads only the directory listing and `mod.rs`,
+    // never individual method bodies, so editing a method file does not rerun build.rs.
     println!("cargo:rerun-if-changed=src/server/methods");
+    println!("cargo:rerun-if-changed=src/server/methods/mod.rs");
     let mut names = Vec::new();
     for entry in std::fs::read_dir(folder)? {
         let path = entry?.path();
@@ -144,9 +155,6 @@ fn methods_dispatch() -> Result<()> {
         }
     }
     names.sort();
-    for (stem, _) in &names {
-        println!("cargo:rerun-if-changed=src/server/methods/{stem}.rs");
-    }
     // `mod.rs` declares each method module itself: a `mod` here would resolve under OUT_DIR, and
     // an absolute `#[path]` put the checkout's path in the generated source, so the compile cache
     // keyed acpmux per checkout and a new worktree rebuilt it whole. A method file missing there
@@ -182,7 +190,7 @@ fn methods_dispatch() -> Result<()> {
     }
     generated.push_str("        _ => None,\n    }\n}\n");
     let out = std::env::var_os("OUT_DIR").ok_or_else(|| Error::other("OUT_DIR is unset"))?;
-    std::fs::write(PathBuf::from(out).join("server_methods.rs"), generated)
+    write_if_changed(&PathBuf::from(out).join("server_methods.rs"), generated.as_bytes())
 }
 
 fn main() {

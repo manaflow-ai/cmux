@@ -10,7 +10,7 @@ use crate::tier::{
 use crate::{
     Entry, Frecency, RankAnswer, RankRequest, RankedRow, RankedSection, TYPO_PASS_THRESHOLD,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Below every enabled row of any tier.
 const DISABLED_PENALTY: i64 = 100_000;
@@ -210,7 +210,7 @@ const STEPS_KEPT: usize = 32;
 
 /// The candidate rows of recent queries, newest last, each query extending the one before.
 #[derive(Default)]
-struct Steps(Vec<Step>);
+struct Steps(VecDeque<Step>);
 
 struct Step {
     tokens: Vec<Vec<char>>,
@@ -231,21 +231,21 @@ impl Steps {
     /// The rows of the newest kept query that `tokens` extends; the newer ones it does not
     /// extend are dropped.
     fn base(&mut self, tokens: &[Vec<char>]) -> Option<&[usize]> {
-        while self.0.last().is_some_and(|step| !extends(&step.tokens, tokens)) {
-            self.0.pop();
+        while self.0.back().is_some_and(|step| !extends(&step.tokens, tokens)) {
+            self.0.pop_back();
         }
-        self.0.last().map(|step| step.rows.as_slice())
+        self.0.back().map(|step| step.rows.as_slice())
     }
 
     /// Keeps `rows` for `tokens`, which extend the newest kept query ([`Steps::base`] first).
     fn push(&mut self, tokens: &[Vec<char>], rows: Vec<usize>) {
-        if self.0.last().is_some_and(|step| step.tokens == tokens) {
-            self.0.pop();
+        if self.0.back().is_some_and(|step| step.tokens == tokens) {
+            self.0.pop_back();
         }
         if self.0.len() >= STEPS_KEPT {
-            self.0.remove(0);
+            self.0.pop_front();
         }
-        self.0.push(Step { tokens: tokens.to_vec(), rows });
+        self.0.push_back(Step { tokens: tokens.to_vec(), rows });
     }
 }
 
@@ -612,11 +612,11 @@ pub(crate) fn rank_kept(
         let Some(entries) = by_section.remove(&section) else { continue };
         let mut scored: Vec<_> = entries
             .into_iter()
-            .map(|(index, entry)| (index, frecency_score(store, entry.frecency_key.as_deref(), now)))
+            .map(|(index, entry)| {
+                (index, frecency_score(store, entry.frecency_key.as_deref(), now))
+            })
             .collect();
-        let compare = |a: &(usize, f64), b: &(usize, f64)| {
-            b.1.total_cmp(&a.1).then(a.0.cmp(&b.0))
-        };
+        let compare = |a: &(usize, f64), b: &(usize, f64)| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0));
         // The provider index breaks every tie, so partial selection preserves the full-sort prefix.
         if scored.len() > left {
             scored.select_nth_unstable_by(left, compare);

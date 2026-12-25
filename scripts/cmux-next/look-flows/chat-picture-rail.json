@@ -1,5 +1,8 @@
 {
   "name": "chat-picture-rail",
+  "fakeHarness": {
+    "id": "claude"
+  },
   "why": "A change to the app's own pictures of a chat page (a released page drawn again, a reload's cover, a relaunch's last frame, a web-bundle swap's still). Leo saw a picture of a chat taken at an earlier turn drawn over the live chat, so two scroll rails of different lengths showed side by side. The rail marks the person's own prompts, so the turns are typed into the composer (the kit's history turns arrive as agent messages and add no mark): 6 prompts, switched away and back (the app keeps a picture), 6 more, then switched away and back and reloaded: shots right after each show whether the picture carries a second, stale scroll rail next to the live one.",
   "paths": [
     "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageStillOmissions.swift",

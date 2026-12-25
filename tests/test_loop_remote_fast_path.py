@@ -90,5 +90,30 @@ class LoopRemoteFastPathTests(unittest.TestCase):
         self.assertEqual(sleeps, [0.2, 0.2])
 
 
+    def test_remote_uploads_and_retries_when_ssh_zeroes_missing_exit_code(self):
+        """Hosts whose SSH shell zeroes exit codes (zero-exit SSH shells) still trigger upload via stdout sentinel."""
+        calls = []
+        sentinel = getattr(loop, "MISSING_REMOTE_SENTINEL", "__CMUX_LOOP_MISSING_SCRIPT__")
+
+        def fake_run(argv, **kw):
+            calls.append((argv, kw))
+            if len(calls) == 1:
+                # SSH zeroed exit 86 to 0, leaving only the sentinel on stdout.
+                return subprocess.CompletedProcess(argv, 0, f"{sentinel}\n", "")
+            if len(calls) == 2:
+                self.assertIsNotNone(kw.get("stdin"))
+                return subprocess.CompletedProcess(argv, 0, b"", b"")
+            return subprocess.CompletedProcess(argv, 0, '{"installed": true}\n', "")
+
+        with mock.patch("subprocess.run", side_effect=fake_run):
+            res = loop.remote("zero-exit-host", ["status", "--json"], check=False, timeout=30)
+
+        self.assertEqual(res.returncode, 0)
+        self.assertEqual(res.stdout, '{"installed": true}\n')
+        self.assertEqual(len(calls), 3, "zeroed-exit host must still install and retry via sentinel")
+        self.assertIn("[ ! -s ", calls[0][0][-1], "fast_cmd must use -s so 0-byte cached files self-heal")
+        self.assertIn(sentinel, calls[0][0][-1])
+
+
 if __name__ == "__main__":
     unittest.main()

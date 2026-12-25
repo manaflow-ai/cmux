@@ -2,6 +2,18 @@
 import SwiftUI
 import UIKit
 
+extension TabsKitTab {
+    /// Both the strip and the host's buttons sit over the page's top edge.
+    @MainActor public func toolbarColorScheme(in appearance: ColorScheme) -> ColorScheme? {
+        guard let pageColor else { return nil }
+        // SwiftUI can draw with a different appearance from UITraitCollection.current.
+        // Resolve adaptive backdrops like chat against the window that contains this page.
+        let traits = UITraitCollection(userInterfaceStyle: appearance == .dark ? .dark : .light)
+        let color = UIColor(pageColor).resolvedColor(with: traits)
+        return TabsKitStatusBarStyle(over: color) == .lightContent ? .dark : .light
+    }
+}
+
 extension TabsKitStatusBarStyle {
     /// The style for content whose top edge has `color` (relative luminance).
     public init(over color: UIColor) {

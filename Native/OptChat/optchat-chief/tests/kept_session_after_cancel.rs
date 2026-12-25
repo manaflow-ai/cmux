@@ -11,7 +11,7 @@
 //! from the view instead of going on with the message, as Claude Code does
 //! when a person interrupts and writes again.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

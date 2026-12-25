@@ -8,9 +8,9 @@
 // held the picker, showed under every tab, and a second Install replaced the first): each harness
 // installs in the background beside the others, a new pick replaces only its own harness's setup.
 import { useSyncExternalStore } from "react";
-import { confirmedLogin, discoverAfterInstall, type HarnessHealth, needsLogin } from "./harnessHealthNoticeModel";
-import { loginFor } from "./localAccountSignIn";
+import { confirmedLogin, discoverAfterInstall, type HarnessHealth } from "./harnessHealthNoticeModel";
 import { HostCommandFailed, runHostCommand } from "./harnesses/hostCommand";
+import { resolveNotListedSetupStep, resolvePostHealthSetupStep, type SetupFailureKey } from "./modelPickerState";
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
@@ -36,7 +36,7 @@ export type SetupPhase =
   | { kind: "signIn" }
   | { kind: "signingIn" }
   | { kind: "ready" }
-  | { kind: "failed"; reason?: string; reasonKey?: "harnesses.commandFailed" | "harnesses.stillCannotRun" };
+  | { kind: "failed"; reason?: string; reasonKey?: SetupFailureKey };
 
 export type HarnessSetup = { pick: SetupPick; phase: SetupPhase; docsUrl?: string };
 
@@ -49,6 +49,9 @@ export type SetupDeps = {
   install?: string;
   /// The login command acpmux last named for the harness, when it found it signed out.
   login?: string;
+  /// Catalog-derived fallback login (including ACP Registry `cmux harness login <id>`) used only
+  /// when post-install health reports the harness signed out without naming a login command.
+  fallbackLogin?: string;
   /// The harness's setup page, offered when the install fails.
   docsUrl?: string;
   /// Reads acpmux's harness list and the model catalog again, once acpmux looked again.
@@ -70,7 +73,13 @@ const LIST_SETTLE_LOOKS = 9;
 
 /// One harness's setup: what it shows, how it runs, and its run number (bumped by a new start, a
 /// cancel or a reset of that harness only: work of an older run stops at its next step).
-type Slot = { setup: HarnessSetup; deps: SetupDeps; login?: string; run: number; timer?: ReturnType<typeof setTimeout> };
+type Slot = {
+  setup: HarnessSetup;
+  deps: SetupDeps;
+  login?: string;
+  run: number;
+  timer?: ReturnType<typeof setTimeout>;
+};
 
 /// Every harness being set up, keyed by harness id; `chatPick` names the one whose setup carries the
 /// chat's own model pick (the chip shows it, and the chat starts on its model once it is ready).
@@ -125,27 +134,37 @@ function waitForListing(id: string, run: number, looks = 0) {
 async function notListed(id: string, run: number, looks: number) {
   const slot = slots.get(id);
   if (!slot || slot.run !== run) return;
-  const checked = await health(run, slot.deps, id, false);
+  const checked = (await health(run, slot.deps, id, false)).health;
   const now = slots.get(id);
   if (!now || now.run !== run || now.setup.phase.kind !== "ready") return;
-  // acpmux still reads it ready (health's own look refreshed the catalog): keep waiting, bounded.
-  if (checked?.verdict === "ready" && !needsLogin(checked.auth) && looks < LIST_SETTLE_LOOKS) {
+  const step = resolveNotListedSetupStep({
+    id,
+    checked,
+    looks,
+    maxLooks: LIST_SETTLE_LOOKS,
+    ...(now.login ? { slotLogin: now.login } : {}),
+    ...(now.deps.fallbackLogin ? { fallbackLogin: now.deps.fallbackLogin } : {}),
+  });
+  if (step.kind === "wait") {
     waitForListing(id, run, looks);
     return;
   }
-  const owed = checked?.verdict === "installed-signed-out" || needsLogin(checked?.auth);
-  const command = owed ? checked?.login?.trim() || now.login || loginFor([], [], id) : undefined;
-  if (command) {
-    now.login = command;
+  if (step.kind === "signIn") {
+    now.login = step.login;
     phase(id, run, { kind: "signIn" });
     return;
   }
-  phase(id, run, { kind: "failed", reasonKey: "harnesses.stillCannotRun" });
+  phase(id, run, { kind: "failed", reasonKey: step.reasonKey });
 }
 
 /// The harness's health as acpmux checks it now (`rescan`: after an install, it looks for the CLI
-/// again first); undefined when the host did not answer.
-async function health(run: number, setup: SetupDeps, id: string, rescan: boolean): Promise<HarnessHealth | undefined> {
+/// again first), preserving any transport rejection so connection outages are not swallowed.
+async function health(
+  run: number,
+  setup: SetupDeps,
+  id: string,
+  rescan: boolean,
+): Promise<{ health: HarnessHealth | undefined; error?: unknown }> {
   try {
     const reply = (await setup.native("harness.health", {
       id,
@@ -154,9 +173,9 @@ async function health(run: number, setup: SetupDeps, id: string, rescan: boolean
     })) as {
       health?: HarnessHealth | null;
     } | null;
-    return reply?.health?.id === id ? reply.health : undefined;
-  } catch {
-    return undefined;
+    return { health: reply?.health?.id === id ? reply.health : undefined };
+  } catch (error) {
+    return { health: undefined, error };
   } finally {
     if (alive(id, run)) await setup.refreshCatalog?.().catch(() => undefined);
   }
@@ -191,43 +210,41 @@ async function setUp(run: number, setup: SetupDeps, id: string, gesture: boolean
   }
   if (!alive(id, run)) return;
   phase(id, run, { kind: "checking" });
+  let lastHealthError: unknown;
   const checked = setup.install
     ? await discoverAfterInstall(
-        () => health(run, setup, id, true),
+        async () => {
+          const result = await health(run, setup, id, true);
+          lastHealthError = result.error;
+          return result.health;
+        },
         () => alive(id, run),
         setup.pollMs,
       )
-    : await health(run, setup, id, false);
+    : await (async () => {
+        const result = await health(run, setup, id, false);
+        lastHealthError = result.error;
+        return result.health;
+      })();
   if (!alive(id, run)) return;
-  // A successful installer exit can leave the executable outside the host's PATH.
-  // Older hosts omit verdict, but can still provide a path or an explicit auth check.
-  if (
-    checked?.verdict === "missing" ||
-    (setup.install &&
-      !checked?.verdict &&
-      !checked?.path &&
-      !checked?.version &&
-      !confirmedLogin(checked, id) &&
-      !needsLogin(checked?.auth))
-  ) {
-    phase(id, run, { kind: "failed", reasonKey: "harnesses.stillCannotRun" });
+  const step = resolvePostHealthSetupStep({
+    id,
+    checked,
+    healthError: lastHealthError,
+    hadInstall: Boolean(setup.install),
+    ...(setup.login ? { setupLogin: setup.login } : {}),
+    ...(setup.fallbackLogin ? { fallbackLogin: setup.fallbackLogin } : {}),
+  });
+  if (step.kind === "failed") {
+    phase(id, run, step);
     return;
   }
-  const signedOut =
-    checked?.verdict === "installed-signed-out" ||
-    needsLogin(checked?.auth) ||
-    (!!setup.login && !confirmedLogin(checked, id));
-  if (!signedOut) {
+  if (step.kind === "ready") {
     phase(id, run, { kind: "ready" });
     return;
   }
-  const login = checked?.login?.trim() || setup.login || loginFor([], [], id);
   const slot = slots.get(id);
-  if (slot && slot.run === run) slot.login = login;
-  if (!login) {
-    phase(id, run, { kind: "failed", reasonKey: "harnesses.stillCannotRun" });
-    return;
-  }
+  if (slot && slot.run === run) slot.login = step.login;
   if (gesture) await signIn(run, setup, id);
   else phase(id, run, { kind: "signIn" });
 }
@@ -247,7 +264,7 @@ async function signIn(run: number, setup: SetupDeps, id: string) {
     await new Promise((resolve) => setTimeout(resolve, setup.pollMs ?? POLL_MS));
     if (!alive(id, run)) return;
     // Only an answered check ends the wait: an unanswered one is no sign-in.
-    const checked = await health(run, setup, id, false);
+    const checked = (await health(run, setup, id, false)).health;
     if (confirmedLogin(checked, id)) {
       phase(id, run, { kind: "ready" });
       return;
@@ -334,6 +351,12 @@ export function useHarnessSetups(): HarnessSetups {
     () => state,
     () => state,
   );
+}
+
+/// Non-hook snapshot read of `harness`'s setup, for pure callers and fast regression tests.
+export function getHarnessSetup(harness?: string): HarnessSetup | undefined {
+  const id = harness ?? latest;
+  return id === undefined ? undefined : state.setups.get(id);
 }
 
 /// `harness`'s setup, if any; with none named, the one started last.

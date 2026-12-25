@@ -37,3 +37,58 @@ cmux_next_free_space_line() {
   while [[ -n "$probe" && "$probe" != / && ! -d "$probe" ]]; do probe=$(dirname -- "$probe"); done
   df -Ph -- "${probe:-/}" 2>/dev/null | awk 'NR == 2 { print $4 " free on " $6 }'
 }
+
+# After the package guard and any cache reset, once before the first attempt.
+# Record local state available to the build, independent of subsequent task hits.
+# A cache-only scheme build deliberately removes its build.db. Use the same
+# presence test as dev_cas_seed.py in that case. Never scan the tree for size.
+cmux_next_record_build_start() {
+  case "${GITHUB_JOB:-}" in release-compile|cmux-scheme-compile) ;; *) return 0 ;; esac
+  [[ -n "${RUNNER_TEMP:-}" && -n "${GITHUB_RUN_ID:-}" && -n "${GITHUB_RUN_ATTEMPT:-}" ]] || return 0
+  python3 -I - "$1" "$2" <<'PY'
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+root = Path(sys.argv[1])
+if sys.argv[2] == "1":
+    source = "xcode_cas"
+    cas = root / "CompilationCache.noindex"
+    warm = cas.is_dir() and not cas.is_symlink() and any(cas.iterdir())
+    reason = "kept cache" if warm else "no local cache"
+else:
+    source = "derived_data"
+    db = root / "Build/Intermediates.noindex/XCBuildData/build.db"
+    warm = db.is_file() and not db.is_symlink() and db.stat().st_size > 0
+    reason = "kept build database" if warm else "no build database"
+# The receipt requires integer bytes. As with base seeds, 0 when uncounted.
+payload = {"bytes": 0, "schema": "cmux-warm-start/v1", "run_id": os.environ["GITHUB_RUN_ID"],
+           "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"], "source": source,
+           "state": "warm" if warm else "cold", "reason": reason + (" (size unmeasured)" if warm else "")}
+
+def publish(target):
+    stage = tempfile.NamedTemporaryFile(dir=target.parent, mode="w", delete=False)
+    try:
+        with stage:
+            json.dump(payload, stage)
+            stage.write("\n")
+        os.replace(stage.name, target)
+    finally:
+        Path(stage.name).unlink(missing_ok=True)
+
+
+# The runner reads one job-level file. Keep each invocation with its own
+# timing artifact too, so a later DEV build cannot replace the scheme evidence.
+targets = [Path(os.environ["RUNNER_TEMP"]) / "glaeda-warm-start.json"]
+metrics = os.environ.get("CMUX_BUILD_METRICS_DIR")
+if metrics:
+    targets.append(Path(metrics) / "warm-start.json")
+for target in targets:
+    try:
+        publish(target)
+    except OSError as exc:
+        print(f"warning: could not write {target.name} (errno {exc.errno})", file=sys.stderr)
+PY
+}

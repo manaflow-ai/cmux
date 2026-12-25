@@ -42,6 +42,33 @@ extension LiveWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
         _ = try? await sync.listNow()
     }
 
+    public func pinsInGroup(on macID: String) -> Bool {
+        sync.arrangement?.documentItems != nil
+    }
+
+    public func canArchive(_ workspace: Workspace) -> Bool {
+        documentItem(of: workspace) != nil
+    }
+
+    /// Archive / Unarchive Workspace: one `sidebar.apply` of the reducer's `archive` / `unarchive`
+    /// op on the workspace's document item, the line the Mac's row menu sends
+    /// (`SidebarDocStore.setArchived`).
+    public func setArchived(_ workspace: Workspace, _ archived: Bool) async throws {
+        let client = try daemonClient(workspace.macID)
+        guard let item = documentItem(of: workspace) else { throw WorkspaceCreationError("This Mac can't archive workspaces.") }
+        try await resource(client, "sidebar.apply", ["ops": [["op": archived ? "archive" : "unarchive", "items": [item]]]],
+                           key: archived ? "cmux-next-ios-archive" : "cmux-next-ios-unarchive")
+        sync.invalidateArrangement()
+        _ = try? await sync.listNow()
+    }
+
+    /// The workspace's item in its Mac's sidebar document, when the Mac keeps one and places it.
+    func documentItem(of workspace: Workspace) -> String? {
+        guard let items = sync.arrangement?.documentItems, let registry = sync.tree?.registryID,
+              let resourceID = workspace.resourceID else { return nil }
+        return items[SidebarArrangement.refValue(registryID: registry, resourceID: resourceID)]
+    }
+
     public func setColor(_ workspace: Workspace, _ color: WorkspaceColor?) async throws {
         let client = try daemonClient(workspace.macID)
         try await metadata(client, workspace, ["color": color.map { $0.rawValue as Any } ?? NSNull()])

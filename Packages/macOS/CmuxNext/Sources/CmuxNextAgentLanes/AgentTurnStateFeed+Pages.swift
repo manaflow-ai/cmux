@@ -21,6 +21,8 @@ public nonisolated struct AgentWatchPage: Sendable {
     public var identities: [String: AgentSessionIdentity] = [:]
     /// Each peer's row of a session id (chats of other machines), by session id, then by peer.
     public var peers: [String: [String: AgentPeerRow]] = [:]
+    /// Active/draft local session facts for the live Update When Idle census.
+    public var censusRows: [String: AgentWatchSessionFacts] = [:]
     /// Where the rest of the list starts; nil on its last page.
     public var next: String?
     /// The list position the watch's first page is current to, and its daemon run
@@ -30,19 +32,42 @@ public nonisolated struct AgentWatchPage: Sendable {
 
     public init() {}
 
-    /// The page in a `_acpmux/watch` or `_acpmux/sessions` result.
+    /// The page in a `_acpmux/watch` or `_acpmux/sessions` result (single pass over `sessions`).
     public init(result: [String: Any]) {
-        states.reset(result)
-        lastMessages = AgentTurnStates.lastMessages(result)
-        muted = AgentTurnStates.muted(result: result)
-        titles = AgentTurnStates.titles(result)
-        generatedTitles = AgentTurnStates.titles(result, includingPrompt: false)
-        details = AgentChatDetail.details(result)
-        lanes = AgentTurnStateFeed.Message.lanes(result)
-        startedBy = AgentTurnStateStore.startedBy(result)
-        sessionNames = AgentTurnStates.sessionNames(result)
-        identities = AgentSessionIdentity.identities(result)
-        peers = AgentPeerRow.rows(result)
+        if let rawSessions = result["sessions"] as? [Any], !rawSessions.isEmpty {
+            let count = rawSessions.count
+            var stateMap: [String: AgentTurnState] = [:]
+            stateMap.reserveCapacity(count)
+            lastMessages.reserveCapacity(count)
+            titles.reserveCapacity(count)
+            generatedTitles.reserveCapacity(count)
+            details.reserveCapacity(count)
+            lanes.reserveCapacity(count)
+            sessionNames.reserveCapacity(count)
+            for item in rawSessions {
+                guard let summary = item as? [String: Any], let id = summary["sessionId"] as? String else { continue }
+                let hasPeer = summary["peer"] != nil
+                if !hasPeer {
+                    stateMap[id] = AgentTurnState.of(summary: summary)
+                    if let facts = AgentWatchSessionFacts.of(summary: summary) { censusRows[id] = facts }
+                } else if let row = AgentPeerRow.of(summary: summary) {
+                    peers[id, default: [:]][row.name] = row
+                }
+                if let text = AgentTurnStates.lastMessage(summary) { lastMessages[id] = text }
+                if AgentTurnStates.muted(summary) { muted.insert(id) }
+                let name = AgentTurnStates.sessionName(summary)
+                if let name { sessionNames[id] = name }
+                let identity = AgentSessionIdentity.of(summary: summary)
+                if let identity { identities[id] = identity }
+                let (title, generated) = AgentTurnStates.titlePair(summary, identity: identity, sessionName: name)
+                if let title { titles[id] = title }
+                if let generated { generatedTitles[id] = generated }
+                if let detail = AgentChatDetail.of(summary: summary) { details[id] = detail }
+                if let lane = AgentActivityLane.of(summary: summary, id: id) { lanes[id] = lane }
+                if let parent = AgentTurnStateStore.startedBy(summary: summary) { startedBy[id] = parent }
+            }
+            states = AgentTurnStates(states: stateMap)
+        }
         next = (result["nextCursor"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         listSeq = Self.listSeq(result["listSeq"])
         listEpoch = result["listEpoch"] as? String
@@ -62,6 +87,7 @@ public nonisolated struct AgentWatchPage: Sendable {
         sessionNames.merge(later.sessionNames) { $1 }
         identities.merge(later.identities) { $1 }
         peers.merge(later.peers) { $0.merging($1) { $1 } }
+        censusRows.merge(later.censusRows) { $1 }
         next = later.next
     }
 }

@@ -71,6 +71,11 @@ final class AgentCursorOverlay {
 
     private var animates: Bool { motion.animates(reduceMotion: reduceMotion()) }
 
+    private func primaryHeight() -> CGFloat {
+        let current = screens()
+        return (current.first { $0.frame.origin == .zero } ?? current.first)?.frame.height ?? 0
+    }
+
     func show(_ event: AgentCursorEvent) {
         if event.kind == .hide {
             cursors.removeValue(forKey: event.session)?.close(animated: false, speed: motion.speed)
@@ -81,7 +86,7 @@ final class AgentCursorOverlay {
         let cursor = cursors[event.session] ?? makeCursor(session: event.session)
         cursors[event.session] = cursor
         cursor.label = event.label
-        let geometry = AgentCursorGeometry(primaryHeight: screens().first?.frame.height ?? 0)
+        let geometry = AgentCursorGeometry(primaryHeight: primaryHeight())
         let animated = animates
         cursor.apply(event, geometry: geometry, animated: animated, speed: motion.speed)
         if let tip = cursor.currentTip { lastSeen[event.session] = (tip, event.label) }
@@ -119,7 +124,7 @@ final class AgentCursorOverlay {
         } else {
             return false
         }
-        cursor.spotlight(animated: animates, speed: motion.speed, primaryHeight: screens().first?.frame.height ?? 0)
+        cursor.spotlight(animated: animates, speed: motion.speed, primaryHeight: primaryHeight())
         // A live session's cursor stays; one that ended shows only for the spotlight.
         if ended { armHide(cursor, session: session, after: Self.spotlightHold) }
         return true

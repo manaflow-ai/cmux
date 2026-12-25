@@ -8,6 +8,7 @@ a background. macOS only (CoreGraphics); elsewhere the tests skip.
     python3 scripts/measure/screen-stream-eval/test_marker_locate.py
 """
 import os
+import random
 from pathlib import Path
 import shutil
 import struct
@@ -38,11 +39,19 @@ def write_png(path: Path, width: int, height: int, pixels: bytearray) -> None:
 
 
 def screenshot(path: Path, width: int, height: int, origin: tuple[int, int], cell: int,
-               above: int, below: int) -> None:
+               above: int, below: int, text_rows: "tuple[int, int] | None" = None) -> None:
     """The marker at `origin` with `cell` px cells; rows above the marker's bottom are `above` (a menu
-    bar), the rest `below` (the viewer's content)."""
+    bar), the rest `below` (the viewer's content). `text_rows` (first, end) draws a line of text-like
+    glyph strokes there: light 1 to 2 px columns on the dark background, a fixed pseudo-random pattern."""
     ox, oy = origin
     pixels = bytearray(above if y < oy + cell else below for y in range(height) for _ in range(width))
+    if text_rows:
+        strokes = random.Random(2)
+        for x0 in range(10, width - 20, 3):
+            if strokes.random() < 0.6:
+                w = strokes.choice([1, 1, 2])
+                for y in range(*text_rows):
+                    pixels[y * width + x0:y * width + x0 + w] = bytes((235,)) * w
     for i in range(24):
         if i >= 20:
             value = PAD
@@ -69,9 +78,9 @@ class MarkerLocateTests(unittest.TestCase):
         shutil.rmtree(cls.work, ignore_errors=True)
 
     def locate(self, name: str, width: int, height: int, origin: tuple[int, int], cell: int,
-               above: int, below: int) -> str:
+               above: int, below: int, text_rows: "tuple[int, int] | None" = None) -> str:
         png = self.work / f"{name}.png"
-        screenshot(png, width, height, origin, cell, above, below)
+        screenshot(png, width, height, origin, cell, above, below, text_rows)
         done = subprocess.run([str(self.tool), str(png)], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.strip()
@@ -90,6 +99,15 @@ class MarkerLocateTests(unittest.TestCase):
         # A viewer that scales the host's 32 px cells to 26 px, in a window at 100,200 on a dark desktop.
         self.assertEqual(self.locate("scaled", 1280, 720, (100, 200), 26, above=31, below=236),
                          "origin 100,200 cell 26 at 672,213")
+
+    def test_text_above_the_marker_is_not_taken_for_it(self) -> None:
+        # The app viewer zoomed to fill a 1920x1080 display: its title text sits above the pane, and the
+        # host's 32 px cells show at 21 px below it. Text strokes read as a marker at cell 4 in more
+        # positions than the marker has, and the topmost hit was in the text. Before the fix: "marker guard
+        # cells measure 1.5 px", and the presented leg had no p50.
+        self.assertEqual(self.locate("text-above", 1920, 1080, (60, 110), 21, above=31, below=31,
+                                     text_rows=(6, 18)),
+                         "origin 60,110 cell 21 at 522,120")
 
 
 if __name__ == "__main__":

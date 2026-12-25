@@ -2,15 +2,19 @@
 window rows and the nonce readiness check. Runs anywhere (no Mac):
   python3 -m unittest scripts/measure/screen-stream-eval/test_rfb_viewer.py
 """
+import functools
 import importlib.util
 import json
+import multiprocessing
 import os
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
+import traceback
 import unittest
 import zlib
 from pathlib import Path
@@ -122,8 +126,98 @@ class FakeServer(threading.Thread):
             return
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        outcome = self._case_results[fn.__name__]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+_FORK_CLS = None
+
+
+def _run_fork_case(name: str):
+    assert _FORK_CLS is not None
+    inst = _FORK_CLS(methodName=name)
+    inst._running_in_pool = True
+    try:
+        try:
+            inst.setUp()
+            try:
+                getattr(inst, name)()
+            finally:
+                inst.tearDown()
+        finally:
+            inst.doCleanups()
+        return name, None
+    except unittest.SkipTest as exc:
+        return name, ("skip", str(exc))
+    except BaseException:
+        return name, ("fail", traceback.format_exc())
+
+
+def _run_cases_in_fork_pool(cls, case_names, max_workers: int):
+    global _FORK_CLS
+    prev = _FORK_CLS
+    _FORK_CLS = cls
+    try:
+        workers = min(_usable_cpus(), len(case_names), max_workers)
+        if (
+            workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_run_fork_case", None) is _run_fork_case
+        ):
+            try:
+                ctx = multiprocessing.get_context("fork")
+                pool = ctx.Pool(processes=workers)
+                try:
+                    items = pool.map(_run_fork_case, case_names)
+                    pool.close()
+                    pool.join()
+                except BaseException:
+                    pool.terminate()
+                    pool.join()
+                    raise
+                return dict(items)
+            except (OSError, ValueError):
+                pass
+        return dict(_run_fork_case(name) for name in case_names)
+    finally:
+        _FORK_CLS = prev
+
+
 class RFBViewerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        case_names = sorted(
+            name for name, val in cls.__dict__.items()
+            if getattr(val, "_is_fork_case", False)
+        )
+        cls._case_results = _run_cases_in_fork_pool(cls, case_names, max_workers=7)
+
     def setUp(self):
+        if (
+            not getattr(self, "_running_in_pool", False)
+            and getattr(getattr(type(self), self._testMethodName, None), "_is_fork_case", False)
+        ):
+            self.tmp = None
+            return
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
         self.login = self.dir / "login"
@@ -131,7 +225,8 @@ class RFBViewerTests(unittest.TestCase):
         os.chmod(self.login, 0o600)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        if self.tmp is not None:
+            self.tmp.cleanup()
 
     def run_viewer(self, server, *args):
         server.start()
@@ -189,9 +284,11 @@ class RFBViewerTests(unittest.TestCase):
             rfb.read_login(str(self.dir / "absent"), "10.0.0.5", run)
         self.assertEqual(calls, [])
 
+    @_fork_case
     def test_rejected_login_fails(self):
         self.assertEqual(self.run_viewer(FakeServer(reject=True), "probe"), 1)
 
+    @_fork_case
     def test_key_latency_reads_marker(self):
         out = self.dir / "lat.json"
         self.assertEqual(self.run_viewer(FakeServer(), "latency", "--input", "key", "--samples", "5", "--out", str(out)), 0)
@@ -200,6 +297,7 @@ class RFBViewerTests(unittest.TestCase):
         self.assertEqual(result["lost"], 0)
         self.assertEqual(result["geometry"]["cell"], CELL)
 
+    @_fork_case
     def test_message_split_across_drain_deadline_keeps_stream_in_sync(self):
         # An update whose bytes straddle the 1 ms drain deadline used to lose its first byte and
         # desync the stream ("unexpected server message 180" on a real Mac).
@@ -208,6 +306,7 @@ class RFBViewerTests(unittest.TestCase):
                                          "--out", str(out)), 0)
         self.assertEqual(json.loads(out.read_text())["lost"], 0)
 
+    @_fork_case
     def test_locate_finds_full_size_cells_below_a_light_strip(self):
         # A 32 px marker under a white menu bar once read as 16 px cells half a row too low.
         out = self.dir / "lat.json"
@@ -216,6 +315,7 @@ class RFBViewerTests(unittest.TestCase):
         geometry = json.loads(out.read_text())["geometry"]
         self.assertEqual((geometry["marker_y"], geometry["cell"]), (30, 32.0))
 
+    @_fork_case
     def test_pointer_latency_uses_marker_log_geometry(self):
         log = self.dir / "marker.log"
         # Stream pixels twice the framebuffer's: the log's numbers halve.
@@ -227,6 +327,7 @@ class RFBViewerTests(unittest.TestCase):
         self.assertEqual(result["geometry"]["at"], [352, 16])
         self.assertEqual(result["g2g_ms"]["n"], 3)
 
+    @_fork_case
     def test_window_with_nonce_counts_bytes_and_frames(self):
         out, frame, go = self.dir / "win.json", self.dir / "frame.png", self.dir / "go"
         rc = self.run_viewer(FakeServer(nonce=NONCE, tick=True), "window", "--seconds", "2.2", "--frame", str(frame),
@@ -239,6 +340,7 @@ class RFBViewerTests(unittest.TestCase):
         self.assertTrue(all(r["bytes"] > 0 and r["frames"] > 0 for r in result["series"]))
         self.assertTrue(result["extra"]["readiness"]["nonce_observed"])
 
+    @_fork_case
     def test_window_refuses_another_nonce(self):
         out, frame, go = self.dir / "win.json", self.dir / "frame.png", self.dir / "go"
         rc = self.run_viewer(FakeServer(nonce="ff" * 16, tick=True), "window", "--seconds", "1", "--frame", str(frame),

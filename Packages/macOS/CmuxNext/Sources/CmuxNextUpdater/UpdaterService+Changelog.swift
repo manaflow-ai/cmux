@@ -1,4 +1,4 @@
-public import CmuxUpdater
+import CmuxUpdater
 import Foundation
 @preconcurrency import Sparkle
 

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 public import Observation
 
 /// The level/restore state machine of a hand-off.
@@ -71,10 +71,19 @@ public final class OnboardingHandoffRouter {
     @ObservationIgnored public weak var presenter: (any OnboardingHandoffPresenter)?
     /// Every hand-off begun, in order (tests and `debug.onboarding`).
     @ObservationIgnored public private(set) var log: [OnboardingHandoffReason] = []
+    /// Active `during(...)` call depth per reason so the presenter knows an awaited prompt,
+    /// Keychain read, or open panel is still running and must not be timed out or buried.
+    @ObservationIgnored private var awaitedCounts: [OnboardingHandoffReason: Int] = [:]
     /// What the stage shows while the person is away (the presenter sets it); nil when nobody is.
     public var wait: OnboardingHandoffWait?
 
     public init() {}
+
+    /// True while any `during(...)` hand-off is still awaiting completion.
+    public var isAwaiting: Bool { !awaitedCounts.isEmpty }
+
+    /// True while a `during(...)` hand-off for `reason` is still awaiting completion.
+    public func isAwaiting(_ reason: OnboardingHandoffReason) -> Bool { (awaitedCounts[reason] ?? 0) > 0 }
 
     /// The waiting card's I'm Done: the hand-off ends and the stage comes back.
     public func returnToStage() { presenter?.handoffReturn() }
@@ -84,11 +93,19 @@ public final class OnboardingHandoffRouter {
         presenter?.handoffBegins(reason)
     }
 
-    /// `work` with the stage aside for its whole run (an open panel, an authorization sheet).
-    public func during<T>(_ reason: OnboardingHandoffReason, _ work: () async -> T) async -> T {
+    /// `work` with the stage aside for its whole run (an open panel, an authorization sheet, Keychain prompts).
+    public func during<T>(_ reason: OnboardingHandoffReason, _ work: () async throws -> T) async rethrows -> T {
+        awaitedCounts[reason, default: 0] += 1
+        defer {
+            let remaining = (awaitedCounts[reason] ?? 1) - 1
+            if remaining > 0 {
+                awaitedCounts[reason] = remaining
+            } else {
+                awaitedCounts.removeValue(forKey: reason)
+                presenter?.handoffCompleted(reason)
+            }
+        }
         begin(reason)
-        let value = await work()
-        presenter?.handoffCompleted(reason)
-        return value
+        return try await work()
     }
 }

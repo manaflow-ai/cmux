@@ -100,7 +100,8 @@ pub fn decide(inputs: &Inputs<'_>) -> Consent {
 /// preferences and the settings file.
 pub fn read(release_build: bool) -> Consent {
     let env = |name: &str| std::env::var(name).ok();
-    let managed = cmux_config::managed::default_reader(env).read();
+    let managed =
+        cmux_config::managed::read_keys(&["DisableTelemetry", "app.sendAnonymousTelemetry"], env);
     let settings = std::fs::read_to_string(cmux_config::config_path())
         .ok()
         .and_then(|text| cmux_config::jsonc::parse(&text).ok());

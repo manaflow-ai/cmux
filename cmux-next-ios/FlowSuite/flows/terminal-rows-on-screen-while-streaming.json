@@ -1,0 +1,25 @@
+{
+  "id": "terminal-rows-on-screen-while-streaming",
+  "title": "What a terminal shows while the page moves faster than its rows are drawn and while its rows are rebuilt under a reader: the scroll indicator dragged through a long session shows rows in every frame, older rows arriving under a reader at rest leave the same line at the top of the page, and Jump to bottom stays while they do",
+  "source": [
+    "aziz:2026-12-15"
+  ],
+  "kit": [],
+  "ui": [
+    "TerminalRowsOnScreenWhileStreamingUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalHistoryPrune.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalBlankWatch.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalScreenRows.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalReadingMark.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalScrollRestore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalRowSpace.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Ghostty/TerminalSurfaceView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Demo/TerminalScrollProbe.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Demo/TerminalModel+FloodBench.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/TerminalFloodBench.swift",
+    "cmux-next-ios/UITests/TerminalRowsOnScreenWhileStreamingUITests.swift"
+  ]
+}

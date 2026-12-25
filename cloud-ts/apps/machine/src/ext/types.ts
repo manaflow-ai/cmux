@@ -1,4 +1,5 @@
-import type { Ext, FromMachine } from "@cloud-ts/protocol";
+import type { AgentKind, Ext, FromMachine } from "@cloud-ts/protocol";
+import type { AcpHost } from "../agents/acp.ts";
 import type { AgentSession, McpServerEntry, StartOpts } from "../agents/types.ts";
 
 /** What a machine extension can use. */
@@ -12,6 +13,8 @@ export type MachineApi = {
   /** Answer an Ext request (`id` set) with `${type}.result`; pass `{ error }` to fail it. */
   reply(req: Ext, body: unknown): void;
   sessions: ReadonlyMap<string, AgentSession>;
+  /** ACP hosts used by terminal readiness probes. */
+  acpHosts: ReadonlyMap<Exclude<AgentKind, "echo">, AcpHost>;
   /** Stop a session's harness and forget it (e.g. after its chat moved off this machine). */
   endSession(sessionId: string): void;
 };

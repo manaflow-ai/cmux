@@ -207,11 +207,12 @@ pub fn provider(
 }
 
 /// The id of `family`'s own login (an account with no route): Codex's built-in route, Claude's
-/// listed login, else the family (a one-login agent).
+/// and Antigravity's listed logins, else the family (a one-login agent).
 pub fn own_login_id(family: &str) -> String {
     match family {
         "codex" => crate::routes::CODEX_LOGIN_ROUTE_ID.to_owned(),
         "claude" => life::CLAUDE_LOGIN_ID.to_owned(),
+        "antigravity" => life::ANTIGRAVITY_LOGIN_ID.to_owned(),
         other => other.to_owned(),
     }
 }
@@ -219,7 +220,6 @@ pub fn own_login_id(family: &str) -> String {
 /// The display name of a one-login agent's row.
 fn own_name(agent: Agent) -> &'static str {
     match agent {
-        Agent::Antigravity => "Antigravity (Google)",
         Agent::OpenCode => "OpenCode",
         _ => agent.name(),
     }
@@ -241,9 +241,12 @@ pub(super) async fn state(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcEr
         installed.insert(family.to_owned(), Some(found.is_some()));
         if let Some(cli) = &found {
             stores.insert(family.to_owned(), cli.store(agent));
-            if matches!(agent, Agent::Antigravity | Agent::OpenCode) {
+            if agent == Agent::OpenCode
+                || (agent == Agent::Antigravity
+                    && !rows.iter().any(|row| field(row, "family") == Some(family)))
+            {
                 rows.push(json!({
-                    "id": family, "family": family, "name": own_name(agent),
+                    "id": own_login_id(family), "family": family, "name": own_name(agent),
                     "signedIn": own_sign_in(hub, cli, agent), "default": true,
                     "builtin": true, "accountKind": "own",
                 }));
@@ -296,10 +299,29 @@ async fn chat(hub: &Arc<Hub>, key: &str) -> Result<Value, RpcError> {
     }))
 }
 
+/// Cap on cached per-account model lists kept in memory.
+const MAX_KEPT_ACCOUNTS: usize = 128;
+
 /// An account's own model list, by account id: when read and the ids it listed.
 fn kept() -> &'static Mutex<HashMap<String, (Instant, Vec<String>)>> {
     static KEPT: OnceLock<Mutex<HashMap<String, (Instant, Vec<String>)>>> = OnceLock::new();
     KEPT.get_or_init(Default::default)
+}
+
+fn record_kept_models(
+    map: &mut HashMap<String, (Instant, Vec<String>)>,
+    id: String,
+    now: Instant,
+    ids: Vec<String>,
+) {
+    map.retain(|_, (at, _)| now.saturating_duration_since(*at) < MODELS_KEPT);
+    if !map.contains_key(&id)
+        && map.len() >= MAX_KEPT_ACCOUNTS
+        && let Some(oldest) = map.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone())
+    {
+        map.remove(&oldest);
+    }
+    map.insert(id, (now, ids));
 }
 
 /// `entry`'s models marked for an account whose own list is `listed`: a model it does not list
@@ -391,10 +413,8 @@ pub(super) async fn models(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
                     }
                 }
                 if let Some(ids) = &read {
-                    kept()
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(id.to_owned(), (Instant::now(), ids.clone()));
+                    let mut map = kept().lock().unwrap_or_else(|e| e.into_inner());
+                    record_kept_models(&mut map, id.to_owned(), Instant::now(), ids.clone());
                 }
                 read
             }
@@ -412,7 +432,8 @@ pub(super) async fn models(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
 /// The route `account` binds a chat to: none for its family's own login (the chat goes back to
 /// its default), else the account's own id (a route).
 pub fn route_of_account(account: &str) -> Option<String> {
-    let own = [crate::routes::CODEX_LOGIN_ROUTE_ID, life::CLAUDE_LOGIN_ID];
+    let own =
+        [crate::routes::CODEX_LOGIN_ROUTE_ID, life::CLAUDE_LOGIN_ID, life::ANTIGRAVITY_LOGIN_ID];
     (!own.contains(&account) && !READINESS_FAMILIES.iter().any(|(f, _)| *f == account))
         .then(|| account.to_owned())
 }

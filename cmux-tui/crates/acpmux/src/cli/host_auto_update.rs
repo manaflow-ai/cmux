@@ -31,17 +31,17 @@ KillMode=process
 TimeoutStartSec=15min
 ";
 
-/// Every 15 minutes, the first 5 minutes after the timer starts (at boot,
+/// Every 5 minutes, with the first run 5 minutes after the timer starts (at boot,
 /// or when an update installs it), spread by up to 2 minutes so the hosts of
 /// one fleet do not restart together. `OnActiveSec`, not `OnBootSec`: a
 /// timer started after its `OnBootSec` passed elapses at once, which would
 /// race the `host update` that just installed it.
 pub(crate) const UPDATE_TIMER: &str = "[Unit]
-Description=acpmux self-update every 15 minutes
+Description=acpmux self-update every 5 minutes
 
 [Timer]
 OnActiveSec=5min
-OnUnitActiveSec=15min
+OnUnitActiveSec=5min
 RandomizedDelaySec=2min
 Persistent=true
 

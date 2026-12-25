@@ -80,7 +80,12 @@ export function harnessWork(row: AcpmuxRow): HarnessKind | undefined {
   if (incoming?.kind === "inbox") return isWaitingMessage(row) ? undefined : "message";
   if (incoming?.kind !== "message") return undefined;
   const message = incoming.message;
-  if (message.lineOrigin !== "peer" || message.fromPerson || message.notice?.severity === "fire") return undefined;
+  if (
+    (message.lineOrigin !== "peer" && message.lineOrigin !== "subagent") ||
+    message.fromPerson ||
+    message.notice?.severity === "fire"
+  )
+    return undefined;
   return isWaitingMessage(row) ? undefined : "message";
 }
 

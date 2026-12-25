@@ -17,7 +17,6 @@ use super::get_surface;
 use super::image_paste;
 use super::optional_surface_size;
 use super::require_pty;
-use super::send_once;
 use super::terminal_snapshot;
 use crate::Actor;
 use crate::DefaultColors;
@@ -71,6 +70,8 @@ pub(super) fn paste_image(
 /// `send-expect-foreground-v1`: `send` takes `expect_foreground`.
 pub(super) const SEND_EXPECT_FOREGROUND_CAPABILITY: &str = "send-expect-foreground-v1";
 
+pub(super) const SEND_INPUT_ID_CAPABILITY: &str = "send-input-id-v1";
+
 /// `send-expect-agent-v1`: `send` takes `expect_agent` and `submit`, so a reply typed from
 /// somewhere that cannot see the screen (the phone's Feed) reaches only the agent that waits at
 /// its prompt, and is submitted by a Return of its own. The PTY writer gives it its own read once
@@ -112,6 +113,9 @@ pub(super) struct ExpectAgent {
 /// The params of `send`.
 #[derive(serde::Deserialize)]
 pub(super) struct SendParams {
+    /// Opaque id of this batch, stable across connections and distinct from the request id.
+    #[serde(default, rename = "input_id", alias = "key")]
+    pub(super) key: Option<String>,
     /// The terminal surface; or `terminal_id` (exactly one).
     #[serde(default)]
     pub(super) surface: Option<SurfaceId>,
@@ -141,12 +145,6 @@ pub(super) struct SendParams {
     /// flows); only recorded, never acted on. An older daemon ignores it.
     #[serde(default)]
     pub(super) flow: Option<u64>,
-    /// `send-key-v1`: an id for this input. A `send` whose key the daemon already applied is
-    /// answered with the same success reply and writes nothing (`send_once`), so a client that
-    /// lost the reply can send it again safely. Applies to `text` and `bytes` alike. An older
-    /// daemon ignores it.
-    #[serde(default)]
-    pub(super) key: Option<String>,
 }
 
 /// The terminal a key (`send`, `send-key`) goes to. A client attached to it (the app's terminal view) keeps its handle
@@ -198,42 +196,9 @@ pub(super) fn send(
     mux: &Arc<Mux>,
     client: u64,
     writer: &MessageWriter,
-    mut params: SendParams,
+    params: SendParams,
 ) -> anyhow::Result<Value> {
-    let Some(key) = params.key.take() else {
-        return send_unkeyed(mux, client, writer, params);
-    };
-    if key.is_empty() || key.len() > send_once::MAX_KEY_LEN {
-        return Err(DeliveryClassifiedError::known_not_delivered(anyhow::anyhow!(
-            "bad request: key must be 1 to {} bytes",
-            send_once::MAX_KEY_LEN
-        )));
-    }
-    let claimed = send_once::sent_keys()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .claim(&key, Instant::now());
-    if !claimed {
-        // Applied already (the client lost the first reply): the same success, nothing written.
-        return Ok(json!({}));
-    }
-    let result = send_unkeyed(mux, client, writer, params);
-    if let Err(error) = &result
-        && known_not_delivered(error)
-    {
-        send_once::sent_keys()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .forget(&key);
-    }
-    result
-}
-
-/// The error says nothing was written (a refused check), so the same key may write later.
-fn known_not_delivered(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<DeliveryClassifiedError>().is_some_and(|classified| {
-        matches!(classified.delivery, super::ResponseErrorDelivery::KnownNotDelivered)
-    })
+    send_unkeyed(mux, client, writer, params)
 }
 
 fn send_unkeyed(
@@ -243,6 +208,7 @@ fn send_unkeyed(
     params: SendParams,
 ) -> anyhow::Result<Value> {
     let SendParams {
+        key: input_id,
         surface,
         terminal_id,
         text,
@@ -252,8 +218,13 @@ fn send_unkeyed(
         expect_agent,
         submit,
         flow,
-        key: _,
     } = params;
+    if let Some(id) = &input_id {
+        anyhow::ensure!(
+            (1..=crate::input_ids::MAX_ID_BYTES).contains(&id.len()),
+            "bad request: input_id must be 1 to 128 UTF-8 bytes"
+        );
+    }
     let surface = match (surface, terminal_id) {
         (Some(surface), None) => surface,
         (None, Some(_)) if expect_foreground.is_some() || expect_agent.is_some() || submit => {
@@ -270,6 +241,7 @@ fn send_unkeyed(
                 text,
                 bytes,
                 paste,
+                input_id,
             );
         }
         _ => anyhow::bail!("bad request: send takes exactly one of surface and terminal_id"),
@@ -331,49 +303,98 @@ fn send_unkeyed(
             )));
         }
     }
-    let wrote_text = text.as_deref().is_some_and(|text| !text.is_empty()) || bytes.is_some();
-    if paste {
-        let mut payload = text.unwrap_or_default().into_bytes();
-        if let Some(b64) = bytes {
-            payload.extend(base64::engine::general_purpose::STANDARD.decode(b64)?);
+    let params = SendParams {
+        key: input_id,
+        surface: None,
+        terminal_id: None,
+        text,
+        bytes,
+        paste,
+        expect_foreground: None,
+        expect_agent: None,
+        submit,
+        flow,
+    };
+    let input_id = params.key.clone();
+    surface.note_input_starts();
+    if let Some(id) = input_id.as_deref() {
+        let crate::Surface::Pty(pty) = surface.as_ref() else {
+            anyhow::bail!("browser surface does not support PTY/VT socket commands");
+        };
+        if pty.input_port.input_ids.run(id, || write_send(&surface, reply, params, true))? {
+            return Ok(json!({"duplicate": true}));
         }
-        surface.write_paste_replying(&payload, reply)?;
     } else {
-        if let Some(text) = text {
-            surface.write_bytes_replying(text.as_bytes(), reply)?;
-        }
-        if let Some(b64) = bytes {
-            let raw = base64::engine::general_purpose::STANDARD.decode(b64)?;
-            cmux_flow_trace::hop(
-                "daemon.send.write",
-                flow.unwrap_or(0),
-                surface.flow_terminal_id(),
-            );
-            surface.write_bytes_replying(&raw, reply)?;
-            cmux_flow_trace::hop(
-                "daemon.send.written",
-                flow.unwrap_or(0),
-                surface.flow_terminal_id(),
-            );
-        }
-    }
-    if submit {
-        // Return as its own key: a full-screen agent editor reads a pasted newline as a line
-        // break, not a submit. The PTY writer holds it until the program read the paste
-        // (`paste_pacing`).
-        // Typed text: Return waits past an agent's paste-burst window (`send-typed-submit-v1`).
-        let wait = submit_wait(paste, wrote_text);
-        if !wait.is_zero() {
-            std::thread::sleep(wait);
-        }
-        // The text is already in: a failed Return must not read as "nothing was written".
-        surface.write_bytes_replying(b"\r", reply).map_err(|error| {
-            anyhow::anyhow!("submit failed after the text was written: {error}")
-        })?;
+        write_send(&surface, reply, params, false)?;
     }
     mux.note_terminal_input(&surface, client);
     mux.control_clients().last_inputs.note(surface.id, client);
     Ok(json!({}))
+}
+
+fn write_send(
+    surface: &crate::Surface,
+    reply: InputReply,
+    params: SendParams,
+    identified: bool,
+) -> anyhow::Result<()> {
+    let SendParams { text, bytes, paste, submit, flow, .. } = params;
+    let bytes = bytes.map(|b64| base64::engine::general_purpose::STANDARD.decode(b64));
+    let bytes = match bytes {
+        Some(Err(error)) if identified => return Err(error.into()),
+        bytes => bytes,
+    };
+    let mut wrote_prefix = false;
+    let write = || -> anyhow::Result<()> {
+        if paste {
+            let mut payload = text.unwrap_or_default().into_bytes();
+            if let Some(raw) = bytes {
+                payload.extend(raw?);
+            }
+            surface.write_paste_replying(&payload, reply)?;
+            wrote_prefix = !payload.is_empty();
+        } else {
+            if let Some(text) = text {
+                surface.write_bytes_replying(text.as_bytes(), reply)?;
+                wrote_prefix = !text.is_empty();
+            }
+            if let Some(raw) = bytes {
+                let raw = raw?;
+                cmux_flow_trace::hop(
+                    "daemon.send.write",
+                    flow.unwrap_or(0),
+                    surface.flow_terminal_id(),
+                );
+                surface.write_bytes_replying(&raw, reply)?;
+                wrote_prefix |= !raw.is_empty();
+                cmux_flow_trace::hop(
+                    "daemon.send.written",
+                    flow.unwrap_or(0),
+                    surface.flow_terminal_id(),
+                );
+            }
+        }
+        if submit {
+            let wrote_text = wrote_prefix;
+            let wait = submit_wait(paste, wrote_text);
+            if !wait.is_zero() {
+                std::thread::sleep(wait);
+            }
+            surface.write_bytes_replying(b"\r", reply).map_err(|error| {
+                if identified {
+                    anyhow::Error::from(error).context("submit failed")
+                } else {
+                    anyhow::anyhow!("submit failed after the text was written: {error}")
+                }
+            })?;
+        }
+        Ok(())
+    };
+    if identified {
+        write().map_err(|error| crate::input_ids::write_error(error, wrote_prefix))
+    } else {
+        write()
+    }
 }
 
 pub(super) fn read_screen(mux: &Arc<Mux>, surface: SurfaceId) -> anyhow::Result<Value> {
@@ -600,6 +621,7 @@ pub(super) fn send_key(
         Ok::<(), anyhow::Error>(())
     })??;
     mux.wait_for_creating_input_flush(&surface);
+    surface.note_input_starts();
     surface.write_bytes_replying(&encoded, reply)?;
     mux.note_terminal_input(&surface, client);
     mux.control_clients().last_inputs.note(surface.id, client);

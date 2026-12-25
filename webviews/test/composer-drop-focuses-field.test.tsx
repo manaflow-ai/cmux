@@ -120,7 +120,8 @@ function dropFiles(files: File[]) {
   act(() => void document.dispatchEvent(dragEvent("drop", files)));
 }
 
-const picture = () => new dom.window.File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "shot.png", { type: "image/png" });
+const picture = () =>
+  new dom.window.File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "shot.png", { type: "image/png" });
 
 describe("a file dropped on a chat puts the keyboard in its message box", () => {
   test("the box takes the keyboard, the caret at the end, the typed text kept", () => {

@@ -8,6 +8,7 @@ import Foundation
 import Testing
 import UIKit
 import WebKit
+import CmuxMobileArtifacts
 @testable import CmuxMobileWorkspaces
 
 /// A Mac that streams browser tabs: each open records the tab and keeps its stream,
@@ -337,6 +338,81 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         #expect(try page(source) is StreamedBrowserModel)
         #expect(source.toastText == nil)
     }
+
+    /// A Mac file page the phone could not read: the card shows, the person submits the address bar
+    /// as it reads (Go on `file:///…`), then taps Mirror from Mac. The phone never went anywhere
+    /// else, so the Mac's tab stays on its own page: no `rb.navigate`, and never `https://file…`.
+    @Test func mirroringFromAMacFileThePhoneCouldNotReadLeavesTheMacsPageAlone() async throws {
+        let native = NativeBrowserTabs.unsaved()
+        native.macFiles = ClosureMacFileReader { _ in throw UnreadableMacFile() }
+        let macFile = "file:///Users/example/site/index.html"
+        let (source, mac, mirror) = try await linked(at: macFile, native: native)
+        #expect(try menuIDs(source).contains("browser.openOnPhone"), "an HTML file opens on the phone when the Mac reads files")
+        source.openOnPhone(tab)
+        let phone = try #require(try page(source) as? BrowserTabModel)
+        await until { phone.problem != nil }
+        #expect(phone.problem?.isMacOnly == true, "the phone's card: it couldn't read the file")
+
+        // Go on the address field, unchanged: it holds the page's address.
+        source.navigate(tab, to: try #require(phone.url).absoluteString)
+        #expect(phone.url?.absoluteString == macFile, "the typed file: address stays a file: address, not https://file…")
+        await until { phone.problem != nil }
+
+        source.mirrorFromMac(tab)
+        #expect(try page(source) is StreamedBrowserModel, "back on the Mac's page")
+        let navigations = mac.sent(tab).filter { $0["t"] as? String == "rb.navigate" }.compactMap { $0["url"] as? String }
+        #expect(navigations.isEmpty, "the Mac's tab stays on its own page: \(navigations)")
+        #expect(mirror.url?.absoluteString == macFile)
+    }
+
+    /// The card alone (the person typed nothing, followed nothing): Mirror from Mac sends the Mac nowhere.
+    @Test func mirroringFromTheCardWithoutBrowsingLeavesTheMacsFileAlone() async throws {
+        let native = NativeBrowserTabs.unsaved()
+        native.macFiles = ClosureMacFileReader { _ in throw UnreadableMacFile() }
+        let (source, mac, mirror) = try await linked(at: "file:///Users/example/site/index.html", native: native)
+        source.openOnPhone(tab)
+        let phone = try #require(try page(source) as? BrowserTabModel)
+        await until { phone.problem != nil }
+        #expect(phone.problem != nil)
+        source.mirrorFromMac(tab)
+        #expect(!mac.sent(tab).contains { $0["t"] as? String == "rb.navigate" })
+        #expect(mirror.url?.absoluteString == "file:///Users/example/site/index.html")
+    }
+
+    /// Another Mac file typed on the phone: Mirror from Mac carries that exact address to the Mac.
+    @Test func aFileAddressTypedOnThePhoneIsCarriedAsTyped() async throws {
+        let native = NativeBrowserTabs.unsaved()
+        native.macFiles = ClosureMacFileReader { _ in throw UnreadableMacFile() }
+        let (source, mac, _) = try await linked(at: "https://example.com/mac", native: native)
+        source.openOnPhone(tab)
+        let phone = try #require(try page(source) as? BrowserTabModel)
+        source.navigate(tab, to: "file:///Users/example/site/other.html")
+        #expect(phone.url?.absoluteString == "file:///Users/example/site/other.html")
+        await until { phone.problem != nil }
+        source.mirrorFromMac(tab)
+        let navigations = mac.sent(tab).filter { $0["t"] as? String == "rb.navigate" }.compactMap { $0["url"] as? String }
+        #expect(navigations == ["file:///Users/example/site/other.html"])
+    }
+
+    /// The phone page's address bar: an address with its own scheme keeps it; only a bare host gets https.
+    @Test func thePhonePagesAddressBarKeepsAnAddresssOwnScheme() {
+        func url(_ text: String) -> String? { BrowserTabModel.url(for: text)?.absoluteString }
+        #expect(url("file:///Users/example/site/index.html") == "file:///Users/example/site/index.html")
+        #expect(url("view-source:https://example.com/a.html") == "view-source:https://example.com/a.html")
+        #expect(url("/Users/example/site/index.html") == "file:///Users/example/site/index.html", "a Mac path is that Mac file")
+        #expect(url("file: notes")?.hasPrefix("https://duckduckgo.com/") == true, "words with a colon are a search")
+        #expect(url("about:blank") == "about:blank")
+        #expect(url("mailto:someone@example.com") == "mailto:someone@example.com")
+        #expect(url("zoommtg://example.zoom.us/join") == "zoommtg://example.zoom.us/join")
+        #expect(url("javascript:alert(document.domain)") == nil, "a typed script runs nothing")
+        #expect(url("https://example.com/a") == "https://example.com/a")
+        #expect(url("example.com/a") == "https://example.com/a")
+        #expect(url("localhost:3000") == "http://localhost:3000")
+        #expect(url("index.html")?.hasPrefix("https://index.html") == true, "a bare dotted name is still a host")
+        #expect(url("two words")?.hasPrefix("https://duckduckgo.com/") == true)
+    }
+
+    struct UnreadableMacFile: LocalizedError { var errorDescription: String? { "The file isn't in a folder this Mac shares." } }
 
     @Test func aLocalhostLinkOnThePhoneAsksToMirror() async throws {
         let (source, mac, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs.unsaved())

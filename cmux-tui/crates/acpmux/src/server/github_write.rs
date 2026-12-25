@@ -58,6 +58,15 @@ pub(super) async fn dispatch(
     Some(handle(hub, conn, params).await)
 }
 
+/// Apply the configured merge/cancel judge to a fixed remote broker action. The remote broker
+/// never accepts the caller's token or an arbitrary argument vector, so it supplies no env or
+/// checkout; the same owner-configured judge still decides whether a merge may run.
+pub(crate) async fn check_remote_judge(args: &[String]) -> Result<(), RpcError> {
+    let Some(path) = judge::judge() else { return Ok(()) };
+    let call = Call { args: args.to_vec(), ..Call::default() };
+    judge::check(&path, &call, &judge::Override::default()).await
+}
+
 /// Whether a connection may ask for a write: this daemon's own socket, nothing else.
 pub(super) fn local_only(origin: Origin, auth: ConnAuth) -> bool {
     origin == Origin::Local && auth == ConnAuth::LocalSocket

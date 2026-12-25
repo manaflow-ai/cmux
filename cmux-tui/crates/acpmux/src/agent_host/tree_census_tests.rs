@@ -202,3 +202,26 @@ fn the_daemons_own_group_is_never_the_harnesss() {
     let pids: Vec<u32> = under_in(TABLE, 100, 100).unwrap().iter().map(|u| u.pid).collect();
     assert_eq!(pids, vec![101, 102, 105]);
 }
+
+#[test]
+fn a_host_snapshot_never_follows_a_recycled_pid_or_a_returned_orphan() {
+    use super::{Started, descendants_in};
+    // Above the OS pid range, outside the test's own ancestor chain.
+    let host = 100_000_000;
+    let leader = host + 1;
+    let row = |pid, ppid| Started { pid, ppid, start: "fixed".into() };
+    let mut table = vec![
+        row(host, 1),
+        row(leader, host),
+        row(host + 2, leader),
+        row(host + 3, host),
+        row(host + 4, host + 3),
+    ];
+    let roots = [(host, Some(leader))];
+    assert_eq!(descendants_in(&roots, &table), table[1..3]);
+    table[1].ppid = host + 5;
+    assert!(descendants_in(&roots, &table).is_empty());
+    table.remove(1);
+    assert!(descendants_in(&roots, &table).is_empty());
+    assert_eq!(descendants_in(&[(host, None)], &table), table[2..4]);
+}

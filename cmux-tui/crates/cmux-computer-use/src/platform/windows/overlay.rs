@@ -200,7 +200,10 @@ impl Activity {
     }
 
     fn expire(&mut self, now: Instant) -> bool {
-        if self.owner.as_ref().is_some_and(|(_, last)| now.saturating_duration_since(*last) >= LINGER)
+        if self
+            .owner
+            .as_ref()
+            .is_some_and(|(_, last)| now.saturating_duration_since(*last) >= LINGER)
         {
             self.owner = None;
             return true;

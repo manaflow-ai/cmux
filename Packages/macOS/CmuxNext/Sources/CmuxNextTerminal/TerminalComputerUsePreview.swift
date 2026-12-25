@@ -143,7 +143,7 @@ public final class TerminalComputerUsePreview: NSView {
     private var hiddenHere = false
     /// The done session whose linger ran out: hidden until it runs again.
     private var settled: String?
-    private var fadeGeneration = 0
+    private var fadeGeneration = 0; private var shadowPathCache = ShadowPathCache()
     /// The session of the done card whose linger is pending.
     private var linger: String?
     /// The linger's one-shot deadline; `lingerEnded` checks `linger` again, so a fire claimed before a reset is moot.
@@ -350,6 +350,16 @@ public final class TerminalComputerUsePreview: NSView {
         guard !isHidden else { return }
         fadeGeneration += 1
         let gen = fadeGeneration
+        // An unattached view has no Core Animation presentation tree. Motion accepts the fade,
+        // but AppKit does not reliably deliver its completion until the view enters a window.
+        // Settle it synchronously so an offscreen card reaches the same hidden state as a mounted one.
+        if window == nil {
+            Motion.withoutAnimation { self.animator().alphaValue = 0 }
+            isHidden = true
+            Motion.withoutAnimation { self.animator().alphaValue = 1 }
+            superview?.needsLayout = true
+            return
+        }
         Motion.overlays.animate(.fadeOut, in: self, { self.animator().alphaValue = 0 }, completion: { [weak self] in
             // A card that ran again during the fade stays (``show(_:)`` retargeted its alpha back).
             guard let self, self.fadeGeneration == gen, self.settled == session, self.card?.session == session else { return }
@@ -483,7 +493,7 @@ public final class TerminalComputerUsePreview: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         frameLayer.frame = bounds
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: 10, cornerHeight: 10, transform: nil)
+        if let layer { shadowPathCache.update(layer: layer, active: true, rect: bounds, cornerRadius: 10) }
         dim.frame = frameLayer.bounds
         let done = card?.done ?? false
         dim.isHidden = !done

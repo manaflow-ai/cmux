@@ -255,7 +255,7 @@ extension WindowOverlayHost {
 
     /// `event` addressed to `target` at the screen point (deltas are lost: a fallback only). Nil for a scroll, which
     /// has no such constructor: its copy above is the only way, and with no copy the scroll goes nowhere.
-    static func relocated(_ event: NSEvent, to target: NSWindow, screen: NSPoint) -> NSEvent? {
+    package static func relocated(_ event: NSEvent, to target: NSWindow, screen: NSPoint) -> NSEvent? {
         guard event.window !== target else { return event }
         guard event.type != .scrollWheel else { return nil }
         return NSEvent.mouseEvent(with: event.type, location: target.convertPoint(fromScreen: screen),

@@ -273,10 +273,13 @@ extension SettingDescriptor {
     }
 
     /// "30 days", localized by Foundation.
+    private static let makeDaysFormatter: @Sendable () -> DateComponentsFormatter = {
+        let f = DateComponentsFormatter(); f.allowedUnits = [.day]; f.unitsStyle = .full; return f
+    }
+
     private static func days(_ count: Int) -> String? {
-        let formatter = DateComponentsFormatter()
-        formatter.allowedUnits = [.day]
-        formatter.unitsStyle = .full
+        let dict = Thread.current.threadDictionary, key = "cmux.SettingDescriptor.days"
+        let formatter = (dict[key] as? DateComponentsFormatter) ?? { let f = makeDaysFormatter(); dict[key] = f; return f }()
         return formatter.string(from: DateComponents(day: count))
     }
 }

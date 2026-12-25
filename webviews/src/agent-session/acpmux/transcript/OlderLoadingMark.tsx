@@ -4,6 +4,7 @@
 // every frame (goal idle-wakeups: NOW `idle_chat_rest_wakeups_per_s`, 0 on 2026-11-21, 1 per 10 s after
 // #48720). The box stays, with its label, so the status is announced all along; only the spinner waits
 // for the reader. The shared spinner clock (ui/spinnerClock.ts) pins the phase, so it never jumps in.
+import { hasIntersectionObserver, observeElementIntersection } from "../../../ui/sharedIntersectionObserver";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Spinner } from "../conversation/icons";
 
@@ -13,14 +14,8 @@ export function OlderLoadingMark({ label, style }: { label: string; style: CSSPr
   const [seen, setSeen] = useState(() => typeof IntersectionObserver === "undefined");
   useEffect(() => {
     const element = box.current;
-    if (!element || typeof IntersectionObserver === "undefined") return;
-    // observer: one per mark (at most one per transcript); disconnected when the mark leaves.
-    const observer = new IntersectionObserver((entries) => {
-      const entry = entries.at(-1);
-      if (entry) setSeen(entry.isIntersecting);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
+    if (!element || !hasIntersectionObserver(element)) return;
+    return observeElementIntersection(element, (entry) => setSeen(entry.isIntersecting));
   }, []);
   return (
     <output ref={box} className="acpmux-older-loading" aria-label={label} style={style}>

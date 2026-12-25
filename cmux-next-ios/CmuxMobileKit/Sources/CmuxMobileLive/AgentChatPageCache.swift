@@ -19,7 +19,10 @@ public struct ChatPagesVersion: Sendable, Equatable, Codable {
     }
 }
 
-/// One kept page: every record the chat shows whose first seq is in `lo..<hi`, in one file.
+/// One kept page: every record the chat shows whose first seq is in `lo..<hi`, in one file. Or,
+/// for the middle of a turn longer than a page, its prompt alone (`lo` is the prompt's seq): the
+/// chat shows such a turn from its prompt and its newest records, and never reads the records
+/// between (`AcpmuxSessionSource+TurnStart.swift`).
 struct ChatPageSpan: Sendable, Equatable, Codable {
     /// The first seq of its oldest record (0 with `start`).
     var lo: Int

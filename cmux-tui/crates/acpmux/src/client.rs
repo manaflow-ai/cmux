@@ -39,6 +39,9 @@ pub struct Client {
     /// not inherit the app's environment, so this is how `--group` finds the
     /// matching app CLI from a plain shell.
     daemon_cli_path: std::sync::Mutex<Option<std::path::PathBuf>>,
+    /// The home the daemon named at initialize (a local connection's only), where its host
+    /// sender token is ([`Client::sender_token`]).
+    daemon_home: std::sync::Mutex<Option<std::path::PathBuf>>,
     /// The socket this client connected to: a list caller opens its v2 list on it
     /// (`cli/list_read.rs`).
     socket: std::path::PathBuf,
@@ -49,6 +52,8 @@ pub struct Client {
     daemon_features: std::sync::Mutex<Vec<String>>,
     /// The stable capabilities the daemon listed at initialize (`_meta.acpmux.capabilities`).
     daemon_capabilities: std::sync::Mutex<Vec<String>>,
+    /// The full `initialize` reply from this connection, reused by callers that inspect it.
+    init_reply: std::sync::Mutex<Option<Value>>,
     /// The person challenge `{nonce, connection}` of this connection, when the
     /// daemon offered one at initialize (`hub/person.rs`).
     person_challenge: std::sync::Mutex<Option<(String, String)>>,
@@ -84,6 +89,11 @@ fn incompatible_daemon(
 impl Client {
     pub async fn connect(path: &Path) -> Result<Arc<Self>> {
         Self::open_socket(path).await?.initialize(true).await
+    }
+
+    /// Connect and send one `initialize` naming `client_name`, caching its reply (`init_reply`).
+    pub async fn connect_named(path: &Path, client_name: &str) -> Result<Arc<Self>> {
+        Self::open_socket(path).await?.initialize_named(true, client_name).await
     }
 
     /// Connect a single-purpose trigger client without inheriting ambient
@@ -194,10 +204,12 @@ impl Client {
             daemon_build: std::sync::Mutex::new(None),
             proven_caller_session: std::sync::OnceLock::new(),
             daemon_cli_path: std::sync::Mutex::new(None),
+            daemon_home: std::sync::Mutex::new(None),
             socket: path.to_path_buf(),
             daemon_abi: std::sync::atomic::AtomicU32::new(0),
             daemon_features: std::sync::Mutex::new(Vec::new()),
             daemon_capabilities: std::sync::Mutex::new(Vec::new()),
+            init_reply: std::sync::Mutex::new(None),
             person_challenge: std::sync::Mutex::new(None),
             out,
             next_id: AtomicI64::new(1),
@@ -216,7 +228,15 @@ impl Client {
     }
 
     async fn initialize(self: Arc<Self>, include_caller: bool) -> Result<Arc<Self>> {
-        let mut hello = json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "acpmux-cli", "version": crate::build_info::VERSION}});
+        self.initialize_named(include_caller, "acpmux-cli").await
+    }
+
+    async fn initialize_named(
+        self: Arc<Self>,
+        include_caller: bool,
+        client_name: &str,
+    ) -> Result<Arc<Self>> {
+        let mut hello = json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": client_name, "version": crate::build_info::VERSION}});
         // Inside an acpmux session: say which, with the caller token the
         // daemon put in that session's env (`hub/person.rs` (a)), only to
         // the socket of the daemon that issued it (never to another daemon,
@@ -272,6 +292,8 @@ impl Client {
         }
         *self.daemon_build.lock_or_recover() =
             init.pointer("/_meta/acpmux/build").and_then(Value::as_str).map(str::to_owned);
+        *self.daemon_home.lock_or_recover() =
+            acpmux_client::sender_token::home_of_initialize(&init);
         *self.daemon_cli_path.lock_or_recover() = init
             .pointer("/_meta/acpmux/cliPath")
             .and_then(Value::as_str)
@@ -301,7 +323,13 @@ impl Client {
             *self.person_challenge.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                 Some((n.to_owned(), c.to_owned()));
         }
+        *self.init_reply.lock_or_recover() = Some(init);
         Ok(self)
+    }
+
+    /// The daemon's cached `initialize` reply from this connection, or `Value::Null`.
+    pub fn init_reply(&self) -> Value {
+        self.init_reply.lock_or_recover().clone().unwrap_or(Value::Null)
     }
 
     /// The session the daemon authenticated on this connection. Older daemons
@@ -346,6 +374,13 @@ impl Client {
     }
 
     /// Whether the daemon listed `feature` or stable capability at initialize.
+    /// The host sender token to present to this daemon (`sender_token::for_daemon`): the one in
+    /// the home it named at initialize, else this CLI's own when this is its own daemon.
+    pub fn sender_token(&self) -> Option<crate::sender_token::Presented> {
+        let home = self.daemon_home.lock_or_recover().clone();
+        crate::sender_token::for_daemon(&self.socket, home.as_deref())
+    }
+
     pub fn daemon_lists(&self, feature: &str) -> bool {
         self.daemon_features.lock_or_recover().iter().any(|f| f == feature)
             || self.daemon_capabilities.lock_or_recover().iter().any(|f| f == feature)

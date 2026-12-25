@@ -9,7 +9,7 @@ import { teardownDom } from "../../../test/support/domTeardown";
 import { createStrings } from "../shared/i18n";
 import table from "./generated/strings.json";
 import type { HeadingTarget } from "./links";
-import { activeHeading, Outline } from "./outline";
+import { activeHeading, Outline, outlineHeadingKeys, sameOutlineHeadings } from "./outline";
 import { OutlineRail } from "./OutlineRail";
 import { L } from "./strings";
 
@@ -216,5 +216,115 @@ test("releasing inside the hover outline after dragging outside keeps it open", 
     item.dispatchEvent(new dom.window.MouseEvent("pointerup", { bubbles: true }));
   });
   expect(isOpen(host)).toBe(true);
+  await unmount();
+});
+
+test("sameOutlineHeadings ignores pos shifts and detects text, slug, level, and length changes", () => {
+  const shifted = HEADINGS.map((item) => ({ ...item, pos: item.pos + 50 }));
+  expect(sameOutlineHeadings(HEADINGS, shifted)).toBe(true);
+  // Case-only text change keeps the same slug but changes visible heading text.
+  const recased = HEADINGS.map((item, i) => (i === 1 ? { ...item, text: "GOALS" } : item));
+  expect(sameOutlineHeadings(HEADINGS, recased)).toBe(false);
+  const releveled = HEADINGS.map((item, i) => (i === 1 ? { ...item, level: 3 } : item));
+  expect(sameOutlineHeadings(HEADINGS, releveled)).toBe(false);
+  const reslugged = HEADINGS.map((item, i) => (i === 1 ? { ...item, slug: "goals-1" } : item));
+  expect(sameOutlineHeadings(HEADINGS, reslugged)).toBe(false);
+  expect(sameOutlineHeadings(HEADINGS, HEADINGS.slice(0, 3))).toBe(false);
+});
+
+test("outlineHeadingKeys are position-independent and uniquely disambiguate duplicate slugs", () => {
+  const shifted = HEADINGS.map((item) => ({ ...item, pos: item.pos + 123 }));
+  expect(outlineHeadingKeys(HEADINGS)).toEqual(outlineHeadingKeys(shifted));
+  const dupes = [heading("Notes", 2, 0), heading("Notes", 2, 10), heading("Notes", 2, 20)];
+  const keys = outlineHeadingKeys(dupes);
+  expect(new Set(keys).size).toBe(3);
+  expect(keys).toEqual(outlineHeadingKeys(dupes.map((item) => ({ ...item, pos: item.pos + 99 }))));
+});
+
+test("pos-only heading shifts skip Outline notifications while keeping live scroll tracking accurate", async () => {
+  const seenCalls: Array<{ pos: number; index: number }> = [];
+  const scroller = document.createElement("main");
+  document.body.append(scroller);
+  Object.defineProperty(scroller, "scrollTop", { value: 0, writable: true });
+  Object.defineProperty(scroller, "clientHeight", { value: 400 });
+  Object.defineProperty(scroller, "scrollHeight", { value: 2000 });
+  const tops = new Map(HEADINGS.map((item, index) => [item.pos, index * 100]));
+  const outline = new Outline({
+    element: (pos, index) => {
+      seenCalls.push({ pos, index });
+      const node = document.createElement("h2");
+      node.getBoundingClientRect = () => ({ top: (tops.get(pos) ?? 9999) - scroller.scrollTop }) as DOMRect;
+      return node;
+    },
+    scroller: () => scroller,
+    go: () => {},
+  });
+  let notifications = 0;
+  const stop = outline.subscribe(() => {
+    notifications += 1;
+  });
+  outline.setHeadings(HEADINGS);
+  await frame();
+  expect(notifications).toBe(2); // initial headings + initial active index
+  const firstRef = outline.getState().headings;
+
+  // Simulate non-heading edits shifting every heading pos by +40.
+  const shifted = HEADINGS.map((item) => ({ ...item, pos: item.pos + 40 }));
+  tops.clear();
+  shifted.forEach((item, index) => tops.set(item.pos, index * 100));
+  seenCalls.length = 0;
+  outline.setHeadings(shifted);
+  await frame();
+  expect(notifications).toBe(2); // zero React notifications for pos-only shift
+  expect(outline.getState().headings).toBe(firstRef);
+  expect(seenCalls.some((call) => call.pos >= 40)).toBe(true);
+
+  // Scrolling after the pos shift still tracks the right active heading using live positions.
+  scroller.scrollTop = 250;
+  outline.positionsChanged();
+  await frame();
+  expect(outline.getState().active).toBe(2);
+  expect(notifications).toBe(3);
+
+  stop();
+  scroller.remove();
+});
+
+test("editing a heading preserves DOM nodes of subsequent shifted headings in OutlineRail", async () => {
+  const { host, outline, unmount } = await mount(HEADINGS);
+  const dashesBefore = [...host.querySelectorAll<HTMLElement>(".md-outline-dash")];
+  const itemsBefore = [...host.querySelectorAll<HTMLElement>(".md-outline-list > li")];
+
+  // Edit heading 0 (changing text and slug) and shift pos of headings 1..3 by +12.
+  const updated: HeadingTarget[] = [
+    { slug: "updated-plan", text: "Updated Plan", level: 1, pos: 0 },
+    ...HEADINGS.slice(1).map((item) => ({ ...item, pos: item.pos + 12 })),
+  ];
+  await act(async () => {
+    outline.setHeadings(updated);
+    await frame();
+  });
+
+  const dashesAfter = [...host.querySelectorAll<HTMLElement>(".md-outline-dash")];
+  const itemsAfter = [...host.querySelectorAll<HTMLElement>(".md-outline-list > li")];
+  expect(dashesAfter.length).toBe(4);
+  expect(itemsAfter.length).toBe(4);
+  expect(itemsAfter[0]!.textContent).toBe("Updated Plan");
+  // Headings 1..3 were NOT unmounted/remounted despite their pos shifting by +12.
+  for (let i = 1; i < 4; i++) {
+    expect(dashesAfter[i]).toBe(dashesBefore[i]);
+    expect(itemsAfter[i]).toBe(itemsBefore[i]);
+  }
+
+  // Case-only edit (same slug, different text) updates text in place without remounting.
+  const recased = updated.map((item, i) => (i === 1 ? { ...item, text: "GOALS" } : item));
+  await act(async () => {
+    outline.setHeadings(recased);
+    await frame();
+  });
+  const itemsAfterRecase = [...host.querySelectorAll<HTMLElement>(".md-outline-list > li")];
+  expect(itemsAfterRecase[1]).toBe(itemsBefore[1]);
+  expect(itemsAfterRecase[1]!.textContent).toBe("GOALS");
+
   await unmount();
 });

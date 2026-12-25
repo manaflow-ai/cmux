@@ -51,6 +51,21 @@ class ToolTierLifecycleTests(unittest.TestCase):
         self.env.teardown.assert_called_once()
         self.spawn.assert_not_called()
 
+    def test_refused_deny_list_skips_and_runs_the_other_cases(self):
+        self.arm_api.apply_policy.side_effect = tooltier.PolicyRefused("cannot deny ['EvalSettings'] on this Mac: userOnly")
+        rows = self.run_case()
+        by_case = {row["case"]: row for row in rows}
+        self.assertIn("userOnly", by_case["policy_setup"]["skipped"])
+        self.assertTrue(by_case["fixture_case"]["ok"])
+        self.spawn.assert_called_once()
+        self.arm_api.restore_policy.assert_called_once()
+
+    def test_a_skipped_case_is_not_scored_as_passed(self):
+        self.case.fn.side_effect = tooltier.Skip("needs cmux on a macOS display")
+        (row,) = self.run_case()
+        self.assertFalse(row["ok"])
+        self.assertEqual(row["skipped"], "needs cmux on a macOS display")
+
     def test_policy_failure_still_tears_down_and_restores(self):
         self.arm_api.apply_policy.side_effect = RuntimeError("fixture policy failed")
         self.assert_failure(self.run_case(), "policy_setup")

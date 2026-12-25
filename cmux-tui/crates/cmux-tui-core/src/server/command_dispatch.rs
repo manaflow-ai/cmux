@@ -1,8 +1,6 @@
 //! The `Command` router: one arm per command, each calling its family's handler
 //! (`cmd_*` modules). Moved out of server.rs unchanged (cx-6so.3).
-
 use super::*;
-
 pub(super) fn handle_command_with_cancellation(
     mux: &Arc<Mux>,
     client: u64,
@@ -10,8 +8,7 @@ pub(super) fn handle_command_with_cancellation(
     writer: &MessageWriter,
     cancellation: Option<&ConnectionCancellation>,
 ) -> anyhow::Result<Value> {
-    // A move out of an incognito workspace can make another incognito workspace; its app owns it
-    // (`incognito_orphans`). Every move command takes part so none commits outside serialized moves.
+    // A move out of an incognito workspace can make another incognito workspace; its app owns it (`incognito_orphans`). Every move command takes part so none commits outside serialized moves.
     let moves = matches!(
         cmd,
         Command::MoveTabToNewWorkspace { .. }
@@ -27,8 +24,7 @@ pub(super) fn handle_command_with_cancellation(
             | Command::MoveTerminal { .. }
     );
     let claim = if moves { incognito_orphans::begin_move(mux, false) } else { None };
-    // `terminal-public-ids-v1` (W5-P): only a client that declared it gets the
-    // public ids; a released SDK rejects the unknown fields.
+    // `terminal-public-ids-v1` (W5-P): only a client that declared it gets the public ids; a released SDK rejects the unknown fields.
     let public_ids = cmd.names_a_terminal_view()
         && mux.control_clients().supports_capability(client, TERMINAL_PUBLIC_IDS_CAPABILITY);
     let pruned = cmd.prunes_its_own_reply();
@@ -37,7 +33,6 @@ pub(super) fn handle_command_with_cancellation(
     if public_ids && let Ok(reply) = &mut result {
         *reply = cmd_terminals::with_public_ids(mux, std::mem::take(reply));
     }
-    // A remote device's lists leave incognito workspaces out (#31210).
     if !pruned && let Ok(reply) = &mut result {
         incognito_remote::prune_reply(mux, client, reply);
     }
@@ -48,7 +43,6 @@ pub(super) fn handle_command_with_cancellation(
     }
     result
 }
-
 fn dispatch_command(
     mux: &Arc<Mux>,
     client: u64,
@@ -60,6 +54,9 @@ fn dispatch_command(
     let actor = origin_gate::connection_actor(mux, client);
     if let Some(remote) = remote_relay::intercept(mux, client, &cmd, writer) {
         return remote;
+    }
+    if let Some(result) = cmd_server::api_command(&cmd) {
+        return result;
     }
     match cmd {
         Command::SubscribeActivity => cmd_subscribe::subscribe_activity(mux, client, writer),
@@ -171,6 +168,10 @@ fn dispatch_command(
             hand_listener_to,
         ),
         Command::Ping => cmd_server::ping(),
+        Command::DescribeApi => anyhow::bail!("API command dispatch fell through"),
+        Command::ApiDescribe { .. } => anyhow::bail!("API command dispatch fell through"),
+        Command::ApiList => anyhow::bail!("API command dispatch fell through"),
+        Command::ApiLlms => anyhow::bail!("API command dispatch fell through"),
         Command::SetClientInfo {
             name,
             kind,
@@ -268,14 +269,14 @@ fn dispatch_command(
         Command::ReloadConfig => cmd_server::reload_config(mux),
         Command::SetWindowTitle { title } => cmd_server::set_window_title(mux, title),
         Command::ClearWindowTitle => cmd_server::clear_window_title(mux),
-        Command::ListWorkspaces { known, limit, after, since, snapshot } => {
+        Command::ListWorkspaces { known, limit, after, since, snapshot, have } => {
             let capped = limit.is_none() && writer.whole_list_capped();
-            let reply = match since {
-                Some(since) => cmd_workspaces::list_workspaces_delta(
+            let reply = match cmd_workspaces::CatchUp::of(&since, &have, limit) {
+                Some(asked) => cmd_workspaces::list_workspaces_catch_up(
                     mux,
                     client,
                     writer.lines_written(),
-                    &since,
+                    asked,
                     limit.is_some(),
                     writer.row_shape(),
                     &writer.list_snapshots,
@@ -404,10 +405,11 @@ fn dispatch_command(
         Command::MintTerminalRendererByTerminal { terminal, ttl_ms } => {
             cmd_terminals::mint_terminal_renderer_by_terminal(mux, client, terminal, ttl_ms)
         }
-        Command::ResolveTerminal { terminal_id } => {
-            cmd_terminals::resolve_terminal(mux, terminal_id)
+        Command::ResolveTerminal { terminal_id, tab } => {
+            cmd_terminals::resolve_terminal(mux, terminal_id, tab)
         }
-        Command::CloseTerminal { terminal_id, terminal_incarnation, mutation } => {
+        Command::CloseTerminal { terminal_id, tab, terminal_incarnation, mutation } => {
+            let terminal_id = cmd_terminals::terminal_named(mux, terminal_id, tab)?;
             cmd_terminals::close_terminal(mux, client, terminal_id, terminal_incarnation, mutation)
         }
         Command::SetTerminalIdlePolicy { surface, terminal_id, idle_close_seconds } => {
@@ -731,7 +733,10 @@ fn dispatch_command(
             keep_awake,
             mutation,
         ),
-        Command::ListPersonal => cmd_profiles::list_personal(mux),
+        Command::SetWorkspaceLabel { workspace, key, label } => {
+            cmd_workspaces::set_workspace_label(mux, client, workspace, key, label)
+        }
+        Command::ListPersonal(params) => cmd_profiles::list_personal(mux, params.known.as_ref()),
         Command::CreateBrowserProfile(params) => browser_profiles::create(mux, params),
         Command::UpdateBrowserProfile(params) => browser_profiles::update(mux, params),
         Command::MoveBrowserProfile(params) => browser_profiles::move_to(mux, params),
@@ -1070,8 +1075,7 @@ fn dispatch_command(
             resume_max_bytes,
             snapshot,
         } => {
-            // A sized attach is a size report: it starts (or renews) the
-            // lease before the size applies.
+            // A sized attach is a size report: it starts (or renews) the lease before the size applies.
             if let Some(surface) = surface_id.filter(|_| cols.is_some() && rows.is_some()) {
                 size_lease::renew_size_lease(mux, client, surface);
             }

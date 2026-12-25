@@ -99,7 +99,9 @@ enum Person {
 fn presses(event: &InputEvent) -> bool {
     match event {
         InputEvent::Button { down, .. } => *down,
-        InputEvent::Scroll { dx, dy, .. } => dx.unsigned_abs() >= 100 || dy.unsigned_abs() >= 100,
+        InputEvent::Scroll { dx, dy, .. } | InputEvent::ScrollPhased { dx, dy, .. } => {
+            dx.unsigned_abs() >= 100 || dy.unsigned_abs() >= 100
+        }
         _ => false,
     }
 }
@@ -187,7 +189,7 @@ struct TextKeys {
     /// Found on the first text event; None until then.
     slots: Option<Vec<u8>>,
     /// (keycode, keysym) bound now, least recently used first.
-    bound: Vec<(u8, u32)>,
+    bound: VecDeque<(u8, u32)>,
     /// A connection with the core ClientPointer: a core mapping request changes the master
     /// keyboard of the sender's ClientPointer (and its slaves), clients read the core
     /// keyboard's, and this injector's ClientPointer is the person master.
@@ -341,17 +343,19 @@ impl Injector {
             }
         };
         let bound = &mut self.text_keys.bound;
-        if let Some(i) = bound.iter().position(|&(_, s)| s == sym) {
-            let entry = bound.remove(i);
-            bound.push(entry);
+        if let Some(entry) = bound.iter().position(|&(_, s)| s == sym).and_then(|i| bound.remove(i))
+        {
+            bound.push_back(entry);
             return Ok(Some(entry.0));
         }
         let code = match slots.iter().find(|code| !bound.iter().any(|(c, _)| c == *code)) {
             Some(&code) => code,
-            None if bound.is_empty() => return Ok(None),
-            None => bound.remove(0).0,
+            None => match bound.pop_front() {
+                Some((code, _)) => code,
+                None => return Ok(None),
+            },
         };
-        bound.push((code, sym));
+        bound.push_back((code, sym));
         Self::bind(&self.conn, core, code, sym)?;
         Ok(Some(code))
     }
@@ -671,7 +675,8 @@ impl Injector {
                 }
                 always = true;
             }
-            InputEvent::Scroll { dx, dy, .. } => {
+            // X has no scroll phases (this host never lists `input.scroll_phase`).
+            InputEvent::Scroll { dx, dy, .. } | InputEvent::ScrollPhased { dx, dy, .. } => {
                 // X scrolls in wheel clicks: buttons 4/5 vertical, 6/7 horizontal, one per 100 units.
                 for (amount, neg, pos) in [(*dy, 4u8, 5u8), (*dx, 6u8, 7u8)] {
                     let clicks = (amount.unsigned_abs() / 100).min(20);

@@ -3,8 +3,11 @@ import {
   interruptedResumeTarget,
   interruptedResumeRunner,
   resumeInterrupted,
+  shouldNoticeResumeFailure,
   type InterruptedResumeState,
 } from "../src/agent-session/acpmux/conversation/resumeInterrupted";
+import { canResumeFromComposer } from "../src/agent-session/acpmux/composer/resumeControl";
+import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 
 const stopped = { id: "stop-1", kind: "turnSummary", version: 1, at: 1, status: "interrupted", resumable: true };
 const state = (fields: Partial<InterruptedResumeState> = {}): InterruptedResumeState => ({
@@ -140,4 +143,43 @@ test("one chat's accepted but incomplete Resume does not block another stopped c
   expect(await second).toBe(true);
   finish.get("chat-a")!();
   expect(await first).toBe(true);
+});
+
+test("shouldNoticeResumeFailure suppresses duplicate notices when the failure is already shown", () => {
+  expect(shouldNoticeResumeFailure(new Error("the session is closing or closed: it takes no prompt"))).toBe(true);
+  expect(shouldNoticeResumeFailure(Object.assign(new Error("closing"), { failedRow: "local-1" }))).toBe(false);
+  expect(shouldNoticeResumeFailure(Object.assign(new Error("closing"), { sendNoticed: true }))).toBe(false);
+  expect(shouldNoticeResumeFailure(Object.assign(new Error("busy"), { resending: true }))).toBe(false);
+  expect(shouldNoticeResumeFailure(Object.assign(new Error("late"), { taken: true }))).toBe(false);
+  expect(shouldNoticeResumeFailure(Object.assign(new Error("kept"), { keptUnsent: true }))).toBe(false);
+  expect(
+    shouldNoticeResumeFailure(
+      Object.assign(new Error("dropped"), { lostPrompt: { sessionId: "chat-a", promptId: "p-1" } }),
+    ),
+  ).toBe(false);
+});
+
+test("canResumeFromComposer does not offer Continue on a closed session", () => {
+  const base = {
+    sessionId: "chat-a",
+    connection: "connected",
+    isWorking: false,
+    queue: [],
+    summary: { sessionId: "chat-a", status: "ready" },
+  } as unknown as AcpmuxSnapshot;
+  const control = {
+    offered: true,
+    blank: true,
+    attachments: 0,
+    pending: 0,
+    shell: false,
+    running: false,
+    readOnly: false,
+    blocked: false,
+    dictating: false,
+  };
+  expect(canResumeFromComposer(base, control)).toBe(true);
+  expect(
+    canResumeFromComposer({ ...base, summary: { ...base.summary, status: "closed" } } as AcpmuxSnapshot, control),
+  ).toBe(false);
 });

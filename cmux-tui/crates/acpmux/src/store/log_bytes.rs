@@ -238,7 +238,23 @@ pub fn line_seq(line: &[u8]) -> Option<u64> {
     }
 }
 
+/// Most chat log stamps kept in `Writers::stamps` (matching `segment_table::MAX_CHATS`).
+const MAX_STAMPS: usize = 16_384;
+
+fn cache_stamp(writers: &mut Writers, id: &str, count: u64) {
+    if !writers.stamps.contains_key(id) && writers.stamps.len() >= MAX_STAMPS {
+        let open = &writers.open;
+        writers.stamps.retain(|chat, _| open.contains_key(chat));
+    }
+    writers.stamps.insert(id.to_owned(), count);
+}
+
 impl LocalStore {
+    /// Drops chat `id`'s cached log stamp when evicted or deleted.
+    pub(super) fn forget_stamp(&self, id: &str) {
+        self.lock_writers().stamps.remove(id);
+    }
+
     /// `Store::log_stamp`.
     pub(super) fn read_stamp(&self, id: &str) -> Result<u64> {
         let mut writers = self.lock_writers();
@@ -258,19 +274,18 @@ impl LocalStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
             Err(e) => return Err(e).with_context(|| format!("read chat {id}'s log count")),
         };
-        writers.stamps.insert(id.to_owned(), count);
+        cache_stamp(writers, id, count);
         Ok(count)
     }
 
-    /// Adds `by` to chat `id`'s count, under the writers' lock. Not synced ([module docs](self)).
+    /// Adds `by` to chat `id`'s count, under the writers' lock. Synced atomically so
+    /// `log-stamp` stays durable across system reboots and checkpoints keyed on it do not
+    /// invalidate on every boot.
     pub(super) fn bump_stamp_locked(&self, id: &str, writers: &mut Writers, by: u64) -> Result<()> {
         let count = self.stamp_locked(id, writers)?.saturating_add(by);
         crate::config::private_state_dir(&self.dir(id))?;
-        crate::config::write_atomic_unsynced(
-            &self.dir(id).join(STAMP),
-            count.to_string().as_bytes(),
-        )?;
-        writers.stamps.insert(id.to_owned(), count);
+        crate::config::write_atomic(&self.dir(id).join(STAMP), count.to_string().as_bytes())?;
+        cache_stamp(writers, id, count);
         Ok(())
     }
 
@@ -344,6 +359,49 @@ impl LocalStore {
         let Some((mut segment, start)) = found else {
             anyhow::bail!("chat {id} holds no line at seq {seq}");
         };
+        if self.session_has_blobs(id) {
+            let mut raw = Vec::new();
+            let mut pos = start;
+            let mut chunk_buf = [0u8; 4096];
+            loop {
+                let n = segment.read_at(pos, &mut chunk_buf)?;
+                if n == 0 {
+                    break;
+                }
+                let slice = chunk_buf.get(..n).unwrap_or_default();
+                if let Some(nl) = memchr::memchr(b'\n', slice) {
+                    raw.extend_from_slice(slice.get(..nl).unwrap_or_default());
+                    break;
+                }
+                raw.extend_from_slice(slice);
+                pos = pos.saturating_add(n as u64);
+                // If no blob marker appears within the first 64 KiB and no newline yet, fall back
+                // to the direct range read below.
+                if raw.len() >= 64 * 1024 && !blob_offload::BLOB_MARKER.in_line(&raw) {
+                    raw.clear();
+                    break;
+                }
+            }
+            if !raw.is_empty()
+                && let Some(hydrated) = blob_offload::hydrate_line_bytes(&self.dir(id), &raw, None)?
+            {
+                let line_len = hydrated.len();
+                let slice_start = usize::try_from(offset).unwrap_or(usize::MAX).min(line_len);
+                let slice_end = slice_start.saturating_add(max).min(line_len);
+                out.extend_from_slice(hydrated.get(slice_start..slice_end).unwrap_or_default());
+                part.ends = slice_end == line_len;
+                part.read += segment.read;
+                marks.found = Some(LogMark {
+                    log: id.to_owned(),
+                    seq,
+                    segment: segment.index,
+                    offset: start,
+                    file: segment.id,
+                    stamp,
+                });
+                return Ok(part);
+            }
+        }
         let at = start.checked_add(offset).context("a part of a line past the log")?;
         out.reserve_exact(max);
         out.resize(max, 0);
@@ -483,6 +541,8 @@ impl LocalStore {
             let n = segment
                 .read_at(offset + waiting as u64, out.get_mut(start..).unwrap_or_default())?;
             out.truncate(start + n);
+            let session_dir = self.dir(id);
+            let mut blob_cache = blob_offload::BlobReadCache::default();
             let mut at = kept;
             while let Some(newline) = out.get(at..).and_then(|rest| memchr::memchr(b'\n', rest)) {
                 let end = at + newline + 1;
@@ -497,9 +557,19 @@ impl LocalStore {
                     seq >= from && last.is_none_or(|last| seq > last) && filter.keeps(line)
                 });
                 let length = end - at;
-                if keep && kept > 0 && kept + length > CHUNK_BYTES {
+                let hydrated = if keep && blob_offload::BLOB_MARKER.in_line(line) {
+                    blob_offload::hydrate_line_bytes(&session_dir, line, Some(&mut blob_cache))?
+                        .map(|mut bytes| {
+                            bytes.push(b'\n');
+                            bytes
+                        })
+                } else {
+                    None
+                };
+                let emit_len = hydrated.as_ref().map_or(length, Vec::len);
+                if keep && kept > 0 && kept + emit_len > CHUNK_BYTES {
                     chunk.at_end = false;
-                    tail = at..start + n;
+                    tail = at..out.len();
                     break 'read;
                 }
                 if let Some(seq) = seq {
@@ -507,6 +577,24 @@ impl LocalStore {
                 }
                 if keep {
                     first.get_or_insert((segment.index, offset, segment.id));
+                    if let Some(hydrated_bytes) = hydrated {
+                        let rem_len = out.len().saturating_sub(end);
+                        let new_end = kept.saturating_add(hydrated_bytes.len());
+                        let total = new_end.saturating_add(rem_len);
+                        if total > out.len() {
+                            out.resize(total, 0);
+                        }
+                        out.copy_within(end..end + rem_len, new_end);
+                        if let Some(dst) = out.get_mut(kept..new_end) {
+                            dst.copy_from_slice(&hydrated_bytes);
+                        }
+                        out.truncate(total);
+                        kept = new_end;
+                        last = seq;
+                        offset += length as u64;
+                        at = new_end;
+                        continue;
+                    }
                     if at != kept {
                         out.copy_within(at..end, kept);
                     }
@@ -517,10 +605,11 @@ impl LocalStore {
                 at = end;
             }
             // What follows the last newline is part of a line.
+            let rem = out.len().saturating_sub(at);
             if at != kept {
                 out.copy_within(at.., kept);
             }
-            out.truncate(kept + (start + n - at));
+            out.truncate(kept + rem);
             if n == want {
                 if kept > 0 && out.len() > kept {
                     // A line the chunk has no room left for: it starts the next read.

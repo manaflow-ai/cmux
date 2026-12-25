@@ -89,3 +89,34 @@ public enum ComposerSendAction: Equatable, Sendable {
 
     public var isEnabled: Bool { self != .none }
 }
+
+/// How the composer's send circle looks and reads. While attachments upload it is the send arrow
+/// in the disabled look a circle with nothing to send has (the plain fill, the dimmed glyph): the
+/// chips' rings show the progress, and nothing in the circle changes when the last one lands but
+/// its fill and ink (Aziz, 2026-12-15: "instead of a spinner a disabled state ui is used for the
+/// send button"). A failed or cancelled upload holds it the same way. Portable, unit tested.
+public struct ComposerSendLook: Equatable, Sendable {
+    public enum Glyph: Equatable, Sendable { case send, bareReturn, failed }
+    public enum Fill: Equatable, Sendable { case accent, plain, failed }
+    public enum Label: Equatable, Sendable { case send, bareReturn, sendFailed }
+    /// What VoiceOver adds: why Send waits.
+    public enum Wait: Equatable, Sendable { case none, uploading, uploadFailed }
+
+    public var glyph: Glyph
+    public var fill: Fill
+    public var isEnabled: Bool
+    public var label: Label
+    public var wait: Wait
+
+    /// - Parameters:
+    ///   - waiting: some attachment is not on the Mac yet (uploading, failed or cancelled).
+    ///   - uploading: some attachment is still on its way.
+    ///   - failed: the last send with attachments failed.
+    public init(action: ComposerSendAction, waiting: Bool, uploading: Bool, failed: Bool) {
+        isEnabled = action.isEnabled && !waiting
+        glyph = failed ? .failed : action == .bareReturn ? .bareReturn : .send
+        fill = failed ? .failed : isEnabled ? .accent : .plain
+        label = failed ? .sendFailed : action == .bareReturn ? .bareReturn : .send
+        wait = !waiting ? .none : uploading ? .uploading : .uploadFailed
+    }
+}

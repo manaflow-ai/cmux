@@ -3,7 +3,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as ts from "typescript";
+import { createLineIndex, forEachOxcChild, parseOxc, type OxcNode } from "./oxcAstWalk";
+
+const INLINE_SVG_HINT = /<(?:\s*svg\b|\s*\/[/*])|\\u/;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TRANSCRIPT = join(HERE, "../src/agent-session/acpmux/conversation");
@@ -26,22 +28,23 @@ export interface InlineSvgFinding {
 
 /** Parse JSX so SVG-looking strings and comments never consume a file's exception allowance. */
 export function inlineSvgs(file: string, text: string): InlineSvgFinding[] {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  if (!INLINE_SVG_HINT.test(text)) return [];
+  const parsed = parseOxc(file, text, "tsx");
+  const lineIndex = createLineIndex(text);
   const found: InlineSvgFinding[] = [];
-  const visit = (node: ts.Node) => {
-    if (
-      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
-      ts.isIdentifier(node.tagName) &&
-      node.tagName.text === "svg"
-    ) {
-      found.push({
-        file,
-        line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
-      });
+  const visit = (node: OxcNode) => {
+    if (node.type === "JSXOpeningElement") {
+      const tag = node.name as OxcNode;
+      if (tag.type === "JSXIdentifier" && tag.name === "svg") {
+        found.push({
+          file,
+          line: lineIndex.lineOf1(node.start),
+        });
+      }
     }
-    ts.forEachChild(node, visit);
+    forEachOxcChild(node, visit);
   };
-  visit(source);
+  visit(parsed.program as unknown as OxcNode);
   return found;
 }
 

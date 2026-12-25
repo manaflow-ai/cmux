@@ -33,7 +33,7 @@ pub(super) struct Wait {
 
 /// The continuations `session` keeps waiting ([`Wait`]): one that ran or was stopped dropped its
 /// wake, and goes.
-fn waits(session: &Session) -> std::sync::MutexGuard<'_, Vec<Wait>> {
+fn waits(session: &Session) -> parking_lot::MutexGuard<'_, Vec<Wait>> {
     let mut all = session.floor.phone_waits.lock().unwrap_or_else(PoisonError::into_inner);
     all.retain(|w| w.wake.strong_count() > 0);
     all

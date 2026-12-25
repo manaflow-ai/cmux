@@ -51,11 +51,121 @@ def emit(arm, stage, **fields):
     print(json.dumps({"arm": arm, "stage": stage, **fields}), flush=True)
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_PAGE_KIB = os.sysconf("SC_PAGESIZE") // 1024 if hasattr(os, "sysconf") else 4
+_CLK_TCK = float(os.sysconf("SC_CLK_TCK")) if hasattr(os, "sysconf") else 100.0
+
+
+def _ps_is_system() -> bool:
+    ps_bin = shutil.which("ps")
+    return ps_bin in ("/bin/ps", "/usr/bin/ps")
+
+
+def _pgrep_is_system() -> bool:
+    pgrep_bin = shutil.which("pgrep")
+    return pgrep_bin in ("/bin/pgrep", "/usr/bin/pgrep")
+
+
+def _linux_pgrep_f(patterns, prefilters=(), proc: str = "/proc") -> list[int]:
+    my_pid = os.getpid()
+    found: list[int] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                pid = int(name)
+                if pid == my_pid:
+                    continue
+                try:
+                    fd = os.open(f"{proc}/{name}/cmdline", os.O_RDONLY)
+                    try:
+                        raw = os.read(fd, 65536)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                if not raw:
+                    continue
+                if prefilters and not any(pf in raw for pf in prefilters):
+                    continue
+                cmd = raw.rstrip(b"\x00").replace(b"\x00", b" ")
+                if any(pat.search(cmd) for pat in patterns):
+                    found.append(pid)
+    except OSError:
+        return []
+    found.sort()
+    return found
+
+
+def _linux_ppid(pid: int, proc: str = "/proc") -> int:
+    try:
+        fd = os.open(f"{proc}/{pid}/stat", os.O_RDONLY)
+        try:
+            raw = os.read(fd, 4096)
+        finally:
+            os.close(fd)
+    except OSError:
+        return 0
+    rparen = raw.rfind(b")")
+    if rparen < 0:
+        return 0
+    fields = raw[rparen + 2:].split()
+    if len(fields) < 2:
+        return 0
+    try:
+        return int(fields[1])
+    except ValueError:
+        return 0
+
+
+def _pgrep_sock_pids(name: str) -> list[int]:
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN and _pgrep_is_system():
+        pat = re.compile(rb"listen unix://.*" + re.escape(name.encode("utf-8")) + rb"\.sock")
+        return _linux_pgrep_f((pat,), (b"listen", name.encode("utf-8")))
+    out = subprocess.run(["pgrep", "-f", f"listen unix://.*{name}.sock"],
+                         capture_output=True, text=True, timeout=15).stdout
+    return [int(p) for p in out.split() if p.isdigit()]
+
+
+def _linux_rss_kib(pids, proc: str = "/proc") -> int:
+    total = 0
+    for pid in pids:
+        try:
+            with open(f"{proc}/{pid}/statm", "r", encoding="ascii") as fh:
+                parts = fh.read().split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                total += int(parts[1]) * _PAGE_KIB
+        except OSError:
+            pass
+    return total
+
+
+def _linux_cpu_s(pids, proc: str = "/proc") -> float:
+    total = 0.0
+    for pid in pids:
+        try:
+            with open(f"{proc}/{pid}/stat", "rb") as fh:
+                raw = fh.read()
+            rparen = raw.rfind(b")")
+            if rparen < 0:
+                continue
+            fields = raw[rparen + 2:].split()
+            if len(fields) >= 13:
+                total += (int(fields[11]) + int(fields[12])) / _CLK_TCK
+        except (OSError, ValueError):
+            pass
+    return total
+
+
 def rss_kib(pids):
     if not pids:
         return 0
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN and _ps_is_system():
+        return _linux_rss_kib(pids)
     out = subprocess.run(["ps", "-o", "rss=", "-p", ",".join(map(str, pids))],
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True, timeout=10).stdout
     return sum(int(x) for x in out.split() if x.isdigit())
 
 
@@ -78,8 +188,10 @@ def cpu_s(pids):
     """CPU seconds (user + system) the processes used so far."""
     if not pids:
         return 0.0
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN and _ps_is_system():
+        return _linux_cpu_s(pids)
     out = subprocess.run(["ps", "-o", "time=", "-p", ",".join(map(str, pids))],
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True, timeout=10).stdout
     total = 0.0
     for t in out.split():
         days, _, hms = t.rpartition("-")
@@ -278,10 +390,15 @@ class Arm:
     def server_pids(self):
         if self.name == "own":
             return []
+        if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN and _pgrep_is_system():
+            tmp_b = os.fsencode(str(self.tmp))
+            p1 = re.compile(rb"listen unix://" + re.escape(tmp_b))
+            p2 = re.compile(rb"codex-pool-serve " + re.escape(tmp_b))
+            return _linux_pgrep_f((p1, p2), (tmp_b,))
         out = subprocess.run(["pgrep", "-f", f"listen unix://{self.tmp}"],
-                             capture_output=True, text=True).stdout
+                             capture_output=True, text=True, timeout=15).stdout
         keepers = subprocess.run(["pgrep", "-f", f"codex-pool-serve {self.tmp}"],
-                                 capture_output=True, text=True).stdout
+                                 capture_output=True, text=True, timeout=15).stdout
         return [int(p) for p in (out + keepers).split()]
 
     async def run(self, args, provider):
@@ -378,13 +495,18 @@ class Arm:
     def native_pid(name):
         """The shared server's own process: npm's `codex` may be a node launcher whose child, the
         native server, has the same command line; a crash is the native server's."""
-        pids = [int(p) for p in subprocess.run(["pgrep", "-f", f"listen unix://.*{name}.sock"],
-                                                capture_output=True, text=True).stdout.split()]
+        pids = _pgrep_sock_pids(name)
         parents = {}
+        use_proc = sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN and _ps_is_system()
         for pid in pids:
-            out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True).stdout
-            parents[pid] = int(out.strip() or 0)
-        leaves = [p for p in pids if p not in parents.values()]
+            if use_proc:
+                parents[pid] = _linux_ppid(pid)
+            else:
+                out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)],
+                                     capture_output=True, text=True, timeout=15).stdout
+                parents[pid] = int(out.strip() or 0)
+        parent_set = set(parents.values())
+        leaves = [p for p in pids if p not in parent_set]
         assert len(leaves) == 1, (pids, parents)
         return leaves[0]
 
@@ -411,8 +533,7 @@ class Arm:
             status = repr(exc)
             lost = 1
         recovered = time.monotonic() - t0
-        restarted = subprocess.run(["pgrep", "-f", f"listen unix://.*{name}.sock"],
-                                   capture_output=True, text=True).stdout.split()
+        restarted = [str(p) for p in _pgrep_sock_pids(name)]
         rejoined = re.findall(r"rejoined the shared Codex app-server in (\d+) ms", open(live_err.name).read())
         # Every idle chat runs a turn: those on the killed server rejoined it without a word.
         ok = failed = 0
@@ -476,9 +597,8 @@ class Arm:
             return found.group(1) if found else None
 
         def pid_of(name):
-            out = subprocess.run(["pgrep", "-f", f"listen unix://.*{name}.sock"],
-                                 capture_output=True, text=True).stdout.split()
-            return int(out[0]) if out else None
+            out = _pgrep_sock_pids(name)
+            return out[0] if out else None
 
         idle_env = {"ACPMUX_CODEX_POOL_SERVER_IDLE_SECS": "4"}
         install("v1")

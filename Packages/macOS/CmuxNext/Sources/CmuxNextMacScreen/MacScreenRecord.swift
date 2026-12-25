@@ -33,6 +33,11 @@ public nonisolated struct MacScreenRecord: Sendable, Hashable {
     public var control = false
     /// The run's name from its link (shown beside the device's name; never trusted for routing).
     public var name: String?
+    /// This Mac's own window, shown alone (the app pane, ``MacScreenLocalHost``): no device, no hub.
+    /// Its address is `cmux://mac-screen?local=1&window=<CGWindowID>`.
+    public var local = false
+    /// The window shown alone (a CGWindowID): This Mac's, or a device's (`app-pane open --device --window`).
+    public var window: UInt32?
 
     public init(macID: UUID?) {
         self.macID = macID
@@ -49,6 +54,14 @@ public nonisolated struct MacScreenRecord: Sendable, Hashable {
         self.name = Self.normalizedName(name)
     }
 
+    /// One of This Mac's windows in an app pane (Leo, 2026-12-14: "im just saying we could try embedding apps").
+    public init(thisMacWindow window: UInt32?) {
+        macID = nil
+        deviceID = nil
+        local = true
+        self.window = window
+    }
+
     /// A run's screen link: it names a display. Its tab connects on its own (View Only unless `control`).
     public var isRunLink: Bool { deviceID != nil && display != nil }
 
@@ -56,13 +69,17 @@ public nonisolated struct MacScreenRecord: Sendable, Hashable {
     public var scope: SessionScope { control ? .full : .view }
 
     /// The home page: neither a Mac nor a device.
-    public var isHome: Bool { macID == nil && deviceID == nil }
+    public var isHome: Bool { macID == nil && deviceID == nil && !local }
 
     /// The record at `url`; nil for any other address. An unknown or malformed
     /// `mac` or `device` opens the home page; `device` wins over `mac`.
     public init?(url: URL) {
         guard Self.matches(url) else { return nil }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if items.first(where: { $0.name == "local" })?.value == "1" {
+            self.init(thisMacWindow: items.first { $0.name == "window" }?.value.flatMap(Self.displayID))
+            return
+        }
         if let device = items.first(where: { $0.name == "device" })?.value.flatMap(Self.normalizedDeviceID) {
             self.init(device: device, items: items)
             return
@@ -109,14 +126,20 @@ public nonisolated struct MacScreenRecord: Sendable, Hashable {
         let value = { (name: String) in items.first { $0.name == name }?.value }
         self.init(deviceID: device, display: value("display").flatMap(Self.displayID),
                   control: value("control") == "1", name: value("name"))
+        window = value("window").flatMap(Self.displayID)
     }
 
     public var url: URL {
         var components = URLComponents()
         components.scheme = Self.scheme
         components.host = Self.urlHost
-        if let deviceID {
+        if local {
+            var items = [URLQueryItem(name: "local", value: "1")]
+            if let window { items.append(URLQueryItem(name: "window", value: String(window))) }
+            components.queryItems = items
+        } else if let deviceID {
             var items = [URLQueryItem(name: "device", value: deviceID)]
+            if let window { items.append(URLQueryItem(name: "window", value: String(window))) }
             if let display { items.append(URLQueryItem(name: "display", value: String(display))) }
             if control { items.append(URLQueryItem(name: "control", value: "1")) }
             // A run's name may hold `&`, `=` or `+`: encoded so it stays one value.

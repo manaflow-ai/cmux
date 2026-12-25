@@ -121,6 +121,16 @@ pub const SCROLL_UNIT_PIXEL: u32 = 0;
 pub const SCROLL_UNIT_LINE: u32 = 1;
 pub const TAP_HID: u32 = 0;
 pub const SOURCE_STATE_HID_SYSTEM: i32 = 1;
+/// kCGEventSourceStatePrivate: an app window's input (input.rs `Route::Window`) carries no
+/// modifier the person holds, and the person's keys never pick up one of the viewer's.
+pub const SOURCE_STATE_PRIVATE: i32 = -1;
+/// kCGMouseEventWindowUnderMousePointer (91) and
+/// kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent (92): the window an event posted
+/// to a process is for. 51 is the window number AppKit reads to deliver a mouse event to one of
+/// a background app's windows (cmux Computer Use's `platform/macos/input.rs`, the same fields).
+pub const FIELD_WINDOW_NUMBER: u32 = 51;
+pub const FIELD_WINDOW_UNDER_POINTER: u32 = 91;
+pub const FIELD_WINDOW_THAT_CAN_HANDLE: u32 = 92;
 
 /// kCGWindowListOptionIncludingWindow: CGWindowListCopyWindowInfo describes one window.
 pub const WINDOW_LIST_INCLUDING_WINDOW: u32 = 1 << 3;
@@ -129,6 +139,8 @@ pub const WINDOW_LIST_INCLUDING_WINDOW: u32 = 1 << 3;
 pub const CM_TIME_VALID: u32 = 1;
 /// kCFNumberSInt64Type.
 pub const CF_NUMBER_SINT64: c_long = 4;
+/// kCFNumberSInt32Type.
+pub const CF_NUMBER_SINT32: c_long = 3;
 
 framework! {
     pub mod cf = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" {
@@ -147,6 +159,7 @@ framework! {
         static kCGColorSpaceSRGB: CFStringRef;
         static kCGWindowBounds: CFStringRef;
         static kCGWindowIsOnscreen: CFStringRef;
+        static kCGWindowOwnerPID: CFStringRef;
         fn CGMainDisplayID() -> u32;
         fn CGDisplayBounds(display: u32) -> CGRect;
         fn CGDisplayCopyDisplayMode(display: u32) -> CGDisplayModeRef;
@@ -177,6 +190,9 @@ framework! {
         fn CGEventSetFlags(event: CGEventRef, flags: u64);
         fn CGEventKeyboardSetUnicodeString(event: CGEventRef, length: usize, units: *const u16);
         fn CGEventPost(tap: u32, event: CGEventRef);
+        // An app window's input (input.rs `Route::Window`): to its process, not the HID tap.
+        fn CGEventPostToPid(pid: i32, event: CGEventRef);
+        fn CGEventSetLocation(event: CGEventRef, point: CGPoint);
         // The cursor as metadata (cursor.rs): where it is, and its shape drawn into pixels.
         fn CGEventCreate(source: CGEventSourceRef) -> CGEventRef;
         fn CGEventGetLocation(event: CGEventRef) -> CGPoint;
@@ -412,4 +428,19 @@ impl Drop for Retained {
         // SAFETY: the reference this value holds.
         unsafe { cf::CFRelease(self.0) }
     }
+}
+
+/// `CGEventSetWindowLocation` (CoreGraphics, not in its headers): an event's point inside the
+/// window `FIELD_WINDOW_NUMBER` names. Looked up by name, so a macOS without it still shares.
+pub type SetWindowLocation = unsafe extern "C" fn(CGEventRef, CGPoint);
+
+pub fn set_window_location() -> Option<SetWindowLocation> {
+    static F: std::sync::OnceLock<Option<SetWindowLocation>> = std::sync::OnceLock::new();
+    *F.get_or_init(|| {
+        // SAFETY: a NUL-terminated name; RTLD_DEFAULT searches the loaded images (CoreGraphics
+        // is loaded by `load()`).
+        let p = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"CGEventSetWindowLocation".as_ptr()) };
+        // SAFETY: the symbol has this signature (void (CGEventRef, CGPoint)).
+        (!p.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, SetWindowLocation>(p) })
+    })
 }

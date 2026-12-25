@@ -199,3 +199,247 @@ impl ForkView {
         Ok(())
     }
 }
+
+impl ForkView {
+    /// Held by every read of a fork's history for its whole run: a write of that history and the
+    /// delete or compaction of its chat wait for it, so a read never takes a reference and then
+    /// reads a chat already gone (review of #37020: an export wrote a fork with no history).
+    pub(super) fn shared(&self) -> Held<'_> {
+        if HELD.with(|h| h.replace(true)) {
+            return Held::Nested;
+        }
+        Held::Shared(self.dropping.read_held())
+    }
+
+    /// `f` under `dropping` ([`Self::exclusive`]), run again while a fork it must write is still
+    /// being made ([`ForkUnsaved`]: reserved, its meta not saved yet). That fork saves in moments,
+    /// under this same lock, so the lock is let go between tries, for at most
+    /// [`FORK_SAVE_WAIT`]. A caller already under the lock (nested) gets one try: waiting there
+    /// would hold off the very save it waits for.
+    pub(super) fn exclusive_awaiting_forks<T>(
+        &self,
+        mut f: impl FnMut() -> Result<T>,
+    ) -> Result<T> {
+        use cmux_tui_util::retry::{Attempt, Patience};
+        Patience::new("a fork of this chat to be saved", FORK_SAVE_WAIT)
+            .quiet()
+            .spaced(std::time::Duration::from_millis(10), std::time::Duration::from_millis(200))
+            .run(|| {
+                let held = self.exclusive();
+                let nested = matches!(held, Held::Nested);
+                f().map_err(|e| {
+                    if !nested && e.is::<ForkUnsaved>() {
+                        Attempt::Retry(e)
+                    } else {
+                        Attempt::Fail(e)
+                    }
+                })
+            })
+    }
+
+    /// [`Self::reserve_reference`]'s wait for a move or delete of the chat (`fenced`) to end.
+    pub(super) fn exclusive_unfenced(&self, chat: &str) -> Result<Held<'_>> {
+        use cmux_tui_util::retry::{Attempt, Patience};
+        Patience::new("a move or delete of the chat to end", FORK_SAVE_WAIT)
+            .quiet()
+            .spaced(std::time::Duration::from_millis(10), std::time::Duration::from_millis(200))
+            .run(|| {
+                let held = self.exclusive();
+                let nested = matches!(held, Held::Nested);
+                let fenced =
+                    self.refs.read().unwrap_or_else(|e| e.into_inner()).fenced.contains_key(chat);
+                match (fenced, nested) {
+                    (false, _) => Ok(held),
+                    (true, false) => Err(Attempt::Retry(())),
+                    (true, true) => Err(Attempt::Fail(())),
+                }
+            })
+            .map_err(|()| {
+                anyhow::anyhow!("the chat is being moved or deleted, so it cannot be forked now")
+            })
+    }
+
+    pub(super) fn exclusive(&self) -> Held<'_> {
+        if HELD.with(|h| h.replace(true)) {
+            return Held::Nested;
+        }
+        #[cfg(test)]
+        if self.dropping.write_would_wait() {
+            super::super::log_sync::note(&NOTE_DROPPING_WAIT, "waits");
+        }
+        Held::Exclusive(self.dropping.write_unless_slow().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// [`Self::exclusive`] if `dropping` is free now, else None: never waits.
+    pub(super) fn try_exclusive(&self) -> Option<Held<'_>> {
+        if HELD.with(|h| h.replace(true)) {
+            return Some(Held::Nested);
+        }
+        match self.dropping.try_write() {
+            Some(guard) => Some(Held::Exclusive(guard)),
+            None => {
+                HELD.with(|h| h.set(false));
+                None
+            }
+        }
+    }
+
+    pub(super) fn events_preview_fork(
+        &self,
+        id: &str,
+        after: u64,
+        limit: usize,
+    ) -> Result<Vec<EventRecord>> {
+        let _held = self.shared();
+        let Some(r) = self.reference(id)? else {
+            return self.inner.events_preview(id, after, limit);
+        };
+        let mut out = Vec::new();
+        if after < r.through_seq && limit > 0 {
+            self.scan_preview(&r.session, after, &mut |rec| {
+                if rec.seq > r.through_seq {
+                    return false;
+                }
+                if is_history(&rec.kind) {
+                    out.push(rec);
+                }
+                out.len() < limit
+            })?;
+        }
+        if out.len() < limit {
+            out.extend(self.inner.events_preview(
+                id,
+                after.max(r.through_seq),
+                limit - out.len(),
+            )?);
+        }
+        Ok(out)
+    }
+
+    pub(super) fn scan_preview_fork(
+        &self,
+        id: &str,
+        after: u64,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        let _held = self.shared();
+        let Some(r) = self.reference(id)? else {
+            return self.inner.scan_preview(id, after, visit);
+        };
+        let mut going = true;
+        if after < r.through_seq {
+            self.scan_preview(&r.session, after, &mut |rec| {
+                if rec.seq > r.through_seq {
+                    return false;
+                }
+                if is_history(&rec.kind) {
+                    going = visit(rec);
+                }
+                going
+            })?;
+        }
+        if !going {
+            return Ok(());
+        }
+        self.inner.scan_preview(id, after.max(r.through_seq), visit)
+    }
+
+    pub(super) fn read_blob_fork(&self, id: &str, blake3_hex: &str) -> Result<String> {
+        let _held = self.shared();
+        match self.inner.read_blob(id, blake3_hex) {
+            Ok(text) => Ok(text),
+            Err(err) => match self.reference(id)? {
+                Some(r) => self.read_blob(&r.session, blake3_hex),
+                None => Err(err),
+            },
+        }
+    }
+
+    pub(super) fn hydrate_record_fork(&self, id: &str, record: &mut EventRecord) -> Result<usize> {
+        let _held = self.shared();
+        if let Some(r) = self.reference(id)?
+            && record.seq <= r.through_seq
+        {
+            return self.hydrate_record(&r.session, record);
+        }
+        self.inner.hydrate_record(id, record)
+    }
+}
+
+impl ForkView {
+    /// The inner store's `scan_back` (`indexed`: its `scan_back_indexed`).
+    fn inner_back(
+        &self,
+        read: Back,
+        id: &str,
+        after: u64,
+        before: u64,
+        skip: &dyn Fn(&[u8], &[u8]) -> bool,
+        may_match: Option<&dyn Fn(&[u8], &[u8], &[u8]) -> bool>,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        match may_match {
+            _ if read == Back::Checked => {
+                self.inner.scan_back_checked(id, after, before, skip, visit)
+            }
+            _ if read == Back::Indexed => {
+                self.inner.scan_back_indexed(id, after, before, skip, visit)
+            }
+            Some(may_match) => {
+                self.inner.scan_back_matching(id, after, before, skip, may_match, visit)
+            }
+            None => self.inner.scan_back(id, after, before, skip, visit),
+        }
+    }
+
+    /// `scan_back` (`read`: `scan_back_indexed` or `scan_back_checked`; `may_match`:
+    /// `scan_back_matching`): the fork's
+    /// own records, then its chat's history before the fork point.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn back(
+        &self,
+        id: &str,
+        after: u64,
+        before: u64,
+        skip: &dyn Fn(&[u8], &[u8]) -> bool,
+        may_match: Option<&dyn Fn(&[u8], &[u8], &[u8]) -> bool>,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+        read: Back,
+    ) -> Result<()> {
+        let _held = self.shared();
+
+        let Some(r) = self.reference(id)? else {
+            return self.inner_back(read, id, after, before, skip, may_match, visit);
+        };
+        let mut going = true;
+        if before > r.through_seq + 1 {
+            self.inner_back(
+                read,
+                id,
+                after.max(r.through_seq),
+                before,
+                skip,
+                may_match,
+                &mut |rec| {
+                    going = visit(rec);
+                    going
+                },
+            )?;
+        }
+        if !going || after >= r.through_seq {
+            return Ok(());
+        }
+        let skip_other = |dir: &[u8], kind: &[u8]| {
+            skip(dir, kind) || !HISTORY_KINDS.iter().any(|k| k.as_bytes() == kind)
+        };
+        self.back(
+            &r.session,
+            after,
+            before.min(r.through_seq + 1),
+            &skip_other,
+            may_match,
+            &mut |rec| !is_history(&rec.kind) || visit(rec),
+            read,
+        )
+    }
+}

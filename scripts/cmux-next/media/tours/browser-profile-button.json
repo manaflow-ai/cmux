@@ -1,0 +1,80 @@
+{
+  "title": "The browser toolbar's profile button for a person whose toolbar list was stored before the button existed (browser.toolbarButtons without \"profile\"): shown after the launch pass, at rest, hovered, and its menu with a second profile; needs --whole-host for the menu shot",
+  "settings": {
+    "browser": {
+      "toolbarButtons": ["media", "zoom", "downloads", "devTools"]
+    }
+  },
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "A second profile",
+      "cmux": ["browser", "profile", "create", "--name", "Work", "--color", "blue"],
+      "wait": 1,
+      "shot": false,
+      "optional": "a build without the profile CLI"
+    },
+    {
+      "title": "Browser workspace",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "newBrowserWorkspace",
+          "focus": true
+        }
+      },
+      "wait": 5,
+      "shot": {"name": "toolbar-rest"}
+    },
+    {
+      "title": "The profile button hovered",
+      "rpc": {
+        "method": "debug.pointer_hover",
+        "params": {
+          "identifier": "browser.toolbar.profile"
+        }
+      },
+      "wait": 1,
+      "shot": {"name": "toolbar-hover"},
+      "optional": "no profile button in the toolbar (the bug) or a Release build"
+    },
+    {
+      "title": "Pointer out",
+      "rpc": {
+        "method": "debug.pointer_hover",
+        "params": {}
+      },
+      "wait": 0.5,
+      "shot": false,
+      "optional": "debug.pointer_hover is DEBUG only"
+    },
+    {
+      "title": "The profile button's menu",
+      "rpc": {
+        "method": "debug.object_menu",
+        "params": {
+          "menu": "browserProfile"
+        }
+      },
+      "wait": 2,
+      "display": true,
+      "optional": "the menu shot needs --whole-host"
+    },
+    {
+      "title": "Close the menu",
+      "rpc": {
+        "method": "debug.object_menu",
+        "params": {
+          "dismiss": true
+        }
+      },
+      "wait": 1.5,
+      "shot": false,
+      "optional": "debug.object_menu is DEBUG only"
+    }
+  ]
+}

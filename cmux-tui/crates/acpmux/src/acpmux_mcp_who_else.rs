@@ -36,11 +36,6 @@ pub(super) const BRIEF_SESSIONS: usize = 12;
 /// few sessions with long file lists keep every row and lose only the length.
 const BRIEF_TIERS: [(usize, usize); 3] = [(3, 120), (1, 60), (0, 40)];
 
-/// The instruction the server gives with the tool.
-pub(super) const STEER: &str = "Before changing files another agent may be working on, or to \
-learn who owns an area, call who_else (files, topic, or nothing) instead of git log or PR \
-lists.";
-
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,

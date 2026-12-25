@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="icon_light">Claro</string>
+    <string name="icon_dark">Oscuro</string>
+    <string name="icon_mono">Mono</string>
+    <string name="icon_tinted">Teñido</string>
+    <string name="icon_tinted_dark">Teñido oscuro</string>
+    <string name="icon_clear">Transparente</string>
+    <string name="icon_clear_dark">Transparente oscuro</string>
+    <string name="icon_note">Automático usa el icono del sistema. El lanzador puede aplicar sus propias formas y colores. El cambio puede tardar un momento.</string>
+    <string name="icon_failed">No se pudo cambiar el icono. Inténtalo de nuevo.</string>
+    <string name="workspace_create_failure_title">No se pudo crear el espacio de trabajo.</string>
+    <string name="action_dismiss">Cerrar</string>
+</resources>

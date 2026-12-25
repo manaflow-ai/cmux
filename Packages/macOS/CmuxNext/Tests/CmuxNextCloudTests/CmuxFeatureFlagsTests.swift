@@ -47,7 +47,7 @@ struct CmuxFeatureFlagsTests {
         )
 
         #expect(store.bool(.onboardingPricingWall) == false)
-        #expect(store.bool(.onboardingMobileQR) == false)
+        #expect(store.bool(.onboardingMobileQR) == true)
         #expect(store.bool(.onboardingCloud) == false)
 
         let ok = await store.refresh()
@@ -127,10 +127,10 @@ struct CmuxFeatureFlagsTests {
         let store = CmuxFeatureFlagsStore(
             apiBaseURL: { nil },
             defaults: defaults,
-            environment: [CmuxFeatureFlagsStore.envOverrideKey: "\(pricingKey)=true,\(qrKey)=1"]
+            environment: [CmuxFeatureFlagsStore.envOverrideKey: "\(pricingKey)=true,\(qrKey)=0"]
         )
         #expect(store.bool(.onboardingPricingWall) == true)
-        #expect(store.bool(.onboardingMobileQR) == true)
+        #expect(store.bool(.onboardingMobileQR) == false)
         #expect(store.bool(.onboardingCloud) == false)
     }
 
@@ -317,7 +317,7 @@ struct CmuxFeatureFlagsTests {
             transport: transport
         )
 
-        #expect(store.peekString(.onboardingMobileQRURL) == "https://testflight.apple.com/join/FFa4a52f")
+        #expect(store.peekString(.onboardingMobileQRURL) == "https://apps.apple.com/us/app/cmux/id6783338052")
         #expect(await store.refresh())
         #expect(store.peekString(.onboardingMobileQRURL) == remoteURL)
         #expect(store.string(.onboardingMobileQRURL) == remoteURL)
@@ -380,8 +380,15 @@ struct CmuxFeatureFlagsTests {
         // Signed in, the event carries the session; Rust sends it as the bearer.
         token.withLock { $0 = "tok_session" }
         store.trackEvent(CmuxFlagAnalyticsEvent.onboardingStarted.rawValue)
-        for _ in 0..<200 where sent.withLock({ $0.count }) < 2 { try await Task.sleep(for: .milliseconds(10)) }
-        let event = try decode(try #require(sent.withLock { $0.count > 1 ? $0[1] : nil }))
+        // The flag read above posts its exposure from a task of its own, so the event is found by its route, not its place.
+        let sentEvent = { () throws -> [String: Any]? in
+            try sent.withLock { $0 }.map(decode).first { ($0["args"] as? [String: Any])?["route"] as? String == "events" }
+        }
+        for _ in 0..<200 {
+            if try sentEvent() != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let event = try #require(try sentEvent(), "no call to the events route")
         #expect(event["call"] as? String == "owner.flags")
         #expect(event["credential"] as? String == "tok_session")
         let eventArgs = try #require(event["args"] as? [String: Any])

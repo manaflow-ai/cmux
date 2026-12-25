@@ -1,5 +1,5 @@
 import AppKit
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 
 /// A find pill's round button: borderless, ``FindPillMetrics/buttonSize`` square, with a
 /// circular hover fill (and the accent tint while a toggle is on), the way Safari's find
@@ -44,11 +44,7 @@ final class FindPillButton: ClickableButton {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
-        tracking = area
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeInActiveApp])
     }
 
     override func mouseEntered(with event: NSEvent) { hovering = true }

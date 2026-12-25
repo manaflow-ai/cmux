@@ -94,7 +94,18 @@ extension ChromiumPageHostBridge {
             setTimeout(retry, 5);
           };
           Object.defineProperty(globalThis, "\(resolveName)", {
-            value: (seq, reply) => { const done = pending.get(seq); if (done) { pending.delete(seq); done(reply); } },
+            value: (seq, reply, last) => {
+              const call = pending.get(seq);
+              if (!call) return;
+              if (last !== undefined) {
+                (call.parts ??= []).push(reply);
+                if (!last) return;
+                try { reply = JSON.parse(call.parts.join("")); }
+                catch { reply = { t: "err", id: call.id, code: "native.invalid_reply", message: "Invalid reply" }; }
+              }
+              pending.delete(seq);
+              call.resolve(reply);
+            },
           });
           const handlers = {};
           for (const name of [\(names)]) {
@@ -108,7 +119,7 @@ extension ChromiumPageHostBridge {
                     resolve({ t: "err", id: body?.id, code: "cmux.protocol.too_large", message: "The request is too large to send." });
                     return;
                   }
-                  pending.set(seq, resolve);
+                  pending.set(seq, { resolve, id: body?.id });
                   send(text);
                 });
               },

@@ -85,6 +85,7 @@ struct TerminalFindHistoryTests {
         let harness = try TerminalFindOpenFocusTests.harness()
         defer { harness.close() }
         let terminal = harness.terminals[0], session = terminal.session
+        try #require(harness.window.makeFirstResponder(terminal.session.surfaceView), "the terminal did not take the keyboard")
         var text = ""
         for line in 0..<150 { text += line == 5 ? "line 5 needle here\r\n" : "line \(line)\r\n" }
         terminal.io.send(.output(Data(text.utf8)))

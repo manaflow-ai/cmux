@@ -1,0 +1,138 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "keepCount.next.startsTrial": {
+      "comment": "Agent pane, under the keep-running switch with no plan: what turning it on starts. {slots} and {hours} are numbers",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تشغيله يبدأ تجربة مجانية لمدة 7 أيام: {slots} قيد التشغيل المستمر، {hours} ساعات."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Uključivanjem počinje besplatna 7-dnevna proba: {slots} nastavlja raditi, {hours} sati."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Når du slår den til, starter en gratis 7-dages prøve: {slots} holdes kørende, {hours} timer."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Einschalten startet eine kostenlose 7-Tage-Probe: {slots} läuft weiter, {hours} Stunden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turning it on starts a free 7-day taste: {slots} kept running, {hours} hours."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Al activarlo empieza una prueba gratis de 7 días: {slots} sigue ejecutándose, {hours} horas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "L'activer lance un essai gratuit de 7 jours : {slots} maintenu en exécution, {hours} heures."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Attivandolo inizia una prova gratuita di 7 giorni: {slots} continua a funzionare, {hours} ore."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "オンにすると7日間の無料お試しが始まります：{slots}件を実行継続、{hours}時間。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ការបើកវាចាប់ផ្តើមការសាកល្បងឥតគិតថ្លៃ 7 ថ្ងៃ៖ {slots} បន្តដំណើរការ, {hours} ម៉ោង។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "켜면 7일 무료 체험이 시작됩니다: {slots}개 계속 실행, {hours}시간."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Når du slår den på, starter en gratis 7-dagers prøve: {slots} holdes i gang, {hours} timer."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Włączenie rozpoczyna darmowy 7-dniowy okres próbny: {slots} działa dalej, {hours} godz."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ativar começa um teste grátis de 7 dias: {slots} continua executando, {hours} horas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Включение запускает бесплатную 7-дневную пробу: {slots} продолжает работу, {hours} ч."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "การเปิดจะเริ่มทดลองใช้ฟรี 7 วัน: ทำงานต่อ {slots} รายการ, {hours} ชั่วโมง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Açmak ücretsiz 7 günlük denemeyi başlatır: {slots} sohbet çalışmaya devam eder, {hours} saat."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Увімкнення запускає безкоштовну 7-денну пробу: {slots} продовжує роботу, {hours} год."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bật lên sẽ bắt đầu 7 ngày dùng thử miễn phí: giữ chạy {slots}, {hours} giờ."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "打开后开始 7 天免费试用：{slots} 个保持运行，{hours} 小时。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "開啟後開始 7 天免費試用：{slots} 個保持執行，{hours} 小時。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

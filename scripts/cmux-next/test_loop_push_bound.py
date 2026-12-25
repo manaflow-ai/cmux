@@ -21,12 +21,10 @@ loop = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(loop)
 
 
-def alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+_process_gone_spec = importlib.util.spec_from_file_location("process_gone", HERE.parents[1] / "tests" / "process_gone.py")
+process_gone = importlib.util.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
 
 
 class RunGroup(unittest.TestCase):
@@ -40,11 +38,7 @@ class RunGroup(unittest.TestCase):
                 loop.run_group(["/bin/sh", "-c", script], timeout=1)
             self.assertLess(time.monotonic() - t0, 10)
             pid = int(pidfile.read_text())
-            for _ in range(50):
-                if not alive(pid):
-                    break
-                time.sleep(0.05)
-            self.assertFalse(alive(pid), "the grandchild outlived the timeout")
+            self.assertTrue(process_gone.died(pid, within=2.5), "the grandchild outlived the timeout")
 
     def test_output_and_stdin_pass_through(self):
         got = loop.run_group(["/bin/cat"], timeout=10, stdin="abc\n")

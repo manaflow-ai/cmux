@@ -243,7 +243,15 @@ checkout_commit() {
 install_app() {
   local res="$1/Contents/Resources" commit="${2:-}"
   [[ -n "$commit" || -f "$1/Contents/Info.plist" ]] || commit=unknown
-  [[ -n "$commit" ]] || commit="$(/usr/libexec/PlistBuddy -c "Print CMUXCommit" "$1/Contents/Info.plist" 2>/dev/null || echo unknown)"
+  [[ -n "$commit" ]] || commit="$(python3 -I -c '
+import plistlib, sys
+try:
+    with open(sys.argv[1], "rb") as f:
+        val = plistlib.load(f).get("CMUXCommit")
+    print(val if val else "unknown")
+except Exception:
+    print("unknown")
+' "$1/Contents/Info.plist" 2>/dev/null || echo unknown)"
   install_dirs "$res/CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane" \
     "$res/CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages" "$res/markdown-viewer/webviews-app" "$commit"
 }
@@ -489,13 +497,26 @@ server_apps() {
   elif [[ -n "${CMUX_BUNDLE_ID:-}" ]]; then
     ids=("$CMUX_BUNDLE_ID")
   else
+    local apps=()
     while IFS= read -r app; do
-      [[ -f "$app/Contents/Info.plist" ]] || continue
-      id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null || true)"
-      [[ -n "$id" ]] && ids+=("$id")
+      [[ -f "$app/Contents/Info.plist" ]] && apps+=("$app/Contents/Info.plist")
     done < <(target_apps)
+    python3 -I -c '
+import json, plistlib, sys
+out = []
+for p in sys.argv[1:]:
+    try:
+        with open(p, "rb") as f:
+            bid = plistlib.load(f).get("CFBundleIdentifier")
+        if isinstance(bid, str) and bid.strip():
+            out.append(bid.strip())
+    except Exception:
+        pass
+print(json.dumps(out))
+' ${apps[@]+"${apps[@]}"}
+    return 0
   fi
-  python3 -c 'import json,sys; print(json.dumps([i.strip() for i in sys.argv[1:] if i.strip()]))' ${ids[@]+"${ids[@]}"}
+  python3 -I -c 'import json,sys; print(json.dumps([i.strip() for i in sys.argv[1:] if i.strip()]))' ${ids[@]+"${ids[@]}"}
 }
 
 # The first lines of `status`: what the app loads its web UI from right now, and why, in the order
@@ -678,6 +699,56 @@ say(source, why)
 PY
 }
 
+# Bounded outside calls for `status`. It hung 5 minutes on a fleet Mac in `cmux settings get`: the
+# `cmux` on PATH was a Classic app's CLI that never got past exec (stuck at _dyld_start in the
+# launch check of a quarantined app), and a `timeout` around this script left that child running.
+#
+# $1 and every process under it, its own children found by parent (pgrep -P), never by name.
+# SIGKILL: these are this script's own children. $1 stops first, so it starts no new child.
+stop_tree() {
+  local kids kid
+  kids="$(pgrep -P "$1" 2>/dev/null || true)"
+  kill -9 "$1" 2>/dev/null || true
+  for kid in $kids; do stop_tree "$kid"; done
+}
+
+# Runs the command after $1 (seconds) and $2 (what it waits on) and prints its stdout. Past the
+# bound it stops the command's process tree, says on stderr what it waited on and how that
+# process stood, and returns 124.
+bounded() {
+  local secs="$1" what="$2" out pid end rc=0 stood
+  shift 2
+  out="$(mktemp "${TMPDIR:-/tmp}/web-overlay-call.XXXXXX")"
+  "$@" >"$out" 2>/dev/null </dev/null &
+  pid=$!
+  end=$((SECONDS + secs))
+  while kill -0 "$pid" 2>/dev/null; do
+    if ((SECONDS >= end)); then
+      stood="$(ps -o stat=,etime=,command= -p "$pid" 2>/dev/null | cut -c1-160 || true)"
+      echo "web-overlay.sh: gave up after ${secs}s waiting on $what (pid $pid: ${stood:-gone})" >&2
+      stop_tree "$pid"
+      wait "$pid" 2>/dev/null || true
+      rm -f "$out"
+      return 124
+    fi
+    sleep 0.1
+  done
+  wait "$pid" || rc=$?
+  cat "$out"
+  rm -f "$out"
+  return "$rc"
+}
+
+# The CLI that answers for the app `status` describes: the first installed target app's own, else
+# the `cmux` on PATH. A Classic app's CLI there knows no NEXT setting (and was the one that hung).
+setting_cli() {
+  local app
+  while IFS= read -r app; do
+    [[ -x "$app/Contents/Resources/bin/cmux" ]] && { echo "$app/Contents/Resources/bin/cmux"; return 0; }
+  done < <(target_apps)
+  command -v cmux 2>/dev/null || true
+}
+
 cmd="${1:-}"; [[ -n "$cmd" ]] || usage 1; shift
 case "$cmd" in
   server)
@@ -779,7 +850,7 @@ PY
     # The dev server runs the head's own code (its Vite config and dev-server plugins) on this Mac.
     # A branch of the repo needs push access; a fork's head is anyone's code, so it needs --fork
     # after reading it.
-    if [[ -z "$fork" ]] && ! git -C "$repo" ls-remote --heads "$remote" | awk '{print $1}' | grep -qx "$head"; then
+    if [[ -z "$fork" ]] && ! git -C "$repo" ls-remote --heads "$remote" | awk -v head="$head" '$1 == head { n++ } END { exit !n }'; then
       echo "#$pr's head $head is not on a branch of $remote (a fork?): its dev server would run its code here." >&2
       echo "Read its webviews/ changes, then run \`web-overlay.sh follow $pr --fork\`." >&2
       exit 1
@@ -882,15 +953,41 @@ PY
     ;;
   status)
     # First the answer (what the app loads its web UI from, and why), then the details.
+    # A hard deadline for all of it (CMUX_WEB_OVERLAY_STATUS_DEADLINE_S): past it, status says the
+    # step it was waiting on, stops that step's processes and exits 124; it never hangs a caller.
+    deadline="${CMUX_WEB_OVERLAY_STATUS_DEADLINE_S:-30}"
+    step_file="$(mktemp "${TMPDIR:-/tmp}/web-overlay-status.XXXXXX")"
+    step() { printf '%s\n' "$1" >"$step_file"; }
+    step "start"
+    main=$$
+    trap 'exit 124' USR1
+    (
+      sleep "$deadline"
+      echo "web-overlay.sh status: no answer in ${deadline}s; it was waiting on: $(cat "$step_file" 2>/dev/null)" >&2
+      # The stuck step's processes first, then the signal: bash runs the USR1 trap once its
+      # foreground child is gone, and that trap's exit stops this watchdog.
+      me="$(cat "$step_file.watchdog" 2>/dev/null)"  # this watchdog's pid, which the main shell wrote
+      for child in $(pgrep -P "$main" 2>/dev/null); do
+        [[ "$child" == "$me" ]] || stop_tree "$child"
+      done
+      kill -USR1 "$main" 2>/dev/null || true
+    ) >/dev/null &
+    watchdog=$!
+    echo "$watchdog" >"$step_file.watchdog"
+    trap 'stop_tree "$watchdog"; rm -f "$step_file" "$step_file.watchdog"' EXIT
     # `cmux live status` reads the setting itself, from the app it was pointed at (--app-socket),
-    # and passes it in CMUX_LIVE_WEB_RELOAD; run by hand, this asks the `cmux` on PATH.
+    # and passes it in CMUX_LIVE_WEB_RELOAD; run by hand, this asks the target app's CLI.
     setting="${CMUX_LIVE_WEB_RELOAD:-}"
     if [[ -z "$setting" ]]; then
       setting=unknown
-      if command -v cmux >/dev/null 2>&1; then
-        setting="$(cmux settings get updates.liveWebReload 2>/dev/null || echo unknown)"
+      cli="$(setting_cli)"
+      if [[ -n "$cli" ]]; then
+        step "\`$cli settings get updates.liveWebReload\`"
+        setting="$(bounded "${CMUX_WEB_OVERLAY_SETTING_TIMEOUT_S:-8}" "\`$cli settings get updates.liveWebReload\`" \
+          "$cli" settings get updates.liveWebReload || echo unknown)"
       fi
     fi
+    step "the dev server's answer (explain)"
     explain "$setting" "$(live_pid dev-server)"
     echo
     for name in dev-server tunnel; do
@@ -906,6 +1003,7 @@ PY
     # CMUX_WEB_OVERLAY_APP names the app; else the installed NEXT builds.
     while IFS= read -r app; do
       [[ -f "$overlay/manifest.json" && -d "$app" ]] || continue
+      step "the web ABI check of $app"
       python3 - "$overlay/manifest.json" "$app" "$APP_ABI" <<'PY'
 import json, sys
 manifest, app, app_abi = sys.argv[1], sys.argv[2], sys.argv[3]

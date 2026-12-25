@@ -43,7 +43,7 @@ __pycache__/
 zig-out/
 
 # Node
-node_modules/
+node_modules
 .next/
 
 # Test outputs

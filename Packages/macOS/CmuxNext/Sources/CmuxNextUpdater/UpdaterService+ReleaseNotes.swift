@@ -1,5 +1,5 @@
 import CmuxUpdater
-public import Foundation
+import Foundation
 
 extension UpdaterService {
     /// This build's signed release notes (next to its feed, or the test feed),

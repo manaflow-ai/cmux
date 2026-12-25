@@ -22,6 +22,12 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 
+#[path = "home_fs_cow.rs"]
+mod cow;
+#[path = "home_fs_synced.rs"]
+mod synced;
+pub(crate) use synced::write_synced;
+
 /// `std::fs::OpenOptions`, with `mode` and `custom_flags` as on Unix (ignored elsewhere).
 #[derive(Clone, Debug)]
 pub(crate) struct OpenOptions {
@@ -737,30 +743,7 @@ fn open_private(path: &Path, truncate: bool) -> io::Result<File> {
 /// permissions ([`replace_with`]: made 0600 at most, given `from`'s mode before any byte goes
 /// in); the bytes copied. A failed copy leaves `to` as it was and no partial copy behind.
 pub(crate) fn copy(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<u64> {
-    let mut source = OpenOptions::new().read(true).mode(0o600).open(from)?;
-    let permissions = source.metadata()?.permissions();
-    #[cfg(unix)]
-    let mode = {
-        use std::os::unix::fs::PermissionsExt as _;
-        permissions.mode() & PERMISSION_BITS
-    };
-    #[cfg(not(unix))]
-    let mode = 0o600;
-    replace_with(to.as_ref(), mode, |target, tmp| {
-        use std::io::{Read as _, Write as _};
-        // The first block, then the rest: a test fails the copy in between.
-        let mut block = vec![0; 64 << 10];
-        let first = source.read(&mut block)?;
-        block.truncate(first);
-        target.write_all(&block)?;
-        #[cfg(test)]
-        crate::config::seams::mid_write(tmp)?;
-        let _ = tmp;
-        let rest = io::copy(&mut source, target)?;
-        #[cfg(not(unix))]
-        target.set_permissions(permissions)?;
-        Ok((first as u64).saturating_add(rest))
-    })
+    cow::copy(from.as_ref(), to.as_ref())
 }
 
 /// `std::fs::set_permissions(path, permissions)`.
@@ -787,16 +770,6 @@ pub(crate) fn set_permissions(
 #[cfg(unix)]
 pub(crate) fn symlink(original: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
     unix::symlink(original.as_ref(), link.as_ref())
-}
-
-/// `std::fs::write(path, bytes)`, then synced: a copy written aside before a rename puts it in
-/// place. Made 0600 (an existing file narrowed to the owner's bits) before any byte goes in
-/// ([`open_private`]).
-pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write as _;
-    let mut file = open_private(path, true)?;
-    file.write_all(bytes)?;
-    file.sync_all()
 }
 
 /// Syncs the folder `dir` itself (a rename in it is durable once it is synced).
@@ -876,11 +849,11 @@ mod unix {
     /// A name in an open folder (`dir`), or a path (`dir` `None`: `AT_FDCWD`).
     pub(super) struct At {
         dir: Option<OwnedFd>,
-        name: CString,
+        pub(super) name: CString,
     }
 
     impl At {
-        fn dirfd(&self) -> libc::c_int {
+        pub(super) fn dirfd(&self) -> libc::c_int {
             self.dir.as_ref().map_or(libc::AT_FDCWD, |dir| dir.as_raw_fd())
         }
     }

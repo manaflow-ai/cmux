@@ -10,6 +10,7 @@ import {
   type GrantRow,
   type ScopeRisk,
 } from "./types";
+import { intl } from "../../ui/intl";
 
 export const RiskLabel: Record<ScopeRisk, string> = {
   standard: "store.risk.standard",
@@ -140,13 +141,42 @@ export function parseRoute(hash: string): StoreRoute {
  * Every whitespace-separated word must appear in id, name, description, publisher, categories or
  * keywords (Swift `AppStoreListing.matches`), case insensitive.
  */
+const SEARCH_SPLIT_RE = /\s+/;
+const appSearchBlobCache = new WeakMap<CatalogApp, string>();
+
+function parseQueryWords(query: string): string[] {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+  return trimmed.toLowerCase().split(SEARCH_SPLIT_RE);
+}
+
+function appSearchBlob(app: CatalogApp): string {
+  let blob = appSearchBlobCache.get(app);
+  if (blob !== undefined) return blob;
+  const parts: string[] = [app.id, app.name, app.description, app.publisher];
+  const cats = app.categories;
+  for (let i = 0; i < cats.length; i += 1) parts.push(cats[i]!);
+  const kws = app.keywords;
+  if (kws) {
+    for (let i = 0; i < kws.length; i += 1) parts.push(kws[i]!);
+  }
+  // Query words contain no whitespace, so joining with "\n" never creates cross-field matches.
+  blob = parts.join("\n").toLowerCase();
+  appSearchBlobCache.set(app, blob);
+  return blob;
+}
+
+function matchesWords(app: CatalogApp, words: readonly string[]): boolean {
+  if (words.length === 0) return true;
+  const blob = appSearchBlob(app);
+  for (let i = 0; i < words.length; i += 1) {
+    if (!blob.includes(words[i]!)) return false;
+  }
+  return true;
+}
+
 export function matches(app: CatalogApp, query: string): boolean {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return true;
-  const haystack = [app.id, app.name, app.description, app.publisher, ...app.categories, ...(app.keywords ?? [])]
-    .join(" ")
-    .toLowerCase();
-  return words.every((word) => haystack.includes(word));
+  return matchesWords(app, parseQueryWords(query));
 }
 
 /**
@@ -180,13 +210,20 @@ export function filterApps(
   category: string | undefined,
   shelf: DiscoverShelf = "store",
 ): CatalogApp[] {
-  return apps.filter(
-    (app) =>
+  const words = parseQueryWords(query);
+  const out: CatalogApp[] = [];
+  for (let i = 0; i < apps.length; i += 1) {
+    const app = apps[i]!;
+    if (
       onShelf(app, shelf) &&
       presentable(app, shelf) &&
       (!category || app.categories.includes(category)) &&
-      matches(app, query),
-  );
+      matchesWords(app, words)
+    ) {
+      out.push(app);
+    }
+  }
+  return out;
 }
 
 /**
@@ -196,27 +233,49 @@ export function filterApps(
  */
 export function keepUnchangedApps(previous: readonly CatalogApp[], next: readonly CatalogApp[]): CatalogApp[] {
   if (previous.length === 0) return next as CatalogApp[];
-  const held = new Map(previous.map((app) => [app.id, app]));
-  return next.map((app) => {
+  const held = new Map<string, CatalogApp>();
+  for (let i = 0; i < previous.length; i += 1) {
+    const app = previous[i]!;
+    held.set(app.id, app);
+  }
+  const out: CatalogApp[] = [];
+  for (let i = 0; i < next.length; i += 1) {
+    const app = next[i]!;
     const old = held.get(app.id);
-    return old && sameApp(old, app) ? old : app;
-  });
+    out.push(old && sameApp(old, app) ? old : app);
+  }
+  return out;
 }
 
 function sameApp(a: CatalogApp, b: CatalogApp): boolean {
-  const keys = Object.keys(a) as (keyof CatalogApp)[];
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every((key) => {
-    const x = a[key];
-    const y = b[key];
-    if (x === y) return true;
-    if (Array.isArray(x) && Array.isArray(y)) return x.length === y.length && x.every((item, i) => item === y[i]);
+  if (a === b) return true;
+  let aCount = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key)) continue;
+    aCount += 1;
+    const k = key as keyof CatalogApp;
+    const x = a[k];
+    const y = b[k];
+    if (x === y) continue;
+    if (Array.isArray(x) && Array.isArray(y)) {
+      if (x.length !== y.length) return false;
+      for (let i = 0; i < x.length; i += 1) {
+        if (x[i] !== y[i]) return false;
+      }
+      continue;
+    }
     if (key === "icon" && x && y && typeof x === "object" && typeof y === "object") {
-      const [p, q] = [x as AppIconRef, y as AppIconRef];
-      return p.path === q.path && p.asset === q.asset && p.symbol === q.symbol;
+      const p = x as AppIconRef;
+      const q = y as AppIconRef;
+      if (p.path === q.path && p.asset === q.asset && p.symbol === q.symbol) continue;
     }
     return false;
-  });
+  }
+  let bCount = 0;
+  for (const key in b) {
+    if (Object.hasOwn(b, key)) bCount += 1;
+  }
+  return aCount === bCount;
 }
 
 /** Discover's catalog grid: a card is at least this wide, and cards and rows are this far apart
@@ -249,10 +308,23 @@ export function catalogRows(apps: readonly CatalogApp[], columns: number, previo
   const rowOf = new Map<string, number>();
   for (let start = 0; start < apps.length; start += columns) {
     const index = rows.length;
-    const fresh = apps.slice(start, start + columns);
-    const old = previous ? previous.rows[previous.rowOf.get(fresh[0]!.id) ?? -1] : undefined;
-    rows.push(old && old.length === fresh.length && old.every((app, i) => app === fresh[i]) ? old : fresh);
-    for (const app of fresh) rowOf.set(app.id, index);
+    const end = Math.min(start + columns, apps.length);
+    const len = end - start;
+    const first = apps[start]!;
+    const oldIdx = previous?.rowOf.get(first.id);
+    const old = oldIdx !== undefined ? previous!.rows[oldIdx] : undefined;
+    let same = old !== undefined && old.length === len;
+    if (same) {
+      for (let i = 0; i < len; i += 1) {
+        if (old![i] !== apps[start + i]) {
+          same = false;
+          break;
+        }
+      }
+    }
+    const row = same ? old! : apps.slice(start, end);
+    rows.push(row);
+    for (let i = 0; i < len; i += 1) rowOf.set(row[i]!.id, index);
   }
   return { rows, rowOf };
 }
@@ -270,17 +342,26 @@ export function categories(apps: readonly CatalogApp[], shelf: DiscoverShelf = "
  * owner sends no ranking, and its install counts are all 0 today).
  */
 const FEATURED_FIRST = ["cmux/cloud", "cmux/coderouter"];
+const FEATURED_RANK = new Map<string, number>(FEATURED_FIRST.map((id, idx) => [id, idx]));
 
 /** The first-party apps Discover features: the curated ones first, then most installed, then by name. */
 export function featuredApps(apps: readonly CatalogApp[], count: number): CatalogApp[] {
-  const rank = (app: CatalogApp) => {
-    const at = FEATURED_FIRST.indexOf(app.id);
-    return at < 0 ? FEATURED_FIRST.length : at;
-  };
-  return apps
-    .filter((app) => app.tier === "first-party")
-    .sort((a, b) => rank(a) - rank(b) || b.install_count - a.install_count || a.name.localeCompare(b.name))
-    .slice(0, count);
+  const firstParty: CatalogApp[] = [];
+  for (let i = 0; i < apps.length; i += 1) {
+    const app = apps[i]!;
+    if (app.tier === "first-party") firstParty.push(app);
+  }
+  if (firstParty.length > 1) {
+    const fallback = FEATURED_FIRST.length;
+    const collator = intl.Collator();
+    firstParty.sort(
+      (a, b) =>
+        (FEATURED_RANK.get(a.id) ?? fallback) - (FEATURED_RANK.get(b.id) ?? fallback) ||
+        b.install_count - a.install_count ||
+        collator.compare(a.name, b.name),
+    );
+  }
+  return firstParty.slice(0, count);
 }
 
 /** A listing's one line: its tagline, else its description (clamped where it shows). */

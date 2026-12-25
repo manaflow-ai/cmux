@@ -178,7 +178,10 @@ test("a reply to a live chat another app runs is sent at once and then answered"
     await settle(() =>
       Boolean(
         now().rows?.some(
-          (row) => row.text === "reply from the pane" && row.delivery?.promptId === "reply-1" && row.delivery.state === "sending",
+          (row) =>
+            row.text === "reply from the pane" &&
+            row.delivery?.promptId === "reply-1" &&
+            row.delivery.state === "sending",
         ),
       ),
     );

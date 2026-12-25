@@ -799,6 +799,7 @@ if [[ -z "$from_archive" && $unsigned == 1 ]]; then
   "$script_dir/stable-assets-car.sh" "$archived_app" "$cache/assets-car" \
     "config=$config" \
     "icon=$(git -C "$repo" rev-parse "$sha:AppIcon.icon" 2>/dev/null)" \
+    "alternates=$(git -C "$repo" rev-parse "$sha:cmux-next-ios/AppIcons" 2>/dev/null)" \
     "catalog=$(git -C "$repo" rev-parse "$sha:cmux-next-ios/App/Assets.xcassets" 2>/dev/null)" \
     "settings=$(grep -E 'ASSETCATALOG|DEPLOYMENT_TARGET|DEVICE_FAMILY|^    iOS:' <<<"$project_yml" | shasum -a 256)" \
     | tee -a "$out/logs/assets-car.log" || true

@@ -24,6 +24,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 DISPATCH_ONLY = {"workflow_dispatch", "workflow_call"}
@@ -62,7 +69,7 @@ UNREGISTERED = frozenset({
 
 
 def triggers(path: Path) -> dict:
-    workflow = yaml.safe_load(path.read_text()) or {}
+    workflow = _safe_load_yaml(path.read_text()) or {}
     on = workflow.get("on", workflow.get(True))
     if isinstance(on, str):
         return {on: None}

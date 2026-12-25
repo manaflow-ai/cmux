@@ -144,11 +144,12 @@ pub fn move_offers_on() -> bool {
     cfg!(test) || crate::session_manifest::on()
 }
 
-/// Whether a move may offer `name`: one a chat secret may have, and never a login's (a login
-/// goes as the finish's credential, `agent_credentials::NAMES`).
+/// Whether a move may offer `name`: one a chat secret may have, and never a provider login or
+/// auth credential (`agent_credentials::NAMES` or `agent_credentials::UNSET`).
 pub fn offerable(name: &str) -> bool {
     crate::login_env::machine_env_name_allowed(name)
         && !crate::agent_credentials::NAMES.contains(&name)
+        && !crate::agent_credentials::UNSET.contains(&name)
 }
 
 /// Values a move offers. Its `Debug` prints names only, so no log or panic shows a value.
@@ -269,13 +270,27 @@ fn values(session: &str) -> Vec<(String, Zeroizing<String>)> {
         .unwrap_or_default()
 }
 
-/// Gives the chat's own live secrets to the agent `cmd` starts for `session`; nothing for a
-/// command that is no session's.
-pub(crate) fn apply(cmd: &mut tokio::process::Command, session: Option<&str>) {
-    let Some(session) = session else { return };
-    for (name, value) in values(session) {
+/// Resolve and validate one snapshot. A concurrent secret update
+/// applies on the next launch, never between checking and applying.
+pub(crate) fn apply_checked(
+    cmd: &mut tokio::process::Command,
+    session: Option<&str>,
+    chief: Option<&crate::config::HarnessProfile>,
+) -> anyhow::Result<()> {
+    let Some(session) = session else { return Ok(()) };
+    let secrets = values(session);
+    if let Some(profile) = chief
+        && profile.env.contains_key(crate::config::chief_builtins::cloud::OWNER_MODEL)
+        && secrets.iter().any(|(k, _)| crate::config::chief_builtins::cloud::reserved_model_key(k))
+    {
+        anyhow::bail!(
+            "Chief cmux models cannot combine app authentication with provider overrides in chat secrets"
+        );
+    }
+    for (name, value) in secrets {
         cmd.env(name, value.as_str());
     }
+    Ok(())
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

@@ -17,9 +17,12 @@ public struct MacWorkspaceGroup: Identifiable, Hashable, Sendable, Codable {
     /// A pinned (saved) group stays, folded, when its workspaces close (`pinned`); nil from an
     /// older Mac or an older cache.
     public var isPinned: Bool?
+    /// Archived in the Mac's sidebar document (the group's own mark or a parent's): the Mac draws
+    /// its header dimmed. Nil from a Mac without the document or an older cache.
+    public var isArchived: Bool?
 
     public init(id: String, name: String, color: String? = nil, isCollapsed: Bool = false, index: Int = 0,
-                topIndex: Int? = nil, room: String? = nil, isPinned: Bool? = nil) {
+                topIndex: Int? = nil, room: String? = nil, isPinned: Bool? = nil, isArchived: Bool? = nil) {
         self.id = id
         self.name = name
         self.color = color
@@ -28,6 +31,7 @@ public struct MacWorkspaceGroup: Identifiable, Hashable, Sendable, Codable {
         self.topIndex = topIndex
         self.room = room
         self.isPinned = isPinned
+        self.isArchived = isArchived
     }
 
     /// The name, else "Unnamed Group" (the Mac's `unnamedGroup`).

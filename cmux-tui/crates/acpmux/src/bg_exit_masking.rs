@@ -14,6 +14,9 @@
 //!   command left of a pipe and no `set -o pipefail` (or `set -euo pipefail`, `bash -o pipefail`)
 //!   before it: its exit is the last stage's.
 //!
+//! A fourth shape: an earlier list ends on `&` and runs a real command, the last list is in the
+//! foreground and no `wait` is there: the task ends with the foreground command, not the job.
+//!
 //! `bash -c '...'` / `sh -c "..."` as the last command is read again: its payload's shape is the
 //! command's, with the options before `-c` (`-e`, `-o pipefail`, `-euo pipefail`) as its start.
 //!
@@ -72,6 +75,18 @@ fn check_from(command: &str, mut st: State, depth: usize) -> Option<String> {
     let (final_list, earlier) = lists.split_last()?;
     if final_list.background {
         return None;
+    }
+    // `long-wait ... > log 2>&1 &\nsleep 90; tail -5 log` (2026-12-15): the
+    // task is the foreground shell, so it ends 0 at the `tail` while the wait it started runs on
+    // with its output in the log, and nothing it later prints or exits reaches the task.
+    if earlier.iter().any(|l| l.background && l.runs_real())
+        && !lists.iter().any(|l| l.chain.iter().flatten().any(|c| c.name() == Some("wait")))
+    {
+        return Some(
+            "a job backgrounded with & is not the task: the task ends with the last foreground \
+             command, exit 0 whatever the job does; drop the & (the task is already background)"
+                .to_owned(),
+        );
     }
     let mut hidden_real = false;
     for list in earlier {

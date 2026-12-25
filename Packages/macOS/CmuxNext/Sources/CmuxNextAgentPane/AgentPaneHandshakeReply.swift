@@ -13,7 +13,7 @@ enum AgentPaneHandshakeReply {
             model.sessionInfo.pageLoaded()
             model.setToastAvoidance(nil)
             model.hostGlass.pageLoaded()
-            model.setTabRowTools([])
+            model.setTabRowTools([], published: false)
         }
         model.setCheckpointAvailable(false)
         model.pageCommands = []
@@ -84,38 +84,29 @@ enum AgentPaneHandshakeReply {
                 step("repository")
             }
             AgentPaneLaunchTimings.shared.mark("agent_pane.handshake_github")
-            // A subagent's pane stays its subagent's: a fresh page opens on the one the last page showed.
-            let chat = model.sessionId ?? handshake.sessionId
-            if let opened = AgentPaneShownSubagent(reveal: model.pendingRevealTurn, session: chat) { model.shownSubagent = opened }
-            if request == .ready { handshake.subagentPane = model.shownSubagent?.subagent(of: chat) }
-            handshake.revealTurn = model.pendingRevealTurn
-            model.pendingRevealTurn = nil
-            if let chat,
-               let toneSubagent = AgentPaneShownSubagent(reveal: handshake.revealTurn, session: chat)?.subagent ?? handshake.subagentPane {
-                handshake.subagentTone = SubagentTabTitles.shared.tone(of: toneSubagent, of: chat)
-            }
             // Only a fresh page reads it; a reconnect keeps it for the page's own ready.
             if request == .ready {
-                // Where this tab left the chat rides on the reply, as on an adopt event
-                // (AgentPaneView+SessionAdopt): the page asked for it before it connected to acpmux.
-                // The tab's key as it is now, which is what the page's own ask would be answered by.
                 handshake.place = AgentPaneHandshake.Place(session: handshake.sessionId, tab: model.tabKey(), in: AgentPaneScrollAnchors.shared)
-                // At launch the last quit's state may still be read (AgentPaneRelaunchWake.hand): wait for it here.
                 if model.pendingWake == nil, let source = model.wakeSource { model.pendingWake = await source() }
                 AgentPaneLaunchTimings.shared.mark("agent_pane.handshake_wake")
                 model.wakeSource = nil
                 step("wake")
                 handshake.wake = model.pendingWake
-                // The page opens on the wake's subagent (when no reveal opens another): the next page built does too.
-                if AgentPaneShownSubagent(reveal: handshake.revealTurn, session: chat) == nil,
-                   let woken = AgentPaneShownSubagent(subagent: model.pendingWake?.subagentPane, session: chat) {
-                    model.shownSubagent = woken
-                    if handshake.subagentTone == nil {
-                        handshake.subagentTone = SubagentTabTitles.shared.tone(of: woken.subagent, of: woken.session)
-                    }
-                }
                 (model.handedWake, model.pendingWake) = (model.pendingWake, nil)
                 model.openWaits.ran(.handshake)
+            }
+            // Read pending reveals after the last `await` so in-flight reveals ride on this handshake.
+            let chat = model.sessionId ?? handshake.sessionId
+            if let opened = AgentPaneShownSubagent(reveal: model.pendingRevealTurn, session: chat) { model.shownSubagent = opened }
+            if request == .ready { handshake.subagentPane = model.shownSubagent?.subagent(of: chat) }
+            (handshake.revealTurn, model.pendingRevealTurn) = (model.pendingRevealTurn, nil)
+            if let chat, let toneSubagent = AgentPaneShownSubagent(reveal: handshake.revealTurn, session: chat)?.subagent ?? handshake.subagentPane {
+                handshake.subagentTone = SubagentTabTitles.shared.tone(of: toneSubagent, of: chat)
+            }
+            if request == .ready, AgentPaneShownSubagent(reveal: handshake.revealTurn, session: chat) == nil,
+               let woken = AgentPaneShownSubagent(subagent: handshake.wake?.subagentPane, session: chat) {
+                model.shownSubagent = woken
+                handshake.subagentTone = handshake.subagentTone ?? SubagentTabTitles.shared.tone(of: woken.subagent, of: woken.session)
             }
             model.hasHandshake = true
             // A handshake starts a connection: the page says when its client is ready (`pane.clientReady`).
@@ -124,6 +115,7 @@ enum AgentPaneHandshakeReply {
             // A filled-in folder stays the workspace's, no root of its own (cx-9aps).
             if let cwd = handshake.cwd, !filled { model.handshakeCwd = cwd }
             if let session = handshake.sessionId { model.transport.sessions.add(session) }
+            if let peer = handshake.peer, !peer.isEmpty { model.remotePeer = peer }
             if handshake.connection?.remote != nil || handshake.peer != nil { model.remoteChat = true }
             // The connection stays here; the reply never encodes it.
             model.pendingConnection = handshake.connection

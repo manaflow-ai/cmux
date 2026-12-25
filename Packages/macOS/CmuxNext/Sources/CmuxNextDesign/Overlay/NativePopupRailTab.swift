@@ -19,7 +19,7 @@ final class NativePopupRailTab: NSView {
     var isHighlighted = false { didSet { if oldValue != isHighlighted { restyle() } } }
     /// The symbols row's accent bar under the checked mark. A column's rail and the search row's
     /// accessory draw only the wash.
-    var showsAccentBar = true { didSet { needsDisplay = true } }
+    var showsAccentBar = true { didSet { if showsAccentBar != oldValue { needsDisplay = true } } }
     var isEnabled: Bool { row.disabled != true }
     var isSelected: Bool { row.checked == true }
 
@@ -205,10 +205,7 @@ final class NativePopupRailTab: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeAlways])
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -238,7 +235,7 @@ final class NativePopupRailTab: NSView {
 @MainActor
 final class NativePopupMonogram: NSView {
     let label: ThemedLabel
-    var ink: ThemeInk = .secondary { didSet { label.ink = ink; needsDisplay = true } }
+    var ink: ThemeInk = .secondary { didSet { guard ink != oldValue else { return }; label.ink = ink; needsDisplay = true } }
 
     init(text: String) {
         label = ThemedLabel(labelWithString: text)

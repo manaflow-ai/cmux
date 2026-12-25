@@ -132,10 +132,7 @@ public final class SidebarRailView: NSView {
 
     override public func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        trackingArea = area
+        keepVisibleRectTrackingArea(&trackingArea, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways])
     }
 
     override public func mouseMoved(with event: NSEvent) { pointer(event) }

@@ -1,0 +1,19 @@
+{
+  "id": "chief-top-taps-read-one-page",
+  "title": "Taps on the status bar in quick succession over Chief's conversation read no page above one that is still being measured or held: the window stays within its cap and the app keeps answering",
+  "source": ["regression:85892"],
+  "kit": [],
+  "ui": ["ChiefTopTapStormUITests"],
+  "swift": [],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationStore.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationHistoryPrefetch.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationLiveChangeGate.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationPageLanding.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationScrollToTop.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Bench.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/Bench/**",
+    "cmux-next-ios/UITests/ChiefBenchUITests.swift"
+  ]
+}

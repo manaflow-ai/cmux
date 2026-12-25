@@ -165,8 +165,8 @@ fn show_cursor_off_from_the_start_draws_nothing() {
 
 #[test]
 fn disabling_cursor_cannot_overtake_an_admitted_move() {
-    use std::sync::mpsc;
     use std::sync::TryLockError;
+    use std::sync::mpsc;
 
     struct BlockingSink {
         entered: mpsc::Sender<()>,

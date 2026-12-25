@@ -31,7 +31,7 @@ on:
         type: string
       # Set only when pr_runner is persistent with a root count and machines
       # beyond its root runners: the pool's side label
-      # (glaeda-side-<class>-xcode-<version>). The macOS tests take it in
+      # (pr_runner_pool.py side label). The macOS tests take it in
       # place of pr_runner, so they never hold a mini's root runner.
       pr_side_runner:
         required: false
@@ -116,7 +116,7 @@ jobs:
       # there (see cmux-tui.yml).
       - name: Go cache key
         id: go-cache
-        if: ${{ !contains(runner.name, '-glaeda') }}
+        if: ${{ !(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) }}
         run: |
           set -euo pipefail
           {
@@ -185,7 +185,7 @@ jobs:
       # The same Go caches as remote-daemon-tests (see there), keyed per OS and arch.
       - name: Go cache key
         id: go-cache
-        if: ${{ !contains(runner.name, '-glaeda') }}
+        if: ${{ !(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) }}
         run: |
           set -euo pipefail
           {

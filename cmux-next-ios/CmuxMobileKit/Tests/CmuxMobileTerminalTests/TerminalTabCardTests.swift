@@ -20,15 +20,40 @@ import UIKit
     }
 }
 
-/// Verifier D5 (round 3, T-TABS-02): a tab not opened in this launch showed a
-/// black card with only a cursor for minutes with the link up: its saved
-/// frame from an earlier launch was a blank screen. Its card shows the Mac's
-/// screen as text (`read-screen`) once fetched; a live page's own snapshot
-/// still wins once the tab was opened.
+/// A card is the tab as it would open (2026-12-15): a frame of the page, drawn by this
+/// phone in the terminal's font and colours, wins over the Mac's screen as text (one colour, the
+/// Mac's width), which showed a kept frame dimmed and then replaced it. The text only fills a
+/// card with no frame at all (verifier D5: such a card was a placeholder for minutes). A blank
+/// frame is never kept (`TerminalFrameKeep`), so a kept frame is a page with rows.
 @Suite struct TerminalCardContentTests {
-    @Test func aNeverOpenedTabShowsTheMacsScreenOverASavedFrame() {
+    @Test func aNeverOpenedTabShowsItsKeptFrameOverTheMacsScreenText() {
         #expect(TerminalCardContent.choose(sessionStarted: false, connecting: false, hasSnapshot: true,
+                                           screenText: "$ ls\nREADME.md") == .savedFrame)
+        #expect(TerminalCardContent.choose(sessionStarted: false, connecting: false, hasSnapshot: true,
+                                           screenText: nil) == .savedFrame)
+    }
+
+    @Test func theMacsScreenTextFillsOnlyACardWithNoFrame() {
+        #expect(TerminalCardContent.choose(sessionStarted: false, connecting: false, hasSnapshot: false,
                                            screenText: "$ ls\nREADME.md") == .screenText)
+        #expect(TerminalCardContent.choose(sessionStarted: true, connecting: false, hasSnapshot: false,
+                                           screenText: "$ ls", screenTextIsNewer: true) == .screenText)
+        #expect(TerminalCardContent.choose(sessionStarted: true, connecting: false, hasSnapshot: false,
+                                           screenText: "$ ls", screenTextIsNewer: false) == .placeholder)
+    }
+
+    /// A frame kept at another page width (the phone turned since) gives way to the text once
+    /// it is here, and shows until then: never a placeholder over a frame.
+    @Test func aFrameDrawnAtAnotherWidthShowsOnlyUntilTheTextArrives() {
+        #expect(TerminalCardFrameFit.fits(frameWidth: 402, started: false, pageWidth: 402))
+        #expect(!TerminalCardFrameFit.fits(frameWidth: 874, started: false, pageWidth: 402))
+        #expect(TerminalCardFrameFit.fits(frameWidth: 874, started: true, pageWidth: 402))
+        #expect(!TerminalCardFrameFit.fits(frameWidth: nil, started: true, pageWidth: 402))
+        #expect(TerminalCardFrameFit.shows(frameWidth: 874, started: false, pageWidth: 402, screenText: nil))
+        #expect(TerminalCardFrameFit.shows(frameWidth: 874, started: false, pageWidth: 402, screenText: " \n"))
+        #expect(!TerminalCardFrameFit.shows(frameWidth: 874, started: false, pageWidth: 402, screenText: "$ ls"))
+        #expect(TerminalCardFrameFit.shows(frameWidth: 402, started: false, pageWidth: 402, screenText: "$ ls"))
+        #expect(!TerminalCardFrameFit.shows(frameWidth: nil, started: false, pageWidth: 402, screenText: nil))
     }
 
     @Test func anOpenedTabShowsItsLiveSnapshot() {
@@ -46,14 +71,11 @@ import UIKit
     }
 }
 
-/// VERIFY-round8 Claim 8 / T-TABS-01: at the first grid open after a launch an
-/// inactive card showed a saved frame from an earlier session (old Codex
-/// output) as current while the Mac had moved on. A saved frame of a tab not
-/// opened in this launch is only a stand-in until the Mac's screen arrives,
-/// and the grid's opening asks the Mac again.
+/// A kept frame of a tab not opened in this launch may be out of date (VERIFY-round8 Claim 8:
+/// old output while the Mac had moved on). It is still what the card shows, as it is: the tab's
+/// page draws the Mac's screen of now when it opens. `isCurrent` says which it is.
 @Suite struct TerminalCardStaleFrameTests {
-    @Test func aSavedFrameIsNotShownAsCurrent() {
-        // The Mac has not answered yet: the saved frame is marked as not current.
+    @Test func aSavedFrameIsNotCalledCurrent() {
         #expect(TerminalCardContent.choose(sessionStarted: false, connecting: false, hasSnapshot: true,
                                            screenText: nil) == .savedFrame)
         #expect(TerminalCardContent.savedFrame.isCurrent == false)
@@ -161,6 +183,23 @@ import UIKit
         #expect(TerminalCardCrop(width: 402, imageHeight: 500, bottomTrim: 82).imageTop == 0)
     }
 
+    /// 2026-12-14: the page shrank onto its card showing its top rows, and the card cut to the
+    /// newest rows in the frame the zoom landed (and cut back as it left): the card placed its
+    /// frame itself and the page knew nothing of it. TabsKit moves both now: the frame is drawn
+    /// from the page's top and the kit's offset is exactly the card's crop, so the settled card is
+    /// where it always was and the zoom gets there with its scale.
+    @Test func theKitsOffsetIsTheCardsOwnCrop() {
+        let crop = TerminalCardCrop(width: 402, imageHeight: 874, bottomTrim: 82)
+        #expect(crop.anchorOffset > 100)
+        // Drawn from the top and moved by the kit: the same place as the card's own crop.
+        #expect(TerminalCardCrop.top(crop, asPage: true) - crop.anchorOffset == crop.imageTop)
+        // Halfway to the card the page has moved half of it (TabsKit's `cardAnchorFraction`).
+        #expect(abs(0.5 * crop.anchorOffset - (874 - 82 - crop.visibleHeight) / 2) < 0.01)
+        // A frame the card shows whole, and a card of the page's own shape, are not moved.
+        #expect(TerminalCardCrop(width: 402, imageHeight: 500, bottomTrim: 82).anchorOffset == 0)
+        #expect(TerminalCardCrop(width: 590, imageHeight: 669, aspect: 669.0 / 590).anchorOffset == 0)
+    }
+
     /// I22 (Aziz, 2026-12-03, a real phone: the dock's cards were empty): a frozen preview is laid
     /// out at the page's size and shows the frame where the page shows it, its top on the card's
     /// top, so a fresh shell's prompt on the page's first rows is on the card. The grid's card keeps
@@ -170,6 +209,28 @@ import UIKit
         #expect(TerminalCardCrop.top(crop, asPage: true) == 0)
         #expect(TerminalCardCrop.top(crop, asPage: false) == crop.imageTop)
         #expect(crop.imageTop < -100, "the grid's crop moves a page-sized frame up past its first rows")
+    }
+
+    /// A paired Mac's real shells, 2026-12-15: a terminal with a few lines of output (a prompt, a
+    /// short listing) draws them on the page's first rows. Its card was cut to the page's bottom,
+    /// so the first rows were off the card's top (an idle prompt's card was empty) and the page
+    /// slid up as it shrank onto the card. The card ends under the last row drawn instead: a still
+    /// whose rows fit the card is shown from its top and the zoom moves nothing.
+    @Test func aShortScreenIsShownFromThePagesTop() {
+        // The rows end 20 % down the page: everything under them is left below the card's edge.
+        let trim = TerminalCardCrop.bottomTrim(chrome: 186, imageHeight: 874, rowsEnd: 0.2, margin: 6)
+        #expect(abs(trim - (874 * 0.8 - 6)) < 0.01)
+        let short = TerminalCardCrop(width: 402, imageHeight: 874, bottomTrim: trim)
+        #expect(short.imageTop == 0)
+        #expect(short.anchorOffset == 0)
+        // Rows past the card's height: the card ends 6 pt under the last one.
+        let longer = TerminalCardCrop(width: 402, imageHeight: 874,
+                                      bottomTrim: TerminalCardCrop.bottomTrim(chrome: 186, imageHeight: 874, rowsEnd: 0.75, margin: 6))
+        #expect(abs(longer.imageTop - (longer.visibleHeight - (874 * 0.75 + 6))) < 0.01)
+        // A full screen ends at the dock as before, and so does a still with no rows found.
+        #expect(TerminalCardCrop.bottomTrim(chrome: 186, imageHeight: 874, rowsEnd: 0.79, margin: 6) == 186)
+        #expect(TerminalCardCrop.bottomTrim(chrome: 186, imageHeight: 874, rowsEnd: 1, margin: 6) == 186)
+        #expect(TerminalCardCrop.bottomTrim(chrome: 186, imageHeight: 874, rowsEnd: nil, margin: 6) == 186)
     }
 }
 
@@ -214,8 +275,22 @@ import UIKit
     // TerminalCardScreenText is a view of the iOS-only TerminalTabPage.swift.
     @Test func aFrozenPreviewDrawsTextAtThePagesFontSize() {
         // A 120-column Mac screen on a 430-point page: the grid's fit is 5 points, the page's 12.
-        #expect(abs(TerminalCardScreenText.fontSize(width: 430, columns: 120, pageFont: false) - 418.0 / 72) < 0.01)
+        let fit = TerminalCardScreenText.fontSize(width: 430, columns: 120, pageFont: false)
+        #expect(abs(fit - 418.0 / (120 * TerminalCardScreenText.cellWidth)) < 0.01)
         #expect(TerminalCardScreenText.fontSize(width: 430, columns: 120, pageFont: true) >= 9)
+    }
+
+    /// The Mac's widest row fits the card: every column of it, drawn in the card's font, is inside
+    /// the card's 6 pt sides. With the cell taken as 0.6 em a full row ran a column or two past the
+    /// right edge and was cut there (2026-12-15).
+    @Test func theMacsWidestRowFitsTheCard() {
+        let cards: [(CGFloat, Int)] = [(402, 80), (402, 132), (430, 100), (744, 200)]
+        for (width, columns) in cards {
+            let size = TerminalCardScreenText.fontSize(width: width, columns: columns, pageFont: false)
+            let row = String(repeating: "0", count: columns) as NSString
+            let drawn = row.size(withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: size, weight: .regular)]).width
+            #expect(drawn <= width - 12 + 0.5 || size == 5, "\(columns) columns at \(size) pt are \(drawn) wide on a \(width) pt card")
+        }
     }
     #endif
 }
@@ -234,6 +309,28 @@ import UIKit
         }
         #expect(TerminalFrameKeep.isBlank(blank))
         #expect(!TerminalFrameKeep.isBlank(drawn))
+    }
+
+    /// Where a still's rows end (`TerminalCardCrop.bottomTrim`): the lowest line that is not the
+    /// page's ground, whatever is drawn above it; none in a blank still.
+    @Test func theRowsEndUnderTheLowestLineDrawn() throws {
+        let size = CGSize(width: 100, height: 200)
+        let ground = UIColor(red: 0.08, green: 0.13, blue: 0.22, alpha: 1)
+        func still(_ rows: [CGRect]) -> UIImage {
+            UIGraphicsImageRenderer(size: size).image { ctx in
+                ground.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+                UIColor.white.setFill()
+                for row in rows { ctx.fill(row) }
+            }
+        }
+        #expect(TerminalFrameKeep.rowsEnd(still([])) == nil)
+        // A prompt on the first rows: the rows end a little under it, far from the page's bottom.
+        let prompt = try #require(TerminalFrameKeep.rowsEnd(still([CGRect(x: 4, y: 20, width: 30, height: 10)])))
+        #expect(prompt >= 0.15 && prompt <= 0.17)
+        // Output down to three quarters of the page, with an empty line in it.
+        let listing = try #require(TerminalFrameKeep.rowsEnd(still([CGRect(x: 4, y: 20, width: 80, height: 60),
+                                                                    CGRect(x: 4, y: 140, width: 10, height: 10)])))
+        #expect(listing >= 0.75 && listing <= 0.77)
     }
 }
 #endif

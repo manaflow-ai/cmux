@@ -28,7 +28,7 @@ import CmuxNextTabs
         await tabs.relaunchWakeStates().filter { !isIncognito(AgentTabKey(relaunchStorageKey: $0.key)) }
     }
 
-    /// Saves the shown chats' page images but an incognito one's; one not painted yet keeps its last (`AgentLaunchPictures`).
+    /// Saves the shown chats' page images (flushing fresh HTML snapshots first) but an incognito one's; one not painted yet keeps its last (`AgentLaunchPictures`).
     static func saveImages(_ tabs: AgentTabStore, isIncognito: (AgentTabKey) -> Bool) async {
         let shown = await tabs.shownPageImages(but: isIncognito); await tabs.launchImages.save(shown.compactMapValues { $0 }, keeping: Set(shown.keys))
     }

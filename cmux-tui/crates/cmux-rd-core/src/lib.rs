@@ -28,6 +28,8 @@ pub mod rd_hub;
 pub mod reassembly;
 pub mod resolution;
 pub mod screen_kit;
+pub mod scroll_phase;
+mod seq_map;
 pub mod service;
 pub mod session;
 pub mod session_report;

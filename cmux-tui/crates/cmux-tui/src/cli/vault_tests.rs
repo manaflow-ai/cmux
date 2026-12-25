@@ -1,5 +1,19 @@
 use super::*;
 
+#[test]
+fn vault_store_reuses_the_shared_identity_record() {
+    let state = tempfile::tempdir().unwrap();
+    let identity = ClientIdentityStore::load_or_create(state.path()).unwrap();
+    let first = OsDeviceStore::from_identity(Arc::clone(&identity), None);
+    let second = OsDeviceStore::from_identity(identity, None);
+
+    let first_record = first.load().unwrap().unwrap();
+    let second_record = second.load().unwrap().unwrap();
+    assert_eq!(first_record.0, second_record.0);
+    assert_eq!(first_record.1.as_slice(), second_record.1.as_slice());
+    first.save(&first_record.0, &first_record.1).unwrap();
+}
+
 /// The vault transport sends the cmux token only as the bearer and the team only as `x-cmux-team`; a call's
 /// body (sealed by the vault client before it gets here) goes as given and carries neither.
 #[test]

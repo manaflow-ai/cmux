@@ -37,6 +37,11 @@ public struct TabsKitTheme: Sendable {
         /// The one hue: progress line and the Done button (Safari's #0088FF;
         /// cmux uses its highlight blue).
         public var accent = Colors.pair(0x0869CB, 0x0869CB)
+        /// Select Tabs: a selected card's mark and outline, and the check drawn on the mark. Nil:
+        /// the accent. A host whose accent is a quiet neutral sets a pair that stands out from
+        /// the grid's wallpaper and from a page of either brightness.
+        public var selectionFill: Color? = nil
+        public var selectionGlyph = Color.white
 
         public init() {}
 
@@ -94,8 +99,20 @@ public struct TabsKitTheme: Sendable {
         /// keeps its top row in that bar's row (under the status bar, not under the bar), and draws
         /// only what sits between them: the paged strip or the address. Top bar only.
         public var hostBar: Bool = false
+        /// The host hides every bar under the kit while it shows (the root tab bar of a stack the kit
+        /// is pushed on), so the kit's bottom inset is the window's own (the home indicator's) from the
+        /// first frame. Without it a pushed page's first layout passes still counted the tab bar the
+        /// push was hiding: the accessory sat 49 pt high for a frame, and a page that centers on the
+        /// room above it (the new-chat prompt) glided 25 pt down through the push.
+        public var ownsBottomEdge: Bool = false
+        /// The host keeps the native row but delegates the two buttons to the
+        /// strip so all three pieces of glass share the page's appearance.
+        public var stripButtonIDs: (exit: String, tabs: String)?
         /// The top bar's distance below the status bar.
         public var topBarGap: CGFloat = 2
+        /// A full-screen bar reserves at least 20 pt. A bar inside a split column can start
+        /// directly below the system tab bar, which already cleared the status bar.
+        public var minimumTopInset: CGFloat = 20
         /// The top bar's side inset: the grid header's (20), so Back sits in one place on page and grid.
         public var topSideInset: CGFloat = 20
         /// Toolbar side inset (34).

@@ -41,7 +41,8 @@ struct HoverCardWarmTests {
         func hoverCardDeactivated(_: HoverTargetID) {}
     }
 
-    @Test func theFirstCardShowsInTheWindowAndBodyMadeAheadWithNothingShownBefore() throws {
+    @Test(.enabled("a host with no screen gives a window no window-server number") { await MainActor.run { !NSScreen.screens.isEmpty } })
+    func theFirstCardShowsInTheWindowAndBodyMadeAheadWithNothingShownBefore() throws {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 900, height: 600), styleMask: [.borderless],
                               backing: .buffered, defer: false)

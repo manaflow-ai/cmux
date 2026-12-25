@@ -746,6 +746,7 @@ fn person_facts() -> NewWorkspaceFacts {
         source_window: Some("w1".into()),
         target_window: Some("w1".into()),
         tabs: local_tabs(),
+        terminal_first: false,
     }
 }
 
@@ -756,6 +757,17 @@ fn persons_cmd_n_opens_the_page_and_holds_its_keys() {
     assert!(decision.opens_page && decision.holds_page_keys);
     assert!(!decision.holds_terminal_keys && !decision.quiet);
     assert_eq!(decision.refusal, None);
+}
+
+#[test]
+fn persons_cmd_n_with_terminals_opens_a_terminal() {
+    // Settings > General > Work style: Terminals. Cmd-N makes a workspace with a terminal, whose
+    // keys the person's typing goes to, never the New Tab page.
+    let facts = NewWorkspaceFacts { terminal_first: true, ..person_facts() };
+    let decision = decide(&cmd_n(), &facts);
+    assert!(decision.by_person && !decision.opens_new_tab_page);
+    assert!(!decision.opens_page && !decision.holds_page_keys && decision.holds_terminal_keys);
+    assert!(decision.inherits_cwd && !decision.quiet);
 }
 
 #[test]

@@ -1,4 +1,4 @@
-public import CmuxNextCompat
+import CmuxNextCompat
 import Foundation
 
 /// Receives the watchdog's stalls and hangs while hang reports are on, into a ``StallAggregate``

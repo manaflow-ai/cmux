@@ -10,7 +10,7 @@ import { hmacHex, timingSafeEqual } from "./ingress/verify.ts"
  * TEST MODE ONLY. The key is the credits key (creditsKey refuses a live key and a test key on
  * production), and the price is inline `price_data` from the cmux-next pricing proposal
  * (web/services/billing/chiefPricing.ts), so no Stripe Product or Price object is made. Live keys and
- * real prices are Lawrence's decision (the live plan comes from web billing's cmuxPlan).
+ * real prices are a separate step (the live plan comes from web billing's cmuxPlan).
  *
  * After payment (#25574): the return page and the payment service's webhook (credits-routes.ts) share
  * `grantPlanSession` (only where that webhook is configured, since it is what takes a cancelled plan

@@ -20,6 +20,31 @@ const pierreFiletypes =
 const monacoVimSource = fileURLToPath(new URL("./node_modules/monaco-vim/src/index.ts", import.meta.url));
 const vimShiftCommand = fileURLToPath(new URL("./src/pages/editor/vimShiftCommand.ts", import.meta.url));
 
+/** Specifier filter pushed into Rolldown so non-matching imports never cross into JS. */
+const EDITOR_OWN_COPIES_SPECIFIER = /(?:^|\/)(?:pageStreams|desktop|detect|pack)(?:\.(?:ts|js|css))?$/;
+
+/** CSS code filter for @tailwindcss/vite:generate:build: any Tailwind v4 directive, @import, or theme(). */
+const TAILWIND_CSS_CODE_FILTER =
+  /@(?:import|tailwind|apply|theme|utility|variant|custom-variant|plugin|config|reference|source)\b|\btheme\(/;
+
+function tailwindWithBuildFilter(options?: Parameters<typeof tailwindcss>[0]) {
+  return tailwindcss(options).map((plugin) => {
+    if (plugin.name !== "@tailwindcss/vite:generate:build") return plugin;
+    const transform = plugin.transform;
+    if (!transform || typeof transform !== "object" || !transform.filter) return plugin;
+    return {
+      ...plugin,
+      transform: {
+        ...transform,
+        filter: {
+          ...transform.filter,
+          code: TAILWIND_CSS_CODE_FILTER,
+        },
+      },
+    };
+  });
+}
+
 export default defineConfig({
   cacheDir: viteCacheDir,
   // `vp check` reads `lint` and `fmt` from here; `vite build` ignores them.
@@ -90,7 +115,9 @@ export default defineConfig({
     // JSON imports without vite-plus's fallback source map, about 6x their size (dev-server/jsonDevSourceMap.mjs).
     jsonDevSourceMap(),
     // CMUX_GALLERY_STAGE_CSS=dev: the gallery scans' build keeps the dev server's CSS (vite.config.gallery.ts).
-    tailwindcss(process.env.CMUX_GALLERY_STAGE_CSS === "dev" ? { optimize: false } : undefined),
+    // Filter @tailwindcss/vite:generate:build in Rust so plain CSS files without Tailwind directives
+    // or @import rules (e.g. 102 Monaco stylesheets, KaTeX, plain component CSS) skip JS entirely.
+    ...tailwindWithBuildFilter(process.env.CMUX_GALLERY_STAGE_CSS === "dev" ? { optimize: false } : undefined),
     // Shiki's grammars and themes and Monaco's UI strings stored deflated, inflated on import
     // (CMUX-570, app size).
     packedShikiData(),
@@ -115,13 +142,19 @@ export default defineConfig({
       name: "cmux-editor-own-copies",
       apply: "build",
       enforce: "pre",
-      async resolveId(source, importer, options) {
-        // An editor module, or one of the editor's copies (desktop.ts importing desktop.css).
-        const fromEditor = importer?.includes("/src/pages/editor/") || importer?.endsWith(PIERRE_FILETYPES_QUERY);
-        if (!importer || !fromEditor || source.includes("?")) return null;
-        const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
-        if (!resolved || !EDITOR_OWN_COPIES.test(resolved.id)) return null;
-        return { ...resolved, id: `${resolved.id}${PIERRE_FILETYPES_QUERY}` };
+      resolveId: {
+        // Only specifiers that can resolve to EDITOR_OWN_COPIES cross the Rust->JS boundary.
+        filter: {
+          id: EDITOR_OWN_COPIES_SPECIFIER,
+        },
+        async handler(source, importer, options) {
+          // An editor module, or one of the editor's copies (desktop.ts importing desktop.css).
+          const fromEditor = importer?.includes("/src/pages/editor/") || importer?.endsWith(PIERRE_FILETYPES_QUERY);
+          if (!importer || !fromEditor || source.includes("?")) return null;
+          const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
+          if (!resolved || !EDITOR_OWN_COPIES.test(resolved.id)) return null;
+          return { ...resolved, id: `${resolved.id}${PIERRE_FILETYPES_QUERY}` };
+        },
       },
     },
     {
@@ -132,19 +165,24 @@ export default defineConfig({
       apply: "build",
       // Before Vite's CSS plugin turns the url()s into asset references.
       enforce: "pre",
-      transform(code, id) {
-        if (!id.endsWith("/katex/dist/katex.min.css")) return null;
-        let fonts = 0;
-        const out = code.replace(
-          /src:url\((fonts\/[^)]+\.woff2)\) format\("woff2"\)(?:,url\([^)]+\) format\("[^"]+"\))+/g,
-          (_, file) => {
-            fonts += 1;
-            return `src:url(${file}) format("woff2")`;
-          },
-        );
-        if (!fonts || /\.(woff|ttf)\)/.test(out))
-          throw new Error("cmux-katex-woff2-only: KaTeX's @font-face rules changed; update the pattern");
-        return { code: out, map: null };
+      transform: {
+        filter: {
+          id: /\/katex\/dist\/katex\.min\.css$/,
+        },
+        handler(code, id) {
+          if (!id.endsWith("/katex/dist/katex.min.css")) return null;
+          let fonts = 0;
+          const out = code.replace(
+            /src:url\((fonts\/[^)]+\.woff2)\) format\("woff2"\)(?:,url\([^)]+\) format\("[^"]+"\))+/g,
+            (_, file) => {
+              fonts += 1;
+              return `src:url(${file}) format("woff2")`;
+            },
+          );
+          if (!fonts || /\.(woff|ttf)\)/.test(out))
+            throw new Error("cmux-katex-woff2-only: KaTeX's @font-face rules changed; update the pattern");
+          return { code: out, map: null };
+        },
       },
     },
     {
@@ -152,11 +190,16 @@ export default defineConfig({
       // main-thread exports but tree-shakes the worker entry (a self-registering
       // `onmessage` script with no exports) down to an empty chunk.
       name: "cmux-diff-worker-side-effects",
-      transform(code, id) {
-        if (id.endsWith("/@pierre/diffs/dist/worker/worker.js")) {
-          return { code, map: null, moduleSideEffects: true };
-        }
-        return null;
+      transform: {
+        filter: {
+          id: /\/@pierre\/diffs\/dist\/worker\/worker\.js$/,
+        },
+        handler(code, id) {
+          if (id.endsWith("/@pierre/diffs/dist/worker/worker.js")) {
+            return { code, map: null, moduleSideEffects: true };
+          }
+          return null;
+        },
       },
     },
   ],

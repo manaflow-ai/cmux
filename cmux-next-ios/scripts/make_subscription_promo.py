@@ -20,7 +20,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / "cmux-next-ios" / "AppStoreReview" / "subscriptions"
-CHEVRON = REPO / "AppIcon.icon" / "Assets" / "cmux-icon-chevron 2.png"
+CHEVRON = REPO / "design" / "cmux-icon-chevron.png"
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 PLANS = {
     "next_plus": ("cmux Plus", (46, 111, 230)),

@@ -1,6 +1,6 @@
 import CmuxNextWakeups
 public import CoreGraphics
-public import Foundation
+import Foundation
 
 /// Live, cached pictures of panes for every card that shows one (a tab's hover card, the sidebar
 /// workspace card's split miniature, an agent chat's tab link card). Each tab, at each picture size

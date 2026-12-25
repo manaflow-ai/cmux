@@ -91,6 +91,7 @@ struct AgentPaneCloudSignInTests {
             "params": ["key": key, "action": "setUpClaude", "family": "claude"],
         ]))
         #expect(Self.code(reply) == "cloud_setup_failed")
-        #expect((reply["error"] as? [String: Any])?["message"] as? String == "access_denied")
+        // AgentPaneReply.failure carries its text as `userMessage`, which cloudSignIn.ts reads first.
+        #expect((reply["error"] as? [String: Any])?["userMessage"] as? String == "access_denied")
     }
 }

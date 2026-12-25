@@ -12,9 +12,10 @@ import { AgentIdentity } from "../subagents/AgentIdentity";
 import { SUBAGENT_FALLBACK } from "../subagents/agentIdentityModel";
 import { agentTone } from "../subagents/agentTones";
 import { DisclosureRow } from "../subagents/DisclosureRow";
-import { SubagentHarnessContext } from "../subagents/subagentGroupModel";
+import { SubagentHarnessContext, SubagentNavContext, SubagentPaneContext } from "../subagents/subagentGroupModel";
 import { SUBSESSION_STATE_LABEL } from "../subagents/subsessions";
-import type { AgentCall } from "./agentCalls";
+import { agentCallSubagent, type AgentCall } from "./agentCalls";
+import { DisclosureSession } from "./transcriptDisclosureModel";
 import { CardCopy } from "./CardCopy";
 import { useFindReveal } from "./chatFind";
 import { compactTokens } from "./compactionNoteModel";
@@ -36,6 +37,12 @@ export function AgentCallCard({ call, tool, look = "report" }: { call: AgentCall
   const t = useT();
   const harness = useContext(SubagentHarnessContext) ?? "claude";
   const now = usePageNow(call.running);
+  // Its name opens the subagent it ran, in the subagent pane, as a done line's name does.
+  const pane = useContext(SubagentPaneContext);
+  const nav = useContext(SubagentNavContext);
+  const subagent = agentCallSubagent(useContext(DisclosureSession), tool.id);
+  const show = pane ?? nav;
+  const onOpen = subagent && show ? () => show(subagent) : undefined;
   const findItems = useMemo((): AcpmuxActivity[] => [{ kind: "tool", text: tool.title, tool }], [tool]);
   const state = call.running ? "working" : call.failed ? "failed" : "done";
   const status = (
@@ -65,6 +72,8 @@ export function AgentCallCard({ call, tool, look = "report" }: { call: AgentCall
       // The harness's mark at the tool rows' icon size, as a sub-session's line draws it (AgentCard.tsx).
       icon={<AgentIdentity harness={harness} tone={agentTone(tool.id)} size={14} fallback={SUBAGENT_FALLBACK} />}
       label={label}
+      onOpen={onOpen}
+      openLabel={onOpen ? t("subagents.open", { name: call.description }) : undefined}
       status={status}
       below={preview}
     >

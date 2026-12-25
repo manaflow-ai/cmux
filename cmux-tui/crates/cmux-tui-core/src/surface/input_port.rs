@@ -47,6 +47,9 @@
 //!   while the writer waits for a reconnect: the connection that frame goes to is gone, and the replacement is
 //!   installed under the runtime lock that frame's writer may hold. The install ends the writer's wait at once.
 
+#[path = "input_turn.rs"]
+mod input_turn;
+
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
@@ -90,6 +93,33 @@ pub(crate) fn input_may_be_written(error: &std::io::Error) -> bool {
     error.get_ref().is_some_and(|inner| inner.is::<InputMayBeWritten>())
 }
 
+/// A frame refused before the writer sent it. Keep the original error kind and
+/// message so existing callers see the same refusal.
+#[derive(Debug)]
+pub(crate) struct InputNotWritten(std::io::Error);
+
+impl std::fmt::Display for InputNotWritten {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, formatter)
+    }
+}
+
+impl std::error::Error for InputNotWritten {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
+impl InputNotWritten {
+    pub(super) fn mark(error: std::io::Error) -> std::io::Error {
+        std::io::Error::new(error.kind(), Self(error))
+    }
+}
+
+pub(crate) fn input_not_written(error: &std::io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<InputNotWritten>())
+}
+
 /// Where a hosted terminal's interactive input goes, published without the runtime lock.
 pub(crate) enum InputRoute {
     /// The current host connection.
@@ -114,7 +144,7 @@ pub(crate) enum InputRefused {
 
 impl From<InputRefused> for std::io::Error {
     fn from(refused: InputRefused) -> Self {
-        match refused {
+        let error = match refused {
             InputRefused::Busy => std::io::Error::new(
                 std::io::ErrorKind::WouldBlock,
                 "terminal.input_busy: the terminal's input port is full",
@@ -124,7 +154,8 @@ impl From<InputRefused> for std::io::Error {
                 "terminal input is larger than one host frame",
             ),
             InputRefused::NoWriter(error) => error,
-        }
+        };
+        InputNotWritten::mark(error)
     }
 }
 
@@ -304,6 +335,57 @@ impl PortOrder {
 #[derive(Default)]
 pub(crate) struct InputPort {
     shared: Arc<PortShared>,
+    /// Recent identified sends for this terminal, shared by every surface placement.
+    pub(crate) input_ids: crate::input_ids::InputIds,
+    /// Orders a resume the daemon types with the clients' input.
+    pub(super) turn: input_turn::InputTurn,
+}
+
+/// A write the port took, whose result is still to come ([`InputPort::begin_write`]).
+pub(super) struct PendingWrite {
+    written: std::sync::mpsc::Receiver<std::io::Result<()>>,
+    state: Arc<AtomicU8>,
+    wait: Duration,
+}
+
+impl PendingWrite {
+    /// The frame's result, at most the port's reply wait after now ([`InputPort::write`]).
+    pub(super) fn wait(self) -> std::io::Result<()> {
+        let Self { written, state, wait } = self;
+        match written.recv_timeout(wait) {
+            Ok(result) => result,
+            // The waiter's sender dropped unanswered: the writer stopped. A frame it had taken may be partly written.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                if state.load(Ordering::Acquire) == FRAME_TAKEN {
+                    Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, InputMayBeWritten))
+                } else {
+                    Err(InputNotWritten::mark(std::io::Error::new(
+                        std::io::ErrorKind::BrokenPipe,
+                        "the terminal's input port stopped before it wrote the input",
+                    )))
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if state
+                    .compare_exchange(
+                        FRAME_QUEUED,
+                        FRAME_CANCELLED,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    )
+                    .is_ok()
+                {
+                    return Err(InputNotWritten::mark(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "terminal input not written: the terminal's input port did not reach it in time",
+                    )));
+                }
+                written.try_recv().unwrap_or_else(|_| {
+                    Err(std::io::Error::new(std::io::ErrorKind::TimedOut, InputMayBeWritten))
+                })
+            }
+        }
+    }
 }
 
 impl Drop for InputPort {
@@ -337,43 +419,21 @@ impl InputPort {
         kind: MessageKind,
         bytes: &[u8],
     ) -> std::io::Result<()> {
+        self.begin_write(terminal, kind, bytes)?.wait()
+    }
+
+    /// The first half of [`Self::write`]: the port took the frame, in order, when this returns.
+    pub(super) fn begin_write(
+        &self,
+        terminal: &Arc<PtyTerminalRuntime>,
+        kind: MessageKind,
+        bytes: &[u8],
+    ) -> std::io::Result<PendingWrite> {
         let (done, written) = std::sync::mpsc::sync_channel(1);
         let state = Arc::new(AtomicU8::new(FRAME_QUEUED));
         let waiter = FrameWaiter { done, state: Arc::clone(&state) };
         self.enqueue_frame(terminal, kind, bytes, Some(waiter))?;
-        match written.recv_timeout(self.reply_wait()) {
-            Ok(result) => result,
-            // The waiter's sender dropped unanswered: the writer stopped. A frame it had taken may be partly written.
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                if state.load(Ordering::Acquire) == FRAME_TAKEN {
-                    Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, InputMayBeWritten))
-                } else {
-                    Err(std::io::Error::new(
-                        std::io::ErrorKind::BrokenPipe,
-                        "the terminal's input port stopped before it wrote the input",
-                    ))
-                }
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if state
-                    .compare_exchange(
-                        FRAME_QUEUED,
-                        FRAME_CANCELLED,
-                        Ordering::AcqRel,
-                        Ordering::Acquire,
-                    )
-                    .is_ok()
-                {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "terminal input not written: the terminal's input port did not reach it in time",
-                    ));
-                }
-                written.try_recv().unwrap_or_else(|_| {
-                    Err(std::io::Error::new(std::io::ErrorKind::TimedOut, InputMayBeWritten))
-                })
-            }
-        }
+        Ok(PendingWrite { written, state, wait: self.reply_wait() })
     }
 
     /// The terminal published a new input route (a replacement connection, a failed link, an exited host; the caller
@@ -745,18 +805,18 @@ fn write_with_reconnect(
             Some(InputRoute::Exited) => return first_error.map_or(Ok(()), Err),
             Some(InputRoute::Failed) => {
                 return Err(first_error.unwrap_or_else(|| {
-                    std::io::Error::new(
+                    InputNotWritten::mark(std::io::Error::new(
                         std::io::ErrorKind::NotConnected,
                         "the terminal's host connection failed; input not written",
-                    )
+                    ))
                 }));
             }
             None => {
                 return Err(first_error.unwrap_or_else(|| {
-                    std::io::Error::new(
+                    InputNotWritten::mark(std::io::Error::new(
                         std::io::ErrorKind::NotConnected,
                         "terminal has no host connection for its input port",
-                    )
+                    ))
                 }));
             }
         };
@@ -779,5 +839,24 @@ fn write_with_reconnect(
             return Err(error);
         }
         first_error = Some(error);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn send_input_id_classifies_pre_write_refusals() {
+        let busy = std::io::Error::from(InputRefused::Busy);
+        assert!(input_not_written(&busy));
+        assert_eq!(busy.kind(), std::io::ErrorKind::WouldBlock);
+        assert_eq!(busy.to_string(), "terminal.input_busy: the terminal's input port is full");
+
+        let ambiguous = std::io::Error::new(std::io::ErrorKind::TimedOut, InputMayBeWritten);
+        assert!(!input_not_written(&ambiguous));
+        assert!(input_may_be_written(&ambiguous));
+        // A plain I/O error carries no such proof, even with a matching kind.
+        assert!(!input_not_written(&std::io::Error::from(std::io::ErrorKind::WouldBlock)));
     }
 }

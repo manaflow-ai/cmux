@@ -63,13 +63,21 @@ function installDom(): HTMLElement {
   Object.defineProperty(dom.window, "ResizeObserver", {
     value: class {
       callback: () => void;
+      targets = new Set<Element>();
       constructor(callback: () => void) {
         this.callback = callback;
       }
-      observe() {
+      observe(target: Element) {
+        this.targets.add(target);
         resizeCallbacks.add(this.callback);
       }
+      // outputViewport.ts shares one observer per window and unobserves a target its last watcher left.
+      unobserve(target: Element) {
+        this.targets.delete(target);
+        if (this.targets.size === 0) resizeCallbacks.delete(this.callback);
+      }
       disconnect() {
+        this.targets.clear();
         resizeCallbacks.delete(this.callback);
       }
     },

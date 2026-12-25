@@ -513,7 +513,7 @@ pub struct PtyTerminalRuntime {
     /// The terminal's input port: on the input lane, interactive input to a hosted terminal goes through it
     /// (R-DAEMON-STATE stage S1 step 6, `surface::input_port`).
     #[cfg(any(unix, windows))]
-    pub(super) input_port: input_port::InputPort,
+    pub(crate) input_port: input_port::InputPort,
     /// Where the port writes: the current host connection, the exited final screen, or `None` (not hosted).
     /// Published by [`Self::replace_runtime`] and the constructors, so the port never takes the runtime lock.
     #[cfg(any(unix, windows))]

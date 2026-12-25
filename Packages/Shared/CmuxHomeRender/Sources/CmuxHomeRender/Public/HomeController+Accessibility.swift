@@ -1,4 +1,4 @@
-import CmuxHomeCore
+public import CmuxHomeCore
 import CoreGraphics
 
 extension HomeController {

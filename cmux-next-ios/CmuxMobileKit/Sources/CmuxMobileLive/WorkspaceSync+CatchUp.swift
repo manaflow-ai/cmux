@@ -48,19 +48,13 @@ extension WorkspaceSync {
     nonisolated static let snapshotMacsKey = "cmuxMobile.workspaces.snapshotMacs"
 
     /// Whether the next setup with `macID` asks its first page as a snapshot's.
-    nonisolated static func snapshotsFirstPage(_ macID: String) -> Bool {
-        UserDefaults.standard.stringArray(forKey: snapshotMacsKey)?.contains(macID) == true
+    nonisolated static func snapshotsFirstPage(_ macID: String, in record: WorkspacePagesRecord = .standard) -> Bool {
+        record.defaults.stringArray(forKey: snapshotMacsKey)?.contains(macID) == true
     }
 
-    nonisolated static func noteSnapshots(_ snapshots: Bool, macID: String) {
+    nonisolated static func noteSnapshots(_ snapshots: Bool, macID: String, in record: WorkspacePagesRecord = .standard) {
         guard !macID.isEmpty else { return }
-        let defaults = UserDefaults.standard
-        var macs: [String] = defaults.stringArray(forKey: snapshotMacsKey) ?? []
-        guard macs.contains(macID) != snapshots else { return }
-        macs.removeAll { $0 == macID }
-        if snapshots { macs.append(macID) }
-        if macs.count > pagedMacsLimit { macs.removeFirst(macs.count - pagedMacsLimit) }
-        defaults.set(macs, forKey: snapshotMacsKey)
+        note(macID, in: snapshotMacsKey, snapshots, of: record)
     }
 
     /// Whether `reply` is a Mac's refusal (`ok: false`): a daemon that no longer makes snapshots
@@ -113,7 +107,13 @@ extension WorkspaceSync {
         switch caught {
         // `behind`: the rows held, in the Mac's order; the refresh after the bind asks the rest.
         case .whole(let merged, _), .behind(let merged, _): return merged
-        case .stale, .unchanged: return nil
+        case .unchanged: return nil
+        case .stale:
+            // The Mac cannot answer the place (it restarted): told which rows are held.
+            switch await caughtUpHolding(client, before, at: "bind") {
+            case .whole(let merged, _), .behind(let merged, _): return merged
+            case .stale, .unchanged: return nil
+            }
         }
     }
 

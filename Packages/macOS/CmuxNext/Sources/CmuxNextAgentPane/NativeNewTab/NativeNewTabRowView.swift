@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import ImageIO
 
 /// One dropdown row: a value snapshot and a closure (no model reference below the list).
 ///
@@ -72,19 +73,39 @@ final class NativeNewTabRowView: NSView {
         updateTint()
     }
 
+    /// 4x Retina cap for a 16 pt dropdown favicon; bounds per-entry bitmap RAM.
+    private nonisolated static let maxFaviconPixels = 64
+
     private static func image(for content: NativeNewTabRowContent, cache: NSCache<NSString, NSImage>) -> NSImage? {
         if let icon = content.icon, let comma = icon.firstIndex(of: ",") {
             let header = icon[..<comma]
             guard header.hasSuffix(";base64") else { return placeholder(for: content.symbol) }
             if let cached = cache.object(forKey: icon as NSString) { return cached }
             let payload = String(icon[icon.index(after: comma)...])
-            if let data = Data(base64Encoded: payload), let image = NSImage(data: data) {
-                image.size = NSSize(width: 16, height: 16)
-                cache.setObject(image, forKey: icon as NSString)
+            if let data = Data(base64Encoded: payload), let (image, cost) = decodeFavicon(data) {
+                cache.setObject(image, forKey: icon as NSString, cost: cost)
                 return image
             }
         }
         return placeholder(for: content.symbol)
+    }
+
+    private nonisolated static func decodeFavicon(_ data: Data) -> (NSImage, Int)? {
+        if let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0 {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxFaviconPixels,
+                kCGImageSourceShouldCacheImmediately: true,
+            ]
+            if let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                let image = NSImage(cgImage: thumb, size: NSSize(width: 16, height: 16))
+                return (image, thumb.bytesPerRow * thumb.height)
+            }
+        }
+        guard let image = NSImage(data: data) else { return nil }
+        image.size = NSSize(width: 16, height: 16)
+        return (image, max(data.count, 16 * 16 * 4))
     }
 
     private static func placeholder(for symbol: String) -> NSImage? {

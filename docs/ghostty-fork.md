@@ -12,6 +12,65 @@ When we change the fork, update this document and the parent submodule SHA.
 
 ## Current fork changes
 
+### A column resize keeps the rows of a frame that the program repaints from the top row (ghostty-next)
+
+- Fork PR manaflow-ai/ghostty-next#106 on `accba6518`, merged to `release/cmux-vt-1.0.1-cell-bg` as `ccec94a0c`. The
+  pin is `ccec94a0c`. GhosttyNextKit `xcframework-ccec94a0c5e22d7c10802e7c83c386271a5b649d-apple-v6` (zip sha256 `ff264ddf1f10026e5c19c25af3ac9dbc099a0b46feb2b72e051a385a93ffbf72`, run 49767633831). No C API
+  change: the rule runs under the option of the row rule below (`GHOSTTY_TERMINAL_OPT_RESIZE_ANCHORS_FRAME_BOTTOM`),
+  so it is on for every cmux-tui terminal and every app surface.
+- The pin also takes fork PR manaflow-ai/ghostty-next#105 (`accba6518`): overwriting a wrapped wide char clears the
+  spacer head at the end of the row above and marks that row dirty (found by cmux's render differential, #84380).
+- What: the terminal learns that the program on the primary screen repaints from the top row
+  (`Terminal.flags.program_repaints_from_top`): after a grid change the program drew a whole picture that reached
+  row 0 and did not scroll (`Terminal.ProgramRedraw.drew_top`), or, in a synchronized update, a picture from row 0
+  that fed lines on the last row (a picture that got taller; `ProgramRedraw.overflow`). `Terminal.resize` and the
+  reflow preview read it through `Terminal.programRepaintAnswer`. With that, the option on, text on a row below the
+  cursor row and at most one blank row below that text, a change of the column count keeps each row of the active
+  area as one row that ends its line (`PageList.Resize.frame_repaints`, `ReflowCursor.RowMode.keep`): fewer columns
+  cut it at the new width, more columns leave it as it is. The first row of the active area stays the first row (the
+  blank last row comes back as padding). Rows in scrollback reflow as before.
+- Why: a program that draws its whole picture on the primary screen (an agent's inline renderer) answers a resize
+  with a repaint of the visible rows, laid out for the new width, and counts on the rows above them being in
+  scrollback once. The column reflow wrapped each wide row on the screen (a table border, a rule) onto a second row,
+  so the active area slid down and the top rows of the old picture became scrollback; the repaint then showed them
+  again. A divider drag of twelve steps of four columns and back (169 to 121 to 169 columns, a recorded session of
+  Claude Code 2.1.348) grew a turn of 152 rows to 481 rows at the narrowest width and left 311 rows, with 33 extra
+  copies of rows and rows of two layouts joined on one line. With the rule the same bytes leave 172 rows and no
+  joined row.
+- What stops it: a shell prompt mark (OSC 133;A), a full reset, a line feed that scrolls the whole primary screen
+  outside a synchronized update (plain output, which no repaint replaces; `Terminal.programIndex`), or two resizes
+  in a row that the program answered with a whole picture that did not reach row 0 (an inline viewport that repaints
+  only its own rows, whose static rows above it must rewrap and not be cut). Fewer columns and more rows in one
+  resize rewrap as before: the rows that come back out of scrollback would be cut for good under a program that
+  repaints only a region. A switch of the screen does not end the rule: it drops only an answer that is not complete
+  yet (the picture on the screen the program leaves does not count for the other one), so a program that opens the
+  alternate screen and comes back keeps it.
+- A resize turns synchronized output off. When it lands inside the program's update, the rest of that update is
+  not plain output: `ProgramRedraw.sync_cut` (set by `Terminal.programSyncCut` in `resize` and in the reset timer)
+  is a budget of line feeds, twice the grid's rows, that the program's next change of mode 2026 ends.
+  `Termio.swapTerminalLocked` carries the program's answer to the terminal it restores.
+- Limits: the first resize after a program starts is not covered (the terminal has seen no answer yet), so it
+  leaves one copy of the rows that wrapped. A terminal built again from a VT replay has not learned it either (a
+  daemon mirror after each host resize, which takes the host's rows; a host that adopted its terminal after a
+  restart, until the program answers one resize). A picture shorter than the screen (more than one blank row
+  below it) rewraps. The program still pushes rows of a narrower layout into scrollback when its picture gets
+  taller, and they stay there when the pane gets wider again: the terminal cannot tell which rows those replace.
+  A program that sends line feeds on the last row outside a synchronized update is covered only from the second
+  step of a drag. In a shell with no prompt marks, after such a program ended, a tool that puts text below the
+  cursor down to the last row with no line feed there gets its rows cut at a narrower width.
+- The lib-vt stream handler now feeds `Terminal.ProgramRedraw` as the app's handler does: `setMode` calls
+  `programSyncUpdate` for mode 2026, and `ghostty_terminal_vt_write` and `ghostty_terminal_vt_write_until` call
+  `programOutputEnd` at the end of the input. Before, `programDrewGrid` was always false in a libghostty-vt
+  embedder.
+- Conflict notes: `src/terminal/PageList.zig` (`resizeCols`: `frame`, `active_top` also tracked for a frame, the
+  `in_frame` state of the reflow loop; `ReflowCursor.reflowRow` takes a `RowMode`), `src/terminal/Terminal.zig`
+  (`ProgramRedraw.first_row`, `drew_top`, `resized`, `overflow`, `sync_cut` and `end`; `programIndex`;
+  `programSyncCut`; `programRepaintAnswer`; `resize`; `fullReset`; `semanticPrompt`; `switchScreen`;
+  `setCursorPos`; `eraseDisplay`), `src/terminal/Screen.zig` (`Resize.frame_repaints`),
+  `src/terminal/stream_terminal.zig` (`setMode`), `src/terminal/c/terminal.zig` (`vt_write`, `vt_write_until`),
+  `src/renderer/ReflowPreview.zig` (the preview takes `programRepaintAnswer`) and `src/termio/Termio.zig`
+  (`swapTerminalLocked` carries the answer; `resetSynchronizedOutput` calls `programSyncCut`).
+
 ### A row resize keeps the end of a frame drawn below the cursor at the bottom (ghostty-next, opt-in)
 
 - Fork PR manaflow-ai/ghostty-next#103 on `eec9bac44`, merged to `release/cmux-vt-1.0.1-cell-bg` as `75b1fa096`. The
@@ -31,8 +90,7 @@ When we change the fork, update this document and the parent submodule SHA.
   them being in scrollback once. The trim took the picture's blank last row, so each shrink sent one row fewer to
   scrollback and the repaint dropped that row for good (ten single-row steps of a divider drag: ten rows). A grow
   added blank rows below and pulled nothing, so the repaint showed rows that were still in scrollback (a pane that
-  grew 16 rows: 16 rows twice). A change of the column count still leaves rows of the old layout in scrollback: the
-  program lays its picture out again at the new width and the terminal cannot tell which old rows that replaces.
+  grew 16 rows: 16 rows twice). A change of the column count has its own rule (the section above).
 - Why the pull stops at the prompt row: a program whose picture is taller than the old row count and shorter than
   the new one clears the screen and paints the whole picture from the top. Rows older than the picture that came
   back above it were erased (a recorded session, 30 -> 63 rows, a picture of about 45 rows below 100 rows of shell

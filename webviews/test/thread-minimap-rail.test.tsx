@@ -917,6 +917,68 @@ test("the wheel and the scrolling keys over the card reach the transcript's own 
   }
 });
 
+test("scrolling down inside the hovered preview card keeps it open and does not scroll the transcript", async () => {
+  const view = await mount(8);
+  try {
+    // Hover tick 3 so the preview card opens beside the rail.
+    await enter(3);
+    expect(card()?.textContent).toContain("Question 3");
+
+    // Move pointer from the tick into the hover preview card so it expands (`data-open`).
+    await pointer("pointerout", tick(3), { relatedTarget: card() });
+    await pointer("pointerover", card()!, { relatedTarget: tick(3) });
+    expect(card()?.hasAttribute("data-open")).toBe(true);
+
+    const reply = card()!.querySelector<HTMLElement>(".acpmux-minimap__reply")!;
+    Object.defineProperty(reply, "clientHeight", { configurable: true, value: 120 });
+    Object.defineProperty(reply, "scrollHeight", { configurable: true, value: 360 });
+    reply.scrollTop = 240; // already at the bottom (trackpad overscroll / momentum case)
+
+    const transcriptScrollBefore = 1000;
+    view.scroller.scrollTop = transcriptScrollBefore;
+    const scrollerWheels: number[] = [];
+    view.scroller.addEventListener("wheel", (event) => scrollerWheels.push((event as WheelEvent).deltaY));
+
+    // Scrolling down past the bottom of `.acpmux-minimap__reply` must NOT forward to the transcript
+    // and must NOT close the hover preview card.
+    await act(async () => {
+      reply.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 80, bubbles: true, cancelable: true }));
+    });
+    expect(card()).not.toBeNull();
+    expect(card()?.hasAttribute("data-open")).toBe(true);
+    expect(scrollerWheels).toEqual([]);
+    expect(view.scroller.scrollTop).toBe(transcriptScrollBefore);
+
+    // Scrolling down over the prompt header / padding inside the hovered card scrolls the reply
+    // without closing the card or moving the transcript.
+    reply.scrollTop = 0;
+    const promptHeader = card()!.querySelector<HTMLElement>(".acpmux-minimap__prompt")!;
+    await act(async () => {
+      promptHeader.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 60, bubbles: true, cancelable: true }));
+    });
+    expect(card()).not.toBeNull();
+    expect(reply.scrollTop).toBe(60);
+    expect(scrollerWheels).toEqual([]);
+    expect(view.scroller.scrollTop).toBe(transcriptScrollBefore);
+
+    // Scrolling on a non-overflowing card still keeps it open while the pointer is inside it.
+    Object.defineProperty(reply, "scrollHeight", { configurable: true, value: 120 });
+    await act(async () => {
+      reply.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 40, bubbles: true, cancelable: true }));
+    });
+    expect(card()).not.toBeNull();
+    expect(scrollerWheels).toEqual([]);
+
+    // Once the reader scrolls the transcript directly, hideOnReaderWheel still dismisses the card.
+    await act(async () => {
+      view.scroller.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 80, bubbles: true, cancelable: true }));
+    });
+    expect(card()).toBeNull();
+  } finally {
+    await view.unmount();
+  }
+});
+
 test("a layout correction rebases an in-flight rail jump", async () => {
   const { animateScroll, stopScroll } = await import("../src/agent-session/acpmux/threadMinimap/scrollMotion");
   const view = await mount(8);

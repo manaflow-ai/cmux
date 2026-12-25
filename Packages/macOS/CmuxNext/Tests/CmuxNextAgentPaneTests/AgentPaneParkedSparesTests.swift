@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextAgentPane
 import CmuxNextPages
+import CmuxNextTestSupport
 import CmuxNextWakeups
 import CmuxNextWakeupsTestSupport
 import Testing
@@ -15,7 +16,7 @@ import Testing
 /// by anyone. The rule now: an action's own turn lays no parked page out, an action that leaves the pane's size alone
 /// (a tab open, a tab close) lays none out at all, pictures are taken only for a person who acts, and none of it
 /// depends on how many actions came before.
-@MainActor @Suite(.serialized) struct AgentPaneParkedSparesTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct AgentPaneParkedSparesTests {
     private actor NoHost: AgentPaneHostProviding {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
     }

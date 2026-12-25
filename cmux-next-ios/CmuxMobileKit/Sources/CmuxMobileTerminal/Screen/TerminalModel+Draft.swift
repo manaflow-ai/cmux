@@ -5,10 +5,8 @@ import Foundation
 /// lagged ... and my drafted message on ios in the round composer got lost").
 extension TerminalModel {
     /// What the tab's draft is on disk: the composer's text, or else a send made while the Mac
-    /// was unreachable that has not reached it yet (it comes back if it never does). Text taken
-    /// at the Send tap while its attachments upload is still part of it, ahead of what was typed since.
+    /// was unreachable that has not reached it yet (it comes back if it never does).
     public var draftToKeep: String {
-        if let going = textGoingWithUpload { return going + composerText }
         return composerText.isEmpty ? (heldComposerSend?.text ?? "") : composerText
     }
 

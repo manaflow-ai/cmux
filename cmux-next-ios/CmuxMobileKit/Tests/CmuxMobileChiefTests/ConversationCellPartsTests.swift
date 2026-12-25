@@ -125,29 +125,59 @@ struct ConversationCellPartsTests {
         #expect(large.isHidden && replies.isHidden && cell.editedLabelIfLoaded?.isHidden != false)
     }
 
-    @Test func aTapbackShowsItsBadgeInFrontOfTheLinesUnderTheBubble() async throws {
+    /// Aziz, 2026-12-15: "hide the reactions UX from chief on iOS. Since reactions dont contribute
+    /// anything for the user." Tapbacks given on another device (the Mac, or Chief's own) stay in
+    /// the message but the phone draws no badge, speaks none, offers no Tapback action, and the
+    /// reacted message runs with its neighbors as if it had none.
+    @Test func aTapbackGivenElsewhereShowsNothingOnThePhone() async throws {
+        var liked = Host.text(1, "sent from the phone", mine: true)
+        liked.reactions = [ConversationReactionMark(participantID: "lc", reaction: .thumbsup)]
         var loved = Host.text(2, "worth a heart")
         loved.reactions = [ConversationReactionMark(participantID: "me", reaction: .heart)]
-        loved.replyCount = 1
+        let host = try await Host(messages: [liked, loved, Host.text(3, "and a line after it")])
+        defer { host.close() }
+        for id in ["m1", "m2"] {
+            let cell = try #require(host.cell(id))
+            let model = try #require(cell.model)
+            #expect(model.reactionKinds.isEmpty && !model.hasMyReaction, "\(id): the row carries no tapbacks")
+            #expect(cell.reactionBadgeIfLoaded == nil, "\(id): no badge was made")
+            let label = cell.accessibilityLabel ?? ""
+            #expect(!label.contains("liked") && !label.contains("loved"), "\(id): VoiceOver speaks no reaction: \(label)")
+            #expect(cell.accessibility.bubble.accessibilityHint == nil, "\(id): no \"Double tap to react\" hint")
+            let actions = cell.accessibility.bubble.accessibilityCustomActions?.map(\.name) ?? []
+            #expect(!actions.contains(ConversationAccessibilityText.tapbackAction), "\(id): no Tapback action: \(actions)")
+        }
+        // The heart no longer makes m2 a run of its own: it joins the line after it, tail and all.
+        #expect(try #require(host.cell("m2")?.model).showsTail == false)
+        #expect(try #require(host.cell("m3")?.model).isFirstInGroup == false)
+    }
+
+    /// The long-press opens the bubble's menu (Reply, Copy, ...) with no tapback bar above it, and
+    /// nothing opens the bar or the reactor card: no double-tap, no badge to tap.
+    @Test func aLongPressOpensTheMenuWithoutTheTapbackBar() async throws {
+        var loved = Host.text(2, "worth a heart")
+        loved.reactions = [ConversationReactionMark(participantID: "me", reaction: .heart)]
         let host = try await Host(messages: [Host.text(1, "one", mine: true), loved])
         defer { host.close() }
-        let cell = try #require(host.cell("m2"))
-        let badge = try #require(cell.reactionBadgeIfLoaded), replies = try #require(cell.repliesLabelIfLoaded)
-        #expect(!badge.isHidden && badge.frame.width > 0 && badge.reactions == [.heart])
-        #expect(cell.shiftable.subviews.map(ObjectIdentifier.init)
-            == [cell.replyPinned, cell.bubble, cell.textLabel, replies, badge].map(ObjectIdentifier.init))
-        #expect(cell.liftedContentFrame.union(badge.frame) == cell.liftedContentFrame, "the lifted preview takes the badge in")
-        // What joins the cell later goes behind the badge, as before.
-        let later = UIView()
-        cell.insertBehindBadge(later)
-        #expect(cell.shiftable.subviews.last === badge)
-        #expect(cell.shiftable.subviews.dropLast().last === later)
-        // The row without a tapback has no badge; reused for it, this cell hides its own.
-        let plain = try #require(host.cell("m1")), model = try #require(plain.model), layout = try #require(plain.cellLayout)
-        #expect(plain.reactionBadgeIfLoaded == nil)
-        cell.prepareForReuse()
-        cell.configure(model: model, layout: layout, text: plain.textLabel.attributedText ?? NSAttributedString())
-        #expect(badge.isHidden && replies.isHidden)
+        let controller = host.controller
+        #expect(controller.collectionView.gestureRecognizers?.contains { $0.name == "conversation.doubleTap" } == false,
+                "no double-tap waits on a bubble")
+        let cell = try #require(host.cell("m2")), model = try #require(cell.model)
+        #expect(controller.presentActions(for: model, cell: cell, mode: .tapbacks) == nil)
+        #expect(controller.presentActions(for: model, cell: cell, mode: .reactionDetail) == nil)
+        let overlay = try #require(controller.presentActions(for: model, cell: cell, mode: .menu))
+        defer { overlay.removeFromSuperview() }
+        overlay.layoutIfNeeded()
+        let shown = Self.visibleDescendants(of: overlay)
+        let tapbacks = shown.compactMap(\.accessibilityIdentifier).filter { $0.hasPrefix("conversation.tapback") }
+        #expect(tapbacks.isEmpty, "no tapback bar or custom-emoji circle: \(tapbacks)")
+        let rows = shown.compactMap(\.accessibilityLabel)
+        #expect(rows.contains("Reply") && rows.contains("Copy"), "the menu keeps its rows: \(rows)")
+    }
+
+    /// Views a person could see: not hidden themselves, under no hidden ancestor.
+    private static func visibleDescendants(of view: UIView) -> [UIView] {
+        view.subviews.filter { !$0.isHidden }.flatMap { [$0] + visibleDescendants(of: $0) }
     }
 
     @Test func theReplyArrowIsMadeBehindTheBubbleAtItsPlaceWhenASwipeAsksForIt() async throws {

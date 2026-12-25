@@ -22,6 +22,8 @@ use super::*;
 #[path = "interrupt_cause.rs"]
 mod interrupt_cause;
 
+pub(super) const CLIENT_YIELD: &str = "a client asking to pause the current reply";
+
 /// What the agent reads after a stop the person did not make: what made it, and that no one
 /// asked it to stop or wait. Never says "user" (the word the harness's own stop text blames);
 /// `cause` reads after "came from".

@@ -6,6 +6,7 @@
 // whatever."). The composer's chips and the sent prompt's thumbnails and files, each with its source
 // app's icon at the top-right corner. `corner` is what ships; the others are the designs it was
 // picked over. The app icons are drawn stand-ins (the host draws the real ones).
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
@@ -107,6 +108,7 @@ function useLabelFit(root: RefObject<HTMLElement | null>, enabled: boolean) {
     const stage = root.current;
     if (!enabled || !stage) return;
     const fit = () => {
+      const nextTiles = new Set<Element>();
       for (const badge of stage.querySelectorAll<HTMLElement>(
         ".acpmux-attachment-image > .acpmux-source-badge, .cv-user__sourced > .acpmux-source-badge",
       )) {
@@ -114,15 +116,23 @@ function useLabelFit(root: RefObject<HTMLElement | null>, enabled: boolean) {
         const inset = 2 * (parseFloat(getComputedStyle(badge).right) || 0);
         const narrow = tile.clientWidth - inset < LABEL_CHROME_PX + LABEL_MIN_PX;
         if (narrow !== badge.hasAttribute("data-icon-only")) badge.toggleAttribute("data-icon-only", narrow);
-        sizes.observe(tile);
+        nextTiles.add(tile);
+        if (!watchedTiles.has(tile)) watchedTiles.set(tile, observeElementResize(tile, fit));
+      }
+      for (const [tile, stop] of watchedTiles) {
+        if (!nextTiles.has(tile)) {
+          stop();
+          watchedTiles.delete(tile);
+        }
       }
     };
-    const sizes = new ResizeObserver(fit);
+    const watchedTiles = new Map<Element, () => void>();
     const added = new MutationObserver(fit);
     added.observe(stage, { childList: true, subtree: true });
     fit();
     return () => {
-      sizes.disconnect();
+      for (const stop of watchedTiles.values()) stop();
+      watchedTiles.clear();
       added.disconnect();
     };
   }, [root, enabled]);

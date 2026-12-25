@@ -910,3 +910,21 @@ fn an_evicted_rows_usage_is_set_in_place() {
     assert_eq!(with_usage_field("{}", Some("{}")).unwrap(), r#"{"usageStats":{}}"#);
     assert!(with_usage_field("[1]", Some("{}")).is_none());
 }
+
+#[test]
+fn antigravity_transcript_family_and_key_map_to_antigravity_adapter() {
+    assert_eq!(transcript_family("antigravity"), Some("antigravity"));
+    assert_eq!(transcript_family("antigravity-pro"), Some("antigravity"));
+    assert_eq!(transcript_family("agy"), Some("antigravity"));
+    assert_eq!(transcript_family("agy_work"), Some("antigravity"));
+    assert_eq!(transcript_family("agyy"), None);
+    let src = Source {
+        family: "antigravity".into(),
+        agent_session_id: "conv-123".into(),
+        ..Source::default()
+    };
+    assert_eq!(
+        transcript_key(&src),
+        Some(ChatKey { harness: AdapterKind::Antigravity, session_id: "conv-123".into() })
+    );
+}

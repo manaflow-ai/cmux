@@ -239,3 +239,178 @@ fn malformed_widgets_are_refused() {
         );
     }
 }
+
+/// Reference oracle matching the original per-code-point lowercasing + full-sort semantics.
+fn reference_search(
+    actor: &str,
+    input: &SearchInput,
+    sources: &[SearchSource],
+) -> Result<Vec<SearchHit>, SearchReject> {
+    let query = validate_search(input)?;
+    let needle: Vec<String> = query.chars().map(|ch| ch.to_lowercase().collect()).collect();
+    let mut hits = Vec::new();
+    for source in sources {
+        if source.head.participant(actor).is_none() {
+            continue;
+        }
+        for message in &source.messages {
+            if message.conversation != source.head.id || message.retracted_at.is_some() {
+                continue;
+            }
+            let joined = message
+                .parts
+                .iter()
+                .filter_map(|part| match part {
+                    Part::Text { text, .. } => Some(text.as_str()),
+                    Part::LinkPreview { title, .. } => title.as_deref(),
+                    Part::Question(q) => q.items.first().map(|item| item.prompt.as_str()),
+                    Part::Widget(w) => Some(w.fallback.as_str()),
+                    Part::Work { .. } | Part::Attachment { .. } | Part::Unknown(_) => None,
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            let text = joined.split_whitespace().collect::<Vec<_>>().join(" ");
+            let folded: Vec<String> = text.chars().map(|ch| ch.to_lowercase().collect()).collect();
+            let Some(at) = (0..folded.len()).find(|&start| {
+                start + needle.len() <= folded.len()
+                    && needle.iter().enumerate().all(|(o, c)| &folded[start + o] == c)
+            }) else {
+                continue;
+            };
+            let chars: Vec<char> = text.chars().collect();
+            let snippet = if chars.len() <= SNIPPET_CHARS {
+                text
+            } else {
+                let centered =
+                    at as i64 - ((SNIPPET_CHARS as i64 - needle.len() as i64).div_euclid(2));
+                let start = centered.clamp(0, (chars.len() - SNIPPET_CHARS) as i64) as usize;
+                let end = (start + SNIPPET_CHARS).min(chars.len());
+                let mut out = String::new();
+                if start > 0 {
+                    out.push('…');
+                }
+                out.extend(&chars[start..end]);
+                if end < chars.len() {
+                    out.push('…');
+                }
+                out
+            };
+            hits.push(SearchHit {
+                conversation: source.head.id.clone(),
+                title: source.head.title.clone(),
+                seq: message.seq,
+                message_id: message.id.clone(),
+                author: message.author.clone(),
+                created_at: message.created_at.clone(),
+                snippet,
+            });
+        }
+    }
+    sort_hits(&mut hits);
+    hits.truncate(input.limit as usize);
+    Ok(hits)
+}
+
+#[test]
+fn compiled_search_and_top_k_match_reference_across_unicode_and_ties() {
+    let mut head_a = create(&CreateRequest {
+        id: "conv_A",
+        actor: ALICE,
+        title: "Alpha",
+        participants: &[human(ALICE)],
+        now: "2026-10-02T12:00:00.000Z",
+    })
+    .unwrap();
+    head_a.rev = 1;
+    let mut head_b = create(&CreateRequest {
+        id: "conv_B",
+        actor: ALICE,
+        title: "Beta",
+        participants: &[human(ALICE)],
+        now: "2026-10-02T12:00:00.000Z",
+    })
+    .unwrap();
+    head_b.rev = 1;
+
+    let msg = |conv: &str, id: &str, seq: u64, ts: &str, texts: &[&str]| Message {
+        id: id.to_owned(),
+        conversation: conv.to_owned(),
+        seq,
+        client_msg_id: id.to_owned(),
+        author: ALICE.to_owned(),
+        parts: texts.iter().map(|t| Part::Text { text: (*t).to_owned(), runs: None }).collect(),
+        created_at: ts.to_owned(),
+        edited_at: None,
+        retracted_at: None,
+        reactions: Vec::new(),
+        reply_to: None,
+        answers: Vec::new(),
+        answers_pending: Vec::new(),
+        origin: None,
+        thread: None,
+        thread_root: None,
+    };
+
+    let long_uni = format!("{}MATCH_HERE{}", "é".repeat(90), "🎉".repeat(90));
+    let long_adv = format!("{}b", "a".repeat(200));
+    let sources = vec![
+        SearchSource {
+            head: head_a,
+            messages: vec![
+                msg("conv_A", "m1", 1, "2026-10-02T12:00:00.000Z", &["Kelvin \u{212A}elvin"]),
+                msg("conv_A", "m2", 2, "2026-10-02T12:00:00.000Z", &["Turkish \u{0130}stanbul"]),
+                msg(
+                    "conv_A",
+                    "m3",
+                    3,
+                    "2026-10-02T12:00:00.000Z",
+                    &["hello\x0bworld\t\nfoo", "bar baz"],
+                ),
+                msg("conv_A", "m4a", 4, "2026-10-02T12:00:00.000Z", &["tie value first"]),
+                msg("conv_A", "m4b", 4, "2026-10-02T12:00:00.000Z", &["tie value second"]),
+                msg("conv_A", "m5", 5, "2026-10-02T12:00:01.000Z", &[&long_uni]),
+                msg("conv_A", "m6", 6, "2026-10-02T12:00:02.000Z", &["Straße and CAFÉ"]),
+                msg("conv_A", "m7", 7, "2026-10-02T12:00:03.000Z", &[&long_adv]),
+            ],
+        },
+        SearchSource {
+            head: head_b,
+            messages: vec![
+                msg("conv_B", "mb1", 1, "2026-10-02T12:00:00.000Z", &["hello", "world"]),
+                msg("conv_B", "mb2", 2, "2026-10-02T12:00:05.000Z", &["tie value newer"]),
+            ],
+        },
+    ];
+
+    let adv_query = format!("{}b", "a".repeat(60));
+    let adv_miss = format!("{}c", "a".repeat(60));
+    for &(query, limit) in &[
+        ("kelvin", 10u32),
+        ("\u{212A}", 10),
+        ("\u{0130}stanbul", 10),
+        ("istanbul", 10),
+        ("hello world", 10),
+        ("foo bar", 10),
+        ("tie value", 1),
+        ("tie value", 2),
+        ("tie value", 3),
+        ("match_here", 10),
+        ("café", 10),
+        ("straße", 10),
+        (adv_query.as_str(), 10),
+        (adv_miss.as_str(), 10),
+    ] {
+        let input = SearchInput { query: query.to_owned(), limit };
+        let expected = reference_search(ALICE, &input, &sources);
+        let actual = search_conversations(ALICE, &input, &sources);
+        assert_eq!(actual, expected, "query={query:?} limit={limit}");
+        // Also verify `search_hit` (legacy slice API) agrees with `CompiledQuery::search_hit`.
+        let folded = fold_query(query);
+        let compiled = CompiledQuery::new(query);
+        for s in &sources {
+            for m in &s.messages {
+                assert_eq!(search_hit(&s.head, m, &folded), compiled.search_hit(&s.head, m));
+            }
+        }
+    }
+}

@@ -65,6 +65,54 @@ pub(crate) fn is_regular(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file())
 }
 
+/// Checks whether `path` is a regular file (not a symlink) and returns its
+/// modification time, using a single `symlink_metadata` syscall for regular
+/// files and falling back to `metadata` only when `path` is a symlink.
+fn probe_regular_and_modified(path: &Path) -> (bool, Option<SystemTime>) {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return (false, None);
+    };
+    let ft = meta.file_type();
+    if ft.is_file() {
+        return (true, meta.modified().ok());
+    }
+    if ft.is_symlink() {
+        return (false, std::fs::metadata(path).ok().and_then(|m| m.modified().ok()));
+    }
+    (false, meta.modified().ok())
+}
+
+/// Parses `<prefix><digits>...json` returning the leading decimal timestamp without allocating.
+fn archive_millis(name: &str, prefix: &str) -> Option<u64> {
+    if !name.ends_with(".json") {
+        return None;
+    }
+    let rest = name.strip_prefix(prefix)?;
+    let digit_end = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digit_end == 0 {
+        return None;
+    }
+    Some(rest.get(..digit_end).and_then(|d| d.parse().ok()).unwrap_or(0))
+}
+
+/// Classifies `session-<channel>-<millis>...json` into one of `CHANNELS` in a single pass.
+fn classify_channel_archive(name: &str) -> Option<(usize, u64)> {
+    if !name.ends_with(".json") {
+        return None;
+    }
+    let after_session = name.strip_prefix("session-")?;
+    for (index, &channel) in CHANNELS.iter().enumerate() {
+        let Some(after_ch) = after_session.strip_prefix(channel) else { continue };
+        let Some(rest) = after_ch.strip_prefix('-') else { continue };
+        let digit_end = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digit_end == 0 {
+            continue;
+        }
+        return Some((index, rest.get(..digit_end).and_then(|d| d.parse().ok()).unwrap_or(0)));
+    }
+    None
+}
+
 fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).ok()?.modified().ok()
 }
@@ -105,17 +153,20 @@ impl Finder {
     /// stable's session, not an older classic nightly one.
     pub fn channels_by_recency(&self) -> Vec<&'static str> {
         let own = self.own_channel();
-        let mut saved: Vec<(&'static str, SystemTime, isize)> = CHANNELS
-            .iter()
-            .enumerate()
-            .filter_map(|(index, channel)| {
-                let date = modified(&self.primary(channel))
-                    .or_else(|| modified(&self.previous(channel)))
-                    .or_else(|| modified(&self.newest_archive(channel)?))?;
-                let rank = if Some(*channel) == own { -1 } else { index as isize };
-                Some((*channel, date, rank))
-            })
-            .collect();
+        let mut archives: Option<[Option<PathBuf>; CHANNELS.len()]> = None;
+        let mut saved: Vec<(&'static str, SystemTime, isize)> = Vec::with_capacity(CHANNELS.len());
+        for (index, &channel) in CHANNELS.iter().enumerate() {
+            let date = modified(&self.primary(channel))
+                .or_else(|| modified(&self.previous(channel)))
+                .or_else(|| {
+                    let scanned = archives.get_or_insert_with(|| self.scan_all_archives());
+                    let archive = scanned.get(index).and_then(Option::as_ref)?;
+                    modified(archive)
+                });
+            let Some(date) = date else { continue };
+            let rank = if Some(channel) == own { -1 } else { index as isize };
+            saved.push((channel, date, rank));
+        }
         saved.sort_by(|a, b| b.1.cmp(&a.1).then(a.2.cmp(&b.2)));
         saved.into_iter().map(|(channel, _, _)| channel).collect()
     }
@@ -124,10 +175,57 @@ impl Finder {
     /// [`Finder::channels_by_recency`] order: a reader that cannot decode
     /// the newest channel's files goes on to the next.
     pub fn all_candidates(&self) -> Vec<(PathBuf, String)> {
-        self.channels_by_recency()
-            .into_iter()
-            .flat_map(|channel| self.candidates(Some(channel)))
-            .collect()
+        struct SavedChannel {
+            index: usize,
+            channel: &'static str,
+            date: SystemTime,
+            rank: isize,
+            primary: PathBuf,
+            primary_reg: bool,
+            previous: PathBuf,
+            previous_reg: bool,
+        }
+        let own = self.own_channel();
+        let archives = self.scan_all_archives();
+        let mut saved: Vec<SavedChannel> = Vec::with_capacity(CHANNELS.len());
+        for (index, &channel) in CHANNELS.iter().enumerate() {
+            let primary = self.primary(channel);
+            let (primary_reg, primary_mod) = probe_regular_and_modified(&primary);
+            let previous = self.previous(channel);
+            let (previous_reg, previous_mod) = probe_regular_and_modified(&previous);
+            let date = primary_mod.or(previous_mod).or_else(|| {
+                let archive = archives.get(index).and_then(Option::as_ref)?;
+                modified(archive)
+            });
+            let Some(date) = date else { continue };
+            let rank = if Some(channel) == own { -1 } else { index as isize };
+            saved.push(SavedChannel {
+                index,
+                channel,
+                date,
+                rank,
+                primary,
+                primary_reg,
+                previous,
+                previous_reg,
+            });
+        }
+        saved.sort_by(|a, b| b.date.cmp(&a.date).then(a.rank.cmp(&b.rank)));
+        let mut out = Vec::with_capacity(saved.len() * 3);
+        for item in saved {
+            if item.primary_reg {
+                out.push((item.primary, item.channel.to_string()));
+            }
+            if item.previous_reg {
+                out.push((item.previous, item.channel.to_string()));
+            }
+            if let Some(archive) = archives.get(item.index).and_then(Option::as_ref)
+                && is_regular(archive)
+            {
+                out.push((archive.clone(), item.channel.to_string()));
+            }
+        }
+        out
     }
 
     /// Metadata of a bounded set of paths. The archive directory's mtime changes
@@ -171,27 +269,52 @@ impl Finder {
             .collect()
     }
 
-    /// `channel`'s newest `session-history` archive.
+    /// `channel`'s newest `session-history` archive, found in a single pass with no sort.
     fn newest_archive(&self, channel: &str) -> Option<PathBuf> {
         let history = self.folder().join("session-history");
         let prefix = format!("session-{channel}-");
-        // `session-<bundle>-<millis>-w..-p...json`; a longer bundle id (nightly vs stable) is another channel.
-        let mut archived: Vec<(u64, String)> = std::fs::read_dir(&history)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name().into_string().ok()?;
-                let rest = name.strip_prefix(&prefix)?;
-                if !name.ends_with(".json") || !rest.starts_with(|c: char| c.is_ascii_digit()) {
-                    return None;
+        let Ok(entries) = std::fs::read_dir(&history) else {
+            return None;
+        };
+        let mut best: Option<(u64, String)> = None;
+        for entry in entries.flatten() {
+            let Ok(name) = entry.file_name().into_string() else { continue };
+            let Some(millis) = archive_millis(&name, &prefix) else { continue };
+            let replace = match &best {
+                None => true,
+                Some((best_millis, best_name)) => {
+                    millis > *best_millis || (millis == *best_millis && name < *best_name)
                 }
-                let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-                Some((digits.parse().unwrap_or(0), name))
-            })
-            .collect();
-        archived.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        archived.into_iter().next().map(|(_, newest)| history.join(newest))
+            };
+            if replace {
+                best = Some((millis, name));
+            }
+        }
+        best.map(|(_, newest)| history.join(newest))
+    }
+
+    /// Scans `session-history/` once and returns the newest archive for each shipping channel.
+    fn scan_all_archives(&self) -> [Option<PathBuf>; CHANNELS.len()] {
+        let history = self.folder().join("session-history");
+        let Ok(entries) = std::fs::read_dir(&history) else {
+            return [None, None, None, None];
+        };
+        let mut best: [Option<(u64, String)>; CHANNELS.len()] = [None, None, None, None];
+        for entry in entries.flatten() {
+            let Ok(name) = entry.file_name().into_string() else { continue };
+            let Some((channel_idx, millis)) = classify_channel_archive(&name) else { continue };
+            let Some(slot) = best.get_mut(channel_idx) else { continue };
+            let replace = match slot {
+                None => true,
+                Some((best_millis, best_name)) => {
+                    millis > *best_millis || (millis == *best_millis && name < *best_name)
+                }
+            };
+            if replace {
+                *slot = Some((millis, name));
+            }
+        }
+        best.map(|entry| entry.map(|(_, newest)| history.join(newest)))
     }
 
     /// What identifies `path`'s current save; none when it cannot be read.
@@ -218,13 +341,23 @@ impl Finder {
         let Some(parent) = path.parent().and_then(|parent| parent.canonicalize().ok()) else {
             return false;
         };
-        let in_folder = [folder.clone(), folder.join("session-history")]
-            .iter()
-            .any(|allowed| allowed.canonicalize().is_ok_and(|allowed| allowed == parent));
-        in_folder
+        let in_root = folder.canonicalize().is_ok_and(|allowed| allowed == parent);
+        if in_root
             && CHANNELS
                 .iter()
-                .any(|channel| self.candidates(Some(channel)).iter().any(|(file, _)| file == path))
+                .any(|channel| self.primary(channel) == path || self.previous(channel) == path)
+        {
+            return true;
+        }
+        let in_history =
+            folder.join("session-history").canonicalize().is_ok_and(|allowed| allowed == parent);
+        if !in_root && !in_history {
+            return false;
+        }
+        if in_history {
+            return self.scan_all_archives().iter().flatten().any(|archive| archive == path);
+        }
+        false
     }
 
     fn folder(&self) -> PathBuf {
@@ -246,11 +379,12 @@ impl Finder {
 /// (`pid=<n>`), when it launches and removes it at the end of a clean quit. No
 /// sentinel means classic quit: the update relaunch starts cmux NEXT seconds
 /// after classic's quit save, and that save migrates. A sentinel whose pid is
-/// alive is a classic that runs, however long ago it last saved: it saves only
-/// when its session changes, so an idle classic can go minutes without one. A
-/// sentinel without a live pid counts only with a save newer than
-/// [`RunningProbe::QUIET_SECONDS`]; an older one is a classic that crashed. No
-/// process scan.
+/// alive (and started before the sentinel was written) is a classic that runs,
+/// however long ago it last saved: it saves only when its session changes, so an
+/// idle classic can go minutes without one. A pid that is gone, or now names a
+/// process started later, is a classic that crashed. A sentinel without a pid
+/// counts only with a save newer than [`RunningProbe::QUIET_SECONDS`]. No process
+/// scan.
 #[derive(Debug, Clone)]
 pub struct RunningProbe {
     /// Classic's state folder, holding `lifecycle/`.
@@ -284,12 +418,46 @@ impl RunningProbe {
 
     /// Whether the classic that wrote `source` is running at `now` (seconds
     /// since 1970), by its launch sentinel: its pid alive, or a recent save.
+    ///
+    /// A sentinel that names a pid is decided by that pid alone: classic runs only while a process of this user
+    /// with that pid started before the sentinel was written. A crash or a kill during an update leaves the
+    /// sentinel, and its pid can later name an unrelated process (or this app after the update relaunch): taking
+    /// that for classic skipped the migration with "quit classic" on every launch while that process lived.
     pub fn is_running(&self, source: &Source, now: f64) -> bool {
-        let Ok(sentinel) = std::fs::read_to_string(self.sentinel(&source.bundle_id)) else {
+        let path = self.sentinel(&source.bundle_id);
+        let Ok(sentinel) = std::fs::read_to_string(&path) else {
             return false;
         };
-        Self::sentinel_pid(&sentinel).is_some_and(Self::is_alive)
-            || now - source.modified_at < Self::QUIET_SECONDS
+        match Self::sentinel_pid(&sentinel) {
+            Some(pid) => {
+                let written = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok();
+                Self::is_alive(pid) && written.is_some_and(|written| Self::started_by(pid, written))
+            }
+            None => now - source.modified_at < Self::QUIET_SECONDS,
+        }
+    }
+
+    /// Whether `pid` started no later than `written` (with a little clock slack): a process started after the
+    /// sentinel was written is not the classic that wrote it.
+    #[cfg(target_os = "macos")]
+    fn started_by(pid: u32, written: SystemTime) -> bool {
+        let Ok(pid) = libc::c_int::try_from(pid) else { return false };
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: `info` is a zeroed proc_bsdinfo of `size` bytes, as PROC_PIDTBSDINFO fills.
+        let filled = unsafe {
+            libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
+        };
+        if filled != size {
+            return false;
+        }
+        let started = UNIX_EPOCH + std::time::Duration::from_secs(info.pbi_start_tvsec);
+        started <= written + std::time::Duration::from_secs(2)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn started_by(_pid: u32, _written: SystemTime) -> bool {
+        true
     }
 
     /// The `pid=<n>` line of a sentinel.
@@ -300,13 +468,13 @@ impl RunningProbe {
             .filter(|pid| *pid > 1)
     }
 
-    /// Whether `pid` names a live process: `kill(pid, 0)` succeeds or is refused.
+    /// Whether `pid` names a live process of this user: `kill(pid, 0)` succeeds. Another user's process
+    /// (refused with EPERM) is never this user's classic.
     #[cfg(unix)]
     fn is_alive(pid: u32) -> bool {
         let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
         // SAFETY: signal 0 performs only the existence and permission check.
-        let signalled = unsafe { libc::kill(pid, 0) == 0 };
-        signalled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        unsafe { libc::kill(pid, 0) == 0 }
     }
 
     #[cfg(not(unix))]

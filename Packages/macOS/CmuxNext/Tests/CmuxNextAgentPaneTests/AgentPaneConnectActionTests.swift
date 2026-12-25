@@ -127,8 +127,9 @@ struct AgentPaneConnectActionTests {
     }
 
     /// Which move a started chat's picker offers is the app's call: `pane.tabState` reports the moves
-    /// the chat's own right-click menu offers now (the App hides Bring Back Local on a chat no move
-    /// from this Mac put on its machine, and Move to Cloud on a chat of another machine).
+    /// the chat's move rows offer now (the App hides Bring Back Local on a chat no move from this Mac put
+    /// on its machine, and Move to Cloud on a chat of another machine). The pointer menu no longer lists
+    /// them (#76346); the picker still offers them.
     @Test func tabStateReportsTheMovesTheChatMenuOffers() async {
         let registry = ActionRegistry.standard()
         for id: ActionID in ["cloudMove", "cloudBringBack"] { registry.bind(id, invoke: { _ in }) }
@@ -136,8 +137,9 @@ struct AgentPaneConnectActionTests {
         let model = AgentPaneModel(host: NoHost())
         model.header = AgentPaneHeaderHooks(run: { _, _ in }, tabState: { AgentPaneHeaderState() })
         var hidden: Set<ActionID> = ["cloudBringBack"]
-        model.chatMenuItems = {
-            let entries = ContextMenuCatalog.shared.entries(for: .agentChat, removing: hidden)
+        model.chatMenuItems = { [] } // the pointer menu has no move rows
+        model.chatMoveItems = {
+            let entries = (["cloudMove", "cloudBringBack"] as [ActionID]).filter { !hidden.contains($0) }.map(ContextMenuEntry.action)
             let menu = registry.makeContextMenu(for: .agentChat, target: ActionTargetRef(kind: .tab, id: "tab_chat"),
                                                 entries: entries, implied: [])
             let items = menu.items

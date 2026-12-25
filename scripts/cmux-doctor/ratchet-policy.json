@@ -1,0 +1,41 @@
+{
+  "about": "Per rule: block or warn. A rule blocks only when its false-positive rate, measured by reading a sample of its hits on feat-cmux-next, is low. Measured 2026-12-15 on c3d358dc7e1c (373 findings): up to 20 hits per rule, sampled at random (seed 42), each read in its code and called real or false.",
+  "rules": {
+    "json-stringify-equality": {
+      "mode": "block", "hits": 62, "sampled": 20, "false_positives": 0,
+      "note": "Every sampled hit compares two JSON.stringify results. 9 of 20 are on cold paths (a save, a mock) where the cost is small, but the comparison is still key-order fragile, and sameJson (webviews/src/agent-session/acpmux/sameJson.ts) replaces it."
+    },
+    "swift-tracking-area-invisiblerect": {
+      "mode": "block", "hits": 53, "sampled": 20, "false_positives": 0,
+      "note": "Every sampled hit removes and re-adds an .inVisibleRect NSTrackingArea in updateTrackingAreas(); AppKit keeps an .inVisibleRect area current itself, so add it once."
+    },
+    "whole-store-subscribe": {
+      "mode": "block", "hits": 40, "sampled": 20, "false_positives": 0,
+      "note": "Every sampled hit reads the whole settings store with useSettingsState() and re-renders on any settings change; useSettingsSelector (webviews/src/pages/settings/context.ts) narrows it."
+    },
+    "scroll-hot-layout-or-flush": {
+      "mode": "warn", "hits": 4, "sampled": 4, "false_positives": 1,
+      "note": "25%: ThreadMinimap.tsx's flushSync in its scroll handler is deliberate and documented (it commits before paint). Too few hits to block."
+    },
+    "unbounded-module-map": {
+      "mode": "warn", "hits": 38, "sampled": 20, "false_positives": 12,
+      "note": "60%: most module maps are keyed by a small fixed set (icon names, fonts, locales, theme names, settings keys) or are dev-only bridges and mocks."
+    },
+    "per-item-resize-observer": {
+      "mode": "warn", "hits": 91, "sampled": 20, "false_positives": 13,
+      "note": "65%: 13 of 20 hits are in components mounted once (App, pickers, trays, lists), not per row."
+    },
+    "rust-vec-remove-zero": {
+      "mode": "warn", "hits": 83, "sampled": 20, "false_positives": 16,
+      "note": "80%: most hits trim a small capped history (16-64 entries) or take the head of a 1-3 element Vec."
+    },
+    "rust-build-rs-unconditional-write": {
+      "mode": "warn", "hits": 2, "sampled": 2, "false_positives": 1,
+      "note": "50%: cmux-tailnet writes a marker into a fresh temp dir it then renames; too few hits to block."
+    },
+    "swift-task-sleep-in-chunk-or-loop": {
+      "mode": "warn", "hits": 0, "sampled": 0, "false_positives": 0,
+      "note": "No hits to measure."
+    }
+  }
+}

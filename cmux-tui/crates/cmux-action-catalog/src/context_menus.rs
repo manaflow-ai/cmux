@@ -246,6 +246,15 @@ use Entry::{Action as A, Choices as C, Separator as S};
 /// their own section (Lawrence 2026-10-14: "my groups UI is lost").
 #[rustfmt::skip]
 pub const ESSENTIALS: &[(&str, Essentials)] = &[
+    // The app shows one Chief action above Restore, based on sidebar visibility.
+    ("sidebarBackground", Essentials {
+        top: &[A("newWorkspaceGroup"), Entry::Folder("group", Vec::new()), Entry::Folder("sort", Vec::new())],
+        group: &[],
+        close: &[],
+        tail: &["workspace.restoreArchived"],
+        before_more: &[A("sidebar.home.remove"), A("sidebar.home.add")],
+        more: Some(&[]),
+    }),
     // Menu Redesign: everyday workspace actions at the top, no Copy ▸ IDs, no Ask Chief / New
     // Workspace Below, and no More ▸ dumpster (`more: Some(&[])`). `palette.resetWorkspaceColor`
     // stays in `top` so `MenuIdentityHeader.clearActions` still wires the No Color swatch and
@@ -267,8 +276,7 @@ pub const ESSENTIALS: &[(&str, Essentials)] = &[
     // dumpster (`more: Some(&[])`). Connected Devices… shows only while another device views the
     // tab's terminal; Add Tab to Group ends with New Tab Group via `CHOICE_TRAILERS`.
     ("tab", Essentials {
-        top: &[A("newTab.toRight"),
-               S,
+        top: &[A("newTab.toRight"), A("palette.forkAgentConversation"),
                A("duplicateTab"), A("reloadTab"), A("renameTab"),
                A("palette.toggleTabPin"), A("toggleTabAudioMute"), A("terminal.connectedDevices")],
         group: &[A("tabGroup.create"), C("tabGroup.addTab"), A("tabGroup.removeTab"), A("tab.moveToNewWindow")],

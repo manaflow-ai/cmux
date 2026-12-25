@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_nightly_prebuild_sticky_builder.py"
+lane = "linux-guard"

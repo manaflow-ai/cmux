@@ -1,10 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { controlHttpBase, controlIdentity } from "../identity.ts";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { newId } from "@cloud-ts/protocol";
 import type { AgentKind, Ext } from "@cloud-ts/protocol";
 import type {
   MachineExportRequest,
   MachineExportResponse,
+  MachineReadyRequest,
+  MachineReadyResponse,
   MachineHavesRequest,
   MachineHavesResponse,
   MachineReleaseRequest,
@@ -88,6 +91,37 @@ async function restore(b: MachineRestoreRequest, api: MachineApi): Promise<Machi
   }
 }
 
+async function ready(b: MachineReadyRequest, api: MachineApi): Promise<MachineReadyResponse> {
+  if (b.agent === "antigravity") return { ok: false, code: "unsupported_harness", message: "the antigravity harness is not supported for Cloud move readiness" };
+  if (b.agent !== "claude" && b.agent !== "codex") return { ok: false, code: "unsupported_harness", message: `the ${b.agent} harness is not supported for Cloud move readiness` };
+  const host = api.acpHosts.get(b.agent);
+  if (!host?.info()?.available) return { ok: false, code: "harness_unavailable", message: `the ${b.agent} harness is not installed on this machine` };
+  const cwd = b.cwd ?? join(api.chatsDir, ".move-ready", newId("probe"));
+  const temporary = !b.cwd;
+  try {
+    if (!isAbsolute(cwd)) return { ok: false, code: "invalid_cwd", message: "the readiness cwd must be absolute" };
+    if (temporary) mkdirSync(cwd, { recursive: true });
+    if (!existsSync(cwd) || !statSync(cwd).isDirectory()) return { ok: false, code: "invalid_cwd", message: "the readiness cwd must be an existing directory" };
+    try {
+      accessSync(cwd, constants.W_OK);
+    } catch {
+      return { ok: false, code: "cwd_not_writable", message: "the readiness cwd is not writable" };
+    }
+    const acp = await host.spawnInitialized(cwd);
+    try {
+      const live = await host.newSession(acp, cwd);
+      host.discard(acp, live.acpSessionId, cwd);
+      return { ok: true, agent: b.agent, cwd };
+    } finally {
+      acp.kill();
+    }
+  } catch (e) {
+    return { ok: false, code: "acp_unready", message: (e as Error).message };
+  } finally {
+    if (temporary) rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
 async function exportChat(b: MachineExportRequest, api: MachineApi): Promise<MachineExportResponse> {
   const st = readState(api, b.chatId);
   if (!st) throw new Error("this machine holds no copy of the chat");
@@ -111,6 +145,8 @@ export const move: MachineExt = {
   ns: MOVE_NS,
   async handle(msg: Ext, api: MachineApi) {
     switch (msg.type) {
+      case "ready":
+        return api.reply(msg, await ready(msg.body as MachineReadyRequest, api));
       case "haves": {
         const st = readState(api, (msg.body as MachineHavesRequest).chatId);
         return api.reply(msg, { haves: st && existsSync(st.root) ? await haves(st.root) : [] } satisfies MachineHavesResponse);

@@ -18,10 +18,7 @@ export function useNativeSourceFiles(open: ((path: string) => unknown) | undefin
   const clear = (path: string) => {
     clearTimeout(timers.current.get(path));
     timers.current.delete(path);
-    setFailures((current) => {
-      const { [path]: _, ...rest } = current;
-      return rest;
-    });
+    setFailures((current) => omitFailure(current, path));
   };
   return {
     failures,
@@ -44,4 +41,12 @@ export function useNativeSourceFiles(open: ((path: string) => unknown) | undefin
           });
       }),
   };
+}
+
+function omitFailure(record: Readonly<Record<string, string>>, key: string): Readonly<Record<string, string>> {
+  const next: Record<string, string> = {};
+  for (const [entryKey, value] of Object.entries(record)) {
+    if (entryKey !== key) next[entryKey] = value;
+  }
+  return next;
 }

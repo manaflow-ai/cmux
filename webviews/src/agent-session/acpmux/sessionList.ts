@@ -7,6 +7,7 @@ import { parseSessionIcon, type HarnessIconSpec } from "../shared/harnessIcons";
 import { senderSessionName } from "./senderIdentity";
 import { replacedSince } from "./sessionIndex";
 import { type SessionUsageStats, usageStatsOf } from "./usageStats";
+import { sameJson } from "../../sameJson";
 
 /** A session as the sidebar sees it, cut from acpmux's session summary. */
 export type AcpmuxSessionEntry = {
@@ -26,6 +27,8 @@ export type AcpmuxSessionEntry = {
   /** The harness's own chat id (Claude Code's session id); the device chat index lists it too. */
   agentSessionId?: string;
   status?: string;
+  /** The session's current mode from the list, before its full mode options arrive. */
+  currentModeId?: string;
   model?: string;
   /** Harness thinking effort, when the summary supplies it. */
   effort?: string;
@@ -334,6 +337,7 @@ export function sessionEntry(session: Record<string, any> & { sessionId: string 
     harness: session.harness,
     agentSessionId: text(session.agentSessionId),
     status: session.status,
+    currentModeId: text(session.currentModeId),
     model: text(session.model),
     effort: text(session.effort),
     cwd: typeof session.cwd === "string" ? session.cwd : undefined,
@@ -612,16 +616,26 @@ export class SessionsBy {
     this.last = sessions;
     if (previous && previous.length === sessions.length) {
       // Both immutable lists hold the entries: compare only changed ones, with no per-session key.
-      const positions = replacedSince(previous, sessions) ?? sessions.keys();
-      for (const at of positions) {
-        const entry = sessions[at]!;
-        const before = previous[at]!;
-        if (before === entry) continue;
-        if (
-          before.sessionId !== entry.sessionId ||
-          JSON.stringify(this.fields(before)) !== JSON.stringify(this.fields(entry))
-        )
-          return (this.kept = sessions);
+      const replaced = replacedSince(previous, sessions);
+      if (replaced) {
+        for (let i = 0; i < replaced.length; i += 1) {
+          const at = replaced[i]!;
+          const entry = sessions[at]!;
+          const before = previous[at]!;
+          if (before === entry) continue;
+          if (before.sessionId !== entry.sessionId || !sameJson(this.fields(before), this.fields(entry))) {
+            return (this.kept = sessions);
+          }
+        }
+      } else {
+        for (let at = 0; at < sessions.length; at += 1) {
+          const entry = sessions[at]!;
+          const before = previous[at]!;
+          if (before === entry) continue;
+          if (before.sessionId !== entry.sessionId || !sameJson(this.fields(before), this.fields(entry))) {
+            return (this.kept = sessions);
+          }
+        }
       }
       return this.kept!;
     }

@@ -8,15 +8,35 @@ name: iOS E2E
 # the per-run relay. Topology, ACLs, secrets, and the promotion plan live in
 # docs/ci/ios-e2e.md.
 #
-# No workflow-level path filter on purpose: the route job decides skips so the
-# ios-e2e-status aggregate always reports a deterministic conclusion.
-# Pull requests into feat-cmux-next run it (Leo, 2026-11-14: "ios e2e yes on
-# feat next"); a docs-only diff skips the Mac job in `route`. It stays
-# dispatchable on any branch the `ios-e2e` environment allows.
+# Scoped to iOS, mobile host/pairing, relay workers, web, and E2E scripts so
+# unrelated webviews, macOS UI, docs, and CI-only PRs do not spawn skipped
+# iOS E2E runs. ios-e2e-status is not a required status check on feat-cmux-next.
+# It stays dispatchable on any branch the `ios-e2e` environment allows.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     branches: [feat-cmux-next]
+    paths:
+      - "ios/**"
+      - "Packages/iOS/**"
+      - "Packages/Shared/**"
+      - "Packages/macOS/CmuxPhonePush/**"
+      - "Packages/macOS/CmuxRemote/**"
+      - "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/**"
+      - "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/**"
+      - "vendor/stack-auth-swift-sdk-prerelease/**"
+      - "workers/iroh-v2/**"
+      - "workers/presence/**"
+      - "web/**"
+      - "scripts/e2e/**"
+      - "scripts/reload.sh"
+      - "scripts/mobile-dev-launch.sh"
+      - "scripts/lib/mobile-attach.sh"
+      - "scripts/select-ci-xcode.sh"
+      - "scripts/ci/xcode-pins.txt"
+      - ".xcode-version"
+      - ".github/workflows/ios-e2e.yml"
+      - "!**/*.md"
   workflow_dispatch:
     inputs:
       backend_only:
@@ -638,12 +658,12 @@ jobs:
           # DerivedData and the build database hold absolute paths and one architecture's objects:
           # never restore them across an Xcode, OS, architecture or checkout path change.
           prefix="$(printf 'ios-e2e-mac-v1-%s-%s-ws%s' "$xcode_key" "$runner_key" "$workspace_key" | tr -c 'A-Za-z0-9._-' '-')"
-          run_key="run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          day_key="$(date -u +%Y%m%d)"
           {
             echo "helpers_prefix=${prefix}-helpers-"
-            echo "helpers_key=${prefix}-helpers-${run_key}"
+            echo "helpers_key=${prefix}-helpers-${day_key}"
             echo "derived_data_prefix=${prefix}-deriveddata-"
-            echo "derived_data_key=${prefix}-deriveddata-$(git rev-parse HEAD)-${run_key}"
+            echo "derived_data_key=${prefix}-deriveddata-${day_key}"
           } >> "$GITHUB_OUTPUT"
 
           helpers="$GITHUB_WORKSPACE/.ci-helper-cache"
@@ -676,6 +696,7 @@ jobs:
           fi
 
       - name: Restore the helper binaries
+        id: restore_helpers
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         env:
@@ -785,10 +806,10 @@ jobs:
           fi
           exit "$rc"
 
-      # Saved right after the build, so a red E2E flow still leaves the next run warm. Each save is a
-      # new run-keyed entry the next restore takes as the newest under the prefix.
+      # Saved right after the build on base-branch runs (at most once per UTC day), so a red E2E
+      # flow still leaves later PR and base runs warm without minting per-PR entries in the 10 GB store.
       - name: Save the helper binaries
-        if: ${{ !cancelled() && steps.mac_build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.mac_build.outcome == 'success' && steps.restore_helpers.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/main') }}
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -796,7 +817,7 @@ jobs:
           key: ${{ steps.build_cache.outputs.helpers_key }}
 
       - name: Save the Debug DerivedData
-        if: ${{ !cancelled() && steps.mac_build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.mac_build.outcome == 'success' && steps.restore_derived_data.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/main') }}
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:

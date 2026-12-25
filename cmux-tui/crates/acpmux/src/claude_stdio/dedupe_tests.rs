@@ -441,7 +441,7 @@ fn a_prefetch_block_names_its_files_with_lines_and_blob() {
     assert_eq!(files.len(), 2, "{files:?}");
     let a = files.iter().find(|a| a.path == std::fs::canonicalize(&f).unwrap()).unwrap();
     assert_eq!((a.ranges.clone(), a.total_lines), (vec![(1, 30)], 30));
-    assert_eq!(a.blob, crate::hub::prefetch::blob_hash(&std::fs::read(&f).unwrap()));
+    assert_eq!(a.blob, crate::hub_parts::blob_hash(&std::fs::read(&f).unwrap()));
     let b = files.iter().find(|a| a.path == std::fs::canonicalize(&g).unwrap()).unwrap();
     assert_eq!((b.ranges.clone(), b.total_lines), (vec![(120, 280)], 400));
     // The marks are the hub's: the same text from anywhere else is not an attachment.

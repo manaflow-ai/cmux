@@ -20,16 +20,23 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
     /// The Background row was pressed: the App opens the Set Space Background step (``SpaceComposerBackgroundStep``).
     public var onPickBackground: ((NSView) -> Void)?
 
+    /// Localized copy for Set Space Background (`SpaceComposerBackgroundStep`).
+    public static var backgroundTitle: String { Strings.spaceComposerBackground }
+    public static var backgroundNoneTitle: String { Strings.spaceComposerBackgroundNone }
+    public static var setBackgroundTitle: String { Strings.spaceComposerSetBackground }
+    public static var chooseBackgroundTitle: String { Strings.spaceComposerChooseBackground }
+    public static var sameAsAppTitle: String { Strings.spaceComposerSameAsApp }
+
     /// The space's icon; nil shows the dashed "+".
     public var icon: NSImage? { didSet { applyIcon() } }
-    public var browserProfileTitle = "" { didSet { profileValue.stringValue = browserProfileTitle; needsLayout = true } }
+    public var browserProfileTitle = "" { didSet { guard browserProfileTitle != oldValue else { return }; profileValue.stringValue = browserProfileTitle; needsLayout = true } }
     /// The space's theme by name; nil is the app's own ("Same as App").
     public var themeTitle: String? {
-        didSet { themeValue.stringValue = themeTitle ?? Strings.spaceComposerSameAsApp; needsLayout = true }
+        didSet { guard themeTitle != oldValue else { return }; themeValue.stringValue = themeTitle ?? Strings.spaceComposerSameAsApp; needsLayout = true }
     }
     /// The space's own background by name; nil follows the app's ("Same as App").
     public var backgroundTitle: String? {
-        didSet { backgroundValue.stringValue = backgroundTitle ?? Strings.spaceComposerSameAsApp; needsLayout = true }
+        didSet { guard backgroundTitle != oldValue else { return }; backgroundValue.stringValue = backgroundTitle ?? Strings.spaceComposerSameAsApp; needsLayout = true }
     }
     public var color: GroupColor? {
         didSet { art.color = color }
@@ -51,7 +58,7 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
     private let themeRow = SpaceComposerRow()
     private let themeGlyph = NSImageView()
     private let themeLabel = ChromeLabel(labelWithString: Strings.spaceComposerTheme)
-    private let themeValue = ChromeLabel(labelWithString: "")
+    private let themeValue = ChromeLabel(labelWithString: Strings.spaceComposerSameAsApp)
     private let themeChevron = NSImageView()
     private let backgroundRow = SpaceComposerRow()
     private let backgroundGlyph = NSImageView()

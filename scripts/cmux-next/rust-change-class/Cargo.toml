@@ -9,6 +9,7 @@ description = "Sorts a cmux-tui Rust change by what it needs compiled, from a sy
 [workspace]
 
 [dependencies]
-proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
-quote = "1.0.47"
-syn = { version = "2.0.119", features = ["full", "visit", "visit-mut"] }
+# Plain CLI binary (not a proc-macro): disable default `proc-macro` bridging and `syn/derive`.
+proc-macro2 = { version = "1.0.107", default-features = false, features = ["span-locations"] }
+quote = { version = "1.0.47", default-features = false }
+syn = { version = "2.0.119", default-features = false, features = ["clone-impls", "parsing", "printing", "full", "visit", "visit-mut"] }

@@ -1,8 +1,7 @@
 import CmuxNextCompat
 public import CmuxNextDesign
-import CmuxNextPages
 public import CmuxNextWakeups
-public import Foundation
+import Foundation
 
 /// Chromium's framework for a relaunch whose last quit left a Chromium page on screen (a restored agent chat): read
 /// into the file cache from the app's `main`, before any window or engine exists, and `CefInitialize` let through
@@ -63,17 +62,25 @@ public nonisolated final class CEFLaunchPrefetch: Sendable {
         }
     }
 
-    /// Map the framework even on a bare launch, where Home's Chief page will need it. If a saved chat is found,
-    /// overlap keychain preparation with the native launch frame.
+    /// Map the framework at once when a saved Chromium page is restoring (or still checking),
+    /// overlapping keychain preparation with the native launch frame. When no saved page exists,
+    /// keep `firstFrame` as the initialize gate and defer `engine.preload()` until after the first
+    /// frame commits so empty launches avoid starting Chromium tasks before first paint.
     @MainActor
-    public func preload(_ engine: CEFEngine, firstFrame: FirstFrameGate) {
-        engine.initializeAfter(initializeGate(firstFrame) { [weak engine] in
-            guard let engine, !WebDevOverride.current.isActive, !WebProjection.shared.isActive,
+    public func preload(_ engine: CEFEngine, firstFrame: FirstFrameGate,
+                        isLiveWebActive: @escaping @MainActor () -> Bool = { false }) {
+        let gate = initializeGate(firstFrame) { [weak engine] in
+            guard let engine, !isLiveWebActive(),
                   engine.unavailableReason == nil else { return }
             engine.adoptStores()
             _ = CEFRuntime.shared.prepareKeychain(environment: ProcessInfo.processInfo.environment)
-        })
-        engine.preload()
+        }
+        engine.initializeAfter(gate)
+        if gate === firstFrame {
+            firstFrame.afterOpen([{ [weak engine] in engine?.preload() }])
+        } else {
+            engine.preload()
+        }
     }
 
     /// What `CEFEngine.initializeAfter` gets: nil (`CefInitialize` at once) when the last quit left a page on screen,

@@ -1,5 +1,6 @@
 import CmuxNextSettings
 public import Foundation
+import CmuxNextCompat
 
 /// The diff page's "Viewed" marks (GitHub "Files changed" parity), kept by
 /// the host next to the recents (`diff-viewed.json`, coordinator decision
@@ -88,13 +89,13 @@ public final class DiffViewedFiles {
         guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size <= 16 * 1024 * 1024,
               // concurrency-allow: @concurrent, one capped read of a small local file
               let data = try? Data(contentsOf: url),
-              let scopes = try? JSONDecoder().decode([Scope].self, from: data) else { return [] }
+              let scopes = try? JSONCoders.decode([Scope].self, from: data) else { return [] }
         return scopes.sorted { $0.changedAt > $1.changedAt }
     }
 
     @concurrent private static func write(_ scopes: [Scope], to url: URL) async {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard let data = try? JSONEncoder().encode(scopes) else { return }
+        guard let data = try? JSONCoders.encode(scopes) else { return }
         try? data.write(to: url, options: .atomic)
     }
 }

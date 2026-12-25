@@ -274,7 +274,7 @@ final class FirstUserJourneyUITests: XCTestCase {
             return app
         }, skip: destructive)
         let pages = ["account", "team", "transport", "devices", "terminal", "terminalSizing", "composer", "notifications",
-                     "acknowledgements", "accentColor"]  // Chief Calls, Long-Press Menus: hidden for v1
+                     "acknowledgements", "accentColor", "general", "appearance", "privacy", "about"]  // Chief Calls, Long-Press Menus: hidden for v1
         for page in pages where !outOfTime {
             let app = launch(arguments: ["-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", page])
             settle(app)
@@ -294,7 +294,8 @@ final class FirstUserJourneyUITests: XCTestCase {
         begin(cell)
         // No launch argument for the setting: an argument-domain value would pin
         // the switch, so the walk starts from the fresh install's default (off).
-        let app = launch(arguments: ["-cmux-mobile-tab", "settings"])
+        // The switch is on Settings > Privacy & Security.
+        let app = launch(arguments: ["-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", "privacy"])
         guard app.tabBars.buttons["Settings"].waitForExistence(timeout: 30) else {
             red(cell, "crash", where: "settings", step: "open Settings", detail: onScreen(app), app: app)
             finish(cell)
@@ -340,7 +341,7 @@ final class FirstUserJourneyUITests: XCTestCase {
         app.terminate()
         // Leave the setting off for the cells after this one. (The simulator
         // has no Face ID enrolled and no passcode, so the lock cannot hold.)
-        let reset = launch(arguments: ["-cmux-mobile-tab", "settings"])
+        let reset = launch(arguments: ["-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", "privacy"])
         if reset.tabBars.buttons["Settings"].waitForExistence(timeout: 30) {
             let again = reset.switches.matching(NSPredicate(format: "label CONTAINS %@", "Require Face ID")).firstMatch
             scrollTo(again, in: reset)

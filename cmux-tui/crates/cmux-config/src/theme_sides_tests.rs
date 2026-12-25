@@ -59,7 +59,7 @@ fn table_matches_the_shipped_theme_files() {
     }
     let parse = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
     assert!(
-        parse(THEME_SIDES_JSON) == parse(&want),
+        parse(&THEME_SIDES_JSON.inflate()) == parse(&want),
         "schemas/theme/theme-sides.json is stale: run CMUX_UPDATE_THEME_SIDES=1 cargo test -p cmux-config theme_sides"
     );
 }
@@ -89,7 +89,7 @@ fn classification_by_luminance() {
 
 #[test]
 fn every_shipped_theme_has_a_side_and_both_sides_have_many() {
-    let parsed: serde_json::Value = serde_json::from_str(THEME_SIDES_JSON).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&THEME_SIDES_JSON.inflate()).unwrap();
     let light = parsed["light"].as_array().unwrap().len();
     let dark = parsed["dark"].as_array().unwrap().len();
     assert!(light >= 50 && dark >= 300, "light {light}, dark {dark}");

@@ -2,7 +2,7 @@
 //! `host self-update` (the module doc there). The join line installs `~/.local/bin/cmux-rd`
 //! once and nothing replaced it after, so a machine joined weeks ago kept that cmux-rd (one
 //! whose virtual display had no desktop, one that signed in again at every daemon restart)
-//! while acpmux moved on every 15 minutes. Each run now also compares cmux-rd with the
+//! while acpmux moved on every 5 minutes. Each run now also compares cmux-rd with the
 //! channel's `cmux-tui-rd-<gnu target>` and installs the channel's, checked against its
 //! sha256 and moved into place in one step; the daemon notices the new cmux-rd within a minute
 //! (`share_host/linux.rs`) and sets the screen host up again. Nobody at the machine does

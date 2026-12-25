@@ -143,7 +143,7 @@ impl EngineParts {
             takeover: Arc::new(NoTakeover),
             machine_name: String::new(),
             settle: Settle::default(),
-            sleep: Arc::new(std::thread::sleep),
+            sleep: Arc::new(stop::sleep),
             clock: Arc::new(monotonic),
             stops: Arc::new(Stops::default()),
             preview: Arc::new(crate::preview::NoPreview),
@@ -275,7 +275,8 @@ impl Engine {
         self.config.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
-    /// Applies new settings at once; calls already past the policy check finish.
+    /// Applies new settings at once. Calls already past the policy check finish,
+    /// but turning Computer Use off ends them ([`Self::revoke_sessions`]).
     pub fn set_config(&self, config: PolicyConfig) {
         let off = config.mode == policy::Mode::Off;
         if off || !config.allow_foreground {
@@ -287,18 +288,6 @@ impl Engine {
         if off {
             self.revoke_sessions();
         }
-    }
-
-    /// Every session's grants are revoked (Computer Use turned off, or the
-    /// person's Revoke). Discard the cached observations and geometry as
-    /// well as the cursors, so the next authorized look is fresh.
-    pub fn revoke_sessions(&self) {
-        self.sessions.revoke_all(None);
-        self.cursor.end_where(|_| true);
-        lock(&self.seen).clear();
-        lock(&self.last_display).clear();
-        lock(&self.agent_front).clear();
-        self.forget_all_session_seen();
     }
 
     /// The live preview's cards and watchers.
@@ -344,6 +333,8 @@ impl Engine {
         let Some(tool) = tools::find(name) else {
             return ToolOutput::error("unknown_tool", format!("unknown tool {name:?}"));
         };
+        // From here on a stop ends this call, one before its first event too.
+        let _running = stop::enter(&self.stops, &ctx.session);
         if self.stops.is_stopped(&ctx.session) {
             return self.refuse_stopped(ctx, tool, name);
         }
@@ -363,22 +354,12 @@ impl Engine {
         };
         // The platform reads the calling session's leases on this thread.
         let _current = crate::leases::enter(&self.leases, &ctx.session, &ctx.label);
-        // An acting call on a window another agent session drives is refused
-        // before it does anything (it would click and type into that agent's
-        // page); the new-window chord is let through ([`crate::leases`]).
-        if tool.acts()
-            && let Some(window_id) = args.get("window_id").and_then(Value::as_str)
-            && !crate::leases::opens_new_window(name, args)
-            && let crate::leases::Claim::Held { label, idle } =
-                self.leases.claim_at(window_id, &ctx.session, &ctx.label, std::time::Instant::now())
-        {
-            let out = ToolOutput::error(
-                crate::leases::LEASED_CODE,
-                crate::leases::refusal(window_id, &label, idle),
-            );
-            self.write_audit(ctx, name, None, &out);
-            return out;
-        }
+        // A window another agent session drives refuses an acting call before
+        // it acts (engine_lease.rs).
+        let fresh_claim = match self.claim_window(ctx, name, tool, args) {
+            Ok(fresh) => fresh,
+            Err(refused) => return refused,
+        };
         // An acting call is recorded on disk before it acts and again with its
         // result, so a retry (same call_id), even after a worker restart,
         // never acts twice.
@@ -462,6 +443,7 @@ impl Engine {
             Ok((out, app)) => (out, app),
             Err(out) => (out, None),
         };
+        self.release_refused_claim(fresh_claim.as_deref(), &ctx.session, &out, app.is_some());
         // The live preview shows the window a call passed the policy for.
         if !out.is_error
             && app.is_some()
@@ -576,73 +558,30 @@ impl Engine {
         }
         let out = self.end_if_stopped(ctx, out);
         self.write_audit_with(ctx, name, app.as_ref(), &out, focus.as_ref());
+        if tool.acts()
+            && let Some(window_id) = args.get("window_id").and_then(Value::as_str)
+        {
+            self.log_action(ctx, name, window_id, &out);
+        }
         out
     }
 
-    /// The person stopped this session ([`Self::stop_session`]): the agent
-    /// cursor goes red with "Stopped" (then hides on its own) and the cursor
-    /// glides nowhere.
-    pub fn stop_session(&self, session: &str, label: &str) -> bool {
-        let added = self.stops.stop(session);
-        if added {
-            self.cursor.show(CursorEvent::Refused {
-                session: session.to_string(),
-                label: safe_label(label),
-                at: None,
-                reason: stop::STOPPED_CAPTION.to_string(),
-                ends: true,
-            });
-        }
-        added
-    }
-
-    /// Undoes [`Self::stop_session`]: the session's next call runs.
-    pub fn resume_session(&self, session: &str) -> bool {
-        self.stops.resume(session)
-    }
-
-    pub fn is_stopped(&self, session: &str) -> bool {
-        self.stops.is_stopped(session)
-    }
-
-    /// The stopped sessions, sorted.
-    pub fn stopped_sessions(&self) -> Vec<String> {
-        self.stops.list()
-    }
-
-    /// A stopped session's call: refused before it does anything (no
-    /// retry record, so a resumed agent's retry runs).
-    fn refuse_stopped(&self, ctx: &CallContext, tool: &tools::Tool, name: &str) -> ToolOutput {
-        let out = stop::stopped();
-        if tool.acts() {
-            self.cursor.show(CursorEvent::Refused {
+    /// Adds an acting call to its window's log ([`crate::leases::Leases::record`]).
+    fn log_action(&self, ctx: &CallContext, tool: &str, window_id: &str, out: &ToolOutput) {
+        self.leases.record(
+            window_id,
+            crate::leases::Action {
+                ts_ms: SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0),
                 session: ctx.session.clone(),
                 label: ctx.label.clone(),
-                at: None,
-                reason: stop::STOPPED_CAPTION.to_string(),
-                ends: true,
-            });
-        }
-        self.write_audit(ctx, name, None, &out);
-        out
-    }
-
-    /// A call the person stopped while it ran ends with the stopped error,
-    /// saying whether it acted before its checkpoint.
-    fn end_if_stopped(&self, ctx: &CallContext, out: ToolOutput) -> ToolOutput {
-        if out.code.as_deref() == Some(stop::STOPPED_CODE) || !self.stops.is_stopped(&ctx.session) {
-            return out;
-        }
-        let acted = !out.is_error && out.body.get("completed") != Some(&json!(0));
-        let mut stopped = stop::stopped_in_flight(acted);
-        // A batch says how far it got, and the focus guard's report (a focus it
-        // put back) stays with the call.
-        for key in ["completed", "of", "stopped_at", "results", "focus"] {
-            if let Some(value) = out.body.get(key) {
-                set_key(&mut stopped.body, key, value.clone());
-            }
-        }
-        stopped
+                tool: tool.to_string(),
+                ok: !out.is_error,
+                code: out.code.clone(),
+            },
+        );
     }
 
     fn dispatch(
@@ -701,7 +640,7 @@ impl Engine {
             }
             "list_windows" => {
                 self.authorize(&config, ctx, Access::Discover, None, false)?;
-                let filter = args_str(args, "app_id");
+                let filter = tools::app_id_arg(args);
                 let list = self.window_list(&config, |w| {
                     filter.is_none_or(|f| w.app_id.eq_ignore_ascii_case(f))
                         && ctx.scope.as_ref().is_none_or(|scope| w.id == scope.window_id)
@@ -781,9 +720,9 @@ impl Engine {
                 });
                 let element = guarded.element.as_deref();
                 let out = if self.settle_mode(args) == SettleMode::Anthropic {
-                    self.type_paced(&ctx.session, &window.id, element, text, delivery)?
+                    self.type_paced(&window.id, element, text, delivery)?
                 } else {
-                    self.desktop
+                    self.hands()?
                         .type_text(&window.id, element, text, delivery)
                         .map_err(|e| ToolOutput::desktop(&e))?
                 };
@@ -802,7 +741,7 @@ impl Engine {
                     keys: need(args, "keys")?.to_string(),
                 });
                 let out = self
-                    .desktop
+                    .hands()?
                     .press_keys(&window.id, &combo, delivery)
                     .map_err(|e| ToolOutput::desktop(&e))?;
                 Ok((self.outcome(ctx, out), Some(app)))
@@ -822,7 +761,7 @@ impl Engine {
                     self.glide(ctx, *point);
                 }
                 let out =
-                    self.desktop.scroll(&target, dx, dy).map_err(|e| ToolOutput::desktop(&e))?;
+                    self.hands()?.scroll(&target, dx, dy).map_err(|e| ToolOutput::desktop(&e))?;
                 let at = match &target {
                     PointerTarget::Point { point, .. } => Some(*point),
                     PointerTarget::Element { .. } => out.cursor_at,
@@ -848,7 +787,7 @@ impl Engine {
                 let to = g.to_global(need_f64(args, "to_x")?, need_f64(args, "to_y")?);
                 self.glide(ctx, from);
                 let out = self
-                    .desktop
+                    .hands()?
                     .drag(&window.id, from, to, parse_button(args)?, delivery)
                     .map_err(|e| ToolOutput::desktop(&e))?;
                 self.cursor.show(CursorEvent::Drag {
@@ -868,7 +807,7 @@ impl Engine {
                 let guarded = self.guard(ctx, "set_value", &window, args, None)?;
                 let element = guarded.element.unwrap_or_default();
                 let out = self
-                    .desktop
+                    .hands()?
                     .set_value(&window.id, &element, value)
                     .map_err(|e| ToolOutput::desktop(&e))?;
                 Ok((self.outcome(ctx, out), Some(app)))
@@ -883,13 +822,13 @@ impl Engine {
                 }
                 let element = guarded.element.unwrap_or_default();
                 let out = self
-                    .desktop
+                    .hands()?
                     .perform_action(&window.id, &element, need(args, "action")?)
                     .map_err(|e| ToolOutput::desktop(&e))?;
                 Ok((self.outcome(ctx, out), Some(app)))
             }
             "launch_app" => {
-                let id = need(args, "app_id")?;
+                let id = tools::need_app_id(args)?;
                 // Policy sees what would really start (cmd -> cmd.exe,
                 // konsole -> org.kde.konsole), never only the agent's words.
                 let identities =
@@ -930,7 +869,7 @@ impl Engine {
                     _ => id,
                 };
                 let started =
-                    self.desktop.launch_app(launch).map_err(|e| ToolOutput::desktop(&e))?;
+                    self.hands()?.launch_app(launch).map_err(|e| ToolOutput::desktop(&e))?;
                 // The app that started is checked too; a blocked one is reported, not handed over.
                 let started_app = TargetApp { id: started.id.clone(), name: started.name.clone() };
                 if let Some(refusal) = policy::is_blocked(&config, &started_app) {
@@ -976,6 +915,8 @@ impl Engine {
             "screen_locked": self.desktop.screen_locked(),
             "while_locked": config.while_locked,
             "alerts": config.alerts,
+            // Which agent holds which window, and what each window saw.
+            "leases": self.leases.status_at(std::time::Instant::now()),
             // Which binary answers, so `cmux computer-use doctor` can say
             // whether the staged, verified helper is the one running.
             "worker": {
@@ -1005,7 +946,7 @@ impl Engine {
         }
         if matches!(name, "status" | "list_apps" | "list_windows" | "list_machines" | "batch") {
             if name == "list_windows"
-                && args_str(args, "app_id")
+                && tools::app_id_arg(args)
                     .is_some_and(|app| !app.eq_ignore_ascii_case(&scope.app_id))
             {
                 return Err(ToolOutput::error(
@@ -1254,7 +1195,7 @@ impl Engine {
                 // The watch counts from before the action (it starts at 0
                 // then): a signal the app sent while the action ran counts.
                 let signals_before = watch.map(|_| 0u32);
-                self.wait_change(watch, signals_before.unwrap_or(0), s.floor);
+                signals_then = self.settle_floor(watch, 0, s.floor).or(signals_then);
                 // The newest capture that changed: a later one compares with
                 // it, so an unchanged one after it means the window held.
                 let mut changed_shot: Option<ToolOutput> = None;
@@ -1326,26 +1267,32 @@ impl Engine {
                                 && quiet
                                 && elapsed < s.ceiling
                                 && let Some(signal_count) = signals_now.filter(|n| *n > 0)
-                                && read.as_ref().and_then(|r| r.since_last_ms)
+                                && read
+                                    .as_ref()
+                                    .and_then(|r| r.since_last_ms)
                                     .is_some_and(|ms| ms >= QUIET_MS)
                                 && let Some(expect) = semantic_check.take()
                             {
-                                if let Err(e) = self.stops.check(&ctx.session)
-                                    .and_then(|_| self.still_allowed(&self.config(), ctx, window_id, app))
-                                {
+                                if let Err(e) = self.stops.check(&ctx.session).and_then(|_| {
+                                    self.still_allowed(&self.config(), ctx, window_id, app)
+                                }) {
                                     break Err(e);
                                 }
                                 let holds = self.desktop.peek_back(&expect) == Some(true);
-                                if let Err(e) = self.stops.check(&ctx.session)
-                                    .and_then(|_| self.still_allowed(&self.config(), ctx, window_id, app))
-                                {
+                                if let Err(e) = self.stops.check(&ctx.session).and_then(|_| {
+                                    self.still_allowed(&self.config(), ctx, window_id, app)
+                                }) {
                                     break Err(e);
                                 }
                                 semantic = holds
                                     && watch.is_some_and(|w| w.signals().total() == signal_count);
                                 elapsed = (self.clock)().saturating_sub(start);
                             }
-                            if silent || semantic || (changed_shot.is_some() && quiet) || elapsed >= s.ceiling {
+                            if silent
+                                || semantic
+                                || (changed_shot.is_some() && quiet)
+                                || elapsed >= s.ceiling
+                            {
                                 // One of the two is always set.
                                 match changed_shot.take().or(shot) {
                                     Some(last) => break Ok((last, elapsed)),
@@ -1928,6 +1875,12 @@ mod acts;
 
 #[path = "engine_window_name.rs"]
 mod window_name;
+
+#[path = "engine_stop.rs"]
+mod stop_glue;
+
+#[path = "engine_lease.rs"]
+mod lease_glue;
 
 #[path = "engine_windows.rs"]
 mod windows;

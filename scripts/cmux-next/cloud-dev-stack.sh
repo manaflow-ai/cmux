@@ -140,16 +140,19 @@ helper_copies() {
 }
 
 ensure_helper() {
-  "${SSH[@]}" true 2>/dev/null || die "cannot reach $VM_USER@$HOST over SSH (tailnet). hq: scripts/dev-backend.sh vm-status wakes a stopped VM."
-  local want have theirs copies record
+  local want have theirs copies record _remote_probe
   want="$(cat "$helper" "$router" | shasum -a 256 | cut -d' ' -f1)"
-  have="$("${SSH[@]}" "cat $BASE/bin/vm_stack.py $BASE/bin/router.mjs 2>/dev/null | sha256sum | cut -d' ' -f1" || true)"
+  # Combine SSH reachability check, remote helper SHA-256, and .generation read into
+  # ONE SSH round-trip instead of 3 sequential SSH handshakes.
+  _remote_probe="$("${SSH[@]}" "h=\$(cat $BASE/bin/vm_stack.py $BASE/bin/router.mjs 2>/dev/null | sha256sum | cut -d' ' -f1); g=\$(cat $BASE/bin/.generation 2>/dev/null || true); printf '%s %s\n' \"\${h:-none}\" \"\${g:-0}\"" 2>/dev/null)" \
+    || die "cannot reach $VM_USER@$HOST over SSH (tailnet). hq: scripts/dev-backend.sh vm-status wakes a stopped VM."
+  read -r have theirs < <(printf '%s\n' "$_remote_probe")
+  [[ "$have" == "none" ]] && have=""
   copies="$(helper_copies)"
   # The generation of the merged copies the VM runs (bin/.generation; none after a branch's install). Merged copies
   # from an older base leave newer merged ones alone: an up from an older worktree put an old router back and
   # restarted it, dropping every stack's WebSockets (it undid #55854's router fix). A branch's own copies always
   # install, to be tested, and clear the record: the next up from any base checkout puts merged copies back.
-  theirs="$("${SSH[@]}" "cat $BASE/bin/.generation 2>/dev/null" || true)"
   [[ "$theirs" =~ ^[0-9]+$ ]] || theirs=0
   if [ "$want" = "$have" ]; then
     # The VM already runs these copies. Merged ones it has no record of (a branch installed them, then they
@@ -355,8 +358,7 @@ case "$cmd" in
     dirty=(); [ -n "$(git -C "$root" status --porcelain -- "${SYNC_PATHS[@]}")" ] && dirty=(--dirty)
     echo "== wrangler dev of the API, the mobile Worker and the device hub (install, build, boot)"
     out="$(vm start --tag "$tag" --commit "$sha" ${dirty[@]+"${dirty[@]}"} ${platform:+--platform} --idle "$((idle_min * 60))")"
-    url="$(json "print(d['url'])" < <(printf '%s\n' "$out"))"
-    read -r mobile_url hub_url < <(json "u=d.get('urls') or {}; print(u.get('mobile') or '-', u.get('hub') or '-')" < <(printf '%s\n' "$out"))
+    read -r url mobile_url hub_url < <(json "u=d.get('urls') or {}; print(d['url'], u.get('mobile') or '-', u.get('hub') or '-')" < <(printf '%s\n' "$out"))
     for u in "$url" "$mobile_url" "$hub_url"; do
       curl -fsS -m 30 "$u/v1/health" >/dev/null || die "$u/v1/health does not answer from this Mac (tailnet?)"
     done

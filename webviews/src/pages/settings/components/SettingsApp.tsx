@@ -38,9 +38,6 @@ const frameSlice = (state: SettingsState) => ({
   glassControls: glassControlsOn(state),
 });
 
-/** What the search's prepared text is built from (usePreparedSearch). */
-const searchSource = (state: SettingsState) => ({ loaded: state.loaded, rows: state.rows, revision: state.revision });
-
 const wholeState = (state: SettingsState) => state;
 const noState = () => null;
 
@@ -93,7 +90,7 @@ export function SettingsApp() {
   // A query from anywhere (a key, the route) ends a rehearsal: it draws only beside an empty field, and
   // one hidden by a query would otherwise come back when the field empties.
   if (rehearsing && query !== "") setRehearsing(false);
-  const prepared = usePreparedSearch(useSettingsSelector(searchSource, shallowEqual), devBuild, rehearse);
+  const prepared = usePreparedSearch(store, devBuild, rehearse);
   const place = `${location.section}\n${location.focus ?? ""}\n${location.workspace ?? ""}`;
   const routed = useRef(place);
   useEffect(() => {

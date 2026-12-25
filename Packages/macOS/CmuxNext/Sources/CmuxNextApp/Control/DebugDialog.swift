@@ -1,4 +1,4 @@
-import CmuxNextCloudUI
+import CmuxNextCloudUI; import CmuxNextDaemonService
 import AppKit
 import CmuxNextAgentPane
 import CmuxNextDesign

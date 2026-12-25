@@ -13,7 +13,7 @@ import type { BackgroundCommand } from "../session-info/processes";
 import { backgroundGroups } from "./backgroundTasks";
 import { BackgroundTasksPanel } from "./BackgroundTasksPanel";
 
-type Shape = "empty" | "output" | "long" | "finished";
+type Shape = "empty" | "output" | "long" | "finished" | "output-view";
 type Props = { shape: Shape };
 
 const SESSION = "gallery-bg-card";
@@ -56,7 +56,7 @@ const finished = (id: string, command: string, description: string, minutes: num
 
 function commandsFor(shape: Shape): BackgroundCommand[] {
   if (shape === "empty") return [running("a", "gh pr checks 37840 --watch", "Wait for the PR's checks", 0.2)];
-  if (shape === "output")
+  if (shape === "output" || shape === "output-view")
     return [running("a", "cd webviews && bun test test/background-tasks-open.test.tsx", "Run the panel tests", 0.4)];
   if (shape === "long") return [running("a", LONG, "Dry-run wt reclaim to see reclaimable worktrees", 0.2)];
   return [
@@ -82,7 +82,10 @@ function reader(shape: Shape, commands: BackgroundCommand[]): BackgroundTaskOutp
           harness: "claude",
         })),
       }),
-      tailProcess: async () => ({ data: shape === "output" ? encode(OUTPUT + "\n") : "", fromByte: 0 }),
+      tailProcess: async () => ({
+        data: shape === "output" || shape === "output-view" ? encode(OUTPUT + "\n") : "",
+        fromByte: 0,
+      }),
     },
   };
 }
@@ -95,6 +98,7 @@ function GalleryCardPanel({ shape }: Props) {
       <div className="acpmux-shell" style={{ height: "100%" }}>
         <BackgroundTasksPanel
           groups={groups}
+          focus={shape === "output-view" ? { toolCallId: "call-a", at: Date.now() } : undefined}
           onStop={async () => undefined}
           onClearFinished={() => undefined}
           onOpenCommand={() => undefined}
@@ -142,6 +146,10 @@ export default componentEntry<Props>({
       note: "Finished 3 opened: each finished command is a row, folded, with how long it took.",
       props: { shape: "finished" },
       play: openFinished,
+    },
+    "output-view": {
+      note: "Background Task Output view opened directly when clicking a background shell command: header, syntax-highlighted command bar with copy, status and elapsed badge, and live line-numbered output.",
+      props: { shape: "output-view" },
     },
   },
 });

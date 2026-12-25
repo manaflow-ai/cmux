@@ -1,4 +1,5 @@
-public import Foundation
+import Foundation
+import CmuxNextCompat
 
 /// A remote machine's OS and architecture, from `uname -s -m`, limited to
 /// the builds files.cmux.com publishes.
@@ -61,7 +62,7 @@ public struct RemoteProbe: Decodable, Hashable, Sendable {
     }
 
     public static func decode(_ text: String) throws -> RemoteProbe {
-        var probe = try JSONDecoder().decode(RemoteProbe.self, from: Data(text.utf8))
+        var probe = try JSONCoders.decode(RemoteProbe.self, from: Data(text.utf8))
         probe.json = text
         return probe
     }

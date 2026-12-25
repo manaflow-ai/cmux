@@ -43,35 +43,42 @@ test("OpenCode's MiniMax M3 keeps its thinking level, so it has a reasoning togg
 });
 
 test("a level no list names yet is kept after the known ones, in the harness's order", () => {
-  expect(
-    efforts(pi, { id: "example/model-x", name: "Model X", efforts: ["turbo", "high", "low", "deep"] }),
-  ).toEqual(["low", "high", "turbo", "deep"]);
+  expect(efforts(pi, { id: "example/model-x", name: "Model X", efforts: ["turbo", "high", "low", "deep"] })).toEqual([
+    "low",
+    "high",
+    "turbo",
+    "deep",
+  ]);
 });
 
 test("a running session's own effort option keeps Pi's off", () => {
   const model = "anthropic/claude-opus-4-7";
   const offered = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
   expect(
-    efforts(pi, { id: model, name: "Claude Opus 4.7", efforts: offered }, {
-      harness: "pi",
-      model,
-      configOptions: [
-        {
-          id: "model",
-          category: "model",
-          type: "select",
-          currentValue: model,
-          options: [{ value: model, name: "Claude Opus 4.7" }],
-        },
-        {
-          id: "thought_level",
-          category: "thought_level",
-          type: "select",
-          currentValue: "medium",
-          options: offered.map((value) => ({ value, name: `Thinking: ${value}` })),
-        },
-      ] as never,
-    }),
+    efforts(
+      pi,
+      { id: model, name: "Claude Opus 4.7", efforts: offered },
+      {
+        harness: "pi",
+        model,
+        configOptions: [
+          {
+            id: "model",
+            category: "model",
+            type: "select",
+            currentValue: model,
+            options: [{ value: model, name: "Claude Opus 4.7" }],
+          },
+          {
+            id: "thought_level",
+            category: "thought_level",
+            type: "select",
+            currentValue: "medium",
+            options: offered.map((value) => ({ value, name: `Thinking: ${value}` })),
+          },
+        ] as never,
+      },
+    ),
   ).toEqual(offered);
 });
 

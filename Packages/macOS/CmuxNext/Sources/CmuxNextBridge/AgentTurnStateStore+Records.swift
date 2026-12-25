@@ -55,7 +55,7 @@ extension AgentTurnStateStore {
     /// Past ``recordCap``: the idle records (no turn running or waiting, no unread end, no
     /// subagent or command running) written longest ago go, down to seven eighths of the cap, so
     /// this runs once per cap/8 new records. Logged with the counts: no real list is this long.
-    private func dropIdleRecords() {
+    func dropIdleRecords() {
         let before = sessions.count
         let target = recordCap - recordCap / 8
         let idle = sessions.filter { $0.value.state == nil && !AgentTurnState.isWorking(nil, detail: $0.value.detail) }

@@ -109,6 +109,8 @@ pub fn owner_facts(entry: &Entry<'_>, installs: &[String], registry: &Registry) 
         recorded_open: recorded.as_deref().and_then(|window| registry.get(window).copied()),
         recorded_window: recorded,
         workspace_window,
+        // The window registry here knows no shown workspace: the record decides.
+        shown_here: false,
     }
 }
 

@@ -1,5 +1,5 @@
 #if canImport(QuartzCore)
-import Foundation
+public import Foundation
 public import QuartzCore
 
 /// The spinner's drawing, in one of the ``CmuxSpinnerStyle``s: Core Animation layers and animations

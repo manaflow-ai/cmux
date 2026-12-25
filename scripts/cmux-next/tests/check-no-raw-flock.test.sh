@@ -72,4 +72,8 @@ pass "fewer sites than the baseline (a note to lower the row)" "$ROW" "$CORE=fn 
 grep -q "Lower its row" "$tmp/err" || { echo "FAIL: the ratchet must say to lower the row" >&2; exit 1; }
 check "x\tnot-a-number\towner\n" "$CORE=fn f() {}" && { echo "FAIL: a bad baseline row must be refused" >&2; exit 1; }
 
+# RIPGREP_CONFIG_PATH restricting search depth or file size must never hide violations.
+printf -- "--max-depth=1\n--max-filesize=1\n" > "$tmp/rg.conf"
+RIPGREP_CONFIG_PATH="$tmp/rg.conf" fail "nested violation despite restrictive RIPGREP_CONFIG_PATH" "" "cmux-tui/crates/cmux-tui-core/src/deep/sub/lock.rs=    file.lock_exclusive()?;"
+
 echo "check-no-raw-flock tests: ok"

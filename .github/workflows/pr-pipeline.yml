@@ -106,6 +106,14 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  # Only the PR router can request this native build. A standalone iOS
+  # dispatch and a web-only replay never opt in to an Android build.
+  android:
+    if: ${{ !inputs.web_browser_only && contains(fromJSON(inputs.jobs || '[]'), 'android') }}
+    uses: ./.github/workflows/cmux-android-parity.yml
+    permissions:
+      contents: read
+
   linux:
     environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: linux
@@ -124,11 +132,17 @@ jobs:
     # steps on its push too, not only on the ready-to-land pulse: a land that never pulsed the label (cmux#78249)
     # merged with its gates skipped, and its guard red first showed on the base.
     if: ${{ (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'linux')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && ((format('{0}', vars.CI_PR_LINUX_AT_LAND) != '1' && format('{0}', vars.CI_PR_FULL_AT_LAND) != '1') || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) || inputs.only != '' || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # A pull request's run holds no secret (its base-red read uses github.token, below), so it reads the overflow
+    # switch while the owned pool is full: cmux#84377's landing run waited 35 min for cmux-linux (2026-12-15).
+    # A push run keeps the owned label (its ci-routing-agent environment).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # A fixed ceiling, not a sum: ci/run bounds every step by its own `timeout` in ci/steps.toml and setup and the tool
     # downloads by theirs, so a slow step is reported by the runner, not cut here. A new `alone` step no longer edits
     # this line (every concurrent one did, and conflicted: #64705, #64732). PipelineTest checks the table still fits.
-    timeout-minutes: 2880
+    # 4320, not 2880: on 2026-12-15 the table filled 2880 to the minute, so any new linux step failed PipelineTest
+    # (cmux#83278, a 300 s unit step: need 174060 s against 172800). Headroom for many steps, under the 5-day
+    # self-hosted job limit.
+    timeout-minutes: 4320
     permissions:
       contents: read
       # ci/run's step-result store (gh-events.cmux.com/github/step-results): the runner pool is off the tailnet.
@@ -252,8 +266,10 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         env:
-          GH_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN || github.token }}
-          GH_TOKEN_FALLBACK: ${{ secrets.BASE_RED_READ_TOKEN && github.token || '' }}
+          # github.token, not BASE_RED_READ_TOKEN: this job may run on an overflow VM, which holds no secret
+          # (tests/test_secret_jobs_owned_only_overflow.py). At most one read per landing run, and none while the
+          # base's saved verdict (--cached) is fresh.
+          GH_TOKEN: ${{ github.token }}
         run: |
           trap 'rm -rf .base-red-verdict' EXIT
           python3 -I scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests" \
@@ -1202,7 +1218,7 @@ jobs:
     # The Mac setup below (Xcode, the owned build root, two cache restores of up to 8 min each), then ci/run: its
     # setup (10 min), the tool downloads (3 min), then the `alone` fast tier (tests/test_ci_step_table.py
     # holds this).
-    timeout-minutes: 173
+    timeout-minutes: 210
     permissions:
       contents: read
       # ci/run's step-result store (gh-events.cmux.com/github/step-results): the runner pool is off the tailnet.
@@ -1272,7 +1288,7 @@ jobs:
       # lease); its holder process keeps the lease until the job ends, so this stays a workflow step.
       - name: Keep Swift package builds on this owned Mac
         id: spm-root
-        if: steps.tiers.outputs.fast_tier == 'true' && contains(runner.name, '-glaeda')
+        if: steps.tiers.outputs.fast_tier == 'true' && (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))
         continue-on-error: true
         env:
           # GitHub 403s anonymous fetches from the office Macs' address: scripts/ci/github_fetch_auth.py
@@ -1291,7 +1307,7 @@ jobs:
       # restores), as cmux-next.yml's fast-tier job restores it.
       - name: Compute fast-tier cache keys
         id: fast-cache-key
-        if: steps.tiers.outputs.fast_tier == 'true' && (!contains(runner.name, '-glaeda') || steps.spm-root.outputs.seed == '1')
+        if: steps.tiers.outputs.fast_tier == 'true' && (!(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) || steps.spm-root.outputs.seed == '1')
         env:
           CMUX_FAST_CACHE_WORKSPACE: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/fast-tier-cache-key.sh "$CMUX_FAST_CACHE_WORKSPACE" >> "$GITHUB_OUTPUT"

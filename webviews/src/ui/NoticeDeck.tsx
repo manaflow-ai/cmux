@@ -28,6 +28,7 @@
 // newest card last, a top deck first. Gathered, only the front card can be reached, and focusing it
 // spreads the deck. Tab leaving the deck goes to the nearest control on screen that way
 // (tabReach.ts), never to one with no box or to a transcript row drawn past the viewport's edge.
+import { observeElementResize } from "./sharedResizeObserver";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   anchorPoint,
@@ -288,10 +289,8 @@ export function NoticeDeck({
 
   useLayoutEffect(() => {
     const element = deck.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => setWidth(Math.round(entry?.contentRect.width ?? 0)));
-    observer.observe(element);
-    return () => observer.disconnect();
+    if (!element) return;
+    return observeElementResize(element, (entry) => setWidth(Math.round(entry?.contentRect.width ?? 0)));
   }, []);
 
   // A new card's start must be drawn before it moves to its place, or no transition runs. A card

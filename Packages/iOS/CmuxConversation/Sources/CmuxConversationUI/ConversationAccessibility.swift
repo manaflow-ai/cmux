@@ -63,7 +63,8 @@ final class MessageCellAccessibility {
         failed.accessibilityTraits = .button
         failed.accessibilityLabel = ConversationAccessibilityText.sendFailure
         reactions.accessibilityLabel = ConversationAccessibilityText.reactions
-        bubble.accessibilityHint = ConversationAccessibilityText.reactHint
+        // "Double tap to react" only where tapbacks are offered (`ConversationFeatures.iOSTapbacks`).
+        bubble.accessibilityHint = ConversationFeatures.iOSTapbacks ? ConversationAccessibilityText.reactHint : nil
     }
 
     /// Rebuilds the element list for the row the cell now shows.
@@ -90,6 +91,8 @@ final class MessageCellAccessibility {
             reactions.frameProvider = { [unowned cell, unowned badge] in cell.shiftable.convert(badge.frame, to: cell.contentView) }
             elements.append(reactions)
         }
+        // The app's button under the message ("Try Again"), read right after it.
+        if let action = cell.actionButtonIfLoaded, !action.isHidden { elements.append(action) }
         if let edited = cell.editedLabelIfLoaded, !edited.isHidden { elements.append(edited) }
         if let frame = layout.repliesFrame, let label = cell.repliesLabelIfLoaded, !label.isHidden {
             replies.accessibilityLabel = label.text
@@ -142,7 +145,9 @@ extension ConversationViewController {
             senderName: model.senderName,
             reactorName: { [weak self] id in
                 id == meID ? nil : self?.store.info?.participant(id)?.name
-            }
+            },
+            // Reactions the phone does not show are not spoken either.
+            speaksReactions: ConversationFeatures.iOSTapbacks
         )
         cell.accessibilityLabel = ax.bubble.accessibilityLabel
         let rowID = model.rowID
@@ -195,14 +200,17 @@ extension ConversationViewController {
     /// (Edit and Undo Send have a time limit).
     func messageActions(for message: ConversationMessage, rowID: String) -> [UIAccessibilityCustomAction] {
         var actions: [UIAccessibilityCustomAction] = [
-            UIAccessibilityCustomAction(name: ConversationAccessibilityText.tapbackAction) { [weak self] _ in
-                self?.presentAccessibleActions(rowID: rowID, mode: .menu) ?? false
-            },
             UIAccessibilityCustomAction(name: ConversationAccessibilityText.replyAction) { [weak self] _ in
                 self?.enterReplyMode(for: message)
                 return true
             },
         ]
+        // Tapback opens the bar; only where tapbacks are offered (`ConversationFeatures.iOSTapbacks`).
+        if ConversationFeatures.iOSTapbacks {
+            actions.insert(UIAccessibilityCustomAction(name: ConversationAccessibilityText.tapbackAction) { [weak self] _ in
+                self?.presentAccessibleActions(rowID: rowID, mode: .menu) ?? false
+            }, at: 0)
+        }
         for video in message.videoAttachments {
             actions.append(UIAccessibilityCustomAction(name: ConversationVideoStrings.playAction) { [weak self] _ in
                 self?.playVideo(video, from: nil)

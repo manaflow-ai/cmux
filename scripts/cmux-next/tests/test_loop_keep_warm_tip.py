@@ -53,9 +53,10 @@ class KeepWarmTip(unittest.TestCase):
                                  "stopped": {"ts": NOW - 7200}, "build": "live",
                                  "last": {"ts": NOW - last_ago, "owner": loop.KEEP_WARM_OWNER, "ok": True}})
 
-    def busy(self, busy: bool) -> None:
+    def busy(self, busy: bool, swapped: bool = False) -> None:
         cpu = {"startable": not busy, "load": [9.0 if busy else 0.0, 0.0, 0.0], "cores": 10}
-        self.stack.enter_context(mock.patch.object(loop, "host_capacity", return_value={"cpu": cpu}))
+        swap = {"used_gb": 14.5, "total_gb": 15.4, "pressured": True} if swapped else {"pressured": False}
+        self.stack.enter_context(mock.patch.object(loop, "host_capacity", return_value={"cpu": cpu, "swap": swap}))
 
     def keep_warm(self, behind) -> list:
         answers = list(behind) if isinstance(behind, (list, tuple)) else None
@@ -84,8 +85,37 @@ class KeepWarmTip(unittest.TestCase):
 
     def test_a_tip_that_moved_during_the_build_is_built_again_at_once(self):
         self.busy(False)
-        self.keep_warm([STALE + 4, 0])  # after the first build the slot is 6 behind, after the second at the tip
+        # After the first build the slot is past the serve limit, after the second at the tip.
+        self.keep_warm([loop.CLAIM_NEAR_COMMITS + 1, 0])
         self.assertEqual(self.refresh.call_count, 2)
+
+    def test_a_tip_that_moved_inside_the_serve_limit_is_not_built_again(self):
+        # A lease takes a slot this near and builds the small diff itself (#85785).
+        self.busy(False)
+        self.keep_warm([loop.CLAIM_NEAR_COMMITS, 0])
+        self.assertEqual(self.refresh.call_count, 1)
+
+    # 2026-12-16: a stale slot built the tip past "host busy" with swap nearly full, rustc 4-12 GB each. Deep in swap
+    # nothing builds, stale, idle or always-on.
+    def test_a_stale_slot_builds_nothing_deep_in_swap(self):
+        self.busy(True, swapped=True)
+        slots = self.keep_warm(STALE + 8)
+        self.refresh.assert_not_called()
+        self.assertIn("deep in swap", slots[-1]["skipped"])
+
+    def test_always_on_builds_nothing_deep_in_swap(self):
+        self.busy(False, swapped=True)
+        with mock.patch.object(loop, "always_on", return_value=True):
+            self.keep_warm(STALE + 8)
+        self.refresh.assert_not_called()
+
+    def test_swap_usage_reads_sysctl(self):
+        def run(out, rc=0):
+            return lambda *a, **k: mock.Mock(returncode=rc, stdout=out)
+        self.assertTrue(loop.swap_usage(run("total = 15360.00M  used = 14500.00M  free = 860.00M  (encrypted)"))["pressured"])
+        self.assertFalse(loop.swap_usage(run("total = 15360.00M  used = 2000.00M  free = 13360.00M"))["pressured"])
+        self.assertFalse(loop.swap_usage(run("total = 0.00M  used = 0.00M  free = 0.00M"))["pressured"])
+        self.assertFalse(loop.swap_usage(run("", rc=1))["pressured"])
 
 
 if __name__ == "__main__":

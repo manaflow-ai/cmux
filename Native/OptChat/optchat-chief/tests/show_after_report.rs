@@ -6,7 +6,7 @@
 //! that opens each in the subagent's workspace or a new one; `show.afterReport`
 //! turns it off.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -34,7 +34,7 @@ fn without_a_subagent_workspace_done_work_opens_in_a_new_workspace() {
         "{block}"
     );
     assert!(
-        block.contains("cmux --json workspace create --name"),
+        block.contains(r#""${CMUX_BUNDLED_CLI_PATH:-cmux}" --json workspace create --name"#),
         "{block}"
     );
     assert!(
@@ -763,7 +763,7 @@ fn a_subagent_with_a_workspace_shows_its_work_there() {
         "{block}"
     );
     assert!(
-        block.contains("cmux pane list --workspace ws_0123abcd"),
+        block.contains(r#""${CMUX_BUNDLED_CLI_PATH:-cmux}" pane list --workspace ws_0123abcd"#),
         "{block}"
     );
     assert!(

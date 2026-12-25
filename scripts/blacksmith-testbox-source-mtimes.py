@@ -279,20 +279,29 @@ def source_entries(repo: str):
     The whole checkout but SKIP_DIRS: cmux-tui crates include_str! files from
     schemas/, backend/, plans/ and skills/, so those are Cargo inputs too
     (about 21,000 files in all)."""
-    for dirpath, dirnames, filenames in os.walk(repo):
-        if dirpath != repo and "\t" not in dirpath and "\n" not in dirpath:
-            yield "D", dirpath
-        dirnames[:] = [
-            name for name in dirnames
-            if name not in SKIP_DIRS and not os.path.islink(os.path.join(dirpath, name))
-        ]
-        for name in filenames:
-            path = os.path.join(dirpath, name)
-            if os.path.islink(path) or not os.path.isfile(path):
-                continue
-            if "\t" in path or "\n" in path:
-                continue
-            yield "F", path
+    stack = [repo]
+    while stack:
+        cur = stack.pop()
+        if cur != repo and "\t" not in cur and "\n" not in cur:
+            yield "D", cur
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in SKIP_DIRS:
+                                stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            path = entry.path
+                            if "\t" not in path and "\n" not in path:
+                                yield "F", path
+                    except OSError:
+                        pass
+        except OSError:
+            pass
 
 
 def record(repo: str, manifest: str) -> int:

@@ -162,6 +162,9 @@ impl Mux {
     }
 
     pub(crate) fn emit_terminal_title(&self, surface: SurfaceId, title: Arc<str>) {
+        // Its own title from here on, kept for a later daemon (mux/terminal_respawn/shown.rs).
+        self.forget_pending_shown_of(surface);
+        self.keep_shown_title(surface, &title);
         for placement in self.terminal_event_placements(surface) {
             self.emit(MuxEvent::terminal_title(placement, title.clone()));
         }

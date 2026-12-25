@@ -164,10 +164,11 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "signout-confirm", args: ["-cmux-mobile-demo", "settings-bottom"], settle: 4) { app in
                 C.tap(C.any(app, "settings.logout"), "Sign out row")
             },
-            Scene(group: g, id: "compact-list-on", args: ["-cmux-mobile-tab", "settings", "-cmuxMobile.settings.compactWorkspaceList", "YES"]),
+            Scene(group: g, id: "compact-list-on", args: ["-cmux-mobile-settings-page", "general", "-cmuxMobile.settings.compactWorkspaceList", "YES"], settle: 3.5),
         ]
         let pages = ["account", "team", "transport", "devices", "terminal", "terminalSizing", "composer", "notifications",
-                     "acknowledgements", "chiefCalls", "accentColor", "longPressMenus"]
+                     "acknowledgements", "chiefCalls", "accentColor", "longPressMenus", "general", "appearance", "privacy", "about",
+                     "developer"]
         // Chief Calls and Long-Press Menus are hidden for v1 (UnfinishedFeature): captured with their switch on.
         let switched = ["chiefCalls": "chiefCalls", "longPressMenus": "longPressMenus"]
         for page in pages {

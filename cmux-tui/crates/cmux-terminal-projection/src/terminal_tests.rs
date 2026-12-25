@@ -192,3 +192,160 @@ fn indic_spacing_marks_and_conjuncts_cluster() {
         vec![("\u{915}\u{93F}".to_string(), true), (".".to_string(), false)]
     );
 }
+
+/// Everything the parser keeps, for comparing two terminals fed the same bytes.
+fn state(t: &Terminal) -> String {
+    let styles: Vec<Style> = (0..512).map(|id| t.styles.get(id)).collect();
+    let graphemes: Vec<&str> = (0..256).map(|id| t.graphemes.get(id)).collect();
+    let links: Vec<&str> = (0..64).map(|id| t.links.get(id)).collect();
+    format!(
+        "{:?}",
+        (
+            (t.cols, t.rows, &t.primary, &t.alt, t.alt_active, &t.history),
+            (t.history_dropped, t.history_pushed, t.cursor, t.primary_cursor, t.saved),
+            (t.scroll_top, t.scroll_bottom, t.autowrap, t.origin, t.insert, t.newline_mode),
+            (t.cursor_visible, t.charsets, t.shift_out, t.last_printed, styles, graphemes, links),
+            (&t.modes, t.keypad_application, &t.cursor_shape, &t.kitty_flags, &t.title),
+            (&t.passthrough, &t.replies, t.alt_mode, &t.held, t.reset_needed, t.screen_cleared),
+            (t.prompt_seen, t.semantic, t.semantic_clear_eol, t.state, &t.seq),
+            (t.utf8, t.utf8_len, t.utf8_need, t.footprint()),
+        )
+    )
+}
+
+/// Output a program writes, in pieces that stress the ASCII run path:
+/// wrap at the last column, wide glyphs and their halves, combining marks,
+/// SGR changes and resets, the alternate screen, scroll regions, insert
+/// mode, DEC special graphics, autowrap off and invalid UTF-8.
+const PIECES: &[&[u8]] = &[
+    b"a",
+    b"hello",
+    b"The quick brown fox jumps over the lazy dog",
+    b" ",
+    b"~~~~~~~~~~~~~~~~",
+    b"\r",
+    b"\n",
+    b"\r\n",
+    b"\t",
+    b"\x08",
+    b"\x07",
+    b"\x1b[m",
+    b"\x1b[0m",
+    b"\x1b[1;31m",
+    b"\x1b[38;5;208m",
+    b"\x1b[48;2;10;20;30m",
+    b"\x1b[4:3;58:2::1:2:3m",
+    b"\x1b[7m",
+    b"\x1b[H",
+    b"\x1b[3;5H",
+    b"\x1b[2J",
+    b"\x1b[K",
+    b"\x1b[1K",
+    b"\x1b[2@",
+    b"\x1b[3P",
+    b"\x1b[2L",
+    b"\x1b[M",
+    b"\x1b[3X",
+    b"\x1b[2S",
+    b"\x1b[T",
+    b"\x1b[2;4r",
+    b"\x1b[r",
+    b"\x1b[3b",
+    b"\x1b[5G",
+    b"\x1b[?1049h",
+    b"\x1b[?1049l",
+    b"\x1b[?47h",
+    b"\x1b[?47l",
+    b"\x1b[?7l",
+    b"\x1b[?7h",
+    b"\x1b[4h",
+    b"\x1b[4l",
+    b"\x1b[20h",
+    b"\x1b[20l",
+    b"\x1b[?2027l",
+    b"\x1b[?2027h",
+    b"\x1b[?6h",
+    b"\x1b[?6l",
+    b"\x1b(0",
+    b"\x1b(B",
+    b"\x1b)0",
+    b"\x0e",
+    b"\x0f",
+    b"\x1b7",
+    b"\x1b8",
+    b"\x1bM",
+    b"\x1bD",
+    b"\x1bE",
+    b"\x1bc",
+    b"\x1b]8;;https://example.com\x07",
+    b"\x1b]8;;\x1b\\",
+    b"\x1b]133;A\x07",
+    b"\x1b]133;B\x07",
+    b"\x1b]133;C\x07",
+    b"\x1b]0;title\x07",
+    b"\x1b[",
+    b"\x1b",
+    b"\x1b[12",
+    "\u{4e2d}\u{6587}".as_bytes(),
+    "\u{1f44d}".as_bytes(),
+    "e\u{301}".as_bytes(),
+    "\u{301}".as_bytes(),
+    "\u{2764}\u{fe0f}".as_bytes(),
+    "\u{1f468}\u{200d}\u{1f469}".as_bytes(),
+    "\u{e9}".as_bytes(),
+    b"\xff",
+    b"\xe4\xb8",
+    b"\xc3",
+    b"\x80",
+    b"\x7f",
+];
+
+/// A deterministic xorshift generator: the cases are the same on every run.
+fn rng(seed: &mut u64) -> usize {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    *seed as usize
+}
+
+#[test]
+fn printable_ascii_runs_parse_as_byte_by_byte() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    for case in 0..3000 {
+        let cols = 1 + rng(&mut seed) % 12;
+        let rows = 1 + rng(&mut seed) % 6;
+        let history = rng(&mut seed) % 8;
+        let mut bytes = Vec::new();
+        for _ in 0..rng(&mut seed) % 120 {
+            bytes.extend_from_slice(PIECES[rng(&mut seed) % PIECES.len()]);
+        }
+        let mut slow = Terminal::new(cols, rows, history);
+        for &b in &bytes {
+            slow.advance(b);
+        }
+        let mut fast = Terminal::new(cols, rows, history);
+        // In chunks, as the link delivers them: runs split anywhere.
+        let mut at = 0;
+        while at < bytes.len() {
+            let end = (at + 1 + rng(&mut seed) % 40).min(bytes.len());
+            // `Projection::feed`'s loop: a run at a time, else a byte.
+            let mut i = at;
+            while i < end {
+                let run = fast.print_ascii(&bytes[i..end]);
+                if run > 0 {
+                    i += run;
+                } else {
+                    fast.advance(bytes[i]);
+                    i += 1;
+                }
+            }
+            at = end;
+        }
+        assert_eq!(
+            state(&fast),
+            state(&slow),
+            "case {case}: {cols}x{rows}, history {history}, bytes {:?}",
+            String::from_utf8_lossy(&bytes)
+        );
+    }
+}

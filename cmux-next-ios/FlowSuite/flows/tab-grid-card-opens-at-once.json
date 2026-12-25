@@ -1,0 +1,33 @@
+{
+  "id": "tab-grid-card-opens-at-once",
+  "title": "A card of another tab tapped on the tab grid zooms as its frozen card and its live page takes the card's place when the zoom lands (the tap's frame builds no page, takes none down and makes no web view, so the zoom starts at once); a web page opened on the iPhone holds its frame from its first shrinking frame and on the grid; Reduce Motion dissolves between the page and the grid; a card tapped while the grid is still arriving opens when the page it leaves is on its card",
+  "source": [
+    "regression:tab-grid-card-opens-at-once"
+  ],
+  "ui": [
+    "TabZoomFrameTimeUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/LandingPage.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/TabZoom.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/ZoomFrameLog.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/ScreenDissolve.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabZoomDriver.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserTab.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatPolishActions.swift",
+    "cmux-next-ios/UITests/TabZoomFrameTimeUITests.swift"
+  ],
+  "swift": [
+    {
+      "package": "Packages/iOS/CmuxTabsKit",
+      "filter": "LandingPageTests"
+    },
+    {
+      "package": "Packages/iOS/CmuxTabsKit",
+      "filter": "TabZoomStateTests"
+    }
+  ]
+}

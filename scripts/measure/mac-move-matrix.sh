@@ -126,8 +126,10 @@ else
   mnt="$work/mnt"; mkdir -p "$mnt"
   hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || { say "FAIL rig: attach"; exit 3; }
   app="$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)"
-  bin="$(find "$app/Contents/Resources/bin" "$app/Contents/MacOS" -maxdepth 1 -name acpmux -type f 2>/dev/null | head -1)"
-  [[ -n "$bin" ]] || { say "FAIL rig: no acpmux in $app"; exit 3; }
+  # The NIGHTLY ships acpmux as a link to the multicall bin/cmux (bundle-cmux-tui.sh); ditto copies the file it
+  # names, and the copy runs as acpmux by its name. -f: the link must resolve.
+  bin="$(find "$app/Contents/Resources/bin" "$app/Contents/MacOS" -maxdepth 1 -name acpmux \( -type f -o -type l \) 2>/dev/null | head -1)"
+  [[ -n "$bin" && -f "$bin" ]] || { say "FAIL rig: no acpmux in $app"; exit 3; }
   # Out of the bundle, without quarantine: run from the mounted app over ssh it stalled in dyld (12-09).
   ditto --noqtn "$bin" "$home/.local/bin/acpmux"
   hdiutil detach "$mnt" >/dev/null; mnt=""

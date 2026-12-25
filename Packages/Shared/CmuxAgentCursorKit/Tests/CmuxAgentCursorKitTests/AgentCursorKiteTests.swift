@@ -71,6 +71,7 @@ import Testing
         let played = kite.glide(to: CGPoint(x: 400, y: 300), animated: true, speed: 1)
         #expect(played > 0.1)
         #expect(kite.timeToArrival > 0)
+        #expect((kite.root.sublayers ?? []).allSatisfy { $0.animation(forKey: "comet") == nil })
         // Same target again (a click right after its move): the glide keeps playing.
         let again = kite.glide(to: CGPoint(x: 400, y: 300), animated: true, speed: 1)
         #expect(kite.body.animation(forKey: "glide") != nil, "an event at the glide's target must not snap it")

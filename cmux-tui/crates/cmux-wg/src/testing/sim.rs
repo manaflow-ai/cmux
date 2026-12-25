@@ -41,6 +41,37 @@ pub struct LinkProfile {
     /// Drop every datagram (UDP payload) longer than this, silently, like a
     /// path whose MTU is below the sender's that sends no ICMP; 0 is no limit.
     pub max_datagram: usize,
+    /// Bottleneck rate in bytes per second (each datagram charged its length plus 28 bytes of
+    /// IP and UDP header), with [`Self::queue`] datagrams of queue; 0: [`Self::rate_pps`]
+    /// rules. A link limited in bits carries an acknowledgement in a fraction of a full
+    /// datagram's time, which a rate in datagrams cannot say.
+    pub rate_bytes: u32,
+    /// With [`Self::rate_bytes`]: both directions go through one queue, as through one
+    /// dummynet pipe.
+    pub one_queue: bool,
+}
+
+/// A bottleneck limited in bytes per second with a drop-tail queue counted in datagrams.
+#[derive(Debug, Default)]
+struct ByteQueue {
+    /// When each datagram still queued or in service will have left.
+    leaves: std::collections::VecDeque<Instant>,
+}
+
+impl ByteQueue {
+    /// Queue `len` bytes arriving at `at`; when they have left, or `None` if the queue is full.
+    fn admit(&mut self, at: Instant, len: usize, rate: u32, capacity: u32) -> Option<Instant> {
+        while self.leaves.front().is_some_and(|&done| done <= at) {
+            self.leaves.pop_front();
+        }
+        if self.leaves.len() > capacity as usize {
+            return None;
+        }
+        let start = self.leaves.back().copied().unwrap_or(at).max(at);
+        let done = start + Duration::from_secs_f64((len + 28) as f64 / f64::from(rate.max(1)));
+        self.leaves.push_back(done);
+        Some(done)
+    }
 }
 
 /// A socket's send buffer, drained toward the network at a rate.
@@ -107,6 +138,8 @@ struct Inner {
     lines: HashMap<(SocketAddr, SocketAddr), mpsc::UnboundedSender<(Instant, Delivery)>>,
     /// The bottleneck of each direction of a rate-limited link.
     pipes: HashMap<(SocketAddr, SocketAddr), (u32, u32, Pacer)>,
+    /// The byte-limited bottlenecks ([`LinkProfile::rate_bytes`]).
+    byte_pipes: HashMap<(SocketAddr, SocketAddr), ByteQueue>,
     /// Datagrams each address handed to the network.
     sent: HashMap<SocketAddr, u64>,
     /// Bytes in those datagrams.
@@ -210,7 +243,18 @@ impl SimNet {
             return;
         }
         let mut at = release;
-        if let Some(fresh) = Pacer::new(profile.rate_pps, profile.queue) {
+        if profile.rate_bytes > 0 {
+            let key = if profile.one_queue { link_key(from, to) } else { (from, to) };
+            let pipe = inner.byte_pipes.entry(key).or_default();
+            match pipe.admit(release, datagram.len(), profile.rate_bytes, profile.queue) {
+                Some(done) => at = done,
+                None => {
+                    drop(inner);
+                    self.drop_one();
+                    return;
+                }
+            }
+        } else if let Some(fresh) = Pacer::new(profile.rate_pps, profile.queue) {
             let (rate, queue) = (profile.rate_pps, profile.queue);
             let pipe = inner.pipes.entry((from, to)).or_insert((rate, queue, fresh));
             if (pipe.0, pipe.1) != (rate, queue) {

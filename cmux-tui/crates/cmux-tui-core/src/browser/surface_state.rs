@@ -232,9 +232,31 @@ impl BrowserSurface {
         self.worker_done.lock().unwrap().take().expect("worker done receiver already taken")
     }
 
+    pub(crate) fn set_kill_wake(
+        &self,
+        providers: Weak<crate::browser_provider::BrowserProviderRegistry>,
+    ) {
+        *self.kill_wake.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some(providers.clone());
+        if self.is_dead()
+            && let Some(providers) = providers.upgrade()
+        {
+            providers.wake_waiters();
+        }
+    }
+
     pub fn kill(&self) {
         if self.dead.swap(true, Ordering::AcqRel) {
             return;
+        }
+        if let Some(providers) = self
+            .kill_wake
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .and_then(|weak| weak.upgrade())
+        {
+            providers.wake_waiters();
         }
         self.close_taps();
         if let Some(session) = self.session.lock().unwrap().take() {

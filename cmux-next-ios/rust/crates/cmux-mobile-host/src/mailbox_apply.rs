@@ -513,8 +513,9 @@ impl LiveApplier {
 
     async fn chief(&self, reply: &Reply) -> Result<(), Rejection> {
         let path = self.chief_socket.as_ref().ok_or_else(|| refused("Chief is not set up on this Mac"))?;
+        let path = crate::chief_place::socket(path).await;
         let policy = ChiefPolicy::new();
-        let mut lines = Lines::connect(path).await?;
+        let mut lines = Lines::connect(&path).await?;
         let list = json!({"id": "mailbox-list", "cmd": "conversation-list"});
         let listed = lines.call_chief(&policy, &list).await?;
         let known = listed.pointer("/data/conversations").and_then(Value::as_array).is_some_and(|all| {

@@ -33,24 +33,31 @@ const HOLD_SHORT_MS: u64 = 60 * 1000;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(super) enum Entry {
-    Session { grant: Grant, use_until_ms: u64 },
-    ProxyUntil { until_ms: u64 },
+    Session {
+        grant: Grant,
+        use_until_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backend_diagnostics: Option<crate::CloudBackendDiagnostics>,
+    },
+    ProxyUntil {
+        until_ms: u64,
+    },
 }
 
 /// What the cache says to do now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Use {
-    Direct(Grant),
+    Direct(Grant, Option<crate::CloudBackendDiagnostics>),
     Proxy,
     Mint,
 }
 
 pub(super) fn decide(entry: Option<&Entry>, now_ms: u64) -> Use {
     match entry {
-        Some(Entry::Session { grant, use_until_ms })
+        Some(Entry::Session { grant, use_until_ms, backend_diagnostics })
             if *use_until_ms > now_ms.saturating_add(RENEW_MARGIN_MS) =>
         {
-            Use::Direct(grant.clone())
+            Use::Direct(grant.clone(), backend_diagnostics.clone())
         }
         Some(Entry::ProxyUntil { until_ms }) if *until_ms > now_ms => Use::Proxy,
         _ => Use::Mint,
@@ -122,16 +129,23 @@ impl Entry {
 }
 
 impl Cache {
-    /// The cache entry for this API, team, machine and person: a file in `dir`, or with no dir
-    /// an entry in this process's memory.
+    /// The cache entry for this API, team, machine, person and optional Debug backend cohort: a
+    /// file in `dir`, or with no dir an entry in this process's memory. Isolates cached sessions
+    /// and refusal cooldowns across `cloud_backend` routes while keeping the default (`None`) key
+    /// identical.
     pub(super) fn new(
         dir: Option<&Path>,
         api: &str,
         team: Option<&str>,
         machine: &str,
         credential: &str,
+        cloud_backend: Option<&str>,
     ) -> Self {
-        let key = [api, team.unwrap_or_default(), machine, &subject(credential)].join("\0");
+        let sub = subject(credential);
+        let key = match cloud_backend {
+            Some(backend) => [api, team.unwrap_or_default(), machine, &sub, backend].join("\0"),
+            None => [api, team.unwrap_or_default(), machine, &sub].join("\0"),
+        };
         let name = hex(&Sha256::digest(key.as_bytes()));
         let place = match dir {
             Some(d) => Place::File(d.join(format!("{name}.json"))),

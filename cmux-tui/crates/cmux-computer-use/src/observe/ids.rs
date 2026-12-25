@@ -18,6 +18,12 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+#[path = "ids_replacements.rs"]
+mod replacements;
+
+use replacements::GoneEntry;
+pub use replacements::Replacement;
+
 use crate::desktop::{Element, Rect, UiTree};
 
 /// Windows whose ids are kept (least recently walked dropped first).
@@ -104,7 +110,7 @@ pub struct WindowIds {
     walk: u64,
     entries: HashMap<u32, Entry>,
     by_platform: HashMap<String, u32>,
-    gone: HashMap<u32, String>,
+    gone: HashMap<u32, GoneEntry>,
     gone_order: VecDeque<u32>,
     /// The latest walk's tree, small ids, global frames.
     tree: Option<Element>,
@@ -672,7 +678,7 @@ impl WindowIds {
             if carry {
                 entries.insert(id, e);
             } else {
-                self.bury(id, e.summary());
+                self.bury_entry(id, e);
             }
         }
         // Rewrite the tree's ids to the small ones, in the same pre-order.
@@ -691,22 +697,12 @@ impl WindowIds {
         self.tree = Some(tree.root.clone());
     }
 
-    fn bury(&mut self, id: u32, summary: String) {
-        self.gone.insert(id, summary);
-        self.gone_order.push_back(id);
-        while self.gone_order.len() > MAX_GONE {
-            if let Some(old) = self.gone_order.pop_front() {
-                self.gone.remove(&old);
-            }
-        }
-    }
-
     pub fn resolve(&self, id: u32) -> Resolved {
         match self.entries.get(&id) {
             Some(e) if e.walk == self.walk => Resolved::Current(e.clone()),
             Some(e) => Resolved::Carried(e.clone()),
             None => match self.gone.get(&id) {
-                Some(s) => Resolved::Gone(s.clone()),
+                Some(g) => Resolved::Gone(g.summary.clone()),
                 None => Resolved::Unknown,
             },
         }

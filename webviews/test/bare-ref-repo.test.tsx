@@ -22,7 +22,7 @@ const { setMessageOpened } = await importWithDom(
   () => import("../src/agent-session/acpmux/conversation/incomingOpened"),
 );
 const { useDom } = await importWithDom(() => import("./support/unknownWrite"));
-const { resetGithubRefs, resolveBare } = await importWithDom(() => import("../src/githubRefsStore"));
+const { observeText, resetGithubRefs, resolveBare } = await importWithDom(() => import("../src/githubRefsStore"));
 let chats = 0;
 
 const dom = useDom();
@@ -319,4 +319,44 @@ test("Leo's #1 / #2: a bare number far below the repository's named numbers stay
     { folder: CMUX },
   );
   expect(view.chips().filter(([label]) => label?.startsWith("#"))).toEqual([["#27262", pr(CMUX, 27262)]]);
+});
+
+test("bare #1/#2 stay text in a non-GitHub folder even after a repo PR in the same sentence", async () => {
+  const view = await render(
+    [
+      user("What changed in PR manaflow-ai/cmux#87149?"),
+      assistant("PR manaflow-ai/cmux#87149: Fix #1 and #2 (helpers: #3 foo, #4 bar). Also #1, #2."),
+    ],
+    [],
+    { folder: "" },
+  );
+  expect(view.chips()).toEqual([[`${CMUX}#87149`, pr(CMUX, 87149)]]);
+});
+
+test("bare #1/#2 stay text in a fresh chat once another chat observed the folder repo's PR scale", async () => {
+  const view = await render(
+    [user("Compare #1 and #2"), assistant("Option #1 is faster; #2 is simpler. #87150 is ready.")],
+    [],
+    { folder: CMUX },
+  );
+  // Seed another chat's observation and re-verify in a brand-new chat with the same folder.
+  observeText("other-chat", `Merged ${CMUX}#87149`);
+  expect(view.chips().some(([label]) => label === "#87150")).toBe(true);
+  const freshElement = dom.host();
+  await dom.render(
+    <UiProvider container={freshElement}>
+      <VirtualTranscript
+        rows={[user("Compare #1 and #2"), assistant("Option #1 is faster; #2 is simpler. #87150 is ready.")]}
+        onToggleActivity={() => {}}
+        expanded={new Set()}
+        githubRepository={CMUX}
+        sessionId={`chat-${++chats}`}
+      />
+    </UiProvider>,
+  );
+  for (let pass = 0; pass < 5; pass++) await act(async () => new Promise((resolve) => queueMicrotask(resolve)));
+  const freshChips = [...freshElement.querySelectorAll<HTMLAnchorElement>("a.cv-chip.is-ref")]
+    .filter((chip) => !chip.closest(".cv-user"))
+    .map((chip) => [chip.textContent, chip.getAttribute("href")]);
+  expect(freshChips).toEqual([["#87150", pr(CMUX, 87150)]]);
 });

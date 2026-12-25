@@ -11,6 +11,8 @@ struct AgentPaneDisplaySettingTests {
         let fallback: JSONValue?
         let accepted: [JSONValue]
         let refused: [JSONValue]
+        /// False for a row only the person sets (its agent-policy file says `userOnly`).
+        var agentSettable = true
         var testDescription: String { key }
     }
 
@@ -74,6 +76,9 @@ struct AgentPaneDisplaySettingTests {
         Row(key: "agentPane.display.code.family", fallback: nil, accepted: [.string("JetBrains Mono")], refused: [.number(3)]),
         Row(key: "agentPane.display.code.scale", fallback: nil, accepted: [.number(0.6), .number(1.25)],
             refused: [.number(0.2), .number(3)]),
+        // Theme-accent harmonized inline code tint (webviews chatDisplay.ts CODE_HARMONIZED_COLOR_KEY): off by default.
+        Row(key: "agentPane.display.code.harmonizedColor", fallback: .bool(false), accepted: [.bool(true)],
+            refused: [.string("on")]),
         Row(key: "agentPane.display.sessionInfo.placement", fallback: .string("overlay"), accepted: [.string("push")],
             refused: [.string("left"), .bool(true)]),
         Row(key: "agentPane.display.environment.placement", fallback: .string("left"),
@@ -84,8 +89,9 @@ struct AgentPaneDisplaySettingTests {
         Row(key: "agentPane.display.changesPill", fallback: .bool(false), accepted: [.bool(true)],
             refused: [.string("on")]),
         // The floating turn Preview window (webviews liveFrames/FramesDock.tsx): off by default (issue 73995).
+        // Only the person turns it on, never an agent (agent-policy/agentPane.display.framesPreview.json, #74040).
         Row(key: "agentPane.display.framesPreview", fallback: .bool(false), accepted: [.bool(true)],
-            refused: [.string("on")]),
+            refused: [.string("on")], agentSettable: false),
         Row(key: "agentPane.display.minimap", fallback: .string("compact"), accepted: [.string("off")],
             refused: [.bool(true), .string("left"), .string("full")]),
         // The chat detail ladder (Messages, Normal, Thinking, Verbose) of a chat without its own level.
@@ -161,7 +167,8 @@ struct AgentPaneDisplaySettingTests {
         #expect(descriptor.defaultValue == row.fallback)
         for value in row.accepted { #expect(descriptor.accepts(value), "\(row.key) accepts \(value)") }
         for value in row.refused { #expect(!descriptor.accepts(value), "\(row.key) refuses \(value)") }
-        #expect(SettingsSchema.agentSettableKeys.contains(row.key))
+        #expect(SettingsSchema.agentSettableKeys.contains(row.key) == row.agentSettable,
+                "\(row.key): an agent \(row.agentSettable ? "may" : "may not") set it")
     }
 
     @Test func harnessPlacementPreservesAbsenceAndForwardsManagedValueSeparately() {
@@ -235,7 +242,8 @@ struct AgentPaneDisplaySettingTests {
         let path = ["agentPane", "display", "minimap"]
         let descriptor = try #require(SettingsSchema.descriptor(for: path))
         let root: JSONValue = .object(["agentPane": .object(["display": .object(["minimap": .bool(on)])])])
-        let expected: JSONValue = .string(on ? "full" : "compact")
+        // Both read as the rail: on was the Full Map, removed on 2026-12-08 (#77265), and off is no value.
+        let expected: JSONValue = .string("compact")
         // Settings and the palette read this descriptor value.
         #expect(descriptor.effectiveValue(in: root) == expected)
         let chat = AgentPaneDisplaySetting(fileRoot: root).values[descriptor.id] ?? descriptor.defaultValue

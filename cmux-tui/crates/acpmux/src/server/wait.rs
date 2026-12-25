@@ -178,7 +178,7 @@ pub(super) async fn wait(
     if ids.is_empty() {
         return Ok(json!({"sessions": [], "timedOut": false, "resolved": []}));
     }
-    let mut events = hub.subscribe();
+    let mut events = hub.subscribe_control();
     // A caller must name a lane and wait for completion, not merely watch global activity.
     let completion =
         turn_ended.is_some() || until.iter().any(|u| matches!(u, Until::Ready | Until::Done));

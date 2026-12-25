@@ -363,6 +363,32 @@ for (const list of LISTS) {
       }
     });
 
+    test("a sent prompt's running worked header takes the send clock without delayed fade", async () => {
+      const view = mount("send-header-marker");
+      try {
+        const history = [old("h1", "user", "Earlier"), old("h2", "assistant", "Earlier reply")];
+        await view.render(history, { sends: 0 });
+        await view.render(history, { sends: 1 });
+        const prompt = live("header-prompt", "user", "New prompt");
+        const sentHeader = live(`worked-${prompt.id}`, "worked", "Working for", { turnPhase: "running" });
+        const otherHeader = live("worked-other", "worked", "Working for", { turnPhase: "running" });
+        await view.render(
+          [
+            ...history,
+            prompt,
+            sentHeader,
+            otherHeader,
+            live("header-thinking", "thinking", "Thinking", { verbKey: prompt.id, below: true }),
+          ],
+          { sends: 1 },
+        );
+        expect(view.node(sentHeader.id)?.getAttribute("data-send-thinking")).toBe("true");
+        expect(view.node(otherHeader.id)?.hasAttribute("data-send-thinking")).toBe(false);
+      } finally {
+        await view.unmount();
+      }
+    });
+
     test("rows that land after a blank first paint while the chat loads fade in once", async () => {
       const view = mount("load-blank");
       try {

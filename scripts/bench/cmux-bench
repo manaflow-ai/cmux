@@ -502,18 +502,21 @@ def cmd_for_paths(argv: list[str]) -> int:
         results = relevance.run_benches(plan, a.timeout, repeats=a.repeats, baseline_docs=docs,
                                         base_root=base_root if docs is not None and a.base_ref else None)
     finally:
+        repo_root = _base_repo_root(relevance)
         for tmp in made:
-            subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=relevance.ROOT, capture_output=True)
+            subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=repo_root, capture_output=True, timeout=60)
     return _report_runs(results, a.markdown, a.json)
 
 
 def _base_dirs(plan: dict) -> list[str]:
-    """The top folders a base run needs: scripts/ and docs/ (the bench tooling and its map), each matched path's,
+    """The top folders a base run needs: scripts/, docs/ and ci/ (the bench tooling, its map and ci/steps.toml), each matched path's,
     and each path a bench command names (including `cd <dir>`). A sparse worktree of these takes seconds; the whole
     tree takes ~30."""
     from benchlib import relevance
 
-    dirs = {"scripts", "docs"}
+    # ci/: the bench tooling's own map reads ci/steps.toml (relevance.STEPS). A base without it loaded a fraction of
+    # the rules and ran the self-bench ~30% faster than any head (cmux#84455: 0.17 s at head, red against its base).
+    dirs = {"scripts", "docs", "ci"}
     for ar in plan["areas"]:
         if not ar.get("run"):
             continue
@@ -532,29 +535,85 @@ def _base_dirs(plan: dict) -> list[str]:
     return sorted(dirs)
 
 
+def _prepare_webviews_base(base: Path, dirs: list[str]) -> str:
+    """Prepare the base's own bundle inputs and generated files, outside the head's node_modules."""
+    from benchlib import relevance
+
+    def run(args, cwd, *, input=None):
+        try:
+            result = subprocess.run(args, cwd=cwd, input=input, capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return None, f"{args[0]}: {exc}"
+        if result.returncode:
+            detail = relevance._error_tail(result.stderr or result.stdout)
+            return None, f"{args[0]} exit {result.returncode}: {detail}"
+        return result.stdout, ""
+
+    # Read the base's manifest, not the head's: generators and imports can change between revisions.
+    specs, why = run([sys.executable, "-I", str(base / "scripts/cmux-next/web-bundle-key.py"),
+                      str(base), "--inputs"], base)
+    if specs is None:
+        return f"webviews base inputs: {why}"
+    if not specs.strip():
+        return "webviews base inputs: empty build input manifest"
+    paths, why = run(["git", "ls-files", "-z", "--cached", "--", *specs.splitlines()], base)
+    if paths is None:
+        return f"webviews base input paths: {why}"
+    # Cone mode accepts directories. Root files already exist, and the original cones already
+    # cover webviews/, scripts/, docs/ and the paths selected by the bench plan.
+    parents = {Path(path).parent.as_posix() for path in paths.split("\0") if path}
+    extra = sorted(parent for parent in parents if parent != "." and
+                   not any(parent == d or parent.startswith(d + "/") for d in dirs))
+    if extra:
+        _, why = run(["git", "sparse-checkout", "add", "--stdin"], base,
+                     input="\n".join(extra) + "\n")
+        if why:
+            return f"webviews base sparse inputs: {why}"
+    # The head install is not a base install: postinstall creates ignored, revision-specific
+    # strings, protocol and wasm files. A frozen install in this worktree also honors its lockfile.
+    _, why = run(["bun", "install", "--frozen-lockfile"], base / "webviews")
+    return f"webviews base install: {why}" if why else ""
+
+
+def _base_repo_root(relevance) -> Path:
+    import os
+
+    override = os.environ.get("CMUX_BENCH_REPO_ROOT", "").strip()
+    return Path(override) if override else relevance.ROOT
+
+
 def _base_worktree(ref: str, dirs: list[str]) -> tuple[str | None, str]:
     """A detached sparse worktree of REF (only DIRS, cone mode) in a fresh temp directory, or None and why
-    (fail open). Symlinks untracked node_modules from the main checkout so JS/TS benches (`cd webviews && bun ...`)
-    can run at HEAD^1 without reinstalling dependencies (without this, base runs crash on missing packages and leave
-    slow shared runners falsely marked regressed against the nightly baseline, cmux#79375)."""
+    (fail open). Webview package worktrees install from their own lockfile and generate their own
+    ignored bundle inputs. Other worktrees retain the untracked node_modules reuse from cmux#79375."""
     import shutil
     import tempfile
 
     from benchlib import relevance
 
+    repo_root = _base_repo_root(relevance)
     tmp = tempfile.mkdtemp(prefix="cmux-bench-base-")
     steps = (["worktree", "add", "--detach", "--no-checkout", "--quiet", tmp, ref],
              ["-C", tmp, "sparse-checkout", "set", "--cone", *dirs],
              ["-C", tmp, "checkout", "--quiet", "--detach"])
     for args in steps:
-        res = subprocess.run(["git", *args], cwd=relevance.ROOT, capture_output=True, text=True, timeout=600)
+        res = subprocess.run(["git", *args], cwd=repo_root, capture_output=True, text=True, timeout=600)
         if res.returncode != 0:
-            subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=relevance.ROOT, capture_output=True)
+            subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=repo_root, capture_output=True, timeout=60)
             shutil.rmtree(tmp, ignore_errors=True)
             return None, (res.stderr.strip().splitlines() or [f"exit {res.returncode}"])[-1][:200]
     base_path = Path(tmp)
+    webviews = (base_path / "webviews/package.json").is_file()
+    if webviews:
+        why = _prepare_webviews_base(base_path, dirs)
+        if why:
+            subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=repo_root, capture_output=True, timeout=60)
+            shutil.rmtree(tmp, ignore_errors=True)
+            return None, why
     for sub in ("", *dirs):
-        src_nm = (relevance.ROOT / sub / "node_modules") if sub else (relevance.ROOT / "node_modules")
+        if webviews and sub in ("", "webviews"):
+            continue
+        src_nm = (repo_root / sub / "node_modules") if sub else (repo_root / "node_modules")
         dst_dir = (base_path / sub) if sub else base_path
         dst_nm = dst_dir / "node_modules"
         if src_nm.is_dir() and dst_dir.is_dir() and not dst_nm.exists():
@@ -584,6 +643,10 @@ def _report_runs(results: list[dict], markdown: bool, as_json: bool) -> int:
                     base_s += " at base, this runner"
                 reps = ", ".join(f"{x:.3f}" for x in r.get("repeats_s") or [])
                 budget += f" / baseline {base_s} ({r['verdict']}; repeats {reps or '-'})"
+                if r.get("base_s") is not None and r.get("baseline_source") != "base":
+                    breps = ", ".join(f"{x:.3f}" for x in r.get("base_repeats_s") or [])
+                    budget += (f" / base {r['base_s']:.3f} s on this runner (repeats {breps}; red above "
+                               f"{r['base_limit_s']:.3f} s)")
             note = "; ".join(x for x in (r.get("detail"), r.get("base_detail")) if x)
             line = f"{r['status']:12s} {took}{budget}  {r['cmd']}" + (f"  ({note})" if note else "")
             print(("- " if markdown else "  ") + line)
@@ -596,17 +659,25 @@ def _report_runs(results: list[dict], markdown: bool, as_json: bool) -> int:
                   f"({', '.join(r['areas'])})", file=sys.stderr)
         elif r.get("verdict") == "over-nightly-base-too":
             print(f"::notice title=Bench vs base::{r['cmd']}: every repeat ({r['repeats_s']}) is more than 15% over "
-                  f"the {r['baseline_area']} nightly baseline {r['baseline_s']} s, but within 15% of its base on this "
-                  f"runner ({r['base_s']} s; base repeats {r['base_repeats_s']}): this runner is slow, not the "
-                  f"change, so this is a notice, not a red", file=sys.stderr)
+                  f"the {r['baseline_area']} nightly baseline {r['baseline_s']} s, but within the noise band of its "
+                  f"base on this runner ({r['base_s']} s, red above {r['base_limit_s']} s; base repeats "
+                  f"{r['base_repeats_s']}): this runner is slow, not the change, so this is a notice, not a red",
+                  file=sys.stderr)
+        elif r.get("verdict") == "base-not-measured":
+            print(f"::warning title=Bench vs base::{r['cmd']}: every repeat ({r['repeats_s']}) is more than 15% over "
+                  f"the {r['baseline_area']} nightly baseline {r['baseline_s']} s, but {r.get('base_detail')}; a "
+                  f"nightly value from another host is not a red alone (fail open)", file=sys.stderr)
         elif r.get("verdict") == "slower-than-base":
-            print(f"::notice title=Bench vs base::{r['cmd']}: every repeat ({r['repeats_s']}) is more than 15% over "
-                  f"its base on this runner ({r['baseline_s']} s; base repeats {r['base_repeats_s']}); no nightly "
-                  f"baseline for this machine class, so this is a notice, not a red", file=sys.stderr)
+            print(f"::notice title=Bench vs base::{r['cmd']}: every repeat ({r['repeats_s']}) is over its base on "
+                  f"this runner ({r['baseline_s']} s, red above {r['base_limit_s']} s; base repeats "
+                  f"{r['base_repeats_s']}); no nightly baseline for this machine class, so this is a notice, not a "
+                  f"red", file=sys.stderr)
         elif r["status"] == relevance.REGRESSED:
             extra = f" ({r['base_detail']})" if r.get("base_detail") else ""
             print(f"cmux-bench: for-paths: {r['cmd']}: every repeat ({r['repeats_s']}) is over the "
-                  f"{r['baseline_area']} baseline {r['baseline_s']} s by more than 15%{extra}", file=sys.stderr)
+                  f"{r['baseline_area']} baseline {r['baseline_s']} s by more than 15% and over its base on this "
+                  f"runner ({r.get('base_s')} s; base repeats {r.get('base_repeats_s')}) by more than its noise "
+                  f"band (red above {r.get('base_limit_s')} s){extra}", file=sys.stderr)
     return 1 if over else 0
 
 

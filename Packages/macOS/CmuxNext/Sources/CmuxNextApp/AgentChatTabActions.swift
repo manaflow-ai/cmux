@@ -83,11 +83,11 @@ struct AgentChatTabActions {
         _ = registry()?.perform("browser.selection.search", invocation: invocation)
     }
 
-    /// The empty-space menu's items, detached for the pane's menu to take.
-    func menuItems() -> [NSMenuItem] {
-        guard let registry = registry() else { return [] }
-        return registry.contextMenuItems(for: .agentChat, target: ActionTargetRef(kind: .tab, id: tab()),
-                                         entries: registry.contextMenuEntries(for: .agentChat, removing: hidden()), machineID: machine)
+    /// The empty-space menu's items, detached for the pane's menu to take; ``moveItems()``: its move rows the App does not hide, which #76346 took out of it and the chat's place picker offers (`pane.tabState` `moves`).
+    func menuItems() -> [NSMenuItem] { items(registry()?.contextMenuEntries(for: .agentChat, removing: hidden()) ?? []) }
+    func moveItems() -> [NSMenuItem] { items((["cloudMove", "cloudBringBack"] as [ActionID]).filter { !hidden().contains($0) }.map(ContextMenuEntry.action)) }
+    private func items(_ entries: [ContextMenuEntry]) -> [NSMenuItem] {
+        registry()?.contextMenuItems(for: .agentChat, target: ActionTargetRef(kind: .tab, id: tab()), entries: entries, machineID: machine) ?? []
     }
     /// A named chat's sidebar row rows (``ActionRegistry/priorityRowItems(chat:)``).
     func sessionMenuItems(_ session: String) -> [NSMenuItem] { registry()?.priorityRowItems(chat: session) ?? [] }

@@ -112,6 +112,12 @@ public final class StreamedBrowserModel: BrowserTabState {
     public private(set) var meter = Meter()
     /// The last shown picture for the grid card.
     public private(set) var snapshot: CGImageBox?
+    /// Hears each picture this page's own stream gives its card (`takeSnapshot`): the directory
+    /// keeps it on disk for the card after a relaunch.
+    @ObservationIgnored var snapshotTaken: (@MainActor (CGImageBox) -> Void)?
+    /// Called as this page starts to open its stream: a card capture in flight ends at once, so
+    /// the page the person opens never waits behind it for a browser host on the Mac.
+    @ObservationIgnored var willOpen: (@MainActor () -> Void)?
     /// The page's own background: one steady color for everything around the picture (the screen
     /// above it under the toolbar and status bar, below and beside it, the toolbar's own light or
     /// dark). The Mac reads it from the page (`rb.page` `background`: `<html>`'s background, else
@@ -336,6 +342,8 @@ public final class StreamedBrowserModel: BrowserTabState {
     /// Connects when there is no stream (first layout, a new link).
     public func connect() {
         guard connection == nil, !connecting, screen != nil else { return }
+        willOpen?()
+        everOpened = true
         connecting = true
         newerLinkUp = false
         canReopen = false
@@ -389,6 +397,13 @@ public final class StreamedBrowserModel: BrowserTabState {
     /// Whether the page is on screen now (and laid out): what opens again on
     /// a new link (``StreamedBrowserDirectory/linkChanged()``).
     public var isShown: Bool { visible && screen != nil }
+
+    /// This page opened a stream since the app launched: its card is that page as the person
+    /// left it, never a capture.
+    @ObservationIgnored private(set) var everOpened = false
+
+    /// The size the page was last laid out at (nil: never laid out).
+    var pageScreen: RemoteBrowserWire.Screen? { screen }
 
     /// Tells the Mac again that this tab is shown (another tab's stream
     /// opened, and an open takes the lane).
@@ -820,6 +835,12 @@ public final class StreamedBrowserModel: BrowserTabState {
 
     public func navigate(to text: String) {
         guard let target = Self.url(for: text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
+        navigate(to: target)
+    }
+
+    /// Sends the Mac's tab to `target` exactly (an address the phone's own page was at), with no
+    /// address-bar reading of it as typed text.
+    public func navigate(to target: URL) {
         notice = nil
         navigating = (target, url)
         url = target
@@ -852,6 +873,27 @@ public final class StreamedBrowserModel: BrowserTabState {
         if snapshot == nil { snapshot = still }
     }
 
+    /// A picture of the tab's page taken without opening it (a card capture) and the page's
+    /// background: the card shows them unless the page opened its own stream, whose pictures are
+    /// the page as the person left it.
+    func adopt(snapshot still: CGImageBox, background: RemoteBrowserColor?) {
+        guard !everOpened else { return }
+        snapshot = still
+        if let background { setTopColor(background.cgColor) }
+    }
+
+    /// The background of a picture read from disk, until the page's own arrives.
+    func seed(background: RemoteBrowserColor?) {
+        if topColor == nil, let background { setTopColor(background.cgColor) }
+    }
+
+    /// The page's background as `#rrggbb`, for the picture kept on disk.
+    var topColorHex: String? {
+        guard let rgb = topColor?.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil)?.components,
+              rgb.count >= 3 else { return nil }
+        return String(format: "#%02x%02x%02x", Int((rgb[0] * 255).rounded()), Int((rgb[1] * 255).rounded()), Int((rgb[2] * 255).rounded()))
+    }
+
     /// The tab's frozen frame (its card) stays over the page: it has one, the
     /// page has drawn nothing of its own yet, and the page is opening. A page
     /// waiting on the Mac or the person (Reopen, unavailable) shows its status.
@@ -871,7 +913,11 @@ public final class StreamedBrowserModel: BrowserTabState {
     public func takeSnapshot() {
         decoder.lastPicture { [weak self] pixels in
             guard let pixels, let image = CGImageBox(pixels) else { return }
-            Task { @MainActor in self?.snapshot = image }
+            Task { @MainActor in
+                guard let self else { return }
+                self.snapshot = image
+                self.snapshotTaken?(image)
+            }
         }
     }
 
@@ -1225,6 +1271,8 @@ final class Sink: BrowserStreamSink, @unchecked Sendable {
 /// A decoded picture as a `CGImage` (grid cards).
 public final class CGImageBox: @unchecked Sendable, Equatable {
     public let image: CGImage
+
+    public init(image: CGImage) { self.image = image }
 
     init?(_ pixels: CVPixelBuffer) {
         var image: CGImage?

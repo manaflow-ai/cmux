@@ -16,6 +16,6 @@ struct UpgradeToProActionTests {
         #expect(services.registry.unavailableReason(for: "palette.pro.upgrade") == nil, "Upgrade to cmux Pro is still greyed out")
         #expect(UpgradeToPro.pricingURL.scheme == "https")
         #expect(UpgradeToPro.pricingURL.host == "cmux.com")
-        #expect(UpgradeToPro.pricingURL.path == "/pricing")
+        #expect(UpgradeToPro.pricingURL.path == "/next/pricing")
     }
 }

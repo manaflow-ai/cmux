@@ -12,7 +12,14 @@ function fixture() {
     },
     () => changes++,
   );
-  return { client, answers, ids, get changes() { return changes; } };
+  return {
+    client,
+    answers,
+    ids,
+    get changes() {
+      return changes;
+    },
+  };
 }
 
 test("a same-chat attach reselect during the handoff read still ends ready", async () => {

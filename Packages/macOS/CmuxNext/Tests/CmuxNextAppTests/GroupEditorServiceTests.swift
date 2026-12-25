@@ -99,7 +99,8 @@ import Testing
         #expect(record.renames.isEmpty, "closing an untouched editor renamed the group back")
     }
 
-    @Test func theCardShowsInOneStepOnceThePageHasPainted() async throws {
+    @Test(.enabled("a host with no screen animates nothing") { await GUIAnimationTestSupport.runsAnimationTests })
+    func theCardShowsInOneStepOnceThePageHasPainted() async throws {
         try #require(await GUIAnimationTestSupport.animatesHere(), "requires an awake fleet display; a skip is not regression evidence")
         let service = GroupEditorService()
         let record = Record()
@@ -196,7 +197,8 @@ import Testing
     /// F1) a close before the page answers gives them back. A test app is not the active app, so no window of it becomes
     /// key (`ActiveAppKeyPanel`); what the editor controls, and what this checks, is that the page holds the panel's
     /// first responder from the open on, and nothing in the panel does after the close.
-    @Test func theEditorTakesTheKeysAsItOpens() async throws {
+    @Test(.enabled("a host with no screen animates nothing") { await GUIAnimationTestSupport.runsAnimationTests })
+    func theEditorTakesTheKeysAsItOpens() async throws {
         try #require(await GUIAnimationTestSupport.animatesHere(), "requires an awake fleet display; a skip is not regression evidence")
         let service = GroupEditorService()
         let parent = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 600, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
@@ -290,7 +292,8 @@ import Testing
 
     /// Review of #37299 (F1): between opens the panel stays in its window, its card transparent and click-through,
     /// so the page keeps painting and the next open shows at once.
-    @Test func aClosedEditorStaysWarmInItsWindow() async throws {
+    @Test(.enabled("a host with no screen animates nothing") { await GUIAnimationTestSupport.runsAnimationTests })
+    func aClosedEditorStaysWarmInItsWindow() async throws {
         try #require(await GUIAnimationTestSupport.animatesHere(), "requires an awake fleet display; a skip is not regression evidence")
         let design = DesignSettings.shared
         let saved = design.animationsEnabled

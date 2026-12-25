@@ -1,6 +1,6 @@
+public import CmuxNextWakeups
 public import AppKit
 public import CmuxNextDesign
-import CmuxNextBrowserCore
 import Foundation
 import WebKit
 
@@ -8,7 +8,7 @@ import WebKit
 // protocol), so a host never reaches into ``PageWebView/webKitView`` for them: a script, a picture
 // of the page, the next drawn frame, and extra message handlers. A function's value is
 // ``PageWebView/callPageFunction(_:arguments:)``.
-extension PageWebView {
+extension PageWebView: ChromiumPasteAndMatchStyleHost {
     /// Whether a Chromium page shows the document now (``engineDecision`` may still say Chromium
     /// while the page starts).
     public var showsChromium: Bool { chromiumSession != nil }
@@ -34,6 +34,20 @@ extension PageWebView {
     /// The picture is a cover shown while the page draws again, so JPEG is plenty. The reply (a
     /// multi-megabyte base64 string) is parsed and decoded off the main actor.
     public func snapshot() async -> NSImage? {
+        let omissions = await stillOmissions()
+        guard let image = await wholeSnapshot() else { return nil }
+        return await omissions.applying(to: image)
+    }
+
+    /// Where this page has parts no picture of it shows (``PageStillOmissions``), in whichever engine shows it.
+    private func stillOmissions() async -> PageStillOmissions {
+        await PageStillOmissions.read { [weak self] body, arguments in
+            try? await self?.callPageScript(body, arguments: arguments, timeout: PageStillOmissions.answerLimit)
+        }
+    }
+
+    /// ``snapshot()`` with every part of the page in it.
+    private func wholeSnapshot() async -> NSImage? {
         guard let page = chromiumSession?.page else { return try? await webViewIfLoaded?.takeSnapshot(configuration: nil) }
         // Out of sight, the page draws for its picture (a parked spare's cover).
         let heldAway = holdAwayDrawing()
@@ -112,10 +126,16 @@ extension PageWebView {
     /// out again), which costs the main thread more than ``snapshot()``'s JPEG: it is for a cover of a page the pane shows
     /// through (a New Tab page), taken at a quiet moment (a parked New Tab spare), once per size and content.
     public func clearAreaSnapshot() async -> NSImage? {
+        let omissions = await stillOmissions()
+        guard let image = await wholeClearAreaSnapshot() else { return nil }
+        return await omissions.applying(to: image)
+    }
+
+    /// ``clearAreaSnapshot()`` with every part of the page in it.
+    private func wholeClearAreaSnapshot() async -> NSImage? {
         guard let page = chromiumSession?.page else { return try? await webViewIfLoaded?.takeSnapshot(configuration: nil) }
-        tracePicture("ask", "png-clear")
-        let json = try? await page.devTools("Page.captureScreenshot", params: Self.clearAreaSnapshotParams)
-        tracePicture("reply", "png-clear")
+        let heldAway = holdAwayDrawing(); defer { if heldAway { releaseAwayDrawing() } }
+        tracePicture("ask", "png-clear"); let json = try? await page.devTools("Page.captureScreenshot", params: Self.clearAreaSnapshotParams); tracePicture("reply", "png-clear")
         guard let json, let data = await Self.screenshotData(json) else { return nil }
         return await chromiumPicture(data)
     }
@@ -141,6 +161,13 @@ extension PageWebView {
     public func picture(maxPixelWidth: CGFloat) async -> CGImage? {
         let size = bounds.size
         guard size.width >= 1, size.height >= 1 else { return nil }
+        let omissions = await stillOmissions()
+        guard let image = await wholePicture(maxPixelWidth: maxPixelWidth, size: size) else { return nil }
+        return await omissions.applying(to: image)
+    }
+
+    /// ``picture(maxPixelWidth:)`` with every part of the page in it, of a page `size` points large.
+    private func wholePicture(maxPixelWidth: CGFloat, size: CGSize) async -> CGImage? {
         guard let page = chromiumSession?.page else {
             guard let webView = webViewIfLoaded else { return nil }
             let configuration = WKSnapshotConfiguration()
@@ -256,8 +283,8 @@ extension PageWebView {
     /// elsewhere): the window follows its view only when told (`CEFHostView.pagesNeedUpdate`).
     public func chromiumWindowMoved() {
         guard chromiumSession != nil, let window else { return }
-        NotificationCenter.default.post(name: Notification.Name.browserChildWindowPagesNeedUpdate, object: window,
-                                        userInfo: [browserPagesForceUpdateKey: true])
+        NotificationCenter.default.post(name: browserChildWindowPagesNeedUpdateName, object: window,
+                                        userInfo: [browserPagesForceUpdateKeyName: true])
     }
 
     /// WebKit's next presentation update (the layer tree the window shows), then `body`.

@@ -1,6 +1,6 @@
 public import AppKit
 public import Foundation
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 
 extension MotionGate {
     /// The animation speed the shared agent cursor (`AgentCursorKite`) plays at in `window`: its

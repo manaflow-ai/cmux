@@ -2115,6 +2115,12 @@ fn model_mode_and_option_picks_go_to_the_pinned_session() {
             json!({"sessionId": SESSION, "modelId": "claude-opus-5-5[1m]"}),
         ),
         (
+            json!({"cmd":"agent-session-set-model","surface":surface,
+                   "model_id":"[\"deepseek-account\",\"deepseek-flash\"]"}),
+            "session/set_model",
+            json!({"sessionId": SESSION, "modelId": "[\"deepseek-account\",\"deepseek-flash\"]"}),
+        ),
+        (
             json!({"cmd":"agent-session-set-mode","surface":surface,"mode_id":"acceptEdits"}),
             "session/set_mode",
             json!({"sessionId": SESSION, "modeId": "acceptEdits"}),
@@ -2125,6 +2131,13 @@ fn model_mode_and_option_picks_go_to_the_pinned_session() {
             "session/set_config_option",
             json!({"sessionId": SESSION, "configId": "effort", "value": "high"}),
         ),
+        (
+            json!({"cmd":"agent-session-set-config","surface":surface,
+                   "config_id":"model","value":"[\"deepseek-account\",\"deepseek-flash\"]"}),
+            "session/set_config_option",
+            json!({"sessionId": SESSION, "configId": "model",
+                   "value": "[\"deepseek-account\",\"deepseek-flash\"]"}),
+        ),
     ] {
         let reply = client.request(frame);
         assert_eq!(reply["ok"], json!(true), "{reply}");
@@ -2134,7 +2147,7 @@ fn model_mode_and_option_picks_go_to_the_pinned_session() {
         if method == "session/set_config_option" {
             assert_eq!(
                 reply["data"],
-                json!({"configOptions": [{"id": "effort", "currentValue": "high"}]}),
+                json!({"configOptions": [{"id": params["configId"], "currentValue": params["value"]}]}),
                 "acpmux's answer goes back unchanged"
             );
         }
@@ -2145,8 +2158,12 @@ fn model_mode_and_option_picks_go_to_the_pinned_session() {
         json!({"cmd":"agent-session-set-model","surface":surface,"model_id":"--dangerously"}),
         json!({"cmd":"agent-session-set-model","surface":surface,"model_id":"a b"}),
         json!({"cmd":"agent-session-set-model","surface":surface,"model_id":"x".repeat(257)}),
+        json!({"cmd":"agent-session-set-model","surface":surface,
+               "model_id":"[\"deepseek-account\",\"--dangerously\"]"}),
         json!({"cmd":"agent-session-set-model","surface":surface,"model_id":"opus",
                "sessionId":"acp_other"}),
+        json!({"cmd":"agent-session-set-config","surface":surface,
+               "config_id":"effort","value":r#"["deepseek-account","deepseek-flash"]"#}),
         json!({"cmd":"agent-session-set-mode","surface":surface,"mode_id":7}),
         json!({"cmd":"agent-session-set-mode","surface":surface,"mode_id":"plan",
                "_meta":{"cmuxGesture":"t"}}),

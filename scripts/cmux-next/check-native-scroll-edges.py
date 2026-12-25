@@ -54,9 +54,11 @@ Usage: check-native-scroll-edges.py [--strict] [repo-root]
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 SCOPES = (
@@ -99,6 +101,15 @@ VERTICAL = re.compile(r"startPoint:\s*\.(?:top|bottom)\b|endPoint:\s*\.(?:top|bo
 SCROLLER = re.compile(r"\bScrollView\s*[({]|\bList\s*[({]")
 # How far after `.mask` its gradient may sit.
 MASK_WINDOW = 8
+# Fast literal pre-filters: FADE_NAME / FADE_USE have leading \w* before an alternation,
+# which backtracks across every identifier unless gated by the stem regex first.
+FADE_STEM = re.compile(
+    r"(?:Top|Bottom|Scroll|Edge|ScrollEdge)Fade|(?:Edge|Status|Top|Bottom)Scrim|(?:Edge|Stuck)Veil",
+    re.IGNORECASE,
+)
+_FADE_SUBSTRS = ("fade", "scrim", "veil")
+_ANY_SUBSTRS = ("fade", "scrim", "veil", "gradient", "edgeeffect", "safeareainset")
+_ANY_SUBSTRS_B = tuple(s.encode("ascii") for s in _ANY_SUBSTRS)
 
 
 def code_lines(text: str) -> list[str]:
@@ -116,6 +127,9 @@ def code_lines(text: str) -> list[str]:
 
 def findings_for(path: str, text: str) -> list[tuple[str, int, str]]:
     """(rule, line, detail) for one file."""
+    lower = text.lower()
+    if not any(s in lower for s in _ANY_SUBSTRS):
+        return []
     lines = code_lines(text)
     code = "\n".join(lines)
     found: list[tuple[str, int, str]] = []
@@ -123,35 +137,37 @@ def findings_for(path: str, text: str) -> list[tuple[str, int, str]]:
     def line_of(match: re.Match[str]) -> int:
         return code.count("\n", 0, match.start()) + 1
 
-    for match in FADE_NAME.finditer(code):
-        found.append(("fade-type", line_of(match), match.group(1)))
-    declared = {name for _, _, name in found}
-    for match in FADE_USE.finditer(code):
-        name = match.group(1)
-        before = code[max(0, match.start() - 12):match.start()]
-        # A declaration (`func updateTopFade(`) is fade-type's; a call of a function the file declares is the file's own.
-        if re.search(r"\b(?:func|init)\s*$", before) or name in declared:
-            continue
-        found.append(("fade-use", line_of(match), name))
+    if any(s in lower for s in _FADE_SUBSTRS) and FADE_STEM.search(code):
+        for match in FADE_NAME.finditer(code):
+            found.append(("fade-type", line_of(match), match.group(1)))
+        declared = {name for _, _, name in found}
+        for match in FADE_USE.finditer(code):
+            name = match.group(1)
+            before = code[max(0, match.start() - 12):match.start()]
+            # A declaration (`func updateTopFade(`) is fade-type's; a call of a function the file declares is the file's own.
+            if re.search(r"\b(?:func|init)\s*$", before) or name in declared:
+                continue
+            found.append(("fade-use", line_of(match), name))
     gradient = GRADIENT.search(code)
-    scroll = SCROLL_READ.search(code)
-    if gradient and scroll:
-        for match in GRADIENT.finditer(code):
-            found.append(("scroll-gradient", line_of(match),
-                          f"{match.group(0).strip('( ')} with {scroll.group(0)} (line {line_of(scroll)})"))
-    drawn = gradient or MATERIAL.search(code)
+    if gradient:
+        scroll = SCROLL_READ.search(code)
+        if scroll:
+            for match in GRADIENT.finditer(code):
+                found.append(("scroll-gradient", line_of(match),
+                              f"{match.group(0).strip('( ')} with {scroll.group(0)} (line {line_of(scroll)})"))
+    backing = MATERIAL.search(code)
+    drawn = gradient or backing
     if drawn:
         for match in HIDES_NATIVE.finditer(code):
             found.append(("hidden-native", line_of(match), f"{match.group(0).strip()} beside a drawn edge"))
-    if SCROLLER.search(code):
+    if "LinearGradient" in code and SCROLLER.search(code):
         for index, line in enumerate(lines):
             if not MASK.search(line):
                 continue
             window = "\n".join(lines[index:index + MASK_WINDOW])
             if "LinearGradient" in window and VERTICAL.search(window):
                 found.append(("scroll-mask", index + 1, "a vertical gradient mask beside a ScrollView or List"))
-    backing = MATERIAL.search(code)
-    if backing:
+    if backing and "safeAreaInset" in code:
         for inset in INSET.finditer(code):
             found.append(("material-strip", line_of(inset), f"safeAreaInset in a file backed by {backing.group(0).strip()} "
                                                             f"(line {line_of(backing)})"))
@@ -184,19 +200,62 @@ def load_baseline(root: Path) -> dict[tuple[str, str], int]:
     return rows
 
 
+def _scan_scroll_edges_chunk(
+    task: tuple[str, list[str]],
+) -> list[tuple[str, list[tuple[str, int, str]]]]:
+    root_str, rels = task
+    out: list[tuple[str, list[tuple[str, int, str]]]] = []
+    join = os.path.join
+    needles_b = _ANY_SUBSTRS_B
+    for rel in rels:
+        try:
+            with open(join(root_str, rel), "rb") as handle:
+                raw_b = handle.read()
+        except OSError:
+            continue
+        low_b = raw_b.lower()
+        if not any(s in low_b for s in needles_b):
+            continue
+        text = raw_b.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        found = findings_for(rel, text)
+        if found:
+            out.append((rel, found))
+    return out
+
+
 def check(root: Path, files: list[str] | None = None, strict: bool = False) -> list[str]:
     """Failure lines; empty when clean. STRICT judges rows whose file the tree lacks (CI's whole tree)."""
     files = tracked_swift(root) if files is None else files
     baseline = load_baseline(root)
     counts: dict[tuple[str, str], int] = {}
     failures: list[str] = []
-    for rel in files:
+    root_str = str(root)
+    scanned: list[tuple[str, list[tuple[str, int, str]]]] = []
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(files) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_scroll_edges_chunk", None) is _scan_scroll_edges_chunk
+    ):
         try:
-            text = (root / rel).read_text(errors="replace")
-        except OSError:
-            continue
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+
+            chunk_size = max(128, (len(files) + workers * 2 - 1) // (workers * 2))
+            chunks = [(root_str, files[i:i + chunk_size]) for i in range(0, len(files), chunk_size)]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                for batch in pool.map(_scan_scroll_edges_chunk, chunks):
+                    scanned.extend(batch)
+        except (OSError, ValueError):
+            scanned = _scan_scroll_edges_chunk((root_str, files))
+    else:
+        scanned = _scan_scroll_edges_chunk((root_str, files))
+    for rel, file_findings in scanned:
         by_rule: dict[str, list[tuple[int, str]]] = {}
-        for rule, line, detail in findings_for(rel, text):
+        for rule, line, detail in file_findings:
             by_rule.setdefault(rule, []).append((line, detail))
         for rule, hits in by_rule.items():
             allowed = baseline.get((rel, rule), 0)

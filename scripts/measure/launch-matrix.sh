@@ -128,10 +128,18 @@ lm_main() {
   if [[ -n "$growth" ]]; then
     prime || exit 3
     local dir; dir="$(clone_profile growth)"
-    # shellcheck disable=SC2046
-    console "$PROBE" growth "$APP" growth "$growth" $(profile_args "$dir") 2>>"$OUT/probe.log" | tee -a "$OUT/growth.log"
-    python3 -I "$LM_DIR/launch-matrix-growth.py" "$OUT/growth.log" | tee "$OUT/growth-owners.log"
-    return 0
+    growth_log_prepare "$OUT/growth.log" || {
+      echo "LM-FAIL cannot prepare growth log in $OUT" >&2
+      return 3
+    }
+    profile_probe growth "$APP" growth "$growth" "$dir" 2>>"$OUT/probe.log" | tee "$OUT/growth.log"
+    local -a probe_status=("${PIPESTATUS[@]}")
+    local probe_rc=${probe_status[0]} probe_tee_rc=${probe_status[1]}
+    python3 -I "$LM_DIR/launch-matrix-growth.py" "$OUT/growth.log" --minutes "$growth" | tee "$OUT/growth-owners.log"
+    local -a summary_status=("${PIPESTATUS[@]}")
+    local summary_rc=${summary_status[0]} summary_tee_rc=${summary_status[1]}
+    growth_status_ok "$probe_rc" "$probe_tee_rc" "$summary_rc" "$summary_tee_rc"
+    return $?
   fi
   prime || exit 3
   if [[ "$phase" == before ]]; then phase_before; return $?; fi
@@ -145,7 +153,7 @@ lm_main() {
       continue
     fi
     [[ "$scenario" == large-session && -z "$state_dir" ]] && { echo "LM-SKIP $NAME large-session: needs --state-dir"; continue; }
-    [[ "$scenario" == first-install ]] && { PROMPT_BASELINE="$(prompts ids 2>/dev/null)"; marker_write; }
+    [[ "$scenario" == first-install ]] && { PROMPT_BASELINE="$(prompts ids 2>/dev/null)" || PROMPT_BASELINE=unavailable; marker_write; }
     for ((rep = 1; rep <= reps; rep++)); do
       quiet
       arm "$scenario" "$rep" "$state_dir" "$source_file" || rc=1
@@ -168,13 +176,28 @@ profile_kind() {
   echo none
 }
 
-# profile_args DIR: the probe's env=/-- arguments that put the app's state in DIR.
-profile_args() {
+# profile_probe MODE APP LABEL AMOUNT DIR [URL...]: preserve paths as single arguments.
+# Splitting the profile flags on whitespace can give every launch the same truncated HOME.
+profile_probe() {
+  local mode="$1" app="$2" label="$3" amount="$4" dir="$5"
+  shift 5
+  local -a cmd=("$PROBE" "$mode" "$app" "$label" "$amount")
+  if [[ "$mode" == run ]]; then
+    local marks=""
+    [[ "$KIND" == home ]] && marks="$dir/marks.fifo"
+    cmd=(/usr/bin/env "LM_CUA=$CUA" "LM_MARKS_FIFO=$marks" "${cmd[@]}")
+  fi
   case "$KIND" in
-    chromium) echo "-- --user-data-dir=$1/data --no-first-run --no-default-browser-check --password-store=basic --use-mock-keychain${RESTORE:+ --restore-last-session}${EXTRA_ARGS:+ $EXTRA_ARGS}" ;;
-    home) echo "env=HOME=$1/h env=CFFIXED_USER_HOME=$1/h env=TMPDIR=$1/t/ env=CMUX_NEXT_SOCKET_PATH=$LM_SOCK_DIR/app.sock env=CMUX_NEXT_SOCKET_MODE=allowAll" ;;
-    none) echo "" ;;
+    chromium)
+      cmd+=(-- "--user-data-dir=$dir/data" --no-first-run --no-default-browser-check --password-store=basic --use-mock-keychain)
+      [[ -n "${RESTORE:-}" ]] && cmd+=(--restore-last-session)
+      ;;
+    home)
+      cmd+=("env=HOME=$dir/h" "env=CFFIXED_USER_HOME=$dir/h" "env=TMPDIR=$dir/t/"
+            "env=CMUX_NEXT_SOCKET_PATH=$LM_SOCK_DIR/app.sock" env=CMUX_NEXT_SOCKET_MODE=allowAll)
+      ;;
   esac
+  console "${cmd[@]}" "$@"
 }
 
 # new_profile DIR: an empty profile (home: the dirs and a login keychain, as launch-premain's environment makes them).
@@ -215,10 +238,7 @@ nightly_app() {
 # launch LABEL APPPATH PROFILE_DIR SETTLE: one probe run; prints its LM-RUN json (or an error object).
 launch() {
   local line
-  # shellcheck disable=SC2046
-  # cmux NEXT (profile home) writes its launch marks to a FIFO the probe makes in the profile: the row's marks.
-  local marks=""; [[ "$KIND" == home ]] && marks="$3/marks.fifo"
-  line="$(console /usr/bin/env LM_CUA="$CUA" LM_MARKS_FIFO="$marks" "$PROBE" run "$2" "$1" "$4" $(profile_args "$3") 2>>"$OUT/probe.log" | grep '^LM-RUN ')"
+  line="$(profile_probe run "$2" "$1" "$4" "$3" "${@:5}" 2>>"$OUT/probe.log" | grep '^LM-RUN ')"
   [[ -n "$line" ]] && echo "${line#LM-RUN }" || echo '{"error": "no result"}'
 }
 
@@ -294,9 +314,13 @@ arm() {
   esac
   local presser=""
   if [[ "$scenario" == first-install ]]; then
+    PROMPT_APP="${target##*/}"
     # Gatekeeper's prompt: pressed Open as soon as it shows (launch-fresh-install-prompts.py through CuaDriver), so a
     # person's reading time is not in the row. The prompt sits before the window: window_on_screen includes it.
-    ( for ((i = 0; i < 120; i++)); do sweep_prompts Open "$tag" >>"$OUT/prompts-$tag.log" 2>&1; sleep 0.5; done ) &
+    ( for ((i = 0; i < 120; i++)); do
+        sweep_prompts Open "$tag" || break # A refused driver action is terminal.
+        sleep 0.5
+      done ) >>"$OUT/prompts-$tag.log" 2>&1 &
     presser=$!
   fi
   # Main processes of this bundle already up that this run did not start (left alone; named in the row).
@@ -399,13 +423,14 @@ seed_state() {
   [[ -e "$dir" ]] && { echo "LM-SEED {\"error\": \"$dir exists; seed a new dir\"}"; return 3; }
   new_profile "$dir"
   if [[ "$KIND" == chromium ]]; then
-    local i urls=""
+    local i
+    local -a urls=()
     mkdir -p "$dir/pages"
     for ((i = 1; i <= n; i++)); do
       printf '<!doctype html><title>Page %d</title><h1>Page %d</h1><p>%s</p>\n' "$i" "$i" "$(printf 'local text %.0s' {1..200})" >"$dir/pages/$i.html"
-      urls+=" file://$dir/pages/$i.html"
+      urls+=("file://$dir/pages/$i.html")
     done
-    EXTRA_ARGS="${urls# }" launch seed "$APP" "$dir" 20 >"$OUT/seed.json"; gone "$APP"
+    launch seed "$APP" "$dir" 20 ${urls[@]+"${urls[@]}"} >"$OUT/seed.json"; gone "$APP"
     local tabs; tabs="$(ls "$dir/data/Default/Sessions" 2>/dev/null | wc -l | tr -d ' ')"
     echo "LM-SEED {\"kind\": \"chromium\", \"tabs\": $n, \"session_files\": $tabs, \"run\": $(cat "$OUT/seed.json")}"
     [[ "$tabs" -gt 0 ]]
@@ -444,5 +469,19 @@ phase_after() {
 }
 
 lm_summary() { python3 -I "$LM_DIR/launch-matrix-summary.py" "$OUT/runs.jsonl" "$OUT/report.json"; }
+
+growth_log_prepare() {
+  local path="$1" preserved
+  if [[ -e "$path" ]]; then
+    preserved="$(mktemp "${path}.previous.XXXXXX")" || return 1
+    mv "$path" "$preserved" || return 1
+  fi
+  : >"$path"
+}
+
+growth_status_ok() {
+  local probe_rc="$1" probe_tee_rc="$2" summary_rc="$3" summary_tee_rc="$4"
+  (( probe_rc == 0 && probe_tee_rc == 0 && summary_rc == 0 && summary_tee_rc == 0 ))
+}
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then lm_main "$@"; fi

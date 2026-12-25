@@ -6,7 +6,9 @@
 //! `$CMUX_SESSION_CLOUD_TOKEN` overrides the credential file. The key defaults to `<state>/session-cloud/key`.
 
 use crate::seal::Key;
-use crate::store::{BlobStore, FsStore, HttpStore};
+#[cfg(feature = "http")]
+use crate::store::HttpStore;
+use crate::store::{BlobStore, FsStore};
 use anyhow::{Context, bail};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -61,20 +63,27 @@ impl Config {
                 self.store
             );
         }
-        // The person named this host (session-cloud.json's store); a redirect off it is still
-        // checked.
-        cmux_egress::allow_named(&self.store);
-        let credential = match std::env::var("CMUX_SESSION_CLOUD_TOKEN") {
-            Ok(token) => token,
-            Err(_) => {
-                let file = self
-                    .credential_file
-                    .as_ref()
-                    .context("no credentialFile and no CMUX_SESSION_CLOUD_TOKEN")?;
-                std::fs::read_to_string(file)?.trim().to_string()
-            }
-        };
-        Ok(Box::new(HttpStore::new(&self.store, &credential)?))
+        #[cfg(feature = "http")]
+        {
+            // The person named this host (session-cloud.json's store); a redirect off it is still
+            // checked.
+            cmux_egress::allow_named(&self.store);
+            let credential = match std::env::var("CMUX_SESSION_CLOUD_TOKEN") {
+                Ok(token) => token,
+                Err(_) => {
+                    let file = self
+                        .credential_file
+                        .as_ref()
+                        .context("no credentialFile and no CMUX_SESSION_CLOUD_TOKEN")?;
+                    std::fs::read_to_string(file)?.trim().to_string()
+                }
+            };
+            Ok(Box::new(HttpStore::new(&self.store, &credential)?))
+        }
+        #[cfg(not(feature = "http"))]
+        {
+            bail!("HTTP session-cloud store requires the `http` feature")
+        }
     }
 }
 
@@ -100,6 +109,6 @@ pub(crate) fn http_store_allowed(store: &str) -> bool {
 #[path = "config_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "http"))]
 #[path = "config_egress_tests.rs"]
 mod egress_tests;

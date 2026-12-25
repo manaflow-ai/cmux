@@ -478,32 +478,23 @@ await requireBrowserLane("agent-pane-background-tasks.test.ts", async () => {
         (post) => post.method === "chat.subagentPane" && post.params.subagent === "cmux:background-tasks",
       ),
     );
-    const card = panelCard(page, "npm run dev");
-    await card.waitFor({ timeout: 5_000 });
-    expect(
-      await page
-        .locator('.acpmux-bg__section[data-section="finished"] .acpmux-bg__section-head')
-        .getAttribute("aria-expanded"),
-    ).toBe("true");
-    expect(await card.getAttribute("data-open")).toBe("true");
-    expect(await card.getAttribute("data-focused")).toBe("true");
-    expect(await card.locator(".acpmux-bg__row-open").getAttribute("aria-expanded")).toBe("true");
-    // Only that card is the one asked for.
-    expect(await page.locator(".acpmux-bg__command[data-focused]").count()).toBe(1);
+    const outputView = page.locator(".acpmux-bg-output");
+    await outputView.waitFor({ timeout: 5_000 });
+    expect(await page.locator(".acpmux-bg__title").textContent()).toBe("Background Task Output");
+    expect(await outputView.locator(".acpmux-bg-output__cmd-text").textContent()).toContain("npm run dev");
+    expect(await outputView.getAttribute("data-focused")).toBe("true");
     // No terminal opened.
     expect(await opened(page)).toEqual([]);
-    // The running one: a second click moves the request to its card.
+    // The running one: a second click switches the Background Task Output view to it without opening a terminal.
     await section.getByRole("button", { name: /cargo watch -x test/ }).click();
-    const running = panelCard(page, "cargo watch -x test");
     await page.waitForFunction(() =>
-      document.querySelector(".acpmux-bg__command[data-focused]")?.textContent?.includes("cargo watch -x test"),
+      document.querySelector(".acpmux-bg-output__cmd-text")?.textContent?.includes("cargo watch -x test"),
     );
-    expect(await running.getAttribute("data-open")).toBe("true");
     expect(await opened(page)).toEqual([]);
-    // At this width Session Info overlays the card. Dismiss the inspector to use the card.
+    // At this width Session Info overlays the view. Dismiss the inspector to use explicit Open in terminal.
     await page.locator(SESSION_INFO_TOGGLE).click();
     await section.waitFor({ state: "hidden" });
-    await running.getByRole("button", { name: "Open in terminal" }).click();
+    await outputView.getByRole("button", { name: "Open in terminal" }).click();
     await page.waitForFunction(() =>
       ((window as any).__posted as { method: string }[]).some((post) => post.method === "chat.processTerminal"),
     );
@@ -513,14 +504,13 @@ await requireBrowserLane("agent-pane-background-tasks.test.ts", async () => {
 
   for (const [name, surface] of Object.entries(surfaces)) {
     if (name !== "inspector")
-      test(`clicking a background task in the ${name} opens its terminal, a running one included`, async () => {
+      test(`clicking a background task in the ${name} opens the Background Task Output view, not a terminal`, async () => {
         const page = await recordingPage();
         const section = await surface.open(page);
         await section.getByRole("button", { name: /cargo watch -x test/ }).click();
-        await page.waitForFunction(() =>
-          ((window as any).__posted as { method: string }[]).some((post) => post.method === "chat.processTerminal"),
-        );
-        expect(await opened(page)).toEqual([{ toolCallId: "bg2" }]);
+        await page.locator(".acpmux-bg-output").waitFor({ timeout: 5_000 });
+        expect(await page.locator(".acpmux-bg-output__cmd-text").textContent()).toContain("cargo watch -x test");
+        expect(await opened(page)).toEqual([]);
         await page.close();
       });
 

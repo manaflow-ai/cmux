@@ -160,10 +160,14 @@ class CloudMoveMatrixTests(unittest.TestCase):
                 git = matrix["git"]
                 observed = []
 
-                def move_cli(words, timeout, tag):
+                def move_cli(words, timeout, tag=""):
                     observed.append(words)
                     if tag == "move-cloud":
                         return 0, {"moves": [{"answer": {"status": "moved", "threadId": thread}}]}, ""
+                    if "--dry-run" in words:
+                        # #80981: a move to Cloud whose answer names no machine asks where the chat sits
+                        # (`move --to here --dry-run`), so teardown deletes that machine.
+                        return 0, {"moves": [{"path": "bring_back", "machine_id": "m_moved_to"}]}, ""
                     self.assertEqual(readme.read_text(), original + "mac side\n")
                     if "--force" not in words:
                         return 1, {}, json.dumps({"code": error_code, "message": "refusal"})
@@ -184,6 +188,8 @@ class CloudMoveMatrixTests(unittest.TestCase):
 
                 self.assertEqual(scenario.row.get("fail_step"), fail_step)
                 self.assertEqual(sum("--force" in words for words in observed), int(error_code == "conflict"))
+                self.assertEqual(sum("--dry-run" in words for words in observed), 1)
+                self.assertIn("m_moved_to", matrix["MOVED_TO"])
 
     def test_cli_keeps_only_the_selected_copys_acpmux_home(self):
         cli_type = run_path(str(SCRIPT))["Cli"]

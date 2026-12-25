@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Restore pinned Go for the SSH daemon assets",
+  "plumbing": true,
+  "note": "restores the signer pinned Go toolchain into the tool cache so setup-go downloads nothing; setup-go still installs on a miss"
+}

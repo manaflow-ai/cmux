@@ -192,6 +192,31 @@ fn utf8_len(data: &[u8], at: usize) -> usize {
     if data[at + 2..at + len].iter().all(|b| matches!(b, 0x80..=0xbf)) { len } else { 0 }
 }
 
+/// Index of the first byte at or after `from` outside printable ASCII
+/// (0x20..=0x7e), or `data.len()`. A control string's body (a Kitty upload's
+/// keys and base64, an OSC's text) is one such run, and it ends at the ESC,
+/// BEL, CAN, SUB or C1 byte the trackers act on. 32 bytes a step: each
+/// block's test is one OR over its bytes, which the compiler vectorizes.
+#[inline]
+pub(crate) fn printable_run_end(data: &[u8], from: usize) -> usize {
+    const BLOCK: usize = 32;
+    let outside = |byte: u8| byte.wrapping_sub(0x20) >= 0x5f;
+    let mut at = from;
+    while let Some(block) = data.get(at..at + BLOCK) {
+        if block.iter().fold(false, |any, &byte| any | outside(byte)) {
+            break;
+        }
+        at += BLOCK;
+    }
+    while let Some(&byte) = data.get(at) {
+        if outside(byte) {
+            break;
+        }
+        at += 1;
+    }
+    at
+}
+
 /// End of the longest run starting at `from` that leaves every VT tracker
 /// idle when all of them start idle, with no other effect than the boundary
 /// tracker's idempotent `clear_pending`: ASCII other than ESC (and other

@@ -45,6 +45,8 @@
 //!   cmux-tui daemon while the app connects to it (a cold launch starts hostd before the daemon
 //!   answers): a phone's `daemon` channel waits for `ready` and hears each step
 //!   (`daemon_ready.rs`). An app that never sends it is ready from the start.
+//! - `{"type":"chief","socket":"<path>"|null}`: where the app's Chief owner listens, `null` while
+//!   the app is not connected to it; at start and on every change (`chief_place.rs`).
 //! - `{"type":"going_offline","reason":"quit|sleep|connections_off|signed_out"}`: the app is
 //!   about to let hostd go for that reason (cmux quits, the Mac goes to sleep, the person turned
 //!   iPhone connections off, or signed out). hostd says so on its signaling socket and answers
@@ -441,6 +443,10 @@ pub enum Inbound {
     FolderAccess {
         enabled: bool,
     },
+    /// The Chief owner's socket once the app is connected to it, `null` before (`chief_place.rs`).
+    Chief {
+        socket: Option<String>,
+    },
     /// What the app read from a tab's store for `need_site_data` `request`. Never logged.
     SiteData {
         request: u64,
@@ -753,6 +759,9 @@ pub fn spawn_stdin_reader() -> Supplied {
                 Some(Inbound::GoingOffline { reason }) => going_offline(reason),
                 Some(Inbound::SiteDataHandoff { enabled }) => crate::site_data::set_enabled(enabled),
                 Some(Inbound::FolderAccess { enabled }) => crate::folders::set_enabled(enabled),
+                Some(Inbound::Chief { socket }) => {
+                    crate::chief_place::set(socket.filter(|s| !s.is_empty()).map(Into::into));
+                }
                 Some(Inbound::SiteData { request, data }) => crate::site_data::answer(request, Ok(*data)),
                 Some(Inbound::SiteDataFailed { request, reason }) => {
                     crate::site_data::answer(request, Err(reason));
@@ -956,6 +965,14 @@ mod tests {
         assert_eq!(
             Inbound::parse(r#"{"type":"folder_access","enabled":true}"#),
             Some(Inbound::FolderAccess { enabled: true })
+        );
+        assert_eq!(
+            Inbound::parse(r#"{"type":"chief","socket":"/t/cmux-chief-1.sock"}"#),
+            Some(Inbound::Chief { socket: Some("/t/cmux-chief-1.sock".into()) })
+        );
+        assert_eq!(
+            Inbound::parse(r#"{"type":"chief","socket":null}"#),
+            Some(Inbound::Chief { socket: None })
         );
         assert_eq!(
             Inbound::parse(r#"{"type":"daemon","state":"restoring","waited_ms":5000}"#),

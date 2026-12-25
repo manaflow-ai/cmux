@@ -163,7 +163,14 @@ pub fn run(args: &[String], self_argv: Vec<String>) -> u8 {
         "team-ssh" => crate::team_ssh::cli::run(rest),
         "team" => crate::team_ssh::team_cli::run(rest),
         "team-enroll" => crate::team_ssh::enroll::run(rest),
+        #[cfg(feature = "git-cache")]
         "git-cache" => cmux_git_cache::cli::run(rest),
+        #[cfg(not(feature = "git-cache"))]
+        "git-cache" => {
+            let _ = rest;
+            eprintln!("cmux host: git-cache support is not enabled in this build");
+            code(2)
+        }
         "--help" | "-h" | "help" => {
             println!("{USAGE}");
             code(0)
@@ -366,6 +373,7 @@ fn run_agent(mut cfg: Config) -> u8 {
     // The machine's git cache: an agent's plain `git clone https://github.com/...` is served
     // from this machine's mirror (git_cache.rs); never fatal, and git goes direct without it.
     // SAFETY: geteuid has no preconditions.
+    #[cfg(feature = "git-cache")]
     if cfg.paths.is_system_root() && unsafe { libc::geteuid() } == 0 {
         crate::git_cache::start(&cfg.self_argv, None, work_user.clone());
     }

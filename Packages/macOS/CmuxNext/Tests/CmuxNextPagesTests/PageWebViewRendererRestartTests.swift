@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextPages
+import CmuxNextTestSupport
 import Darwin
 import Foundation
 import Testing
@@ -10,6 +11,7 @@ import WebKit
 /// ran with the same pid. No termination came, so the restart never reloaded the page it was to repair.
 /// The restart must end the real process, and the page must load again.
 @MainActor
+@Suite(.closesItsWindows)
 struct PageWebViewRendererRestartTests {
     private let root: URL
     private let descriptor = PageDescriptor(id: "test.renderer-restart", resource: "renderer-restart", namespaces: [])

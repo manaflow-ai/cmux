@@ -16,7 +16,8 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-12-11-rc-no-cancel-zero-network-early-gates.md
     permissions: {}
     # Why: docs/ci/nightly-workflow-notes/2026-12-11-rc-dry-pool-runs-on.md
-    runs-on: ${{ inputs.runner_label }}
+    # Keep the gate successful in the dependency chain. Skipping it also skips the resolver.
+    runs-on: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && 'cmux-linux-nightly' || inputs.runner_label }}
     timeout-minutes: 10
     steps:
       - name: Require the classic NIGHTLY handoff for publication-capable main events

@@ -10,19 +10,35 @@ description = "Continuous two-way folder sync between the Mac and an AutoCloud V
 [lints]
 workspace = true
 
+[features]
+# Default enables filesystem watching and the leader/follower sync loops (`watch`).
+# Callers that only need the framed wire protocol, replica scanner, and persisted three-tree
+# state (`proto`, `replica`, `state`) can opt out of `watch` to avoid compiling `notify`,
+# `crossbeam-channel`, and `diffy`.
+default = ["watch"]
+watch = ["dep:crossbeam-channel", "dep:diffy", "dep:notify"]
+
 [dependencies]
 anyhow.workspace = true
 cmux-sync.workspace = true
-crossbeam-channel.workspace = true
+crossbeam-channel = { workspace = true, optional = true }
 # Text conflicts merge by line against the synced base, as `cmux link seed pull` does.
-diffy.workspace = true
+diffy = { workspace = true, optional = true }
 # The same gitignore rules the seed export uses: ignored files (node_modules, build output) never sync.
 ignore.workspace = true
 # FSEvents on macOS, inotify on Linux.
-notify.workspace = true
+notify = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
+
+[[test]]
+name = "live"
+required-features = ["watch"]
+
+[[example]]
+name = "propagation"
+required-features = ["watch"]

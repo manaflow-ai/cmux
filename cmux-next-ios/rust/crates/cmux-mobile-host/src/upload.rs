@@ -1,9 +1,12 @@
 //! `upload`: a file from the phone, streamed to a new file on this Mac.
 //!
 //! A phone's upload goes to any folder of this Mac it names (T45, Aziz, 2026-12-06: "remove every
-//! single thing that blocks the phone from doing something on the mac"), except one macOS guards
-//! while the app has no Full Disk Access (no privacy prompt from a phone). A machine peer keeps
-//! the rule a phone had before T45: a folder of one of the Mac's tabs, or inside a shared root.
+//! single thing that blocks the phone from doing something on the mac"). Never fewer rights than
+//! the Mac app, never a prompt from a phone: a folder macOS guards that the app may not open
+//! without asking (no Full Disk Access, no grant of its own: `folders::Scope::closed`) is never
+//! touched, a tab's folder or a Chat Folder too; the upload completes in the phone's private
+//! uploads folder instead, as one with no folder does. A machine peer keeps the rule a phone had
+//! before T45: a folder of one of the Mac's tabs, or inside a shared root.
 //!
 //! `upload-resume` is the same upload that goes on after a link drop (PROTOCOL.md `upload-resume`):
 //! the phone names it (`id`) and says its bytes' SHA-256; the Mac keeps what arrived under that
@@ -23,30 +26,46 @@ use crate::services::{Peer, Refusal, confine, safe_file_name};
 
 /// The folder an `upload` writes to. With `cwd`: `<cwd>/.cmux/attachments/phone-<session>`,
 /// next to acpmux's own attachments, so the agent of that workspace reads it without leaving
-/// its folder. Without: `<uploads>/<session>`. A phone's `cwd` is any folder of this Mac (T45),
-/// except one macOS guards while the app has no Full Disk Access and no tab of the Mac is in it
-/// (no privacy prompt from a phone); a `machine` peer's is a folder of one of the Mac's tabs, or
-/// inside a shared root.
+/// its folder. Without: `<uploads>/<session>`. A phone's `cwd` is any folder of this Mac (T45);
+/// one inside a folder macOS guards that the app may not open without asking is never touched,
+/// and the upload goes to `<uploads>/<session>` (no privacy prompt from a phone, so the upload
+/// never waits for a click on the Mac). A `machine` peer's is a folder of one of the Mac's tabs,
+/// or inside a shared root.
 pub(crate) async fn upload_folder(
     config: &ServiceConfig,
     peer: &Peer,
     cwd: Option<&str>,
     machine: bool,
 ) -> Result<PathBuf, Refusal> {
+    upload_folder_in(config, peer, cwd, machine, crate::folders::Scope::current_async()).await
+}
+
+/// [`upload_folder`] with the phone's folder scope from `scope` (this Mac's, or a test's),
+/// awaited only for a phone's `cwd`.
+pub(crate) async fn upload_folder_in(
+    config: &ServiceConfig,
+    peer: &Peer,
+    cwd: Option<&str>,
+    machine: bool,
+    scope: impl std::future::Future<Output = Result<crate::folders::Scope, Refusal>>,
+) -> Result<PathBuf, Refusal> {
     let session: String =
         peer.session_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(36).collect();
     if session.is_empty() {
         return Err(Refusal::new("bad_request", "no link session"));
     }
-    let Some(cwd) = cwd else {
+    if let Some(cwd) = cwd
+        && (!cwd.starts_with('/') || cwd.chars().any(char::is_control))
+    {
+        return Err(Refusal::new("bad_request", "cwd must be an absolute folder"));
+    }
+    let private = || -> Result<PathBuf, Refusal> {
         let folder = config.uploads_dir.join(&session);
         create_private_dir(&config.uploads_dir)?;
         create_private_dir(&folder)?;
-        return Ok(folder);
+        Ok(folder)
     };
-    if !cwd.starts_with('/') || cwd.chars().any(char::is_control) {
-        return Err(Refusal::new("bad_request", "cwd must be an absolute folder"));
-    }
+    let Some(cwd) = cwd else { return private() };
     let canonical = if machine {
         let canonical =
             std::fs::canonicalize(cwd).map_err(|_| Refusal::new("not_found", "no such folder"))?;
@@ -56,7 +75,13 @@ pub(crate) async fn upload_folder(
         }
         canonical
     } else {
-        phone_upload_folder(config, cwd).await?
+        let scope = scope.await?;
+        // A phone's cwd inside a protected folder that does not open, or whose `.cmux` links into
+        // one: the private folder instead, the cwd untouched.
+        match phone_upload_folder(&scope, cwd)? {
+            Some(canonical) if !links_into_closed(&scope, &canonical) => canonical,
+            _ => return private(),
+        }
     };
     if !canonical.is_dir() {
         return Err(Refusal::new("bad_request", "cwd is not a folder"));
@@ -73,19 +98,28 @@ pub(crate) async fn upload_folder(
     Ok(resolved)
 }
 
-/// A phone's upload `cwd`, resolved. A folder of one of the Mac's tabs, or inside a shared root,
-/// resolves as it always did; any other folder resolves one component at a time through
-/// `folders::Scope`, which refuses a folder macOS guards before hostd looks inside it.
-async fn phone_upload_folder(config: &ServiceConfig, cwd: &str) -> Result<PathBuf, Refusal> {
-    let scope = crate::folders::Scope::current()?;
+/// A phone's upload `cwd`, resolved one component at a time through `folders::Scope`, a tab's
+/// folder or a Chat Folder like any other: each prefix and link target is checked before hostd
+/// looks at it. `None` when it is inside a protected folder that does not open without asking
+/// (the upload goes to the private folder, untouched by macOS's prompt).
+fn phone_upload_folder(scope: &crate::folders::Scope, cwd: &str) -> Result<Option<PathBuf>, Refusal> {
     let lexical = scope.requested(cwd)?;
-    let tabs = crate::services::daemon_folders(config).await.unwrap_or_default();
-    let shared = tabs.contains(&lexical) || config.file_roots.iter().any(|root| lexical.starts_with(root));
-    if shared {
-        std::fs::canonicalize(&lexical).map_err(|_| Refusal::new("not_found", "no such folder"))
-    } else {
-        scope.resolve(&lexical)
+    match scope.resolve(&lexical) {
+        Ok(resolved) => Ok(Some(resolved)),
+        Err(refusal) if refusal.code == "privacy" => {
+            tracing::info!("a phone upload's folder is protected: saved to its private folder");
+            Ok(None)
+        }
+        Err(refusal) => Err(refusal),
     }
+}
+
+/// Whether `<cwd>/.cmux/attachments` (as far as it exists) leads into a protected folder that
+/// does not open: then hostd never creates or writes there.
+fn links_into_closed(scope: &crate::folders::Scope, cwd: &Path) -> bool {
+    [cwd.join(".cmux"), cwd.join(".cmux").join("attachments")]
+        .iter()
+        .any(|path| scope.resolve(path).is_err_and(|refusal| refusal.code == "privacy"))
 }
 
 pub(crate) fn create_private_dir(path: &Path) -> Result<(), Refusal> {
@@ -236,5 +270,90 @@ mod tests {
         assert_eq!(std::fs::read_to_string(folder.path().join("a.txt")).unwrap(), "old");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
         assert!(!part.exists());
+    }
+
+    fn config(base: &Path, file_roots: Vec<PathBuf>) -> ServiceConfig {
+        ServiceConfig {
+            tui_socket_dir: base.to_path_buf(),
+            default_session: "main".into(),
+            default_socket: Some(base.join("gone.sock")),
+            file_roots,
+            acpmux: crate::config::AcpmuxTarget::Fixed { url: "ws://127.0.0.1:1".into(), token: None },
+            pairing: None,
+            agent_tab_host: None,
+            uploads_dir: base.join("uploads"),
+            chief_socket: None,
+            browser: crate::browser::BrowserConfig::default(),
+            surface: Default::default(),
+        }
+    }
+
+    fn peer() -> Peer {
+        Peer { device_id: "phone".into(), session_id: "s-1".into(), video: None, session_exposure: None }
+    }
+
+    /// A fake home with a project in Documents (a tab's folder, and a Chat Folder).
+    fn home() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::Builder::new().prefix("home-").tempdir().unwrap();
+        let home = crate::services::stored_spelling(dir.path()).unwrap();
+        let project = home.join("Documents/project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(home.join("code")).unwrap();
+        (dir, home, project)
+    }
+
+    fn scope(home: &Path, documents: bool) -> crate::folders::Scope {
+        crate::folders::Scope::probe(home.to_path_buf(), false, move |service| {
+            documents && service == "kTCCServiceSystemPolicyDocumentsFolder"
+        })
+    }
+
+    /// A phone's upload to a tab folder in Documents, while the app has no Documents grant and no
+    /// Full Disk Access, created `.cmux/attachments` there: macOS asked the person on the Mac and
+    /// the upload waited for the click. It completes in the private uploads folder now, the tab
+    /// folder untouched; with the grant it lands next to the tab's agent as before.
+    #[tokio::test]
+    async fn a_phone_upload_to_a_protected_tab_folder_never_waits_on_a_prompt() {
+        let (dir, home, project) = home();
+        // The tab folder is a Chat Folder too: still never touched.
+        let config = config(dir.path(), vec![project.clone()]);
+        let cwd = project.to_str().unwrap();
+        let folder = upload_folder_in(&config, &peer(), Some(cwd), false, async { Ok(scope(&home, false)) })
+            .await
+            .unwrap();
+        assert_eq!(folder, dir.path().join("uploads/s-1"));
+        assert!(!project.join(".cmux").exists(), "the protected tab folder was touched");
+        let granted = upload_folder_in(&config, &peer(), Some(cwd), false, async { Ok(scope(&home, true)) })
+            .await
+            .unwrap();
+        assert_eq!(granted, project.join(".cmux/attachments/phone-s-1"));
+        assert!(granted.is_dir());
+    }
+
+    /// A folder outside the protected ones whose `.cmux` links into one: the private folder too.
+    #[tokio::test]
+    async fn a_phone_upload_never_follows_cmux_into_a_protected_folder() {
+        let (dir, home, project) = home();
+        let config = config(dir.path(), Vec::new());
+        std::os::unix::fs::symlink(&project, home.join("code/.cmux")).unwrap();
+        let cwd = home.join("code");
+        let folder =
+            upload_folder_in(&config, &peer(), cwd.to_str(), false, async { Ok(scope(&home, false)) })
+                .await
+                .unwrap();
+        assert_eq!(folder, dir.path().join("uploads/s-1"));
+        assert!(!project.join("attachments").exists());
+    }
+
+    /// A machine peer keeps its rule: a Chat Folder in Documents is its upload folder.
+    #[tokio::test]
+    async fn a_machine_upload_keeps_its_rules() {
+        let (dir, home, project) = home();
+        let config = config(dir.path(), vec![project.clone()]);
+        let folder =
+            upload_folder_in(&config, &peer(), project.to_str(), true, async { Ok(scope(&home, false)) })
+                .await
+                .unwrap();
+        assert_eq!(folder, project.join(".cmux/attachments/phone-s-1"));
     }
 }

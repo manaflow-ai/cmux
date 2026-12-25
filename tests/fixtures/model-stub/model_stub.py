@@ -632,7 +632,7 @@ def serve(script: dict[str, Any], nonce: str, host: str = "127.0.0.1", port: int
     stub = Stub(script, nonce, log_path)
     server = StubServer((host, port), make_handler(stub))
     server.daemon_threads = True
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     return server, stub
 
 

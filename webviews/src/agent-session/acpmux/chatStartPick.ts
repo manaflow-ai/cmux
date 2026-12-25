@@ -69,11 +69,22 @@ export function useChatStartPick(
   pick: ChatStartPick | undefined,
   post: (method: string, params: Record<string, unknown>) => Promise<unknown> = postNative,
 ): void {
-  const key = pick ? JSON.stringify(pick) : "";
+  const hasPick = pick !== undefined;
+  const harness = pick?.harness;
+  const model = pick?.model;
+  const effort = pick?.effort;
+  const place = pick?.place;
+  const peer = pick?.peer;
   useEffect(() => {
-    if (!key) return;
-    void post("chat.startPick", JSON.parse(key) as Record<string, unknown>).catch(() => undefined);
-  }, [key, post]);
+    if (!hasPick) return;
+    const payload: Record<string, unknown> = {};
+    if (harness !== undefined) payload.harness = harness;
+    if (model !== undefined) payload.model = model;
+    if (effort !== undefined) payload.effort = effort;
+    if (place !== undefined) payload.place = place;
+    if (peer !== undefined) payload.peer = peer;
+    void post("chat.startPick", payload).catch(() => undefined);
+  }, [hasPick, harness, model, effort, place, peer, post]);
 }
 
 function text(value: unknown, max: number): string | undefined {

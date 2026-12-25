@@ -28,6 +28,7 @@ Exit codes are the same as `cmux-ci ios-build`'s, so the callers did not change:
 Usage: fleet_ios_build.py --what ffi|sim-products|kit-products --out DIR [--timeout 1500] [--queue-timeout 600]
 """
 import argparse
+import http.client
 import json
 import os
 import re
@@ -222,14 +223,31 @@ def run(what, out, timeout, queue_timeout, token, opener=urllib.request.urlopen,
             # there for every passed build (run 45932893553, both kit fleet jobs), so it names the client too. No
             # bearer: the URL is its own credential.
             get = urllib.request.Request(ans["get_url"], headers={"User-Agent": USER_AGENT})
-            with opener(get, timeout=600) as resp, open(archive, "wb") as f:
-                while chunk := resp.read(1 << 20):
-                    f.write(chunk)
+            # Keep the pass. A broken transfer can restart once, before extraction, without submitting
+            # another build. Never retry a refused URL, a local write failure or an invalid archive.
+            for attempt in range(2):
+                try:
+                    with opener(get, timeout=600) as resp, open(archive, "wb") as f:
+                        while chunk := resp.read(1 << 20):
+                            f.write(chunk)
+                        # HTTPResponse.read(size) can reach EOF without raising IncompleteRead.
+                        if getattr(resp, "length", None):
+                            raise http.client.IncompleteRead(b"")
+                    break
+                except urllib.error.HTTPError as exc:
+                    if attempt or exc.code not in (502, 503, 504) or (exc.headers or {}).get("Retry-After"):
+                        raise
+                    exc.close()
+                except (ConnectionResetError, http.client.IncompleteRead):
+                    if attempt:
+                        raise
+                log(f"job {job}: interrupted output download, retrying GET once")
+                sleep(2)
             complete = extract(archive, out, what)
         except urllib.error.HTTPError as exc:
             log(f"job {job}: output unreadable: HTTP {exc.code} {store_reason(exc)}".rstrip())
             return 2
-        except (urllib.error.URLError, OSError, ValueError, tarfile.TarError) as exc:
+        except (urllib.error.URLError, OSError, http.client.IncompleteRead, ValueError, tarfile.TarError) as exc:
             log(f"job {job}: output unreadable: {exc}")
             return 2
     if not complete:

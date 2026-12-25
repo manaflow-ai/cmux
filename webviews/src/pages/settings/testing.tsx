@@ -8,6 +8,7 @@ import { SettingsPage } from "./components/SettingsPage";
 import { CARD_IDS, loadCards } from "./components/cardModules";
 import { SettingsContext } from "./context";
 import { createMockClient, type MockOptions, type MockSettingsProvider } from "./mockProvider";
+import type { SettingsClient } from "./ops";
 import { preparedSearchOptions } from "./preparedSearch";
 import { SettingsStore, type ModelsRetry } from "./store";
 import { setLocale } from "./strings";
@@ -57,6 +58,8 @@ export async function renderPage(
     wrap?: (page: ReactNode) => ReactNode;
     /** The store's Models re-reads (default: the app's). */
     modelsRetry?: ModelsRetry;
+    /** Wraps the mock's page client (a test that holds or times the host's answers). */
+    client?: (client: SettingsClient) => SettingsClient;
   } = {},
 ): Promise<Rendered> {
   setLocale(options.locale ?? "en");
@@ -65,7 +68,8 @@ export async function renderPage(
   await loadCards(CARD_IDS);
   const mock = createMockClient(options.mock);
   options.setup?.(mock.provider);
-  const store = new SettingsStore(mock.client, options.modelsRetry ? { modelsRetry: options.modelsRetry } : {});
+  const client = options.client ? options.client(mock.client) : mock.client;
+  const store = new SettingsStore(client, options.modelsRetry ? { modelsRetry: options.modelsRetry } : {});
   const started = store.start();
   if (options.drawBeforeStart) void started.catch(() => undefined);
   else await act(async () => await started);

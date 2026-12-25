@@ -201,7 +201,7 @@ public final class AgentActivityModel {
             try await source.perform(op)
             lastOperationError = nil
             if case let .watch(session, on) = op {
-                if on { watching.insert(session) } else { watching.remove(session) }
+                if on { if !watching.contains(session) { watching.insert(session) } } else if watching.contains(session) { watching.remove(session) }
             }
             notifyChange()
         } catch {

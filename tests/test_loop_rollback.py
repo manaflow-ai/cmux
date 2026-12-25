@@ -95,7 +95,7 @@ class LoopRollback(unittest.TestCase):
              mock.patch.object(loop, "side_live_dir", return_value=self.tmp / "none"):
             loop.remake_side(self.p, state, "/builds/warm-a.app", "parked")
         self.assertNotIn("rolled_back", state)
-        self.assertEqual([c[0] for c in self.calls], ["stop", "make", "launch"])
+        self.assertEqual([c[0] for c in self.calls], ["stop", "make", "seed-chat", "launch"])
 
 
 if __name__ == "__main__":

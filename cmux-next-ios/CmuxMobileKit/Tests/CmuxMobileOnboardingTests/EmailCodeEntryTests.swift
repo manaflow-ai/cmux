@@ -74,6 +74,58 @@ import Testing
         #expect(CodeEntryCharacters.alphanumeric.pasted(text, into: "", length: 8) == expected)
     }
 
+    /// A code the message writes in groups, inside the rest of the message:
+    /// "Your code is FWT 88N" pasted nothing before, since no single word fits.
+    @Test(arguments: [
+        ("Your code is FWT 88N", 6, "FWT88N"),
+        ("Your code: 123 456", 6, "123456"),
+        ("Your code is FWT - 88N.", 6, "FWT88N"),          // a spaced dash between the groups
+        ("Code 123 456. Reply STOP to opt out", 6, "123456"), // a capital word after it does not join
+        ("Pairing code: ABCD EFGH", 8, "ABCDEFGH"),
+    ])
+    func groupedCodesInAMessagePaste(text: String, length: Int, expected: String) {
+        #expect(CodeEntryCharacters.alphanumeric.pasted(text, into: "", length: length) == expected)
+    }
+
+    /// Digits from an Arabic-region number pad or SMS (`١٢٣٤٥٦`), Persian and
+    /// Devanagari digits, and full-width text from a CJK keyboard went in as
+    /// nothing; they are the same code in ASCII.
+    @Test(arguments: [
+        ("١٢٣٤٥٦", "123456"),
+        ("۱۲۳ ۴۵۶", "123456"),
+        ("१२३४५६", "123456"),
+        ("ＦＷＴ８８Ｎ", "FWT88N"),
+        ("ｆｗｔ－８８ｎ", "FWT88N"),
+        ("رمزك هو ١٢٣٤٥٦", "123456"),
+    ])
+    func nonASCIIDigitsAndFullWidthPaste(text: String, expected: String) {
+        #expect(pasted(text, into: "") == expected)
+        #expect(entry.normalized(text) == expected)
+    }
+
+    @Test func digitOnlyFieldsTakeArabicIndicDigits() {
+        #expect(CodeEntryCharacters.digits.normalized("٤٢٤٢٤٢", length: 6) == "424242")
+        #expect(CodeEntryCharacters.digits.pasted("٤٢٤ ٢٤٢", into: "", length: 6) == "424242")
+    }
+
+    /// Text with no code in it (empty, a dash, a link, letters outside ASCII)
+    /// leaves the boxes as they were; `ß` never becomes `SS`.
+    @Test(arguments: [
+        ("", "FW", "FW"),
+        ("   \n", "FW", "FW"),
+        ("—", "FW", "FW"),
+        ("https://cmux.com/auth/sign-in?code=fwt88n&state=1", "", ""),
+        ("ßéü", "", ""),
+    ])
+    func invalidPastesKeepTheBoxes(text: String, current: String, expected: String) {
+        #expect(pasted(text, into: current) == expected)
+    }
+
+    /// Pasting a part into full boxes adds nothing past the last box.
+    @Test func aPartPastedIntoFullBoxesKeepsThem() {
+        #expect(pasted("12", into: "FWT88N") == "FWT88N")
+    }
+
     @Test func digitOnlyCodesStillWork() {
         #expect(entry.normalized("424242") == "424242")
         #expect(CodeEntryCharacters.digits.normalized("4a2b4c", length: 6) == "424")

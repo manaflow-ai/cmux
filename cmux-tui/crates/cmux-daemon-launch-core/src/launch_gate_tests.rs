@@ -280,3 +280,31 @@ fn the_gate_ops_round_trip_as_the_app_calls_them() {
         json!(4_000)
     );
 }
+
+#[test]
+fn serving_socket_during_retry_keeps_launch_and_backoff() -> Result<(), crate::ops::OpError> {
+    use crate::ops::call;
+    use serde_json::json;
+
+    let first = call("launch_gate_admit", &json!({ "nowMs": 0 }))?;
+    assert_eq!(first["admit"], json!({ "decision": "go" }));
+    let failed = call(
+        "launch_gate_end",
+        &json!({ "gate": first["gate"], "nowMs": 10, "failure": "transient" }),
+    )?;
+    let retry = call("launch_gate_admit", &json!({ "gate": failed, "nowMs": 1_010 }))?;
+    assert_eq!(retry["admit"], json!({ "decision": "go" }));
+
+    let observed = call("launch_gate_end", &json!({ "gate": retry["gate"], "served": true }))?;
+    let concurrent = call("launch_gate_admit", &json!({ "gate": observed, "nowMs": 1_011 }))?;
+    assert_eq!(concurrent["admit"], json!({ "decision": "join" }));
+    assert_eq!(concurrent["gate"]["launches"], json!(2), "joining starts no additional launch");
+
+    let failed_again = call(
+        "launch_gate_end",
+        &json!({ "gate": concurrent["gate"], "nowMs": 1_020, "failure": "transient" }),
+    )?;
+    let next = call("launch_gate_admit", &json!({ "gate": failed_again, "nowMs": 1_021 }))?;
+    assert_eq!(next["admit"], json!({ "decision": "wait", "waitMs": 1_999 }));
+    Ok(())
+}

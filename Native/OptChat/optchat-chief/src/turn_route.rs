@@ -90,7 +90,7 @@ impl Table {
 pub fn table() -> Result<&'static Table, &'static str> {
     static TABLE: OnceLock<Result<Table, String>> = OnceLock::new();
     TABLE
-        .get_or_init(|| Table::parse(include_str!("../routing/turn_models.json")))
+        .get_or_init(|| Table::parse(crate::packed_assets::turn_models_json()))
         .as_ref()
         .map_err(String::as_str)
 }

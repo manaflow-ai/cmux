@@ -1,10 +1,11 @@
 import AppKit
 @testable import CmuxNextDesign
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
 /// The always-on transition frame log (instant-splits): a drag's input is its first move's event, one line per drag.
-@MainActor struct TransitionFrameLogTests {
+@MainActor @Suite(.closesItsWindows) struct TransitionFrameLogTests {
     static func log() -> TransitionFrameLog {
         TransitionFrameLog(directory: FileManager.default.temporaryDirectory.appending(path: "frame-timing-\(UUID().uuidString)"), build: "1")
     }

@@ -9,6 +9,9 @@ timeout = 600
 title = "acpmux client: default and Tokio tests"
 about = "run the client library and FFI tests in both feature configurations"
 needs = ["rust"]
+# reads_diff = false: pure cargo test on acpmux-client + acpmux-list-types and lockfile tree, never the diff.
+reads_diff = false
+ignore = ["**/*.md"]
 inputs = [
   "ci/steps.d/acpmux-client-unit.toml",
   "cmux-tui/crates/acpmux-client/**",
@@ -18,9 +21,17 @@ inputs = [
   "cmux-tui/rust-toolchain.toml",
   "cmux-tui/.cargo/**",
   ".cargo/**",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
 ]
 run = '''
 set -euo pipefail
+root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
+[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
 cd cmux-tui
 export CARGO_TERM_COLOR=never
 log="$(mktemp)"

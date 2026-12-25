@@ -1,7 +1,8 @@
 public import CmuxNextCloud
-public import CmuxNextPages
+import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
+import CmuxNextCompat
 
 /// JSON payload for `cmux.settings.cloud.plan.get` (Settings > Cloud > Default Machine Size).
 public struct CloudSettingsPlanPage {
@@ -40,11 +41,11 @@ extension CloudEnvironmentsSettings {
     }
 
     @concurrent nonisolated private static func pageValue(_ value: some Encodable & Sendable) async -> JSONValue? {
-        try? JSONValue.parse(JSONEncoder().encode(value))
+        try? JSONValue.parse(JSONCoders.encode(value))
     }
 
     @concurrent nonisolated private static func runRequest(_ params: JSONValue) async -> CloudEnvironmentsRun? {
-        try? JSONDecoder().decode(CloudEnvironmentsRun.self, from: JSONSerialization.data(withJSONObject: params.foundationObject))
+        try? JSONCoders.decode(CloudEnvironmentsRun.self, from: JSONSerialization.data(withJSONObject: params.foundationObject))
     }
 }
 

@@ -29,7 +29,7 @@ describe("slider rows", () => {
     const card = page.container.querySelector('[data-card="textSize"]')!;
     expect(card.querySelector(`[data-row-key="${key}"]`)).not.toBeNull();
     expect(page.container.querySelectorAll(`[data-row-key="${key}"]`).length).toBe(1);
-    const readout = () => card.querySelector(".crafted-step-readout")!.textContent;
+    const readout = () => card.querySelector(".ui-size-rail-value")!.textContent;
     expect(readout()).toBe("14 pt");
     await run(() => page!.store.set(key, 15));
     expect(readout()).toBe("15 pt");

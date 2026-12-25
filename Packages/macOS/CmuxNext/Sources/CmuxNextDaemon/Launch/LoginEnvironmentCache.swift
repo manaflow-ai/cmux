@@ -47,14 +47,25 @@ actor LoginEnvironmentCache {
         self.refreshTimeout = refreshTimeout
     }
 
-    /// Starts the capture now (at the top of `main`).
-    func start() { _ = capturing() }
+    /// Starts the capture now (at the top of `main`) only when no remembered
+    /// copy exists on disk, so warm launches avoid spawning `$SHELL -l -i`
+    /// during startup. Call `refresh()` after launch settles to update a
+    /// cached copy in the background.
+    func start() {
+        guard known() == nil else { return }
+        _ = capturing()
+    }
+
+    /// Starts a background login-shell capture even when a remembered copy
+    /// already exists, so shell startup changes reach later terminals and the
+    /// next launch. Idempotent per launch.
+    func refresh() { _ = capturing() }
 
     /// The environment for a new terminal: this launch's capture or the
     /// remembered copy at once, else the capture (nil when it failed).
     func value() async -> [String: String]? {
-        let task = capturing()
         if let known = known() { return known }
+        let task = capturing()
         _ = await task.value
         return captured
     }
@@ -62,8 +73,9 @@ actor LoginEnvironmentCache {
     /// The environment for starting the daemon, without waiting for the
     /// login shell: this launch's capture or the remembered copy, else nil.
     func immediate() -> [String: String]? {
+        if let known = known() { return known }
         _ = capturing()
-        return known()
+        return nil
     }
 
     private func known() -> [String: String]? {

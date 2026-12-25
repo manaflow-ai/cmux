@@ -17,21 +17,27 @@ struct MacScreenPickerMenu {
 
     static let action: ActionID = "macScreen.open"
 
-    /// The submenu for a Screen Sharing row on `target`; nil (the plain row, the Screen Sharing page) while
-    /// signed out, while no machine is listed, or in a menu scoped to another machine. This Mac's own panes
-    /// pass their daemon's id, `local` (``DaemonService/isLocal``), so `local` counts as this Mac.
+    /// The submenu for a Screen Sharing row on `target`: This Mac first (one of its own windows in a pane, the
+    /// app pane: no hub or sign-in needed), then the machines this Mac can view, then All Devices…; nil in a menu
+    /// scoped to another machine. This Mac's own panes pass their daemon's id, `local` (``DaemonService/isLocal``),
+    /// so `local` counts as this Mac.
     func menu(target: ActionTargetRef?, machineID: String?) -> NSMenu? {
-        guard Self.isThisMac(machineID), let hub = pages.hub else { return nil }
-        let connected = hub.connection == .connected
-        let machines = MacScreenHomeSnapshot.listed(hub.otherDevices).map { device in
-            ScreenPicker.Machine(device, onlineKnown: connected,
-                                 allowsRequests: MacScreenAccess(hub.scope(host: device.id, viewer: hub.identity.id)).allowsRequests)
-        }
-        let rows = ScreenPicker.make(machines).rows
-        guard !rows.isEmpty else { return nil }
-        let thisMac = MacScreenHostSetupGuide.ThisMac(id: hub.identity.id, name: hub.thisDevice?.name ?? hub.deviceName)
+        guard Self.isThisMac(machineID) else { return nil }
         let menu = NSMenu(title: registry.title(for: Self.action) ?? "")
-        rows.map { item(for: $0, target: target, thisMac: thisMac) }.forEach(menu.addItem)
+        menu.addItem(thisMacItem(target: target))
+        if let hub = pages.hub {
+            let connected = hub.connection == .connected
+            let machines = MacScreenHomeSnapshot.listed(hub.otherDevices).map { device in
+                ScreenPicker.Machine(device, onlineKnown: connected,
+                                     allowsRequests: MacScreenAccess(hub.scope(host: device.id, viewer: hub.identity.id)).allowsRequests)
+            }
+            let rows = ScreenPicker.make(machines).rows
+            if !rows.isEmpty {
+                let thisMac = MacScreenHostSetupGuide.ThisMac(id: hub.identity.id, name: hub.thisDevice?.name ?? hub.deviceName)
+                menu.addItem(.separator())
+                rows.map { item(for: $0, target: target, thisMac: thisMac) }.forEach(menu.addItem)
+            }
+        }
         menu.addItem(.separator())
         if let all = registry.makeArgumentMenuItem(for: Self.action, target: target, title: Self.allDevices) {
             all.image = nil
@@ -39,6 +45,42 @@ struct MacScreenPickerMenu {
             menu.addItem(all)
         }
         return menu
+    }
+
+    /// This Mac ▸ its windows (the app pane).
+    private func thisMacItem(target: ActionTargetRef?) -> NSMenuItem {
+        let item = NSMenuItem(title: MacScreenPages.thisMacTitle, action: nil, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil)
+        item.setAccessibilityIdentifier("macScreen.picker.thisMac")
+        item.submenu = Self.thisMacWindowsMenu(registry: registry, target: target)
+        return item
+    }
+
+    /// This Mac's windows, front to back, one row each: a click runs `appPane.open` with that window.
+    static func thisMacWindowsMenu(registry: ActionRegistry, target: ActionTargetRef?) -> NSMenu {
+        let menu = NSMenu(title: MacScreenPages.thisMacTitle)
+        let windows = MacScreenLocalWindows.offered()
+        for window in windows {
+            guard let item = registry.makeArgumentMenuItem(for: MacScreenActions.appPaneAction, target: target,
+                                                           arguments: ["window": .int(Int(window.id))], title: window.menuTitle) else { continue }
+            item.image = nil
+            item.setAccessibilityIdentifier("macScreen.picker.thisMac.\(window.id)")
+            menu.addItem(item)
+        }
+        if menu.items.isEmpty {
+            let none = NSMenuItem(title: L.t("macScreen.picker.noAppWindows", "No App Windows"), action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            none.toolTip = MacScreenLocalWindows.message(key: nil, value: "")
+            menu.addItem(none)
+        }
+        return menu
+    }
+
+    /// Open App in Pane… from the palette: This Mac's windows as a menu in the middle of the key window.
+    static func popUpThisMac(registry: ActionRegistry, target: ActionTargetRef?) {
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow, let view = window.contentView else { return }
+        let menu = thisMacWindowsMenu(registry: registry, target: target)
+        menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.midX, y: view.bounds.midY), in: view)
     }
 
     private func item(for row: ScreenPicker.Row, target: ActionTargetRef?, thisMac: MacScreenHostSetupGuide.ThisMac) -> NSMenuItem {

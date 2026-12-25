@@ -31,9 +31,12 @@ final class FeedHiddenUITests: XCTestCase {
         // The intended order, left to right, and nothing else in the bar.
         let xs = titles.map { bar.buttons[$0].frame.midX }
         XCTAssertEqual(xs, xs.sorted(), "tabs in order \(titles)")
-        XCTAssertEqual(bar.buttons.count, titles.count, "only \(titles) in the bar")
-        // No gap: the tabs spread across the bar evenly.
-        let gaps = zip(xs.dropFirst(), xs).map { $0 - $1 }
+        // The Search tab sits apart at the trailing end (SearchTabUITests); the rest are these.
+        XCTAssertEqual(bar.buttons.matching(NSPredicate(format: "label != 'Search'")).count, titles.count, "only \(titles) in the bar")
+        // No gap: the tabs spread across the bar evenly. Between their edges, not their centers:
+        // beside the Search tab the bar sizes each tab to its title ("Workspaces" is the widest).
+        let frames = titles.map { bar.buttons[$0].frame }
+        let gaps = zip(frames.dropFirst(), frames).map { $0.minX - $1.maxX }
         if let lo = gaps.min(), let hi = gaps.max() { XCTAssertLessThan(hi - lo, 4, "even spacing, no hole where the Feed was: \(gaps)") }
     }
 

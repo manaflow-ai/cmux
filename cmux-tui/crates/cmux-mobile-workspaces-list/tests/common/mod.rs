@@ -423,6 +423,25 @@ pub fn oracle_with(macs: &[(&FakeMac, &Doc, MacState)], folds: &mut OracleFolds)
             .collect();
         let tail = tops.iter().rposition(|item| shown(item) && !item.archived());
         let mut slots: Vec<Slot> = Vec::new();
+        // The Pinned band's groups that hold a live workspace of this Mac, first.
+        fn holds<'a>(
+            doc: &'a Doc,
+            group: &'a Item,
+            live_ws: &dyn Fn(&Item) -> Option<&'a FakeWorkspace>,
+        ) -> bool {
+            doc.list(PINNED_SECTION_ID, Some(group.id.as_str())).any(|child| {
+                if child.body.is_group() {
+                    holds(doc, child, live_ws)
+                } else {
+                    live_ws(child).is_some()
+                }
+            })
+        }
+        for group in doc.list(PINNED_SECTION_ID, None).filter(|item| item.body.is_group()) {
+            if holds(doc, group, &live_ws) {
+                walk(doc, PINNED_SECTION_ID, group, 0, false, &folded, &live_ws, &mut slots);
+            }
+        }
         let mut unplaced_done = false;
         for (i, item) in tops.iter().enumerate() {
             if !shown(item) {
@@ -441,9 +460,13 @@ pub fn oracle_with(macs: &[(&FakeMac, &Doc, MacState)], folds: &mut OracleFolds)
             slots.extend(unplaced.iter().map(|ws| Slot::Ws { ws, depth: 0, hidden: false }));
         }
         let mut listed: HashSet<&str> = HashSet::new();
-        // Pinned: this Mac's live workspaces in the Pinned section, in document order.
-        let pins: Vec<&FakeWorkspace> =
-            doc.section_items(PINNED_SECTION_ID).into_iter().filter_map(&live_ws).collect();
+        // Pinned: this Mac's live workspaces at the top level of the Pinned section, in document
+        // order, as the Mac's Pinned section draws them. Pins inside a group stay in the group.
+        let pins: Vec<&FakeWorkspace> = doc
+            .list(PINNED_SECTION_ID, None)
+            .filter(|item| !item.body.is_group())
+            .filter_map(&live_ws)
+            .collect();
         for ws in &pins {
             listed.insert(ws.key.as_str());
         }

@@ -4,30 +4,13 @@ import CmuxConversationGeometry
 import UIKit
 
 /// What the transcript keeps for its own scroll indicator (`ConversationScrollKnob`): the bar,
-/// and the model of how much of the conversation lies above and below the screen.
+/// and the model of how much of the conversation reached so far lies above and below the screen.
 @MainActor
 final class ConversationScrollKnobState {
     let knob = ConversationScrollKnob()
     private(set) var model = ConversationScrollKnobModel()
-    /// History on the phone that the model has not been told of yet (`know`), and what an
-    /// earlier run measured: told while the indicator is off screen, so it never moves under a
-    /// reader who is looking at it.
-    var waiting: ConversationStoredScrollKnob?
-    var asksHistory = false
     /// The place a finger dragged the indicator to, while the rows held do not reach it.
     var seeking: CGFloat?
-    /// What the model last gave to be stored (`saveScrollKnob`).
-    var savedCount = 0
-
-    /// `CMUX_CONVERSATION_KNOB_NO_STORED_HEIGHTS=1` (DEBUG): an earlier run's heights are not
-    /// read, so history from that run weighs the estimate: the bench measures that path too.
-    static let forgetsStoredHeights: Bool = {
-        #if DEBUG
-        return ProcessInfo.processInfo.environment["CMUX_CONVERSATION_KNOB_NO_STORED_HEIGHTS"] == "1"
-        #else
-        return false
-        #endif
-    }()
 
     #if DEBUG
     /// `CMUX_CONVERSATION_KNOB_PROBE=1`: every way of placing the indicator runs beside the one
@@ -54,15 +37,11 @@ final class ConversationScrollKnobState {
         #endif
     }
 
-    func know(oldest: Int?, newest: Int?) {
-        model.know(oldest: oldest, newest: newest)
+    func know(newest: Int) {
+        model.know(newest: newest)
         #if DEBUG
-        for index in shadows.indices { shadows[index].know(oldest: oldest, newest: newest) }
+        for index in shadows.indices { shadows[index].know(newest: newest) }
         #endif
-    }
-
-    func restore(_ weights: ConversationSeqWeights, estimate: CGFloat?) {
-        model.restore(weights, estimate: estimate)
     }
 }
 
@@ -85,18 +64,10 @@ extension ConversationViewController {
             trimHistoryIfResting()
             boundWindowSoon()
         }
-        knob.hidden = { [weak self] in self?.scrollKnobWentAway() }
         knob.attach(to: collectionView)
         collectionView.ownIndicator = knob
         NotificationCenter.default.addObserver(self, selector: #selector(scrollKnobModeChanged),
                                                name: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil)
-        // What this run measured is kept when the app leaves, as the history is.
-        NotificationCenter.default.addObserver(self, selector: #selector(scrollKnobAppLeft),
-                                               name: UIApplication.didEnterBackgroundNotification, object: nil)
-    }
-
-    @objc func scrollKnobAppLeft() {
-        saveScrollKnob()
     }
 
     @objc func scrollKnobModeChanged() {
@@ -144,13 +115,9 @@ extension ConversationViewController {
         }
         #endif
         scrollKnob.sync(window)
-        if !scrollKnob.asksHistory, hasPositionedInitially || !rows.isEmpty {
-            scrollKnob.asksHistory = true
-            readStoredScrollKnob()
-        }
     }
 
-    /// The reader's place in the conversation, for the indicator.
+    /// The reader's place in the conversation reached so far, for the indicator.
     func scrollKnobGeometry() -> ConversationScrollKnobGeometry? {
         scrollKnobGeometry(of: scrollKnob.drawnModel)
     }
@@ -167,79 +134,20 @@ extension ConversationViewController {
     func scrollKnobScrolled() {
         // Messages that arrived below a window far up in history are part of the conversation.
         if !store.isAtNewest, let newest = store.newestLoaded.last?.seq, newest > (scrollKnob.model.known?.upperBound ?? .max) {
-            knowScrollKnob(oldest: nil, newest: newest)
+            #if DEBUG
+            let before = benchKnobReadings()
+            #endif
+            scrollKnob.know(newest: newest)
+            #if DEBUG
+            benchKnobEvent("live-below", from: before)
+            #endif
         }
         scrollKnob.knob.scrolled(byFinger: collectionView.isTracking || collectionView.isDragging || collectionView.isDecelerating || isScrollingToTop)
     }
 
-    // MARK: History the phone holds
-
-    /// Reads how far back the phone's history of this conversation goes, and what an earlier
-    /// run measured of it.
-    func readStoredScrollKnob() {
-        Task { @MainActor [weak self] in
-            guard let self, let stored = await store.storedScrollKnob() else { return }
-            scrollKnob.waiting = stored
-            tellScrollKnobWhatWaits()
-        }
-    }
-
-    /// What the rows measure as, for an earlier run's weights to count: the same width and
-    /// text size.
-    var scrollKnobLayoutKey: String {
-        let margins = transcriptMargins
-        return String(format: "w%.1f;l%.1f;r%.1f;", collectionView.bounds.width, margins.left, margins.right)
-            + traitCollection.preferredContentSizeCategory.rawValue + ";" + (textSize.map { "\($0)" } ?? "-")
-    }
-
-    /// The indicator is off screen: what waited to be told is told now.
-    func tellScrollKnobWhatWaits() {
-        guard !scrollKnob.knob.isShown, let stored = scrollKnob.waiting else { return }
-        scrollKnob.waiting = nil
-        #if DEBUG
-        let before = benchKnobReadings()
-        #endif
-        if !stored.heights.isEmpty, stored.layout == scrollKnobLayoutKey, !ConversationScrollKnobState.forgetsStoredHeights {
-            scrollKnob.restore(ConversationSeqWeights(base: stored.base, values: stored.heights),
-                               estimate: stored.estimate > 0 ? CGFloat(stored.estimate) : nil)
-        }
-        scrollKnob.know(oldest: stored.range?.oldestSeq, newest: nil)
-        #if DEBUG
-        benchKnobEvent("known", from: before)
-        #endif
-    }
-
-    func knowScrollKnob(oldest: Int?, newest: Int?) {
-        #if DEBUG
-        let before = benchKnobReadings()
-        #endif
-        scrollKnob.know(oldest: oldest, newest: newest)
-        #if DEBUG
-        benchKnobEvent(oldest != nil ? "known" : "live-below", from: before)
-        #endif
-    }
-
-    func scrollKnobWentAway() {
-        tellScrollKnobWhatWaits()
-        saveScrollKnob()
-    }
-
-    /// Keeps what this run measured beside the phone's history, for the next run's indicator.
-    func saveScrollKnob() {
-        let model = scrollKnob.model
-        let stored = model.stored()
-        guard stored.count > 0, stored.count != scrollKnob.savedCount else { return }
-        scrollKnob.savedCount = stored.count
-        // The mean of what was measured stands for what was not, next time too.
-        let mean = stored.count > 0 ? stored.sum / Double(stored.count) : 0
-        store.saveScrollKnob(ConversationStoredScrollKnob(layout: scrollKnobLayoutKey, base: stored.base,
-                                                          estimate: Double(model.estimate ?? 0) > 0 ? Double(model.estimate ?? 0) : mean,
-                                                          heights: stored.values))
-    }
-
     // MARK: A finger on the indicator
 
-    /// Scrolls to `place` of the conversation. In the rows held, at once; past them, to their
+    /// Scrolls to `place` of the conversation reached so far. In the rows held, at once; past them, to their
     /// edge, where the scroll asks for the page beyond (`maybeLoadOlder`, `maybeLoadNewer`), and
     /// again when it lands (`scrollKnobApplied`).
     func seekScrollKnob(to place: CGFloat) {
@@ -293,12 +201,12 @@ public struct ConversationScrollKnobReading: Sendable {
     public var over: Bool
 }
 
-/// One change of the window or of the conversation the phone knows, and how far it moved each
+/// One change of the window or of the conversation reached, and how far it moved each
 /// way's bar.
 public struct ConversationScrollKnobEvent: Sendable {
     /// `trim-older`, `trim-newer`, `page-older-known`, `page-newer-known` (the window moved:
-    /// nothing may change), `page-older-new`, `live`, `live-below`, `in-place`, `jump`, `known`
-    /// (the conversation or the reader's place changed), joined by `+` when two happen at once.
+    /// nothing may change), `page-older-new`, `live`, `live-below`, `in-place`, `jump` (the
+    /// conversation reached or the reader's place changed), joined by `+` when two happen at once.
     public var name: String
     /// By kind: how far the bar's top and its length changed.
     public var moved: [String: CGFloat]
@@ -434,7 +342,7 @@ extension ConversationViewController {
                 inset.top, inset.bottom, own.top, own.bottom, safe.top, safe.bottom]
     }
 
-    /// The indicator's model: the stretch of the conversation known, and its whole length.
+    /// The indicator's model: the stretch of the conversation reached, and its length.
     public var benchKnobKnown: (oldest: Int, newest: Int, all: CGFloat)? {
         scrollKnob.model.known.map { ($0.lowerBound, $0.upperBound, scrollKnob.model.all) }
     }

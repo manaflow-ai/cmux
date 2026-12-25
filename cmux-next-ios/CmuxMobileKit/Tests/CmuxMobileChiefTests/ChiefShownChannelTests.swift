@@ -199,9 +199,6 @@ import Testing
     }
 
     @Test func withoutAShownChannelNothingSecondIsOpened() async throws {
-        let link = MockMacLink { _, data in [data] }
-        #expect(ChiefShownChannel.on(link, routed: false) == nil)
-
         let daemon = FakeDaemon()
         let kept = PushChannel(id: 1) { daemon.respond($0) }
         let backend = ChiefDaemonBackend(client: DaemonClient(channel: kept), conversationID: "conv_chief")

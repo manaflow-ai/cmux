@@ -24,17 +24,45 @@ fn resume_moves_a_stopped_chat_off_a_machine_a_person_works_at_and_nothing_else(
 
 #[test]
 fn host_add_saves_without_waiting_for_the_first_probe() {
-    let params = peer_add_params("blackhole", "ssh://192.0.2.10", None);
+    let params = peer_add_params("blackhole", "ssh://192.0.2.10", None, false);
     assert_eq!(params["wait"], false);
     assert_eq!(params["name"], "blackhole");
     assert_eq!(params["url"], "ssh://192.0.2.10");
+    assert!(params.get("vmBoundary").is_none());
 }
 
 #[test]
 fn host_add_keeps_a_supplied_peer_token() {
-    let params = peer_add_params("peer", "wss://peer.example", Some("secret"));
+    let params = peer_add_params("peer", "wss://peer.example", Some("secret"), false);
     assert_eq!(params["token"], "secret");
     assert_eq!(params["wait"], false);
+    assert!(params.get("vmBoundary").is_none());
+}
+
+#[test]
+fn host_add_forwards_vm_boundary_flag() {
+    let params = peer_add_params("home-vm", "ssh://home-vm", None, true);
+    assert_eq!(params["vmBoundary"], true);
+    assert_eq!(params["wait"], false);
+
+    use clap::Parser;
+    let cli = super::Cli::try_parse_from([
+        "acpmux",
+        "machine",
+        "add",
+        "home-vm",
+        "ssh://home-vm",
+        "--vm-boundary",
+    ])
+    .unwrap();
+    match cli.command {
+        Some(super::Command::Host(super::PeerCmd::Add { name, url, vm_boundary, .. })) => {
+            assert_eq!(name, "home-vm");
+            assert_eq!(url.as_deref(), Some("ssh://home-vm"));
+            assert!(vm_boundary);
+        }
+        _ => panic!("unexpected parsed command"),
+    }
 }
 
 /// A queue a daemon start holds for a person is named, with how to release it, instead of

@@ -9,9 +9,18 @@ red it caused needed a 30-minute Mac export to clear (#22674). `defaults_guard.p
 
 from __future__ import annotations
 
+import contextlib
+import io
+import multiprocessing
+import multiprocessing.util
+import os
+import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -26,6 +35,90 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 STAMP = "schemas/settings-export/settings-schema.sources.sha256"
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_CMUX_NEXT_WORKFLOW = None
+_MERGE_REPO_TEMPLATES = {}
+
+
+def _cmux_next_workflow():
+    global _CMUX_NEXT_WORKFLOW
+    if _CMUX_NEXT_WORKFLOW is None:
+        _CMUX_NEXT_WORKFLOW = yaml.load(
+            (ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"),
+            Loader=_YAML_SAFE_LOADER,
+        )
+    return _CMUX_NEXT_WORKFLOW
+
+
+def _get_merge_repo_template(legacy: bool) -> Path:
+    tpl = _MERGE_REPO_TEMPLATES.get(legacy)
+    if tpl is not None:
+        return tpl
+    tmp = tempfile.mkdtemp(prefix=f"cmux-settings-stamp-tpl-{int(legacy)}-")
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None,
+        lambda p=tmp, pid=owner_pid: shutil.rmtree(p, ignore_errors=True) if os.getpid() == pid else None,
+        exitpriority=0,
+    )
+    repo = Path(tmp) / "repo"
+    repo.mkdir()
+    run = lambda *args: subprocess.run(args, cwd=repo, capture_output=True, text=True, check=True, timeout=60)
+    run("git", "init", "-q", "-b", "main")
+    run("git", "config", "user.email", "t@t")
+    run("git", "config", "user.name", "t")
+    (repo / "scripts/ci").mkdir(parents=True)
+    (repo / "scripts/ci/defaults_guard.py").write_text(
+        (ROOT / "scripts/ci/defaults_guard.py").read_text(encoding="utf-8"))
+    settings = repo / "Packages/macOS/CmuxNext/Sources/CmuxNextSettings"
+    settings.mkdir(parents=True)
+    (settings / "A.swift").write_text("v1\n")
+    (settings / "B.swift").write_text("w1\n")
+    tests_dir = repo / "Packages/macOS/CmuxNext/Tests/CmuxNextSettingsTests"
+    tests_dir.mkdir(parents=True)
+    for name in ("ManagedPreferencesManifestTests.swift", "SettingsSchemaExportTests.swift"):
+        (tests_dir / name).write_text("// t\n")
+    (repo / "schemas/settings").mkdir(parents=True)
+    (repo / "schemas/settings/settings-schema.json").write_text("v1\n")
+    (repo / "docs/mdm").mkdir(parents=True)
+    (repo / "docs/mdm/managed-preferences.md").write_text("w1\n")
+    fake = repo / "scripts/cmux-next"
+    fake.mkdir(parents=True)
+    listed = ["schemas/settings/settings-schema.json", "docs/mdm/managed-preferences.md"]
+    if legacy:
+        (settings / "LEGACY.swift").write_text("l1\n")
+        (repo / "docs/mdm/legacy.md").write_text("l1\n")
+        listed.append("docs/mdm/legacy.md")
+    (fake / "settings-exports.txt").write_text("".join(f"{path}\n" for path in listed))
+    (fake / "regenerate-settings-exports.sh").write_text(
+        "#!/bin/sh\nset -e\nsrc=Packages/macOS/CmuxNext/Sources/CmuxNextSettings\n"
+        'case "${CMUX_TEST_EXPORT_FAILS_ON_RESTORE:-}${1##*/}" in\n'
+        '  1settings-head-exports) echo "the export blew up" >&2; exit 7 ;;\n'
+        "esac\n"
+        'list="${CMUX_SETTINGS_EXPORTS_LIST:-scripts/cmux-next/settings-exports.txt}"\n'
+        'mkdir -p Packages/macOS/CmuxNext/.build/debug && echo "${1##*/}" > Packages/macOS/CmuxNext/.build/debug/built-by\n'
+        'cp "$src/A.swift" schemas/settings/settings-schema.json\n'
+        'cp "$src/B.swift" docs/mdm/managed-preferences.md\n'
+        'written="schemas/settings/settings-schema.json docs/mdm/managed-preferences.md"\n'
+        'if [ -f "$src/LEGACY.swift" ]; then\n'
+        '  cp "$src/LEGACY.swift" docs/mdm/legacy.md\n'
+        '  written="$written docs/mdm/legacy.md"\n'
+        "fi\n"
+        'for f in $written; do\n'
+        '  if ! grep -qxF "$f" "$list"; then\n'
+        '    echo "::error::the settings export wrote $f, which the list does not name" >&2\n'
+        "    exit 1\n"
+        "  fi\n"
+        '  git diff --quiet -- "$f" || echo "regenerated: $f"\n'
+        "done\n")
+    (fake / "regenerate-settings-exports.sh").chmod(0o755)
+    target = repo / "scripts/cmux-next/check-settings-exports.sh"
+    target.write_text((ROOT / "scripts/cmux-next/check-settings-exports.sh").read_text(encoding="utf-8"))
+    target.chmod(0o755)
+    run("git", "add", "-A")
+    run("git", "commit", "-q", "-m", "base")
+    _MERGE_REPO_TEMPLATES[legacy] = repo
+    return repo
 
 
 def git(*args: str) -> subprocess.CompletedProcess[str]:
@@ -108,6 +201,7 @@ class OneListOfTheExports(unittest.TestCase):
         "scripts/cmux-next/export-settings-linux.sh",         # the Linux export's entry point
         "scripts/cmux-next/tests/export-settings-linux.test.sh",     # its fixture copies the list
         "scripts/cmux-next/tests/regenerate-exports-linux.test.sh",  # its fixture writes a short list
+        "scripts/cmux-next/settings-export-key-drift.py",     # compares their keys with the base's
     )
 
     # A test's own fixture may name the exports it drives: a short copy there weakens that test,
@@ -141,21 +235,65 @@ class OneListOfTheExports(unittest.TestCase):
         six exports in the fleet's artifact from its own list, so an export added to the real list
         would have been missing there and nothing would have said so (review of #23915). Every
         script that names most of the exports has to be a reader."""
+        exports = self.paths()
         scripts = git("ls-files", "--", "scripts/*.sh", "scripts/*.py").stdout.split()
         for script in scripts:
             if script in self.READERS or script in self.FIXTURES:
                 continue
-            named = [path for path in self.paths() if path in self.code_of(script)]
+            raw = (ROOT / script).read_text(encoding="utf-8")
+            if not any(path in raw for path in exports):
+                continue
+            code = "\n".join(line for line in raw.splitlines() if not line.lstrip().startswith("#"))
+            named = [path for path in exports if path in code]
             self.assertLess(len(named), 3,
                             f"{script} keeps its own copy of the exports ({named}); it must read "
                             "scripts/cmux-next/settings-exports.txt and join READERS")
 
+    @staticmethod
+    def names_the_list_only_as_a_route(path: str) -> bool:
+        """True when a file names the list only where it cannot read it: in a comment, or as one
+        whole path in a table row's list of paths (a job's inputs, a route's globs). Every string
+        that names it has to be such an item, so a file that also builds a path to it, assigns it,
+        or passes it to a call is still a reader. A shell file is code past its comments."""
+        name = "settings-exports.txt"
+        text = (ROOT / path).read_text(encoding="utf-8")
+        if path.endswith(".json"):
+            import json
+
+            def route_only(node, row=None) -> bool:
+                if isinstance(node, dict):
+                    return all(route_only(value, node) for value in node.values())
+                if isinstance(node, list):
+                    return all(route_only(item) if not isinstance(item, str)
+                               else name not in item or (row is not None and all(isinstance(i, str) for i in node))
+                               for item in node)
+                return not (isinstance(node, str) and name in node)
+            return route_only(json.loads(text))
+        if path.endswith(".py") or text.startswith("#!/usr/bin/env python3"):
+            import ast
+            tree = ast.parse(text)
+            parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+            for node in ast.walk(tree):
+                if not (isinstance(node, ast.Constant) and isinstance(node.value, str) and name in node.value):
+                    continue
+                items = parents.get(node)
+                row = parents.get(items)
+                if not (isinstance(items, ast.List) and isinstance(row, ast.Dict) and items in row.values
+                        and all(isinstance(i, ast.Constant) and isinstance(i.value, str) for i in items.elts)):
+                    return False
+            return True
+        return not any(name in line for line in text.splitlines() if not line.lstrip().startswith("#"))
+
     def test_every_script_that_reads_the_list_is_named_here(self):
         """A new reader has to join READERS, so the check above covers it. The workflows and the
-        router only name the path (a trigger, a route), so they are not readers."""
-        found = set(git("grep", "-l", "-F", "settings-exports.txt", "--", "scripts", ".github",
+        router only name the path (a trigger, a route), so they are not readers, and neither is a
+        file that names it only in a comment or as one path of a table row's inputs: the job-input
+        table, the head-minutes routes and generated_merge.py's prose cannot open it."""
+        named = set(git("grep", "-l", "-F", "settings-exports.txt", "--", "scripts", ".github",
                         ":!scripts/cmux-next/settings-exports.txt", ":!scripts/ci/cmux_next_route.py",
                         ":!.github").stdout.split())
+        found = {path for path in named
+                 if path in self.READERS or not self.names_the_list_only_as_a_route(path)}
         self.assertEqual(found, set(self.READERS))
 
     def test_the_checker_is_executable_and_routed_to_the_generated_files_job(self):
@@ -183,7 +321,7 @@ class ExportsAreComparedWithAFreshExport(unittest.TestCase):
         """The one script every `settings` step of cmux-next.yml runs: the generated-files job's and
         the daemon-test job's folded copy (CMUX_NEXT_FOLD_GENERATED). Two inline copies would drift,
         and did: the fold's was still asking `defaults_guard.py check-stamp` (review of #23915)."""
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"))
+        workflow = _cmux_next_workflow()
         steps = [step for job in workflow["jobs"].values() for step in job.get("steps", [])
                  if step.get("id") == "settings"]
         self.assertGreaterEqual(len(steps), 1)
@@ -273,72 +411,10 @@ class ExportsAreComparedWithAFreshExport(unittest.TestCase):
         Returns the step's result with `.repo` set, and asserts the checkout is HEAD's apart from
         the paths in `keep` (the exports the event itself leaves stale)."""
         tmp = tempfile.mkdtemp()
-        self.addCleanup(subprocess.run, ["rm", "-rf", tmp])
+        self.addCleanup(shutil.rmtree, tmp, True)
         repo = Path(tmp) / "repo"
-        repo.mkdir()
-        run = lambda *args: subprocess.run(args, cwd=repo, capture_output=True, text=True, check=True)
-        run("git", "init", "-q", "-b", "main")
-        run("git", "config", "user.email", "t@t")
-        run("git", "config", "user.name", "t")
-        (repo / "scripts/ci").mkdir(parents=True)
-        (repo / "scripts/ci/defaults_guard.py").write_text(
-            (ROOT / "scripts/ci/defaults_guard.py").read_text(encoding="utf-8"))
-        settings = repo / "Packages/macOS/CmuxNext/Sources/CmuxNextSettings"
-        settings.mkdir(parents=True)
-        # Two sources and two exports, as the real list has: the schema follows A.swift and the
-        # docs follow B.swift. So an event can leave ONE export stale while the other is current,
-        # and the base export still rewrites BOTH -- which is how a base-version export reached a
-        # repair artifact when only the initially-stale files were restored.
-        (settings / "A.swift").write_text("v1\n")
-        (settings / "B.swift").write_text("w1\n")
-        tests_dir = repo / "Packages/macOS/CmuxNext/Tests/CmuxNextSettingsTests"
-        tests_dir.mkdir(parents=True)
-        for name in ("ManagedPreferencesManifestTests.swift", "SettingsSchemaExportTests.swift"):
-            (tests_dir / name).write_text("// t\n")
-        (repo / "schemas/settings").mkdir(parents=True)
-        (repo / "schemas/settings/settings-schema.json").write_text("v1\n")
-        (repo / "docs/mdm").mkdir(parents=True)
-        (repo / "docs/mdm/managed-preferences.md").write_text("w1\n")
-        fake = repo / "scripts/cmux-next"
-        fake.mkdir(parents=True)
-        listed = ["schemas/settings/settings-schema.json", "docs/mdm/managed-preferences.md"]
-        if legacy:
-            # A third source and the export it writes, so a pull request can REMOVE one. The base
-            # export runs from HEAD^1's sources, which still have LEGACY.swift, so it writes the
-            # removed export back into the checkout.
-            (settings / "LEGACY.swift").write_text("l1\n")
-            (repo / "docs/mdm/legacy.md").write_text("l1\n")
-            listed.append("docs/mdm/legacy.md")
-        (fake / "settings-exports.txt").write_text("".join(f"{path}\n" for path in listed))
-        # `$1` is OUT, whose basename says which call this is; the restore's is settings-head-exports.
-        # The legacy export is written only while its source is there, as the real export tests do.
-        # Like the real exporter, it reads its list (CMUX_SETTINGS_EXPORTS_LIST overrides it) and
-        # REFUSES a file the export wrote that the list does not name: without that refusal a test
-        # of a removed export cannot see the real failure.
-        (fake / "regenerate-settings-exports.sh").write_text(
-            "#!/bin/sh\nset -e\nsrc=Packages/macOS/CmuxNext/Sources/CmuxNextSettings\n"
-            'case "${CMUX_TEST_EXPORT_FAILS_ON_RESTORE:-}${1##*/}" in\n'
-            '  1settings-head-exports) echo "the export blew up" >&2; exit 7 ;;\n'
-            "esac\n"
-            'list="${CMUX_SETTINGS_EXPORTS_LIST:-scripts/cmux-next/settings-exports.txt}"\n'
-            # Which call built the package last, as the real export's build leaves its products.
-            'mkdir -p Packages/macOS/CmuxNext/.build/debug && echo "${1##*/}" > Packages/macOS/CmuxNext/.build/debug/built-by\n'
-            'cp "$src/A.swift" schemas/settings/settings-schema.json\n'
-            'cp "$src/B.swift" docs/mdm/managed-preferences.md\n'
-            'written="schemas/settings/settings-schema.json docs/mdm/managed-preferences.md"\n'
-            'if [ -f "$src/LEGACY.swift" ]; then\n'
-            '  cp "$src/LEGACY.swift" docs/mdm/legacy.md\n'
-            '  written="$written docs/mdm/legacy.md"\n'
-            "fi\n"
-            'for f in $written; do\n'
-            '  if ! grep -qxF "$f" "$list"; then\n'
-            '    echo "::error::the settings export wrote $f, which the list does not name" >&2\n'
-            "    exit 1\n"
-            "  fi\n"
-            '  git diff --quiet -- "$f" || echo "regenerated: $f"\n'
-            "done\n")
-        (fake / "regenerate-settings-exports.sh").chmod(0o755)
-        self.install_check(repo)
+        shutil.copytree(_get_merge_repo_template(legacy), repo, symlinks=True)
+        run = lambda *args: subprocess.run(args, cwd=repo, capture_output=True, text=True, check=True, timeout=60)
         path = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
         if swift_exit is not None:
             fake_bin = repo / "fake-bin"
@@ -346,8 +422,8 @@ class ExportsAreComparedWithAFreshExport(unittest.TestCase):
             (fake_bin / "swift").write_text(f"#!/bin/sh\necho 'fake swift' >&2\nexit {swift_exit}\n")
             (fake_bin / "swift").chmod(0o755)
             path = f"{fake_bin}:{path}"
-        run("git", "add", "-A")
-        run("git", "commit", "-q", "-m", "base")
+            run("git", "add", "-A")
+            run("git", "commit", "-q", "--amend", "--no-edit")
         base_edit(repo)
         run("git", "commit", "-q", "-am", "base change", "--allow-empty")
         run("git", "checkout", "-q", "-b", "pr", "HEAD~1")
@@ -534,5 +610,125 @@ class TheJobsBuildIsKeptNotRebuilt(TheCheckoutIsHeadsAfterwards):
         self.assertEqual(built.read_text(), "settings-head-exports\n")
 
 
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = pathlib.Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, quota // period))
+    except (OSError, ValueError):
+        try:
+            q = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            p = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if q > 0 and p > 0:
+                cpus = min(cpus, max(1, q // p))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: reaps terminated fork workers
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: reaps finished fork workers
+
+
+def _run_case_worker(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=1)
+    result = runner.run(suite)
+    failures = [(str(t), tb) for t, tb in result.failures]
+    errors = [(str(t), tb) for t, tb in result.errors]
+    return (result.testsRun, len(result.skipped), failures, errors)
+
+
+def _run_parallel_or_main() -> None:
+    if (
+        len(sys.argv) != 1
+        or os.environ.get('TEST_SETTINGS_STAMP_NOT_COMMITTED_SERIAL') == "1"
+        or _available_cpus() <= 1
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or not hasattr(os, "fork")
+    ):
+        unittest.main()
+        return
+
+    loader = unittest.defaultTestLoader
+    work = []
+    for name, obj in list(globals().items()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method_name in loader.getTestCaseNames(obj):
+                work.append((name, method_name))
+
+    if len(work) <= 1:
+        unittest.main()
+        return
+
+    _cmux_next_workflow()
+    _get_merge_repo_template(False)
+    _get_merge_repo_template(True)
+    workers = min(len(work), min(_available_cpus(), 8))
+    t0 = time.monotonic()
+    total_run = 0
+    total_skipped = 0
+    all_failures = []
+    all_errors = []
+    with _managed_fork_pool(workers) as pool:
+        for tests_run, skipped, failures, errors in pool.imap_unordered(_run_case_worker, work, chunksize=1):
+            total_run += tests_run
+            total_skipped += skipped
+            all_failures.extend(failures)
+            all_errors.extend(errors)
+
+    elapsed = time.monotonic() - t0
+    for kind, items in (("ERROR", all_errors), ("FAIL", all_failures)):
+        for test_id, tb in items:
+            sys.stderr.write("=" * 70 + "\n")
+            sys.stderr.write(f"{kind}: {test_id}\n")
+            sys.stderr.write("-" * 70 + "\n")
+            sys.stderr.write(tb + "\n")
+    sys.stderr.write("-" * 70 + "\n")
+    sys.stderr.write(f"Ran {total_run} tests in {elapsed:.3f}s\n\n")
+    if all_failures or all_errors:
+        parts = []
+        if all_failures:
+            parts.append(f"failures={len(all_failures)}")
+        if all_errors:
+            parts.append(f"errors={len(all_errors)}")
+        if total_skipped:
+            parts.append(f"skipped={total_skipped}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+        sys.exit(1)
+    if total_skipped:
+        sys.stderr.write(f"OK (skipped={total_skipped})\n")
+    else:
+        sys.stderr.write("OK\n")
+    sys.exit(0)
+
+
 if __name__ == "__main__":
-    unittest.main()
+    _run_parallel_or_main()

@@ -12,6 +12,7 @@
 // requestAnimationFrame loop runs only after a scroll, resize, DOM change, transition or animation,
 // reads every rect in one pass (no layout writes), draws only when a rect changed, and stops after
 // STABLE_FRAMES unchanged frames.
+import { observeRootAttributes } from "../rootAttributeObserver";
 import { parseComputedColor, type RGBA } from "../../backdrop";
 import {
   BACKDROP_EVENT,
@@ -370,7 +371,6 @@ class GlassLens {
   private readonly observed = new Set<Element>();
   private resizeObserver: ResizeObserver | null = null;
   private readonly mutations: MutationObserver;
-  private readonly rootWatch: MutationObserver;
 
   private width = 0;
   private height = 0;
@@ -410,10 +410,9 @@ class GlassLens {
     this.reduceQuery?.addEventListener("change", this.reconcile);
     this.view.addEventListener(BACKDROP_EVENT, this.onBackdrop);
     this.view.addEventListener("cmux-theme", this.onTheme);
-    this.rootWatch = new MutationObserver(this.reconcile);
-    this.rootWatch.observe(this.root, {
-      attributes: true,
-      attributeFilter: [
+    observeRootAttributes(
+      doc,
+      [
         GLASS_ATTRIBUTE,
         NATIVE_GLASS_ATTRIBUTE,
         LIVE_BACKGROUND_ATTRIBUTE,
@@ -421,7 +420,8 @@ class GlassLens {
         "data-cmux-motion",
         "data-reduce-transparency",
       ],
-    });
+      this.reconcile,
+    );
     this.mutations = new MutationObserver(this.onMutations);
     this.reconcile();
   }
@@ -528,6 +528,32 @@ class GlassLens {
     this.invalidate();
   };
 
+  private containsGlass(node: Node): boolean {
+    if (node.nodeType !== 1) return false;
+    const element = node as Element;
+    return element.classList.contains(GLASS_CLASS) || element.getElementsByClassName(GLASS_CLASS).length > 0;
+  }
+
+  private hasGlassSibling(parent: Node): boolean {
+    const children = (parent as Partial<ParentNode>).children;
+    for (let index = 0; children && index < children.length; index++) {
+      if (children[index]!.classList.contains(GLASS_CLASS)) return true;
+    }
+    return false;
+  }
+
+  private affectsGlass(target: EventTarget | null): boolean {
+    const ElementCtor = (this.view as Window & typeof globalThis).Element;
+    if (!ElementCtor || !(target instanceof ElementCtor)) return true;
+    if (target === this.root || target === this.doc.body) return true;
+    if (target.classList.contains(GLASS_CLASS)) return true;
+    for (let index = 0; index < this.glass.length; index++) {
+      const glass = this.glass[index]!;
+      if (target.contains(glass) || glass.contains(target)) return true;
+    }
+    return false;
+  }
+
   private readonly onMutations = (records: MutationRecord[]) => {
     if (!this.running) {
       if (this.glass.length > 0) this.reconcile();
@@ -537,23 +563,59 @@ class GlassLens {
       this.stop();
       return;
     }
+    let dirty = false;
     for (const record of records) {
       // A sibling came or went: a glass beside it may join it or stop (--glass-join reads :has()).
       if (record.type === "childList") {
         const children = (record.target as Partial<ParentNode>).children;
         for (let index = 0; children && index < children.length; index++) {
           const child = children[index]!;
-          if (child.classList.contains(GLASS_CLASS)) this.markStale(child);
+          if (child.classList.contains(GLASS_CLASS)) {
+            this.markStale(child);
+            dirty = true;
+          }
+        }
+        if (!dirty) {
+          for (let index = 0; index < record.addedNodes.length; index++) {
+            if (this.containsGlass(record.addedNodes[index]!)) {
+              dirty = true;
+              break;
+            }
+          }
+        }
+        if (!dirty) {
+          for (let index = 0; index < record.removedNodes.length; index++) {
+            if (this.containsGlass(record.removedNodes[index]!)) {
+              dirty = true;
+              break;
+            }
+          }
+        }
+        if (!dirty && this.affectsGlass(record.target)) dirty = true;
+        continue;
+      }
+      if (record.type !== "attributes") continue;
+      const target = record.target as Element;
+      if (record.attributeName === "class") {
+        if (target.classList.contains(GLASS_CLASS)) {
+          this.markStale(target);
+          dirty = true;
+        } else if (target.getElementsByClassName(GLASS_CLASS).length > 0) {
+          // An ancestor's class can change what clips or fades its glass.
+          this.markAllStale();
+          dirty = true;
+        } else if (target.parentNode && this.hasGlassSibling(target.parentNode)) {
+          dirty = true;
         }
         continue;
       }
-      if (record.type !== "attributes" || record.attributeName !== "class") continue;
-      const target = record.target as Element;
-      if (target.classList.contains(GLASS_CLASS)) this.markStale(target);
-      // An ancestor's class can change what clips or fades its glass.
-      else if (target.getElementsByClassName(GLASS_CLASS).length > 0) this.markAllStale();
+      if (record.attributeName === "style") {
+        if (this.affectsGlass(target) || (target.parentNode !== null && this.hasGlassSibling(target.parentNode))) {
+          dirty = true;
+        }
+      }
     }
-    this.invalidate();
+    if (dirty) this.invalidate();
   };
 
   private readonly onScroll = (event: Event) => {
@@ -578,7 +640,8 @@ class GlassLens {
     }
     this.invalidate();
   };
-  private readonly onMotion = () => {
+  private readonly onMotion = (event: Event) => {
+    if (!this.affectsGlass(event.target)) return;
     this.hot = true;
     this.invalidate();
   };
@@ -963,8 +1026,9 @@ class GlassLens {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     if (this.currentCount <= 0) return;
+    const vertices = this.currentCount * VERTICES;
     gl.bindBuffer(gl.ARRAY_BUFFER, gpu.buffer);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.current);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.current.subarray(0, vertices * FLOATS));
     gl.uniform2f(uniforms.u_view!, this.width, this.height);
     gl.uniform4f(uniforms.u_art!, art.x, art.y, art.width, art.height);
     gl.uniform2f(uniforms.u_texSize!, this.textureSize[0], this.textureSize[1]);
@@ -981,7 +1045,6 @@ class GlassLens {
       gl.uniform1f(uniforms.u_ior!, ENGINE_IOR);
       gl.uniform3f(uniforms.u_pointer!, x, y, this.held ? 0 : pull);
     }
-    const vertices = this.currentCount * VERTICES;
     // The copy around every glass first, then every lens over it, so no margin covers a lens.
     gl.uniform1f(uniforms.u_pass!, 0);
     gl.drawArrays(gl.TRIANGLES, 0, vertices);

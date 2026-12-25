@@ -12,13 +12,38 @@ const ELLIPSIS = "…";
 const ITEM = /^\s{0,3}(?:[-*+]|\d{1,9}[.)])\s/;
 const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
 
+function countCodePoints(text: string): number {
+  let count = 0;
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+    }
+    count += 1;
+  }
+  return count;
+}
+
+function isBlankSpan(text: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 32 || c === 9 || c === 13 || c === 11 || c === 12) continue;
+    if (c < 128) return false;
+    return !text.slice(start, end).trim();
+  }
+  return true;
+}
+
 /// Whether `text` is a capped preview: `chars` characters (acpmux's cap) or fewer once trimmed,
 /// ending in its ellipsis. A whole message that happens to end in "…" is shorter than a cap.
 export function isCappedPreview(text: string, chars: number): boolean {
   const trimmed = text.trimEnd();
   if (!trimmed.endsWith(ELLIPSIS)) return false;
+  if (trimmed.length < chars - 8 || trimmed.length > chars * 2) return false;
   // Code points, as acpmux counts its cap (Rust `chars`).
-  const length = Array.from(trimmed).length;
+  const length = countCodePoints(trimmed);
   return length <= chars && length >= chars - 8;
 }
 
@@ -27,7 +52,8 @@ export function isCappedPreview(text: string, chars: number): boolean {
 function fencedLines(lines: readonly string[]): { inside: boolean[]; open?: number } {
   const inside: boolean[] = [];
   let fenceOf: { mark: string; line: number } | undefined;
-  lines.forEach((line, at) => {
+  for (let at = 0; at < lines.length; at += 1) {
+    const line = lines[at]!;
     const fence = FENCE.exec(line)?.[1];
     if (fenceOf) {
       inside.push(true);
@@ -37,7 +63,7 @@ function fencedLines(lines: readonly string[]): { inside: boolean[]; open?: numb
       inside.push(fence !== undefined);
       if (fence) fenceOf = { mark: fence, line: at };
     }
-  });
+  }
   return { inside, open: fenceOf?.line };
 }
 
@@ -45,30 +71,82 @@ function fencedLines(lines: readonly string[]): { inside: boolean[]; open?: numb
 /// when that one is a list, its whole items before the cut one. Empty when the cut went through
 /// the first block.
 export function wholeBlocksBefore(text: string): string {
-  const lines = text.trimEnd().replace(/…$/u, "").split("\n");
+  const trimmed = text.trimEnd();
+  const src = trimmed.endsWith(ELLIPSIS) ? trimmed.slice(0, -1) : trimmed;
+  if (!src.includes("```") && !src.includes("~~~")) {
+    const len = src.length;
+    // Last blank line starts the final block; find it scanning backwards.
+    let blockStart = 0;
+    let end = len;
+    while (true) {
+      const nl = end > 0 ? src.lastIndexOf("\n", end - 1) : -1;
+      const lineStart = nl + 1;
+      if (isBlankSpan(src, lineStart, end)) {
+        blockStart = nl < 0 ? (end === len ? len : end + 1) : end < len ? end + 1 : len;
+        break;
+      }
+      if (nl < 0) break;
+      end = nl;
+    }
+    if (blockStart >= len) return src.trimEnd();
+    const firstNl = src.indexOf("\n", blockStart);
+    const firstLine = firstNl < 0 ? src.slice(blockStart) : src.slice(blockStart, firstNl);
+    let keepUntil = blockStart;
+    if (ITEM.test(firstLine)) {
+      let pos = blockStart;
+      while (true) {
+        const nl = src.indexOf("\n", pos);
+        const lineEnd = nl < 0 ? len : nl;
+        if (ITEM.test(src.slice(pos, lineEnd))) keepUntil = pos;
+        if (nl < 0) break;
+        pos = nl + 1;
+      }
+    }
+    return keepUntil === 0 ? "" : src.slice(0, keepUntil - 1).trimEnd();
+  }
+  const lines = src.split("\n");
   const { inside, open } = fencedLines(lines);
   // A fence the cut left open is the cut block; else it starts after the last blank line outside
   // a fence.
   let start = open ?? 0;
-  if (open === undefined)
-    lines.forEach((line, at) => {
-      if (!inside[at] && !line.trim()) start = at + 1;
-    });
+  if (open === undefined) {
+    for (let at = 0; at < lines.length; at += 1) {
+      if (!inside[at] && !lines[at]!.trim()) start = at + 1;
+    }
+  }
   // A list block keeps its items before the one the cut went through.
   let keep = start;
-  if (open === undefined && ITEM.test(lines[start] ?? ""))
+  if (open === undefined && ITEM.test(lines[start] ?? "")) {
     for (let at = start; at < lines.length; at += 1) if (!inside[at] && ITEM.test(lines[at]!)) keep = at;
+  }
   return lines.slice(0, keep).join("\n").trimEnd();
 }
 
 /// The whole blocks of a text cut at its start (a tail acpmux kept, "…the rest"): every block after
 /// the one the cut went through.
 export function wholeBlocksAfter(text: string): string {
-  const lines = text.trimStart().replace(/^…/u, "").split("\n");
+  const trimmed = text.trimStart();
+  const src = trimmed.startsWith(ELLIPSIS) ? trimmed.slice(1) : trimmed;
+  if (!src.includes("```") && !src.includes("~~~")) {
+    const len = src.length;
+    let pos = 0;
+    while (true) {
+      const nl = src.indexOf("\n", pos);
+      const end = nl < 0 ? len : nl;
+      if (isBlankSpan(src, pos, end)) {
+        return nl < 0 ? "" : src.slice(nl + 1).trim();
+      }
+      if (nl < 0) break;
+      pos = nl + 1;
+    }
+    return "";
+  }
+  const lines = src.split("\n");
+  const { inside, open } = fencedLines(lines);
   // A tail that starts in code leaves a fence open when read from its top (a whole one never
   // does): its first bare fence line closes that code and ends the cut block, so what follows is
   // whole. A longer fence holding a shorter one's literal reads as closed and is kept.
-  if (fencedLines(lines).open !== undefined) {
+  if (open !== undefined) {
     const close = lines.findIndex((line) => FENCE.test(line) && !line.trim().replace(/^(`{3,}|~{3,})/, ""));
     return close < 0
       ? ""
@@ -77,7 +155,6 @@ export function wholeBlocksAfter(text: string): string {
           .join("\n")
           .trim();
   }
-  const { inside } = fencedLines(lines);
   // The first blank line outside a fence ends the cut block.
   for (let at = 0; at < lines.length; at += 1)
     if (!inside[at] && !lines[at]!.trim())

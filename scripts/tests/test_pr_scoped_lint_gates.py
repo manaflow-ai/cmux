@@ -28,6 +28,8 @@ SCRIPTS = (
     'scripts/cmux-next/check-closure-mutex.py',
     'scripts/cmux-next/check-per-call-temp-files.py',
     'scripts/cmux-next/check-main-actor-work.py',
+    # check-main-actor-work.py imports it for the exemption ledger (#85543).
+    'scripts/cmux-next/toml_compat.py',
     'scripts/cmux-next/swift_scope.py',
     'scripts/cmux-next/caller_isolation.py',
     'Packages/macOS/CmuxNext/Package.swift',

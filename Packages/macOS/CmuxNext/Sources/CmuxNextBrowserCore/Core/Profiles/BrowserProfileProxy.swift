@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 public import Network
 
 /// A browser profile's own proxy (#24432): every page of the profile, in

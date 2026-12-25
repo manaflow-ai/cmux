@@ -27,6 +27,17 @@ impl PendingBells {
         })
     }
 
+    /// Current count of pending bells (used to discard bells rung during
+    /// historical replay without losing earlier live bells).
+    pub(super) fn count(&self) -> usize {
+        self.rung.load(Ordering::Acquire)
+    }
+
+    /// Restore the pending bell count to `count`.
+    pub(super) fn restore(&self, count: usize) {
+        self.rung.store(count, Ordering::Release);
+    }
+
     /// Emit one `Bell` event for the bells counted since the last publish (one
     /// read), and mark the terminal's tab for attention like a notification (at
     /// most once per cooldown). A read full of BEL bytes is one event: each

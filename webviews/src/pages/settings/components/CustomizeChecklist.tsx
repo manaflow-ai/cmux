@@ -14,7 +14,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useMemo, useRef, useState } from "react";
 import { Input } from "../../../ui/Input";
 import { categoryById, homes } from "../categories";
-import { useSettingsState, useStore } from "../context";
+import { useDevBuild, useSettingsSelector, useStore } from "../context";
 import {
   checklistGroups,
   filterGroups,
@@ -29,7 +29,7 @@ import {
 import { shippedLooks } from "../customizeLooks";
 import { Switch } from "../editors/ToggleEditor";
 import { Icon } from "../icons";
-import type { LibraryRun } from "../ops";
+import type { LibraryRun, ManagedInfo } from "../ops";
 import { schema } from "../schema";
 import { turnOffTargets } from "./turnOffTargets";
 import type { Standup } from "../ops";
@@ -53,17 +53,25 @@ const GROUP_TITLE: Record<ChecklistGroupId, string> = {
   all: "settingsPage.customizeChecklist.all",
 };
 
+type ChecklistSlice = {
+  connected: boolean;
+  readable: boolean;
+  keys: readonly string[];
+  values: readonly unknown[];
+  managed: readonly (ManagedInfo | null)[];
+};
+
+function sameChecklistSlice(a: ChecklistSlice, b: ChecklistSlice): boolean {
+  if (a.connected !== b.connected || a.readable !== b.readable || a.keys !== b.keys) return false;
+  for (let i = 0; i < a.values.length; i += 1) {
+    if (!Object.is(a.values[i], b.values[i]) || !Object.is(a.managed[i], b.managed[i])) return false;
+  }
+  return true;
+}
+
 export function CustomizeChecklistCard() {
   const store = useStore();
-  const state = useSettingsState();
-  const queryClient = useQueryClient();
-  const library = useQuery(libraryQuery(store));
-  const standup = useQuery(standupQuery(store));
-  const [busy, setBusy] = useState(false);
-  const working = useRef(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const devBuild = state.host?.dev_build === true;
+  const devBuild = useDevBuild();
   const rows = useMemo(() => {
     const shown = (row: (typeof schema.rows)[number]) => {
       const home = homes.get(row.key);
@@ -75,14 +83,43 @@ export function CustomizeChecklistCard() {
       sidebarLook: look && shown(look) ? look : null,
     };
   }, [devBuild]);
+  const { watchedKeys, keyIndex } = useMemo(() => {
+    const keys: string[] = [];
+    for (const row of rows.experiments) keys.push(row.key);
+    for (const row of rows.labs) keys.push(row.key);
+    for (const row of rows.all) keys.push(row.key);
+    if (rows.sidebarLook) keys.push(rows.sidebarLook.key);
+    return { watchedKeys: keys, keyIndex: new Map(keys.map((key, index) => [key, index])) };
+  }, [rows]);
+  const slice = useSettingsSelector(
+    (s): ChecklistSlice => ({
+      connected: s.connected,
+      readable: s.readable,
+      keys: watchedKeys,
+      values: watchedKeys.map((key) => valueOf(s, key)),
+      managed: watchedKeys.map((key) => managedOf(s, key)),
+    }),
+    sameChecklistSlice,
+  );
+  const queryClient = useQueryClient();
+  const library = useQuery(libraryQuery(store));
+  const standup = useQuery(standupQuery(store));
+  const [busy, setBusy] = useState(false);
+  const working = useRef(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const groups = checklistGroups({
     rows,
-    value: (key) => valueOf(state, key),
+    value: (key) => {
+      const idx = keyIndex.get(key);
+      return idx !== undefined ? slice.values[idx] : valueOf(store.getSnapshot(), key);
+    },
     locked: (key) => {
-      const managed = managedOf(state, key);
+      const idx = keyIndex.get(key);
+      const managed = idx !== undefined ? slice.managed[idx] : managedOf(store.getSnapshot(), key);
       if (managed) return managedText(managed);
       if (busy) return t("settingsPage.customizeChecklist.busy");
-      if (!state.connected || !state.readable) return t("settingsPage.customizeChecklist.connecting");
+      if (!slice.connected || !slice.readable) return t("settingsPage.customizeChecklist.connecting");
       return null;
     },
     library: library.data?.library ?? null,

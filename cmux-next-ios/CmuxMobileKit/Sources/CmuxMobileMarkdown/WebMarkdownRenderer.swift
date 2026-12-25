@@ -1504,6 +1504,11 @@ final class WebMarkdownPlaces {
     /// waiting fills them two a frame, none of its frames over budget.
     static let settleTakes = 2
     static let settleBudget: CFTimeInterval = 0.004
+    #if DEBUG
+    /// Test seam: runs in each settle pass that has bodies to fill, before it lends (a proof run burns the main
+    /// thread here to show the frame budget catches it).
+    static var settleWillTake: (@MainActor () -> Void)?
+    #endif
     /// This frame's takes: when its first came, and how many (a frame can run several passes).
     private var frameTakes: (start: CFTimeInterval, count: Int) = (0, 0)
 
@@ -1546,6 +1551,9 @@ final class WebMarkdownPlaces {
         }
         guard !(gains.isEmpty && others.isEmpty) else { return false }
         guard frameTakes.count < Self.settleTakes else { return true }
+        #if DEBUG
+        if !gains.isEmpty { Self.settleWillTake?() }
+        #endif
         gains.sort { ($0.change.demand, -$0.top) > ($1.change.demand, -$1.top) }
         let order = gains.map(\.change) + others
         for (index, change) in order.enumerated() {

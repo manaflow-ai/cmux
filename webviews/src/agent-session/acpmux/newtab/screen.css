@@ -1995,3 +1995,54 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-dictation-wave > [data-bar
 html:root .nt-screen .nt-composer .nt-pickers .acpmux-mic:is([data-state="starting"], [data-state="listening"], [data-state="finalizing"]) > svg {
   opacity: 0;
 }
+
+/* Prerendered `#nt-boot` chrome (folder/machine chips, known model/agent chip, + button) mirrors
+   hydrated `NewTabScreen` geometry and inks using the same `--uc-*` tokens. Use `:where(...)` so
+   hydrated `.nt-screen` alignment rules (such as the folder-icon column padding) win cleanly. */
+:where(#nt-boot .acpmux-composer-strip) {
+  display: flex;
+  align-items: center;
+  gap: var(--uc-bar-gap);
+}
+:where(#nt-boot .nt-boot-chip) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uc-chip-gap);
+  height: var(--uc-chip-h);
+  padding: 0 var(--uc-chip-pad);
+  border-radius: var(--ds-radius-control);
+  font-size: var(--uc-chip-text);
+  line-height: 1;
+  color: var(--uc-chip-ink, var(--cmux-text-secondary));
+  white-space: nowrap;
+  user-select: none;
+}
+:where(#nt-boot .nt-foot .acpmux-composer-foot) {
+  display: flex;
+  align-items: center;
+  gap: var(--uc-bar-gap);
+}
+#nt-boot .nt-foot .acpmux-access .acpmux-access-trigger {
+  width: auto;
+}
+#nt-boot .nt-foot .acpmux-mode .acpmux-mode-text {
+  display: inline;
+}
+#nt-boot .nt-foot .acpmux-model {
+  margin-inline-start: auto;
+}
+:where(#nt-boot .nt-foot .nt-boot-chip) {
+  width: auto;
+  color: var(--uc-soft, var(--cmux-text-secondary));
+  font-weight: var(--uc-name-weight, 500);
+}
+:where(#nt-boot .nt-foot .acpmux-model-detail) {
+  color: var(--uc-dim, var(--cmux-text-tertiary));
+  font-weight: 400;
+}
+:where(#nt-boot .nt-boot-plus) {
+  pointer-events: none;
+}
+:where(#nt-boot[data-bare] .nt-above) {
+  opacity: 0;
+}

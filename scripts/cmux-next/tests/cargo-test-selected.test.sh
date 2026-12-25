@@ -57,6 +57,25 @@ $OUT"
 # A failing cargo run keeps its own exit status (no count check hides it).
 run 101 101 'test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n' -- -p x --lib y
 
+# The dispatch-only full gate has a Linux-only workspace test matrix. Its
+# separate macOS job must explicitly execute the Computer Use backend's
+# native unit tests, using the nonempty wrapper rather than a compile check.
+native_step=$(awk '
+  /^  macos:$/ { mac = 1; next }
+  mac && /^  [a-zA-Z0-9_-]+:$/ { exit }
+  mac && /^      - name: Mac Computer Use native unit tests$/ { step = 1; next }
+  step && /^      - name:/ { exit }
+  step { print }
+' "$ROOT/.github/workflows/cmux-tui.yml")
+[[ -n "$native_step" ]] || fail "full hosted macOS Computer Use step is missing"
+step_has() { [[ "$native_step" == *"$1"* ]]; }
+step_has "inputs.mode == 'full'" || fail "native test step must be full-mode only"
+step_has "steps.clippy.outcome != 'skipped'" || fail "native test step must require setup"
+step_has 'cargo-test-selected.sh --locked -p cmux-computer-use --lib platform::macos:: -- --test-threads=1' \
+  || fail "native Computer Use selection is missing or does not reject zero tests"
+! step_has '--ignored' || fail "live desktop tests must remain opt-in"
+! step_has 'continue-on-error' || fail "native regression failures must stay red"
+
 # No selection at all is a usage error, not a silent run.
 run 2 0 "$three" --
 

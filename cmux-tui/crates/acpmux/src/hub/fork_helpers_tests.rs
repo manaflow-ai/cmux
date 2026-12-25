@@ -56,6 +56,7 @@ fn a_fork_name_is_never_its_parents() {
 }
 
 /// A hub with two idle chats: the parent and a chat standing for its fork (its own id).
+#[cfg(unix)]
 fn hub_with_two(tag: &str) -> (Arc<Hub>, Arc<Session>, Arc<Session>) {
     let tag = format!("{tag}-{}", uuid::Uuid::new_v4().simple());
     let mut cfg = crate::config::Config::default();
@@ -77,6 +78,7 @@ fn hub_with_two(tag: &str) -> (Arc<Hub>, Arc<Session>, Arc<Session>) {
 /// Completion notices and task ends are routed by the owning chat's id (its task folder, its
 /// helper tracker): a fork has its own, empty, so none of the parent's reach it and the fork
 /// never lists them as its own.
+#[cfg(unix)]
 #[tokio::test]
 async fn the_parents_helpers_and_tasks_are_never_the_forks() {
     let (hub, parent, fork) = hub_with_two("fork-routing");

@@ -9,6 +9,7 @@ import { EmptyState } from "./EmptyState";
 import {
   NEW_CHAT_PART_MS,
   NEW_CHAT_STAGGER_MS,
+  newChatEntranceParts,
   resetNewChatEntranceClaims,
   type NewChatEntrance,
 } from "./newChatEntrance";
@@ -115,14 +116,11 @@ afterEach(async () => {
   saved.clear();
 });
 
-/** A folder no chat has used: the plain new chat offers its repo tour, the part over the composer. */
-const tour = { onTake: () => undefined, onDismiss: () => undefined };
-
 /** A new chat as the chat view lays it out: the plain new chat over the dock's composer. */
 function Pane({ entrance, hero = true, chat }: { entrance?: NewChatEntrance; hero?: boolean; chat?: string }) {
   return (
     <div className="acpmux-main" data-new-chat="">
-      {hero && <EmptyState tour={tour} {...(entrance ? { entrance } : {})} {...(chat ? { entranceKey: chat } : {})} />}
+      {hero && <EmptyState {...(entrance ? { entrance } : {})} {...(chat ? { entranceKey: chat } : {})} />}
       <div className="acpmux-dock">
         <div className="acpmux-composer">
           <textarea aria-label="Message" />
@@ -173,18 +171,35 @@ test("the composer takes focus and keys in the commit that mounts the hero, befo
   expect(Number(composerMotion.keyframes[0]!.opacity)).toBeGreaterThan(0);
 });
 
-test("the default rise moves only transform and opacity, staggered, at rest within 450 ms", async () => {
+test("the plain new chat's default rise moves only the composer's transform and opacity, at rest within 450 ms", async () => {
+  // The plain new chat draws nothing above the composer since the repo tour offer left it (cmux#84324).
   const container = installDom();
   await render(container, <Pane />);
-  expect(animations.length).toBeGreaterThanOrEqual(2);
-  const end = Math.max(...animations.map((animation) => Number(animation.options.delay ?? 0) + NEW_CHAT_PART_MS));
-  expect(end).toBeLessThanOrEqual(450);
-  expect(animations[0]!.options.delay).toBe(0);
-  expect(new Set(animations.map((animation) => animation.options.delay)).size).toBeGreaterThan(1);
-  for (const animation of animations) expect(Number(animation.options.delay) % NEW_CHAT_STAGGER_MS).toBe(0);
-  for (const animation of animations)
+  const composer = container.querySelector(".acpmux-composer")!;
+  expect(animations.map((animation) => animation.target)).toEqual([composer]);
+  for (const animation of animations) {
+    expect(Number(animation.options.delay ?? 0) + NEW_CHAT_PART_MS).toBeLessThanOrEqual(450);
+    expect(Number(animation.options.delay) % NEW_CHAT_STAGGER_MS).toBe(0);
     for (const frame of animation.keyframes)
       for (const key of Object.keys(frame)) expect(["opacity", "transform", "offset"]).toContain(key);
+  }
+});
+
+test("a hero with a title and a line under it rises staggered: transform and opacity only, at rest within 450 ms", () => {
+  const { document } = new JSDOM(
+    `<div class="acpmux-main"><div class="acpmux-empty"><div class="acpmux-empty-title-anchor"></div>` +
+      `<div class="acpmux-empty-choose"></div></div><div class="acpmux-dock"><div class="acpmux-composer"></div></div></div>`,
+  ).window;
+  const parts = newChatEntranceParts(document.querySelector(".acpmux-empty")!, "rise");
+  expect(parts.length).toBeGreaterThanOrEqual(2);
+  expect(Math.max(...parts.map((part) => part.delay + NEW_CHAT_PART_MS))).toBeLessThanOrEqual(450);
+  expect(parts[0]!.delay).toBe(0);
+  expect(new Set(parts.map((part) => part.delay)).size).toBeGreaterThan(1);
+  for (const part of parts) {
+    expect(part.delay % NEW_CHAT_STAGGER_MS).toBe(0);
+    for (const frame of [part.from, part.to])
+      for (const key of Object.keys(frame)) expect(["opacity", "transform", "offset"]).toContain(key);
+  }
 });
 
 test("the entrance holds at time zero through the first frame and plays from the task it posts", async () => {

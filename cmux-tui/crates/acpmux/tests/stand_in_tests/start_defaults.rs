@@ -220,7 +220,10 @@ async fn a_pick_in_a_chat_is_not_new_tabs_start_model() {
     app.call("session/set_model", json!({"sessionId": codex, "modelId": "gpt-6-astra"})).await;
     let start = start(&app.call("_acpmux/harnesses", json!({})).await);
     assert_eq!((&start["model"], &start["modelSource"]), (&json!("gpt-6-astra"), &json!("saved")));
-    assert_eq!(start["newTab"], json!({"model": "gpt-6.2-sol", "modelSource": "catalog"}));
+    assert_eq!(
+        start["newTab"],
+        json!({"model": "gpt-6.2-sol", "modelSource": "catalog", "effort": "high"})
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -298,7 +301,7 @@ async fn a_refused_start_model_is_skipped_and_a_saved_effort_the_model_lacks_giv
         json!({"model": "gpt-5.5", "modelSource": "saved", "effort": "medium", "effortSource": "catalog",
                "effortUnfit": {"effort": "max", "model": "gpt-5.5"},
                // #63966: a saved chat pick is not New Tab's; New Tab starts on the catalog model.
-               "newTab": {"model": "gpt-6.2-sol", "modelSource": "catalog"}})
+               "newTab": {"model": "gpt-6.2-sol", "modelSource": "catalog", "effort": "max"}})
     );
     assert_eq!(harnesses["harnesses"]["claude"]["start"].get("effortUnfit"), None);
     let events = app
@@ -499,4 +502,62 @@ async fn a_catalog_default_the_harness_does_not_offer_is_not_used() {
         Some(&("model".to_owned(), "claude-opus-5-5".to_owned()))
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn codex_service_tier_applies_after_model_and_explicit_pick_wins() {
+    let (dir, calls) =
+        home_with_harness_config("service-tier", Some("service_tier = 'fast'\n"), None);
+    let daemon = hub(&dir);
+    let mut app = client(&daemon);
+    app.new_chat("codex").await;
+    assert_eq!(take_calls(&calls).last(), Some(&("service_tier".into(), "fast".into())));
+    app.call(
+        "session/new",
+        json!({"cwd": std::env::temp_dir(), "mcpServers": [],
+               "_meta":{"acpmux":{"harness":"codex","serviceTier":"default"}}}),
+    )
+    .await;
+    assert_eq!(take_calls(&calls).last(), Some(&("service_tier".into(), "default".into())));
+    app.new_chat("claude").await;
+    assert!(take_calls(&calls).iter().all(|(key, _)| key != "service_tier"));
+}
+
+#[tokio::test]
+async fn portable_speed_uses_the_running_options_for_create_and_live_changes() {
+    for (id, on, off) in [("fast-mode", "on", "off"), ("fast", "true", "false")] {
+        let options = json!([{"id":id,"type":"select","currentValue":off,
+            "options":[{"value":off},{"value":on}]}]);
+        let (dir, calls) =
+            home_with(id, json!({"FAKE_SPEED_OPTIONS":options.to_string()}), json!({}));
+        let daemon = hub(&dir);
+        let mut cli = client_as(&daemon, Origin::Local);
+        let chat = cli
+            .call(
+                "session/new",
+                json!({"cwd":std::env::temp_dir(),"mcpServers":[],
+            "_meta":{"acpmux":{"harness":"claude","serviceTier":"fast"}}}),
+            )
+            .await;
+        assert_eq!(take_calls(&calls).last(), Some(&(id.into(), on.into())));
+        cli.call(
+            "session/set_config_option",
+            json!({"sessionId":chat["sessionId"],
+            "configId":"service_tier","value":"default"}),
+        )
+        .await;
+        assert_eq!(take_calls(&calls), vec![(id.into(), off.into())]);
+    }
+}
+
+#[tokio::test]
+async fn portable_speed_reads_claude_fast_mode() {
+    let options = json!([{"id":"fast-mode","options":[{"value":"off"},{"value":"on"}]}]);
+    let (dir, calls) =
+        home_with("claude-fast", json!({"FAKE_SPEED_OPTIONS":options.to_string()}), json!({}));
+    std::fs::create_dir_all(dir.join("claude-home")).unwrap();
+    std::fs::write(dir.join("claude-home/settings.json"), r#"{"fastMode":true}"#).unwrap();
+    let daemon = hub(&dir);
+    client(&daemon).new_chat("claude").await;
+    assert_eq!(take_calls(&calls).last(), Some(&("fast-mode".into(), "on".into())));
 }

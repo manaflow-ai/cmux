@@ -9,7 +9,6 @@ use std::io::Write as _;
 use serde_json::{Value, json};
 
 use super::backend::Owner;
-use super::link::new_message_id;
 use super::script::Request;
 use super::{Session, render};
 
@@ -219,7 +218,7 @@ pub(super) fn schedule(
         return Err((2, text().no_wait.into()));
     }
     let send_at_ms = parse_when(when, now_ms()).map_err(|error| (2, error))?;
-    let key = new_message_id();
+    let (key, parts) = session.outgoing(parts);
     let mut send = json!({"kind": "message.send", "client_msg_id": key, "parts": parts});
     if let Some(reply_to) = reply_to {
         send["reply_to"] = reply_to;

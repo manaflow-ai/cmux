@@ -42,6 +42,12 @@ import Testing
         withStockChrome {
             SettingsApplier.applyPlacement(snapshot([:]), to: DesignSettings.shared)
             #expect(DesignSettings.shared.cornerFlush == nil)
+            // An empty file is also the default chrome, flat (Leo 2026-11-07: "by default, just simply show the
+            // dividers"), which the default corner does not fit: edge to edge, no flush.
+            #expect(DesignSettings.shared.chromeStyle == ChromeStyleSetting.fallback)
+            #expect(CornerFlush.current == .off)
+            // Over the stock rounded shell the default is flush, and not a pick.
+            DesignSettings.shared.chromeStyle = .shell
             #expect(CornerFlush.current == .flush)
             #expect(!CornerFlush.isChosen)
         }

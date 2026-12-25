@@ -178,7 +178,11 @@ fn decode_index(bytes: &[u8], stamp: &Stamp) -> Option<(u64, Vec<TurnEntry>)> {
     if reserved != 0 || seal != header_seal((dev, ino, born_ns), covered, count) {
         return None;
     }
-    if stamp.id.2 == 0 || born_ns == 0 || (dev, ino, born_ns) != stamp.id || covered > stamp.len {
+    if stamp.id.2 == 0
+        || born_ns == 0
+        || !stamp.matches_file_id((dev, ino, born_ns))
+        || covered > stamp.len
+    {
         return None;
     }
     let count_usize = usize::try_from(count).ok()?;
@@ -727,17 +731,24 @@ impl LocalStore {
             if first_seq >= before {
                 return Ok(());
             }
+            let session_dir = self.dir(id);
             if first_seq > after && may_match.is_none_or(|f| f(text)) {
-                let Ok(rec) = parse_record(text) else {
-                    return self.scan_lines(id, after, false, may_match, &mut |rec| {
-                        rec.seq < before && visit(rec)
-                    });
+                let rec = match blob_offload::parse_record_hydrated(&session_dir, text, None) {
+                    blob_offload::ParsedLine::Ok(rec) => rec,
+                    blob_offload::ParsedLine::MalformedJson(_) => {
+                        return self.scan_lines(id, after, false, may_match, &mut |rec| {
+                            rec.seq < before && visit(rec)
+                        });
+                    }
+                    blob_offload::ParsedLine::HydrateErr(e) => return Err(e),
                 };
                 if rec.seq > after && (rec.seq >= before || !visit(rec)) {
                     return Ok(());
                 }
             }
         }
+        let session_dir = self.dir(id);
+        let mut cache = blob_offload::BlobReadCache::default();
         let mut drain_reader =
             |r: &mut BufReader<super::cold_segments::SegmentFile>| -> Result<bool> {
                 loop {
@@ -763,8 +774,14 @@ impl LocalStore {
                     if may_match.is_some_and(|f| !f(text)) {
                         continue;
                     }
-                    let Ok(rec) = parse_record(text) else {
-                        continue;
+                    let rec = match blob_offload::parse_record_hydrated(
+                        &session_dir,
+                        text,
+                        Some(&mut cache),
+                    ) {
+                        blob_offload::ParsedLine::Ok(rec) => rec,
+                        blob_offload::ParsedLine::MalformedJson(_) => continue,
+                        blob_offload::ParsedLine::HydrateErr(e) => return Err(e),
                     };
                     if rec.seq >= before {
                         return Ok(false);

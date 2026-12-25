@@ -6,6 +6,7 @@ import CmuxNextDaemonService
 import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextTerminal
+import struct CmuxNextBrowser.TerminalCommitLink
 import struct CmuxNextBrowser.TerminalLinkResolver
 import enum CmuxNextBrowser.TerminalLinkTarget
 
@@ -58,7 +59,6 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
     func linkMenu(_ session: TerminalSession, text: String? = nil, services: AppServices) -> (rows: [LinkMenuRow], items: [NSMenuItem]) {
         let target = target(of: session, in: services)
         let canOpenLocalFiles = allowsLocalFiles(session, services: services)
-        // main-actor-ok: UI: AppKit asks for the right-click NSMenu synchronously; one path's few stat calls, as the click does.
         switch (text ?? session.model.hoveredLink).flatMap({ TerminalLinkResolver().resolve($0, cwd: cwd(of: session), allowsLocalFiles: canOpenLocalFiles) }) {
         case .url(let link)?:
             let menu = LinkMenu { [weak services] url in
@@ -165,7 +165,9 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
         // text may name there is underlined, and the click asks the machine (``openMachineLink``).
         if let services, fileMachine(session, services: services) != nil {
             return { text, cwd in
-                !TerminalLinkResolver().remoteCandidates(text, cwd: cwd ?? start).isEmpty
+                // A hash names a commit of that machine's repository, which this Mac cannot read.
+                guard !TerminalCommitLink.isHash(TerminalLinkResolver().trim(text)) else { return false }
+                return !TerminalLinkResolver().remoteCandidates(text, cwd: cwd ?? start).isEmpty
                     || TerminalLinkResolver().resolve(text, cwd: nil, allowsLocalFiles: false) != nil
             }
         }

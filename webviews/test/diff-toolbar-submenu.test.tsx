@@ -210,12 +210,44 @@ test("ViewMenuSubmenu sets bridge attributes, survives brief leave, and closes i
   expect(anchor.hasAttribute("data-submenu-open")).toBe(false);
 });
 
-test("styles.css defines unclipped hover bridges spanning the 4px gap on both submenu sides", () => {
+test("styles.css defines unclipped hover bridges overlapping both submenu edges", () => {
   const css = fs.readFileSync(path.resolve(import.meta.dir, "../src/styles.css"), "utf8");
-  expect(css).toMatch(
-    /\.toolbar-submenu-anchor\[data-submenu-open\]::after\s*\{[^}]*left:\s*100%;[^}]*width:\s*10px;/s,
-  );
-  expect(css).toMatch(
-    /\.toolbar-submenu-anchor\[data-submenu-open\]\[data-submenu-side="left"\]::after\s*\{[^}]*right:\s*100%;/s,
-  );
+  const rule = (selector: string): string => {
+    const escaped = selector.replace(/[.*+?^$\u007b\u007d()|[\]\\]/g, "\\$&");
+    const match = css.match(new RegExp("(?:^|\\n)" + escaped + "\\s*\\{([^}]*)\\}"));
+    if (!match) throw new Error("Missing rule: " + selector);
+    return match[1]!;
+  };
+  const property = (body: string, name: string): string => {
+    const match = body.match(new RegExp("(?:^|;)\\s*" + name + ":\\s*([^;]+);"));
+    if (!match) throw new Error("Missing property: " + name);
+    return match[1]!.trim();
+  };
+  const pixels = (value: string): number => {
+    const match = value.match(/^(\d+(?:\.\d+)?)px$/);
+    if (!match) throw new Error("Expected pixel length: " + value);
+    return Number(match[1]);
+  };
+  const gap = (value: string): number => {
+    const match = value.match(/^calc\(100%\s*\+\s*(\d+(?:\.\d+)?)px\)$/);
+    if (!match) throw new Error("Expected submenu offset: " + value);
+    return Number(match[1]);
+  };
+
+  const anchor = rule(".toolbar-submenu-anchor");
+  const bridge = rule(".toolbar-submenu-anchor[data-submenu-open]::after");
+  const leftBridge = rule('.toolbar-submenu-anchor[data-submenu-open][data-submenu-side="left"]::after');
+  const rightMenu = rule(".toolbar-submenu");
+  const leftMenu = rule(".options-submenu");
+
+  expect(property(anchor, "position")).toBe("relative");
+  expect(property(bridge, "position")).toBe("absolute");
+  expect(property(bridge, "left")).toBe("100%");
+  expect(property(leftBridge, "left")).toBe("auto");
+  expect(property(leftBridge, "right")).toBe("100%");
+  expect(property(leftMenu, "left")).toBe("auto");
+  // The bridge must cover the full gap and overlap the flyout. Its exact width is not the contract.
+  const width = pixels(property(bridge, "width"));
+  expect(width).toBeGreaterThan(gap(property(rightMenu, "left")));
+  expect(width).toBeGreaterThan(gap(property(leftMenu, "right")));
 });

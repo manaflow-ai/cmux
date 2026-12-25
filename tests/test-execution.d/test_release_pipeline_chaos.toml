@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_release_pipeline_chaos.py"
+lane = "linux-guard"

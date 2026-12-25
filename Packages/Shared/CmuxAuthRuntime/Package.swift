@@ -51,7 +51,9 @@ let package = Package(
 
 #if os(Linux)
 // Apple SDKs provide SQLite3 directly. The Linux package lane supplies the
-// system module and installs its development headers in CI.
+// system module and installs its development headers in CI. CryptoKit is
+// Apple-only: a build for Linux takes the same API from swift-crypto
+// (`import Crypto`), at the version Package.resolved already pins.
 if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
     package.targets.append(
         .systemLibrary(
@@ -61,5 +63,9 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
         )
     )
     package.targets.first { $0.name == "CmuxAuthRuntime" }?.dependencies.append("SQLite3")
+    package.dependencies.append(.package(url: "https://github.com/apple/swift-crypto.git", exact: "3.15.1"))
+    package.targets.first { $0.name == "CmuxAuthRuntime" }?.dependencies.append(
+        .product(name: "Crypto", package: "swift-crypto")
+    )
 }
 #endif

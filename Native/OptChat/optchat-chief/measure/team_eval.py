@@ -979,10 +979,12 @@ def run_lossy(opts):
             uuids[pid] = str(uuid.uuid4())
             line = {"type": "user", "uuid": uuids[pid],
                     "message": {"role": "user", "content": [{"type": "text", "text": text}]}}
-            proc.stdin.write(json.dumps(line) + "\n")
-            proc.stdin.flush()
+            # Record eval.sent before writing to stdin so reader() cannot append
+            # the reply/result ahead of eval.sent and stall the idle check.
             with lock:
                 events.append((now_ms(), {"type": "eval.sent", "key": key, "text": text}))
+            proc.stdin.write(json.dumps(line) + "\n")
+            proc.stdin.flush()
 
         meter = LiveMeter([os.path.join(os.environ["HOME"], ".claude"), extra.get("CLAUDE_CONFIG_DIR")])
         sent = {}

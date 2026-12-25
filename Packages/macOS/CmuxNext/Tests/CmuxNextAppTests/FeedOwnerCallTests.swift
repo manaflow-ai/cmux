@@ -45,6 +45,21 @@ import Testing
         #expect((sent["params"] as? [String: Any])?["limit"] as? Int == 5)
     }
 
+    /// RFD 0226: a call made on main (the team publish) runs the daemon call and reply decoding off main, and
+    /// gives back the body read.
+    @MainActor @Test func aCallFromMainRunsTransportAndReplyDecodingOffMain() async throws {
+        let onMain = Seen()
+        let owner = FeedOwnerCall(baseURL: URL(string: "https://owner.standin.invalid") ?? URL(fileURLWithPath: "/"),
+                                  credential: { "install-token" }, configuration: .unavailable, machineIO: nil) { _, _ in
+            onMain.add(["main": pthread_main_np() != 0])
+            return Data((#"{"ok":true,"body":{"status":200,"reply":{"ok":true,"value":{"n":1}}}}"# + "\n").utf8)
+        }
+        let result = try await owner.call(.ops, ["op": "team.cloud.session.publish"])
+        #expect(result.status == 200)
+        #expect(result.body?["ok"] as? Bool == true)
+        #expect(onMain.all.map { $0["main"] as? Bool } == [false])
+    }
+
     @Test func theFeedsPathsAreTheTwoRoutes() {
         #expect(FeedOwnerCall.Route(path: "v1/ops") == .ops)
         #expect(FeedOwnerCall.Route(path: "/v1/read") == .read)
@@ -63,9 +78,9 @@ import Testing
         }
 
         let spent = call(Seen(), answer: #"{"ok":true,"body":{"status":401,"reply":null}}"#)
-        let unauthorized = try await spent.send(.ops, ["op": "feed.adopt"])
+        let unauthorized = try await spent.call(.ops, ["op": "feed.adopt"])
         #expect(unauthorized.status == 401 && unauthorized.body == nil)
-        #expect(throws: FeedServiceError.self) { try FeedOwnerCall.read(unauthorized) }
+        #expect(throws: FeedServiceError.self) { try FeedOwnerCall.read(unauthorized.body) }
     }
 
     @Test func noCredentialIsSignedOutAndNothingRuns() async {

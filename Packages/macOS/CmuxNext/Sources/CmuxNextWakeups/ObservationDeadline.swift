@@ -59,9 +59,15 @@ public final class ObservationDeadline {
                 continuation.resume()
                 return
             }
+            let (done, stream) = ObservationStream.current(condition)
+            guard !done else {
+                finish()
+                continuation.resume()
+                return
+            }
             // task-owner: this wait (cancelled and released when leaving `.waiting` in finish); event-driven (Observation)
             let watch = Task { @MainActor [weak self] in
-                for await done in ObservationStream(condition) where done { break }
+                for await done in stream where done { break }
                 self?.finish()
             }
             phase = .waiting(continuation, watch: watch)

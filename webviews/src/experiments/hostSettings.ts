@@ -23,6 +23,7 @@ export const SETTING_ARMS: Readonly<Record<string, SettingArmEntry>> = {
   composerHatGroups: { experiment: "subagent-tray-fold-head", arm: "crown" },
   forumCallCard: { experiment: "forum-call-card", arm: "card" },
   jumpUp: { experiment: "jump-up", arm: "on" },
+  fileLanguageIcons: { experiment: "file-kind-icon", arm: "lang-brand" },
 };
 
 /**

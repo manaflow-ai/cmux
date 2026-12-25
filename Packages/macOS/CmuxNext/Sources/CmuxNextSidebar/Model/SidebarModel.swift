@@ -52,6 +52,7 @@ public final class SidebarModel {
     /// The settled chats of `contentRevision` (`settledChats()`): one Rust call per change of the rows, not per layout.
     @ObservationIgnored var settleCache: (revision: UInt64, settled: Set<WorkspaceID>)?
     @ObservationIgnored var parentTitlesCache: (revision: UInt64, parents: [WorkspaceID: WorkspaceID], titles: [WorkspaceID: String])? // `parentTitles(_:)`
+    @ObservationIgnored var modelCaches = SidebarModelCaches()
     /// Each row's base content, and Rust's fold and machine-mark replies, across layout passes (``RowContentCache``,
     /// ``RustReplyCache``): a relayout for one row remakes only that row and asks Rust only for its list.
     let rowContents = RowContentCache()
@@ -211,28 +212,16 @@ public final class SidebarModel {
         set { selectedItem = newValue.map(SidebarItem.workspace) }
     }
     /// Profiles in order (the bar at the bottom center). The bar hides while there is at most one.
-    public var profiles: [SidebarProfile] = []
-    /// The profile this window shows.
+    public var profiles: [SidebarProfile] = [] { didSet { if profiles != oldValue { modelCaches.profilesRevision &+= 1 } } }
     public var activeProfileID: ProfileKey?
-    /// The section layout to draw (plans/cmux-next/sidebar-sections.md): the App fills it with the store's document
-    /// plus pending intents. A whole read wakes on every document batch (its revision moves): read ``layoutRefs``.
-    public var layout: SidebarLayoutDocument = .defaults { didSet { layoutRefs.note(layout) } }
-    /// Whether `layout` holds an item of a ref, one observed cell per ref read (Chief, Home): a batch that places no such item wakes no reader.
+    public var layout: SidebarLayoutDocument = .defaults {
+        didSet { layoutRefs.note(layout); if layout != oldValue { modelCaches.layoutRevision &+= 1; if profileAvatar != nil { modelCaches.itemInfoRevision &+= 1; modelCaches.resolvedItemInfo = nil } } }
+    }
     @ObservationIgnored public let layoutRefs = SidebarLayoutRefs()
-    /// References hidden from list rows after the document arranges machine and group items.
     @ObservationIgnored public var hiddenItemRefs: Set<LayoutItemRef> = []
-    /// How layout items draw, by item id. Built-ins without an entry draw
-    /// their own title and symbol.
-    public var itemInfo: [LayoutItemID: SidebarItemInfo] = [:]
-    /// Client-only items above the top band's sections (the What's New item
-    /// after an update). Never in `layout`: they cannot be moved, edited or
-    /// hidden, and activate like any item (`SidebarIntent.activateItem`).
-    /// An item with an anchor (`SidebarTransientItem.after`) draws right after it instead
-    /// (`placingTransientItems`): the Channels entry after Home.
-    public var transientTopItems: [SidebarTransientItem] = []
-    /// The current profile's avatar: the account item draws it as the
-    /// profile control (`resolvedItemInfo`; SIDEBAR-FOOTER-AND-SPACE-MENU amendment 2).
-    public var profileAvatar: SidebarAvatar?
+    public var itemInfo: [LayoutItemID: SidebarItemInfo] = [:] { didSet { if itemInfo != oldValue { modelCaches.itemInfoRevision &+= 1; modelCaches.resolvedItemInfo = nil } } }
+    public var transientTopItems: [SidebarTransientItem] = [] { didSet { if transientTopItems != oldValue { modelCaches.transientTopItemsRevision &+= 1 } } }
+    public var profileAvatar: SidebarAvatar? { didSet { if profileAvatar != oldValue { modelCaches.itemInfoRevision &+= 1; modelCaches.resolvedItemInfo = nil } } }
     /// Apps whose sections and items draw nothing (installed but hidden or
     /// disabled, D55); the App fills it from its one presence rule
     /// (`AppsService.presence`). The layout keeps their places.
@@ -393,11 +382,11 @@ public final class SidebarModel {
 
     public var isFiltering: Bool { filterMatches != nil }
 
-    /// Drag and keyboard reorder are off while the drawn order is not the
-    /// model's: filtering, or grouping by folder. On the sidebar document a
-    /// drag moves next to the row it is dropped by (an anchor), so it also
-    /// works while filtering.
-    public var locksReorder: Bool { (isFiltering && docDrag == nil) || grouping.isGrouped }
+    /// Drag and keyboard reorder are off while filtering, grouping, or onboarding-locked.
+    public var locksReorder: Bool { isOnboardingLocked || (isFiltering && docDrag == nil) || grouping.isGrouped }
+    /// When true (the featured window during onboarding), only plain workspace switching is allowed.
+    @ObservationIgnored public var isOnboardingLocked = false { didSet { if oldValue != isOnboardingLocked { onOnboardingLockChange?() } } }
+    @ObservationIgnored public var onOnboardingLockChange: (() -> Void)?
     /// The sidebar document's drag half (sidebar-v2 S5), set by the App
     /// while the document is active.
     @ObservationIgnored public var docDrag: SidebarDocDrag? {
@@ -483,10 +472,15 @@ public final class SidebarModel {
 
     /// Emits an intent to `onIntent`, or applies it locally when unset.
     public func send(_ intent: SidebarIntent) {
-        guard let onIntent else { return apply(intent) }
+        guard let onIntent else {
+            if intent.marksNewWorkspaceUserIntent { noteUserIntent() }
+            return apply(intent)
+        }
         // A remote group (`SidebarSection.wrappedAsHostGroup`) is no document group: its daemon takes the machine's.
         let end = { [sections] (machine: MachineID) in sections.first { $0.id == .machine(machine) }?.documentNodeCount ?? 0 }
-        if let resolved = intent.resolvingHostGroup(end: end) { onIntent(resolved) }
+        guard let resolved = intent.resolvingHostGroup(end: end) else { return }
+        if resolved.marksNewWorkspaceUserIntent { noteUserIntent() }
+        onIntent(resolved)
     }
 
     /// Applies an intent to local state. Call from `onIntent` for optimistic
@@ -658,6 +652,7 @@ public final class SidebarModel {
         var patched: [SidebarWorkspace] = []
         var previousPatches: [SidebarNeedsYou.RowPatch] = []
         var writes: [(SidebarRowIndex.Path, SidebarWorkspace)] = []
+        var titlesChanged = false
         for var row in rows {
             let paths = index.paths(of: row.id)
             guard let path = paths.first else { continue }
@@ -672,6 +667,7 @@ public final class SidebarModel {
             // the header's place, or a header over a member row (`SidebarLayout+SoleMember`).
             // Each listed copy against its own title (a workspace may be listed twice).
             guard !paths.contains(where: { renamesSoleMember(at: $0, to: row.title) }) else { return false }
+            if old.title != row.title { titlesChanged = true }
             for path in paths {
                 // Each listed copy keeps its own row state (a saved stale row beside the live one).
                 var copy = row
@@ -683,7 +679,12 @@ public final class SidebarModel {
         }
         let before = contentRevision
         for (path, row) in writes { SidebarRowIndex.set(row, at: path, in: &storedSections) }
-        if !writes.isEmpty { carryRowRemoval(from: before, in: storedSections) }
+        if !writes.isEmpty {
+            carryRowRemoval(from: before, in: storedSections)
+            // Keep parentTitles and settle caches warm across non-title / non-settling patches.
+            if !titlesChanged, parentTitlesCache?.revision == before { parentTitlesCache?.revision = contentRevision }
+            if settlesFinished, settleCache?.revision == before { settleCache?.revision = contentRevision }
+        }
         for row in rows { sourceRowPatches[row.id] = row }
         if !patched.isEmpty {
             onRowsPatched?(patched)
@@ -822,25 +823,7 @@ public final class SidebarModel {
     func listOptions() -> SidebarLayoutOptions {
         var o = rowOptions()
         o.activeWorkspaceID = activeWorkspaceID
-        o.workspaceRow = workspaceRow
-        o.expanded = expanded
-        o.detailedStatus = detailedStatus
-        o.showsTimestamps = showsTimestamps
-        (o.showsColors, o.colorIndicator) = (showsColors, colorIndicator)
-        o.flattensMachines = !groupsByComputer
-        let listed = sections.compactMap(\.machine)
-        if let machines = RustSidebarModel.listMachines(listed, cache: machineMarks, attention: { Strings.attentionStatus($0) != nil },
-                                                         groupsByComputer: groupsByComputer, showsLocalMachine: showsLocalMachine) {
-            for at in machines.statusLabelsAt where listed.indices.contains(at) {
-                o.machineStatusLabels[listed[at].id] = Strings.attentionStatus(listed[at].status)
-            }
-            o.cloudMachines = Set(machines.cloud.map { MachineID($0) })
-            for at in machines.markedAt where listed.indices.contains(at) { o.machines[listed[at].id] = listed[at] }
-        }
-        // Relative times (`2h`) count from this minute; otherwise the start of today, so options stay equal all day.
-        o.relativeTimes = showsTimestamps && relativeTimestamps
-        o.now = o.relativeTimes ? Date(timeIntervalSince1970: (Date().timeIntervalSince1970 / 60).rounded(.down) * 60)
-            : Calendar.current.startOfDay(for: Date())
+        SidebarRowPatchOptions.applyPresentation(from: self, to: &o)
         o.hidesWorkspaces = hidesWorkspaces
         if listsArchived { (o.archiveSection, o.foldsArchived) = (false, false) }
         return o

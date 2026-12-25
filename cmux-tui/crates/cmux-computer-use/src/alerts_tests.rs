@@ -269,3 +269,59 @@ fn the_screen_recording_warning_as_a_fleet_mini_showed_it() {
         assert_eq!(check(&a, refused).unwrap_err().code, CODE_BUTTON, "{refused}");
     }
 }
+
+fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
+    Rect { x, y, width, height }
+}
+
+/// Seven on-screen UserNotificationCenter windows of
+/// one pid, each a 410 x 358 padding layer accessibility does not list, and
+/// seven 260 x 208 alerts inside them that it does: each padding row reads
+/// its own alert, none twice.
+#[test]
+fn a_padded_alert_reads_in_its_sibling_window_once_each() {
+    let outer = rect(1451.0, 172.0, 410.0, 358.0);
+    let alert = Some(rect(1526.0, 247.0, 260.0, 208.0));
+    let windows = [(Some(5), alert), (Some(6), alert), (Some(7), Some(rect(0.0, 0.0, 30.0, 30.0)))];
+    let mut claimed: HashSet<u32> = [100, 101].into();
+    assert_eq!(holder(100, &outer, &windows, &claimed, |_| true), Holder::Sibling(0));
+    claimed.insert(5);
+    assert_eq!(holder(101, &outer, &windows, &claimed, |_| true), Holder::Sibling(1));
+    claimed.insert(6);
+    assert_eq!(holder(102, &outer, &windows, &claimed, |_| true), Holder::Padding);
+}
+
+#[test]
+fn a_listed_window_reads_itself() {
+    let outer = rect(0.0, 0.0, 400.0, 300.0);
+    let windows = [(Some(9), Some(rect(10.0, 10.0, 100.0, 100.0))), (Some(42), Some(outer))];
+    assert_eq!(holder(42, &outer, &windows, &HashSet::new(), |_| true), Holder::Own(1));
+}
+
+/// The alert (an on-screen window of its own)
+/// read in its row, and its padding layer read as one more alert with no
+/// text. The padding is no alert.
+#[test]
+fn the_padding_of_an_alert_read_in_its_own_row_is_no_alert() {
+    let outer = rect(1451.0, 172.0, 410.0, 498.0);
+    let windows = [(Some(18383), Some(rect(1526.0, 247.0, 260.0, 348.0)))];
+    let claimed: HashSet<u32> = [18383, 18384].into();
+    assert_eq!(holder(18384, &outer, &windows, &claimed, |_| true), Holder::Padding);
+}
+
+#[test]
+fn nothing_readable_inside_stays_unlisted() {
+    let outer = rect(0.0, 0.0, 400.0, 300.0);
+    let windows = [
+        (Some(1), Some(rect(10.0, 10.0, 100.0, 100.0))),
+        (Some(2), Some(rect(390.0, 10.0, 100.0, 100.0))),
+        (None, Some(rect(20.0, 20.0, 50.0, 50.0))),
+    ];
+    assert_eq!(holder(3, &outer, &windows, &HashSet::new(), |_| false), Holder::Unlisted);
+    let mut asked = Vec::new();
+    holder(3, &outer, &windows, &HashSet::new(), |i| {
+        asked.push(i);
+        false
+    });
+    assert_eq!(asked, [0], "only a window inside the padding, with an id, is read");
+}

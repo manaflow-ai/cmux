@@ -20,28 +20,40 @@
 //! allocation.
 
 pub mod auth;
+#[cfg(feature = "client")]
 pub mod decode;
 pub mod demo;
 pub mod endpoint;
 mod error;
+#[cfg(feature = "client")]
 pub mod framebuffer;
+#[cfg(feature = "client")]
 pub mod handshake;
 pub mod json;
 pub mod keysym;
+#[cfg(feature = "client")]
 pub mod message;
+#[cfg(feature = "client")]
 mod paste;
 pub mod pixel;
 pub mod reconnect;
 pub mod rules;
+#[cfg(feature = "client")]
 mod session;
+#[cfg(feature = "client")]
 pub mod transport;
+#[cfg(feature = "client")]
 mod wire;
 
 pub use auth::Credentials;
+#[cfg(feature = "client")]
 pub use decode::Cursor;
 pub use endpoint::Endpoint;
 pub use error::{Result, VncError};
+#[cfg(feature = "client")]
 pub use framebuffer::{Framebuffer, Rect};
 pub use reconnect::Backoff;
+#[cfg(feature = "client")]
 pub use session::{Event, Input, Session, SessionOptions, Update};
+#[cfg(feature = "client")]
 pub use transport::{Closer, ProxyStderr, Transport};

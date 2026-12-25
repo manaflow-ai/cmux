@@ -22,7 +22,8 @@ export function webURL(src: string): URL | undefined {
 export function isRemoteMedia(src: string): boolean {
   const url = webURL(src);
   if (!url) return false;
-  const attachment = url.hostname === "github.com" && !url.port && !url.search && !url.hash && ATTACHMENT.test(url.pathname);
+  const attachment =
+    url.hostname === "github.com" && !url.port && !url.search && !url.hash && ATTACHMENT.test(url.pathname);
   return attachment || mediaKind(url.pathname) !== undefined;
 }
 
@@ -33,7 +34,9 @@ export function isRemoteMedia(src: string): boolean {
 export function loadsMediaWithoutClick(src: string, policy: ReplyPolicy): boolean {
   const sources = policy.clickFreeMediaSources;
   if (policy.remoteImages !== "click" || !Array.isArray(sources) || !isRemoteMedia(src)) return false;
-  return sources.some((prefix) => typeof prefix === "string" && prefix.startsWith("https://") && src.startsWith(prefix));
+  return sources.some(
+    (prefix) => typeof prefix === "string" && prefix.startsWith("https://") && src.startsWith(prefix),
+  );
 }
 
 /// The host request that opens `source` in a tab, as a link to it would open: a web video
@@ -85,22 +88,70 @@ export async function loadPlayableMediaOutcome(
 ): Promise<{ src?: string; declined?: boolean }> {
   const web = webURL(source) !== undefined;
   const known = web ? webGranted.get(source) : undefined;
-  if (known) return { src: known };
+  if (known) {
+    if (!auto) autoWebGranted.delete(source);
+    else touchWebGranted(source);
+    return { src: known };
+  }
   const asked = web && auto;
-  const { reply, code } = await callChipHostWithCode("media.load", asked ? { src: source, auto: true } : { src: source });
+  const { reply, code } = await callChipHostWithCode(
+    "media.load",
+    asked ? { src: source, auto: true } : { src: source },
+  );
   const url = (reply as { src?: unknown } | undefined)?.src;
   // The gallery's fixture answers a data URL; the page's CSP plays only its own media URLs, on the
   // pane's own host or the shared page host (`cmux-page://cmux.agent/__media/`).
-  if (typeof url !== "string" || !GRANTED_MEDIA.test(url)) return { declined: asked && code !== undefined && NEEDS_CLICK.has(code) };
-  if (web) webGranted.set(source, url);
+  if (typeof url !== "string" || !GRANTED_MEDIA.test(url))
+    return { declined: asked && code !== undefined && NEEDS_CLICK.has(code) };
+  if (web) rememberWebGranted(source, url, auto);
   return { src: url };
 }
 
 /// A URL the host grants: a `__media/` path on one of the agent page's two origins, or the gallery's data URL.
 const GRANTED_MEDIA = /^(cmux-agent:\/\/pane\/__media\/|cmux-page:\/\/cmux\.agent\/__media\/|data:(video|audio)\/)/;
 
+/// Most auto-loaded (click-free) web media URLs kept across remounts in O(1) LRU order.
+/// Click-loaded grants are kept so a user never has to click Load a second time on remount.
+export const MAX_WEB_GRANTED_MEDIA = 128;
+
 /// The host's copy of each web link already fetched, so a remount plays it without Load again.
 export const webGranted = new Map<string, string>();
+/// Auto-loaded (click-free, re-fetchable) entries in LRU order (oldest first).
+const autoWebGranted = new Set<string>();
+
+function rememberWebGranted(source: string, url: string, auto: boolean): void {
+  webGranted.set(source, url);
+  autoWebGranted.delete(source);
+  if (!auto) return;
+  autoWebGranted.add(source);
+  while (autoWebGranted.size > MAX_WEB_GRANTED_MEDIA) {
+    const oldest = autoWebGranted.values().next().value!;
+    autoWebGranted.delete(oldest);
+    webGranted.delete(oldest);
+  }
+}
+
+/// Refreshes LRU recency when a mounted media tile reuses a cached auto-loaded grant.
+export function touchWebGranted(source: string): void {
+  if (!autoWebGranted.has(source)) return;
+  if (!webGranted.has(source)) {
+    autoWebGranted.delete(source);
+    return;
+  }
+  autoWebGranted.delete(source);
+  autoWebGranted.add(source);
+}
+
+/// Drops a granted web media entry when playback fails or is invalidated.
+export function forgetWebGranted(source: string): void {
+  autoWebGranted.delete(source);
+  webGranted.delete(source);
+}
+
+export function resetWebGrantedForTest(): void {
+  autoWebGranted.clear();
+  webGranted.clear();
+}
 
 /// How long a player may wait for data with nothing to show before it counts as failed: the native
 /// player's spinner never turns forever over a file that never streams (a granted URL whose ranges

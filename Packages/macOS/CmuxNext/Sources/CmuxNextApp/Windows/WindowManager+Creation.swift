@@ -68,7 +68,10 @@ extension WindowManager {
     /// Dock click, Show cmux, an open of the running app (a launcher, `open -a`, a hand-off): a window it has comes forward, else the
     /// last closed one, else one new window, never a second while it opens (Leo 2026-11-11: "double clicking from [a launcher], caused this").
     func reopenOrCreateWindow() {
-        if let shown = active { if NSApp.isHidden { NSApp.unhide(nil) }; return bringToFront(shown) }
+        if let shown = active {
+            if NSApp.isHidden { NSApp.unhide(nil) }
+            return bringToFront(shown, intent: .reopen)
+        }
         guard !reopenClosedWindow(), !reopenCreating else { return }
         reopenCreating = true; Task { _ = await createWorkspace(into: UUID().uuidString.lowercased(), newTabPage: true); reopenCreating = false }
     }

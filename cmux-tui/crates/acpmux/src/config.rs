@@ -11,7 +11,7 @@ static HOME_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 mod harness_profiles;
 pub use harness_profiles::{
     DeclaredModel, HarnessKind, HarnessProfile, PermissionPolicy, SessionDefaults, TurnCut,
-    base_agent, derive_family, name_agent, store_family, turn_cut,
+    base_agent, canonical_antigravity_agent, derive_family, name_agent, store_family, turn_cut,
 };
 
 // The opt-in `acpmux.v2` surfaces (`config/v2_surfaces.rs`).
@@ -1338,17 +1338,17 @@ pub struct Config {
     /// mark (`peer_wanted.rs` WAKE_ENV), as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer_wake: Option<PeerWake>,
-    /// The read replica and write journal for paused machines (`crate::write_journal`). Off
-    /// unless `writeJournal.enabled` is true; off changes nothing.
+    /// Read replica / write journal for paused machines (`crate::write_journal`, off by default).
     #[serde(default, skip_serializing_if = "WriteJournalConfig::is_default")]
     pub write_journal: WriteJournalConfig,
     #[serde(default, alias = "defaultAgent")]
     pub default_harness: Option<String>,
-    /// User and project cmux-added context shown in the Context viewer and captured for new sessions.
+    /// Default target for `acpmux new|run|exec` when `--machine`/`--stay` is omitted (`cli/place.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_machine: Option<String>,
     #[serde(default, skip_serializing_if = "ContextOverrides::is_empty")]
     pub context_overrides: ContextOverrides,
-    /// More login-shell variables agents get, beyond the allow-list
-    /// (`login_env::allowed`): exact names or `PREFIX_*`. Default empty.
+    /// Extra login-shell variables beyond `login_env::allowed` (exact or `PREFIX_*`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub login_env_allow: Vec<String>,
     /// Per-family (or per-profile) session defaults, keyed by family or
@@ -1467,7 +1467,7 @@ pub struct Config {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::hub::auto_resume::delays_from_config"
+        deserialize_with = "crate::hub_parts::auto_resume_delays::delays_from_config"
     )]
     pub auto_resume_delays_ms: Option<Vec<u64>>,
     /// `capacityFallbackAfter`: after this many capacity attempts on one cut prompt (HTTP 529,

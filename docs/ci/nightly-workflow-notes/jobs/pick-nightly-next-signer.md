@@ -7,3 +7,4 @@ nightly.yml carries one `# Why:` line per job, pointing here; each step's notes 
 - `hedge_host`: [hedge-host-steps-pick-outputs-hedge-host.md](../hedge-host-steps-pick-outputs-hedge-host.md)
 - step `Take a CI pool token over the routing App (pick-spare-token)`: [2026-11-26-pick-nightly-next-signer-1.md](../2026-11-26-pick-nightly-next-signer-1.md)
 - step `Take a CI pool token over the routing App (pick-spare-token)`, `env`: [2026-11-30-ci-pool-tokens.md](../2026-11-30-ci-pool-tokens.md)
+- step `Mint a live runner read token for the pick (pick-live-runners-token)`: [nightly-workflow-notes.md#note-56](../../nightly-workflow-notes.md#note-56)

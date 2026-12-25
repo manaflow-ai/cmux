@@ -13,13 +13,16 @@ The case-insensitive filesystem is simulated, so the test bites on Linux too.
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import io
 import json
+import multiprocessing
 import os
-import sys
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -277,6 +280,19 @@ class DroppedTargetCase(unittest.TestCase):
         with mock.patch("sys.stderr", new_callable=io.StringIO):
             self.assertEqual(self.graph.main(["--dump", str(stale)]), self.graph.REFUSED)
         self.assertFalse(self.path.exists())
+
+    def test_a_local_package_the_dump_lost_is_refused(self):
+        """The 2026-12-15 base autofix (3bb7b9f28d2) dumped fileSystem paths outside its checkout, so
+        local_packages dropped all 21 and every package change routed to no target."""
+        manifest = '.package(path: "../Shared/Kept"),\n// .package(path: "../Shared/Gone"),\n.package(path: "../Shared/Lost")'
+        self.assertEqual(self.graph.missing_packages({"packages": {"Kept": "Packages/Shared/Kept"}}, manifest), ["Lost"])
+        self.assertEqual(self.graph.missing_packages({"packages": {"Kept": "k", "Lost": "l"}}, manifest), [])
+
+    def test_the_committed_graph_keeps_every_declared_local_package(self):
+        package = ROOT / "Packages/macOS/CmuxNext"
+        graph = json.loads((package / "ci-target-graph.json").read_text(encoding="utf-8"))
+        manifest = (package / "Package.swift").read_text(encoding="utf-8")
+        self.assertEqual(self.graph.missing_packages(graph, manifest), [])
 
     def test_linux_only_ffi_is_not_required_in_apple_graph(self):
         manifest = '.binaryTarget(name: "CCmuxAppFFI")\n.systemLibrary(name: "CCmuxAppFFILinux")'
@@ -624,8 +640,95 @@ class PartitionReportCase(unittest.TestCase):
 
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+_FORK_RESULTS: dict[tuple[str, str], tuple[str, str] | None] = {}
+_FORK_CLASSES: dict[str, type[unittest.TestCase]] = {}
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(*classes: type[unittest.TestCase]) -> None:
+    if sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    items = []
+    for cls in classes:
+        _FORK_CLASSES[cls.__name__] = cls
+        for name, val in vars(cls).items():
+            if getattr(val, "_is_fork_case", False) and (cls.__name__, name) not in _FORK_RESULTS:
+                items.append((cls.__name__, name))
+    if len(items) < 2:
+        return
+    workers = min(len(items), _usable_cpus())
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    try:
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        return
+    try:
+        results = pool.map(_run_fork_case, items)
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class HistoryEditSetsCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        _run_cases_in_fork_pool(cls)
+
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -645,7 +748,7 @@ class HistoryEditSetsCase(unittest.TestCase):
         self.base = self.git("rev-parse", "HEAD").strip()
 
     def git(self, *args):
-        return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout
+        return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True, timeout=60).stdout
 
     def write(self, path, content):
         p = self.root / path
@@ -656,6 +759,7 @@ class HistoryEditSetsCase(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-qm", message)
 
+    @_fork_case
     def test_actual_git_history_groups_edits_and_reports_omissions(self):
         self.write(self.a, "a1")
         self.write(self.b, "b1")
@@ -678,6 +782,7 @@ class HistoryEditSetsCase(unittest.TestCase):
         self.assertEqual(stats["omitted_swift_path_occurrences"], 2)
         self.assertEqual(stats["omitted_non_swift_path_occurrences"], 1)
 
+    @_fork_case
     def test_first_parent_merge_counts_landed_edit_once(self):
         main = self.git("branch", "--show-current").strip()
         self.git("checkout", "-qb", "side")
@@ -692,6 +797,7 @@ class HistoryEditSetsCase(unittest.TestCase):
         self.assertEqual(edits, [{"paths": [self.a], "weight": 1}, {"paths": [self.b], "weight": 1}])
         self.assertEqual(stats["retained_commits"], 2)
 
+    @_fork_case
     def test_empty_and_invalid_ranges(self):
         edits, stats = load_graph_module().history_edit_sets(self.graph, [self.a], self.base + "..HEAD", self.root, "Package")
         self.assertEqual(edits, [])
@@ -699,6 +805,44 @@ class HistoryEditSetsCase(unittest.TestCase):
         for invalid in ("HEAD", "..HEAD", "HEAD...HEAD", "HEAD.."):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "explicit BASE..TIP"):
                 load_graph_module().history_edit_sets(self.graph, [self.a], invalid, self.root, "Package")
+
+
+class LocalPackageDumpedInAnotherCheckoutCase(unittest.TestCase):
+    """A dump made in another checkout still names this checkout's local packages."""
+
+    def setUp(self):
+        self.graph = load_graph_module()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.package = self.root / "Packages" / "macOS" / "CmuxNext"
+        self.package.mkdir(parents=True)
+        for local in ("Packages/Shared/CmuxTheme", "Packages/macOS/CmuxUpdater"):
+            (self.root / local).mkdir(parents=True)
+            (self.root / local / "Package.swift").write_text("// swift-tools-version:6.0\n", encoding="utf-8")
+        for name, value in (("ROOT", self.root), ("PACKAGE", self.package)):
+            patcher = mock.patch.object(self.graph, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def manifest(*paths: str) -> dict:
+        return {
+            "dependencies": [{"fileSystem": [{"identity": Path(p).name.lower(), "path": p}]} for p in paths],
+            "targets": [{"name": "Design", "type": "regular",
+                         "dependencies": [{"product": ["CmuxTheme", "CmuxTheme", None, None]}]}],
+        }
+
+    def test_a_package_dumped_under_another_checkout_is_this_checkouts(self):
+        manifest = self.manifest("/home/runner/_work/cmux/cmux/Packages/Shared/CmuxTheme",
+                                 str(self.root / "Packages/macOS/CmuxUpdater"))
+        self.assertEqual(self.graph.local_packages(manifest), {
+            "CmuxTheme": "Packages/Shared/CmuxTheme", "CmuxUpdater": "Packages/macOS/CmuxUpdater"})
+        self.assertEqual(self.graph.build_graph(manifest)["targets"]["Design"]["packages"], ["CmuxTheme"])
+
+    def test_a_package_in_no_directory_of_this_checkout_writes_nothing(self):
+        with self.assertRaisesRegex(SystemExit, "/elsewhere/Vendor/NotHere"):
+            self.graph.local_packages(self.manifest("/elsewhere/Vendor/NotHere"))
 
 
 if __name__ == "__main__":

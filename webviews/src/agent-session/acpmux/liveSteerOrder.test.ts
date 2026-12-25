@@ -87,6 +87,11 @@ type Variant = {
   /// acpmux holds the steer until its turn shows (`queued.steerOnStart`, hub/turns.rs
   /// `steer_on_start`), then lets it go (`dequeued`) and steers it in.
   startSteer?: boolean;
+  refuseCorrection?: boolean;
+  refuseAfterEcho?: boolean;
+  resubmit?: boolean;
+  observer?: boolean;
+  unconfirmed?: boolean;
 };
 
 async function drive(v: Variant) {
@@ -176,11 +181,27 @@ async function drive(v: Variant) {
     data: "aGVsbG8=",
   };
   watch.sent = true;
-  const sent = client.send(STEER, v.image ? [image] : [], "s1", undefined, undefined, !v.plain).catch(() => undefined);
-  await settle(() => rpc.params !== undefined && (has(STEER) || (shown.queue ?? []).length > 0));
+  const sent = v.observer
+    ? Promise.resolve()
+    : client.send(STEER, v.image ? [image] : [], "s1", undefined, undefined, !v.plain).catch(() => undefined);
+  if (!v.observer) await settle(() => rpc.params !== undefined && (has(STEER) || (shown.queue ?? []).length > 0));
   if (v.startSteer) {
     const client_ = "cmux-react-agent-pane#01a1ce";
     mux("queued", { text: STEER, promptId: "s1", client: client_, turnId: "t1", steerOnStart: true, position: 1 });
+    if (v.refuseCorrection) {
+      mux("prompt_refused", {
+        promptId: "s1",
+        steerTurnId: "t1",
+        errorCode: "correction_incomplete",
+        error: "daemon diagnostic",
+      });
+      try {
+        await settle(() => rows.some((row) => row.delivery?.state === "failed"));
+        return { rows, drawn: turnView(rows, new Set(), { agentFamily: "claude" }), live: live!.rows, watch };
+      } finally {
+        client.close?.();
+      }
+    }
     mux("dequeued", { promptId: "s1", turnId: "t1" });
   }
   if (v.queued) mux("queued", { text: STEER, promptId: "s1", client: "cmux-react-agent-pane#01a1ce" });
@@ -206,6 +227,30 @@ async function drive(v: Variant) {
   };
   if (!v.endBeforeEcho && !v.noEcho) echo();
   if (v.answer === "afterEcho") answerRpc();
+  if (v.refuseAfterEcho) {
+    mux("prompt_refused", {
+      promptId: "s1",
+      steerTurnId: "t1",
+      errorCode: v.unconfirmed ? "correction_unconfirmed" : "correction_incomplete",
+      error: "daemon diagnostic",
+    });
+    if (v.resubmit) {
+      end1();
+      mux("user_message", { promptId: "s1", turnId: "t3", text: "Use the revised instructions.", _meta: person });
+      mux("turn_started", { promptId: "s1", turnId: "t3" });
+      if (v.rebuildMidTurn === "afterEcho") {
+        await settle(() => has("Use the revised instructions."));
+        rebuild();
+      }
+    }
+    say("Resumed original task.", "resumed");
+    try {
+      await settle(() => has("Resumed original task."));
+      return { rows, drawn: turnView(rows, new Set(), { agentFamily: "claude" }), live: live!.rows, watch };
+    } finally {
+      client.close?.();
+    }
+  }
   if (v.rebuildMidTurn === "afterEcho") rebuild();
   if (v.readFirst) mux("steer_read", { promptId: "s1", turnId: "t1" });
   call("c2", "glaeda-gh status");
@@ -277,6 +322,78 @@ for (const answer of ["beforeEcho", "afterEcho", "afterRead", "afterEnd", "never
     expect(watch.bubbleLeft).toBe(false);
   });
 
+test("an incomplete correction leaves one failed bubble with resend advice in its sending pane", async () => {
+  const { translate } = await import("./i18n");
+  const { rows } = await drive({ answer: "never", startSteer: true, refuseCorrection: true });
+  const corrections = rows.filter((row) => row.kind === "user" && row.text === STEER);
+  expect(corrections).toHaveLength(1);
+  const message = translate("queue.correctionIncomplete");
+  expect(corrections[0]?.delivery?.error).toBe(message);
+  expect(rows.some((row) => row.kind === "notice" && row.text === message)).toBe(false);
+});
+
+test("a correction refused after its echo still tells its sender to resend", async () => {
+  const { translate } = await import("./i18n");
+  const { rows } = await drive({ answer: "afterEcho", steered: true, refuseAfterEcho: true });
+  const advice = translate("queue.correctionIncomplete");
+  expect(rows.filter((row) => row.kind === "notice" && row.text === advice)).toHaveLength(1);
+});
+
+test("resubmitting the same ID after an incomplete steer displays the actual replacement", async () => {
+  const { rows } = await drive({ answer: "afterEcho", steered: true, refuseAfterEcho: true, resubmit: true });
+  const replacements = rows.filter((row) => row.kind === "user" && row.text === "Use the revised instructions.");
+  expect(replacements).toHaveLength(1);
+  expect(replacements[0]?.incoming?.kind).not.toBe("hidden");
+});
+
+test("a full rebuild keeps both sides of a refused and resubmitted correction", async () => {
+  const { translate } = await import("./i18n");
+  const { rows } = await drive({
+    answer: "afterEcho",
+    steered: true,
+    refuseAfterEcho: true,
+    resubmit: true,
+    rebuildMidTurn: "afterEcho",
+  });
+  const advice = translate("queue.correctionIncomplete");
+  expect(rows.filter((r) => r.text === advice)).toHaveLength(1);
+  const before = where(rows, STEER);
+  const notice = where(rows, advice);
+  const after = where(rows, "Use the revised instructions.");
+  expect(before).toBeGreaterThanOrEqual(0);
+  expect(notice).toBeGreaterThan(before);
+  expect(after).toBeGreaterThan(notice);
+});
+
+test("an observing pane rebuild keeps both sides of a refused and resubmitted correction", async () => {
+  const { translate } = await import("./i18n");
+  const { rows } = await drive({
+    answer: "afterEcho",
+    steered: true,
+    refuseAfterEcho: true,
+    observer: true,
+    resubmit: true,
+    rebuildMidTurn: "afterEcho",
+  });
+  const advice = translate("queue.correctionIncomplete");
+  expect(rows.filter((r) => r.text === advice)).toHaveLength(1);
+  const before = where(rows, STEER);
+  const notice = where(rows, advice);
+  const after = where(rows, "Use the revised instructions.");
+  expect(before).toBeGreaterThanOrEqual(0);
+  expect(notice).toBeGreaterThan(before);
+  expect(after).toBeGreaterThan(notice);
+});
+
+test("an uncertain correction asks the person to check for effects before resending", async () => {
+  const { translate } = await import("./i18n");
+  const { rows } = await drive({ answer: "never", observer: true, refuseAfterEcho: true, unconfirmed: true });
+  const advice = translate("queue.correctionUnconfirmed");
+  expect(advice).not.toBe("queue.correctionUnconfirmed");
+  expect(rows.filter((r) => r.text === advice)).toHaveLength(1);
+  expect(rows.find((r) => r.text === STEER)?.steer).toBeUndefined();
+});
+
 for (const [name, variant] of Object.entries(variants))
   test(`a steer sent live into a notice-started turn draws above its answer: ${name}`, async () => {
     const { rows, drawn, live } = await drive(variant);
@@ -341,3 +458,223 @@ for (let seed = 1; seed <= 24; seed += 1) {
     expect(where(live, STEER)).toBe(steer);
   });
 }
+
+test("clicking Steer on a previously-queued prompt places it below intervening assistant messages instead of teleporting back", async () => {
+  const { AcpmuxDirectClient } = await import("./direct");
+  const { MockAcpmuxSocket, mockHost } = await import("./mock");
+  const { turnView, turnViewFrom } = await import("./conversation/turns");
+  const folds = new Set<string>();
+  let live: ReturnType<typeof turnViewFrom> | undefined;
+  const rpc: { params?: any; resolve?: (value: unknown) => void } = {};
+  let socket!: InstanceType<typeof MockAcpmuxSocket>;
+  class Held extends MockAcpmuxSocket {
+    constructor() {
+      super(() => Promise.resolve());
+      const hooks = this as unknown as Hooks;
+      const answer = hooks.answer.bind(this);
+      hooks.answer = (method, params) => {
+        if (method !== "session/prompt") return answer(method, params);
+        rpc.params = params;
+        return new Promise((resolve) => (rpc.resolve = resolve));
+      };
+    }
+  }
+  let rows: readonly AcpmuxRow[] = [];
+  let shown: any;
+  const client = await AcpmuxDirectClient.connect(
+    mockHost,
+    (snapshot) => {
+      shown = snapshot;
+      rows = snapshot.rows;
+      live = turnViewFrom(
+        snapshot.rows,
+        folds as never,
+        {
+          working: snapshot.isWorking,
+          clockOffset: snapshot.clockOffsetMs,
+          turnStartedAtMs: snapshot.turnStartedAtMs,
+          agentFamily: "antigravity",
+          waitingSteers: snapshot.waitingSteers,
+        } as never,
+        live,
+      );
+    },
+    undefined,
+    () => (socket = new Held()) as unknown as WebSocket,
+  );
+  try {
+    const id = mockHost.sessionId!;
+    const daemon = socket as unknown as Daemon;
+    await settle(() => shown?.summary !== undefined);
+    const mux = (kind: string, msg: unknown) => daemon.emit(id, { mux: kind, msg });
+    const update = (sessionUpdate: string, rest: unknown) =>
+      daemon.emit(id, { update: { sessionUpdate, ...(rest as object) } });
+    const say = (text: string, segment: string) =>
+      daemon.emit(id, {
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+        _meta: { acpmux: { segment } },
+      });
+    const call = (toolCallId: string, title: string) => {
+      update("tool_call", { toolCallId, title, kind: "execute", status: "in_progress" });
+      update("tool_call_update", { toolCallId, status: "completed" });
+    };
+    const has = (text: string) => rows.some((row) => (row.text ?? "").includes(text));
+
+    // Turn t1 begins and streams an initial reply.
+    daemon.touch(id, { status: "running", turn: { turnId: "t1" } });
+    mux("user_message", { text: "Run waves", promptId: "p-1", turnId: "t1", _meta: person });
+    mux("turn_started", { promptId: "p-1", turnId: "t1" });
+    say("Initial status before follow-up.", "t1.b.1");
+    await settle(() => has("Initial status before follow-up."));
+
+    // 1. User sends Annotation 1 as a steer -> optimistic row local-ee6a3221 records sentPlaces.
+    const sent = client.send("Annotation 1", [], "ee6a3221", undefined, undefined, true).catch(() => undefined);
+    await settle(() => rpc.params !== undefined && has("Annotation 1"));
+
+    // 2. acpmux queues it instead of steering immediately -> optimistic row is settled into queue.
+    mux("queued", { text: "Annotation 1", promptId: "ee6a3221", client: "cmux-react-agent-pane#01a1ce" });
+    rpc.resolve?.({ stopReason: "queued" });
+    await settle(() => (shown.queue ?? []).some((entry: { id: string }) => entry.id === "ee6a3221"));
+    expect(has("Annotation 1")).toBe(false);
+
+    // 3. Minutes later in the same turn, Gemini emits 5 assistant messages.
+    const intervening = [
+      "Wave 60B complete.",
+      "Wave 60C complete.",
+      "Wave 60F complete.",
+      "MERGED PR #87000.",
+      "Independent Reviewer approved.",
+    ];
+    intervening.forEach((msg, index) => {
+      call(`c-wave-${index}`, `step ${index}`);
+      say(msg, `t1.b.${index + 2}`);
+    });
+    await settle(() => has("Independent Reviewer approved."));
+
+    // 4. User clicks Steer on the queued Annotation 1 -> dequeued + user_message (steer: true, sendNow: true).
+    mux("dequeued", { promptId: "ee6a3221" });
+    mux("user_message", {
+      text: "Annotation 1",
+      promptId: "ee6a3221",
+      steer: true,
+      sendNow: true,
+      turnId: "t1",
+      client: "cmux-react-agent-pane#01a1ce",
+      _meta: person,
+    });
+    mux("steer_read", { promptId: "ee6a3221", turnId: "t1" });
+    say("Addressing Annotation 1 now.", "t1.b.7");
+    mux("turn_end", { turnId: "t1", stopReason: "end_turn" });
+    mux("turn_result", { status: "completed", promptId: "p-1", turnId: "t1" });
+    daemon.touch(id, { status: "idle", turn: undefined });
+    await settle(() => has("Addressing Annotation 1 now."));
+    void sent;
+
+    const assertOrder = (list: readonly AcpmuxRow[], label: string) => {
+      const annAt = where(list, "Annotation 1");
+      const replyAt = where(list, "Addressing Annotation 1 now.");
+      expect(annAt, `${label}: Annotation 1 present`).toBeGreaterThanOrEqual(0);
+      for (const msg of intervening) {
+        const msgAt = where(list, msg);
+        expect(msgAt, `${label}: ${msg} present`).toBeGreaterThanOrEqual(0);
+        expect(annAt, `${label}: Annotation 1 must stay below ${msg}`).toBeGreaterThan(msgAt);
+      }
+      expect(annAt, `${label}: Annotation 1 above its reply`).toBeLessThan(replyAt);
+    };
+
+    assertOrder(rows, "rows");
+    assertOrder(turnView(rows, new Set(), { agentFamily: "antigravity" }), "drawn");
+    assertOrder(live!.rows, "live");
+
+    // Rebuilding the transcript must keep Annotation 1 below the intervening messages too.
+    (client as unknown as { rebuild(): void }).rebuild();
+    assertOrder(rows, "rows after rebuild");
+    assertOrder(turnView(rows, new Set(), { agentFamily: "antigravity" }), "drawn after rebuild");
+  } finally {
+    client.close?.();
+  }
+});
+
+test("accepted steerOnStart preserves its sent place above later assistant messages across rebuild", async () => {
+  const { AcpmuxDirectClient } = await import("./direct");
+  const { MockAcpmuxSocket, mockHost } = await import("./mock");
+  const rpc: { params?: any; resolve?: (value: unknown) => void } = {};
+  let socket!: InstanceType<typeof MockAcpmuxSocket>;
+  class Held extends MockAcpmuxSocket {
+    constructor() {
+      super(() => Promise.resolve());
+      const hooks = this as unknown as Hooks;
+      const answer = hooks.answer.bind(this);
+      hooks.answer = (method, params) => {
+        if (method !== "session/prompt") return answer(method, params);
+        rpc.params = params;
+        return new Promise((resolve) => (rpc.resolve = resolve));
+      };
+    }
+  }
+  let rows: readonly AcpmuxRow[] = [];
+  let shown: any;
+  const client = await AcpmuxDirectClient.connect(
+    mockHost,
+    (snapshot) => {
+      shown = snapshot;
+      rows = snapshot.rows;
+    },
+    undefined,
+    () => (socket = new Held()) as unknown as WebSocket,
+  );
+  try {
+    const id = mockHost.sessionId!;
+    const daemon = socket as unknown as Daemon;
+    await settle(() => shown?.summary !== undefined);
+    const mux = (kind: string, msg: unknown) => daemon.emit(id, { mux: kind, msg });
+    const say = (text: string, messageId: string) =>
+      daemon.emit(id, { update: { sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } } });
+    const has = (text: string) => rows.some((row) => (row.text ?? "").includes(text));
+
+    daemon.touch(id, { status: "running", turn: { turnId: "t1" } });
+    mux("user_message", { text: "Start task", promptId: "p-1", turnId: "t1", _meta: person });
+    mux("turn_started", { promptId: "p-1", turnId: "t1" });
+    say("Opening message.", "m-open");
+    await settle(() => has("Opening message."));
+
+    // User sends steer; acpmux holds it with steerOnStart while assistant emits a message before the echo.
+    const sent = client.send("Keep me above", [], "sos-1", undefined, undefined, true).catch(() => undefined);
+    await settle(() => rpc.params !== undefined && has("Keep me above"));
+    mux("queued", {
+      text: "Keep me above",
+      promptId: "sos-1",
+      client: "cmux-react-agent-pane#01a1ce",
+      turnId: "t1",
+      steerOnStart: true,
+      position: 1,
+    });
+    say("Arrived between send and echo.", "m-between");
+    await settle(() => has("Arrived between send and echo."));
+
+    mux("dequeued", { promptId: "sos-1", turnId: "t1" });
+    mux("user_message", {
+      text: "Keep me above",
+      promptId: "sos-1",
+      steer: true,
+      turnId: "t1",
+      client: "cmux-react-agent-pane#01a1ce",
+      _meta: person,
+    });
+    rpc.resolve?.({ stopReason: "steered" });
+    mux("steer_read", { promptId: "sos-1", turnId: "t1" });
+    say("Answer to steer.", "m-answer");
+    await settle(() => has("Answer to steer."));
+    void sent;
+
+    expect(where(rows, "Keep me above")).toBeLessThan(where(rows, "Arrived between send and echo."));
+    // Rebuilding replays queued(steerOnStart) -> dequeued -> user_message and must keep sentPlaces intact.
+    (client as unknown as { rebuild(): void }).rebuild();
+    expect(where(rows, "Keep me above")).toBeLessThan(where(rows, "Arrived between send and echo."));
+    // Second rebuild stays idempotent.
+    (client as unknown as { rebuild(): void }).rebuild();
+    expect(where(rows, "Keep me above")).toBeLessThan(where(rows, "Arrived between send and echo."));
+  } finally {
+    client.close?.();
+  }
+});

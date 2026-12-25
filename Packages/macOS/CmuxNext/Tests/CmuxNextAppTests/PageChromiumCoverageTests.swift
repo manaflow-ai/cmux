@@ -60,8 +60,13 @@ import Testing
         for (page, _) in Self.surfaces {
             let entry = try #require(entries[page.id], "Chromium does not serve \(page.id)")
             #expect(entry.csp == page.csp.header, "\(page.id) gets another CSP in Chromium")
-            // Shared chunks also pass through the common adapter, including outside the live loop.
-            #expect(entry.dynamicPrefixes == page.dynamicPrefixes.union(["__shared"]), "\(page.id) dynamic prefixes")
+            // Shared chunks also pass through the common adapter, including outside the live loop, and the agent
+            // page also serves its isolated artifact frame (`__artifact`, cmux#77010).
+            #expect(entry.dynamicPrefixes == page.dynamicPrefixes.union(PageArtifactFrame.extraDynamicPrefixes(for: page.id)),
+                    "\(page.id) dynamic prefixes")
+            #expect(entry.dynamicPrefixes.contains("__shared"), "\(page.id) does not serve the shared chunks")
+            #expect(entry.dynamicPrefixes.contains("locales"), "\(page.id) does not route web locales through language packs")
+            #expect(entry.dynamicPrefixes.contains("pane-locales"), "\(page.id) does not route pane locales through language packs")
         }
     }
 

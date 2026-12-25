@@ -24,12 +24,20 @@ must leave it too, so the list stays the true set. Adding to it needs a reason i
 
 from __future__ import annotations
 
+import functools
 import re
 import sys
 import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -132,11 +140,22 @@ def script_reads_own_run(text: str) -> bool:
     return bool(SCRIPT_RUN_ID.search(text) and SCRIPT_READ.search(text) and SCRIPT_TOKEN.search(text))
 
 
+@functools.lru_cache(maxsize=1)
+def _repo_readers() -> frozenset[str]:
+    return frozenset(_scan_readers(ROOT))
+
+
 def readers(root: Path = ROOT) -> set[str]:
+    if root == ROOT:
+        return set(_repo_readers())
+    return _scan_readers(root)
+
+
+def _scan_readers(root: Path) -> set[str]:
     found: set[str] = set()
     scripts = Scripts(root)
     for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
-        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        workflow = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
         if not isinstance(workflow, dict):
             continue
         for job in (workflow.get("jobs") or {}).values():

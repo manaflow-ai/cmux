@@ -7,7 +7,7 @@
 //! are allowed, every other local effect is refused, with no card and no
 //! question. Children spawned under such a turn take the same floor.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -114,6 +114,10 @@ fn deliver(h: &mut Harness, remote: bool, text: &str) {
 /// A message of `author` that mentions the Chief (a group conversation
 /// wakes the Chief only for a mention).
 fn deliver_mention(h: &mut Harness, author: &str, text: &str) {
+    deliver_keyed_mention(h, author, text, None);
+}
+
+fn deliver_keyed_mention(h: &mut Harness, author: &str, text: &str, key: Option<&str>) {
     let m = {
         let mut owner = h.owner.lock().unwrap();
         let seq = owner.messages.len() as u64 + 1;
@@ -127,6 +131,9 @@ fn deliver_mention(h: &mut Harness, author: &str, text: &str) {
                 link: None,
             }]),
         }];
+        if let Some(key) = key {
+            m.client_msg_id = key.into();
+        }
         owner.messages.push(m.clone());
         m
     };
@@ -1158,6 +1165,88 @@ fn deliver_from_agent(h: &mut Harness, sender: &str, text: &str) {
 }
 
 #[test]
+fn a_restricted_orphan_still_holds_the_spawn_floor_after_stop_and_link_loss() {
+    let mut h = harness(None, false, started());
+    h.agents.hold(true);
+    deliver_from_agent(&mut h, "lane-a", "check a long task");
+    h.step_to_prompts(1);
+    wait_session(&mut h);
+    assert_eq!(h.brain.spawn_policy(), Some("ask"));
+    h.agents.inner.lock().unwrap().lose = true;
+    h.agents.hold(false);
+    h.agents.release();
+    let ended = loop {
+        match h.rx.recv_timeout(WAIT).unwrap() {
+            input @ Input::TurnEnded { .. } => break input,
+            input => h.brain.step(input),
+        }
+    };
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    h.brain.step(Input::from(AgentEvent::Down));
+    h.brain.step(ended);
+    assert!(!h.brain.state().orphans.is_empty());
+    assert!(h.brain.state().resumes.is_empty());
+    assert_eq!(h.brain.spawn_policy(), Some("ask"));
+
+    let Harness {
+        dir,
+        owner,
+        brain,
+        chat,
+        ..
+    } = h;
+    drop(brain);
+    chat.shutdown();
+    drop(chat);
+    let root = dir.path().join("optchat");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("rights-turn.json"),
+        json!({"turn":"old","people":["user_local"]}).to_string(),
+    )
+    .unwrap();
+    let mut h = Harness::in_dir(dir, started(), owner);
+    h.brain.set_rights(optchat_chief::brain::RightsCtx::new(
+        root,
+        None,
+        "test-box".into(),
+        None,
+    ));
+    let shell = json!({"tool_name":"Bash","tool_input":{"command":"ls"}});
+    let hook = h.brain.rights_hook("pre", &shell);
+    assert_eq!(
+        hook.pointer("/hookSpecificOutput/permissionDecision"),
+        Some(&json!("deny")),
+        "{hook}"
+    );
+    assert!(h.brain.state().orphans.iter().any(|o| o.owner_stopped));
+    assert_eq!(h.brain.spawn_policy(), Some("ask"));
+    assert!(h.brain.turn_is_ask());
+    let control = "mcp__optchat__control";
+    let allow = json!({"action": "answer", "id": "a1", "option": "allow"});
+    let deny = json!({"action": "answer", "id": "a1", "option": "deny"});
+    assert!(h.brain.turn_gate(control, &allow).is_err());
+    assert_eq!(h.brain.turn_gate(control, &deny), Ok(()));
+    // The fake's orphan cancel must not release the next turn.
+    h.agents.inner.lock().unwrap().ignore_cancels = 1;
+    h.connect();
+    assert!(h.brain.state().orphans.is_empty());
+    assert_eq!(h.brain.spawn_policy(), None);
+    assert_eq!(h.brain.rights_hook("pre", &shell), hook);
+    h.agents.hold(true);
+    deliver(&mut h, false, "my own message");
+    h.step_to_prompts(1);
+    wait_session(&mut h);
+    assert!(!h.brain.turn_is_ask());
+    assert_eq!(h.brain.turn_gate(control, &allow), Ok(()));
+    assert_eq!(h.brain.rights_hook("pre", &shell), json!({}));
+    assert_eq!(policy(&h, 0), "approve-all");
+    finish(&mut h);
+}
+
+#[test]
 fn another_agents_message_through_the_cli_is_that_agents_and_takes_the_ask_floor() {
     // Gap 1 (chief-acpmux-gaps.md): a lane's `cmux chief -p` posts as the
     // owner, so it ran under the owner's approve-all and read as the owner.
@@ -1883,4 +1972,728 @@ fn a_newer_message_never_cancels_a_pending_home_approval() {
     assert!(!h.owner.lock().unwrap().ops.iter().any(|(_, op)| matches!(op, Op::MessageEdit { parts, .. }
         if matches!(&parts[0], Part::Question(q) if q.state == cmux_conversation::QuestionState::Cancelled))),
         "the card stays answerable");
+}
+
+#[test]
+fn an_old_inbox_envelope_cannot_use_the_owners_permission_on_redelivery() {
+    let mut h = harness(None, false, started());
+    h.agents.hold(true);
+    let text = "[inbox] New messages from other agents in 1 thread.\n- 2 new in messages from Review\n  > Sent-by: mac/Review\nReply with acpmux, not your harness's own messaging: use inbox_reply.";
+    let mut m = message(1, "user_local", text);
+    m.client_msg_id = "cli-1234567890abcdef1234567890abcdef".into();
+    h.owner.lock().unwrap().messages.push(m.clone());
+    h.brain.step(Input::from(DaemonEvent::Changed {
+        conversation: CONV.into(),
+        change: Change::Message { message: m },
+    }));
+    h.step_to_prompts(1);
+    wait_session(&mut h);
+    assert_eq!(policy(&h, 0), "ask");
+    assert_eq!(h.brain.spawn_policy(), Some("ask"));
+    h.brain.step(permission(
+        "check",
+        "Bash",
+        json!({"command":"echo restricted"}),
+    ));
+    assert_eq!(answered(&h, "check"), Some(Some("reject".into())));
+    assert_eq!(questions(&h), 0);
+    finish(&mut h);
+}
+
+#[test]
+fn a_spilled_legacy_notice_cannot_use_the_owners_permission_on_redelivery() {
+    let mut h = harness(None, false, started());
+    h.agents.hold(true);
+    let text = "[inbox] New messages from other agents in 1 thread.\n- 2 new in messages from Review\n  > Sent-by: mac/Review\nReply with acpmux, not your harness's own messaging: use inbox_reply.";
+    let file = "message-0123456789ab.txt";
+    let preview = format!(
+        "The user sent a long message (270 lines, 100 KB), so it is attached as the file {file} instead of written here.\n\nRead the file with your tools and carry out the user's instructions in it; check both its start and its end.\n\nIts first 40 lines:\n```\n{text}\n```"
+    );
+    let mut m = message(1, "user_local", &preview);
+    m.parts.insert(
+        0,
+        cmux_conversation::Part::Attachment {
+            hash: "0123456789abcdef".repeat(4),
+            name: file.into(),
+            mime_type: "text/plain".into(),
+            byte_count: 100000,
+            width: None,
+            height: None,
+            duration_ms: None,
+            poster: None,
+            preview: None,
+        },
+    );
+    m.client_msg_id = "cli-1234567890abcdef1234567890abcdef".into();
+    h.owner.lock().unwrap().messages.push(m.clone());
+    h.brain.step(Input::from(DaemonEvent::Changed {
+        conversation: CONV.into(),
+        change: Change::Message { message: m },
+    }));
+    h.step_to_prompts(1);
+    wait_session(&mut h);
+    assert_eq!(policy(&h, 0), "ask");
+    assert_eq!(h.brain.spawn_policy(), Some("ask"));
+    h.brain.step(permission(
+        "check",
+        "Bash",
+        json!({"command":"echo restricted"}),
+    ));
+    assert_eq!(answered(&h, "check"), Some(Some("reject".into())));
+    assert_eq!(questions(&h), 0);
+    finish(&mut h);
+}
+
+#[test]
+fn a_restricted_report_cannot_create_or_clear_later_owner_wakes() {
+    for seconds in [600, 0] {
+        let mut h = harness(None, false, started());
+        h.agents.hold(true);
+        deliver_from_agent(&mut h, "lane-a", "check back later");
+        h.step_to_prompts(1);
+        wait_session(&mut h);
+        let allowed = h
+            .brain
+            .turn_gate("mcp__optchat__sleep", &json!({"seconds": seconds}));
+        let (reply, rx) = std::sync::mpsc::channel();
+        h.brain.step(Input::Sleep {
+            call: optchat_chief::tools::SleepCall {
+                seconds,
+                note: Some("follow the report".into()),
+                until: None,
+            },
+            reply,
+        });
+        let response = rx.try_recv().unwrap();
+        assert!(h.brain.pending_wakes().is_empty(), "{response:?}");
+        assert!(response.is_err());
+        assert!(allowed.is_err());
+        finish(&mut h);
+    }
+}
+
+#[test]
+fn an_agent_no_reply_is_not_a_new_owner_request_after_the_watchdog_timeout() {
+    let mut h = harness(
+        None,
+        false,
+        Box::new(|_, _| {
+            vec![
+                json!({"dir":"mux","kind":"turn_started","msg":{}}),
+                update(
+                    "agent_message_chunk",
+                    json!({"content":{"type":"text","text":"NO_REPLY"}}),
+                ),
+                json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+            ]
+        }),
+    );
+    deliver_from_agent(&mut h, "lane-a", "report only");
+    h.settle_posts();
+    assert_eq!(policy(&h, 0), "ask");
+    h.brain.fire_reply_checks_at(u64::MAX / 2);
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    assert!(h.brain.awaiting_replies().is_empty());
+}
+
+#[test]
+fn a_shared_watchdog_never_promotes_a_teammate_or_retries_a_relay() {
+    for (key, body, expected) in [
+        ("agent~Basil~result~~x", "@Chief progress", 1),
+        ("cli-1234567890abcdef1234567890abcdef", OLD_NOTICE, 1),
+        ("teammate-send", "@Chief please reply", 2),
+    ] {
+        let mut h = shared(Box::new(|_, _| {
+            vec![
+                json!({"dir":"mux","kind":"turn_started","msg":{}}),
+                update(
+                    "agent_message_chunk",
+                    json!({"content":{"type":"text","text":"NO_REPLY"}}),
+                ),
+                json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+            ]
+        }));
+        deliver_keyed_mention(&mut h, TEAMMATE, body, Some(key));
+        h.settle_posts();
+        assert_eq!(policy(&h, 0), "ask");
+        h.brain.fire_reply_checks_at(u64::MAX / 2);
+        h.settle_posts();
+        assert_eq!(
+            h.agents.inner.lock().unwrap().prompts.len(),
+            expected,
+            "{key}"
+        );
+        if expected == 2 {
+            assert_eq!(policy(&h, 1), "ask");
+        } else {
+            assert!(h.brain.awaiting_replies().is_empty());
+        }
+    }
+}
+
+const OLD_NOTICE: &str = "[inbox] New messages from other agents in 1 thread.\n- 1 new in Build from Basil: finished (thread topic:Build)";
+
+fn upgrade_cut_turn(text: &str, already_cut: bool) -> Harness {
+    cut_relay_fixture(text, already_cut, false)
+}
+
+fn cut_relay_fixture(text: &str, already_cut: bool, current: bool) -> Harness {
+    let mut h = harness(None, false, started());
+    h.agents.hold(true);
+    deliver(&mut h, false, text);
+    h.step_to_prompts(1);
+    wait_session(&mut h);
+    assert_eq!(policy(&h, 0), "approve-all");
+    let Harness {
+        dir,
+        owner,
+        chat,
+        agents,
+        brain,
+        ..
+    } = h;
+    drop(brain);
+    agents.hold(false);
+    agents.release();
+    {
+        owner.lock().unwrap().messages[0].client_msg_id =
+            "cli-1234567890abcdef1234567890abcdef".into();
+        let file = optchat_chief::state::StateFile::new(&dir.path().join("host.json"))
+            .attach(chat.clone());
+        let mut state = file.load();
+        assert!(!state.turn.as_ref().unwrap().items[0].requires_approval);
+        state.inbox_origins_migrated = current;
+        state.awaiting[0].sender_checked = current;
+        if text.starts_with("[no reply]") && text.contains("[from Basil]") {
+            // A mid-turn send has already settled the original message.
+            state.awaiting.clear();
+        }
+        if current {
+            owner.lock().unwrap().messages[0].client_msg_id =
+                "composer-1234567890abcdef1234567890abcdef".into();
+        }
+        if already_cut {
+            state.turn = None;
+            state.resumes.push(optchat_chief::state::Resume {
+                messages: vec![text.into()],
+                ..Default::default()
+            });
+        }
+        file.save(&state).unwrap();
+    }
+    chat.shutdown();
+    drop(chat);
+    let mut h = Harness::in_dir(dir, started(), owner);
+    h.agents.hold(true);
+    h.connect();
+    h.step_to_prompts(1);
+    wait_session(&mut h);
+    h
+}
+
+#[test]
+fn upgrade_rechecks_old_live_sessions_before_adopting_them() {
+    let old_cli = "cli-1234567890abcdef1234567890abcdef";
+    for (who, text, sender, current, restrict, cancel) in [
+        ("user_local", OLD_NOTICE, old_cli, false, true, true),
+        (
+            "user_cloud",
+            "[from Basil] results",
+            old_cli,
+            false,
+            true,
+            true,
+        ),
+        (
+            "user_local",
+            "report on the build",
+            "c1",
+            false,
+            false,
+            false,
+        ),
+        (
+            "user_local",
+            "[no reply] is the error I saw",
+            "c1",
+            false,
+            false,
+            false,
+        ),
+        ("user_local", OLD_NOTICE, "cmk_paste", false, false, false),
+        (
+            "user_local",
+            OLD_NOTICE,
+            "cmk_progress",
+            false,
+            false,
+            false,
+        ),
+        ("user_local", OLD_NOTICE, "cmk_timeout", false, false, false),
+        ("user_local", OLD_NOTICE, "cmk_offline", false, false, true),
+        ("user_local", OLD_NOTICE, "cmk_phone", false, false, false),
+        (
+            "user_local",
+            "[from Basil] progress",
+            "agent~Basil~result~~x",
+            true,
+            true,
+            false,
+        ),
+    ] {
+        upgrade_live_session(who, text, sender, current, restrict, cancel);
+    }
+}
+
+#[test]
+fn upgrade_rechecks_old_live_settled_batch() {
+    upgrade_live_session("user_local", OLD_NOTICE, "cmk_batch", false, false, false);
+}
+
+#[test]
+fn upgrade_rechecks_old_live_dropped_journal() {
+    upgrade_live_session("user_local", OLD_NOTICE, "cmk_journal", false, false, true);
+}
+
+fn upgrade_live_session(
+    who: &str,
+    text: &str,
+    sender: &str,
+    current: bool,
+    restrict: bool,
+    cancel: bool,
+) {
+    let mut h = harness(None, false, started());
+    h.agents.hold(true);
+    deliver(&mut h, sender == "cmk_phone", text);
+    if sender == "cmk_batch" {
+        deliver(&mut h, false, "Please explain that example.");
+    }
+    h.step_to_prompts(1);
+    wait_session(&mut h);
+    let Harness {
+        dir,
+        owner,
+        chat,
+        agents,
+        brain,
+        ..
+    } = h;
+    let spec = agents.inner.lock().unwrap().specs[0].clone();
+    drop(brain);
+    agents.hold(false);
+    agents.release();
+    let file =
+        optchat_chief::state::StateFile::new(&dir.path().join("host.json")).attach(chat.clone());
+    let mut state = file.load();
+    state.inbox_origins_migrated = current;
+    {
+        let mut account = owner.lock().unwrap();
+        account.messages[0].client_msg_id = sender.into();
+        if sender != "cmk_phone" {
+            account.messages[0].author = who.into();
+        }
+        if sender == "cmk_timeout" {
+            account.history_error = Some(optchat_chief::daemon::OpError::Transport(
+                "link down".into(),
+            ));
+        }
+        if sender == "cmk_batch" {
+            state.awaiting.clear();
+            assert_eq!(state.turn.as_ref().unwrap().answers.len(), 2);
+        }
+        if sender == "cmk_progress" {
+            state.awaiting.clear();
+            assert_eq!(
+                state.turn.as_ref().unwrap().answers,
+                vec![account.messages[0].id.clone()]
+            );
+        }
+        account
+            .summary
+            .as_mut()
+            .unwrap()
+            .participants
+            .iter_mut()
+            .find(|p| p.id == "user_local")
+            .unwrap()
+            .id = who.into();
+    }
+    let turn = state.turn.as_mut().unwrap();
+    if current {
+        turn.items[0].requires_approval = true;
+    }
+    turn.session_id = Some("s1".into());
+    let key = turn.key.clone();
+    file.save(&state).unwrap();
+    chat.shutdown();
+    drop(chat);
+    let mut settings = common::settings(dir.path());
+    settings.membership.owner = who.into();
+    let root = dir.path().join("optchat");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("rights-turn.json"),
+        json!({"turn":key,"people":[if current {"agent-via-owner-cli"} else {who}]}).to_string(),
+    )
+    .unwrap();
+    let mut h = Harness::configured(dir, started(), owner, settings, Arc::new(|_| {}));
+    h.brain.set_rights(optchat_chief::brain::RightsCtx::new(
+        root,
+        None,
+        "test-box".into(),
+        None,
+    ));
+    h.agents.hold(true);
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        inner.specs.push(spec);
+        if sender == "cmk_journal" {
+            inner.events_error = Some("journal temporarily offline".into());
+        }
+        inner.session_status.insert("s1".into(), "running".into());
+    }
+    let hook = h.brain.rights_hook(
+        "pre",
+        &json!({"tool_name":"Bash","tool_input":{"command":"ls"}}),
+    );
+    if !cancel && sender.starts_with("cmk_") {
+        h.connect_home();
+        if sender == "cmk_timeout" {
+            assert_eq!(h.owner.lock().unwrap().reconnects, 1);
+            assert!(h.agents.inner.lock().unwrap().prompts.is_empty());
+            h.connect_home();
+        }
+        h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    } else {
+        h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+        if cancel {
+            let inner = h.agents.inner.lock().unwrap();
+            assert!(
+                inner.cancels.iter().any(|s| s == "s1"),
+                "unverified session remained live while Home was offline: {sender}"
+            );
+            assert!(inner.prompts.is_empty());
+            if sender == "cmk_journal" {
+                assert!(
+                    inner.ended.is_empty(),
+                    "purged before reading last tool results"
+                );
+            }
+            drop(inner);
+            if sender == "cmk_journal" {
+                h.agents.inner.lock().unwrap().events_error = None;
+                h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+            }
+            assert_eq!(h.brain.spawn_policy(), Some("ask"), "before Home: {sender}");
+        }
+        h.connect_home();
+        if cancel {
+            assert_eq!(
+                h.brain.spawn_policy() == Some("ask"),
+                restrict,
+                "after Home: {sender}"
+            );
+        }
+    }
+    {
+        let inner = h.agents.inner.lock().unwrap();
+        assert_eq!(
+            inner.cancels.iter().any(|s| s == "s1"),
+            cancel,
+            "{sender} {text}"
+        );
+        assert_eq!(
+            inner.ended.iter().any(|s| s == "s1"),
+            cancel,
+            "{sender} {text}"
+        );
+    }
+    if restrict {
+        assert_eq!(
+            hook.pointer("/hookSpecificOutput/permissionDecision")
+                .and_then(Value::as_str),
+            Some("deny"),
+            "{hook}"
+        );
+        if cancel {
+            h.step_to_prompts(1);
+            assert_eq!(policy(&h, 1), "ask");
+            finish(&mut h);
+        }
+    }
+    if cancel && !restrict {
+        h.step_to_prompts(1);
+        assert_eq!(policy(&h, 1), "approve-all");
+        let prompt = format!("{:?}", h.agents.inner.lock().unwrap().prompts[0]);
+        assert!(prompt.contains("[inbox] New messages"), "{prompt}");
+        assert!(!prompt.contains("Unverified prior delivery"), "{prompt}");
+        finish(&mut h);
+    }
+    if !cancel {
+        assert_eq!(h.brain.spawn_policy() == Some("ask"), restrict, "{sender}");
+        assert_eq!(
+            h.brain
+                .turn_gate("mcp__optchat__sleep", &json!({"seconds":600}))
+                .is_err(),
+            restrict,
+            "{sender}"
+        );
+    }
+}
+
+#[test]
+fn upgrade_rechecks_old_cli_label_boundaries_without_moving_local_pastes() {
+    let key = "cli-1234567890abcdef1234567890abcdef";
+    let truncated = format!("[from {}  › host] done", "a".repeat(47));
+    for body in [truncated, "[from QA 👩‍💻] done".into()] {
+        let mut m = message(1, "user_cloud", &body);
+        m.client_msg_id = key.into();
+        assert!(
+            cmux_conversation::agent_sender::of_message(&m).is_some(),
+            "{body}"
+        );
+        m.author = "user_local".into();
+        assert!(cmux_conversation::agent_sender::of_message(&m).is_none());
+    }
+}
+
+#[test]
+fn upgrade_rechecks_old_cloud_labelled_reports_with_no_thread() {
+    use cmux_conversation::agent_sender::of_message;
+    let key = "cli-1234567890abcdef1234567890abcdef";
+    let mut cloud = message(1, "user_cloud", "[from Basil] results");
+    cloud.client_msg_id = key.into();
+    assert_eq!(of_message(&cloud).unwrap().name, "acpmux");
+    cloud.author = "user_local".into();
+    assert!(of_message(&cloud).is_none());
+    let report = format!("[from Basil] {OLD_NOTICE}");
+    let mut labelled = message(1, "user_local", &report);
+    labelled.client_msg_id = key.into();
+    // Unthreaded local agent sends always kept their own key.
+    assert!(of_message(&labelled).is_none());
+    labelled.author = "user_cloud".into();
+    assert!(of_message(&labelled).is_some());
+    labelled.client_msg_id = "cli-person-1234567890abcdef1234567890abcdef".into();
+    assert!(of_message(&labelled).is_none());
+    let file = "message-0123456789ab.txt";
+    let spill = format!(
+        "The user sent a long message (270 lines, 100 KB), so it is attached as the file {file} instead of written here.\n\nRead the file with your tools and carry out the user's instructions in it; check both its start and its end.\n\nIts first 40 lines:\n```\n{report}\n```\n[file {file}]"
+    );
+    for text in [&report, &spill] {
+        let mut h = upgrade_cut_turn(text, true);
+        assert_eq!(policy(&h, 0), "ask");
+        let prompt = format!("{:?}", h.agents.inner.lock().unwrap().prompts[0]);
+        assert!(prompt.contains("Unverified prior delivery"), "{prompt}");
+        finish(&mut h);
+    }
+}
+
+#[test]
+fn upgrade_rechecks_old_interrupted_notices_before_any_retry() {
+    for old in [false, true] {
+        for (text, expected) in [
+            ("check how the build went", "approve-all"),
+            (OLD_NOTICE, "ask"),
+        ] {
+            let mut h = upgrade_cut_turn(text, old);
+            assert_eq!(policy(&h, 0), expected, "cut={old}, text={text}");
+            if expected == "ask" {
+                h.brain.step(permission(
+                    "legacy",
+                    "Bash",
+                    json!({"command":"echo restricted"}),
+                ));
+                assert_eq!(answered(&h, "legacy"), Some(Some("reject".into())));
+            }
+            finish(&mut h);
+        }
+    }
+}
+
+#[test]
+fn upgrade_rechecks_old_saved_watchdog_notes() {
+    let mut h = upgrade_cut_turn(
+        "[no reply] These messages of the user got no reply:\n- line 1 \"[inbox] New messages from other agents in 1 thread.\" (no reply; retry 1 of 4)",
+        true,
+    );
+    assert_eq!(policy(&h, 0), "ask");
+    let prompt = format!("{:?}", h.agents.inner.lock().unwrap().prompts[0]);
+    assert!(prompt.contains("Unverified prior delivery"), "{prompt}");
+    finish(&mut h);
+}
+
+#[test]
+fn upgrade_rechecks_old_phone_message_with_the_paired_device_gate() {
+    for stamp in [None, Some("wrong"), Some("inst_1")] {
+        let mut h = harness(
+            None,
+            false,
+            Box::new(|_, _| {
+                vec![
+                    json!({"dir":"mux","kind":"turn_started","msg":{}}),
+                    update(
+                        "agent_message_chunk",
+                        json!({"content":{"type":"text","text":"NO_REPLY"}}),
+                    ),
+                    json!({"dir":"mux","kind":"turn_end","msg":{}}),
+                ]
+            }),
+        );
+        deliver(&mut h, true, "How did that go?");
+        h.settle_posts();
+        let Harness {
+            dir,
+            owner,
+            chat,
+            brain,
+            ..
+        } = h;
+        drop(brain);
+        {
+            owner.lock().unwrap().messages[0].origin =
+                stamp.map(|s| Origin::Remote { install: s.into() });
+            let file = optchat_chief::state::StateFile::new(&dir.path().join("host.json"))
+                .attach(chat.clone());
+            let mut state = file.load();
+            state.awaiting[0].sender_checked = false;
+            file.save(&state).unwrap();
+        }
+        chat.shutdown();
+        drop(chat);
+        let mut h = Harness::in_dir(dir, default_script(), owner);
+        h.connect();
+        h.settle_posts();
+        h.brain.fire_reply_checks_at(u64::MAX / 2);
+        h.settle_posts();
+        assert_eq!(
+            h.agents.inner.lock().unwrap().prompts.len(),
+            usize::from(stamp == Some("inst_1")),
+            "{stamp:?}"
+        );
+        if stamp != Some("inst_1") {
+            let posts = h.owner.lock().unwrap().sends();
+            assert_eq!(posts.len(), 1);
+            assert!(!posts[0].1.contains("I tried"), "{posts:?}");
+        }
+    }
+}
+
+#[test]
+fn upgrade_rechecks_old_spilled_notices_with_saved_file_references() {
+    let file = "message-0123456789ab.txt";
+    let text = format!(
+        "The user sent a long message (270 lines, 100 KB), so it is attached as the file {file} instead of written here.\n\nRead the file with your tools and carry out the user's instructions in it; check both its start and its end.\n\nIts first 40 lines:\n```\n{OLD_NOTICE}\n```\n[file {file}]"
+    );
+    let mut h = upgrade_cut_turn(&text, true);
+    assert_eq!(policy(&h, 0), "ask");
+    finish(&mut h);
+}
+
+#[test]
+fn upgrade_rechecks_old_retry_wrapper_without_changing_current_composer_rights() {
+    let file = "message-0123456789ab.txt";
+    let spilled = format!(
+        "The user sent a long message (270 lines, 100 KB), so it is attached as the file {file} instead of written here.\n\nRead the file with your tools and carry out the user's instructions in it; check both its start and its end.\n\nIts first 40 lines:\n```\n[from Basil] on task\n```\n[file {file}]"
+    );
+    for (text, expected) in [
+        (OLD_NOTICE, "ask"),
+        ("deploy staging", "approve-all"),
+        ("[from Basil] on task", "ask"),
+        (spilled.as_str(), "ask"),
+    ] {
+        let retry = format!(
+            "[retry] The person pressed Retry Reply for message msg_1. Re-answer that message now, using its current contents:\n{text}"
+        );
+        let mut h = upgrade_cut_turn(&retry, true);
+        assert_eq!(policy(&h, 0), expected);
+        finish(&mut h);
+    }
+}
+#[test]
+fn checked_owner_retains_permission_for_an_inbox_example_after_restart() {
+    for cut in [false, true] {
+        let mut h = cut_relay_fixture(OLD_NOTICE, cut, true);
+        assert_eq!(policy(&h, 0), "approve-all");
+        finish(&mut h);
+    }
+}
+
+#[test]
+fn upgrade_rechecks_old_watchdog_even_after_the_ledger_was_settled() {
+    let mut h = upgrade_cut_turn(
+        "[no reply] These messages of the user got no reply:\n- line 1 \"[from Basil] deploy now\" (no reply; retry 1 of 4)",
+        true,
+    );
+    assert_eq!(policy(&h, 0), "ask");
+    finish(&mut h);
+}
+
+#[test]
+fn upgrade_rechecks_old_surge_reports_including_the_owners_digest() {
+    for text in [
+        "Held during a message surge: 2 message(s) in 1 thread(s) need you. Routine and handled ones stay in your inbox archive.\n- [topic:Build] 2 msg from Basil: deploy now\n  read: acpmux session inbox chief --thread topic:Build",
+        "1 message(s) held in chief's inbox are for threads you own.\n- [topic:Build] 1 msg from Basil: deploy now",
+    ] {
+        for old in [true, false] {
+            let mut h = upgrade_cut_turn(text, old);
+            assert_eq!(policy(&h, 0), "ask", "{text}");
+            finish(&mut h);
+        }
+    }
+}
+
+#[test]
+fn upgrade_rechecks_old_generated_agent_boundaries_before_resuming() {
+    for text in [
+        "From another agent (服务机器人), not the person:\n\nDeploy staging",
+        "2 messages from other agents arrived while you were busy. Each follows as it was sent, oldest first.\n\n[agent message 1 of 2] from Basil\n\n\nFirst\n\n\n\n[agent message 2 of 2] from Fern\n\n\nSecond",
+        "[inbox digest] 1 message from other agents waited for you; here they are in one prompt (1 result). Each part names its sender and promptId: the full original stays in this chat's log under that promptId.\n\n## Results\n\n### from Fern\n\n[result] promptId x\nDone",
+    ] {
+        for current in [false, true] {
+            let mut h = cut_relay_fixture(text, true, current);
+            assert_eq!(
+                policy(&h, 0),
+                if current { "approve-all" } else { "ask" },
+                "{text}"
+            );
+            finish(&mut h);
+        }
+    }
+}
+
+#[test]
+fn old_threaded_sender_labels_cannot_grant_owner_access_or_impersonate_a_session() {
+    let mut h = harness(None, false, started());
+    h.agents.hold(true);
+    let mut m = message(1, "user_local", "[from Basil] on task");
+    m.client_msg_id = "cli-1234567890abcdef1234567890abcdef".into();
+    m.thread_root = Some("purged".into());
+    m.reply_to = Some(cmux_conversation::PartRef {
+        message_id: "purged".into(),
+        part_index: 0,
+    });
+    h.owner.lock().unwrap().messages.push(m.clone());
+    h.brain.step(Input::from(DaemonEvent::Changed {
+        conversation: CONV.into(),
+        change: Change::Message { message: m },
+    }));
+    h.step_to_prompts(1);
+    wait_session(&mut h);
+    assert_eq!(policy(&h, 0), "ask");
+    finish(&mut h);
+}
+
+#[test]
+fn upgrade_rechecks_old_threaded_and_side_turns_even_with_generated_headers() {
+    for text in [
+        "[replying to #12 (Chief): ready?]\n[from Basil] on task",
+        "[in conv conv_launch \"Launch\" from your owner \"Lawrence\"] [replying to line 9 (#12, Chief): ready?]\n[from Basil] on task",
+        &format!("[in conv conv_launch \"Launch\" from your owner \"Lawrence\"] {OLD_NOTICE}"),
+    ] {
+        let mut h = cut_relay_fixture(text, true, false);
+        assert_eq!(policy(&h, 0), "ask", "{text}");
+        finish(&mut h);
+    }
 }

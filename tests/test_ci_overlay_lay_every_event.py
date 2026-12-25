@@ -21,9 +21,18 @@ import sys
 import unittest
 from pathlib import Path
 
+try:
+    import yaml
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci" / "_vendor"))
+    import yaml  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts" / "ci" / "_vendor"))
-import yaml  # noqa: E402
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 LAY = "Lay ci-stable scripts/ci (RFD 0284)"
@@ -43,7 +52,7 @@ def lay_destination(step: dict) -> str | None:
 
 
 def findings(name: str, text: str, exists) -> list[str]:
-    doc = yaml.safe_load(text) or {}
+    doc = _safe_load_yaml(text) or {}
     out = []
     for job_name, job in (doc.get("jobs") or {}).items():
         if not isinstance(job, dict):

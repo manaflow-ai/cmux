@@ -390,9 +390,9 @@ fn titleless_app_sections_respect_room_and_text_filters() {
     };
     let has_app = |request: ViewRequest| {
         let rows = view(&doc, &request);
-        project(&doc, &rows).sections.iter().any(|band| {
-            matches!(band, ProjectedSection::Band { section, .. } if section.id == app.id)
-        })
+        project(&doc, &rows).sections.iter().any(
+            |band| matches!(band, ProjectedSection::Band { section, .. } if section.id == app.id),
+        )
     };
     assert!(has_app(request("work", None)));
     assert!(!has_app(request("home", None)));

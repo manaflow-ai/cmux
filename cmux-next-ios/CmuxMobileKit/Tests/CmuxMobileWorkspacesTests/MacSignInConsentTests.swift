@@ -5,7 +5,7 @@ import Testing
 import WebKit
 @testable import CmuxMobileWorkspaces
 
-/// A Mac's page that opens in this iPhone's own browser (On iPhone, the default since 2026-12-04)
+/// A Mac's page that opens in this iPhone's own browser (Automatic for a public page, the default since 2026-12-17, or Always on iPhone)
 /// and the Mac's sign-in for its site: the page asks while that Mac's choice is Ask, each answer's
 /// result, Always Allow and Never Allow per Mac (not per site), the Mac's switch off, an older Mac,
 /// and every way a waiting page moves on (a newer load, Mirror from Mac, the tab closing).
@@ -34,7 +34,6 @@ import WebKit
         if let choice { signIns.setChoice(choice, for: macID) }
         let native = NativeBrowserTabs.unsaved(signIns: signIns)
         native.preference = { .phone }
-        native.seedWindow = .zero
         let mac = FakeMac()
         mac.hands = hands
         mac.hasSwitch = hasSwitch
@@ -334,7 +333,6 @@ import WebKit
         func make() -> NativeBrowserTabs {
             let native = NativeBrowserTabs(disk: .database(tabs), signIns: signIns)
             native.preference = { .phone }
-            native.seedWindow = .zero
             native.siteData = { _, _, url, _ in asked += 1; return SiteDataFrames.signedIn(url) }
             native.macHandsSiteData = { _ in true }
             native.macHasSiteDataSwitch = { _ in true }
@@ -367,7 +365,6 @@ import WebKit
         func make() -> NativeBrowserTabs {
             let native = NativeBrowserTabs(disk: .database(tabs), signIns: signIns)
             native.preference = { .phone }
-            native.seedWindow = .zero
             native.siteData = { _, _, url, _ in SiteDataFrames.signedIn(url) }
             native.macHandsSiteData = { _ in true }
             native.macHasSiteDataSwitch = { _ in true }

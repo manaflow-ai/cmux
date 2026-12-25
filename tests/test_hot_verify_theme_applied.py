@@ -215,5 +215,42 @@ class ThemePair(unittest.TestCase):
             self.assertFalse(light.exists() or same.exists())
 
 
+    def test_set_theme_retries_when_first_rpc_times_out(self):
+        copy = Copy()
+        calls = []
+
+        def flaky_rpc(sock, method, params=None, timeout=0):
+            calls.append((method, (params or {}).get("path")))
+            if method == "settings.set" and params["path"] == "appearance.theme" and calls.count(("settings.set", "appearance.theme")) == 1:
+                return {"error": "timed out"}
+            return copy.rpc(sock, method, params, timeout=timeout)
+
+        with (mock.patch.object(hv, "rpc", side_effect=flaky_rpc),
+              mock.patch.object(hv.control_settings.time, "sleep", lambda _: None),
+              mock.patch.object(hv, "log", lambda _: None)):
+            self.assertEqual(hv.set_theme("/sock", "light"), [])
+        self.assertEqual(calls.count(("settings.set", "appearance.theme")), 2)
+        self.assertEqual(copy.values["appearance.mode"], "light")
+
+    def test_set_theme_timeout_does_not_fall_back_to_debug_appearance(self):
+        def always_timeout(sock, method, params=None, timeout=0):
+            if method == "debug.appearance":
+                return {"ok": True}
+            return {"error": "timed out"}
+
+        now = [0.0]
+
+        def fake_monotonic():
+            now[0] += 30.0
+            return now[0]
+
+        with (mock.patch.object(hv, "rpc", side_effect=always_timeout),
+              mock.patch.object(hv.control_settings.time, "monotonic", side_effect=fake_monotonic),
+              mock.patch.object(hv.control_settings.time, "sleep", lambda _: None),
+              mock.patch.object(hv, "log", lambda _: None)):
+            with self.assertRaisesRegex(hv.LookError, r"settings\.set appearance\.theme: timed out"):
+                hv.set_theme("/sock", "dark")
+
+
 if __name__ == "__main__":
     unittest.main()

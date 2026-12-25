@@ -68,18 +68,20 @@ impl HubHealth {
 
     /// `host`'s ask ended at `now`: with its reading, or with none (the reading kept as it was,
     /// and the failure's time kept, so placement passes the host over until one answers).
-    pub(crate) fn answered(&mut self, host: &str, reading: Option<Value>, now: u64) {
+    pub(crate) fn answered(&mut self, host: &str, reading: Option<Value>, now: u64) -> bool {
         self.out.remove(host);
         let Some(v) = reading else {
             if self.failed.contains_key(host) || self.failed.len() < MAX_HOSTS {
                 self.failed.insert(host.to_owned(), now);
             }
-            return;
+            return false;
         };
         self.failed.remove(host);
         if self.readings.contains_key(host) || self.readings.len() < MAX_HOSTS {
             self.readings.insert(host.to_owned(), (now, v));
+            return true;
         }
+        false
     }
 
     /// When `host`'s newest ask failed, if it did and none answered since.
@@ -87,6 +89,58 @@ impl HubHealth {
         self.failed.get(host).copied()
     }
 
+    /// Whether `host` currently has a health ask in flight.
+    pub(crate) fn in_flight(&self, host: &str) -> bool {
+        self.out.contains(host)
+    }
+
+    /// Overlay this cache's pulled reading (when newer than any pushed `healthAt`, withholding
+    /// expired metrics past `STALE_MS`) and any failed-ask timestamp onto a hub host row.
+    pub(crate) fn annotate_row(&self, row: &mut Value, now: u64) {
+        let Some(name) = row.get("name").and_then(Value::as_str).map(str::to_owned) else {
+            return;
+        };
+        let failed_at = self.failed_at(&name);
+        let pushed_at = row.get("healthAt").and_then(Value::as_u64);
+        if let Some((at, reading)) = self.reading(&name)
+            && pushed_at.is_none_or(|pushed| at > pushed)
+            && let Some(fields) = row.as_object_mut()
+        {
+            fields.insert("healthAt".into(), json!(at));
+            if now.saturating_sub(at) <= crate::placement::reach::STALE_MS {
+                fields.insert("health".into(), reading);
+            } else {
+                fields.remove("health");
+            }
+        }
+        // Its newest read failed: placement passes it over (`placement/reach.rs`).
+        if let Some(failed) = failed_at
+            && let Some(fields) = row.as_object_mut()
+        {
+            fields.insert("healthFailedAt".into(), json!(failed));
+        }
+    }
+}
+
+impl Hub {
+    /// Hub hosts with a fresh `lastSeen` heartbeat (`<= STALE_MS`) that lack fresh pushed health.
+    pub(crate) fn mesh_live_pull_hosts(&self, now: u64) -> Vec<String> {
+        let book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+        book.hosts
+            .iter()
+            .filter(|(host, seen)| {
+                **seen > 0
+                    && now.saturating_sub(**seen) <= crate::placement::reach::STALE_MS
+                    && book.pushed.get(*host).is_none_or(|(at, _)| {
+                        now.saturating_sub(*at) > super::mesh_book::PUSHED_FRESH_MS
+                    })
+            })
+            .map(|(host, _)| host.clone())
+            .collect()
+    }
+}
+
+impl HubHealth {
     /// Only the machines `listed` names are kept.
     pub(crate) fn retain(&mut self, listed: &BTreeSet<String>) {
         self.readings.retain(|h, _| listed.contains(h));

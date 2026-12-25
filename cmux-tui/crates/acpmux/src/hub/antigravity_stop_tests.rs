@@ -61,7 +61,7 @@ async fn the_cancel_names_one_conversation_and_spares_background_work() {
     let log = format!("x] Language server listening on random port at {port} for HTTP\n");
     std::fs::write(dir.path().join("acp-server-20261210_000000-4242.log"), log).unwrap();
     assert_eq!(
-        cancel_one(dir.path().to_path_buf(), 4242, "c-1").await,
+        cancel_one(vec![dir.path().to_path_buf()], 4242, "c-1").await,
         Ok(MainOnlyOutcome::Stopped(port))
     );
     let request = served.await.unwrap();
@@ -117,7 +117,7 @@ async fn already_canceling_response_over_keepalive_counts_as_main_only() {
     std::fs::write(dir.path().join("acp-server-20261213_000000-4243.log"), log).unwrap();
     let outcome = tokio::time::timeout(
         Duration::from_secs(2),
-        cancel_one(dir.path().to_path_buf(), 4243, "c-1"),
+        cancel_one(vec![dir.path().to_path_buf()], 4243, "c-1"),
     )
     .await
     .expect("must not wait for EOF once Content-Length body arrived");
@@ -178,7 +178,7 @@ async fn chunked_already_canceling_response_completes_over_keepalive() {
     std::fs::write(dir.path().join("acp-server-20261213_000000-4244.log"), log).unwrap();
     let outcome = tokio::time::timeout(
         Duration::from_secs(2),
-        cancel_one(dir.path().to_path_buf(), 4244, "c-1"),
+        cancel_one(vec![dir.path().to_path_buf()], 4244, "c-1"),
     )
     .await
     .expect("must not wait for EOF once chunked body terminated");
@@ -197,4 +197,78 @@ async fn sleep_grace_until_extends_once_when_stall_event_occurred() {
     let started = tokio::time::Instant::now();
     super::super::sleep_grace_until_with(started, started + grace, grace, |_| true).await;
     assert_eq!(started.elapsed(), grace * 2);
+}
+
+#[test]
+fn http_port_in_dirs_searches_isolated_home_before_default_store() {
+    let isolated_logs = tempfile::tempdir().unwrap();
+    let default_logs = tempfile::tempdir().unwrap();
+    let write = |dir: &Path, name: &str, port: u16| {
+        let text = format!("x] Language server listening on random port at {port} for HTTP\n");
+        std::fs::write(dir.join(name), text).unwrap();
+    };
+    write(isolated_logs.path(), "acp-server-20261218_000001-9001.log", 51001);
+    write(default_logs.path(), "acp-server-20261218_000001-9002.log", 52002);
+    write(default_logs.path(), "acp-server-20261218_000002-9001.log", 59999);
+
+    let dirs = vec![isolated_logs.path().to_path_buf(), default_logs.path().to_path_buf()];
+    assert_eq!(
+        http_port_in_dirs(&dirs, 9001),
+        Some(51001),
+        "isolated HOME log folder must take precedence over default store"
+    );
+    assert_eq!(
+        http_port_in_dirs(&dirs, 9002),
+        Some(52002),
+        "falls back to default store when pid log is not in isolated folder"
+    );
+    assert_eq!(http_port_in_dirs(&dirs, 9003), None);
+}
+
+#[tokio::test]
+async fn agy_log_dirs_resolves_isolated_home_from_session_profile_before_default() {
+    let isolated = tempfile::tempdir().unwrap();
+    let default_store = tempfile::tempdir().unwrap();
+    let cfg: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": {
+            "antigravity": {
+                "kind": "acp",
+                "argv": ["agy", "acp"],
+                "env": {"HOME": isolated.path()}
+            }
+        },
+        "defaultHarness": "antigravity",
+        "store": {"mode": "memory"}
+    }))
+    .unwrap();
+    let store = Box::new(crate::store::MemoryStore::default());
+    let hub = Hub::new(cfg, store);
+    let mut homes = hub.harness_homes();
+    homes.antigravity = default_store.path().to_path_buf();
+    hub.set_harness_homes(homes);
+
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA,
+        "id": "agy-isolated-stop",
+        "name": "agy-isolated-stop",
+        "harness": "antigravity",
+        "family": "antigravity",
+        "cwd": isolated.path(),
+        "status": "ready",
+        "createdAt": 1,
+        "updatedAt": 1
+    }))
+    .unwrap();
+    let session = hub.make_session(meta);
+    let log_dirs = hub.agy_log_dirs(&session).await;
+    assert_eq!(
+        log_dirs.first(),
+        Some(&isolated.path().join(".gemini/antigravity-cli/log")),
+        "expected isolated HOME log dir first: {log_dirs:?}"
+    );
+    assert_eq!(
+        log_dirs.get(1),
+        Some(&default_store.path().join("log")),
+        "expected default store log dir second: {log_dirs:?}"
+    );
 }

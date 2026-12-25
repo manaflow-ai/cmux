@@ -213,6 +213,8 @@ struct CardStandIn: View {
     var rect: CGRect
     var open: () -> Void
     var close: (() -> Void)?
+    /// Select Tabs: whether the card is selected (nil outside the mode); `open` then toggles it.
+    var selected: Bool? = nil
 
     struct Action {
         let name: String
@@ -220,6 +222,7 @@ struct CardStandIn: View {
     }
 
     var actions: [Action] {
+        guard selected == nil else { return [] }
         var actions = [Action(name: "Open", run: open)]
         if let close { actions.append(Action(name: "Close", run: close)) }
         return actions
@@ -232,7 +235,8 @@ struct CardStandIn: View {
             .allowsHitTesting(false)
             .accessibilityElement()
             .accessibilityLabel(Text(label))
-            .accessibilityAddTraits(.isButton)
+            .accessibilityValue(selected.map { $0 ? "Selected" : "Not Selected" } ?? "")
+            .accessibilityAddTraits(selected == true ? [.isButton, .isSelected] : .isButton)
             .accessibilityActions {
                 ForEach(actions, id: \.name) { action in
                     Button(action.name, action: action.run)

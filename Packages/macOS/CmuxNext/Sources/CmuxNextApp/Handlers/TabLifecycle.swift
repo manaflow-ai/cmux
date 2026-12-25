@@ -24,6 +24,8 @@ enum TabLifecycle {
         #if DEBUG || CMUX_BENCH_HOOKS
         if NewTerminalTrace.shared.isArmed { NewTerminalTrace.shared.markAction() } // `debug.new_terminal_trace`
         #endif
+        var invocation = invocation; invocation.opensTerminal = true // a terminal wherever the run goes: no split or column it reaches opens the New Tab page
+        if fillsEmptyWorkspace(ctx, invocation, page: false) { return } // an empty workspace (an old one, its terminals lost) gets one, never a refusal
         let cwd = invocation["cwd"]?.stringValue; guard let focused = ctx.daemonPane(invocation), !CloudChatFocus.openOnCloud(.terminal, pane: focused, invocation: invocation, cwd: cwd, services: ctx.services) else { return }
         // `--keep`: the terminal outlives its tab (a background terminal made on purpose).
         let keep = invocation["keep"]?.boolValue == true ? true : nil
@@ -85,6 +87,26 @@ enum TabLifecycle {
         }
     }
 
+    /// No pane named or focused, in an active workspace with none (still empty, or old with its terminals lost; never Home, HomeService's): its first tab through the
+    /// shared first-tab owner (awaiting callers see the pane mount), the New Tab page when `page` and its daemon hosts it, else a terminal.
+    static func fillsEmptyWorkspace(_ ctx: AppActionContext, _ invocation: ActionInvocation, page: Bool) -> Bool {
+        guard ctx.services.windows.active?.focusedPane == nil, invocation.target == nil, !ctx.namesPane(invocation), let workspace = ctx.scope(invocation).workspace,
+              !workspace.isAnyHome, workspace.screens.allSatisfy(\.panes.isEmpty), let key = workspace.key, let daemon = ctx.services.machines.daemon(forWorkspace: workspace.id), let connection = daemon.connection else { return false }
+        let repair = ctx.services.machines.emptyWorkspaceRepair(daemon.machineID, local: ctx.services.emptyWorkspaces), services = ctx.services, cwd = invocation["cwd"]?.stringValue
+        guard repair.states[key] == nil else { return true } // its first tab is in flight
+        let page = page && services.agentTabs.opensFirstPage(on: daemon)
+        ctx.registry.track(Task { @MainActor in
+            do {
+                _ = try await repair.fillFirstTab(key) {
+                    if page { return try await services.agentTabs.openFirstPage(in: workspace, on: daemon, services: services) }
+                    return try await connection.createTerminal(in: key, cwd: cwd ?? NewTerminalStart.defaultFolder(on: daemon), size: servicesSinglePaneTerminalSize(services)).surface
+                }
+                return nil
+            } catch { return ActionWorkFailure("new terminal", mayHaveApplied: true, terminalMayAppear: true) }
+        })
+        return true
+    }
+
     /// `newTab.default` (Cmd-T, the strip's +): a person always gets the New Tab page, where a terminal, browser or chat is
     /// picked; nothing is opened for them (Leo 2026-10-12). Scripts (CLI, MCP) get a tab of the kind of the pane's selected
     /// tab (`NewTabKind`), through the New Terminal Tab, New Browser Tab and New Agent Chat paths, so focus and options match
@@ -98,30 +120,8 @@ enum TabLifecycle {
         // the active workspace may still be empty (below).
         let named = ctx.namesPane(invocation)
         guard let pane = named ? ctx.daemonPane(invocation) : ctx.services.windows.active?.focusedPane?.pane else {
-            guard !named else { return }
-            // Cmd-T (and Cmd-I through it) can arrive while the active workspace is still empty (no pane
-            // controller): populate it through the shared first-terminal owner (awaiting callers see the pane
-            // mount). A person gets the New Tab page, as on a pane (cx-hvc57); a script or remote, a terminal.
-            guard invocation.target == nil,
-                  let workspace = ctx.scope(invocation).workspace,
-                  let key = workspace.key,
-                  let daemon = ctx.services.machines.daemon(forWorkspace: workspace.id),
-                  let connection = daemon.connection else { ctx.registry.refuse(MiscHandlerStrings.noPane); return }
-            let repair = ctx.services.machines.emptyWorkspaceRepair(daemon.machineID, local: ctx.services.emptyWorkspaces)
-            guard repair.states[key] == nil else { return }
-            let services = ctx.services
-            let page = invocation.origin == .user && followsSetting && services.agentTabs.opensFirstPage(on: daemon)
-            ctx.registry.track(Task { @MainActor in
-                do {
-                    _ = try await repair.fillFirstTab(key) {
-                        if page { return try await services.agentTabs.openFirstPage(in: workspace, on: daemon, services: services) }
-                        return try await connection.createTerminal(in: key, cwd: NewTerminalStart.defaultFolder(on: daemon), size: servicesSinglePaneTerminalSize(services)).surface
-                    }
-                    return nil
-                } catch {
-                    return ActionWorkFailure("new terminal", mayHaveApplied: true, terminalMayAppear: true)
-                }
-            })
+            // A person gets the New Tab page, as on a pane (cx-hvc57); a script or remote, a terminal.
+            if !named, !fillsEmptyWorkspace(ctx, invocation, page: invocation.origin == .user && followsSetting) { ctx.registry.refuse(MiscHandlerStrings.noPane) }
             return
         }
         let controller = ctx.services.paneController(for: pane)

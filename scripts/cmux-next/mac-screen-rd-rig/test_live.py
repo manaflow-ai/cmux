@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """Behavioral checks for the fail-closed observer orchestration."""
+from __future__ import annotations
+
 import ast
+import functools
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -41,7 +47,92 @@ def refused_transports():
     return live_transports("REFUSED_TRANSPORTS")
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+_FORK_RESULTS: dict[tuple[str, str], tuple[str, str] | None] = {}
+_FORK_CLASSES: dict[str, type[unittest.TestCase]] = {}
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(*classes: type[unittest.TestCase]) -> None:
+    if sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    items = []
+    for cls in classes:
+        _FORK_CLASSES[cls.__name__] = cls
+        for name, val in vars(cls).items():
+            if getattr(val, "_is_fork_case", False) and (cls.__name__, name) not in _FORK_RESULTS:
+                items.append((cls.__name__, name))
+    if len(items) < 2:
+        return
+    workers = min(len(items), _usable_cpus())
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    try:
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        return
+    try:
+        results = pool.map(_run_fork_case, items)
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class ObserverRigTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        _run_cases_in_fork_pool(cls)
+
     def run_rig(self, *, receipt=None, trigger="OK workspace", motion="/bin/echo", transport=None):
         with tempfile.TemporaryDirectory(prefix="mac-screen-rig-test-") as tmp:
             root = Path(tmp)
@@ -121,6 +212,7 @@ raise SystemExit
             proc = subprocess.run(argv, env=env, text=True, capture_output=True, timeout=20)
             return proc, json.loads((out / "result.json").read_text()), commands.read_text()
 
+    @_fork_case
     def test_start_signal_and_owned_source_cleanup(self):
         proc, result, commands = self.run_rig()
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -131,6 +223,7 @@ raise SystemExit
         self.assertIn("--command 'sh -c", commands)
         self.assertIn("kill", commands)
 
+    @_fork_case
     def test_producer_emits_a_transport_the_rig_accepts(self):
         produced = produced_transports()
         self.assertTrue(produced, "MacScreenDebug.row must emit session.transportCarrier as `transport`")
@@ -139,6 +232,7 @@ raise SystemExit
         self.assertLessEqual(produced, accepted_transports() | refused_transports())
         self.assertFalse(accepted_transports() & refused_transports())
 
+    @_fork_case
     def test_pane_without_transport_stays_unready(self):
         # A row with only the diagnostic `path` (no carrier) never passes the attestation.
         proc, result, commands = self.run_rig(transport=False)
@@ -146,6 +240,7 @@ raise SystemExit
         self.assertFalse(result["comparison_ready"])
         self.assertNotIn("OBSERVER_READY", commands)
 
+    @_fork_case
     def test_bad_geometry_stays_unready(self):
         receipt = {"schema": "cmux.presented-marker-series/2", "complete": True,
                    "host_identity_verified": True, "nonce_observed": True,
@@ -155,6 +250,7 @@ raise SystemExit
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertFalse(result["comparison_ready"])
 
+    @_fork_case
     def test_wrong_nonce_and_window_stay_unready(self):
         for overrides in ({"expected_nonce": "f" * 32}, {"pid": 8}, {"window": 99}):
             receipt = {"schema": "cmux.presented-marker-series/2", "complete": True,
@@ -166,12 +262,14 @@ raise SystemExit
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertFalse(result["comparison_ready"])
 
+    @_fork_case
     def test_missing_source_trigger_fails_closed(self):
         proc, result, commands = self.run_rig(motion=None)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertFalse(result["comparison_ready"])
         self.assertNotIn("OBSERVER_READY", commands)
 
+    @_fork_case
     def test_source_start_failure_cleans_up(self):
         proc, result, commands = self.run_rig(trigger="source failed")
         self.assertEqual(proc.returncode, 0, proc.stderr)

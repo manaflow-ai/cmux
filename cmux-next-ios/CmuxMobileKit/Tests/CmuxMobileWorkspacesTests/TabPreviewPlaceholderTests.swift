@@ -175,11 +175,29 @@ import UIKit
         let (source, tabs) = Self.everyKind()
         let tab = try #require(tabs.first { $0.id == "t-work" })
         let heard = StillTicks()
-        let watch = TabsKitStillWatch(source.card(for: tab).frame(width: Self.page.width, height: Self.page.height),
+        // Settings of its own: the views' `@AppStorage` (a tool row's and a code card's Wrap code) read
+        // the process's UserDefaults.standard, which a suite beside this one writes per case
+        // (AgentCardPictureMatchesLiveTests); the still heard that as a tick (run 49511984880, and
+        // alone with that suite on the fleet: `heard 1`). A setting the person changes is a change.
+        let domain = "TabPreviewPlaceholderTests.\(UUID().uuidString)"
+        let settings = try #require(UserDefaults(suiteName: domain))
+        defer { settings.removePersistentDomain(forName: domain) }
+        let watch = TabsKitStillWatch(source.card(for: tab).frame(width: Self.page.width, height: Self.page.height)
+                                          .defaultAppStorage(settings),
                                       layout: Self.page) { heard.count += 1 }
-        watch.arm()
-        // Let the chat's own first update land, then listen.
-        try await Task.sleep(for: .milliseconds(300))
+        // Let the chat's own first updates land (a one-off change after the first layout, such as an
+        // image loaded off the main thread), then listen. A fixed 300 ms was not enough on a loaded
+        // runner: the first update landed after it and was heard as a tick (run 49511984880, `heard
+        // 1`). Each settle window re-arms the watch; it is quiet once a window hears nothing. A view
+        // that ticks is never quiet for 500 ms, so it fails here by name, not by a lucky timing.
+        var quiet = false
+        for _ in 0 ..< 40 where !quiet {
+            watch.arm()
+            heard.count = 0
+            try await Task.sleep(for: .milliseconds(500)) // test: a settle window, re-armed until one is quiet
+            quiet = heard.count == 0
+        }
+        try #require(quiet, "the still never went 500 ms without a change: it ticks")
         watch.arm()
         heard.count = 0
         try await Task.sleep(for: .milliseconds(2500))

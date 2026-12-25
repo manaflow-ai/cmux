@@ -354,6 +354,86 @@ final class ChiefConversationBoundUITests: ChiefBenchCase {
     }
 }
 
+/// A long working conversation (`bodies=long`, verify/chief-bench.md): Chief's messages are
+/// reports a screen or more tall, and each older page takes 250 ms, as over a link. Aziz,
+/// 2026-12-14, on his phone: "In this video I Still experience hitches": while he flung toward
+/// older messages the display held for 50 to 67 ms about every 0.3 s. The default history
+/// (mostly one-liners, pages at once) never showed it.
+final class ChiefBenchLongHistoryUITests: ChiefBenchCase {
+    /// Flings toward older messages (long bubbles shown for the first time), then a reader
+    /// faster than the pages: up through pages from the server, back down, and after a
+    /// relaunch up again through pages from the phone's history.
+    @MainActor
+    func testReadsUpThroughLongMessages() throws {
+        defer { app?.terminate() }
+        try launch(fresh: true, history: 6_000, pageDelayMs: 250, bodies: "long")
+        send("open")
+        pause(2.5)
+        shot("long-newest")
+        send("begin", ["name": "long-fling-older", "trace": true])
+        for _ in 0..<6 {
+            fling(towardOlder: true)
+            pause(0.25)
+        }
+        pause(2)
+        send("end")
+        shot("long-older")
+        // Two screens a display frame: the reader reaches the loaded rows' edge and each page
+        // lands under a moving transcript, one after the other.
+        send("begin", ["name": "long-walk-older", "trace": true])
+        send("scroll", ["screens": -2.0, "times": 600, "gapMs": 16], timeout: 90)
+        pause(1.5)
+        send("end")
+        send("begin", ["name": "long-walk-newer", "trace": true])
+        send("scroll", ["screens": 2.0, "times": 200, "gapMs": 16], timeout: 90)
+        pause(1.5)
+        send("end")
+        send("begin", ["name": "long-rest", "still": true])
+        pause(3)
+        send("end")
+        let first = try finish("long-history")
+
+        // The app leaves the foreground (the transcript is kept), then a cold launch: the pages
+        // read above are in the phone's history.
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackground, timeout: 10)
+        pause(1.5)
+        app.terminate()
+        removeChannel()
+        try launch(fresh: false, history: 6_000, pageDelayMs: 250, bodies: "long")
+        send("open")
+        pause(3)
+        send("begin", ["name": "long-walk-kept", "trace": true])
+        send("scroll", ["screens": -2.0, "times": 600, "gapMs": 16], timeout: 90)
+        pause(1.5)
+        send("end")
+        let kept = try finish("long-history-kept")
+
+        // Once more, and this time the server's copy of every fifth message has a tapback the
+        // phone's history lacks (done from another device while the phone was away): each page
+        // from the phone's history is followed, a round trip later, by the server's copy, which
+        // changes six or seven of its messages in place, at the top of the rows held, while the
+        // transcript moves.
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackground, timeout: 10)
+        pause(1.5)
+        app.terminate()
+        removeChannel()
+        try launch(fresh: false, history: 6_000, pageDelayMs: 250, bodies: "long", away: 5)
+        send("open")
+        pause(3)
+        send("begin", ["name": "long-walk-kept-away", "trace": true])
+        send("scroll", ["screens": -2.0, "times": 600, "gapMs": 16], timeout: 90)
+        pause(1.5)
+        send("end")
+        shot("long-kept-away")
+        let away = try finish("long-history-kept-away")
+        judge(first, still: ["long-rest"])
+        judge(kept, still: [])
+        judge(away, still: [])
+    }
+}
+
 /// Pressure (`CMUX_MOBILE_CHIEF_BENCH=...,pressure=3`, verify/chief-bench.md): the bench Chief
 /// streams and bursts by itself, as it does for a person trying the conversation by hand on a
 /// phone. No stream or burst command is sent here: the conversation grows on its own, a reader
@@ -458,6 +538,77 @@ final class ChiefBenchTopTapUITests: ChiefBenchCase {
     private func tapStatusBar() {
         let bar = XCUIApplication(bundleIdentifier: "com.apple.springboard").statusBars.firstMatch
         if bar.waitForExistence(timeout: 2) { bar.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.02)).tap() }
+    }
+}
+
+/// Aziz, 2026-12-16: "i still experience the crash when double jumping to top in super successive fashion". Taps
+/// on the status bar over Chief's conversation as fast as a thumb makes them, through UIKit's own handler
+/// (`benchStatusBarTap`): XCUITest waits for the app to go idle before each of its taps (about 0.4 s apart), too
+/// slow for this. Twenty taps a round, four rounds; after each the app must answer the next command at once, the
+/// window must stay within its cap and the app's memory bounded. A phone that crashed (2026-12-16) had read 24 of
+/// its history's pages in 0.6 s right before it went.
+final class ChiefTopTapStormUITests: ChiefBenchCase {
+    @MainActor
+    func testTapsThirtyMillisecondsApartInALongWorkingChat() throws {
+        try storm(gapMs: 30, bodies: "long", pageDelayMs: 0)
+    }
+
+    @MainActor
+    func testTapsInOneTurnOfTheMainQueue() throws {
+        try storm(gapMs: 0, bodies: "long", pageDelayMs: 0)
+    }
+
+    @MainActor
+    func testTapsSixtyMillisecondsApartWithShortMessages() throws {
+        try storm(gapMs: 60, bodies: "", pageDelayMs: 0)
+    }
+
+    @MainActor
+    func testTapsWhilePagesComeFromTheMac() throws {
+        try storm(gapMs: 40, bodies: "long", pageDelayMs: 120)
+    }
+
+    @MainActor
+    private func storm(gapMs: Int, bodies: String, pageDelayMs: Int) throws {
+        defer { app?.terminate() }
+        try launch(fresh: true, history: 20_000, pageDelayMs: pageDelayMs, bodies: bodies)
+        send("open")
+        send("wait", ["ms": 2500])
+        let startMB = (state()?["footprintMB"] as? NSNumber)?.doubleValue ?? 0
+        var notes: [String] = []
+        var peakMB = startMB
+        var peakMessages = 0
+        for round in 1...4 {
+            let began = Date()
+            send("begin", ["name": "storm-\(round)", "trace": false])
+            // A hang shows here: the runner does not finish the taps, or the next command, in time.
+            send("toptaps", ["count": 20, "gapMs": gapMs], timeout: 20)
+            send("wait", ["ms": 1500], timeout: 20)
+            send("end", timeout: 20)
+            let seconds = Date().timeIntervalSince(began)
+            let now = state() ?? [:]
+            let mb = (now["footprintMB"] as? NSNumber)?.doubleValue ?? 0
+            let messages = now["messages"] as? Int ?? 0
+            peakMB = max(peakMB, mb)
+            peakMessages = max(peakMessages, messages)
+            let note = String(format: "round %d: 20 taps %d ms apart (bodies %@, pages %d ms): %.2f s; %d messages, oldest %@, %.0f MB",
+                              round, gapMs, bodies.isEmpty ? "short" : bodies, pageDelayMs, seconds, messages,
+                              "\(now["oldest"] ?? "-")", mb)
+            notes.append(note)
+            print("CHIEF-TOPTAP-STORM \(note)")
+            XCTContext.runActivity(named: note) { _ in }
+            shot("storm-\(round)")
+            XCTAssertEqual(app.state, .runningForeground, "the app stopped during the taps (\(note))")
+            XCTAssertLessThan(seconds, 2.6 + Double(20 * gapMs) / 1000 + 3, "the app was slow to answer after the taps (\(note))")
+        }
+        let summary = XCTAttachment(string: notes.joined(separator: "\n"))
+        summary.name = "chief-toptap-storm"
+        summary.lifetime = .keepAlways
+        add(summary)
+        let result = try finish("toptap-storm")
+        // The window stays within its cap, and memory does not run away (a jetsam kill looks like a crash).
+        judge(result, still: [])
+        XCTAssertLessThan(peakMB - startMB, 600, "memory grew \(Int(peakMB - startMB)) MB over the taps (\(notes.joined(separator: "; ")))")
     }
 }
 
@@ -676,14 +827,14 @@ class ChiefBenchCase: XCTestCase {
 
     @MainActor
     func launch(fresh: Bool, history count: Int? = nil, pageDelayMs: Int = 0, appearance: String = "light", pressure: Int = 0,
-                environment: [String: String] = [:], arguments: [String] = []) throws {
+                bodies: String = "", away: Int = 0, environment: [String: String] = [:], arguments: [String] = []) throws {
         channel = "/tmp/cmux-chief-bench-\(UUID().uuidString)"
         nextID = 0
         FileManager.default.createFile(atPath: channel + ".cmd", contents: Data())
         app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_CHIEF_BENCH"] = "history=\(count ?? history),seed=7,pageDelayMs=\(pageDelayMs),fresh=\(fresh ? 1 : 0)"
-            + (pressure > 0 ? ",pressure=\(pressure)" : "")
+            + (pressure > 0 ? ",pressure=\(pressure)" : "") + (bodies.isEmpty ? "" : ",bodies=\(bodies)") + (away > 0 ? ",away=\(away)" : "")
         app.launchEnvironment["CMUX_MOBILE_CHIEF_BENCH_CHANNEL"] = channel
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.setupComplete", "YES",
                                 "-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", appearance,

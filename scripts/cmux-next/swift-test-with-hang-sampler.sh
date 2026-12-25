@@ -92,6 +92,12 @@ tee_pid=$!
 # (Tests/Support/CmuxNextTestExitTrace), so only the test process gets a backtracer: an exit
 # test's child traps on purpose and must not spend minutes symbolicating.
 export SWIFT_BACKTRACE="${SWIFT_BACKTRACE:-enable=yes,interactive=no,timeout=0s,symbolicate=fast,color=no,threads=crashed}"
+# The test process writes to a pipe here, so its output is block-buffered: a line reaches this log only when the
+# buffer fills or the process ends. A test that hung after a few lines left them unprinted, and the stall rule named
+# the tests of the last block that got out, or none ("no test open"), never the one that hung. A 6 s test started at
+# 1.2 s showed its "started" line at 7.3 s, with the run's end; with NSUnbufferedIO it shows at 1.2 s
+# (Xcode 27.2, 2026-12-25).
+export NSUnbufferedIO="${NSUnbufferedIO:-YES}"
 swift test "$@" >&3 2>&1 &
 test_pid=$!
 # Only this run's processes: on a shared CI Mac other jobs run xctest and

@@ -69,4 +69,36 @@ import Testing
         #expect(!tracker.spotlightMode)
         tracker.stop()
     }
+
+    @Test func macOSDockAndNotificationCenterFullScreenChromeNeverOccludeAppWindows() {
+        // Real macOS CGWindowListCopyWindowInfo always lists full-screen transparent Dock (layer 20),
+        // Notification Center (layer 23), and Window Server (layer 24+) ahead of every layer-0 app.
+        let status = Self.win(2346, pid: 186, layer: 2_147_483_630, CGRect(x: 1896, y: 1, width: 28, height: 28))
+        let menubar = Self.win(5, pid: 186, layer: 24, CGRect(x: 0, y: 0, width: 1920, height: 30))
+        let notifCenter = Self.win(3304, pid: 39067, layer: 23, CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        let dockMain = Self.win(14, pid: 860, layer: 20, CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        let dockSecond = Self.win(15, pid: 860, layer: 20, CGRect(x: 1920, y: 0, width: 1440, height: 900))
+        let cmux = Self.win(3279, pid: 47118, layer: 0, CGRect(x: 410, y: 91, width: 1100, height: 720))
+        let calc = Self.win(62, pid: 850, layer: 0, CGRect(x: 510, y: 400, width: 230, height: 408))
+        let calcDisplay2 = Self.win(63, pid: 850, layer: 0, CGRect(x: 2000, y: 200, width: 230, height: 408))
+
+        // Background: Calculator is behind cmux at (600, 500) -> hidden.
+        let bgStack = [status, menubar, notifCenter, dockMain, dockSecond, cmux, calc, calcDisplay2]
+        #expect(AgentCursorZOrder.placement(at: CGPoint(x: 600, y: 500), windowID: 62, in: bgStack, ownPID: 999) == .hidden)
+
+        // Foreground: user clicks Calculator to bring it in front of cmux -> must draw above Calculator,
+        // NOT hide behind Dock (layer 20) or Notification Center (layer 23).
+        let fgStack = [status, menubar, notifCenter, dockMain, dockSecond, calc, cmux, calcDisplay2]
+        #expect(AgentCursorZOrder.placement(at: CGPoint(x: 600, y: 500), windowID: 62, in: fgStack, ownPID: 999)
+            == .aboveWindow(id: 62, layer: 0))
+
+        // Secondary display: Calculator on display 2 under secondary Dock (layer 20) -> visible.
+        #expect(AgentCursorZOrder.placement(at: CGPoint(x: 2100, y: 350), windowID: 63, in: fgStack, ownPID: 999)
+            == .aboveWindow(id: 63, layer: 0))
+
+        // Coordinate-only fallback resolves to Calculator (layer 0), never Notification Center (layer 23).
+        #expect(AgentCursorZOrder.windowAt(CGPoint(x: 600, y: 500), in: fgStack, ownPID: 999) == 62)
+        #expect(AgentCursorZOrder.placement(at: CGPoint(x: 600, y: 500), windowID: nil, in: fgStack, ownPID: 999)
+            == .aboveWindow(id: 62, layer: 0))
+    }
 }

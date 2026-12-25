@@ -16,6 +16,9 @@ fn only_a_plain_agent_start_here_asks_to_be_placed() {
     use super::asks_place_redirect as asks;
     assert!(asks(None, false, false, false, false, false));
     assert!(!asks(Some("far"), false, false, false, false, false), "a machine named");
+    // 2026-12-17: lane-place's `acpmux new --machine local` on a full lane host was still
+    // moved to a peer (an owner-only Mac), so its readback on the host found nothing.
+    assert!(!asks(Some("local"), false, false, false, false, false), "--machine local");
     assert!(!asks(None, true, false, false, false, false), "already placed (--machine auto)");
     assert!(!asks(None, false, true, false, false, false), "a person at a terminal");
     assert!(!asks(None, false, false, true, false, false), "a folder or worktree named");
@@ -158,4 +161,18 @@ fn a_promptless_new_requires_a_terminal_unless_detached() {
     assert!(!new_without_prompt_requires_tty(true, false, true, true));
     assert!(!new_requires_tty(true, true, false, false, false));
     assert!(new_requires_tty(false, true, false, false, true));
+}
+
+#[test]
+fn default_machine_local_pins_start_without_place_redirect() {
+    let eff = crate::cli::place::effective_host(None, Some("local"));
+    assert!(!super::asks_place_redirect(eff, false, false, false, false, false));
+    assert!(super::asks_place_redirect(
+        crate::cli::place::effective_host(None, None),
+        false,
+        false,
+        false,
+        false,
+        false,
+    ));
 }

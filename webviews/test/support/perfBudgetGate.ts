@@ -204,19 +204,31 @@ function describeRows(rows: Judgement["grew"], examples: Map<string, GateHit>): 
  * Installs the gate on Playwright's engines (they share one client connection and its
  * instrumentation) and registers its checkpoints as global hooks. Called once, from test/preload.ts.
  */
-export function installPerfBudgetGate(engines: unknown[], env: Record<string, string | undefined> = process.env) {
+const attachedInstrumentations = new WeakSet<Instrumentation>();
+let hooksRegistered = false;
+
+/** Attaches the client instrumentation listener to Playwright engines without re-registering test hooks. */
+export function attachPerfBudgetGate(engines: unknown[], env: Record<string, string | undefined> = process.env) {
   if (env.CMUX_PERF_BUDGET_GATE === "off") return;
   const instrumentation = (engines[0] as { _instrumentation?: Instrumentation } | undefined)?._instrumentation;
   if (!instrumentation?.addListener) {
     // A Playwright without the client hook would leave every browser test ungated without a word.
     throw new Error("perfBudgetGate: Playwright's client instrumentation is missing; the gate cannot see new contexts");
   }
+  if (attachedInstrumentations.has(instrumentation)) return;
+  attachedInstrumentations.add(instrumentation);
   instrumentation.addListener({
     runAfterCreateBrowserContext: gateContext,
     async runBeforeCloseBrowserContext(context) {
       await flushContext(context).catch(() => {});
     },
   });
+}
+
+/** Registers the afterEach/afterAll perf budget checkpoints without eagerly importing Playwright. */
+export function registerPerfBudgetHooks(env: Record<string, string | undefined> = process.env) {
+  if (env.CMUX_PERF_BUDGET_GATE === "off" || hooksRegistered) return;
+  hooksRegistered = true;
 
   const baselinePath = env.CMUX_PERF_BUDGET_BASELINE_FILE ?? PERF_BUDGET_BASELINE;
   const shown = path.relative(webviews, baselinePath);
@@ -287,4 +299,15 @@ export function installPerfBudgetGate(engines: unknown[], env: Record<string, st
       );
     if (problems.length > 0) throw new Error(`perf budget gate: ${problems.join("\n")}`);
   });
+}
+
+export function isPerfBudgetGateAttached(engines: unknown[]): boolean {
+  const instrumentation = (engines[0] as { _instrumentation?: Instrumentation } | undefined)?._instrumentation;
+  return !!instrumentation && attachedInstrumentations.has(instrumentation);
+}
+
+export function installPerfBudgetGate(engines: unknown[], env: Record<string, string | undefined> = process.env) {
+  if (env.CMUX_PERF_BUDGET_GATE === "off") return;
+  attachPerfBudgetGate(engines, env);
+  registerPerfBudgetHooks(env);
 }

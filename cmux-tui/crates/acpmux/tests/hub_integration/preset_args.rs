@@ -158,7 +158,7 @@ async fn allowlisted_args_and_the_system_prompt_file_reach_the_claude_command() 
         "{got:?}"
     );
     assert_eq!(got[6], "--append-system-prompt", "{got:?}");
-    assert!(got[7].starts_with(acpmux::agent_tools::CONCURRENT_WORK_RULE), "{got:?}");
+    assert!(got[7].starts_with("<where-you-are>"), "{got:?}");
     assert_eq!(got[8], "-p", "{got:?}");
 }
 

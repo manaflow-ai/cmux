@@ -60,7 +60,7 @@ struct RowSharedSourcesWakeTests {
 
     /// Every icon but `held` is in the shared cache already (each row reads it without a fetch, as a page that loaded
     /// its own icon); `held` is fetched, and its fetch waits for ``release()``.
-    @MainActor private final class HeldLoader: BrowserFaviconLoading {
+    @MainActor private final class HeldLoader: TabFaviconLoading {
         let held: URL
         var calls = 0
         private var waiting: CheckedContinuation<Void, Never>?
@@ -128,7 +128,7 @@ struct RowSharedSourcesWakeTests {
     }
 
     /// Every icon but `failing` is in the shared cache (no fetch); `failing` is fetched and fails.
-    @MainActor private final class FailOneLoader: BrowserFaviconLoading {
+    @MainActor private final class FailOneLoader: TabFaviconLoading {
         let failing: URL
         var calls = 0
         init(failing: URL) { self.failing = failing }

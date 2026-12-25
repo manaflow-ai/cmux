@@ -3,6 +3,7 @@ import "../shared/transientMaterial";
 import { focusRoute } from "../../ui/focusRoute";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
+import { holdFirstPaint } from "../shared/paintGate";
 import { subscribePageStreams } from "../shared/pageStreams";
 import { renderLocalized } from "../shared/localizedRoot";
 import table from "./generated/strings.json";
@@ -14,11 +15,13 @@ import "./styles.css";
 export function mountTerminalHistoryPage(
   root: HTMLElement,
   client: PageClient | null = createPageClient(),
+  options?: { holdPaint?: boolean },
 ): TerminalHistoryStore {
   const key = new URLSearchParams(location.search).get("key") ?? "";
   const store = new TerminalHistoryStore(client, key);
   // Start the bounded transcript read alongside the first React render.
-  void store.load();
+  const loaded = store.load();
+  if (options?.holdPaint) void holdFirstPaint(loaded);
   if (client)
     void subscribePageStreams(client, {
       onCommand: ({ command, text }) => {
@@ -42,4 +45,6 @@ export function mountTerminalHistoryPage(
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "terminal-history") mountTerminalHistoryPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "terminal-history") {
+  mountTerminalHistoryPage(root, createPageClient(), { holdPaint: true });
+}

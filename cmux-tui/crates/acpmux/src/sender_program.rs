@@ -158,6 +158,9 @@ fn program_of(argv: &[String]) -> Step {
             "-c" | "-" => return Step::Up,
             // `bash -lc CODE`, `sh -ec CODE`: a cluster of a shell's short options with `c` in it.
             cluster if shell && short_cluster(cluster, 'c') => return Step::Up,
+            // `bash -s ARG`, `sh -es`: the shell reads its code from stdin; what follows is its
+            // positional parameters, never a script.
+            cluster if shell && short_cluster(cluster, 's') => return Step::Up,
             // `perl -E CODE`, `perl -le CODE`, `node -pe CODE`.
             cluster if !shell && (short_cluster(cluster, 'e') || short_cluster(cluster, 'E')) => {
                 return Step::Up;

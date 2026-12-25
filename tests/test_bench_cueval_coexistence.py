@@ -58,6 +58,23 @@ class CoexistenceVerdictTests(unittest.TestCase):
                 self.state.write_text(json.dumps(state))
                 self.assertFalse(self.verdict()["ok"])
 
+    def test_snapshot_acknowledgment_required(self):
+        self.env.task["person_present"] = True
+        self.assertFalse(self.verdict()["ok"])
+        self.state.write_text(json.dumps({**self.clean, "snapshot_token": "old"}))
+        self.env.finish_person_snapshot(timeout=0)
+        self.assertFalse(self.env.person_snapshot_confirmed)
+        self.assertFalse(self.verdict()["ok"])
+        with patch.object(self.env, "read_state", side_effect=lambda _: {
+            **self.clean, "snapshot_token": Path(self.env.states["person"] + ".snapshot").read_text()
+        }):
+            self.env.finish_person_snapshot(timeout=0.5)
+            self.assertTrue(self.env.person_snapshot_confirmed)
+            self.assertTrue(self.verdict()["ok"])
+        self.state.write_text(json.dumps({**self.clean, "snapshot_token": self.env.person_snapshot_token}))
+        self.env.person_snapshot_confirmed = False
+        self.assertFalse(self.verdict()["ok"])
+
     def test_repaired_text_still_fails(self):
         self.state.write_text(json.dumps({**self.clean, "typing_corrupted": True}))
         self.assertFalse(self.verdict()["ok"])

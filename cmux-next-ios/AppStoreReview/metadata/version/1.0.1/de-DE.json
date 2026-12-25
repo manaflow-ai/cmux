@@ -1,8 +1,0 @@
-{
-  "description": "Melde dich auf deinem iPhone und deinem Mac mit demselben cmux-Account an. Auf dem Mac benötigst du cmux 2.0.0 oder neuer.\n\n• Öffne die Workspaces deines Macs und nutze ihre Terminals und Browser-Tabs.\n• Verfolge die Chats deiner Coding-Agents und antworte ihnen vom iPhone aus.\n• Schreib Chief, dem Agent auf deinem Mac, der deine anderen Agents steuert.\n• Erhalte eine Mitteilung, wenn ein Agent eine Frage hat, eine Berechtigung braucht oder eine Aufgabe erledigt hat.\n\nVerlange Face ID zum Öffnen von cmux und lösche deinen Account jederzeit in den Einstellungen.\n\nNutzungsbedingungen: https://cmux.com/terms-of-service\nDatenschutzrichtlinie: https://cmux.com/privacy-policy",
-  "keywords": "Terminal,KI-Agent,KI,Entwickler,Programmieren,Workspace,Remote,Shell,Mac",
-  "promotionalText": "Die Terminals, Browser-Tabs und Coding-Agents deines Macs auf deinem iPhone.",
-  "marketingUrl": "https://cmux.com",
-  "supportUrl": "https://cmux.com/support",
-  "whatsNew": "Fehlerbehebungen und Verbesserungen. Arbeitsbereiche laden schneller und Chief hat jetzt einen eigenen Tab."
-}

@@ -46,17 +46,28 @@ export function createScrollQuiet(clock: Clock = realClock, channel: Channel | u
   let announcedAt = -Infinity;
   const waits = new Set<{ run: () => void; since: number }>();
   let timer: unknown;
+  let armedFor = Number.POSITIVE_INFINITY;
   const arm = () => {
-    if (timer !== undefined) clock.clear(timer);
-    timer = undefined;
-    if (waits.size === 0) return;
+    if (waits.size === 0) {
+      if (timer !== undefined) clock.clear(timer);
+      timer = undefined;
+      armedFor = Number.POSITIVE_INFINITY;
+      return;
+    }
     const now = clock.now();
     let due = restAt;
     for (const wait of waits) due = Math.min(due, wait.since + SCROLL_HOLD_MAX_MS);
-    timer = clock.set(fire, Math.max(0, due - now));
+    const target = Math.max(now, due);
+    // Trailing deadline: keep an already-armed timer when the deadline only moved later;
+    // when it wakes early, `fire()` re-arms once for the remainder instead of churning per wheel tick.
+    if (timer !== undefined && armedFor <= target) return;
+    if (timer !== undefined) clock.clear(timer);
+    armedFor = target;
+    timer = clock.set(fire, target - now);
   };
   function fire(): void {
     timer = undefined;
+    armedFor = Number.POSITIVE_INFINITY;
     const now = clock.now();
     const due = [...waits].filter((wait) => now >= restAt || now >= wait.since + SCROLL_HOLD_MAX_MS);
     for (const wait of due) waits.delete(wait);

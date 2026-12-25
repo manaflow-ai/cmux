@@ -153,14 +153,19 @@ export function rowsWithLiveOutput(rows: readonly AcpmuxRow[]): readonly AcpmuxR
 
 function withLiveOutput(row: AcpmuxRow): AcpmuxRow {
   let ahead = 0;
-  const items = row.items!.map((item) => {
+  const previous = row.items!;
+  let items: AcpmuxActivity[] | undefined;
+  for (let index = 0; index < previous.length; index++) {
+    const item = previous[index]!;
     const tool = item.tool;
     const entry = tool ? entries.get(tool.id) : undefined;
-    if (!tool || !entry || entry.drawn !== tool.output) return item;
+    if (!tool || !entry || entry.drawn !== tool.output) continue;
     ahead += entry.ahead;
-    return { ...item, tool: { ...tool, output: entry.output } };
-  });
-  return ahead ? { ...row, items, version: row.version + ahead } : row;
+    // Copy only when a held output actually matches the row's drawn output.
+    items ??= previous.slice();
+    items[index] = { ...item, tool: { ...tool, output: entry.output } };
+  }
+  return items && ahead ? { ...row, items, version: row.version + ahead } : row;
 }
 
 /// What new output may name that the pane reads: a link (`://`: header Preview, Session Info's pull

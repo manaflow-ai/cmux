@@ -92,6 +92,14 @@ impl Terminal {
     /// running them one after another. While all of them are idle, a neutral
     /// run (see `byte_scan::neutral_run_end`) is skipped: it leaves every one
     /// idle and only clears the boundary tracker's pending bytes.
+    ///
+    /// Inside a control string's body (a Kitty upload's base64, about 256 KB
+    /// a Doom frame), a run of printable ASCII (`byte_scan::printable_run_end`)
+    /// is taken whole: it leaves every tracker where it is, and only the Kitty
+    /// command and the boundary tracker's pending bytes retain it, each in one
+    /// copy (see each tracker's `absorbs_printable_run`). Stepping seven
+    /// trackers over every byte of the body made the terminal host 6x slower
+    /// than Ghostty on Kitty graphics.
     pub(super) fn feed_trackers(&mut self, data: &[u8]) -> bool {
         let mut mouse_modes_may_have_changed = false;
         let mut at = 0;
@@ -104,6 +112,13 @@ impl Terminal {
                     at = end;
                     continue;
                 }
+            } else if (0x20..=0x7e).contains(&byte) && self.trackers_absorb_printable_run() {
+                let end = byte_scan::printable_run_end(data, at);
+                let run = data.get(at..end).unwrap_or_default();
+                self.kitty_inflight.absorb_printable_run(run);
+                self.vt_boundary.absorb_printable_run(run);
+                at = end;
+                continue;
             }
             self.kitty_inflight.step(byte);
             self.vt_boundary.step(byte);
@@ -115,6 +130,20 @@ impl Terminal {
             at += 1;
         }
         mouse_modes_may_have_changed
+    }
+
+    /// Whether every tracker takes a run of printable ASCII whole (see
+    /// [`Self::feed_trackers`]): the boundary tracker is inside a control
+    /// string and the rest are inside one or at ground.
+    #[inline]
+    fn trackers_absorb_printable_run(&self) -> bool {
+        self.vt_boundary.absorbs_printable_run()
+            && self.kitty_inflight.absorbs_printable_run()
+            && self.prompt_semantic.absorbs_printable_run()
+            && self.cursor_override.absorbs_printable_run()
+            && self.palette_override.absorbs_printable_run()
+            && self.color_overrides.absorbs_printable_run()
+            && self.mouse_mode_change_detector.absorbs_printable_run()
     }
 
     fn trackers_idle(&self) -> bool {

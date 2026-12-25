@@ -56,14 +56,14 @@ export function IncludedModelsSection() {
   const change = async (to: CloudInferenceChange) => {
     setBusy(true);
     setFailed(false);
-    try {
-      const reply = await store.cloudInferenceSet(to);
-      if (reply.ok) heard(reply.value);
-      else setFailed(true);
-      return reply;
-    } finally {
-      setBusy(false);
-    }
+    return store
+      .cloudInferenceSet(to)
+      .then((reply) => {
+        if (reply.ok) heard(reply.value);
+        else setFailed(true);
+        return reply;
+      })
+      .finally(() => setBusy(false));
   };
   // The sheet's port: the host op is the gate (it runs only on a click in Settings), so the press needs no ticket
   // of the pane's kind; a refused set throws and the sheet says nothing changed.

@@ -151,7 +151,7 @@ const click = (button: HTMLButtonElement) => act(async () => button.click());
 test("the empty composer exposes a play Resume control, then typing and attachments restore Send", async () => {
   const snapshot = stopped();
   await draw(snapshot, async () => true);
-  expect(resumeButton()?.querySelector('[data-icon="media.play"]')).not.toBeNull();
+  expect(resumeButton()?.querySelector('[data-icon="action.resume"]')).not.toBeNull();
   expect(resumeButton()?.type).toBe("button");
   await act(async () => handle.restore("A new prompt", []));
   expect(resumeButton()).toBeNull();
@@ -250,7 +250,7 @@ test("stopped footer keeps a subdued duration label and no footer Continue contr
   const { WorkedFor, TurnFooter } = await import("../src/agent-session/acpmux/conversation/TurnRows");
   const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
   root = createRoot(host);
-  const row = summary(0.9, { status: "interrupted", durationMs: 5_000, resumable: true });
+  const row = summary(0.9, { status: "interrupted", stopCause: "person", durationMs: 5_000, resumable: true });
   await act(async () =>
     root!.render(
       <TurnActionsContext.Provider value={{ resume: async () => {} }}>
@@ -263,6 +263,9 @@ test("stopped footer keeps a subdued duration label and no footer Continue contr
   const { workedLabel } = await import("../src/agent-session/acpmux/conversation/turns");
   const { translatorFor } = await import("../src/agent-session/acpmux/i18n");
   expect(workedLabel(translatorFor("en"), row)).toContain("You stopped after 5s");
+  expect(
+    workedLabel(translatorFor("en"), summary(0.9, { status: "interrupted", durationMs: 5_000, resumable: true })),
+  ).toContain("Stopped after 5s");
   expect(host.querySelector(".cv-turn-continue")).toBeNull();
 });
 

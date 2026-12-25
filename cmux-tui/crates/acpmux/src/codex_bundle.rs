@@ -223,7 +223,11 @@ fn verify(program: &Path, manifest: &Manifest) -> Result<(), String> {
         return Err("bundle binary does not match its manifest's sha256".into());
     }
     handshake(program, &manifest.version)?;
-    cache.lock().unwrap_or_else(PoisonError::into_inner).insert(program.to_owned(), stamp);
+    let mut guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    if !guard.contains_key(program) && guard.len() >= 64 {
+        guard.clear();
+    }
+    guard.insert(program.to_owned(), stamp);
     Ok(())
 }
 

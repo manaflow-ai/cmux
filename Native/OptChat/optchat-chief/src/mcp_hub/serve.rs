@@ -31,18 +31,18 @@ const INSTRUCTIONS: &str = "The person's own MCP servers (their connected servic
 pub fn tool() -> Value {
     json!({"name": TOOL, "description": DESCRIPTION,
      "inputSchema": {"type": "object", "properties": {
-        "action": {"type": "string", "enum": AGENT_ACTIONS},
-        "server": {"type": "string", "minLength": 1},
-        "tool": {"type": "string", "minLength": 1},
+        "action": {"type": "string", "enum": AGENT_ACTIONS, "description": "The operation: list, signin, search, describe, call, run, tasks, task, resources, read, prompts, or prompt. Agent chats cannot add or remove servers."},
+        "server": {"type": "string", "minLength": 1, "description": "search/describe/call/resources/read/prompts: the exact saved server name from list or search."},
+        "tool": {"type": "string", "minLength": 1, "description": "describe/call: the exact tool name from search."},
         "args": {"type": "object", "description": "call: the tool's arguments; prompt: the prompt's."},
         "code": {"type": "string", "minLength": 1, "description": "run: TypeScript; top-level await; `return` a value or console.log; no imports."},
-        "query": {"type": "string"},
+        "query": {"type": "string", "description": "search: words from a tool name or description; empty lists all cached tools."},
         "name": {"type": "string", "minLength": 1, "description": "prompt: the prompt's name."},
         "id": {"type": "string", "minLength": 1, "description": "task: t<N>."},
-        "op": {"type": "string", "enum": ["status", "wait", "cancel"]},
-        "uri": {"type": "string", "minLength": 1},
-        "timeout_seconds": {"type": "integer", "minimum": 1},
-        "wait_seconds": {"type": "integer", "minimum": 1}},
+        "op": {"type": "string", "enum": ["status", "wait", "cancel"], "description": "task: status, wait, or cancel the task named by id."},
+        "uri": {"type": "string", "minLength": 1, "description": "resources/read: the resource URI returned by the server."},
+        "timeout_seconds": {"type": "integer", "minimum": 1, "description": "call/run: maximum seconds to wait for the direct call or script."},
+        "wait_seconds": {"type": "integer", "minimum": 1, "description": "task with op wait: seconds to wait before returning status."}},
       "required": ["action"], "additionalProperties": false},
      "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": true}})
 }

@@ -23,6 +23,14 @@ public enum TerminalAgentFork: Equatable, Sendable {
     /// No way to fork this agent is known.
     case unsupported
 
+    /// Whether this terminal has a supported, session-bearing fork route.
+    public var isForkable: Bool {
+        switch self {
+        case .command, .acp: true
+        case .noSession, .unsupported: false
+        }
+    }
+
     /// Routes the terminal's agent `agent` running harness session `session`.
     ///
     /// - Parameters:

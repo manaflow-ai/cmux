@@ -100,7 +100,8 @@ export class RunBook {
       if (entry.run.status === "running" || ((includeSilent || entry.run.status !== "done" || messages) && !replied))
         out.push(entry);
     }
-    return out.sort((a, b) => a.run.startedAt - b.run.startedAt);
+    if (out.length > 1) out.sort((a, b) => a.run.startedAt - b.run.startedAt);
+    return out;
   }
 
   /** Messages the page loaded or was sent: a run whose reply arrived leaves its live place. */
@@ -120,12 +121,17 @@ export class RunBook {
 
   /** Replace the actual retained timeline and thread window, never the ever-seen history. */
   setLoadedMessages(messages: readonly HomeMessage[]): void {
-    this.loadedMessages = new Set(messages.map((message) => `${message.conversation}\0${message.id}`));
-    this.loadedReplies = new Set(
-      messages
-        .filter((message) => message.clientMessageId)
-        .map((message) => `${message.conversation}\0${message.clientMessageId}\0${message.author}`),
-    );
+    const loadedMessages = new Set<string>();
+    const loadedReplies = new Set<string>();
+    for (let i = 0; i < messages.length; i += 1) {
+      const message = messages[i]!;
+      loadedMessages.add(`${message.conversation}\0${message.id}`);
+      if (message.clientMessageId) {
+        loadedReplies.add(`${message.conversation}\0${message.clientMessageId}\0${message.author}`);
+      }
+    }
+    this.loadedMessages = loadedMessages;
+    this.loadedReplies = loadedReplies;
     let changed = false;
     for (const [key, entry] of this.runs) changed = this.indexAnswer(key, entry.run) || changed;
     changed = this.evict() || changed;
@@ -135,17 +141,21 @@ export class RunBook {
   /** The turn keys of the agent messages in `messages` (to read their runs). */
   static turns(messages: readonly HomeMessage[], agents: ReadonlySet<string>): string[] {
     const keys = new Set<string>();
-    for (const message of messages)
+    for (let i = 0; i < messages.length; i += 1) {
+      const message = messages[i]!;
       if (message.clientMessageId && agents.has(message.author)) keys.add(message.clientMessageId);
-    return [...keys].slice(-200);
+    }
+    return keys.size <= 200 ? [...keys] : [...keys].slice(-200);
   }
 
   /** Runs of a conversation still working (a Chief's live state); a stalled run is not. */
   running(conversation: string, now = Date.now()): HomeRun[] {
-    return [...this.runs.values()]
-      .filter((entry) => entry.run.conversation === conversation && entry.run.status === "running")
-      .filter((entry) => !isStale(entry.run, now))
-      .map((entry) => entry.run);
+    const out: HomeRun[] = [];
+    for (const entry of this.runs.values()) {
+      const run = entry.run;
+      if (run.conversation === conversation && run.status === "running" && !isStale(run, now)) out.push(run);
+    }
+    return out;
   }
 
   /** The author of the one running run with this id, for a live frame whose owner stamps no
@@ -153,29 +163,44 @@ export class RunBook {
    * running runs with the id answer nothing: the frame is dropped rather than shown under the
    * wrong Chief (hq#2834). */
   soleRunningAuthor(conversation: string, id: string, now = Date.now()): string | undefined {
-    const authors = new Set(
-      this.running(conversation, now)
-        .filter((run) => run.id === id)
-        .map((run) => run.author),
-    );
-    return authors.size === 1 ? [...authors][0] : undefined;
+    let found: string | undefined;
+    for (const entry of this.runs.values()) {
+      const run = entry.run;
+      if (run.conversation !== conversation || run.status !== "running" || run.id !== id || isStale(run, now)) continue;
+      if (found === undefined) found = run.author;
+      else if (found !== run.author) return undefined;
+    }
+    return found;
   }
 
   /** The conversation's runs, for the composer hat's tasks (chiefTasks.ts reads the newest). */
   entriesOf(conversation: string): RunEntry[] {
-    return [...this.runs.values()].filter((entry) => entry.run.conversation === conversation);
+    const out: RunEntry[] = [];
+    for (const entry of this.runs.values()) {
+      if (entry.run.conversation === conversation) out.push(entry);
+    }
+    return out;
   }
 
   /** Runs that can project the conversation's current goal strip. */
   goalEntries(conversation: string): RunEntry[] {
-    return [...this.runs.values()]
-      .filter((entry) => entry.run.conversation === conversation)
-      .filter((entry) => entry.run.status === "running" || entry.run.status === "failed")
-      .sort((a, b) => b.run.updatedAt - a.run.updatedAt);
+    const out: RunEntry[] = [];
+    for (const entry of this.runs.values()) {
+      const run = entry.run;
+      if (run.conversation === conversation && (run.status === "running" || run.status === "failed")) out.push(entry);
+    }
+    if (out.length > 1) out.sort((a, b) => b.run.updatedAt - a.run.updatedAt);
+    return out;
   }
 
   goalEntry(conversation: string): RunEntry | undefined {
-    return this.goalEntries(conversation)[0];
+    let best: RunEntry | undefined;
+    for (const entry of this.runs.values()) {
+      const run = entry.run;
+      if (run.conversation !== conversation || (run.status !== "running" && run.status !== "failed")) continue;
+      if (best === undefined || run.updatedAt > best.run.updatedAt) best = entry;
+    }
+    return best;
   }
 
   /** Summaries the owner listed: kept steps stay; a newer summary replaces an older one. */
@@ -204,10 +229,53 @@ export class RunBook {
     const current = this.runs.get(key);
     const newer = !current || newerRun(run, current.run);
     if (!newer && steps.length === 0 && !(complete && current && !current.complete)) return false;
-    const merged = new Map((current?.steps ?? []).map((step) => [step.id, step]));
-    for (const step of steps) {
-      const held = merged.get(step.id);
-      if (!held || newerStep(step, held)) merged.set(step.id, step);
+    const prevSteps = current?.steps;
+    let nextSteps: readonly HomeRunStep[];
+    if (steps.length === 0) {
+      nextSteps = prevSteps ?? [];
+    } else if (steps.length === 1) {
+      const incoming = steps[0]!;
+      if (!prevSteps || prevSteps.length === 0) {
+        nextSteps = [incoming];
+      } else {
+        let existingIndex = -1;
+        for (let i = prevSteps.length - 1; i >= 0; i -= 1) {
+          if (prevSteps[i]!.id === incoming.id) {
+            existingIndex = i;
+            break;
+          }
+        }
+        if (existingIndex < 0) {
+          const copy = prevSteps.slice();
+          copy.push(incoming);
+          if (incoming.seq < prevSteps[prevSteps.length - 1]!.seq) copy.sort((a, b) => a.seq - b.seq);
+          nextSteps = copy;
+        } else if (newerStep(incoming, prevSteps[existingIndex]!)) {
+          const copy = prevSteps.slice();
+          const prevSeq = copy[existingIndex]!.seq;
+          copy[existingIndex] = incoming;
+          if (incoming.seq !== prevSeq) copy.sort((a, b) => a.seq - b.seq);
+          nextSteps = copy;
+        } else {
+          nextSteps = prevSteps;
+        }
+      }
+    } else {
+      const merged = new Map<string, HomeRunStep>();
+      if (prevSteps) {
+        for (let i = 0; i < prevSteps.length; i += 1) {
+          const step = prevSteps[i]!;
+          merged.set(step.id, step);
+        }
+      }
+      for (let i = 0; i < steps.length; i += 1) {
+        const step = steps[i]!;
+        const held = merged.get(step.id);
+        if (!held || newerStep(step, held)) merged.set(step.id, step);
+      }
+      const sorted = [...merged.values()];
+      if (sorted.length > 1) sorted.sort((a, b) => a.seq - b.seq);
+      nextSteps = sorted;
     }
     const latest = newer ? run : current!.run;
     // A summary can advance an existing step without changing the step count. Only a full read
@@ -217,11 +285,21 @@ export class RunBook {
       current !== undefined &&
       latest.rev === current.run.rev &&
       latest.updatedAt === current.run.updatedAt;
+    let hasMessages = current?.hasMessages ?? false;
+    if (!hasMessages && steps.length > 0) {
+      for (let i = 0; i < steps.length; i += 1) {
+        if (stepMessage(steps[i]!) !== undefined) {
+          hasMessages = true;
+          break;
+        }
+      }
+    }
     const entry: RunEntry = {
       run: latest,
-      steps: [...merged.values()].sort((a, b) => a.seq - b.seq),
-      complete: (((current?.complete ?? false) && unchanged) || (complete && newer)) && merged.size >= latest.stepCount,
-      hasMessages: (current?.hasMessages ?? false) || steps.some((step) => stepMessage(step) !== undefined),
+      steps: nextSteps,
+      complete:
+        (((current?.complete ?? false) && unchanged) || (complete && newer)) && nextSteps.length >= latest.stepCount,
+      hasMessages,
     };
     this.runs.set(key, entry);
     if (entry.run.turn) this.byTurn.set(`${entry.run.conversation}\0${entry.run.turn}\0${entry.run.author}`, key);
@@ -252,13 +330,28 @@ export class RunBook {
 
   /** Keep loaded questions/replies; bound the finished records without a retained transcript row. */
   private evict(): boolean {
-    const unshown = [...this.runs.entries()]
-      .filter(([, { run }]) => run.status !== "running")
-      .filter(([, { run }]) => !run.answers.some((id) => this.loadedMessages.has(`${run.conversation}\0${id}`)))
-      .filter(([, { run }]) => !this.loadedReplies.has(turnKey(run) ?? ""))
-      .sort((a, b) => a[1].run.updatedAt - b[1].run.updatedAt);
-    const removed = unshown.slice(0, Math.max(0, unshown.length - MAX_RUNS));
-    for (const [key, entry] of removed) {
+    if (this.runs.size <= MAX_RUNS) return false;
+    const unshown: [string, RunEntry][] = [];
+    for (const pair of this.runs.entries()) {
+      const run = pair[1].run;
+      if (run.status === "running") continue;
+      let hasLoadedAnswer = false;
+      for (let i = 0; i < run.answers.length; i += 1) {
+        if (this.loadedMessages.has(`${run.conversation}\0${run.answers[i]}`)) {
+          hasLoadedAnswer = true;
+          break;
+        }
+      }
+      if (hasLoadedAnswer) continue;
+      const reply = turnKey(run);
+      if (reply !== undefined && this.loadedReplies.has(reply)) continue;
+      unshown.push(pair);
+    }
+    const dropCount = unshown.length - MAX_RUNS;
+    if (dropCount <= 0) return false;
+    unshown.sort((a, b) => a[1].run.updatedAt - b[1].run.updatedAt);
+    for (let i = 0; i < dropCount; i += 1) {
+      const [key, entry] = unshown[i]!;
       this.runs.delete(key);
       const reply = turnKey(entry.run);
       if (reply && this.byTurn.get(reply) === key) this.byTurn.delete(reply);
@@ -270,7 +363,7 @@ export class RunBook {
       }
       this.runAnswers.delete(key);
     }
-    return removed.length > 0;
+    return true;
   }
 
   clear(): void {
@@ -324,15 +417,26 @@ function liveKey(book: RunBook | undefined, message: string, read: () => readonl
     return NONE;
   }
   const held = byMessage.get(message);
-  if (held && held.length === next.length && held.every((entry, index) => entry === next[index])) return held;
+  if (held && held.length === next.length) {
+    let same = true;
+    for (let i = 0; i < held.length; i += 1) {
+      if (held[i] !== next[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return held;
+  }
   byMessage.set(message, next);
   return next;
 }
 
 /** A link a step may open: http(s) or a cmux scheme (an owner that skipped the check sends no
  * other through). */
+const SAFE_LINK_RE = /^(https?|cmux(-[a-z0-9-]+)?):\/\/\S+$/;
+
 export function safeLink(url: string): boolean {
-  return /^(https?|cmux(-[a-z0-9-]+)?):\/\/\S+$/.test(url);
+  return SAFE_LINK_RE.test(url);
 }
 
 /** "$0.04": a run's cost at pay-per-token API prices (the harness's estimate), when the owner knows it. */

@@ -313,13 +313,11 @@ fn caller(global: &GlobalArgs) -> Caller<CliDaemon> {
     Caller::new(CliDaemon { global: global.clone() }, key, "cmux CLI".into()).detached()
 }
 
-/// One tool call from this process, then the session idles (its cursor hides; its element ids
-/// and last looks stay for the next call).
+/// One tool call from this process. The worker auto-hides a detached CLI session's cursor after
+/// `DETACHED_CURSOR_IDLE` (keeping its element ids and last looks until `DETACHED_IDLE`), instead
+/// of immediately sending `session/idle` and wiping the cursor before its animation can render.
 fn call_once(global: &GlobalArgs, tool: &str, args: &Value) -> Outcome {
-    let caller = caller(global);
-    let outcome = caller.call(tool, args, &new_call_id());
-    caller.idle();
-    outcome
+    caller(global).call(tool, args, &new_call_id())
 }
 
 fn with_machine(mut args: Value, machine: Option<&str>) -> Value {
@@ -327,6 +325,19 @@ fn with_machine(mut args: Value, machine: Option<&str>) -> Value {
         map.insert("machine".into(), json!(machine));
     }
     args
+}
+
+/// Formats a tool outcome body for CLI output: in human mode, a look result carrying a non-empty
+/// `tree` outline prints that multi-line outline directly instead of flattening the nested JSON
+/// `root` tree onto escaped single-line rows; JSON output keeps the full structured body.
+pub(super) fn display_body(body: Value, output: super::OutputMode) -> Value {
+    if output == super::OutputMode::Human
+        && let Some(tree) = body.get("tree").and_then(Value::as_str)
+        && !tree.trim().is_empty()
+    {
+        return Value::String(tree.to_owned());
+    }
+    body
 }
 
 /// Prints an outcome; exit 1 for a tool error or a failure.
@@ -340,6 +351,7 @@ fn print(global: &GlobalArgs, outcome: Outcome) -> i32 {
                     json!("png (use `cmux computer-use screenshot --out FILE` to save it)"),
                 );
             }
+            let body = display_body(body, global.output);
             super::wire::print_local_success(&body, global.output)
         }
         Outcome::Output(out) => {

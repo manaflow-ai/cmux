@@ -29,7 +29,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "cmux-next-post-merge.yml"
 
 
 def early_suites(workflow: Path = WORKFLOW) -> list[str]:
-    return [s for s in yaml.safe_load(workflow.read_text())["env"]["POST_MERGE_EARLY_SUITES"].split(",") if s]
+    return [s for s in yaml.load(workflow.read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))["env"]["POST_MERGE_EARLY_SUITES"].split(",") if s]
 
 
 def ts(value: str) -> datetime:

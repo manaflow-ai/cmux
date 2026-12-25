@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { copyTextResult } from "../../../agent-session/acpmux/conversation/clipboard";
 import { Button } from "../../../ui/Button";
 import { Dialog, DialogDescription, DialogTitle } from "../../../ui/Dialog";
-import { useStore, useSettingsState, useRowState } from "../context";
+import { deepEqual, useStore, useSettingsSelector, useRowState } from "../context";
 import type { TailnetVMReply } from "../ops";
 import { TAILNET_KEY, tailnetQuery } from "../sectionQueries";
 import "../tailnetJoin.css";
@@ -137,8 +137,8 @@ export function TailnetRows({
 
 export function TailnetCard() {
   const store = useStore();
-  const settings = useSettingsState();
   const enabled = useRowState("tailnet.join.enabled").value === true;
+  const machines = useSettingsSelector((s) => (enabled ? (s.host?.machines ?? null) : null), deepEqual);
   const client = useQueryClient();
   const query = useQuery(tailnetQuery(store));
   const [busy, setBusy] = useState(false);
@@ -203,7 +203,7 @@ export function TailnetCard() {
           </div>
         </section>
       )}
-      {enabled && <TailnetVMCard machines={settings.host?.machines ?? []} />}
+      {enabled && <TailnetVMCard machines={machines ?? []} />}
     </>
   );
 }

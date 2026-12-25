@@ -33,3 +33,12 @@ import Testing
             == .init(order: .orderBack, activatesApp: false))
     }
 }
+
+extension WindowActivationStartsBehindTests {
+    @Test func dockReopenOrdersWithoutBlockingMakeKeyRestore() {
+        #expect(WindowActivation.plan(.reopen, noActivate: false, testScreen: false)
+            == .init(order: .orderFront, activatesApp: true))
+        #expect(WindowActivation.plan(.reopen, noActivate: true, testScreen: false)
+            == .init(order: .orderFrontRegardless, activatesApp: false))
+    }
+}

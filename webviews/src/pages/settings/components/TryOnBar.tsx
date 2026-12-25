@@ -6,7 +6,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Button } from "../../../ui/Button";
-import { useSettingsState, useStore } from "../context";
+import { startVisibleInterval } from "../../../ui/visibleInterval";
+import { useSettingsSelector, useStore } from "../context";
 import type { CustomizeTryOn } from "../ops";
 import { LIBRARY_KEY, STANDUP_KEY } from "../sectionQueries";
 import { t } from "../strings";
@@ -63,7 +64,7 @@ export function TryOnBar({
  * at the end time, which is the look that reverts it. */
 export function TryOnSlot() {
   const store = useStore();
-  const { connected } = useSettingsState();
+  const connected = useSettingsSelector((state) => state.connected);
   const queryClient = useQueryClient();
   const [tryOn, setTryOn] = useState<CustomizeTryOn | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -105,15 +106,14 @@ export function TryOnSlot() {
   // The countdown's tick, with its stop condition: no try-on, or its end time reached.
   useEffect(() => {
     if (!tryOn) return;
-    const tick = setInterval(() => {
+    return startVisibleInterval(() => {
       const time = Date.now();
       setNow(time);
       if (time >= tryOn.expires_ms) {
-        clearInterval(tick);
         void read();
+        return false;
       }
     }, 1000);
-    return () => clearInterval(tick);
   }, [tryOn, read]);
   if (!tryOn) return null;
   const run = (verb: "keep" | "revert") => {

@@ -122,6 +122,22 @@ pub(crate) fn stale_job_program(
     (program.is_absolute() && !exists(program)).then(|| program.to_path_buf())
 }
 
+/// From `launchctl print gui/<uid>/<label>`: the home of a job that has ended (`state = not
+/// running`) whose home folder no longer exists (`exists`): a test's or a CI run's temporary
+/// home, deleted while its job stayed loaded (135 of them piled up, each a
+/// `com.cmux.acpmux.daemon.<hash>` whose plist sat in a deleted `tmp*/.acpmux`). Such a job
+/// can never be started again from that home. None for any other job: running, home there,
+/// or home not readable.
+pub(crate) fn stale_job_home(
+    job_print: &str,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<std::path::PathBuf> {
+    if !job_print.lines().any(|l| l.trim() == "state = not running") {
+        return None;
+    }
+    job_home(job_print).filter(|home| !exists(home))
+}
+
 /// What a `launchctl bootstrap` left: the job, or nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Bootstrap {
@@ -248,6 +264,30 @@ pub(crate) fn own_home(home: &Path, default: &Path) -> bool {
         (Ok(home), Ok(default)) => home.starts_with(default),
         _ => false,
     }
+}
+
+/// The login-session job a daemon removes as its shutdown ends: the one it runs as (launchd's
+/// `XPC_SERVICE_NAME`) when a start placed it ([`LABEL_PREFIX`]) and its home is gone. No start
+/// uses that home again, so the ended job would stay loaded until a later start's sweep (a test's
+/// temporary home under `~/.acpmux` left 135 on one Mac). None for any other service or a home
+/// still there.
+pub(crate) fn job_to_remove_after_home_lost(
+    service: Option<&str>,
+    home_lost: bool,
+) -> Option<&str> {
+    service.filter(|label| home_lost && label.starts_with(LABEL_PREFIX))
+}
+
+/// A shutdown's last step: it says "stopped", and on macOS a daemon whose home is gone removes the
+/// login-session job it runs as ([`job_to_remove_after_home_lost`]); a hand-over keeps it.
+pub(crate) fn stopped(handing_off: bool) {
+    tracing::info!(target: "acpmux::daemon", "stopped");
+    #[cfg(target_os = "macos")]
+    if !handing_off {
+        super::login_session::remove_own_job_after_home_lost();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = handing_off;
 }
 
 /// The one line the starting command prints for [`Placement::NoGuiLogin`].

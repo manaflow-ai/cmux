@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextApp
 import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Testing
 
 /// cmux#65795: the Chief row needed two clicks or more. A row takes the first click (`acceptsFirstMouse` is true),
@@ -10,7 +11,7 @@ import Testing
 /// only made the window key. Every point of the row's pill now reaches a view that takes the first click, and one
 /// press on the title opens the row.
 @MainActor
-@Suite struct SidebarItemFirstClickTests {
+@Suite(.closesItsWindows) struct SidebarItemFirstClickTests {
     static let home = LayoutItemID("itm_home")
 
     /// The Chief (Home) row as the sidebar's top band shows it, in a window that is not key (a test window never is).

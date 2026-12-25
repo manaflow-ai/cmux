@@ -1,0 +1,17 @@
+{
+  "id": "terminal-dock-page-swipe",
+  "title": "On a terminal tab a sideways swipe on the composer's field, on its row and on the page's bottom edge moves to the tab beside it, as a web page's bottom row and an agent chat's composer do; the key row keeps its sideways scroll and a field being edited keeps its caret and its text (light and dark)",
+  "source": ["regression:terminal-dock-page-swipe"],
+  "kit": ["CmuxMobileWorkspacesTests/ContentPagerWaitTests"],
+  "ui": ["ContentPagingUITests"],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/ContentPagingGesture.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ComposerFieldPress.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/ComposerTextView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+ContentPaging.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/ContentPagerWaitTests.swift",
+    "cmux-next-ios/UITests/ContentPagingUITests.swift"
+  ]
+}

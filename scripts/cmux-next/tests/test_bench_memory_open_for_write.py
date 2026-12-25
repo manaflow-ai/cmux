@@ -169,6 +169,17 @@ class FsUsageTests(unittest.TestCase):
         self.assertIn("state.db", by_call["PgOut"]["path"])
         self.assertEqual(by_call["WrData"]["bytes"], 0x2000)
 
+    def test_empty_trace_is_reported_as_untrusted(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".txt") as f:
+            done = mock.MagicMock()
+            done.returncode = 1
+            with mock.patch.object(bm.subprocess, "run"):
+                got = bm.FsUsage(done, f.name).finish(3600)
+        self.assertFalse(got["traced"])
+        self.assertEqual(got["reason"], "fs_usage produced no parseable write events")
+        self.assertEqual(got["exit_code"], 1)
+        self.assertEqual(got["device_mb_per_h"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

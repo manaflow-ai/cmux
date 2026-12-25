@@ -17,6 +17,16 @@ public struct ChiefBenchConfig: Sendable, Equatable {
     public var pageDelayMs = 0
     /// The phone's kept history is removed at launch, so the open is a first open.
     public var fresh = false
+    /// `bodies=long`: Chief's history messages are long Markdown reports (paragraphs, lists with
+    /// bold labels, links, inline code: 120 to 350 words, a screen or more each), styled as the
+    /// Mac's wire styles them, and a third of mine run to a paragraph. The default history is
+    /// mostly one-liners, which a long working conversation is not.
+    public var longBodies = false
+    /// `away=N`: every Nth history message carries a tapback of mine that an earlier launch's
+    /// copy does not: what was done from another device while this phone was away. A page
+    /// that lands from the phone's history is then not the server's copy of it, which follows a
+    /// round trip later and changes those messages in place.
+    public var awayEvery = 0
     /// Pressure: the Chief sends by itself from launch until the app ends, for trying the
     /// conversation by hand (`pressure=1|2|3`; verify/chief-bench.md). Replies in flight at
     /// once: each shows as typing dots for its `pressureWords` at `pressureWordsPerSecond`, lands
@@ -59,6 +69,8 @@ public struct ChiefBenchConfig: Sendable, Equatable {
             case "seed": seed = UInt64(value) ?? seed
             case "pageDelayMs": pageDelayMs = max(0, Int(value) ?? 0)
             case "fresh": fresh = value == "1"
+            case "bodies": longBodies = value == "long"
+            case "away": awayEvery = max(0, Int(value) ?? 0)
             case "streams": pressureStreams = min(32, max(0, Int(value) ?? pressureStreams))
             case "words": pressureWords = max(1, Int(value) ?? pressureWords)
             case "wps": pressureWordsPerSecond = max(1, Int(value) ?? pressureWordsPerSecond)
@@ -113,7 +125,7 @@ public final class ChiefBenchBackend: ConversationBackend, ChiefLiveSource, @unc
 
     public init(config: ChiefBenchConfig = ChiefBenchConfig(), identity: ChiefIdentity = .standard) {
         self.config = config
-        engine = Engine(script: ChiefBenchScript(identity: identity, seed: config.seed), history: config.history,
+        engine = Engine(script: ChiefBenchScript(identity: identity, seed: config.seed, longBodies: config.longBodies, awayEvery: config.awayEvery), history: config.history,
                         pageDelayMs: config.pageDelayMs, liveFeed: liveFeed)
     }
 
@@ -365,6 +377,9 @@ public final class ChiefBenchBackend: ConversationBackend, ChiefLiveSource, @unc
 struct ChiefBenchScript: Sendable {
     let identity: ChiefIdentity
     let seed: UInt64
+    /// Chief's messages are long reports (``ChiefBenchConfig/longBodies``).
+    var longBodies = false
+    var awayEvery = 0
     /// The newest seeded message's time: fixed, so day headers and time gaps fall on the same
     /// rows in every run.
     static let epoch = Date(timeIntervalSince1970: 1_780_000_000)
@@ -394,8 +409,19 @@ struct ChiefBenchScript: Sendable {
     }
 
     func message(seq: Int, liveAt: Date? = nil) -> ConversationMessage {
+        var message = written(seq: seq, liveAt: liveAt)
+        // Done from another device since (``ChiefBenchConfig/awayEvery``).
+        if awayEvery > 0, seq % awayEvery == 0, message.senderID != identity.meID {
+            message.reactions.removeAll { $0.participantID == identity.meID }
+            message.reactions.append(ConversationReactionMark(participantID: identity.meID, reaction: .thumbsup))
+        }
+        return message
+    }
+
+    private func written(seq: Int, liveAt: Date?) -> ConversationMessage {
         var rng = random(seq)
         let mine = rng.below(100) < 34
+        if longBodies { return longMessage(seq: seq, mine: mine, rng: &rng, liveAt: liveAt) }
         let raw = mine ? Self.mineText(&rng, seq: seq) : Self.chiefText(&rng, seq: seq)
         let shown = mine ? ChiefMarkdownBold.Rendered(text: raw, runs: [], links: [], mentions: []) : ChiefMarkdownBold.render(raw)
         var message = ConversationMessage(
@@ -411,6 +437,59 @@ struct ChiefBenchScript: Sendable {
                                                           reaction: rng.pick([.heart, .thumbsup, .haha, .exclamation]))]
         }
         return message
+    }
+
+    /// A long conversation's message (``ChiefBenchConfig/longBodies``): Chief's is a report,
+    /// styled by the steps the Mac's wire takes (`ChiefWire.message`: links, then bold, then
+    /// tables); mine is a line or, one time in three, a paragraph of instructions.
+    private func longMessage(seq: Int, mine: Bool, rng: inout Random, liveAt: Date?) -> ConversationMessage {
+        let raw = mine ? Self.mineLongText(&rng, seq: seq) : Self.reportText(&rng, seq: seq)
+        var message = ConversationMessage(
+            id: Self.id(seq), seq: seq, clientMessageID: "seed-\(seq)",
+            senderID: mine ? identity.meID : identity.chiefID,
+            sentAt: liveAt ?? Self.sentAt(seq: seq), text: raw, delivery: mine ? .read(nil) : nil
+        )
+        if !mine {
+            let linked = ConversationMarkdownLinks.extract(raw, mentions: [])
+            let styled = ChiefMarkdownBold.render(linked.text, links: linked.links, mentions: linked.mentions)
+            let tabled = ConversationMarkdownTables.extract(styled.text, runs: styled.runs, links: styled.links, mentions: styled.mentions)
+            message.text = tabled.text
+            message.textRuns = tabled.runs
+            message.links = tabled.links
+            message.tables = tabled.tables
+        }
+        if seq > 6, rng.below(100) < 3 { message.replyToID = Self.id(seq - 1 - rng.below(4)) }
+        return message
+    }
+
+    static func mineLongText(_ rng: inout Random, seq: Int) -> String {
+        guard rng.below(100) < 34 else { return mineText(&rng, seq: seq) }
+        let asks = (0..<(3 + rng.below(4))).map { _ in rng.pick(sentences) }.joined(separator: " ")
+        let tasks = (0..<(2 + rng.below(3))).map { _ in "- task: \(rng.pick(steps)), then tell me what \(rng.pick(agents)) found" }
+        return asks + "\n" + tasks.joined(separator: "\n")
+    }
+
+    /// A report as Chief writes one: an opening paragraph, a list with bold labels, a link, a
+    /// line of inline code and a closing paragraph (120 to 350 words).
+    static func reportText(_ rng: inout Random, seq: Int) -> String {
+        var parts = ["**Update \(seq).** " + paragraph(&rng, from: 3, upTo: 4)]
+        let labels = ["Test", "Dev build", "Report", "Risk", "A PR", "Still running", "Checked so far", "Needs you"]
+        parts.append((0..<(3 + rng.below(5))).map { _ in "- **\(rng.pick(labels)):** \(paragraph(&rng, from: 1, upTo: 3))" }.joined(separator: "\n"))
+        if rng.below(100) < 60 {
+            parts.append("It is at [cmux#\(40_000 + seq)](https://github.com/manaflow-ai/cmux/pull/\(40_000 + seq)), and `cargo test -p \(rng.pick(crates)) \(rng.pick(tests))` passes.")
+        }
+        if rng.below(100) < 15 {
+            let rows = (0..<(2 + rng.below(3))).map { _ in "| \(rng.pick(agents)) | \(rng.pick(steps)) |" }
+            parts.append("| Agent | State |\n| --- | --- |\n" + rows.joined(separator: "\n"))
+        }
+        parts.append(paragraph(&rng, from: 2, upTo: 5))
+        return parts.joined(separator: "\n\n")
+    }
+
+    /// `least` sentences and up to `more - 1` more.
+    static func paragraph(_ rng: inout Random, from least: Int, upTo more: Int) -> String {
+        let count = least + rng.below(more)
+        return (0..<count).map { _ in rng.pick(sentences) }.joined(separator: " ")
     }
 
     /// About 47 s apart, with a 3 h gap every 97 messages (a timestamp row).

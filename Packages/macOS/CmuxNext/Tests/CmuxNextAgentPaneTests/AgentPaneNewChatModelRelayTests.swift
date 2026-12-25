@@ -28,6 +28,8 @@ struct AgentPaneNewChatModelRelayTests {
                       "claude-3-7@20250219", "anthropic.claude-v2:1", "g" + String(repeating: "x", count: 255)] {
             #expect(!Self.breaks(#""harness":"claude","peer":"devbox","model":"\#(model)""#), "\(model)")
         }
+        // DeepSeek CLI (`dsh acp`) names models as a compact JSON `[provider,model]` pair.
+        #expect(!Self.breaks(#""harness":"deepseek","model":"[\"deepseek-account\",\"deepseek-flash\"]""#))
         // The page's other starts are unchanged.
         #expect(!Self.breaks(#""harness":"claude","peer":"devbox""#))
         #expect(!Self.breaks(#""harness":"claude","noProject":true"#))
@@ -37,7 +39,9 @@ struct AgentPaneNewChatModelRelayTests {
         // Not a string, empty, a flag, whitespace, a control character, shell or template text, too long.
         for model in ["1", "null", "true", #"["m"]"#, #"{"id":"m"}"#, #""""#, #""-p""#, #""--dangerously-skip-permissions""#,
                       #""a b""#, #""a\tb""#, #""a\nb""#, #""a\u0000""#, #""${HOME}""#, #""$(id)""#, #""m;rm""#, #""m|x""#,
-                      #""m`x`""#, #""m'x""#, #""m\"x""#, #""m\\x""#, #""é""#, #""\#(String(repeating: "x", count: 257))""#] {
+                      #""m`x`""#, #""m'x""#, #""m\"x""#, #""m\\x""#, #""é""#, #""\#(String(repeating: "x", count: 257))""#,
+                      #""[\"deepseek-account\",\"--dangerously\"]""#, #""[\"deepseek-account\",\"a\",\"b\"]""#,
+                      #""[\"deepseek-account\", \"deepseek-flash\"]""#, #""[\"deepseek-account\",\"$(id)\"]""#] {
             #expect(Self.breaks(#""harness":"claude","peer":"devbox","model":\#(model)"#), "\(model)")
         }
     }

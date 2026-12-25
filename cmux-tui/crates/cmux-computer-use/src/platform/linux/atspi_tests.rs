@@ -104,9 +104,10 @@ fn atspi_walk_rereads_state_and_replaces_issued_ids() {
     fixture.states.insert(two.clone(), SHOWING | ENABLED);
     let (first, first_walk) = fixture.read(&root, TreeOptions::default());
     let first_one = first.children.iter().find(|el| el.id == one.id());
-    assert!(first_one.is_some_and(|el| {
-        el.focused && el.disabled && el.actions == ["press", "focus"]
-    }));
+    assert!(
+        first_one
+            .is_some_and(|el| { el.focused && el.disabled && el.actions == ["press", "focus"] })
+    );
     fixture.states.insert(one.clone(), SHOWING | ENABLED);
     fixture.states.insert(two.clone(), 0);
     fixture.state_reads.borrow_mut().clear();
@@ -115,7 +116,10 @@ fn atspi_walk_rereads_state_and_replaces_issued_ids() {
     assert!(second.children.first().is_some_and(|el| {
         el.id == one.id() && !el.focused && !el.disabled && el.actions == ["press"]
     }));
-    assert_eq!(first_one.and_then(|el| el.identity), second.children.first().and_then(|el| el.identity));
+    assert_eq!(
+        first_one.and_then(|el| el.identity),
+        second.children.first().and_then(|el| el.identity)
+    );
     assert!(first_walk.issued.contains(&two.id()));
     assert!(!second_walk.issued.contains(&two.id()));
     assert_eq!(*fixture.state_reads.borrow(), vec![root, one, two]);

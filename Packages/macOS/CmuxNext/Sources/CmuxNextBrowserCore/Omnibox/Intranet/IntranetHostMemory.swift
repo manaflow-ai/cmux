@@ -1,5 +1,5 @@
-package import CmuxNextCompat
-public import Foundation
+import CmuxNextCompat
+import Foundation
 
 /// Bare words the ``IntranetHostProbe`` found to be intranet hosts. The
 /// synchronous ``OmniboxResolver`` reads it on every keystroke and on Enter,

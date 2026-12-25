@@ -259,10 +259,65 @@ def front_app(launch):
     return row
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_CLK_TCK = float(os.sysconf("SC_CLK_TCK")) if hasattr(os, "sysconf") else 100.0
+
+
+def _linux_user_commands(uid: int | None = None, proc: str = "/proc") -> list[tuple[int, str]]:
+    want_uid = os.getuid() if uid is None else uid
+    rows: list[tuple[int, str]] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    if entry.stat(follow_symlinks=False).st_uid != want_uid:
+                        continue
+                    with open(f"{proc}/{name}/cmdline", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                if raw:
+                    cmd = raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                    if cmd:
+                        rows.append((int(name), cmd))
+    except OSError:
+        return []
+    return rows
+
+
+def _linux_process_start_wall(pid: int, now: float, proc: str = "/proc") -> float | None:
+    try:
+        with open(f"{proc}/uptime", "r", encoding="ascii") as fh:
+            uptime = float(fh.read().split()[0])
+        with open(f"{proc}/{pid}/stat", "rb") as fh:
+            raw = fh.read()
+    except (OSError, ValueError, IndexError):
+        return None
+    rparen = raw.rfind(b")")
+    if rparen < 0:
+        return None
+    fields = raw[rparen + 2:].split()
+    if len(fields) < 20:
+        return None
+    try:
+        start_ticks = int(fields[19])
+    except ValueError:
+        return None
+    elapsed = max(0.0, uptime - (start_ticks / _CLK_TCK))
+    return now - int(elapsed)
+
+
 def pgrep(pattern):
     """Pids of THIS user's processes whose command matches (pgrep -U: another account's process of the same tag on a
     shared mini is never selected, signalled or counted)."""
-    out = subprocess.run(["pgrep", "-U", str(os.getuid()), "-f", pattern], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        me = os.getpid()
+        rx = re.compile(pattern)
+        return [pid for pid, cmd in _linux_user_commands() if pid != me and rx.search(cmd)]
+    out = subprocess.run(["pgrep", "-U", str(os.getuid()), "-f", pattern], capture_output=True, text=True, timeout=10).stdout
     return [int(p) for p in out.split() if int(p) != os.getpid()]
 
 
@@ -771,7 +826,9 @@ def bundle_binary_hashes(app_bundle):
 def process_start_wall(pid):
     """A process's start time (seconds since the epoch): now minus its elapsed time (`ps -o etime`: [[dd-]hh:]mm:ss,
     no time zone, so a daylight-saving change cannot shift it), or None."""
-    out = subprocess.run(["ps", "-o", "etime=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_process_start_wall(int(pid), time.time())
+    out = subprocess.run(["ps", "-o", "etime=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout.strip()
     return wall_from_etime(out, time.time())
 
 
@@ -863,16 +920,22 @@ def read_daemons(tag):
     found += read_hosts(tag)
     homes = {os.path.realpath(d) for d in state_directories(tag)[1:3]}
     bundle_name = f"cmux DEV {tag}.app/"
-    for line in subprocess.run(["ps", "-U", str(os.getuid()), "-o", "pid=,command="], capture_output=True,
-                               text=True).stdout.splitlines():
-        parts = line.strip().split(None, 1)
-        if len(parts) != 2 or "acpmux daemon run" not in parts[1]:
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        _acpmux_rows = _linux_user_commands()
+    else:
+        _acpmux_rows = []
+        for line in subprocess.run(["ps", "-U", str(os.getuid()), "-o", "pid=,command="], capture_output=True,
+                                   text=True, timeout=10).stdout.splitlines():
+            parts = line.strip().split(None, 1)
+            if len(parts) == 2 and parts[0].isdigit():
+                _acpmux_rows.append((int(parts[0]), parts[1]))
+    for pid, cmd in _acpmux_rows:
+        if "acpmux daemon run" not in cmd:
             continue
-        pid = int(parts[0])
         home = procargs_env(pid).get("ACPMUX_HOME")
         # Fail closed: an acpmux of any copy of this tag's app counts (it is judged by its binary), and so does one with
         # this tag's home, so a daemon in a home the bench does not know about is still found.
-        if bundle_name in parts[1] or (home and os.path.realpath(home) in homes):
+        if bundle_name in cmd or (home and os.path.realpath(home) in homes):
             found.append({"name": "acpmux", "pid": pid, "build_id": acpmux_build(pid), "exe": process_exe(pid),
                           "started_wall": process_start_wall(pid)})
     return found
@@ -913,13 +976,19 @@ def read_hosts(tag):
     except (ImportError, OSError, AttributeError, TypeError, ValueError, SystemExit) as error:
         print(f"  {tag}: could not read the terminal hosts ({error})", file=sys.stderr)
     bundle_name = f"cmux DEV {tag}.app/"
-    for line in subprocess.run(["ps", "-U", str(os.getuid()), "-o", "pid=,command="], capture_output=True,
-                               text=True).stdout.splitlines():
-        parts = line.strip().split(None, 1)
-        if len(parts) == 2 and " __agent-host" in f" {parts[1]}":
-            pid = int(parts[0])
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        _host_rows = _linux_user_commands()
+    else:
+        _host_rows = []
+        for line in subprocess.run(["ps", "-U", str(os.getuid()), "-o", "pid=,command="], capture_output=True,
+                                   text=True, timeout=10).stdout.splitlines():
+            parts = line.strip().split(None, 1)
+            if len(parts) == 2 and parts[0].isdigit():
+                _host_rows.append((int(parts[0]), parts[1]))
+    for pid, cmd in _host_rows:
+        if " __agent-host" in f" {cmd}":
             exe = process_exe(pid)
-            if bundle_name in exe or bundle_name in parts[1]:
+            if bundle_name in exe or bundle_name in cmd:
                 out.append({"name": "agent-host", "pid": pid, "build_id": None, "exe": exe,
                             "started_wall": process_start_wall(pid)})
     return out

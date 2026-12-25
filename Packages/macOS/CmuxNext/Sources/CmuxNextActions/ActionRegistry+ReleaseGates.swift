@@ -1,8 +1,8 @@
 // The server release gates (cmux NEXT's `CmuxFeatureFlag.releaseGates`): while one is closed, its actions leave every
 // surface (the palette, menus, context menus, shortcuts) and a CLI or MCP run is refused.
 extension ActionRegistry {
-    /// Upgrade to cmux Pro, Billing and Usage & Billing: off while pricing's gate is closed.
-    public static let pricingActionIDs: Set<ActionID> = ["palette.pro.upgrade", "billing.openPortal", "usage.open"]
+    /// Upgrade to cmux Pro and Billing: off while pricing's gate is closed.
+    public static let pricingActionIDs: Set<ActionID> = ["palette.pro.upgrade", "billing.openPortal"]
 
     /// Every Cloud action (``ActionFeature/feature(of:)``'s `cloud` rule, so a new one is covered with no edit) leaves
     /// while `cloudOpen` is false; every ``pricingActionIDs`` action while `pricingOpen` is false.

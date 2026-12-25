@@ -30,6 +30,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("perf_cron", os.path.join(HERE, "perf-cron.py"))
 cron = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cron)
+sys.path.insert(0, HERE)
+import perf_changepoint as changepoint  # noqa: E402
 
 REGRESSION = 0.10  # perf-budgets.json's regression rule
 
@@ -60,6 +62,56 @@ def sample(sha, measure, ref, thr, runs, max_runs):
         values.append(x)
 
 
+def end_sigma(*ends):
+    """The run-to-run noise of a bisect's ends (pure): 1.4826 x the median of every run's distance from its own end's
+    median, the median run of each end left out (its distance is 0 by construction). Robust to one outlier at an end
+    (a 268 among 30s would make a standard deviation of 138), and never mixes the step between the ends into it."""
+    devs = []
+    for xs in ends:
+        xs = sorted(xs)
+        m = statistics.median(xs)
+        drop = len(xs) // 2 if len(xs) % 2 else None
+        devs += [abs(x - m) for i, x in enumerate(xs) if i != drop]
+    return changepoint.MAD_SCALE * statistics.median(devs) if devs else 0.0
+
+
+def sample_midpoint(sha, measure, good_values, bad_values, runs, max_runs):
+    """Run measure at sha until its median sits clearly on one side of the midpoint between the two ends (pure but for
+    measure): BAD when the median is past the midpoint by more than two standard errors of a median (the ends' pooled
+    noise), GOOD when short of it by as much, else another run; after max_runs the median's side decides when it is
+    on either side, NOISE only on it. Per-run votes against a threshold (sample) call a commit noise whenever two
+    of its runs land on the far side, which a 35 % step on a row with 6.6 % noise did one bisect in 40
+    (test_perf_changepoint MainlineOnAVirtualClock)."""
+    ref, top = statistics.median(good_values), statistics.median(bad_values)
+    mid = (ref + top) / 2
+    sigma = max(end_sigma(good_values, bad_values), 1e-12)
+    values, attempts, fails = [], 0, 0
+    up = top > ref
+    while True:
+        if len(values) >= runs:
+            se = sigma * changepoint.MEDIAN_SE / math.sqrt(len(values))
+            m = statistics.median(values)
+            past = (m - mid) if up else (mid - m)
+            if past > 2 * se:
+                return cron.BAD, values
+            if past < -2 * se:
+                return cron.GOOD, values
+            if attempts >= max_runs:
+                # max_runs runs and the median still near the midpoint: its side decides. A commit skipped as noise
+                # beside the culprit leaves the bisect unresolved, and a median of max_runs runs on the wrong side of
+                # a midpoint half a step away is rarer than that.
+                return (cron.BAD if past > 0 else cron.GOOD if past < 0 else cron.NOISE), values
+        if attempts >= max_runs or fails >= FAILS_IN_A_ROW:
+            return cron.NOISE, values
+        x = measure(sha)
+        attempts += 1
+        if x is None:
+            fails += 1
+            continue
+        fails = 0
+        values.append(x)
+
+
 def finite(x):
     """x as a float when it is a real, finite number, else None (not measured). NaN votes as good in sample()
     (nan - ref > thr is false), so a NaN or Infinity run would read as within noise; more runs cannot repair it
@@ -70,7 +122,7 @@ def finite(x):
 
 
 def replay(commits, measure, floor, regression=REGRESSION, runs=cron.BISECT_RUNS, max_runs=cron.BISECT_MAX_RUNS,
-           log=lambda s: None):
+           log=lambda s: None, midpoint=True):
     """commits: first-parent, oldest first; commits[0] the good end, commits[-1] the bad end. measure(sha) -> float or
     None; a nonfinite value counts as None. Returns {'verdict': 'culprit' | 'within noise' | 'unresolved' |
     'unmeasured', ...}."""
@@ -104,6 +156,15 @@ def replay(commits, measure, floor, regression=REGRESSION, runs=cron.BISECT_RUNS
         return {**out, "verdict": "within noise",
                 "why": f"the bad end {bad[:12]} ({values}) is not worse than the good end's {ref:g} by more than "
                        f"{thr:g} in {runs} agreeing runs"}
+    if midpoint:
+        # A run in between is bad when it is nearer the bad end's level than the good end's: the threshold is half the
+        # measured shift (Chromium's pinpoint compares a commit with both ends, not with the good end alone). With
+        # the row's flat 10 % rule a row whose noise is 6.6 % (the median cron row) voted good commits bad one run in
+        # five and left the bisect "unresolved" (test_perf_changepoint MainlineOnAVirtualClock).
+        thr = max(thr, (statistics.median(values) - ref) / 2)
+        out["threshold"] = thr
+        out["midpoint"] = ref + thr
+        log(f"midpoint {ref + thr:g}: a commit is bad when its runs' median sits clearly past it")
     lo, hi, skip = 0, len(commits) - 1, set()
     while True:
         named = cron.range_culprit(commits[lo + 1:hi], skip, commits[hi])
@@ -118,7 +179,10 @@ def replay(commits, measure, floor, regression=REGRESSION, runs=cron.BISECT_RUNS
         mid = (lo + hi) // 2
         left = [i for i in range(lo + 1, hi) if commits[i] not in skip]
         i = min(left, key=lambda j: (abs(j - mid), j))
-        v, values = sample(commits[i], measure, ref, thr, runs, max_runs)
+        if midpoint:
+            v, values = sample_midpoint(commits[i], measure, good_values, probes[bad]["values"], runs, max_runs)
+        else:
+            v, values = sample(commits[i], measure, ref, thr, runs, max_runs)
         probes[commits[i]] = {"verdict": v, "values": values}
         log(f"step {len(probes) - 2}: {commits[i][:12]} ({i - lo} of {hi - lo} past the good end): {values} -> {v}")
         if v == cron.BAD:

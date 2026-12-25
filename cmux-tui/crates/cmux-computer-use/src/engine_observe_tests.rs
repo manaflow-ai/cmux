@@ -262,11 +262,8 @@ fn json_observation_supplies_action_ids_without_a_text_look() {
     assert!(raw.body.get("tree").is_none());
     let save = raw.body["root"]["children"][1]["id"].clone();
     assert_eq!(save, json!("3"));
-    let out = e.call(
-        &ctx(),
-        "click",
-        &json!({"window_id": "1", "element_id": save, "observe": false}),
-    );
+    let out =
+        e.call(&ctx(), "click", &json!({"window_id": "1", "element_id": save, "observe": false}));
     assert!(!out.is_error, "{}", out.body);
 }
 
@@ -274,9 +271,8 @@ fn json_observation_supplies_action_ids_without_a_text_look() {
 fn json_looks_preserve_each_sessions_previous_text_snapshot() {
     for count in [1, 2, 4, 8, 16, 32] {
         let (d, e) = rig();
-        let sessions: Vec<_> = (0..count)
-            .map(|i| CallContext { session: format!("json-{i}"), ..ctx() })
-            .collect();
+        let sessions: Vec<_> =
+            (0..count).map(|i| CallContext { session: format!("json-{i}"), ..ctx() }).collect();
         for c in &sessions {
             let first = e.call(c, "get_ui_tree", &json!({"window_id": "1"}));
             assert!(tree_text(&first).starts_with("[1] window"), "{}", first.body);

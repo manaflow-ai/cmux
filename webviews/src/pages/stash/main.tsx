@@ -6,7 +6,8 @@ import "../shared/desktop";
 import "../shared/transientMaterial";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
-import { createStrings } from "../shared/i18n";
+import { holdFirstPaint } from "../shared/paintGate";
+import { renderLocalized } from "../shared/localizedRoot";
 import table from "./generated/strings.json";
 import { StashPage } from "./StashPage";
 import { MockStashProvider } from "./mockProvider";
@@ -18,13 +19,15 @@ import { appPopupHost } from "../shared/pagePopupHost";
 
 export function mountStashPage(root: HTMLElement, client: PageClient | null = defaultClient()): StashStore {
   const store = new StashStore(client, { importOpen: location.hash === "#/import" });
-  const strings = createStrings(table);
-  document.documentElement.lang = strings.language;
-  document.title = strings.t("stash.title");
-  createRoot(root).render(
-    <UiProvider container={root} popupHost={appPopupHost(client)} dir={languageDirection(strings.language)}>
-      <StashPage store={store} strings={strings} />
-    </UiProvider>,
+  renderLocalized(
+    createRoot(root),
+    table,
+    (strings) => (
+      <UiProvider container={root} popupHost={appPopupHost(client)} dir={languageDirection(strings.language)}>
+        <StashPage store={store} strings={strings} />
+      </UiProvider>
+    ),
+    (strings) => strings.t("stash.title"),
   );
   return store;
 }
@@ -35,4 +38,6 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "stash") mountStashPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "stash") {
+  void holdFirstPaint(mountStashPage(root).start());
+}

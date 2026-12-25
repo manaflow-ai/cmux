@@ -30,6 +30,7 @@ import { chipProbe } from "./chipProbe";
 import type { SeedSnapshotFields } from "./waitingSteersFixture";
 import type { PasteProbeOptions } from "./pasteProbe";
 import type { TypingLoadOptions } from "./typingLoadDebug";
+import { onboardingPrompt } from "./onboardingPrompt";
 import type { OnboardingReplayScenario } from "./onboardingReplay";
 
 // `window.cmuxAcpmuxDebug`, called by the DEBUG `debug.agent_pane` socket method. The first
@@ -118,7 +119,7 @@ export type AcpmuxDebug = {
   nativePosts(): Record<string, number>;
   /** Pastes a Retina screenshot into the composer and times each step until its chip shows (pasteProbe.ts). */
   pasteProbe(options?: PasteProbeOptions): Promise<Record<string, unknown>>;
-  /** Sped-up scripted conversation replay for cmux's immersive onboarding tour. */
+  onboardingPrompt: typeof onboardingPrompt;
   onboardingReplay(scenario?: OnboardingReplayScenario): Promise<Record<string, unknown>>;
 };
 
@@ -161,6 +162,8 @@ export function createAcpmuxDebug(
     rowCount(): number;
     /// Shown transcript row ids (loadDebug.ts `loadTick` separates history from the new turn).
     rowIds?(): string[];
+    /// Places the virtualized transcript cleanly through TanStack (`null` jumps to live edge and engages following).
+    placeTranscript?(rowId: string | null): boolean;
     sessionId?(): string | undefined;
     /// The pane's toasts (paneNotices `transient`).
     toast?(text: string): void;
@@ -640,12 +643,11 @@ export function createAcpmuxDebug(
       acpmuxPerf.resetRenders();
       return out;
     },
-    nativePosts() {
-      return takeNativePosts();
-    },
+    nativePosts: takeNativePosts,
+    onboardingPrompt,
     async onboardingReplay(scenario) {
       const { startOnboardingReplay } = await import("./onboardingReplay");
-      return startOnboardingReplay((rows, fields) => host.replaceRows(rows, fields), scenario);
+      return startOnboardingReplay((rows, fields) => host.replaceRows(rows, fields), scenario, host.placeTranscript);
     },
   };
 }

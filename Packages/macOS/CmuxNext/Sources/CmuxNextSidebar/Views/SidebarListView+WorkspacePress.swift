@@ -22,6 +22,11 @@ extension SidebarListViewComponents: KeyNeutralPressTarget {
     /// What a left press with `flags` and click count `clicks` on workspace `id`'s row does. `mouseDown` acts on this
     /// and the window's press router asks it first (`keepsKey(for:on:)`), so the two never read one press differently.
     func workspacePress(_ id: WorkspaceID, flags: NSEvent.ModifierFlags, clicks: Int) -> SidebarWorkspacePress {
+        if model.isOnboardingLocked {
+            guard !model.isPlaceholder(id),
+                  flags.intersection([.command, .option, .control, .shift]).isEmpty else { return .nothing }
+            return SidebarTunables.multiViewOn ? .showsOnRelease : .shows
+        }
         if model.isPlaceholder(id) || flags.contains(.control) { return .nothing }
         if clicks == 2, flags.isEmpty { return .renames }
         if flags.contains(.shift) || flags.contains(.command) { return .selects }

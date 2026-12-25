@@ -79,6 +79,22 @@ public nonisolated struct PinnedSwitch: SuiteTrait, TestTrait, TestScoping {
         release(shared: false, restore: restore)
     }
 
+    /// Runs `body` holding the slot alone, capturing state only after the slot is acquired so a queued test cannot
+    /// restore the state that another holder was using while it waited.
+    public func held<State: Sendable>(capture: @MainActor @Sendable () -> State,
+                                      restore: @escaping @MainActor @Sendable (State) -> Void,
+                                      _ body: @concurrent @Sendable (State) async throws -> Void) async throws {
+        await acquire(shared: false, pin: nil)
+        let state = capture()
+        do {
+            try await body(state)
+        } catch {
+            release(shared: false, restore: { restore(state) })
+            throw error
+        }
+        release(shared: false, restore: { restore(state) })
+    }
+
     func acquire(shared: Bool, pin: (@MainActor @Sendable () -> Void)?) async {
         if waiting.isEmpty, grant(shared: shared, pin: pin) { return }
         await withCheckedContinuation { waiting.append(Waiter(shared: shared, pin: pin, go: $0)) }

@@ -1,6 +1,6 @@
 # Zero-downtime rotation: Stack server key and APNs key
 
-Bead cx-44j.22. Decisions PROD-ROTATION and "Key rotation" (2026-10-04): the new key is valid next to the old one, every consumer moves, a real check passes, then Lawrence approves each revoke. Never print, log or paste a key; pass values through `~/.secrets/*` files or stdin only.
+Bead cx-44j.22. Decisions PROD-ROTATION and "Key rotation" (2026-10-04): the new key is valid next to the old one, every consumer moves, a real check passes, then the account owner approves each revoke. Never print, log or paste a key; pass values through `~/.secrets/*` files or stdin only.
 
 ## 1. Why no code change gives the overlap
 
@@ -53,7 +53,7 @@ S4: wait 24 hours with both sets valid; watch Axiom and Sentry for Stack auth er
 
 S5 rollback (any time before S6): put the old values back from the previous secrets file and redeploy; the old set is still valid.
 
-S6 (needs Lawrence: approve revoke): revoke the OLD server key's set only when S3 passed for every consumer, S4 is clean, and, if the set also holds `pck_kzj80…`, S7 is complete. After revoke repeat S3.
+S6 (needs the Stack Auth account owner: approve revoke): revoke the OLD server key's set only when S3 passed for every consumer, S4 is clean, and, if the set also holds `pck_kzj80…`, S7 is complete. After revoke repeat S3.
 
 S7 (prerequisite for revoking the "prod" set): `main` stops sending the publishable key, as feat-cmux-next did in `1b18c86e8f95` (empty production key in `AuthConfig.swift`, the SDK omits the header, web makes `NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY` optional), then stable macOS and iOS ship it and old builds age out (bead cx-44j.21 measures adoption; it is blocked until `main` has the change).
 
@@ -74,8 +74,8 @@ A4: keep the old key valid 24 hours; watch for APNs 403s.
 
 A5 rollback: restore the old `.p8` and key id and redeploy; the old key is valid until A6.
 
-A6 (needs Lawrence: approve revoke): revoke the old key in the Apple Developer account only after A3 passed on every consumer that used it. After revoke, repeat A3 once.
+A6 (needs the Apple Developer account holder: approve revoke): revoke the old key in the Apple Developer account only after A3 passed on every consumer that used it. After revoke, repeat A3 once.
 
 ## 5. Rollback summary
 
-Until a revoke, every step is reversible by restoring the previous values and redeploying. After a revoke there is no rollback: create a new key and repeat the rollout. That is why each revoke needs Lawrence's explicit approval after the checks.
+Until a revoke, every step is reversible by restoring the previous values and redeploying. After a revoke there is no rollback: create a new key and repeat the rollout. That is why each revoke needs the account owner's explicit approval after the checks.

@@ -21,7 +21,8 @@ final class PaletteContentView: NSView {
     /// The panel's material: glass, or opaque under Reduce Transparency.
     let glass = Glass.makeOverlayPanel(cornerRadius: PaletteLayout.cornerRadius, tone: .neutralGlass(.transient))
     private let body = FlippedView()
-    private let list = PaletteListView()
+    /// The result list (tests: where it scrolls on open).
+    let list = PaletteListView()
     /// The v2 rail left of the list (`PaletteV2Look.rail`), in the list's band.
     private let rail = PaletteRailView(frame: .zero)
     /// The list's insets above the first row and below the last (tests: the rows' gap to the panel).
@@ -181,7 +182,11 @@ final class PaletteContentView: NSView {
         }
         list.setSelection(selection)
         list.setHover(hover)
-        if scroll != appliedScroll {
+        // Another page, and every open, starts at the top: the panel is kept between opens, and its list kept the
+        // last offset. An open that keeps the selected row asks for no scroll of its own.
+        let pageChanged = pageToken != appliedPage
+        if pageChanged { list.scrollToTop() }
+        if scroll != appliedScroll || pageChanged {
             appliedScroll = scroll
             list.scrollToSelection()
         }

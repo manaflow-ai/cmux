@@ -71,8 +71,8 @@ import Testing
             if case .none = stored {
                 #expect(FileManager.default.fileExists(atPath: directory.appending(path: "cmux.json").path), "\(descriptor.id): cmux.json is gone")
             }
-            guard case .failure(let refused) = await call(router, "settings.set", ["path": key, "value": ["wrong": true]]) else {
-                Issue.record("\(descriptor.id) accepted a value of the wrong type")
+            guard case .failure(let refused) = await call(router, "settings.set", ["path": key, "value": descriptor.refusedValue]) else {
+                Issue.record("\(descriptor.id) accepted \(descriptor.refusedValue), a value it refuses")
                 continue
             }
             #expect(refused.code == "invalid_params", "\(descriptor.id)")
@@ -242,9 +242,25 @@ import Testing
 }
 
 extension SettingDescriptor {
-    /// A value `accepts` takes: the default when there is one, else one that fits the kind.
+    /// The row's samples.json set when a validation domain checks it (a backdrop picture, a location, a hosts list,
+    /// a particles document, a row-lines map: values only the app's validator knows), nil for a row its kind checks.
+    /// The export proves every validator takes its accepts and refuses its refuses (SettingsSchemaExportTests).
+    var domainSamples: (accept: [JSONValue], refuse: [JSONValue])? {
+        let row = SettingsSchemaExport().row(for: self) { text, key in ["text": text, "key": key as Any] }
+        guard (row["validation"] as? String)?.hasPrefix("domain:") == true else { return nil }
+        let samples = SettingsSchemaSamples.samples(row: row)
+        return (samples.accept.filter(accepts), samples.refuse.filter { !accepts($0) })
+    }
+
+    /// A value every validator refuses: a domain row's first refused sample (a row-lines map took `{"wrong": true}`
+    /// as a kind named wrong), else `{"wrong": true}`, of no kind's type.
+    var refusedValue: JSONValue { domainSamples?.refuse.first ?? ["wrong": true] }
+
+    /// A value `accepts` takes: the default when there is one, else a domain row's first accepted sample, else one
+    /// that fits the kind.
     var sampleValue: JSONValue {
         if let defaultValue, accepts(defaultValue) { return defaultValue }
+        if let sample = domainSamples?.accept.first { return sample }
         // An app id by the manifest's pattern (`tabs.newTabApp`), not free text.
         if path == NewTabAppSetting.configPath { return .string("local/showcase-newtab") }
         switch kind {
@@ -270,10 +286,13 @@ extension SettingDescriptor {
     /// `accepts` takes that is not the default, so a setting whose sample is its default still proves the file
     /// stores a value. A key with its own validator gets candidates that validator takes.
     var otherSampleValues: [JSONValue] {
+        // A token of schemas/transcript-look/transcript-look.json (cmux-config transcript_look), which samples.json has no set for.
+        if id == "agentPane.display.transcriptTokens" { return [.object(["density": .string("compact")])] }
         if path == CustomDensitiesSetting.configPath { return [.array([.object(["id": "my-tight", "name": "My Tight"])])] }
         if path == CommandLabelsSetting().configPath { return [.array(["cmux-fleet"])] }
         if path == ChatSettings.rootsPath { return [.array(["/opt/cmux-test-chats"]), .array([])] }
         if path == NewTabAppSetting.configPath { return [.string("local/showcase-newtab"), .string("local/web-pane")] }
+        if let domain = domainSamples, !domain.accept.isEmpty { return domain.accept }
         switch kind {
         case .choice(let choices): return choices.map { .string($0.value) }
         case .choiceOrNumber(let choices, let number):

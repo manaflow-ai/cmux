@@ -2,9 +2,8 @@
 // and command names keep the language the app launched in. While the two differ, a row under the
 // Language row offers to relaunch (the host op cmux.settings.language.relaunch).
 import { Button } from "../../../ui/Button";
-import { useSettingsState, useStore } from "../context";
+import { useRowState, useStore } from "../context";
 import { rowsByKey } from "../schema";
-import { valueOf } from "../store";
 import { t } from "../strings";
 import { navigatorLanguages } from "../../shared/appLanguage";
 import { resolveLanguage } from "../../shared/i18n";
@@ -34,8 +33,8 @@ export function menusNeedRelaunch(
 /** The relaunch row with its Relaunch button, only while the menus' language differs. */
 export function LanguageRelaunchRow() {
   const store = useStore();
-  const state = useSettingsState();
-  if (!menusNeedRelaunch(valueOf(state, APP_LANGUAGE_KEY))) return null;
+  const language = useRowState(APP_LANGUAGE_KEY).value;
+  if (!menusNeedRelaunch(language)) return null;
   return (
     <ActionRow title={t("settingsPage.language.relaunch.title")} help="">
       <Button

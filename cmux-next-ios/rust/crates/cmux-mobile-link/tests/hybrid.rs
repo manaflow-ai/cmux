@@ -445,3 +445,157 @@ async fn a_silent_media_session_stalls_video_falls_back_and_the_session_is_tried
     assert!(gap < Duration::from_millis(1500), "longest gap without a frame {gap:?}");
     stop_tx.send_replace(true);
 }
+
+/// A page that paints nothing: one frame at the start, then a keyframe for
+/// each request and nothing else (the browser host on a still page).
+fn still_source(
+    out: VideoOut,
+    stop: watch::Receiver<bool>,
+    keyframes: Arc<std::sync::atomic::AtomicU64>,
+    pause: Duration,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut claim = out.claim();
+        let mut i = 0u64;
+        loop {
+            let au = access_unit(true, 20_000, (i % 200) as u8 + 3);
+            if claim.send(OutgoingFrame { access_unit: au, capture_us: 1_000_000 }).await.is_err() {
+                return;
+            }
+            keyframes.fetch_add(1, Ordering::Relaxed);
+            i += 1;
+            // The host makes at most one forced keyframe each `pause`
+            // (250 ms in the browser host).
+            tokio::time::sleep(pause).await;
+            if claim.keyframes.recv().await.is_err() || *stop.borrow() {
+                return;
+            }
+            while claim.keyframes.try_recv().is_ok() {}
+        }
+    })
+}
+
+/// Aziz's Mac, 2026-12-11 (reports/latency-20261211/browser-streaming.html):
+/// a still page whose video had moved from the tunnel onto the media
+/// session got a keyframe every 300 ms for 12 minutes (350 KB/s for a page
+/// that painted nothing). The phone's decoder had asked for one keyframe;
+/// the ask goes to every source's receiver, the tunnel's could never get
+/// one on its silent carrier and repeated its PLI for ever, and the Mac
+/// answered each on the session's route. One request is one keyframe.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_still_page_gets_one_keyframe_per_request_after_video_moved_onto_the_media_session() {
+    let mut pair = hybrid(options(true), options(true)).await;
+    let input = input(&pair.phone);
+    let mut video = input.subscribe().await;
+    let (stop_tx, stop) = watch::channel(false);
+    let made = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let _source = still_source(out(&pair.mac), stop, Arc::clone(&made), Duration::from_millis(250));
+    // The first picture comes in the tunnel.
+    let first = tokio::time::timeout(Duration::from_secs(10), video.frames.recv()).await.unwrap().unwrap();
+    assert_eq!(first.carrier, Some(CarrierKind::WireGuardUdp));
+    // A shown tab: the session opens and video moves onto it at a keyframe.
+    let manager = manager(&pair, options(true), Duration::from_secs(30));
+    let _demand = manager.acquire();
+    let mut status = manager.status();
+    status_until(&mut status, |s| matches!(s, MediaStatus::Up { .. })).await;
+    let _session = pair.sessions.recv().await.unwrap();
+    let moved = async {
+        while let Some(frame) = video.frames.recv().await {
+            if frame.carrier == Some(CarrierKind::WebRtcTrack) {
+                return true;
+            }
+        }
+        false
+    };
+    assert!(tokio::time::timeout(Duration::from_secs(10), moved).await.unwrap_or(false));
+    // Whatever the switch itself asked for has been answered.
+    let drain = |video: &mut cmux_mobile_link::media::VideoFrames| {
+        let mut n = 0;
+        while video.frames.try_recv().is_ok() {
+            n += 1;
+        }
+        n
+    };
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    drain(&mut video);
+    let settled = made.load(Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let idle = made.load(Ordering::Relaxed) - settled;
+    assert_eq!(idle, 0, "a still page nobody asked got {idle} keyframes in 2 s");
+
+    // The decoder asks once (the phone's stall watchdog on a still page).
+    let before = made.load(Ordering::Relaxed);
+    video.request_keyframe();
+    let answer = tokio::time::timeout(Duration::from_secs(5), video.frames.recv()).await.unwrap().unwrap();
+    assert!(answer.keyframe && answer.carrier == Some(CarrierKind::WebRtcTrack));
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let answered = made.load(Ordering::Relaxed) - before;
+    let shown = 1 + drain(&mut video);
+    println!("still page, one keyframe request: keyframes made {answered}, shown {shown} in 4 s");
+    assert!((1..=2).contains(&answered), "one request made {answered} keyframes in 4 s");
+    stop_tx.send_replace(true);
+}
+
+/// The fleet's Linux pool, 2026-12-13 (job ca5f2df8e37004d1290fc2d4, 2 of 5
+/// runs of this file; 3 of 8 in a run that printed the Mac's state): on a
+/// still page the Mac moved video onto the media session and sent its
+/// switch keyframe there, the phone's gate rejected it (the same capture
+/// time as the tunnel's keyframe that had passed less than 250 ms before:
+/// it reads as a late copy of the route video left), and nobody asked
+/// again. The Mac sent on the session, the phone waited on the tunnel, and
+/// the next request for a keyframe was the first thing to move it. Before
+/// the storm was stopped the tunnel receiver's endless PLIs did the asking.
+/// Here a keyframe passes in the tunnel right before the switch, every time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_still_pages_switch_keyframe_rejected_right_after_a_pass_is_asked_again() {
+    let pair = hybrid(options(true), options(true)).await;
+    let input = input(&pair.phone);
+    let mut video = input.subscribe().await;
+    let (stop_tx, stop) = watch::channel(false);
+    let made = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let mac_out = out(&pair.mac);
+    let mut active = mac_out.active();
+    let _source = still_source(mac_out, stop, Arc::clone(&made), Duration::from_millis(20));
+    let first = tokio::time::timeout(Duration::from_secs(10), video.frames.recv()).await.unwrap().unwrap();
+    assert_eq!(first.carrier, Some(CarrierKind::WireGuardUdp));
+    let manager = manager(&pair, options(true), Duration::from_secs(30));
+    let _demand = manager.acquire();
+    // The decoder keeps asking until the Mac has moved: each ask is answered
+    // in the tunnel, so the switch keyframe lands within 250 ms of a pass.
+    let mut asked = 0u32;
+    let switched = async {
+        loop {
+            if *active.borrow_and_update() == Some(CarrierKind::WebRtcTrack) {
+                return;
+            }
+            video.request_keyframe();
+            asked += 1;
+            let _ = tokio::time::timeout(Duration::from_millis(40), active.changed()).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), switched)
+        .await
+        .expect("the Mac moves video onto the session");
+    // Nobody asks from here on. The phone still shows the session's video.
+    let before = made.load(Ordering::Relaxed);
+    let moved = async {
+        while let Some(frame) = video.frames.recv().await {
+            if frame.carrier == Some(CarrierKind::WebRtcTrack) {
+                return true;
+            }
+        }
+        false
+    };
+    let shown = tokio::time::timeout(Duration::from_secs(5), moved).await.unwrap_or(false);
+    let cost = made.load(Ordering::Relaxed) - before;
+    println!(
+        "still page, switch keyframe after {asked} asks: shown on the session {shown}, {cost} more keyframes"
+    );
+    assert!(shown, "the Mac sends on the session and the phone never showed it ({cost} more keyframes)");
+    // The asking again is bounded: it ends once the session's video shows.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let settled = made.load(Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(made.load(Ordering::Relaxed) - settled, 0, "keyframes for a still page nobody asked");
+    stop_tx.send_replace(true);
+}

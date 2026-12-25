@@ -1,5 +1,5 @@
 import CmuxNextCompat
-public import CryptoKit
+import CryptoKit
 public import Foundation
 
 /// What is known about a kept build (`kept.json` beside it).
@@ -92,15 +92,10 @@ nonisolated public struct KeptRecord: Codable, Equatable, Sendable {
 
     static func read(from file: URL) -> KeptRecord? {
         guard let data = try? Data(blockingContentsOf: file) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(KeptRecord.self, from: data)
+        return try? JSONCoders.decodeISO8601(KeptRecord.self, from: data)
     }
 
     func save(to file: URL) throws {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.sortedKeys]
-        try encoder.encode(self).blockingWrite(to: file, options: .atomic)
+        try JSONCoders.encodeISO8601Sorted(self).blockingWrite(to: file, options: .atomic)
     }
 }

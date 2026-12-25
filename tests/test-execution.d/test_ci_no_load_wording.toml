@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ci_no_load_wording.py"
+lane = "linux-guard"

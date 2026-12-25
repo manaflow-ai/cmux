@@ -8,7 +8,7 @@ use base64::Engine as _;
 use cmux_process::{Child, Command, Stdio};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 type Result<T> = std::result::Result<T, &'static str>;
 pub(crate) const MODE: &str = "__terminal-paste";
 const CHUNK_BYTES: usize = 48 * 1024;
+const MAX_IN_FLIGHT_CHUNKS: usize = 16;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_LINE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -244,13 +245,40 @@ impl Endpoint {
         }
     }
 
+    fn try_read_pending(&mut self) -> Result<()> {
+        let mut buffer = [0; 8192];
+        loop {
+            if self.pending.len() >= MAX_LINE_BYTES {
+                return Err("terminal-paste-daemon-unavailable");
+            }
+            match self.socket.read(&mut buffer) {
+                Ok(0) => return Err("terminal-paste-daemon-unavailable"),
+                Ok(n) => self
+                    .pending
+                    .extend_from_slice(buffer.get(..n).ok_or("terminal-paste-daemon-unavailable")?),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+                Err(_) => return Err("terminal-paste-daemon-unavailable"),
+            }
+        }
+    }
+
+    fn take_pending_line(&mut self) -> Result<Option<Value>> {
+        let Some(end) = self.pending.iter().position(|byte| *byte == b'\n') else {
+            return Ok(None);
+        };
+        let line: Vec<_> = self.pending.drain(..=end).collect();
+        serde_json::from_slice(&line).map(Some).map_err(|_| "terminal-paste-daemon-unavailable")
+    }
+
     fn send(&mut self, message: &Value, deadline: Instant) -> Result<()> {
         let mut bytes =
             serde_json::to_vec(message).map_err(|_| "terminal-paste-invalid-request")?;
         bytes.push(b'\n');
         let mut rest = bytes.as_slice();
         while !rest.is_empty() {
-            self.wait_io(libc::POLLOUT, deadline)?;
+            self.wait_io(libc::POLLOUT | libc::POLLIN, deadline)?;
+            self.try_read_pending()?;
             match self.socket.write(rest) {
                 Ok(0) => return Err("terminal-paste-daemon-unavailable"),
                 Ok(n) => rest = rest.get(n..).ok_or("terminal-paste-daemon-unavailable")?,
@@ -394,6 +422,56 @@ impl Session {
         }
     }
 
+    fn send_request(&mut self, command: &str, mut fields: Value, deadline: Instant) -> Result<u64> {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        let object = fields.as_object_mut().ok_or("terminal-paste-invalid-request")?;
+        object.insert("id".into(), json!(id));
+        object.insert("cmd".into(), json!(command));
+        self.endpoint.send(&fields, deadline)?;
+        Ok(id)
+    }
+
+    fn consume_ack(&mut self, in_flight: &mut VecDeque<u64>, response: &Value) -> Result<bool> {
+        if response.get("event").is_some() {
+            return Ok(false);
+        }
+        let Some(&expected) = in_flight.front() else {
+            return Ok(false);
+        };
+        if response.get("id").and_then(Value::as_u64) != Some(expected) {
+            return Ok(false);
+        }
+        in_flight.pop_front();
+        if response.get("ok") != Some(&Value::Bool(true)) {
+            return Err("terminal-paste-daemon-rejected");
+        }
+        Ok(true)
+    }
+
+    fn drain_acks(
+        &mut self,
+        in_flight: &mut VecDeque<u64>,
+        deadline: Instant,
+        wait_for_one: bool,
+    ) -> Result<()> {
+        let mut drained = false;
+        while let Some(response) = self.endpoint.take_pending_line()? {
+            if self.consume_ack(in_flight, &response)? {
+                drained = true;
+            }
+        }
+        if wait_for_one && !drained && !in_flight.is_empty() {
+            loop {
+                let response = self.endpoint.read_line(deadline)?;
+                if self.consume_ack(in_flight, &response)? {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn upload(
         &mut self,
         mime: Option<&str>,
@@ -415,21 +493,31 @@ impl Session {
         self.request("paste-image", begin)?;
         let mut offset = 0_u64;
         let mut buffer = [0; CHUNK_BYTES];
+        let mut in_flight = VecDeque::with_capacity(MAX_IN_FLIGHT_CHUNKS);
         while offset < size {
             let count = usize::try_from(size.saturating_sub(offset))
                 .unwrap_or(CHUNK_BYTES)
                 .min(CHUNK_BYTES);
             let chunk = buffer.get_mut(..count).ok_or("terminal-paste-invalid-request")?;
             source.read_exact(chunk).map_err(|_| "terminal-paste-file-changed")?;
-            self.request(
+            let deadline = deadline_after(REQUEST_TIMEOUT)?;
+            let id = self.send_request(
                 "paste-image",
                 json!({
                     "surface": surface, "terminal_id": self.terminal_id, "lease": self.lease,
                     "upload_id": upload_id, "op": "chunk", "offset": offset,
                     "data": base64::engine::general_purpose::STANDARD.encode(&*chunk)
                 }),
+                deadline,
             )?;
+            in_flight.push_back(id);
             offset = offset.saturating_add(count as u64);
+            let window_full = in_flight.len() >= MAX_IN_FLIGHT_CHUNKS;
+            self.drain_acks(&mut in_flight, deadline, window_full)?;
+        }
+        while !in_flight.is_empty() {
+            let deadline = deadline_after(REQUEST_TIMEOUT)?;
+            self.drain_acks(&mut in_flight, deadline, true)?;
         }
         let mut extra = [0];
         if source.read(&mut extra).map_err(|_| "terminal-paste-file-unavailable")? != 0 {
@@ -512,5 +600,79 @@ pub(crate) fn run() -> i32 {
             eprintln!("{error}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+
+    #[test]
+    fn pipelined_upload_streams_multi_chunk_payload_in_order() {
+        let (client, server) = UnixStream::pair().expect("socket pair");
+        client.set_nonblocking(true).expect("nonblocking");
+        let payload_len = CHUNK_BYTES * 20 + 123;
+        let expected: Vec<u8> = (0..payload_len).map(|i| (i % 251) as u8).collect();
+        let expected_copy = expected.clone();
+
+        let handle = std::thread::spawn(move || {
+            let mut reader = BufReader::new(server.try_clone().expect("clone"));
+            let mut writer = server;
+            let mut received = Vec::with_capacity(expected_copy.len());
+            let mut line = String::new();
+            let mut saw_begin = false;
+            let mut saw_commit = false;
+            let mut pending_acks: Vec<u64> = Vec::new();
+            while reader.read_line(&mut line).expect("read") > 0 {
+                let msg: Value = serde_json::from_str(&line).expect("json");
+                line.clear();
+                let id = msg["id"].as_u64().expect("id");
+                let op = msg["op"].as_str().expect("op");
+                match op {
+                    "begin" => {
+                        saw_begin = true;
+                        writeln!(writer, "{{\"id\":{id},\"ok\":true}}").expect("ack begin");
+                    }
+                    "chunk" => {
+                        let offset = msg["offset"].as_u64().expect("offset") as usize;
+                        assert_eq!(offset, received.len());
+                        let data = base64::engine::general_purpose::STANDARD
+                            .decode(msg["data"].as_str().expect("data"))
+                            .expect("b64");
+                        received.extend_from_slice(&data);
+                        pending_acks.push(id);
+                        // Hold acks until 4 chunks arrive (or the final chunk arrives) to prove
+                        // the client pipelines chunks instead of blocking stop-and-wait per chunk.
+                        if pending_acks.len() >= 4 || received.len() == expected_copy.len() {
+                            for ack_id in pending_acks.drain(..) {
+                                writeln!(writer, "{{\"id\":{ack_id},\"ok\":true}}")
+                                    .expect("ack chunk");
+                            }
+                        }
+                    }
+                    "commit" => {
+                        saw_commit = true;
+                        writeln!(writer, "{{\"id\":{id},\"ok\":true}}").expect("ack commit");
+                        break;
+                    }
+                    other => panic!("unexpected op {other}"),
+                }
+            }
+            assert!(saw_begin && saw_commit);
+            assert_eq!(received, expected_copy);
+        });
+
+        let mut session = Session {
+            endpoint: Endpoint { socket: client, pending: Vec::new(), _child: None },
+            next_id: 1,
+            surface: Some(7),
+            lease: "lease-1".to_owned(),
+            terminal_id: "term_1".to_owned(),
+        };
+        session
+            .upload(Some("image/png"), None, expected.len() as u64, expected.as_slice())
+            .expect("upload succeeds");
+        handle.join().expect("server thread");
     }
 }

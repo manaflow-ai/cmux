@@ -167,7 +167,10 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
         queue.async { [self] in
             guard !engine.handshake.isEnded else { return }
             let events: [RemoteInputEvent] = if case let .text(text) = event { RemoteInputEvent.textEvents(text) } else { [event] }
+            // Scroll phases only to a host that posts them; others get plain scrolls.
+            let phases = engine.handshake.welcome?.caps?.contains(RemoteRdHello.scrollPhaseCap) == true
             for event in events {
+                guard let event = phases ? event : event.withoutScrollPhase else { continue }
                 _ = try? engine.input.send(event)
             }
             pump()

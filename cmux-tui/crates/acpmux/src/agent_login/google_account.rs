@@ -22,28 +22,26 @@ pub(crate) struct GoogleAccount {
 }
 
 /// Whether `agent` has its own Google OAuth login in `store`.
-pub(crate) fn signed_in(cli: &Cli, agent: Agent, store: &Path) -> bool {
+pub(crate) fn signed_in(_cli: &Cli, agent: Agent, store: &Path) -> bool {
     let has_file = |path: &Path| {
         std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
     };
     match agent {
-        Agent::Antigravity => antigravity_token_paths(cli, store).iter().any(|path| has_file(path)),
+        Agent::Antigravity => antigravity_token_paths(store).iter().any(|path| has_file(path)),
         Agent::Gemini => has_file(&store.join("oauth_creds.json")),
         _ => false,
     }
 }
 
 /// The account for `agent` with its store at `store` (`~/.gemini` or `$GEMINI_HOME`).
-pub(crate) fn read(cli: &Cli, agent: Agent, store: &Path) -> GoogleAccount {
+pub(crate) fn read(_cli: &Cli, agent: Agent, store: &Path) -> GoogleAccount {
     let listed = std::fs::read_to_string(store.join("google_accounts.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .unwrap_or(Value::Null);
     let active = text(listed.get("active"));
     let own = match agent {
-        Agent::Antigravity => {
-            antigravity_token_paths(cli, store).iter().find_map(|f| token_email(f))
-        }
+        Agent::Antigravity => antigravity_token_paths(store).iter().find_map(|f| token_email(f)),
         _ => token_email(&store.join("oauth_creds.json")),
     };
     let email = own.or_else(|| active.clone());
@@ -78,7 +76,7 @@ fn text(v: Option<&Value>) -> Option<String> {
 
 /// An OAuth token file's account: its `email` field, else its id token's `email` claim
 /// (decoded without verifying: a label, not a credential).
-fn token_email(file: &Path) -> Option<String> {
+pub(crate) fn token_email(file: &Path) -> Option<String> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
     // `agy`'s own token file keeps the account as `id_token_email`.
     if let Some(email) = text(v.get("email")).or_else(|| text(v.get("id_token_email"))) {

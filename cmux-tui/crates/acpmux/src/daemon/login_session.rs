@@ -384,6 +384,14 @@ fn sweep_stale_jobs(domain: &str, domain_print: &str, keep: &[&str]) {
         }
         let target = format!("{domain}/{label}");
         let Some(first) = print(&target) else { continue };
+        // A home deleted under its ended job (a test's temporary home): no start of it can race,
+        // there is no folder to start in, so no lock to take.
+        if let Some(home) = super::login_placement::stale_job_home(&first, |p| p.exists()) {
+            if let Ok((true, _)) = launchctl(&["bootout", &target], LAUNCHCTL_BUDGET) {
+                tracing::info!(%target, home = %home.display(), "booted out a daemon job whose home is gone");
+            }
+            continue;
+        }
         if stale_job_program(&first, |p| p.exists()).is_none() {
             continue;
         }
@@ -592,3 +600,21 @@ fn job_plist(
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "login_session_tests.rs"]
 mod tests;
+
+/// Unloads the login-session job this daemon runs as once its home is gone
+/// ([`super::login_placement::job_to_remove_after_home_lost`]), the last step of its shutdown.
+/// `launchctl remove` does not wait for this process: launchd's SIGTERM finds the shutdown done.
+pub(crate) fn remove_own_job_after_home_lost() {
+    let service = std::env::var("XPC_SERVICE_NAME").ok();
+    let Some(label) = super::login_placement::job_to_remove_after_home_lost(
+        service.as_deref(),
+        crate::config::home_lost(),
+    ) else {
+        return;
+    };
+    match launchctl(&["remove", label], LAUNCHCTL_BUDGET) {
+        Ok((true, _)) => tracing::info!(%label, "removed this daemon's job: its home is gone"),
+        Ok((false, said)) => tracing::warn!(%label, "launchctl remove: {said}"),
+        Err(error) => tracing::warn!(%label, "launchctl remove: {error:#}"),
+    }
+}

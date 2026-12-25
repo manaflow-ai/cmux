@@ -1,7 +1,11 @@
 public import CMUXAuthCore
+import CmuxEgress
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 public import Foundation
-import Security
 
 /// Redeems the one-time code a hosted sign-in hands back in
 /// `<scheme>://auth-callback?code=…` for the session tokens. The code is useless
@@ -77,15 +81,21 @@ public struct NativeSignInCodeRedeemer: AuthCallbackCodeRedeeming {
     /// - Parameters:
     ///   - authWebOrigin: The origin of the hosted sign-in pages.
     ///   - scheme: This build's callback scheme; the code is bound to it.
-    ///   - transport: The network call, `URLSession.shared` by default.
+    ///   - transport: The network call; `nil` (the default) sends it through the egress gate's session.
     public init(
         authWebOrigin: URL,
         scheme: String,
-        transport: @escaping Transport = { try await URLSession.shared.data(for: $0) }
+        transport: Transport? = nil
     ) {
         endpoint = authWebOrigin.appendingPathComponent("api/native/token")
         self.scheme = scheme
-        self.transport = transport
+        // The default lives here, not in the signature: a public default argument is inlined into callers and
+        // may name only public declarations, and CmuxEgress is an internal import.
+        self.transport = transport ?? { try await Self.gatedData(for: $0) }
+    }
+
+    private static func gatedData(for request: URLRequest) async throws -> (Data, URLResponse) {
+        try await CmuxEgress.shared(site: "CmuxAuthRuntime.AuthCallbackCodeExchange").data(for: request)
     }
 
     private struct Body: Encodable {
@@ -212,8 +222,8 @@ struct HostBrowserPKCE: Sendable, Equatable {
 
     /// A fresh verifier from the system CSPRNG; nil only if it fails.
     static func make() -> HostBrowserPKCE? {
-        var bytes = [UInt8](repeating: 0, count: 32)
-        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
+        // SystemRandomNumberGenerator is a CSPRNG on every platform (arc4random_buf on Darwin, getrandom(2) on Linux).
+        let bytes = (0..<32).map { _ in UInt8.random(in: .min ... .max) }
         return HostBrowserPKCE(verifier: base64URL(Data(bytes)))
     }
 

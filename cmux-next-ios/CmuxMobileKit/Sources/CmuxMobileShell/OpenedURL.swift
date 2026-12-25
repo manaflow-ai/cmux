@@ -1,5 +1,6 @@
 import CmuxMobileLive
 import CmuxMobileModel
+import CmuxMobileShare
 import Foundation
 
 /// What a URL the system hands the app opens (`onOpenURL`, a universal link): a Mac's invite for a
@@ -21,9 +22,18 @@ enum OpenedURL: Equatable {
     /// `cmux-dev://stress?preset=NAME` and `cmux-dev://perf?on=1` (DEBUG and Demo builds only): the
     /// Workspaces stress bench and the performance monitor (`PerfHub`): the link's host and query.
     case devPerf(String, [String: String])
+    /// `<app bundle id>://share?job=…`: the Share extension handed a share over (ShareURL).
+    case share(UUID)
+    /// `cmux-dev://share-preview?state=…` and `cmux-dev://share-delivery?phase=…` (DEBUG and Demo builds
+    /// only): the Share sheet in one state, or the delivery banner in one phase (SharePreview).
+    case devSharePreview(String, [String: String])
 
     /// What `url` opens; nil when the app opens nothing for it.
-    init?(url: URL) {
+    init?(url: URL, appScheme: String? = Bundle.main.bundleIdentifier) {
+        if let appScheme, let job = ShareURL.job(in: url, scheme: appScheme) {
+            self = .share(job)
+            return
+        }
         #if DEBUG
         if let command = DevSwitchCommand(url: url) {
             self = .devSwitch(command)
@@ -39,6 +49,13 @@ enum OpenedURL: Equatable {
             var query: [String: String] = [:]
             for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] { query[item.name] = item.value ?? "" }
             self = .devPerf(host, query)
+            return
+        }
+        if url.scheme?.lowercased() == DevSwitchCommand.scheme, let host = url.host?.lowercased(),
+           host == "share-preview" || host == "share-delivery" {
+            var query: [String: String] = [:]
+            for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] { query[item.name] = item.value ?? "" }
+            self = .devSharePreview(host, query)
             return
         }
         #endif

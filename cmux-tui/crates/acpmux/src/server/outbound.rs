@@ -65,23 +65,7 @@ use tokio::sync::{Notify, watch};
 /// behind at most. 256 KiB is a few ms at link speed, and still many lines per wake of the pump.
 pub(super) const BULK_WINDOW: usize = 256 << 10;
 
-/// Whether the answer to `method` goes in the read lane ([module docs](self)).
-pub(crate) fn is_cheap_read(method: &str) -> bool {
-    use crate::rpc::method;
-    matches!(
-        method,
-        method::INITIALIZE
-            | method::SESSION_LIST
-            | method::MUX_SESSIONS
-            | method::MUX_STATUS
-            | method::MUX_HARNESS_HEALTH
-            | "_acpmux/host_health"
-            // The agent pane's liveness probe (webviews `direct.ts` `probeDaemon`): the pane gives
-            // its socket up when this goes unanswered for 15 s, so behind a huge chat's replay a
-            // busy but alive daemon had every pane cut and reattach at once.
-            | "_acpmux/peers"
-    )
-}
+pub(crate) use crate::hub_parts::is_cheap_read;
 
 /// Whether `method` is a read an agent's tool call waits on (`last`, `send_status`, `bg_output`,
 /// `who_else`, a far machine's `machine_read`), whose answer goes in the read lane too (Leo,

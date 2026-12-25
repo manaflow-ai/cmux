@@ -1,0 +1,17 @@
+{
+  "id": "ipad-workspace-glass",
+  "title": "On iPad the sidebar and Tabs buttons match the strip over a dark terminal, then return to the grid and chat appearance.",
+  "source": ["regression:81207"],
+  "ui": ["AdaptiveWorkspaceUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsKitStatusBar.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsKitTheme.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/HostNavigationBarAlpha.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
+    "cmux-next-ios/UITests/AdaptiveWorkspaceUITests.swift",
+    "cmux-next-ios/UITests/TerminalKeyRowEdgesUITests.swift"
+  ]
+}

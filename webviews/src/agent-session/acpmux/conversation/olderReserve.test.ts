@@ -317,4 +317,50 @@ describe("olderReserve, bounded window", () => {
     });
     expect(windowed.reserve).toBe(Math.round(5 * 200 * 1.02));
   });
+
+  test("scrolling: true holds pin position identically across prepends and refines once scrolling rests", () => {
+    // Seed with 10 tall turns (400px per prompt) and 40 older prompts unloaded.
+    const tail = turns(40, 50);
+    const seed = olderReserve(undefined, {
+      sessionId: "s-scroll",
+      rows: tail,
+      rowTop: (index) => index * 200,
+      rowsHeight: tail.length * 200,
+      canLoadOlder: true,
+      earlier: 40,
+    });
+    expect(seed.reserve).toBeGreaterThan(10_000);
+    const pinBefore = seed.reserve;
+
+    // Prepend 15 much shorter turns (50px/row) while scrolling is active: reserve + pin top must hold!
+    const older = turns(25, 40);
+    const combined = [...older, ...tail];
+    const rowTopCombined = (index: number) =>
+      index < older.length ? index * 50 : older.length * 50 + (index - older.length) * 200;
+    const totalCombined = older.length * 50 + tail.length * 200;
+    const midScroll = olderReserve(seed.state, {
+      sessionId: "s-scroll",
+      rows: combined,
+      rowTop: rowTopCombined,
+      rowsHeight: totalCombined,
+      canLoadOlder: true,
+      earlier: 25,
+      scrolling: true,
+    });
+    expect(midScroll.state?.deferred).toBe(true);
+    expect(midScroll.reserve + rowTopCombined(older.length)).toBe(pinBefore);
+
+    // Once scrolling stops, the deferred downward refinement applies cleanly.
+    const atRest = olderReserve(midScroll.state, {
+      sessionId: "s-scroll",
+      rows: combined,
+      rowTop: rowTopCombined,
+      rowsHeight: totalCombined,
+      canLoadOlder: true,
+      earlier: 25,
+      scrolling: false,
+    });
+    expect(atRest.state?.deferred).toBeUndefined();
+    expect(atRest.reserve).toBeLessThan(midScroll.reserve);
+  });
 });

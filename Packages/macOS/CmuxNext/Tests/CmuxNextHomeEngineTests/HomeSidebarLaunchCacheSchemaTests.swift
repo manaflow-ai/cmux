@@ -34,6 +34,25 @@ import Testing
         #expect(file["schema"] as? String == HomeSidebarLaunchSnapshot.schema)
     }
 
+    @Test func launchKeepsTextAndExistingPicturesButOmitsEvictedFiles() async throws {
+        let url = Self.cacheURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let photo = url.deletingLastPathComponent().appendingPathComponent("photo.png")
+        let missing = url.deletingLastPathComponent().appendingPathComponent("missing.png")
+        let snapshot = HomeSidebarLaunchSnapshot(account: "me", chiefAvatars: [
+            "a": .picture(photo), "b": .picture(missing), "c": .text("CH")
+        ])
+        try Self.write(["schema": HomeSidebarLaunchSnapshot.schema, "snapshot": Self.snapshotJSON(snapshot)], to: url)
+        try Data([1]).write(to: photo)
+        let cache = HomeSidebarLaunchCache(url: url)
+        let loaded = try #require(cache.load(account: "me"))
+        let available = await HomeChiefAvatars.available(loaded.chiefAvatars)
+        #expect(available == ["a": .picture(photo), "c": .text("CH")])
+        try Data([2]).write(to: missing)
+        let restored = await HomeChiefAvatars.available(loaded.chiefAvatars)
+        #expect(restored == snapshot.chiefAvatars)
+    }
+
     @Test func theHandBumpedVersionFileIsRejected() throws {
         let url = Self.cacheURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

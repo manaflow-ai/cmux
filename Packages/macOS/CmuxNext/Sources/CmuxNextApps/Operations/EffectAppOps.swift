@@ -1,7 +1,7 @@
 public import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
-public import CoreGraphics
+import CoreGraphics
 import Foundation
 
 /// The `effect` family (`cmux.effect.*`, scope `effect:write`): short visual effects the app runs for

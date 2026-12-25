@@ -1,12 +1,11 @@
 public import AppKit
 import CmuxNextBrowserImport
 import CmuxNextCompat
-public import CmuxNextDesign
-public import CmuxNextSettings
+import CmuxNextDesign
+import CmuxNextSettings
 public import Foundation
 import ImageIO
 public import Observation
-import ServiceManagement
 
 /// Host seam that lets `CmuxNextOnboarding` orchestrate the REAL cmux app window
 /// without introducing a circular dependency from `CmuxNextOnboarding` to `CmuxNextApp`.
@@ -125,8 +124,7 @@ public extension ImmersiveOnboardingHost {
     func notifyPostOnboardingAgentsReady() {}
 }
 
-/// Onboarding stages. Base cases preserve raw values 0...6; the feature-flagged stages sit at 7...8
-/// and are spliced into `ImmersiveOnboardingState.activeStages` in their presentation order.
+/// Stable page IDs. The tour uses `ImmersiveOnboardingState.activeStages` for navigation.
 public enum ImmersiveStage: Int, CaseIterable, Sendable, Identifiable {
     case splash = 0
     case tour = 1
@@ -198,7 +196,7 @@ public final class ImmersiveOnboardingState {
     /// Flips true only once the REAL 3-pane `webapp` showcase window has laid out and painted
     /// all of its panes (Agent Chat, local browser, Ghostty terminal) with sidebar collapsed.
     public var isSplashRealWindowReady = false
-    /// Flips true as soon as CoreAudio + bundled SFX WAVs are hot (or audio is muted/unavailable)
+    /// Flips true as soon as CoreAudio + bundled SFX audio are hot (or audio is muted/unavailable)
     /// so `SplashBezelBounceStage` starts `t = 0` with zero startup audio lag.
     public var isSplashAudioReady = false
     /// Continuous 0..1 aurora crossfade progress locked 1:1 to the 440ms Get Started optical scale.
@@ -211,6 +209,8 @@ public final class ImmersiveOnboardingState {
     public var simulatedAccessibilityGranted = false
     public var simulatedScreenRecordingGranted = false
     public var launchAtLogin = false
+    /// The person's own toggle wins over the status read that started at init.
+    @ObservationIgnored private var didToggleLaunchAtLogin = false
     /// Non-blocking check for Claude Code CLI's local `~/.claude.json` `oauthAccount` entry
     /// (since `acpmux` reports Keychain-backed Claude auth as `.unknown` until a session runs).
     public var claudeCLISignedIn = false
@@ -255,7 +255,6 @@ public final class ImmersiveOnboardingState {
 
     @ObservationIgnored public let sound = OnboardingSoundEngine()
     @ObservationIgnored public let model: OnboardingModel
-    let importImages = OnboardingPageImages()
     @ObservationIgnored public weak var host: (any ImmersiveOnboardingHost)?
     @ObservationIgnored public var onStageChange: ((ImmersiveStage, TourBeat) -> Void)?
     @ObservationIgnored public var onSpotlightRefresh: (() -> Void)?
@@ -263,7 +262,8 @@ public final class ImmersiveOnboardingState {
     @ObservationIgnored public var onShortcutHUDFlash: ((String, String, Int) -> Void)?
     @ObservationIgnored public var onSplashPreviewReady: (() -> Void)?
     @ObservationIgnored public var onSplashWindowAlpha: ((Double, Double) -> Void)?
-    @ObservationIgnored public var onSplashIntroMounted: (() -> Void)?
+    /// The Splash intro's timeline, which the page and the app share (``SplashIntroTimeline``).
+    @ObservationIgnored let splashIntro = SplashIntroTimeline()
     @ObservationIgnored public var onSplashTypingFinished: (() -> Void)?
     @ObservationIgnored public var onSplashSettled: (() -> Void)?
     @ObservationIgnored public var onSplashSidebarAnimateSync: (() -> Void)?
@@ -278,7 +278,7 @@ public final class ImmersiveOnboardingState {
     @ObservationIgnored public var onTrackAnalyticsEvent: (@MainActor (String, [String: String]) -> Void)?
     @ObservationIgnored public var onOpenLanguageMenu: (@MainActor (String, CGRect) -> Void)?
     @ObservationIgnored public var onOnboardingLanguageChange: (@MainActor (String) -> Void)?
-
+    @ObservationIgnored public var onTheaterCommand: (@MainActor (TheaterWindowCommand) -> Void)?
     @ObservationIgnored private var tourTask: Task<Void, Never>?
     @ObservationIgnored private var splashPreviewTask: Task<Void, Never>?
     @ObservationIgnored private var expansionTask: Task<Void, Never>?
@@ -292,7 +292,6 @@ public final class ImmersiveOnboardingState {
     @ObservationIgnored private var lastKnownAccessibility = false
     @ObservationIgnored private var lastKnownScreenRecording = false
     @ObservationIgnored private var hasPrimedPermissionWatcher = false
-
     public static let shortcutOrder: [(id: String, keys: String, label: String)] = [
         ("splitRight", "⌘D", "Split Right"),
         ("focusLocation", "⌘L", "Focus Search"),
@@ -306,17 +305,13 @@ public final class ImmersiveOnboardingState {
         self.host = host
         self.appIcon = NSApp?.applicationIconImage ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
         self.computerUseIcon = ComputerUseAppIcon.tile
-        self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
         self.isSplashAudioReady = sound.isReadyForSplash
-        let images = importImages
-        model.importer.browserFilter = { browser, appURL in
-            browser.listsForBookmarks && !browser.isFoundOnDisk
-                && images.installedBrowserURL(browser, appURL: appURL) != nil
-        }
+        model.importer.browserFilter = ImportStepModel.isSetupBrowser
         sound.onSplashReadyChange = { [weak self] ready in
             guard let self, self.isSplashAudioReady != ready else { return }
             self.isSplashAudioReady = ready
         }
+        LaunchAtLoginItem.readOffMain { [weak self] enabled in if let self, !self.didToggleLaunchAtLogin { self.launchAtLogin = enabled } }
     }
 
     public var effectiveAccessibilityGranted: Bool {
@@ -470,7 +465,7 @@ public final class ImmersiveOnboardingState {
             }
         } else {
             splashPreviewStartedForCurrentLaunch = false
-            ensureDeferredModelsStarted()
+            startSetupModelsIfNeeded(for: initialStage)
             if initialStage == .tour {
                 runCurrentTourBeat()
             } else if initialStage == .personalize {
@@ -495,8 +490,9 @@ public final class ImmersiveOnboardingState {
         onStageChange?(stage, tourBeat)
     }
 
-    private func ensureDeferredModelsStarted() {
-        guard !didStartDeferredModels else { return }
+    // Only direct previews of the old setup pages need these models. The setup modal owns its own permission and import checks.
+    private func startSetupModelsIfNeeded(for target: ImmersiveStage) {
+        guard !isStageEnabled(target), !didStartDeferredModels else { return }
         didStartDeferredModels = true
         model.agents.start()
         model.makeItYours.start()
@@ -607,29 +603,18 @@ public final class ImmersiveOnboardingState {
     }
 
     public func toggleLaunchAtLogin() {
-        let next = !launchAtLogin
-        do {
-            if next {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
-        } catch {
-            // Unsigned dev builds may refuse SMAppService registration; still reflect UI toggle.
-        }
-        launchAtLogin = next
+        didToggleLaunchAtLogin = true
+        launchAtLogin.toggle()
+        LaunchAtLoginItem.set(launchAtLogin)
         sound.play(.interact)
     }
 
-    public func notifySplashIntroMounted() { onSplashIntroMounted?() }
     public func notifySplashTypingFinished() { onSplashTypingFinished?() }
     public func notifySplashGetStartedVisible() { isSplashGetStartedVisible = true }
     public func notifySplashSettled() { isSplashGetStartedVisible = true; onSplashSettled?() }
 
-    /// Warms post-Splash models and Beat 1 background workspaces once Splash finishes settling
-    /// (zero CPU/MainActor contention during Splash cursor blinks, typing, and domino break).
+    /// Prepare the demo workspaces after the opening animation settles.
     public func startPostSplashWarmupIfNeeded() {
-        ensureDeferredModelsStarted()
         host?.startPostSplashBackgroundWarmup()
     }
 
@@ -749,8 +734,8 @@ public final class ImmersiveOnboardingState {
     }
 
     public func goTo(stage target: ImmersiveStage, beat: TourBeat? = nil, playSound: Bool = true) {
-        guard classicImport.phase != .importing else { return }
-        if target != .splash { ensureDeferredModelsStarted() }
+        guard classicImport.phase != .importing, stage == target || !(model.handoff.isAwaiting || model.importer.requestingAccess || model.importer.authorizing) else { return }
+        startSetupModelsIfNeeded(for: target)
         let currentPos = Self.presentationIndex(of: stage)
         let targetPos = Self.presentationIndex(of: target)
         let movingForward = targetPos >= currentPos
@@ -816,9 +801,6 @@ public final class ImmersiveOnboardingState {
             runCurrentTourBeat()
         } else {
             host?.setPersonalizeBackgroundComposerHidden(false)
-            if target == .welcomeCard, !model.agents.loaded {
-                model.agents.refresh(recheck: false)
-            }
         }
 
         if target == .splash {
@@ -859,7 +841,7 @@ public final class ImmersiveOnboardingState {
         if stage == .importData {
             if classicImport.phase == .importing { return }
             let importer = model.importer
-            if importer.justStarted || importer.phase == .detecting {
+            if importer.justStarted || importer.isImporting || importer.phase == .detecting || importer.requestingAccess || importer.authorizing {
                 return
             }
             if importer.explainingAccess != nil {
@@ -923,10 +905,10 @@ public final class ImmersiveOnboardingState {
     }
 
     public func goBack() {
-        // Never allow stepping back during Splash or the interactive Live Tour demo.
-        if stage == .splash || stage == .tour { return }
+        // Never allow stepping back during Splash, the interactive Live Tour demo, or an awaited OS prompt.
+        if stage == .splash || stage == .tour || model.handoff.isAwaiting { return }
         if stage == .importData {
-            if classicImport.phase == .importing { return }
+            if classicImport.phase == .importing || model.importer.isImporting { return }
             let importer = model.importer
             if importer.explainingAccess != nil {
                 if !importer.requestingAccess {

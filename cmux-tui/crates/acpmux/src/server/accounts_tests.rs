@@ -1,5 +1,6 @@
 use super::*;
 use crate::routes::RouteFile;
+use base64::Engine as _;
 use std::collections::BTreeMap;
 
 #[test]

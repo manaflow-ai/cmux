@@ -52,7 +52,7 @@ struct WorkspaceIconPicker: View {
                     if query.isEmpty { emojiRow }
                     if catalog.names.isEmpty {
                         ContentUnavailableView("No Symbols", systemImage: "questionmark.square.dashed",
-                                               description: Text("This iPhone didn't list its symbols. Type an emoji above."))
+                                               description: Text("This \(CmuxMobileDevice.name) didn't list its symbols. Type an emoji above."))
                     } else if names.isEmpty {
                         ContentUnavailableView.search(text: query)
                     } else {

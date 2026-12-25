@@ -123,8 +123,8 @@ extension HoverCardPanel {
         case .above: CGPoint(x: isLeading ? 1 : 0, y: 0)
         case .below, .beside: CGPoint(x: isLeading ? 1 : 0, y: 1)
         // The top stays fixed (on the row's top, or below the escape slot in the Debug middle layout);
-        // the bottom when the middle layout flipped the card above the row's middle.
-        case .besideRow: CGPoint(x: isLeading ? 1 : 0, y: escapeGeometry.map { $0.card.minY >= $0.anchor.minY } == true ? 0 : 1)
+        // the bottom only when the middle layout flipped the card above the row's middle.
+        case .besideRow: CGPoint(x: isLeading ? 1 : 0, y: escapeGeometry.map { $0.escapeSlot != .zero && $0.card.minY >= $0.anchor.minY } == true ? 0 : 1)
         }
     }
 
@@ -203,7 +203,8 @@ extension HoverCardPanel {
         // Measure without the morph's fixed size constraints clamping fittingSize.
         NSLayoutConstraint.deactivate(sizeConstraints)
         NSLayoutConstraint.activate([loose, looseY])
-        place(appliesFrame: false)
+        let pinnedTop: CGFloat? = (saved.rest.height > 0 && saved.placement != .above && placement == .besideRow) ? saved.rest.maxY : nil
+        place(appliesFrame: false, pinnedTop: pinnedTop, previousHeight: saved.rest.height)
         let rest = restCardFrame
         let newAnchor = CGPoint(x: corner.x == 0 ? rest.minX : rest.maxX,
                                 y: corner.y == 0 ? rest.minY : rest.maxY)

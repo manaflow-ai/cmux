@@ -146,8 +146,13 @@ fn png(len: usize) -> Vec<u8> {
 fn send_all(a: &mut ClipboardSync, b: &mut ClipboardSync) -> Option<(u64, ClipboardItem)> {
     let mut out = None;
     for part in drain(a) {
-        let json = serde_json::to_vec(&crate::control::Control::from(part.clone())).expect("json");
-        assert!(json.len() <= MAX_PART_ENCODED + 160, "{}", json.len());
+        // The encoded size bound needs the typed control messages, which only the `serde` feature builds.
+        #[cfg(feature = "serde")]
+        {
+            let json =
+                serde_json::to_vec(&crate::control::Control::from(part.clone())).expect("json");
+            assert!(json.len() <= MAX_PART_ENCODED + 160, "{}", json.len());
+        }
         if let Some(done) = b.receive(part).expect("part") {
             out = Some(done);
         }

@@ -1,7 +1,7 @@
 //! The cross-harness fallback for a folder's agent instructions.
 //!
 //! Each harness reads its own instruction file from the session folder: Claude
-//! `CLAUDE.md`, Codex `AGENTS.md`, Gemini `GEMINI.md`. A folder set up for one
+//! `CLAUDE.md`, Codex `AGENTS.md`, Gemini `GEMINI.md`, Antigravity `GEMINI.md` and `AGENTS.md`. A folder set up for one
 //! harness is opened with another all the time (a Codex repository in a Claude
 //! chat), and that agent then never sees what the folder says about itself
 //! (Leo, 2026-11-05: "you should be able to see all that and then be able to do
@@ -24,7 +24,7 @@ pub const SOURCE: &str = "cmux-folder";
 
 /// The instruction file a harness `family` reads first, the one a new file is made as.
 pub(crate) fn own_file(family: &str) -> &'static str {
-    native(family).first().copied().unwrap_or("AGENTS.md")
+    native(family).iter().copied().find(|name| !name.contains(".override.")).unwrap_or("AGENTS.md")
 }
 
 /// The file a fact learned in a chat of `family` in `cwd` goes to (`memory_inbox.rs`): the
@@ -58,11 +58,19 @@ const CANDIDATES: &[&str] =
 /// not listed reads none, so any candidate is carried to it.
 fn native(family: &str) -> &'static [&'static str] {
     match family {
-        "claude" => &["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"],
+        // Claude Code reads CLAUDE.md and falls back to AGENTS.md when no CLAUDE.md exists
+        // (Project instructions = claude-md-or-agents-md).
+        "claude" => &["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"],
         "codex" => &["AGENTS.md", "AGENTS.override.md"],
         "gemini" => &["GEMINI.md"],
+        // Antigravity (`agy`) natively discovers both GEMINI.md and AGENTS.md walking up to the repo root.
+        "antigravity" => &["GEMINI.md", "AGENTS.md"],
         // opencode reads AGENTS.md, and CLAUDE.md when there is none.
         "opencode" => &["AGENTS.md", "CLAUDE.md"],
+        // pi-acp launches Pi in RPC mode. Its project context already
+        // contains the folder's instructions, including Chief's AGENTS.md.
+        // Pasting a fallback would put a cut copy after the latest request.
+        "pi" => &["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"],
         _ => &[],
     }
 }
@@ -154,7 +162,7 @@ pub(crate) fn is_changed_while(error: &str, rel: &str) -> bool {
 
 /// What a file was when it was read: [`replace_beneath`] replaces it only while it still is.
 #[cfg(unix)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Stamp {
     meta: Meta,
     /// The bytes read, hashed. An edit of the same size saved in place within one tick of the
@@ -173,7 +181,7 @@ impl Stamp {
 
 /// A file's identity, size and modification time.
 #[cfg(unix)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Meta {
     dev: libc::dev_t,
     ino: libc::ino_t,
@@ -199,6 +207,23 @@ impl Meta {
 #[cfg(not(unix))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Stamp;
+
+/// Pi has already cached the working folder's native context when a
+/// prewarmed session is claimed. Key the spare on the file it selected,
+/// including bytes past the fallback cap. Unreadable, linked or unusually
+/// large files skip the pool and leave loading entirely to Pi.
+#[cfg(unix)]
+pub(crate) type PiContext = Option<(&'static str, Stamp)>;
+
+#[cfg(unix)]
+pub(crate) fn pi_spare_context(cwd: &Path) -> Result<PiContext, String> {
+    for &name in native("pi") {
+        if let Some((_, stamp)) = read_whole_beneath(cwd, name, 1024 * 1024)? {
+            return Ok(Some((name, stamp)));
+        }
+    }
+    Ok(None)
+}
 
 /// The whole of `rel` beneath `root` and its [`Stamp`], for an edit: `None` only when there is
 /// no such file. Any other failure (no permission, a read error, a non-file, more than `max`

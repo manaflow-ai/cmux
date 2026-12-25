@@ -61,7 +61,8 @@ impl Hub {
         let args: &[String] = if claude { &profile.argv } else { &[] };
         let meta = session.meta();
         let remote = meta.remote_origin;
-        let left_out = crate::agent_tools::left_out(remote, &profile.env, args);
+        let tools_stripped = self.remote_agent_tools_stripped_for(&meta, profile.kind).await;
+        let left_out = crate::agent_tools::left_out(tools_stripped, &profile.env, args);
         session.launched_with_tools.store(if left_out { 2 } else { 1 }, Ordering::SeqCst);
         self.record_preview_format(session, crate::agent::preview_format(profile));
         // Codex's answer for the person's own `cmux` entry, asked once for this start: the one a
@@ -83,7 +84,9 @@ impl Hub {
         let tools = if left_out {
             crate::agent_tools::AgentTools::default()
         } else {
-            let tools = crate::agent_tools::current().scoped(&profile.env);
+            let family = crate::agent_tools::harness_family(&meta, Some(profile));
+            let tools =
+                crate::agent_tools::current().scoped(&profile.env).for_family(family.as_deref());
             // The list a Codex chat gets (`spawn.rs` `acp_params`): no `cmux` beside the
             // person's own HTTP `cmux` entry.
             if codex {
@@ -217,7 +220,7 @@ impl Hub {
         let meta = session.meta();
         let kind = {
             let cfg = self.config.read().await;
-            super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
+            super::resolve::session_profile_for_meta(&cfg, &meta)
                 .map_err(RpcError::invalid_params)?
                 .kind
         };
@@ -299,7 +302,7 @@ impl Hub {
         let meta = session.meta();
         let kind = {
             let cfg = self.config.read().await;
-            super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
+            super::resolve::session_profile_for_meta(&cfg, &meta)
                 .map_err(RpcError::invalid_params)?
                 .kind
         };

@@ -199,8 +199,8 @@ fn protocol_keyed_params_are_closed_and_name_the_request_meta() {
         "localAppToken",
         "personKey",
         crate::prompt_provenance::PERSON_VERIFIED,
-        crate::hub::require_asking::FIELD,
-        crate::hub::create_key::FIELD,
+        crate::protocol::REQUIRE_ASKING_FIELD,
+        crate::protocol::CREATE_KEY_FIELD,
     ] {
         assert!(keys.contains(key), "request metadata lacks {key}");
     }

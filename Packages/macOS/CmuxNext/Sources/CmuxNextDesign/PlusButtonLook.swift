@@ -74,6 +74,15 @@ public final class PlusButtonLook {
     public var showsChevron = false {
         didSet { if oldValue != showsChevron { host?.needsLayout = true } }
     }
+    /// Points the + leans toward the leading side (a ⌄ drawn inside the same box beside it); 0 centers it.
+    public var glyphLean: CGFloat = 0 {
+        didSet { if oldValue != glyphLean { host?.needsLayout = true } }
+    }
+    /// Points trimmed off the trailing edge of the split fill (`Segment.leading`) when a compact hover chooser
+    /// overlaps the + button's trailing edge: keeps + centered in `bounds` while its fill meets ⌄ with zero double-paint.
+    public var trailingFillInset: CGFloat = 0 {
+        didSet { if oldValue != trailingFillInset { host?.needsLayout = true } }
+    }
     /// A fixed ink for a + on a colored surface (a group header's bar draws every control in the group's ink); nil
     /// takes ``glyphInk(hovering:pressed:)``. The fill still shows hover and press.
     public var inkOverride: NSColor? {
@@ -105,7 +114,7 @@ public final class PlusButtonLook {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let geometry = Self.geometry(in: bounds, segment: segment, hoverStyle: hoverStyle, showsChevron: showsChevron,
-                                     roundsAsTabBarControl: roundsAsTabBarControl, scale: scale)
+                                     roundsAsTabBarControl: roundsAsTabBarControl, trailingFillInset: trailingFillInset, scale: scale)
         fillLayer.frame = geometry.fill
         fillLayer.cornerRadius = geometry.cornerRadius
         fillLayer.cornerCurve = Metrics.tabCornerCurve
@@ -113,13 +122,15 @@ public final class PlusButtonLook {
         glyphLayer.frame = bounds
         glyphLayer.contentsScale = scale
         let path = CGMutablePath()
-        path.addPath(CGPath.addGlyph(center: geometry.glyphCenter, scale: scale)) // plus-button-allow: the look itself
+        let lean = (glyphLean * max(scale, 1)).rounded() / max(scale, 1)
+        let glyphCenter = CGPoint(x: geometry.glyphCenter.x - lean, y: geometry.glyphCenter.y)
+        path.addPath(CGPath.addGlyph(center: glyphCenter, scale: scale)) // plus-button-allow: the look itself
         if showsChevron {
-            let x = geometry.glyphCenter.x + Metrics.addGlyphExtent / 2 + Metrics.space3
+            let x = glyphCenter.x + Metrics.addGlyphExtent / 2 + Metrics.space3
             let half = Self.chevronHalfWidth, rise = Self.chevronRise
-            path.move(to: CGPoint(x: x - half, y: geometry.glyphCenter.y - rise / 2))
-            path.addLine(to: CGPoint(x: x, y: geometry.glyphCenter.y + rise / 2))
-            path.addLine(to: CGPoint(x: x + half, y: geometry.glyphCenter.y - rise / 2))
+            path.move(to: CGPoint(x: x - half, y: glyphCenter.y - rise / 2))
+            path.addLine(to: CGPoint(x: x, y: glyphCenter.y + rise / 2))
+            path.addLine(to: CGPoint(x: x + half, y: glyphCenter.y - rise / 2))
         }
         glyphLayer.path = path
         CATransaction.commit()
@@ -168,11 +179,15 @@ public final class PlusButtonLook {
     /// square, ``Metrics/tabBarControlSide``); a + with its own ⌄ fills its frame less a `space1` margin each side.
     /// With `roundsAsTabBarControl` (a tab bar's +) every fill rounds as a tab pill; else by the tabs' ratio on its side.
     public static func geometry(in bounds: CGRect, segment: Segment, hoverStyle: ChromeHoverStyle,
-                                showsChevron: Bool, roundsAsTabBarControl: Bool = false, scale: CGFloat) -> Geometry {
+                                showsChevron: Bool, roundsAsTabBarControl: Bool = false,
+                                trailingFillInset: CGFloat = 0, scale: CGFloat) -> Geometry {
         let side = min(bounds.width, bounds.height)
         let square = CGRect(x: bounds.minX + (bounds.width - side) / 2, y: bounds.minY + (bounds.height - side) / 2, width: side, height: side)
         let split = segment == .leading && !showsChevron
-        let fill = split ? bounds : showsChevron ? bounds.insetBy(dx: Metrics.space1, dy: (bounds.height - side) / 2) : square
+        let trim = split ? max(0, trailingFillInset) : 0
+        let fill = split
+            ? CGRect(x: bounds.minX, y: bounds.minY, width: max(0, bounds.width - trim), height: bounds.height)
+            : showsChevron ? bounds.insetBy(dx: Metrics.space1, dy: (bounds.height - side) / 2) : square
         // A tab bar's + rounds as a tab pill, at most half its short side (Lawrence 2026-11-20: "roundness of this
         // button needs to always be same as roundness of tabs"), its ⌄ too (`splitCornerRadius`). Any other + rounds
         // by its own short side at the tabs' ratio (Lucas 2026-11-15: one shape at every density).
@@ -182,7 +197,8 @@ public final class PlusButtonLook {
             : Metrics.buttonCornerRadius(proportionalTo: min(fill.width, fill.height))
         let corners: CACornerMask = split ? [.layerMinXMinYCorner, .layerMinXMaxYCorner] : allCorners
         // In the split look the + leans half a step toward its ⌄, which leans back, so the pair reads as one control.
-        let lean = split ? Metrics.space1 / 2 : 0
+        // When a compact chooser trims the trailing edge (`trim > 0`), keep + dead-center at `square.midX` (0 pt shift).
+        let lean = split && trim == 0 ? Metrics.space1 / 2 : 0
         let scale = max(scale, 1)
         let center = CGPoint(x: ((square.midX - (showsChevron ? Metrics.space2 : 0) + lean) * scale).rounded() / scale,
                              y: (square.midY * scale).rounded() / scale)

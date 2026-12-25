@@ -318,16 +318,12 @@ test("list projection keeps fallback activity, origin and chat id ties in order"
   store.open(sid);
   store.apply({ kind: "rows", sid, slot: "all", upserts: rows, remove: [], complete: true });
   store.commit(sid);
-  expect(store.snapshot(sid)!.slots.get("all")!.map((row) => row.sessionId)).toEqual([
-    "new",
-    "a",
-    "b",
-    "first",
-    "second",
-    "z",
-    "old",
-    "default",
-  ]);
+  expect(
+    store
+      .snapshot(sid)!
+      .slots.get("all")!
+      .map((row) => row.sessionId),
+  ).toEqual(["new", "a", "b", "first", "second", "z", "old", "default"]);
 });
 
 test("session list publications preserve unchanged collection snapshots", () => {

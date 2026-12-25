@@ -128,7 +128,7 @@ for line in sys.stdin:
         id: "kiro".to_owned(),
         program: "python3".to_owned(),
         path: None,
-        channel: crate::harness_health::Channel::Unknown,
+        channel: crate::harness_health::channel::Channel::Native,
         package: None,
         version: None,
         latest: None,

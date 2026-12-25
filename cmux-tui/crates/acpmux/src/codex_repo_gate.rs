@@ -223,7 +223,11 @@ pub(crate) fn supported(program: &str, cwd: &Path, env: &[(String, Option<String
     }
     let answer = crate::harness_health::probe::installed_version(&path.to_string_lossy())
         .is_ok_and(|v| at_least(&v, MIN_VERSION));
-    VERSIONS.lock().unwrap_or_else(|e| e.into_inner()).insert(key, answer);
+    let mut guard = VERSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    if !guard.contains_key(&key) && guard.len() >= 64 {
+        guard.clear();
+    }
+    guard.insert(key, answer);
     answer
 }
 

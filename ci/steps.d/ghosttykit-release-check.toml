@@ -1,0 +1,36 @@
+# GhosttyKit published release and checksum check (migrated from ci.yml's ghosttykit-release-check job).
+# Verifies the pinned ghostty submodule SHA has a matching published GhosttyKit release and digest.
+[step.ghosttykit-release-check]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+reads_diff = false
+# Remote GitHub release check: never reuse a cached verdict across runs.
+reuse = false
+timeout = 600
+title = "GhosttyKit release and checksum check"
+about = "verify the pinned ghostty submodule SHA has a published GhosttyKit release with matching checksum"
+needs = []
+inputs = [
+  "ci/steps.d/ghosttykit-release-check.toml",
+  "ghostty",
+  "scripts/download-prebuilt-ghosttykit.sh",
+  "scripts/validate-xcframework-archive.py",
+  "scripts/ghosttykit-checksums.txt",
+  "tests/test_ci_ghosttykit_release_check.sh",
+  "scripts/ghostty-zig-version.sh",
+  ".github/workflows/ci.yml",
+]
+run = '''
+set -euo pipefail
+GHOSTTY_SHA="$(git ls-tree HEAD ghostty | awk '$4 == "ghostty" { print $3; exit }')"
+test -n "$GHOSTTY_SHA"
+echo "Pinned Ghostty SHA: $GHOSTTY_SHA"
+export GHOSTTY_SHA
+GHOSTTYKIT_DOWNLOAD_RETRIES=3 \
+GHOSTTYKIT_DOWNLOAD_RETRY_DELAY=5 \
+GHOSTTYKIT_VERIFY_BY_DIGEST=1 \
+./scripts/download-prebuilt-ghosttykit.sh --verify-only
+'''

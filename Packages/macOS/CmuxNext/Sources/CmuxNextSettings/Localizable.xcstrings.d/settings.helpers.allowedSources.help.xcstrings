@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.helpers.allowedSources.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "value" : "Choose which signed helpers may start in cmux panes.",
+            "state" : "translated"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "value" : "اختر التطبيقات المساعدة الموقّعة التي يمكن تشغيلها في لوحات cmux.",
+            "state" : "translated"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "value" : "Odaberite koje se potpisane pomoćne aplikacije mogu pokrenuti u oknima cmux-a.",
+            "state" : "translated"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "value" : "Vælg, hvilke signerede hjælpeprogrammer der må starte i cmux-paneler.",
+            "state" : "translated"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "value" : "Wähle aus, welche signierten Hilfsprogramme in cmux-Bereichen starten dürfen.",
+            "state" : "translated"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "value" : "Elige qué aplicaciones auxiliares firmadas pueden iniciarse en los paneles de cmux.",
+            "state" : "translated"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "value" : "Choisissez les applications auxiliaires signées qui peuvent démarrer dans les volets cmux.",
+            "state" : "translated"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "value" : "Scegli quali app ausiliarie firmate possono avviarsi nei pannelli di cmux.",
+            "state" : "translated"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "value" : "cmux のペインで起動を許可する署名済みヘルパーを選びます。",
+            "state" : "translated"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "value" : "ជ្រើសរើសកម្មវិធីជំនួយដែលបានចុះហត្ថលេខា ដែលអាចចាប់ផ្ដើមក្នុងផ្ទាំង cmux។",
+            "state" : "translated"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "value" : "cmux 창에서 시작할 수 있는 서명된 도우미를 선택합니다.",
+            "state" : "translated"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "value" : "Velg hvilke signerte hjelpeprogrammer som kan starte i cmux-ruter.",
+            "state" : "translated"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "value" : "Wybierz, które podpisane aplikacje pomocnicze mogą się uruchamiać w panelach cmux.",
+            "state" : "translated"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "value" : "Escolha quais apps auxiliares assinados podem ser iniciados nos painéis do cmux.",
+            "state" : "translated"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "value" : "Выберите, какие подписанные вспомогательные приложения могут запускаться в панелях cmux.",
+            "state" : "translated"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "value" : "เลือกแอปตัวช่วยที่ลงนามแล้วซึ่งเริ่มทำงานในบานหน้าต่าง cmux ได้",
+            "state" : "translated"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "value" : "cmux bölmelerinde hangi imzalı yardımcı uygulamaların başlatılabileceğini seçin.",
+            "state" : "translated"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "value" : "Виберіть, які підписані допоміжні програми можуть запускатися на панелях cmux.",
+            "state" : "translated"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "value" : "Chọn ứng dụng trợ giúp đã ký có thể khởi chạy trong các ngăn cmux.",
+            "state" : "translated"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "value" : "选择可在 cmux 窗格中启动的已签名辅助程序。",
+            "state" : "translated"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "value" : "選擇可在 cmux 窗格中啟動的已簽署輔助程式。",
+            "state" : "translated"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -13,6 +13,9 @@
 
 type Observer = { observe(node: Element): void; unobserve(node: Element): void; disconnect(): void };
 
+const defaultObserver = (callback: () => void): Observer | undefined =>
+  typeof ResizeObserver === "function" ? new ResizeObserver(callback) : undefined;
+
 export type FrameGuardOptions = {
   /// The read: reports whether the offset moved since the last read (`FrameGuard.moved`).
   read: () => void;
@@ -51,7 +54,8 @@ export class FrameGuard {
   /// offset it last handled (a guard made after the transcript's row observer read the step a measure
   /// had already put back: a drag's row stood still a frame, then leapt).
   private makeObserver() {
-    return this.options.observer?.(() => {
+    const factory = "observer" in this.options ? this.options.observer : defaultObserver;
+    return factory?.(() => {
       if (!this.stopped) this.options.read();
     });
   }

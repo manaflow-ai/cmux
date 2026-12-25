@@ -57,6 +57,8 @@ final class MessageCell: UICollectionViewCell {
     /// Send-effect state (see MessageCell+Effects).
     /// "Replay" under an effect message (see MessageCell+Effects), created on first use.
     var replayButtonIfLoaded: UIButton?
+    /// The app's button under the message (see MessageCell+Action), created on first use.
+    var actionButtonIfLoaded: UIButton?
     var effectStage: MessageBubbleStage?
     var inkView: InvisibleInkView?
     /// Poll card pieces, made and added for the first poll this cell shows
@@ -601,6 +603,7 @@ final class MessageCell: UICollectionViewCell {
         configureAudio(model: model, layout: layout)
         // The swipe's time is formatted when a swipe shows it (`timeLabel`).
         timeLabelIfLoaded?.text = ConversationShortTime.text(for: message.sentAt)
+        configureAction(model: model, layout: layout)
         setNeedsLayout()
         applyShifts()
         accessibility.update(model: model, layout: layout)
@@ -875,10 +878,10 @@ final class MessageCell: UICollectionViewCell {
         return TimestampDrawerPhysics.drawerWidth(widestReferenceTime: widest, margin: timestampDrawerMargin)
     }
 
+    /// "1 Reply", "3 Replies": one plural entry in the catalog, so each locale
+    /// picks its own form for the count. VoiceOver reads the same words.
     static func repliesText(_ count: Int) -> String {
-        count == 1
-            ? String(localized: "conversation.message.oneReply", defaultValue: "1 Reply", bundle: .module)
-            : String(format: String(localized: "conversation.message.replies", defaultValue: "%d Replies", bundle: .module), count)
+        String(localized: "conversation.message.replyCount", defaultValue: "\(count) Replies", bundle: .module)
     }
 
     /// 58 pt with "11:00 AM" at 50.07 pt, as Messages on an iPhone 17 Pro.

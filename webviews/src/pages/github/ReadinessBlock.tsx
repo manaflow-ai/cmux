@@ -3,7 +3,8 @@
 // and log end, the hold's label or line. Merged and closed pull requests draw nothing here; the
 // header already says so.
 import { useState } from "react";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
+import { SubsetIcon } from "../../agent-session/acpmux/icons/SubsetIcon";
+import { GITHUB_ICONS } from "./githubIcons";
 import type { Strings } from "../shared/i18n";
 import { readiness, type Blocker, type Receipt } from "./readiness";
 import type { DashboardChecks, LinkedPullRequest, PullRequestDetails } from "./types";
@@ -178,7 +179,7 @@ export function ReadinessBlock({
       >
         {layout === "list" && (
           <span className="gh-chevron" data-open={shown === id || undefined} aria-hidden="true">
-            <Icon name="disclosure.collapsed" size={12} />
+            <SubsetIcon catalog={GITHUB_ICONS} name="disclosure.collapsed" size={12} />
           </span>
         )}
         {label}

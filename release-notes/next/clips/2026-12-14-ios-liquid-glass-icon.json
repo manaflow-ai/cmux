@@ -1,0 +1,9 @@
+{
+  "app": "iphone",
+  "caption": "The cmux icon on your Home Screen is now Liquid Glass, in light, dark, tinted and clear.",
+  "launch_args": [],
+  "steps": [
+    {"title": "The app opens on its first screen", "wait": 3, "clip": true}
+  ],
+  "crop": [0, 0, 1, 0.6]
+}

@@ -44,6 +44,28 @@ function readInput(value: unknown): ToolCardInput | undefined {
   return { placeholder: input.placeholder, secure: input.secure, maxBytes: input.maxBytes };
 }
 
+function sameCard(a: ToolCard, b: ToolCard): boolean {
+  return (
+    a.id === b.id &&
+    a.state === b.state &&
+    a.text === b.text &&
+    a.input?.placeholder === b.input?.placeholder &&
+    a.input?.secure === b.input?.secure &&
+    a.input?.maxBytes === b.input?.maxBytes &&
+    a.actions.length === b.actions.length &&
+    a.actions.every((action, index) => {
+      const old = b.actions[index]!;
+      return (
+        action.id === old.id &&
+        action.title === old.title &&
+        action.hint === old.hint &&
+        action.submitsInput === old.submitsInput &&
+        action.check === old.check
+      );
+    })
+  );
+}
+
 /// Replaces the cards from a host push; anything malformed is dropped.
 export function setToolCards(value: unknown, view: string | null = null): void {
   const cards: ToolCard[] = Array.isArray(value)
@@ -64,6 +86,9 @@ export function setToolCards(value: unknown, view: string | null = null): void {
         ];
       })
     : [];
+  const previous = store.get(view);
+  // Host pushes can repeat the same normalized cards. Keep the snapshot and wake no reader.
+  if (cards.length === previous.length && cards.every((card, index) => sameCard(card, previous[index]!))) return;
   store.set(cards, view);
 }
 

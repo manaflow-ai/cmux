@@ -84,28 +84,39 @@ def top_level_blocks(text: str) -> list[tuple[str, str]]:
 
 def heavy_suites(tests_root: Path, targets: str = "all") -> list[tuple[str, str]]:
     """Every main-thread-heavy suite of the selected test targets ('all', or target names space-separated)."""
-    found = _heavy_suites(tests_root)
-    if targets.strip() == "all":
-        return found
-    wanted = set(targets.split())
-    return [(t, n) for t, n in found if t in wanted]
-
-
-def _heavy_suites(tests_root: Path) -> list[tuple[str, str]]:
-    files = {p: p.read_text(encoding="utf-8", errors="replace") for p in sorted(tests_root.rglob("*.swift"))}
-    driving = {p for p, text in files.items() if FRAME_DRIVERS.search(text)}
-    # Helper types a driving file declares with no tests of its own (a bench class): their users drive frames too.
-    helpers = {name for p in driving for name, body in top_level_blocks(files[p]) if "@Test" not in body}
-    if helpers:
-        uses = re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, helpers))) + r")\s*[(.]")
-        driving |= {p for p, text in files.items() if uses.search(text)}
-    found = set(ALWAYS)
-    for p in driving:
-        target = p.relative_to(tests_root).parts[0]
-        for name, body in top_level_blocks(files[p]):
-            if "@Test" in body:
-                found.add((target, name))
+    wanted = None if targets.strip() == "all" else set(targets.split())
+    found = {(target, name) for target, name in ALWAYS if wanted is None or target in wanted}
+    directories = [path for path in tests_root.iterdir() if path.is_dir()]
+    shared_helpers: set[str] = set()
+    for directory in directories:
+        if not directory.name.endswith("Tests"):
+            shared_helpers.update(frame_helpers(driving_files(read_sources(directory))))
+    for directory in directories:
+        if wanted is not None and directory.name not in wanted:
+            continue
+        files = read_sources(directory)
+        driving = driving_files(files)
+        helpers = shared_helpers | frame_helpers(driving)
+        if helpers:
+            uses = re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, helpers))) + r")\s*[(.]")
+            driving.update(text for text in files if "@Test" in text and uses.search(text))
+        for text in driving:
+            for name, body in top_level_blocks(text):
+                if "@Test" in body:
+                    found.add((directory.name, name))
     return sorted(found - SHARED)
+
+
+def read_sources(directory: Path) -> list[str]:
+    return [path.read_text(encoding="utf-8", errors="replace") for path in directory.rglob("*.swift")]
+
+
+def driving_files(files: list[str]) -> set[str]:
+    return {text for text in files if FRAME_DRIVERS.search(text)}
+
+
+def frame_helpers(driving: set[str]) -> set[str]:
+    return {name for text in driving for name, body in top_level_blocks(text) if "@Test" not in body}
 
 
 def suite_time_limits(tests_root: Path, suites: list[tuple[str, str]]) -> dict[tuple[str, str], int]:

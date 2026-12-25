@@ -139,6 +139,27 @@ class Seed:
         walk(top.get("workspaces") or [])
         return found
 
+    def new_workspace(self, window):
+        """workspace.newAtBottom, untargeted; where the app refuses it as disabled, again targeted at a workspace.
+
+        The action targets a workspace, and with Home in front no workspace is focused, so the untargeted run is
+        disabled. 2026-12-10 to 12-15: every launch-ready front=home step (36 of 36, every 2 h) failed its prime with
+        "workspace.newAtBottom is disabled right now", so no front=home row was ever measured. The target only names
+        the action's object: the workspace still goes to the bottom, and the caller moves it to its window."""
+        try:
+            return self.action("workspace.newAtBottom")
+        except RuntimeError as err:
+            if "'disabled'" not in str(err):
+                raise
+        top = self.topology()
+        members = self.members(window)
+        ids = [w.get("id") for w in top.get("workspaces") or [] if str(w.get("id", "")).startswith("ws_")]
+        anchor = next((w for w in ids if w in members), None) or next(iter(ids), None)
+        if not anchor:
+            raise RuntimeError("workspace.newAtBottom is disabled and no workspace exists to target it at")
+        self.row["new_workspace_targeted"] = self.row.get("new_workspace_targeted", 0) + 1
+        return self.action("workspace.newAtBottom", target=f"workspace:{anchor}")
+
     def window_ids(self):
         return [w.get("id") for w in self.topology().get("windows") or [] if w.get("id")]
 
@@ -207,7 +228,7 @@ class Seed:
                 # Creating/moving with focus=True makes this window key. Finish in the window whose Home already
                 # exists, so the final home.show cannot create an extra workspace after filling to the exact total.
                 window = prepared_front
-            created = [c for c in self.action("workspace.newAtBottom").get("created") or [] if str(c).startswith("ws_")]
+            created = [c for c in self.new_workspace(window).get("created") or [] if str(c).startswith("ws_")]
             if len(created) != 1:
                 raise RuntimeError(f"workspace.newAtBottom (workspace {index + 1}) created {created}, not one workspace")
             workspace = created[0]

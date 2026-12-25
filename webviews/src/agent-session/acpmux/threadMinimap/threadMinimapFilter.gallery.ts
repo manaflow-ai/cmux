@@ -70,19 +70,19 @@ export default agentPaneEntry({
       play: railAt(200),
     },
     menu: {
-      note: "Right-click: Show All Messages (checked), Show Only My Messages, Show Only Agent Messages, then Move to Right Edge.",
+      note: "Right-click: All Prompts (checked), My Prompts, From Other Agents, Agent Replies, Prompts & Replies, then Move to Right Edge.",
       snapshot: chat(rows, { title: "Rail: menu" }),
       play: async (ctx) => ctx.contextMenu({ selector: ".acpmux-minimap__list" }),
     },
     mine: {
-      note: "Show Only My Messages: the other agent's ticks leave the rail.",
+      note: "My Prompts: the other agent's ticks leave the rail.",
       snapshot: chat(rows, { title: "Rail: mine" }),
-      play: filtered("Show Only My Messages"),
+      play: filtered("My Prompts"),
     },
     agents: {
-      note: "Show Only Agent Messages: only the other agent's ticks stay, each its own tick.",
+      note: "From Other Agents: only the other agent's ticks stay, each its own tick.",
       snapshot: chat(rows, { title: "Rail: agents" }),
-      play: filtered("Show Only Agent Messages"),
+      play: filtered("From Other Agents"),
     },
   },
 });

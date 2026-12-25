@@ -23,10 +23,10 @@ extension PaneCommitMotionTests {
 
     /// An act while the panes of another still move starts from where each pane shows. The second act's layout is the
     /// model in its own frame. Its move adds to the layer's model value and starts at the rect the first act gave the
-    /// pane, and the first act's move stays on the layer: the two add up, so the pane does not jump. The second
-    /// act's motion ends in its own time. This holds three frames into the first act's motion, and in its last tick:
-    /// the second act comes one frame before the tick in which the first act's time is spent, and the frame that
-    /// shows the second act takes the first act's move off no layer.
+    /// pane. The first act's position and size springs are replaced together, so the second act starts at the exact
+    /// rendered rect at the interruption. The second act's motion ends in its own time. This holds three frames into
+    /// the first act's motion, and in its last tick: the second act comes one frame before the tick in which the first
+    /// act's time is spent, and the frame that shows the second act has one coherent move per geometry property.
     @Test(arguments: [false, true])
     func aSecondActStartsFromThePresentPlace(inTheLastTick: Bool) throws {
         var frames = 3
@@ -43,7 +43,12 @@ extension PaneCommitMotionTests {
         for _ in 0..<frames { _ = harness.root.advanceFrame(Self.dt) }
         try #require(Self.inFlight(screen), "no pane moves \(frames) frames after the split's frame")
         let host = try #require(Self.hosts(of: screen)[Commit.left]), layer = try #require(host.layer)
-        let first = Set(layer.animationKeys() ?? []), placed = layer.frame
+        let first = Set(layer.animationKeys() ?? [])
+        let sampleTime = CACurrentMediaTime()
+        let position = MotionPath(layer, "position", now: sampleTime).value(at: sampleTime)
+        let size = MotionPath(layer, "bounds.size", now: sampleTime).value(at: sampleTime)
+        let shown = CGRect(x: position.x - layer.anchorPoint.x * size.x, y: position.y - layer.anchorPoint.y * size.y,
+                           width: size.x, height: size.y)
 
         // The pane that the split made closes.
         harness.model.apply(screens: Commit.pair)
@@ -52,11 +57,11 @@ extension PaneCommitMotionTests {
         _ = harness.root.advanceFrame(Self.dt)
         #expect(Self.places(pair, on: screen), "the first frame after the second act does not have its layout as its model: \(Self.hosts(of: screen).mapValues(\.frame))")
         let now = Set(layer.animationKeys() ?? [])
-        #expect(first.isSubset(of: now), "the second act took the first act's move off the layer: the pane jumps to that move's end")
+        #expect(first.isDisjoint(with: now), "the second act left the interrupted move's springs on the layer: \(first.intersection(now))")
         let second = Self.move(of: layer, only: now.subtracting(first))
         #expect(second.moves, "the second act put no move on the pane's layer")
         #expect(second.animations.allSatisfy { $0.isAdditive }, "the second act's move does not add to the first act's")
-        #expect(Commit.near(second.start, placed), "the second act's move starts at \(second.start), not at the rect the first act gave the pane: \(placed)")
+        #expect(Commit.near(second.start, shown), "the second act's move starts at \(second.start), not at the rendered interruption rect: \(shown)")
 
         let (ticks, _) = Self.toTheEnd(harness, screen)
         #expect(Double(ticks) * Self.dt <= Self.close.time + 2 * Self.dt,

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One app's database in the server's Postgres cluster.
 public nonisolated struct ServerDatabase: Sendable, Equatable, Identifiable {

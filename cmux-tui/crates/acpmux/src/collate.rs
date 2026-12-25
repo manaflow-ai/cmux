@@ -48,6 +48,9 @@
 //!   identical one, keyed by the identity, the repository and the words; a plain `gh api` GET is
 //!   kept with its `ETag` and asked again with `If-None-Match`, so a `304` (no rate limit spent)
 //!   replays the kept body.
+//! - **History walk** (slice 3): a `git log`/`rev-list`/`whatchanged` walk is cached by its exact
+//!   words, repository configuration and every ref tip. A ref move changes the key, while
+//!   repeated polls of an unchanged checkout reuse the completed walk and its scan slot.
 //! - Anything else, and anything that writes, runs as asked. Only reads are ever shared.
 //!
 //! Every decision is a row in `<cache dir>/acpmux/collate/ledger.jsonl`; `acpmux collate stats`
@@ -290,6 +293,9 @@ pub fn shim_main(program: &str, args: &[String]) -> i32 {
             fetch(&dir, &real_s, args, &cwd, &path_env, &common, &git_dir, &key)
         }
         Intent::LsRemote { key } => ls_remote(&dir, &real_s, args, &cwd, &path_env, &key),
+        Intent::HistoryScan { common, key } => {
+            history(&dir, &real_s, args, &cwd, &path_env, &common, &key)
+        }
         Intent::GhRead { key, revalidate } => {
             gh_read(&dir, &real_s, args, &cwd, &path_env, &key, revalidate)
         }

@@ -487,21 +487,71 @@ def run_benches(plan_: dict, timeout: float = 120, root: Path = ROOT, repeats: i
     """Every bench the plan's areas name. With baseline_docs (baselines.fetch), each result also carries its
     baseline and the 3-repeat verdict; only a REGRESSED verdict changes an OK status.
 
-    A bench with no baseline for this machine class and a base_root (the pull request's base, checked out on this
-    same runner) runs there too, `repeats` times, and its median is the baseline: verdict BASE_REGRESSED or
-    within-baseline, with baseline_source "base". That compare is a notice, never a red (fail open: no recorded
-    baseline means the check warns and passes).
-
-    A bench REGRESSED against its nightly baseline also runs at base_root, when there is one, before it is red: when
-    the head is within THRESHOLD of the base's median on this same runner, the verdict is RUNNER_SLOW, a notice (the
-    runner is slow, not the change). cmux#81588 (2026-12-12) changed only a TOML table and was red at 0.340 s and
-    0.390/0.406/0.502 s against a 0.222 s nightly baseline, while the base measured 0.535/0.407/0.331 s on one fleet
-    host. A base that is as slow keeps the red: the base run must say the head is no slower than it, never the other
-    way. base_root is a Path, or a callable that makes one on first use (None when it cannot), so a run with every
-    bench inside its baseline checks out no base."""
+    A bench REGRESSED against its nightly baseline, or with no baseline for this machine class, also runs at
+    base_root (the pull request's base, checked out on this same runner) `repeats` times. The nightly value comes
+    from another host and never makes a red by itself: the verdict is the same-runner compare
+    (baselines.slower_than_base: every head repeat over the base's median plus its noise band).
+      - over the nightly baseline, slower than base beyond the band: REGRESSED, the only red;
+      - over the nightly baseline, within the band: RUNNER_SLOW, a notice (cmux#81588: a TOML-only change was red at
+        0.39-0.50 s against 0.22 s while its base measured 0.33-0.54 s on the same host);
+      - over the nightly baseline, base not measured (no base_root, no worktree, the base run failed):
+        BASE_UNMEASURED, a warning that names why;
+      - no nightly baseline: BASE_REGRESSED (a notice) or within-baseline, with baseline_source "base".
+    Each compared result carries base_s, base_repeats_s and base_limit_s, and the report prints them beside the
+    head's repeats and the nightly value. base_root is a Path, or a callable that makes one on first use (None when
+    it cannot), so a run with every bench inside its baseline checks out no base."""
     results = [run_one(r, timeout, root, repeats) for r in runs_for(plan_)]
     if baseline_docs is None:
         return results
+    from . import baselines
+    made: list = []
+
+    def base_dir() -> Path | None:
+        if not callable(base_root):
+            return base_root
+        if not made:
+            made.append(base_root())
+        return made[0]
+
+    def at_base(r: dict) -> list[float] | None:
+        """The base's repeats on this runner, or None with r["base_detail"] saying why there are none."""
+        if base_root is None:
+            r["base_detail"] = "no base to compare with on this runner (no --base-ref)"
+            return None
+        where = base_dir()
+        if where is None:
+            r["base_detail"] = "the base could not be checked out on this runner (base commit missing?)"
+            return None
+        base = run_one({"cmd": r["cmd"], "areas": r["areas"], "budget_s": None}, timeout, where, repeats)
+        reps = base.get("repeats_s") or []
+        if base["status"] != OK or len(reps) < baselines.REPEATS:
+            r["base_detail"] = f"base run {base['status']} {base.get('detail', '')}".strip()
+            return None
+        r.update(base_s=round(statistics.median(reps), 4), base_repeats_s=reps,
+                 base_limit_s=round(baselines.noise_limit(r["repeats_s"], reps), 4))
+        return reps
+
+    for r in results:
+        value, area = baselines.lookup(baseline_docs, r["areas"], r["cmd"])
+        measured = r["status"] in (OK, OVER)
+        verdict = baselines.judge(r.get("repeats_s") or [], value) if measured else baselines.NO_MEASURE
+        r.update(baseline_s=value, baseline_area=area or None, verdict=verdict,
+                 baseline_source="nightly" if value is not None else None)
+        if verdict == baselines.REGRESSED and r["status"] == OK:
+            reps = at_base(r)
+            if reps is None:
+                verdict = baselines.BASE_UNMEASURED
+            elif not baselines.slower_than_base(r["repeats_s"], reps):
+                verdict = baselines.RUNNER_SLOW
+            r.update(verdict=verdict)
+        elif verdict == baselines.NO_BASELINE and base_root is not None and measured:
+            reps = at_base(r)
+            if reps is not None:
+                verdict = baselines.BASE_REGRESSED if baselines.slower_than_base(r["repeats_s"], reps) else baselines.PASSED
+                r.update(baseline_s=r["base_s"], baseline_source="base", verdict=verdict)
+        if verdict == baselines.REGRESSED and r["status"] == OK:
+            r["status"] = REGRESSED
+    return results
     from . import baselines
     made: list = []
 

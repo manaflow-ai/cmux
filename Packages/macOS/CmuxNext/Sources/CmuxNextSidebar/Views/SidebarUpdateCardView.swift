@@ -383,10 +383,7 @@ final class SidebarUpdateCardView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let moveTracking { removeTrackingArea(moveTracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        moveTracking = area
+        keepVisibleRectTrackingArea(&moveTracking, options: [.mouseMoved, .activeAlways])
     }
 
     /// Not passed up the responder chain: the sidebar has nothing to do with it.

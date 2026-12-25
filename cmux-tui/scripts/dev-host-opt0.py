@@ -38,13 +38,34 @@ def unit_graph():
     return json.loads(out)
 
 
+def host_spec(name, version, protected):
+    """Allow patch updates unless a target or workspace version shares that series.
+
+    >>> host_spec("toml_edit", "0.25.22+spec-1.1.0", {"0.22.27"})
+    'toml_edit@0.25'
+    >>> host_spec("syn", "3.0.6", {"2.0.119", "3.0.5"})
+    'syn@3.0.6'
+    >>> host_spec("syn", "3.0.6", set())
+    'syn'
+    """
+    if not protected:
+        return name
+    # Cargo accepts major.minor package selectors. A prerelease stays exact.
+    release = version.split("+", 1)[0]
+    series = release.split(".")[:2]
+    if "-" in release or any(v.split(".")[:2] == series for v in protected):
+        return f"{name}@{version}"
+    return f"{name}@{'.'.join(series)}"
+
+
 def host_only_packages(graph):
     units = graph["units"]
 
     def pkg(i):
-        spec = units[i]["pkg_id"].split("#")[-1]
+        source, _, spec = units[i]["pkg_id"].rpartition("#")
         name, _, version = spec.rpartition("@")
-        return name.split("/")[-1] or spec, version
+        # Cargo omits the name when a path package matches its directory.
+        return name or source.rsplit("/", 1)[-1], version
 
     # Everything reachable from the roots without crossing into a proc macro or build script is
     # compiled for the target (binaries, libraries, tests); whatever remains is build-time only.
@@ -59,14 +80,10 @@ def host_only_packages(graph):
     every = {pkg(i) for i in range(len(units))}
     local = {pkg(i) for i in range(len(units)) if units[i]["pkg_id"].startswith("path+")}
     host = every - on_target - local
-    specs = set()
-    for name, version in host:
-        # A name with a version on the target (syn 2 in the source-scan tests) gets only its
-        # build-time versions, by exact version; otherwise the bare name survives bumps.
-        if any(n == name for n, _ in on_target):
-            specs.add(f"{name}@{version}")
-        else:
-            specs.add(name)
+    protected = {}
+    for name, version in on_target | local:
+        protected.setdefault(name, set()).add(version)
+    specs = {host_spec(name, version, protected.get(name)) for name, version in host}
     return sorted(specs)
 
 

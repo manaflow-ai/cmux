@@ -14,6 +14,7 @@ final class DockBackdropView: NSView {
     private let fill = CALayer()
     private let rimMask = CAShapeLayer()
     private var column: CGRect = .zero
+    private var lastPlaced: (cover: CGRect, column: CGRect, radius: CGFloat)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -38,6 +39,9 @@ final class DockBackdropView: NSView {
     /// `cover` is the backdrop's frame in the superview; `column` the
     /// docked column inside it (superview coordinates).
     func place(cover: CGRect, column: CGRect, paneCornerRadius: CGFloat) {
+        if let last = lastPlaced, last.cover == cover, last.column == column, last.radius == paneCornerRadius,
+           frame == cover, shadowView.layer?.shadowPath != nil { return }
+        lastPlaced = (cover, column, paneCornerRadius)
         if frame != cover { frame = cover }
         let inner = column.offsetBy(dx: -cover.minX, dy: -cover.minY)
         let rim = max(0, (cover.width - column.width) / 2)

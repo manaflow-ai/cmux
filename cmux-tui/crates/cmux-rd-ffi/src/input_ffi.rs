@@ -4,7 +4,9 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use cmux_rd_proto::{InputEvent, MAX_DATAGRAM_VPC, MAX_TEXT_BYTES, STREAM_PREFIX_LEN};
+use cmux_rd_proto::{
+    InputEvent, MAX_DATAGRAM_VPC, MAX_TEXT_BYTES, STREAM_PREFIX_LEN, scroll_phase,
+};
 
 use crate::input::InputChannel;
 use crate::receiver::Carrier;
@@ -18,6 +20,9 @@ pub const CMUX_RD_INPUT_POINTER: u32 = 2;
 pub const CMUX_RD_INPUT_BUTTON: u32 = 3;
 pub const CMUX_RD_INPUT_SCROLL: u32 = 4;
 pub const CMUX_RD_INPUT_TEXT: u32 = 5;
+/// A scroll with AppKit's gesture and momentum phases (`phase`, `momentum`). Send only when
+/// welcome lists `input.scroll_phase`.
+pub const CMUX_RD_INPUT_SCROLL_PHASED: u32 = 6;
 /// A service-defined event (rd change C2): `text`/`text_len` carry its bytes.
 pub const CMUX_RD_INPUT_SERVICE: u32 = 0x80;
 /// `service_flags` bit: repeat until acknowledged.
@@ -56,6 +61,11 @@ pub struct CmuxRdInputEvent {
     pub precise: u8,
     /// Service: `CMUX_RD_INPUT_MUST_DELIVER` or 0 (other bits are refused).
     pub service_flags: u8,
+    /// Phased scroll: AppKit `NSEvent.Phase` raw bits of the gesture (began 1, stationary 2,
+    /// changed 4, ended 8, cancelled 16, mayBegin 32; other bits are refused).
+    pub phase: u8,
+    /// Phased scroll: AppKit `NSEvent.Phase` raw bits of the momentum, as `phase`.
+    pub momentum: u8,
 }
 
 /// The opaque input handle (`CmuxRdInput`).
@@ -100,6 +110,11 @@ fn flag(byte: u8) -> Option<bool> {
     }
 }
 
+/// A C phase byte: AppKit `NSEvent.Phase` bits only, anything else refused.
+fn phase_bits(byte: u8) -> Option<u8> {
+    (byte & !scroll_phase::ALL == 0).then_some(byte)
+}
+
 /// Converts a C event; `None` for an unknown kind, a flag byte other than 0
 /// or 1, or bad text.
 ///
@@ -115,6 +130,13 @@ unsafe fn event_from_c(event: &CmuxRdInputEvent) -> Option<InputEvent> {
         CMUX_RD_INPUT_SCROLL => {
             InputEvent::Scroll { dx: event.dx, dy: event.dy, precise: flag(event.precise)? }
         }
+        CMUX_RD_INPUT_SCROLL_PHASED => InputEvent::ScrollPhased {
+            dx: event.dx,
+            dy: event.dy,
+            precise: flag(event.precise)?,
+            phase: phase_bits(event.phase)?,
+            momentum: phase_bits(event.momentum)?,
+        },
         CMUX_RD_INPUT_TEXT => {
             if event.text_len == 0 || event.text_len > CMUX_RD_INPUT_MAX_TEXT {
                 return None;

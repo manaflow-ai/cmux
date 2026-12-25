@@ -193,9 +193,7 @@ pub fn start_launch_snapshot_writer_with(
                 if urgent.is_some() || due.is_some_and(|due| now >= due) {
                     let Some(mux) = weak.upgrade() else { break };
                     let result = write_launch_snapshot(&mux, &thread_path);
-                    if let Some(ticket) = urgent {
-                        thread_flush.answer(ticket, result.is_ok());
-                    }
+                    let answered_ok = result.is_ok();
                     match result {
                         Ok((dropped, written)) => {
                             if written > 0 {
@@ -220,6 +218,11 @@ pub fn start_launch_snapshot_writer_with(
                             retry_at = Some(Instant::now() + retry);
                             retry = (retry * 2).min(WRITE_RETRY_MAX);
                         }
+                    }
+                    // Answer after the counts above: a request's answer means its
+                    // write is in `bytes_written` and `writes`, never still to come.
+                    if let Some(ticket) = urgent {
+                        thread_flush.answer(ticket, answered_ok);
                     }
                     drop(mux);
                     continue;

@@ -1,3 +1,4 @@
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { authBlocksSend, authLoginText, authText, canSessionLogin } from "./sessionAuth";
 import React, {
   Fragment,
@@ -38,7 +39,7 @@ import { useT } from "./i18n";
 import { useChatDisplay } from "./chatDisplay";
 import { resolveHarnessPlacement } from "../../ui/harnessPlacement";
 import { CHAT_COLUMN } from "./modelPickerLayout";
-import { HarnessUpdatesSection } from "./HarnessUpdates";
+import { HarnessUpdateDismissButton, HarnessUpdatesSection } from "./HarnessUpdates";
 import { useOpenSide } from "../../ui/openSide";
 import { OnNewTab } from "./newTabComposer";
 import { useScrollEdges } from "../../ui/scrollEdges";
@@ -191,27 +192,25 @@ export function QuickModelMenu({
     selected?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [open, tab]);
   // Compact width never narrows while open: a tab switch keeps width and rail place (#25796) though each tab's rows (Account, Effort only on the chat's tab) differ. The floor is the widest width since opening; the observer goes with the rail.
-  const railWidth = useRef<ResizeObserver | null>(null);
+  const railWidth = useRef<(() => void) | null>(null);
   const holdsWidth = menu.widthLook !== "wide";
   const railRef = useCallback(
     (node: HTMLFieldSetElement | null) => {
       railEdges(node);
       rail.current = node;
-      railWidth.current?.disconnect();
+      railWidth.current?.();
       railWidth.current = null;
       const popupNode = node?.closest<HTMLElement>(".ui-popup");
-      if (!popupNode || !holdsWidth || typeof ResizeObserver === "undefined") return;
+      if (!popupNode || !holdsWidth) return;
       let widest = 0;
       popupNode.style.minWidth = "";
-      const observer = new ResizeObserver(() => {
+      railWidth.current = observeElementResize(popupNode, () => {
         const width = popupNode.getBoundingClientRect().width;
         if (width <= widest) return;
         widest = width;
         // Capped by the pane's room (min-width beats max-width), so a narrowing pane or a first reading before the boundary applies stays inside.
         popupNode.style.minWidth = `min(${width}px, var(--available-width, calc(100vw - 24px)))`;
       });
-      observer.observe(popupNode);
-      railWidth.current = observer;
     },
     [holdsWidth, railEdges],
   );
@@ -1212,6 +1211,7 @@ export function QuickModelMenu({
               menu.update && (
                 <div className="acpmux-quick-update">
                   <span>{menu.update.text}</span>
+                  {menu.update.skip && <HarnessUpdateDismissButton onDismiss={menu.update.skip} />}
                   <MenuItem
                     className="acpmux-quick-update-action"
                     onSelect={() => {

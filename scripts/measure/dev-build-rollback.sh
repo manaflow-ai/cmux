@@ -50,7 +50,7 @@ if [[ -n "$from" ]]; then
   quiet "$side" stop "$name" || true
   quiet "$side" make "$name" --from "$from" --spare
   eval "$("$side" cli-env "$name")" || exit 3  # the copy's own CLI scope, before it launches
-  quiet "$side" launch "$name" --parked
+  quiet "$side" launch "$name" --parked -- --skip-onboarding
 fi
 marker_from="$(sed -n 's/^from=//p' "${CMUX_SIDE_ROOT:-$HOME/Library/Application Support/cmux-side}/$name/.side-instance")"
 [[ -d "$marker_from" ]] || { echo "dev-build-rollback: $name's app ($marker_from) is gone; pass --from APP" >&2; exit 1; }
@@ -61,7 +61,7 @@ fork="$name-fork"
 for ((r = 1; r <= rounds; r++)); do
   t="$(now)"; quiet "$side" stop "$name"
   quiet "$side" make "$name" --from "$marker_from" --label "$label" --spare ${live[@]+"${live[@]}"}
-  quiet "$side" launch "$name" --parked; remake="$(since "$t")"
+  quiet "$side" launch "$name" --parked -- --skip-onboarding; remake="$(since "$t")"
   t="$(now)"; quiet "$side" rollback "$name"; rollback="$(since "$t")"; back_to="$(commit_of "$name")"
   t="$(now)"; quiet "$side" rollback "$name"; rollforward="$(since "$t")"
   quiet "$side" remove "$fork" 2>/dev/null || true

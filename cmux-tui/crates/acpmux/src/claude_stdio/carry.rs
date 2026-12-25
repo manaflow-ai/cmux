@@ -138,6 +138,13 @@ impl Translator {
         json!({"seq": seq, "promptIds": prompt_ids})
     }
 
+    /// Adoption unblocks stdout. Only the matching replay echo
+    /// proves that the carried input has actually reached Claude.
+    pub(super) async fn unread_carry(&self) -> bool {
+        let carry = self.carry.lock().await;
+        carry.current.is_some_and(|seq| carry.steers.values().any(|&n| n == seq))
+    }
+
     /// The carry whose turn a steer read now is in, if any (its `steered` answer names it): the
     /// one that left it unread, or the one Claude Code runs now (it came after that carry).
     pub(super) async fn carried_steer(&self, id: &str) -> Option<u64> {

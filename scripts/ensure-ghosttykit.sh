@@ -7,20 +7,23 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 cd "$PROJECT_DIR"
 
 hash_stdin() {
-  if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 | awk '{print $1}'
-  else
-    sha256sum | awk '{print $1}'
-  fi
+  python3 -I -c 'import hashlib,sys
+h=hashlib.sha256()
+r=sys.stdin.buffer.read
+for c in iter(lambda: r(1048576), b""):
+    h.update(c)
+print(h.hexdigest())'
 }
 
 hash_file() {
-  local path="$1"
-  if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$path" | awk '{print $1}'
-  else
-    sha256sum "$path" | awk '{print $1}'
-  fi
+  python3 -I - "$1" <<'PY'
+import hashlib, sys
+h = hashlib.sha256()
+with open(sys.argv[1], "rb") as f:
+    for chunk in iter(lambda: f.read(1048576), b""):
+        h.update(chunk)
+print(h.hexdigest())
+PY
 }
 
 lookup_pinned_ghosttykit_sha256() {
@@ -42,15 +45,7 @@ lookup_pinned_ghosttykit_sha256() {
 
 validate_bridge_header() {
   local path="$1"
-  python3 - "$path" <<'PY'
-from pathlib import Path
-import sys
-
-text = Path(sys.argv[1]).read_text()
-required = '#include "ghostty/include/ghostty.h"'
-if required not in text:
-    raise SystemExit(1)
-PY
+  [[ -f "$path" && "$(<"$path")" == *'#include "ghostty/include/ghostty.h"'* ]]
 }
 
 if [[ ! -d "$PROJECT_DIR/ghostty" ]]; then
@@ -83,18 +78,28 @@ GHOSTTY_KEY="$GHOSTTY_CLEAN_KEY"
 UNTRACKED_FILES="$(git -C ghostty ls-files --others --exclude-standard)"
 if ! git -C ghostty diff --quiet --ignore-submodules=all HEAD -- || [[ -n "$UNTRACKED_FILES" ]]; then
   DIRTY_HASH="$(
-    {
-      printf 'head=%s\n' "$GHOSTTY_SHA"
-      git -C ghostty diff --binary HEAD -- .
-      if [[ -n "$UNTRACKED_FILES" ]]; then
-        printf '\n--untracked--\n'
-        while IFS= read -r path; do
-          [[ -n "$path" ]] || continue
-          printf 'path=%s\n' "$path"
-          hash_file "$PROJECT_DIR/ghostty/$path"
-        done < <(printf '%s\n' "$UNTRACKED_FILES")
-      fi
-    } | hash_stdin
+    git -C ghostty diff --binary HEAD -- . | python3 -I - "$GHOSTTY_SHA" "$PROJECT_DIR/ghostty" "$UNTRACKED_FILES" <<'PY'
+import hashlib, os, sys
+
+head_sha, ghostty_dir, untracked_raw = sys.argv[1:4]
+h = hashlib.sha256()
+h.update(f"head={head_sha}\n".encode("utf-8"))
+read = sys.stdin.buffer.read
+for chunk in iter(lambda: read(1048576), b""):
+    h.update(chunk)
+if untracked_raw:
+    h.update(b"\n--untracked--\n")
+    for rel in untracked_raw.splitlines():
+        if not rel:
+            continue
+        h.update(f"path={rel}\n".encode("utf-8", "surrogateescape"))
+        fh = hashlib.sha256()
+        with open(os.path.join(ghostty_dir, rel), "rb") as uf:
+            for chunk in iter(lambda: uf.read(1048576), b""):
+                fh.update(chunk)
+        h.update((fh.hexdigest() + "\n").encode("ascii"))
+print(h.hexdigest())
+PY
   )"
   GHOSTTY_KEY="${GHOSTTY_CLEAN_KEY}-dirty-${DIRTY_HASH}"
 fi
@@ -255,9 +260,9 @@ if [[ -d "$CACHE_XCFRAMEWORK" ]]; then
 else
   LOCAL_KEY=""
   if [[ -f "$LOCAL_KEY_STAMP" ]]; then
-    LOCAL_KEY="$(cat "$LOCAL_KEY_STAMP")"
+    LOCAL_KEY="$(<"$LOCAL_KEY_STAMP")"
   elif [[ -f "$LEGACY_LOCAL_SHA_STAMP" ]]; then
-    LOCAL_KEY="$(cat "$LEGACY_LOCAL_SHA_STAMP")"
+    LOCAL_KEY="$(<"$LEGACY_LOCAL_SHA_STAMP")"
   fi
 
   if [[ -d "$LOCAL_XCFRAMEWORK" && "$LOCAL_KEY" == "$GHOSTTY_KEY" ]]; then
@@ -306,18 +311,35 @@ else
 
   TMP_DIR="$(mktemp -d "$CACHE_ROOT/.ghosttykit-tmp.XXXXXX")"
   mkdir -p "$CACHE_DIR"
-  cp -R "$LOCAL_XCFRAMEWORK" "$TMP_DIR/GhosttyKit.xcframework"
-  rm -rf "$CACHE_XCFRAMEWORK"
+  if [[ "${OSTYPE:-}" == darwin* ]]; then
+    /bin/cp -cR "$LOCAL_XCFRAMEWORK" "$TMP_DIR/GhosttyKit.xcframework" 2>/dev/null || cp -R "$LOCAL_XCFRAMEWORK" "$TMP_DIR/GhosttyKit.xcframework"
+  else
+    cp -R "$LOCAL_XCFRAMEWORK" "$TMP_DIR/GhosttyKit.xcframework"
+  fi
+  rm -rf "$CACHE_XCFRAMEWORK" "$CACHE_DIR/.ranlib-stamp"
   mv "$TMP_DIR/GhosttyKit.xcframework" "$CACHE_XCFRAMEWORK"
   rmdir "$TMP_DIR"
   echo "==> Cached GhosttyKit.xcframework at $CACHE_XCFRAMEWORK"
 fi
 
+ranlib_state_sig() {
+  python3 -I - "$1" "$2" <<'PYSTAT'
+import os, sys
+tool, archive = sys.argv[1], sys.argv[2]
+ts = os.stat(tool)
+as_ = os.stat(archive)
+print(f"{tool}|{ts.st_size}:{ts.st_mtime_ns}|{as_.st_size}:{as_.st_mtime_ns}")
+PYSTAT
+}
+
 MACOS_ARCHIVE="$CACHE_XCFRAMEWORK/macos-arm64_x86_64/libghostty.a"
+RANLIB_STAMP="$CACHE_DIR/.ranlib-stamp"
 if [[ -f "$MACOS_ARCHIVE" ]]; then
   # Xcode 26 can fail to resolve symbols from Ghostty's universal static archive
-  # until its ranlib index is refreshed after reuse or copy.
-  echo "==> Refreshing libghostty archive index..."
+  # until its ranlib index is refreshed after build or copy. Record a stamp for
+  # (ranlib binary, archive size+mtime) so warm reuses skip in-place ranlib:
+  # avoiding unnecessary archive mtime bumps (which force Xcode to relink) and
+  # concurrent ranlib-vs-linker races across worktrees sharing this cache.
   if ! command -v xcrun >/dev/null 2>&1; then
     echo "error: xcrun is required to refresh libghostty archive index." >&2
     exit 1
@@ -326,7 +348,16 @@ if [[ -f "$MACOS_ARCHIVE" ]]; then
     echo "error: could not locate ranlib via xcrun." >&2
     exit 1
   fi
-  "$XCODE_RANLIB" "$MACOS_ARCHIVE"
+  ranlib_sig="$(ranlib_state_sig "$XCODE_RANLIB" "$MACOS_ARCHIVE")"
+  if [[ -f "$RANLIB_STAMP" && "$(<"$RANLIB_STAMP")" == "$ranlib_sig" ]]; then
+    echo "==> Reusing indexed libghostty archive"
+  else
+    echo "==> Refreshing libghostty archive index..."
+    "$XCODE_RANLIB" "$MACOS_ARCHIVE"
+    updated_ranlib_sig="$(ranlib_state_sig "$XCODE_RANLIB" "$MACOS_ARCHIVE")"
+    printf '%s\n' "$updated_ranlib_sig" > "$RANLIB_STAMP.tmp.$$"
+    mv -f "$RANLIB_STAMP.tmp.$$" "$RANLIB_STAMP"
+  fi
 fi
 
 # Re-linking an unchanged target gives the link and the checkout root new mtimes, and Xcode then

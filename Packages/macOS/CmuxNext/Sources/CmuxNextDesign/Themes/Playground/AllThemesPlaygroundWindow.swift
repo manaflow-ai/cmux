@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 public import Foundation
 
 /// The All Themes playground's window (`debug.allThemesPlayground`, Debug menu > All Themes

@@ -24,14 +24,46 @@ public nonisolated final class AgentPaneStateLoss: Sendable {
         record = directory?.appending(path: Self.fileName)
     }
 
+    /// Longest a quit deadline's end waits for its record before it ends the process. The record is a
+    /// few names, written in milliseconds; a disk that holds the write longer loses the record, never
+    /// the end (cmux#85350: another process's APFS clone held every write on the volume 40 s, this
+    /// write with them, and the deadline that should have ended the quit waited behind it).
+    public static let recordLimit: Duration = .milliseconds(500)
+
     /// A quit deadline's end (`QuitDeadline(end:)`), run on the deadline's own thread: names and records
     /// the files of `files` still saving and those `alsoCutOff` names (it may mark them: never a call
     /// that can hang, such as the Keychain), then runs `end` (the process's end; tests pass their own).
+    /// The naming and the record run on a thread of their own, waited on for at most `recordLimit`, unless
+    /// `holdsTrust` says a save the record must name for the next launch's trust is still in flight (the
+    /// paired phones' list: without its marker or record, a removed phone's pairing could count again):
+    /// then it waits as long as the record takes, as every quit did before the limit.
     public func deadlineEnd(files: AgentPaneStateFiles, alsoCutOff: @escaping @Sendable () -> [String] = { [] },
+                            holdsTrust: @escaping @Sendable () -> Bool = { false },
+                            recordLimit: Duration = AgentPaneStateLoss.recordLimit,
                             end: (@Sendable () -> Void)? = nil) -> @Sendable () -> Void {
         let end = end ?? { _exit(0) }
+        let seconds = Double(recordLimit.components.seconds) + Double(recordLimit.components.attoseconds) / 1e18
         return { [self] in
-            keep(files.savingFileNames() + alsoCutOff())
+            // concurrency-allow: waited on only by the quit deadline's own thread below, never the main thread.
+            let recorded = DispatchGroup()
+            recorded.enter()
+            let thread = Thread { [self] in
+                keep(files.savingFileNames() + alsoCutOff())
+                recorded.leave()
+            }
+            thread.name = "cmux-next quit record"
+            thread.qualityOfService = .userInteractive
+            thread.start()
+            // concurrency-allow: the quit deadline's own thread, never the main thread; bounded by recordLimit.
+            if recorded.blockingWait(timeout: .now() + seconds) == .timedOut {
+                if holdsTrust() {
+                    Self.logger.fault("quit record still writing after \(seconds, privacy: .public) s with a paired-phones save in flight; waiting for it")
+                    // concurrency-allow: the quit deadline's own thread; the next launch's trust needs this record.
+                    recorded.blockingWait()
+                } else {
+                    Self.logger.fault("quit record still writing after \(seconds, privacy: .public) s; ending without it")
+                }
+            }
             end()
         }
     }
@@ -53,7 +85,7 @@ public nonisolated final class AgentPaneStateLoss: Sendable {
     public func lastQuitNames() -> [String] {
         state.withLock { state in
             if let cached = state.lastQuit { return cached }
-            let names = record.flatMap { try? Data(blockingContentsOf: $0) }.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+            let names = record.flatMap { try? Data(blockingContentsOf: $0) }.flatMap { try? JSONCoders.decode([String].self, from: $0) } ?? []
             let paired = names.filter(Self.isPaired)
             state.lastQuit = names
             state.pending = paired
@@ -69,7 +101,7 @@ public nonisolated final class AgentPaneStateLoss: Sendable {
             guard !state.pending.isEmpty else { return }
             let pending = state.pending
             state.pending = []
-            let onDisk = record.flatMap { try? Data(blockingContentsOf: $0) }.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+            let onDisk = record.flatMap { try? Data(blockingContentsOf: $0) }.flatMap { try? JSONCoders.decode([String].self, from: $0) } ?? []
             write(onDisk.filter { !pending.contains($0) && !Self.isPaired($0) })
         }
     }
@@ -81,7 +113,7 @@ public nonisolated final class AgentPaneStateLoss: Sendable {
             try? FileManager.checked.removeItem(at: record)
             return
         }
-        guard let data = try? JSONEncoder().encode(names) else { return }
+        guard let data = try? JSONCoders.encode(names) else { return }
         try? data.blockingWrite(to: record, options: .atomic)
     }
 

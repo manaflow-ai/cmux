@@ -69,7 +69,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_login_cache  # noqa: E402
 import codex_chatgpt_import  # noqa: E402
 import proof_model_stub  # noqa: E402
-from app_launch_env import launch_env  # noqa: E402
+from app_launch_env import launch_env, own_chief_args, scratch_chief_home  # noqa: E402
 from state_wait import wait_stable  # noqa: E402
 
 parser = argparse.ArgumentParser()
@@ -172,6 +172,8 @@ ENV.pop("CODEX_AUTH_JSON", None)
 CODEX_IMPORT = None
 # A Claude chat's own fresh acpmux home (the app's and this proof's CLI calls), removed in finish() after the quit.
 CLAUDE_ACP_HOME = None
+# The launched app's own Chief home (app_launch_env.own_chief_args), removed in finish() after the quit.
+CHIEF_HOME = None
 # --model-stub: the runner's stub the app's daemon checks the made-up Claude login against; stopped in finish().
 CHECK_STUB = None
 # The cached login entries this run stored, removed in finish().
@@ -267,6 +269,7 @@ evidence = {
     "expected_api_origin": args.expected_api_origin,
     "app": str(Path(args.app).resolve()),
 }
+event_proof: dict = {}
 app_launcher = None
 owned_app = False
 # The launched app's own stdout and stderr (`open --stdout/--stderr`): a Swift fatal error, or a refusal printed
@@ -318,10 +321,69 @@ def record(name: str, code: int, out: str, err: str, **extra) -> dict:
     return step
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _proc_match_cmdline(pattern: str, uid: int | None = None, exclude_self: bool = True) -> list[tuple[int, str]] | None:
+    fn = subprocess.run
+    if (
+        sys.platform != "linux"
+        or fn is not _ORIG_SUBPROCESS_RUN
+        or getattr(fn, "__module__", None) != "subprocess"
+        or getattr(fn, "__qualname__", None) != "run"
+    ):
+        return None
+    try:
+        rx = re.compile(pattern)
+    except re.error:
+        return None
+    my_pid = os.getpid() if exclude_self else -1
+    hits: list[tuple[int, str]] = []
+    try:
+        with os.scandir("/proc") as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                pid = int(name)
+                if pid == my_pid:
+                    continue
+                if uid is not None:
+                    try:
+                        if entry.stat(follow_symlinks=False).st_uid != uid:
+                            continue
+                    except OSError:
+                        continue
+                fd = -1
+                try:
+                    fd = os.open(f"/proc/{name}/cmdline", os.O_RDONLY)
+                    raw = os.read(fd, 65536)
+                except OSError:
+                    continue
+                finally:
+                    if fd >= 0:
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
+                if not raw:
+                    continue
+                cmd = raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                if rx.search(cmd):
+                    hits.append((pid, cmd))
+    except OSError:
+        return None
+    hits.sort(key=lambda item: item[0])
+    return hits
+
+
 def bundle_pids(bundle: str, pattern: str | None = None) -> list[int]:
     """Processes of this user that run from BUNDLE (the app, its cmux-tui owner, its terminal hosts): their command
     lines name the bundle's Contents. PATTERN, a pgrep regex, replaces the bundle path. Never this process."""
     match = pattern or str(Path(bundle, "Contents")) + "/"
+    fast = _proc_match_cmdline(match, uid=os.getuid(), exclude_self=True)
+    if fast is not None:
+        return [pid for pid, _ in fast]
     try:
         running = subprocess.run(["/usr/bin/pgrep", "-U", str(os.getuid()), "-f", match],
                                  capture_output=True, text=True, timeout=10)
@@ -352,6 +414,9 @@ def stop_session_owner() -> tuple[int, str, str]:
 
 def process_lines(pattern: str) -> list[str]:
     """`pid command` of this user's processes matching PATTERN, for the evidence (cut to 300 chars each)."""
+    fast = _proc_match_cmdline(pattern, uid=os.getuid(), exclude_self=True)
+    if fast is not None:
+        return [f"{pid} {cmd}"[:300] for pid, cmd in fast[:40]]
     try:
         running = subprocess.run(["/usr/bin/pgrep", "-U", str(os.getuid()), "-lf", pattern],
                                  capture_output=True, text=True, timeout=10)
@@ -455,6 +520,8 @@ def finish(result: str) -> None:
     if CLAUDE_ACP_HOME:
         # After the quit, as the Codex import's home: the run's acpmux home leaves the runner.
         shutil.rmtree(CLAUDE_ACP_HOME, ignore_errors=True)
+    if CHIEF_HOME:
+        shutil.rmtree(CHIEF_HOME, ignore_errors=True)
     if FOLDER_PROOF_DIR:
         shutil.rmtree(FOLDER_PROOF_DIR, ignore_errors=True)
     if CONFIG_DIR:
@@ -465,6 +532,13 @@ def finish(result: str) -> None:
     # prod ended "app exited: exit 0", then exit 1 with no line saying why).
     print(f"[{'ok' if result == 'pass' else 'FAIL'}] proof result: {result}", flush=True)
     if result != "pass":
+        if result == "fail: the Cloud agent did not produce a browser navigation and page readback":
+            pane_ids = ",".join(event_proof.get("browser_pane_ids") or ()) or "none"
+            targets = ",".join(event_proof.get("event_targets") or ()) or "none"
+            calls = ",".join(event_proof.get("browser_call_ids") or ()) or "none"
+            terminals = ",".join(event_proof.get("browser_terminal_ids") or ()) or "none"
+            print(f"[debug] browser pane ids: {pane_ids}; event targets: {targets}; "
+                  f"browser call ids: {calls}; browser terminal ids: {terminals}", flush=True)
         print(f"::error::cloud chat proof: {result}", flush=True)
     Path(args.evidence).parent.mkdir(parents=True, exist_ok=True)
     Path(args.evidence).write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
@@ -933,6 +1007,45 @@ def terminal_ids(value: object) -> set[str]:
     return set()
 
 
+def browser_event_identifiers(events: list[dict]) -> tuple[set[str], set[str]]:
+    """Extract safe pane and target identifiers for a failed browser assertion."""
+    pane_ids: set[str] = set()
+    targets: set[str] = set()
+
+    def scalar(value: object) -> str | None:
+        if not isinstance(value, str) or not value or len(value) > 160:
+            return None
+        return clean(value, 160)
+
+    def visit(value: object) -> None:
+        if isinstance(value, dict):
+            for key, nested in value.items():
+                normalized = key.lower().replace("-", "_")
+                compact = normalized.replace("_", "")
+                if compact in {"paneid", "browserpaneid"}:
+                    found = scalar(nested)
+                    if found:
+                        pane_ids.add(found)
+                elif normalized in {"target", "event_target"} or compact in {"targetid", "eventtarget"}:
+                    found = scalar(nested)
+                    if found:
+                        targets.add(found)
+                    elif isinstance(nested, dict):
+                        for target_key, target_value in nested.items():
+                            target_compact = target_key.lower().replace("-", "_").replace("_", "")
+                            if target_compact in {"id", "paneid", "browserpaneid", "targetid"}:
+                                found = scalar(target_value)
+                                if found:
+                                    targets.add(found)
+                visit(nested)
+        elif isinstance(value, list):
+            for nested in value:
+                visit(nested)
+
+    visit(events)
+    return pane_ids, targets
+
+
 def browser_event_proof(events: list[dict], codex_success: dict[str, bool]) -> dict:
     call_text: dict[str, str] = {}
     browser_call_ids = set()
@@ -981,6 +1094,7 @@ def browser_event_proof(events: list[dict], codex_success: dict[str, bool]) -> d
 
     browser_result_seen = False
     browser_said = ""
+    browser_pane_ids, event_targets = browser_event_identifiers(events)
     for call_id in sorted(browser_call_ids):
         # Cloud's terminal deltas can follow the completed tool state. The title must be in this call's output.
         terminal = "".join(terminal_output.get(call_id, []))
@@ -1004,6 +1118,10 @@ def browser_event_proof(events: list[dict], codex_success: dict[str, bool]) -> d
         "page_read_observed": browser_result_seen,
         "browser_tool_call": bool(browser_call_ids),
         "browser_tool_result": browser_result_seen,
+        "browser_pane_ids": sorted(browser_pane_ids),
+        "event_targets": sorted(event_targets),
+        "browser_call_ids": sorted(browser_call_ids),
+        "browser_terminal_ids": sorted(terminal_call_ids),
         **({"browser_said": "[left out: it looks like it holds a secret]" if EVIDENCE_SCAN.search(browser_said)
             else clean(browser_said[-600:], 600)} if browser_said and not browser_result_seen else {}),
     }
@@ -1068,12 +1186,16 @@ def launch_diagnostics(bundle: str, launcher, since: float) -> dict:
             executable = plistlib.load(handle).get("CFBundleExecutable") or executable
     except (OSError, ValueError):
         pass
-    try:
-        running = subprocess.run(["/usr/bin/pgrep", "-f", str(Path(bundle, "Contents", "MacOS"))],
-                                 capture_output=True, text=True, timeout=10)
-        out["app_pids"] = [int(pid) for pid in running.stdout.split() if pid.isdigit()]
-    except (OSError, subprocess.TimeoutExpired):
-        out["app_pids"] = None
+    fast_app = _proc_match_cmdline(str(Path(bundle, "Contents", "MacOS")), uid=None, exclude_self=True)
+    if fast_app is not None:
+        out["app_pids"] = [pid for pid, _ in fast_app]
+    else:
+        try:
+            running = subprocess.run(["/usr/bin/pgrep", "-f", str(Path(bundle, "Contents", "MacOS"))],
+                                     capture_output=True, text=True, timeout=10)
+            out["app_pids"] = [int(pid) for pid in running.stdout.split() if pid.isdigit()]
+        except (OSError, subprocess.TimeoutExpired):
+            out["app_pids"] = None
     out["socket"] = {"path_exists": os.path.lexists(SOCKET_PATH), "target_exists": os.path.exists(SOCKET_PATH)}
     for stream in ("stdout", "stderr"):
         try:
@@ -1184,6 +1306,10 @@ launch.extend(["--env", f"CMUX_NEXT_SOCKET_PATH={SOCKET_PATH}"])
 # instance.lock); a second launch hands off to the copy already running on the Mac and exits before it binds
 # this socket, so `app identify` never reached it (kinds run 45821171663, job 139987363954). Opt out, as a test run.
 launch.extend(["--env", "CMUX_NEXT_ALLOW_SECOND_INSTANCE=1"])
+# Never the runner account's Chief: its home and ~/.acpmux would start the account's Chief turns on a CI Mac
+# (app_launch_env.own_chief_args).
+CHIEF_HOME = scratch_chief_home()
+launch.extend(own_chief_args(CHIEF_HOME))
 # A Codex chat starts only on a Cloud-serving Codex connection ("No Cloud connection serves codex yet", runs
 # 45999014551 and 46040021553). Import the agent account's Codex login as a chatgpt-plan connection into a fresh
 # acpmux home before the launch, and run the app (and this proof's CLI calls) on that home.

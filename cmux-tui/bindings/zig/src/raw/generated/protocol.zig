@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b";
+pub const ir_sha256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -1551,11 +1551,21 @@ pub const ListAgentsResult = struct {
     agents: []const AgentRecord,
 };
 
+pub const ListPersonalKnown = struct {
+    personal_revision: wire.Field(u64) = .absent,
+    registry_id: wire.Field([]const u8) = .absent,
+};
+
 pub const ListTerminalsResult = struct {
     generation: []const u8,
     registry_id: []const u8,
     terminal_revision: u64,
     terminals: []const TerminalRecord,
+};
+
+pub const ListWorkspacesHave = struct {
+    digests: []const u8,
+    ids: []const Id,
 };
 
 pub const ListWorkspacesKnown = struct {
@@ -2111,6 +2121,7 @@ pub const ResolveTerminalResult = struct {
     screen_id: ?[]const u8 = null,
     surface: wire.Nullable(Id),
     tab_id: ?[]const u8 = null,
+    tabs: ?[]const []const u8 = null,
     terminal_id: []const u8,
     terminal_incarnation: wire.Nullable([]const u8),
     terminal_resource_id: ?[]const u8 = null,
@@ -2122,6 +2133,7 @@ pub const ResolveTerminalResult = struct {
         "pane_id",
         "screen_id",
         "tab_id",
+        "tabs",
         "terminal_resource_id",
         "workspace_id",
     };
@@ -3901,6 +3913,7 @@ pub const Tree = struct {
     generation: ?[]const u8 = null,
     /// The sidebar workspace groups.
     groups: ?[]const WorkspaceGroup = null,
+    held: ?bool = null,
     /// How many lines the connection had written when the tree was read: a later line may carry a change the tree lacks.
     lines_written_before_read: ?u64 = null,
     next: ?u64 = null,
@@ -3909,6 +3922,8 @@ pub const Tree = struct {
     pane_revision: ?u64 = null,
     registry_id: ?[]const u8 = null,
     removed: ?[]const Id = null,
+    renumbered: ?[]const []const Id = null,
+    renumbered_h: ?[]const u8 = null,
     seq: ?u64 = null,
     since_stale: ?bool = null,
     snapshot: ?[]const u8 = null,
@@ -3927,6 +3942,7 @@ pub const Tree = struct {
         "epoch",
         "generation",
         "groups",
+        "held",
         "lines_written_before_read",
         "next",
         "order",
@@ -3934,6 +3950,8 @@ pub const Tree = struct {
         "pane_revision",
         "registry_id",
         "removed",
+        "renumbered",
+        "renumbered_h",
         "seq",
         "since_stale",
         "snapshot",
@@ -4025,6 +4043,8 @@ pub const Workspace = struct {
     color: wire.Field([]const u8) = .absent,
     /// The sidebar group the workspace is in.
     group: wire.Field([]const u8) = .absent,
+    /// The row's digest, for a connection that declared list-workspaces-row-digest-v1: sent back in have.
+    h: ?[]const u8 = null,
     /// The workspace icon.
     icon: wire.Field([]const u8) = .absent,
     id: Id,
@@ -4033,6 +4053,8 @@ pub const Workspace = struct {
     key: ?[]const u8 = null,
     /// What the workspace is.
     kind: ?WorkspaceKind = null,
+    /// workspace-label-v1: the name the workspace's sidebar row shows, as the frontend drawing it published it (set-workspace-label). In memory only.
+    label: wire.Field([]const u8) = .absent,
     /// The person marked the workspace unread.
     marked_unread: ?bool = null,
     name: []const u8,
@@ -4054,6 +4076,7 @@ pub const Workspace = struct {
     unread_count: ?u64 = null,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "h",
         "keep_awake",
         "key",
         "kind",
@@ -4196,6 +4219,59 @@ pub fn addTabsToTabGroup(client: anytype, request: AddTabsToTabGroupRequest) !wi
             .authority = "control",
             .since = 12,
             .capability = "tab-groups-v1",
+        },
+        request,
+    );
+}
+
+pub const ApiDescribeRequest = struct {
+    method: []const u8,
+};
+
+pub const ApiDescribeResult = JsonValue;
+
+pub fn apiDescribe(client: anytype, request: ApiDescribeRequest) !wire.Decoded(ApiDescribeResult) {
+    return client.callTyped(
+        ApiDescribeResult,
+        .{
+            .name = "api-describe",
+            .authority = "control",
+            .since = 12,
+            .capability = "api-describe-v1",
+        },
+        request,
+    );
+}
+
+pub const ApiListRequest = struct {};
+
+pub const ApiListResult = JsonValue;
+
+pub fn apiList(client: anytype, request: ApiListRequest) !wire.Decoded(ApiListResult) {
+    return client.callTyped(
+        ApiListResult,
+        .{
+            .name = "api-list",
+            .authority = "control",
+            .since = 12,
+            .capability = "api-list-v1",
+        },
+        request,
+    );
+}
+
+pub const ApiLlmsRequest = struct {};
+
+pub const ApiLlmsResult = JsonValue;
+
+pub fn apiLlms(client: anytype, request: ApiLlmsRequest) !wire.Decoded(ApiLlmsResult) {
+    return client.callTyped(
+        ApiLlmsResult,
+        .{
+            .name = "api-llms",
+            .authority = "control",
+            .since = 12,
+            .capability = "api-list-v1",
         },
         request,
     );
@@ -5028,7 +5104,8 @@ pub const CloseTerminalRequest = struct {
     expected_revision: wire.Field(u64) = .absent,
     mutation_id: wire.Field([]const u8) = .absent,
     origin: wire.Field([]const u8) = .absent,
-    terminal_id: []const u8,
+    tab: wire.Field([]const u8) = .absent,
+    terminal_id: wire.Field([]const u8) = .absent,
     terminal_incarnation: wire.Field([]const u8) = .absent,
 };
 
@@ -5040,6 +5117,9 @@ pub fn closeTerminal(client: anytype, request: CloseTerminalRequest) !wire.Decod
             .authority = "control",
             .since = 9,
             .capability = null,
+            .fields = &.{
+                .{ .name = "tab", .since = 12, .capability = "terminal-by-tab-v1" },
+            },
         },
         request,
     );
@@ -6961,6 +7041,23 @@ pub fn deleteWorkspaceGroup(client: anytype, request: DeleteWorkspaceGroupReques
     );
 }
 
+pub const DescribeApiRequest = struct {};
+
+pub const DescribeApiResult = JsonValue;
+
+pub fn describeApi(client: anytype, request: DescribeApiRequest) !wire.Decoded(DescribeApiResult) {
+    return client.callTyped(
+        DescribeApiResult,
+        .{
+            .name = "describe-api",
+            .authority = "control",
+            .since = 12,
+            .capability = "api-describe-v1",
+        },
+        request,
+    );
+}
+
 pub const DetachAttachedViewRequest = struct {
     lease: wire.Field([]const u8) = .absent,
     surface: Id,
@@ -7699,7 +7796,9 @@ pub fn listNotifications(client: anytype, request: ListNotificationsRequest) !wi
     );
 }
 
-pub const ListPersonalRequest = struct {};
+pub const ListPersonalRequest = struct {
+    known: wire.Field(ListPersonalKnown) = .absent,
+};
 
 pub const ListPersonalResult = JsonValue;
 
@@ -7711,6 +7810,9 @@ pub fn listPersonal(client: anytype, request: ListPersonalRequest) !wire.Decoded
             .authority = "control",
             .since = 12,
             .capability = "profiles-v1",
+            .fields = &.{
+                .{ .name = "known", .since = 12, .capability = "list-personal-known-v1" },
+            },
         },
         request,
     );
@@ -7825,6 +7927,7 @@ pub fn listWorkspaceGroups(client: anytype, request: ListWorkspaceGroupsRequest)
 
 pub const ListWorkspacesRequest = struct {
     after: wire.Field(u64) = .absent,
+    have: wire.Field(ListWorkspacesHave) = .absent,
     known: wire.Field(ListWorkspacesKnown) = .absent,
     limit: wire.Field(u64) = .absent,
     since: wire.Field(ListWorkspacesSince) = .absent,
@@ -7843,6 +7946,7 @@ pub fn listWorkspaces(client: anytype, request: ListWorkspacesRequest) !wire.Dec
             .capability = null,
             .fields = &.{
                 .{ .name = "after", .since = 12, .capability = "list-workspaces-page-v1" },
+                .{ .name = "have", .since = 12, .capability = "list-workspaces-have-v1" },
                 .{ .name = "known", .since = 12, .capability = "list-workspaces-known-v1" },
                 .{ .name = "limit", .since = 12, .capability = "list-workspaces-limit-v1" },
                 .{ .name = "since", .since = null, .capability = "workspace-list-delta-v1" },
@@ -9776,7 +9880,8 @@ pub fn resizeSurface(client: anytype, request: ResizeSurfaceRequest) !wire.Decod
 }
 
 pub const ResolveTerminalRequest = struct {
-    terminal_id: []const u8,
+    tab: wire.Field([]const u8) = .absent,
+    terminal_id: wire.Field([]const u8) = .absent,
 };
 
 pub fn resolveTerminal(client: anytype, request: ResolveTerminalRequest) !wire.Decoded(ResolveTerminalResult) {
@@ -9787,6 +9892,9 @@ pub fn resolveTerminal(client: anytype, request: ResolveTerminalRequest) !wire.D
             .authority = "control",
             .since = 9,
             .capability = null,
+            .fields = &.{
+                .{ .name = "tab", .since = 12, .capability = "terminal-by-tab-v1" },
+            },
         },
         request,
     );
@@ -9970,7 +10078,7 @@ pub const SendRequest = struct {
     expect_agent: wire.Field(SendExpectAgent) = .absent,
     expect_foreground: wire.Field([]const u8) = .absent,
     flow: wire.Field(u64) = .absent,
-    key: wire.Field([]const u8) = .absent,
+    input_id: wire.Field([]const u8) = .absent,
     paste: ?bool = null,
     submit: ?bool = null,
     surface: wire.Field(Id) = .absent,
@@ -9984,9 +10092,11 @@ pub const SendRequest = struct {
 };
 
 pub const SendResult = struct {
+    duplicate: ?bool = null,
     queued: ?bool = null,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "duplicate",
         "queued",
     };
 };
@@ -10002,7 +10112,7 @@ pub fn send(client: anytype, request: SendRequest) !wire.Decoded(SendResult) {
             .fields = &.{
                 .{ .name = "expect_agent", .since = null, .capability = "send-expect-agent-v1" },
                 .{ .name = "expect_foreground", .since = null, .capability = "send-expect-foreground-v1" },
-                .{ .name = "key", .since = null, .capability = "send-key-v1" },
+                .{ .name = "input_id", .since = null, .capability = "send-input-id-v1" },
                 .{ .name = "paste", .since = 7, .capability = null },
                 .{ .name = "submit", .since = null, .capability = "send-expect-agent-v1" },
                 .{ .name = "terminal_id", .since = null, .capability = "terminal-input-while-creating-v1" },
@@ -10706,6 +10816,27 @@ pub fn setWindowTitle(client: anytype, request: SetWindowTitleRequest) !wire.Dec
             .authority = "control",
             .since = 6,
             .capability = null,
+        },
+        request,
+    );
+}
+
+pub const SetWorkspaceLabelRequest = struct {
+    key: wire.Field([]const u8) = .absent,
+    label: wire.Field([]const u8) = .absent,
+    workspace: wire.Field(Id) = .absent,
+};
+
+pub const SetWorkspaceLabelResult = JsonValue;
+
+pub fn setWorkspaceLabel(client: anytype, request: SetWorkspaceLabelRequest) !wire.Decoded(SetWorkspaceLabelResult) {
+    return client.callTyped(
+        SetWorkspaceLabelResult,
+        .{
+            .name = "set-workspace-label",
+            .authority = "control",
+            .since = 12,
+            .capability = "workspace-label-v1",
         },
         request,
     );
@@ -12559,6 +12690,15 @@ pub const ParticipantAvatarChangedEvent = struct {
 pub const PersonalChangedEvent = struct {
     event: []const u8,
     personal_revision: u64,
+    pins: ?JsonValue = null,
+    previous_revision: ?u64 = null,
+    workspaces: ?JsonValue = null,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "pins",
+        "previous_revision",
+        "workspaces",
+    };
 };
 
 pub const PhoneOpenLinkEvent = struct {
@@ -12728,6 +12868,13 @@ pub const SettingsChangedEvent = struct {
     keys: []const []const u8,
     origin: SettingsChangedEventOrigin,
     revision: u64,
+};
+
+pub const SidebarDocChangedEvent = struct {
+    changes: []const JsonValue,
+    event: []const u8,
+    previous_revision: []const u8,
+    revision: []const u8,
 };
 
 pub const SizeStateEvent = struct {
@@ -13077,6 +13224,7 @@ pub const Event = union(enum) {
     scroll_changed: ScrollChangedEvent,
     selection_changed: SelectionChangedEvent,
     settings_changed: SettingsChangedEvent,
+    sidebar_doc_changed: SidebarDocChangedEvent,
     size_state: SizeStateEvent,
     stash_changed: StashChangedEvent,
     status: StatusEvent,
@@ -13184,6 +13332,7 @@ pub fn eventWireName(event: Event) []const u8 {
         .scroll_changed => "scroll-changed",
         .selection_changed => "selection-changed",
         .settings_changed => "settings-changed",
+        .sidebar_doc_changed => "sidebar-doc-changed",
         .size_state => "size-state",
         .stash_changed => "stash-changed",
         .status => "status",
@@ -13529,6 +13678,10 @@ pub fn decodeEvent(allocator: std.mem.Allocator, value: wire.Value) !DecodedEven
         const decoded = try wire.decodeLeaky(SettingsChangedEvent, arena.allocator(), value);
         return .{ .arena = arena, .value = .{ .settings_changed = decoded } };
     }
+    if (std.mem.eql(u8, name, "sidebar-doc-changed")) {
+        const decoded = try wire.decodeLeaky(SidebarDocChangedEvent, arena.allocator(), value);
+        return .{ .arena = arena, .value = .{ .sidebar_doc_changed = decoded } };
+    }
     if (std.mem.eql(u8, name, "size-state")) {
         const decoded = try wire.decodeLeaky(SizeStateEvent, arena.allocator(), value);
         return .{ .arena = arena, .value = .{ .size_state = decoded } };
@@ -13662,11 +13815,14 @@ pub const CommandDescriptor = struct {
     stream: ?[]const u8,
 };
 
-pub const command_count: usize = 319;
+pub const command_count: usize = 324;
 pub const commands = [_]CommandDescriptor{
     .{ .name = "ack-tab-notifications", .authority = "control", .since = 12, .capability = "notification-ack-v1", .stream = null },
     .{ .name = "add-screens-to-screen-group", .authority = "control", .since = 12, .capability = "screen-groups-v1", .stream = null },
     .{ .name = "add-tabs-to-tab-group", .authority = "control", .since = 12, .capability = "tab-groups-v1", .stream = null },
+    .{ .name = "api-describe", .authority = "control", .since = 12, .capability = "api-describe-v1", .stream = null },
+    .{ .name = "api-list", .authority = "control", .since = 12, .capability = "api-list-v1", .stream = null },
+    .{ .name = "api-llms", .authority = "control", .since = 12, .capability = "api-list-v1", .stream = null },
     .{ .name = "apply-layout", .authority = "control", .since = 6, .capability = null, .stream = null },
     .{ .name = "attach-surface", .authority = "frontend", .since = 5, .capability = null, .stream = "attach" },
     .{ .name = "bind-conversation-tab-session", .authority = "control", .since = 12, .capability = "agent-session-tabs-v1", .stream = null },
@@ -13776,6 +13932,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "delete-saved-tab-group", .authority = "control", .since = 12, .capability = "saved-tab-groups-v1", .stream = null },
     .{ .name = "delete-terminal-commands", .authority = "local-admin", .since = 12, .capability = "terminal-command-history-v1", .stream = null },
     .{ .name = "delete-workspace-group", .authority = "control", .since = 12, .capability = "workspace-groups-v1", .stream = null },
+    .{ .name = "describe-api", .authority = "control", .since = 12, .capability = "api-describe-v1", .stream = null },
     .{ .name = "detach-attached-view", .authority = "frontend", .since = 10, .capability = "view-attachment-detach-v1", .stream = null },
     .{ .name = "detach-client", .authority = "control", .since = 6, .capability = null, .stream = null },
     .{ .name = "device-setup", .authority = "local-admin", .since = 12, .capability = "device-setup-v1", .stream = null },
@@ -13936,6 +14093,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "set-terminal-tail-pin", .authority = "control", .since = 12, .capability = "terminal-tail-pin-v1", .stream = null },
     .{ .name = "set-viewport-pane-width", .authority = "control", .since = 9, .capability = "viewport-column-resize-v1", .stream = null },
     .{ .name = "set-window-title", .authority = "control", .since = 6, .capability = null, .stream = null },
+    .{ .name = "set-workspace-label", .authority = "control", .since = 12, .capability = "workspace-label-v1", .stream = null },
     .{ .name = "set-workspace-metadata", .authority = "control", .since = 12, .capability = "workspace-metadata-v1", .stream = null },
     .{ .name = "shell-read", .authority = "control", .since = 12, .capability = "shell-runs-v1", .stream = null },
     .{ .name = "shell-run", .authority = "control", .since = 12, .capability = "shell-runs-v1", .stream = null },
@@ -14067,35 +14225,36 @@ const event_streams_71 = [_][]const u8{"subscribe-deltas"};
 const event_streams_72 = [_][]const u8{ "subscribe", "attach-byte", "attach-render", "attach-browser" };
 const event_streams_73 = [_][]const u8{"subscribe-deltas"};
 const event_streams_74 = [_][]const u8{"subscribe"};
-const event_streams_75 = [_][]const u8{ "subscribe", "attach-byte", "attach-render" };
-const event_streams_76 = [_][]const u8{"subscribe"};
+const event_streams_75 = [_][]const u8{"subscribe"};
+const event_streams_76 = [_][]const u8{ "subscribe", "attach-byte", "attach-render" };
 const event_streams_77 = [_][]const u8{"subscribe"};
 const event_streams_78 = [_][]const u8{"subscribe"};
 const event_streams_79 = [_][]const u8{"subscribe"};
 const event_streams_80 = [_][]const u8{"subscribe"};
 const event_streams_81 = [_][]const u8{"subscribe"};
-const event_streams_82 = [_][]const u8{"subscribe-deltas"};
+const event_streams_82 = [_][]const u8{"subscribe"};
 const event_streams_83 = [_][]const u8{"subscribe-deltas"};
 const event_streams_84 = [_][]const u8{"subscribe-deltas"};
 const event_streams_85 = [_][]const u8{"subscribe-deltas"};
-const event_streams_86 = [_][]const u8{"control"};
+const event_streams_86 = [_][]const u8{"subscribe-deltas"};
 const event_streams_87 = [_][]const u8{"control"};
 const event_streams_88 = [_][]const u8{"control"};
-const event_streams_89 = [_][]const u8{"subscribe"};
+const event_streams_89 = [_][]const u8{"control"};
 const event_streams_90 = [_][]const u8{"subscribe"};
 const event_streams_91 = [_][]const u8{"subscribe"};
 const event_streams_92 = [_][]const u8{"subscribe"};
-const event_streams_93 = [_][]const u8{"control"};
-const event_streams_94 = [_][]const u8{"attach-byte"};
-const event_streams_95 = [_][]const u8{"subscribe"};
-const event_streams_96 = [_][]const u8{"subscribe-deltas"};
+const event_streams_93 = [_][]const u8{"subscribe"};
+const event_streams_94 = [_][]const u8{"control"};
+const event_streams_95 = [_][]const u8{"attach-byte"};
+const event_streams_96 = [_][]const u8{"subscribe"};
 const event_streams_97 = [_][]const u8{"subscribe-deltas"};
 const event_streams_98 = [_][]const u8{"subscribe-deltas"};
 const event_streams_99 = [_][]const u8{"subscribe-deltas"};
 const event_streams_100 = [_][]const u8{"subscribe-deltas"};
 const event_streams_101 = [_][]const u8{"subscribe-deltas"};
+const event_streams_102 = [_][]const u8{"subscribe-deltas"};
 
-pub const event_count: usize = 102;
+pub const event_count: usize = 103;
 pub const events = [_]EventDescriptor{
     .{ .name = "activity-changed", .since = 12, .capability = "vm-activity-v1", .streams = &event_streams_0 },
     .{ .name = "agent-changed", .since = 11, .capability = null, .streams = &event_streams_1 },
@@ -14172,31 +14331,32 @@ pub const events = [_]EventDescriptor{
     .{ .name = "scroll-changed", .since = 6, .capability = null, .streams = &event_streams_72 },
     .{ .name = "selection-changed", .since = 12, .capability = "tree-selection-deltas-v1", .streams = &event_streams_73 },
     .{ .name = "settings-changed", .since = 12, .capability = "settings-v1", .streams = &event_streams_74 },
-    .{ .name = "size-state", .since = 12, .capability = "shared-sizing-v1", .streams = &event_streams_75 },
-    .{ .name = "stash-changed", .since = 12, .capability = "stash-v1", .streams = &event_streams_76 },
-    .{ .name = "status", .since = 5, .capability = null, .streams = &event_streams_77 },
-    .{ .name = "surface-exited", .since = 5, .capability = null, .streams = &event_streams_78 },
-    .{ .name = "surface-output", .since = 5, .capability = null, .streams = &event_streams_79 },
-    .{ .name = "surface-resize-failed", .since = 7, .capability = null, .streams = &event_streams_80 },
-    .{ .name = "surface-resized", .since = 5, .capability = null, .streams = &event_streams_81 },
-    .{ .name = "tab-added", .since = 7, .capability = null, .streams = &event_streams_82 },
-    .{ .name = "tab-changed", .since = 12, .capability = "tab-metadata-v1", .streams = &event_streams_83 },
-    .{ .name = "tab-closed", .since = 7, .capability = null, .streams = &event_streams_84 },
-    .{ .name = "tab-renamed", .since = 7, .capability = null, .streams = &event_streams_85 },
-    .{ .name = "terminal-clipboard-read", .since = 12, .capability = "terminal-clipboard-read-v1", .streams = &event_streams_86 },
-    .{ .name = "terminal-clipboard-read-cancelled", .since = 12, .capability = "terminal-clipboard-read-v1", .streams = &event_streams_87 },
-    .{ .name = "terminal-input-unclaimed", .since = 12, .capability = "terminal-input-while-creating-v1", .streams = &event_streams_88 },
-    .{ .name = "terminal-reaped", .since = 12, .capability = "terminal-reap-v1", .streams = &event_streams_89 },
-    .{ .name = "terminal-registry-changed", .since = 9, .capability = null, .streams = &event_streams_90 },
-    .{ .name = "title-changed", .since = 5, .capability = null, .streams = &event_streams_91 },
-    .{ .name = "tree-changed", .since = 5, .capability = null, .streams = &event_streams_92 },
-    .{ .name = "url-open", .since = 12, .capability = null, .streams = &event_streams_93 },
-    .{ .name = "vt-state", .since = 5, .capability = null, .streams = &event_streams_94 },
-    .{ .name = "window-title-requested", .since = 6, .capability = null, .streams = &event_streams_95 },
-    .{ .name = "workspace-added", .since = 7, .capability = null, .streams = &event_streams_96 },
-    .{ .name = "workspace-changed", .since = 12, .capability = "workspace-metadata-v1", .streams = &event_streams_97 },
-    .{ .name = "workspace-closed", .since = 7, .capability = null, .streams = &event_streams_98 },
-    .{ .name = "workspace-moved", .since = 7, .capability = null, .streams = &event_streams_99 },
-    .{ .name = "workspace-presentation-changed", .since = 12, .capability = "tree-selection-deltas-v1", .streams = &event_streams_100 },
-    .{ .name = "workspace-renamed", .since = 7, .capability = null, .streams = &event_streams_101 },
+    .{ .name = "sidebar-doc-changed", .since = 12, .capability = "sidebar-doc-deltas-v1", .streams = &event_streams_75 },
+    .{ .name = "size-state", .since = 12, .capability = "shared-sizing-v1", .streams = &event_streams_76 },
+    .{ .name = "stash-changed", .since = 12, .capability = "stash-v1", .streams = &event_streams_77 },
+    .{ .name = "status", .since = 5, .capability = null, .streams = &event_streams_78 },
+    .{ .name = "surface-exited", .since = 5, .capability = null, .streams = &event_streams_79 },
+    .{ .name = "surface-output", .since = 5, .capability = null, .streams = &event_streams_80 },
+    .{ .name = "surface-resize-failed", .since = 7, .capability = null, .streams = &event_streams_81 },
+    .{ .name = "surface-resized", .since = 5, .capability = null, .streams = &event_streams_82 },
+    .{ .name = "tab-added", .since = 7, .capability = null, .streams = &event_streams_83 },
+    .{ .name = "tab-changed", .since = 12, .capability = "tab-metadata-v1", .streams = &event_streams_84 },
+    .{ .name = "tab-closed", .since = 7, .capability = null, .streams = &event_streams_85 },
+    .{ .name = "tab-renamed", .since = 7, .capability = null, .streams = &event_streams_86 },
+    .{ .name = "terminal-clipboard-read", .since = 12, .capability = "terminal-clipboard-read-v1", .streams = &event_streams_87 },
+    .{ .name = "terminal-clipboard-read-cancelled", .since = 12, .capability = "terminal-clipboard-read-v1", .streams = &event_streams_88 },
+    .{ .name = "terminal-input-unclaimed", .since = 12, .capability = "terminal-input-while-creating-v1", .streams = &event_streams_89 },
+    .{ .name = "terminal-reaped", .since = 12, .capability = "terminal-reap-v1", .streams = &event_streams_90 },
+    .{ .name = "terminal-registry-changed", .since = 9, .capability = null, .streams = &event_streams_91 },
+    .{ .name = "title-changed", .since = 5, .capability = null, .streams = &event_streams_92 },
+    .{ .name = "tree-changed", .since = 5, .capability = null, .streams = &event_streams_93 },
+    .{ .name = "url-open", .since = 12, .capability = null, .streams = &event_streams_94 },
+    .{ .name = "vt-state", .since = 5, .capability = null, .streams = &event_streams_95 },
+    .{ .name = "window-title-requested", .since = 6, .capability = null, .streams = &event_streams_96 },
+    .{ .name = "workspace-added", .since = 7, .capability = null, .streams = &event_streams_97 },
+    .{ .name = "workspace-changed", .since = 12, .capability = "workspace-metadata-v1", .streams = &event_streams_98 },
+    .{ .name = "workspace-closed", .since = 7, .capability = null, .streams = &event_streams_99 },
+    .{ .name = "workspace-moved", .since = 7, .capability = null, .streams = &event_streams_100 },
+    .{ .name = "workspace-presentation-changed", .since = 12, .capability = "tree-selection-deltas-v1", .streams = &event_streams_101 },
+    .{ .name = "workspace-renamed", .since = 7, .capability = null, .streams = &event_streams_102 },
 };

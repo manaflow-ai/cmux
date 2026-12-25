@@ -38,7 +38,6 @@
     "agent-session/acpmux/changeIcons.tsx#SplitView",
     "agent-session/acpmux/changeIcons.tsx#Wrap",
     "agent-session/acpmux/changes/Counts.tsx#Counts",
-    "agent-session/acpmux/chips/FileKindIcon.tsx#FileKindIcon",
     "agent-session/acpmux/chips/LinkChips.tsx#ForeignFileRef",
     "agent-session/acpmux/chips/LinkChips.tsx#SiblingFileChip",
     "agent-session/acpmux/composer/DropOverlay.tsx#DropOverlay",

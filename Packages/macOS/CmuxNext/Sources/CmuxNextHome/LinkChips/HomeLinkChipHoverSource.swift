@@ -1,6 +1,6 @@
 public import AppKit
 public import CmuxNextDesign
-public import MessagesLabHome
+import MessagesLabHome
 
 /// The Home transcript's side of the app's hover cards (`HoverCardCoordinator`) for link chips:
 /// it hit-tests chips (``MessagesLabHomeView/linkChip(atScreenPoint:)``), names each by its URL,

@@ -84,6 +84,18 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// against 154 and 478 MB without it (chat-pages-memory, 3 runs a side). Leo, 2026-11-12: a god chat shows
     /// "no perceivable difference" from a small one (within 1.2x).
     static let youngGeneration = "js-flags=--min-semi-space-size=32"
+
+    /// Chromium's own spare renderer is off: cmux keeps its own spares. `CEFShim` merges every
+    /// `disable-features=` entry into one list (`CEFShim/src/command_line_switches.h`).
+    static let spareRendererOff = "disable-features=SpareRendererForSitePerProcess"
+    /// Background services cmux does not use, which wake and write to the profile at idle. Component updates
+    /// stay on: they deliver the CRLSet and the Certificate Transparency log list, and Chromium stops
+    /// enforcing CT once that list is 10 weeks old (docs: chrome-parity, Component Updater row).
+    static let idleDiskWriteOffSwitches = [
+        "disable-domain-reliability", "disable-sync",
+        "disable-default-apps", "no-pings", "metrics-recording-only",
+        "disable-features=OptimizationHints,OptimizationGuideModelDownloading,OptimizationGuideOnDeviceModel,MediaRouter,DialMediaRouteProvider,AutofillServerCommunication,InterestFeedContentSuggestions,LiveCaption,GlobalMediaControls,HardwareMediaKeyHandling,BackgroundTracing",
+    ]
     /// Chromium keeps every histogram's counts in a memory-mapped file under the profile
     /// (`BrowserMetrics/*.pma`, PersistentHistograms with its default MappedFile storage), so a
     /// histogram add on Chromium's UI thread, which is the app's main thread, is a store into a
@@ -155,6 +167,8 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         // and uploads no UMA; the fork (cef#80) runs neither with this switch. Older forks ignore it.
         result.append(Self.noPerformanceDetection)
         result.append(Self.youngGeneration)
+        result.append(Self.spareRendererOff)
+        result.append(contentsOf: Self.idleDiskWriteOffSwitches)
         // A page draws when it has a frame, not when the display asks (`CEFFramePacing`): off by
         // default, since it also lets an animating page draw frames the display never shows.
         if noFrameRateLimit { result.append(contentsOf: CEFFramePacing.switches) }
@@ -364,6 +378,15 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         #else
         var extra: [String] = []
         #endif
+        // An agent's or a test's copy that no person looks at (a parked side copy, a background DEV try) draws its
+        // windows anyway: Chromium otherwise draws nothing in a background window, so a popover opened there stays
+        // invisible to window shots (2026-12-09: the native top right buttons' popovers read as "not drawn" on a
+        // background DEV build and drew in front). Only development and side bundles read it; the person's app
+        // never does. Release side copies too: `cmux app try` copies the NIGHTLY.
+        if dev || bundle.split(separator: ".").contains(where: { $0.hasPrefix("side-") }),
+           environment[Self.unthrottleBackgroundKey] == "1" {
+            extra += Self.backgroundUnthrottleSwitches.filter { !extra.contains($0) }
+        }
         // meet-browser.sh runs the published app in a disposable side bundle. CEF initializes
         // with empty argv, so translate the harness request into its two browser-process switches.
         if bundle.split(separator: ".").last?.hasPrefix("side-meetbrowser-") == true,
@@ -386,6 +409,16 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
             inTreePages: inTreePages
         )
     }
+
+    /// Set by agent and test launchers (side-instance.sh launch, dev-build-try) for a copy no person looks at.
+    static let unthrottleBackgroundKey = "CMUX_NEXT_CEF_UNTHROTTLE_BACKGROUND"
+
+    /// Chromium's background throttles, off so a background window still draws its frames.
+    static let backgroundUnthrottleSwitches = [
+        "disable-background-timer-throttling",
+        "disable-renderer-backgrounding",
+        "disable-backgrounding-occluded-windows",
+    ]
 
     static func extraSwitches(_ value: String?) -> [String] {
         (value ?? "")

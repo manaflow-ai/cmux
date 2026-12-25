@@ -13,4 +13,12 @@ nonisolated extension WebTheme {
     /// and the root's background color stays clear: the same pixels, and no opaque root color for the
     /// document to report.
     public static let seeThroughPageScript = "window.cmuxSeeThroughPage = true;"
+
+    /// Applies this theme, installing ``bootstrapScript`` first when document-start missed it (or a
+    /// page fallback stubbed `window.cmuxTheme` before it ran). Pass `seeThrough: true` on Chromium
+    /// pages so a healed root paints a `linear-gradient(...)` layer instead of an opaque root color.
+    public func ensureAndApplyScript(seeThrough: Bool = false) -> String {
+        let prefix = seeThrough ? "\(Self.seeThroughPageScript)\n" : ""
+        return "if (!(window.cmuxTheme && window.cmuxTheme.bootstrapped)) {\n\(prefix)\(Self.bootstrapScript)\n}\n\(applyScript)"
+    }
 }

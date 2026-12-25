@@ -9,6 +9,8 @@
 # continues the same accepted candidate (no older one is published).
 # This job holds notarization secrets, so it runs no bundle code:
 # verify-recovered-nightly-next statically verifies the continued DMG (#21024).
+# RFD 0217: it holds no GitHub token either. find-nightly-next-recovery stages each candidate under
+# recovery/<run id>/ (download, manifest, lineage); CANDIDATES is its staged list, in the finder's order.
 set -euo pipefail
 feeds=()
 for appcast in appcast.xml appcast-arm64.xml appcast-x86_64.xml; do
@@ -19,8 +21,9 @@ newer_stapled_pending=false
 while IFS=$'\t' read -r run_id artifact; do
   dir="recovery/$run_id"
   echo "::group::run $run_id ($artifact)"
-  if ! gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$artifact" --dir "$dir"; then
-    echo "::notice::run $run_id: could not download $artifact; skipping"
+  # find-nightly-next-recovery downloaded it and checked its lineage (recover-stage-pending.sh): no gh call here.
+  if [ ! -d "$dir" ]; then
+    echo "::notice::run $run_id: $artifact was not staged; skipping"
     echo "::endgroup::"; continue
   fi
   if ! python3 scripts/ci/find-nightly-next-recovery.py check-manifest \
@@ -31,10 +34,6 @@ while IFS=$'\t' read -r run_id artifact; do
   fi
   # shellcheck disable=SC1090
   source "$dir/manifest.env"
-  if ! verdict="$(bash scripts/ci/nightly-next-recovery-lineage.sh "$GITHUB_REPOSITORY" "$CHANNEL_RELEASE_TAG" "$BUILD_SHA" </dev/null)"; then
-    echo "::notice title=Recovery refused::run $run_id: build $BUILD: $verdict; skipping"
-    echo "::endgroup::"; continue
-  fi
   if ! python3 scripts/ci/nightly_version.py check-build --build "$BUILD" ${feeds[@]+"${feeds[@]}"}; then
     echo "::notice::run $run_id: build $BUILD is no longer above both feeds; skipping"
     echo "::endgroup::"; continue

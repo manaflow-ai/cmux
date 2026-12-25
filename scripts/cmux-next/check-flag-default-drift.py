@@ -17,10 +17,12 @@ Usage: check-flag-default-drift.py [ROOT]   (exit 1 and one line per mismatch)
 """
 from __future__ import annotations
 
+import multiprocessing
 import os
 import re
 import subprocess
 import sys
+import threading
 
 EXTS = (".swift", ".rs")
 NAME = r"[A-Z][A-Z0-9_]{5,}"
@@ -43,6 +45,30 @@ CLAIM = {
                       r"=1 turns (?:it |\w+ )?on", re.I),
 }
 COMMENT = re.compile(r"^\s*(?://|#|\*|/\*)")
+NAME_RE = re.compile(NAME)
+IDENT_SPLIT = re.compile(r"[.:]")
+
+
+def _active_reads(text: str) -> list[tuple[str, re.Pattern[str]]]:
+    """Return the READS entries that can possibly match in `text` (lossless whole-text pre-filter)."""
+    has_eq = "==" in text
+    has_ne = "!=" in text
+    if not has_eq and not has_ne:
+        return []
+    has_bracket = "]" in text
+    has_var = "var" in text
+    active: list[tuple[str, re.Pattern[str]]] = []
+    if has_eq:
+        if has_bracket and ('"1"' in text or '"true"' in text or '"yes"' in text) and READS[0][1].search(text):
+            active.append(READS[0])
+        if has_var and ('"1"' in text or '"true"' in text) and READS[1][1].search(text):
+            active.append(READS[1])
+    if has_ne:
+        if has_bracket and ('"0"' in text or '"false"' in text or '"no"' in text) and READS[2][1].search(text):
+            active.append(READS[2])
+        if has_var and ('"0"' in text or '"false"' in text) and READS[3][1].search(text):
+            active.append(READS[3])
+    return active
 
 
 def comments(lines: list[str], index: int, before: int = 6) -> str:
@@ -58,9 +84,13 @@ def comments(lines: list[str], index: int, before: int = 6) -> str:
 
 def named_claims(text: str, names: set[str]) -> list[tuple[str, str, int]]:
     """(name, on|off, 0-based line) for each line that states a switch's default by its name (pure)."""
+    if not names or ("=0" not in text and "=1" not in text):
+        return []
     out = []
     for i, line in enumerate(text.split("\n")):
-        for name in set(re.findall(NAME, line)) & names:
+        if "=0" not in line and "=1" not in line:
+            continue
+        for name in set(NAME_RE.findall(line)) & names:
             n = re.escape(name)
             if re.search(rf"(?:on|enabled|runs) unless `?{n}=0|{n}=0`? (?:turns|switches|keeps) (?:it |\w+ )?off", line, re.I):
                 out.append((name, "on", i))
@@ -70,18 +100,45 @@ def named_claims(text: str, names: set[str]) -> list[tuple[str, str, int]]:
     return out
 
 
+def _scan_code(path: str, text: str) -> tuple[list[str], dict[str, set[str]]]:
+    """Single-pass extraction of mismatches and code defaults for one file."""
+    active = _active_reads(text)
+    if not active:
+        return [], {}
+    lines = text.split("\n")
+    consts: dict[str, tuple[str, int]] = {}
+    if '"' in text and ("let " in text or "const " in text or "static " in text):
+        for i, line in enumerate(lines):
+            if '"' in line:
+                for m in CONST.finditer(line):
+                    consts[m.group(1)] = (m.group(2), i)
+    found: list[str] = []
+    defaults: dict[str, set[str]] = {}
+    for i, line in enumerate(lines):
+        if "==" not in line and "!=" not in line:
+            continue
+        for default, pattern in active:
+            for m in pattern.finditer(line):
+                name, where = m.group("lit"), [i]
+                if not name:
+                    ident = IDENT_SPLIT.split(m.group("id") or "")[-1]
+                    if ident not in consts:
+                        continue
+                    name, at = consts[ident]
+                    where.append(at)
+                defaults.setdefault(name, set()).add(default)
+                other = "on" if default == "off" else "off"
+                said = " ".join(comments(lines, w) for w in where)
+                # A comment that names the switch with =0/=1 only counts when it names this switch.
+                if CLAIM[other].search(said) and not CLAIM[default].search(said):
+                    found.append(f"{path}:{i + 1}: {name} is {default} when unset in the code, but its comment says "
+                                 f"{other} by default")
+    return found, defaults
+
+
 def defaults_in(text: str) -> dict[str, set[str]]:
     """Each switch's default as the code reads it in one file (pure): name -> {"on", "off"}."""
-    lines = text.split("\n")
-    consts = {m.group(1): m.group(2) for line in lines for m in CONST.finditer(line)}
-    out: dict[str, set[str]] = {}
-    for line in lines:
-        for default, pattern in READS:
-            for m in pattern.finditer(line):
-                name = m.group("lit") or consts.get(re.split(r"[.:]", m.group("id") or "")[-1])
-                if name:
-                    out.setdefault(name, set()).add(default)
-    return out
+    return _scan_code("", text)[1]
 
 
 def check_named(defaults: dict[str, set[str]], docs: dict[str, str]) -> list[str]:
@@ -89,8 +146,11 @@ def check_named(defaults: dict[str, set[str]], docs: dict[str, str]) -> list[str
     reads both ways is left to check_text (two readers of one name)."""
     found = []
     single = {name: next(iter(d)) for name, d in defaults.items() if len(d) == 1}
+    if not single:
+        return found
+    single_names = set(single)
     for path, text in sorted(docs.items()):
-        for name, said, i in named_claims(text, set(single)):
+        for name, said, i in named_claims(text, single_names):
             if said != single[name]:
                 found.append(f"{path}:{i + 1}: says {name} is {said} by default, but the code reads it {single[name]} "
                              f"when unset")
@@ -99,53 +159,129 @@ def check_named(defaults: dict[str, set[str]], docs: dict[str, str]) -> list[str
 
 def check_text(path: str, text: str) -> list[str]:
     """Mismatches in one file (pure)."""
-    lines = text.split("\n")
-    consts = {}
-    for i, line in enumerate(lines):
-        for m in CONST.finditer(line):
-            consts[m.group(1)] = (m.group(2), i)
-    found = []
-    for i, line in enumerate(lines):
-        for default, pattern in READS:
-            for m in pattern.finditer(line):
-                name, where = m.group("lit"), [i]
-                if not name:
-                    ident = re.split(r"[.:]", m.group("id"))[-1]
-                    if ident not in consts:
-                        continue
-                    name, at = consts[ident]
-                    where.append(at)
-                other = "on" if default == "off" else "off"
-                said = " ".join(comments(lines, w) for w in where)
-                # A comment that names the switch with =0/=1 only counts when it names this switch.
-                if CLAIM[other].search(said) and not CLAIM[default].search(said):
-                    found.append(f"{path}:{i + 1}: {name} is {default} when unset in the code, but its comment says "
-                                 f"{other} by default")
+    return _scan_code(path, text)[0]
+
+
+_DRIFT_ROOT = ""
+
+
+def _scan_drift_chunk(
+    chunk: list[str],
+) -> tuple[list[str], dict[str, set[str]], list[tuple[str, list[tuple[int, str]]]]]:
+    root = _DRIFT_ROOT
+    found: list[str] = []
+    defaults: dict[str, set[str]] = {}
+    eq_docs: list[tuple[str, list[tuple[int, str]]]] = []
+    for rel in chunk:
+        try:
+            with open(os.path.join(root, rel), "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        has_eq_flag = b"=0" in raw or b"=1" in raw
+        has_code = (
+            rel.endswith(EXTS)
+            and (b"==" in raw or b"!=" in raw)
+            and (b'"0"' in raw or b'"1"' in raw or b'"true"' in raw or b'"false"' in raw)
+        )
+        if not has_eq_flag and not has_code:
+            continue
+        text = raw.decode("utf-8", "ignore")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        if has_eq_flag:
+            eq_lines = [(i, line) for i, line in enumerate(text.split("\n")) if "=0" in line or "=1" in line]
+            if eq_lines:
+                eq_docs.append((rel, eq_lines))
+        if has_code:
+            file_found, file_defaults = _scan_code(rel, text)
+            if file_found:
+                found.extend(file_found)
+            for name, d in file_defaults.items():
+                defaults.setdefault(name, set()).update(d)
+    return found, defaults, eq_docs
+
+
+def _check_named_lines(
+    defaults: dict[str, set[str]],
+    eq_docs: list[tuple[str, list[tuple[int, str]]]],
+) -> list[str]:
+    single = {name: next(iter(d)) for name, d in defaults.items() if len(d) == 1}
+    if not single:
+        return []
+    single_names = set(single)
+    on_res: dict[str, re.Pattern[str]] = {}
+    off_res: dict[str, re.Pattern[str]] = {}
+    found: list[str] = []
+    for path, eq_lines in eq_docs:
+        for i, line in eq_lines:
+            matched_names = set(NAME_RE.findall(line)) & single_names
+            if not matched_names:
+                continue
+            for name in sorted(matched_names):
+                on_re = on_res.get(name)
+                if on_re is None:
+                    n = re.escape(name)
+                    on_re = on_res[name] = re.compile(
+                        rf"(?:on|enabled|runs) unless `?{n}=0|{n}=0`? (?:turns|switches|keeps) (?:it |\w+ )?off",
+                        re.I,
+                    )
+                    off_res[name] = re.compile(
+                        rf"(?:off|disabled) unless `?{n}=1|{n}=1`? (?:turns|switches) (?:it |\w+ )?on|opt in with `?{n}=1",
+                        re.I,
+                    )
+                if on_re.search(line) and "on" != single[name]:
+                    found.append(f"{path}:{i + 1}: says {name} is on by default, but the code reads it {single[name]} "
+                                 f"when unset")
+                if off_res[name].search(line) and "off" != single[name]:
+                    found.append(f"{path}:{i + 1}: says {name} is off by default, but the code reads it {single[name]} "
+                                 f"when unset")
     return found
 
 
 def main(argv: list[str]) -> int:
+    global _DRIFT_ROOT
     root = argv[1] if len(argv) > 1 else os.getcwd()
-    files = subprocess.run(["git", "-C", root, "ls-files", "--", *[f"*{e}" for e in EXTS]],
-                           capture_output=True, text=True, check=True).stdout.split("\n")
-    docs_files = subprocess.run(["git", "-C", root, "ls-files", "--", "plans/*.json", "*.md", *[f"*{e}" for e in EXTS]],
-                                capture_output=True, text=True, check=True).stdout.split("\n")
-    found, defaults, texts = [], {}, {}
-    for rel in sorted(set(files) | set(docs_files)):
-        if not rel:
-            continue
-        try:
-            with open(os.path.join(root, rel), errors="ignore") as f:
-                text = f.read()
-        except OSError:
-            continue
-        if "=0" in text or "=1" in text:
-            texts[rel] = text
-        if rel.endswith(EXTS) and ('"0"' in text or '"1"' in text or '"true"' in text or '"false"' in text):
-            found += check_text(rel, text)
-            for name, d in defaults_in(text).items():
-                defaults.setdefault(name, set()).update(d)
-    found += check_named(defaults, texts)
+    listed = subprocess.run(
+        [
+            "git", "-c", "core.quotePath=false", "-C", root, "ls-files", "-z",
+            "--", "plans/*.json", "*.md", *[f"*{e}" for e in EXTS],
+        ],
+        capture_output=True, check=True, timeout=60,
+    )
+    tracked = sorted({p for p in listed.stdout.decode("utf-8", "surrogateescape").split("\0") if p})
+    found: list[str] = []
+    defaults: dict[str, set[str]] = {}
+    eq_docs: list[tuple[str, list[tuple[int, str]]]] = []
+
+    workers = min(os.cpu_count() or 1, 8)
+    _DRIFT_ROOT = root
+    try:
+        if (
+            len(tracked) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_drift_chunk", None) is _scan_drift_chunk
+        ):
+            chunk_size = max(64, (len(tracked) + workers * 4 - 1) // (workers * 4))
+            chunks = [tracked[i:i + chunk_size] for i in range(0, len(tracked), chunk_size)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_drift_chunk, chunks)
+            except (OSError, ValueError):
+                parts = [_scan_drift_chunk(tracked)]
+        else:
+            parts = [_scan_drift_chunk(tracked)]
+    finally:
+        _DRIFT_ROOT = ""
+
+    for p_found, p_defaults, p_docs in parts:
+        found.extend(p_found)
+        for name, d in p_defaults.items():
+            defaults.setdefault(name, set()).update(d)
+        eq_docs.extend(p_docs)
+    found += _check_named_lines(defaults, eq_docs)
     for line in found:
         print(line)
     if found:

@@ -22,6 +22,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 BUN_CACHE = "~/.bun/install/cache"
@@ -58,7 +65,7 @@ class BunCacheWarmDetector(unittest.TestCase):
     def test_every_pool_runner_bun_restore_skips_a_warm_cache(self) -> None:
         misses = {}
         for path in sorted(WORKFLOWS.glob("*.yml")):
-            bad = unguarded(yaml.safe_load(path.read_text()))
+            bad = unguarded(_safe_load_yaml(path.read_text()))
             if bad:
                 misses[path.name] = bad
         self.assertEqual(misses, {}, "add the bun-warm step (see cmux-next-compile-preflight.yml) and its guard")

@@ -140,4 +140,66 @@ import Testing
         await gc.check()
         #expect(!gc.hasMaintenanceScheduled)
     }
+
+    @Test func pageOpenedArmsPostLaunchQuietCheckAndPeriodicMaintenance() async {
+        let renderers = Renderers()
+        renderers.used = [4: 100 * Self.mb]
+        let gc = CEFPageRendererGC(
+            pages: { [Page(browser: 4, isCmuxPage: true, rendererClients: [6])] },
+            heapUsed: { renderers.used[$0] },
+            collect: { browser in
+                renderers.collected.append(browser)
+                renderers.used[browser] = 40 * Self.mb
+            },
+            quietDelay: .milliseconds(20),
+            maintenanceDelay: .seconds(10))
+        gc.pageOpened()
+        #expect(gc.hasQuietScheduled)
+        #expect(gc.stats["opens"] == 1)
+        // Wait for the post-launch quiet check to run and arm periodic maintenance.
+        for _ in 0..<50 where !gc.hasMaintenanceScheduled {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(renderers.collected.count >= 2)
+        #expect(gc.stats["quiet_checks", default: 0] >= 1)
+        #expect(gc.hasMaintenanceScheduled)
+    }
+
+    @Test func targetsPreferNonHiddenPageOverOlderHiddenPage() {
+        let pages = [
+            Page(browser: 1, isCmuxPage: true, rendererClients: [6], isHidden: true),
+            Page(browser: 8, isCmuxPage: true, rendererClients: [6], isHidden: false),
+            Page(browser: 12, isCmuxPage: true, rendererClients: [6], isHidden: false),
+            Page(browser: 2, isCmuxPage: true, rendererClients: [9], isHidden: true),
+            Page(browser: 5, isCmuxPage: true, rendererClients: [9], isHidden: true),
+        ]
+        #expect(CEFPageRendererGC.targets(pages) == [
+            Target(renderer: 9, browser: 2),
+            Target(renderer: 6, browser: 8),
+        ])
+    }
+
+    @Test func maintenanceUsesQuietBoundWithoutRedundantSecondCollection() async {
+        let renderers = Renderers()
+        renderers.used = [4: 200 * Self.mb]
+        let gc = CEFPageRendererGC(
+            pages: { [Page(browser: 4, isCmuxPage: true, rendererClients: [6])] },
+            heapUsed: { renderers.used[$0] },
+            collect: { browser in
+                renderers.collected.append(browser)
+                renderers.used[browser] = 60 * Self.mb
+            },
+            maintenanceDelay: .milliseconds(20))
+        // Initial non-quiet check records live = 60 MB and arms maintenance.
+        await gc.check()
+        #expect(renderers.collected == [4])
+        // Grow by 20 MB (>= 16 MB quiet floor, < 64 MB burst floor): maintenance collects once, not twice.
+        renderers.used[4] = 80 * Self.mb
+        for _ in 0..<50 where gc.stats["maintenance_runs", default: 0] == 0 {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(gc.stats["maintenance_runs", default: 0] >= 1)
+        #expect(renderers.collected == [4, 4])
+        #expect(gc.stats["quiet_second_collections"] == nil)
+    }
 }

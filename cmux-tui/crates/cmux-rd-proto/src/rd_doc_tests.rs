@@ -18,6 +18,13 @@ fn documents_round_trip_like_the_mac() {
         current_display: Some(0),
         display_id: Some(17),
         display_ids: vec![1, 17],
+        window: Some(4242),
+        windows: vec![DocWindow {
+            id: 4242,
+            width: 1280,
+            height: 800,
+            title: "Doom (Freedoom)".into(),
+        }],
     };
     assert!(doc.text().contains("\r\na=cmux-rd-encode-profile:ultra\r\n"));
     let text = doc.text();
@@ -42,6 +49,37 @@ fn customize_wishes_round_trip_and_unset_ones_stay_out() {
     let odd = format!("{plain}a=cmux-rd-cursor:yes\r\na=cmux-rd-max-kbps:-3\r\n");
     let parsed = RdDocument::parse(&odd).unwrap();
     assert_eq!((parsed.cursor, parsed.max_kbps), (None, None));
+}
+
+#[test]
+fn a_window_pick_and_the_window_list_round_trip_and_an_older_offer_has_neither() {
+    let titles = ["TextEdit — Untitled", "100% done\r\nnext line", "", "a  b %41"];
+    let windows: Vec<DocWindow> = titles
+        .iter()
+        .enumerate()
+        .map(|(i, t)| DocWindow { id: 10 + i as u32, width: 640, height: 400, title: (*t).into() })
+        .collect();
+    let doc = RdDocument {
+        key: KEY.into(),
+        window: Some(11),
+        windows: windows.clone(),
+        ..RdDocument::default()
+    };
+    let text = doc.text();
+    assert!(text.contains("a=cmux-rd-window:11\r\n"));
+    assert!(text.contains("a=cmux-rd-window-offer:11 640x400 100%25 done%0D%0Anext line\r\n"));
+    // Every title stays one line, whatever it holds.
+    assert_eq!(text.matches("a=cmux-rd-window-offer:").count(), windows.len());
+    assert_eq!(RdDocument::parse(&text), Some(doc));
+    // Today's offer (the display): no window lines, so an older host reads the same.
+    let plain = RdDocument { key: KEY.into(), ..RdDocument::default() }.text();
+    assert!(!plain.contains("cmux-rd-window"));
+    // Window 0 is no window; a malformed list entry is skipped, not the document.
+    let odd = format!(
+        "{plain}a=cmux-rd-window:0\r\na=cmux-rd-window-offer:x 1x1 t\r\na=cmux-rd-window-offer:7 2x3 %ZZ\r\n"
+    );
+    let parsed = RdDocument::parse(&odd).unwrap();
+    assert_eq!((parsed.window, parsed.windows.len()), (None, 0));
 }
 
 #[test]

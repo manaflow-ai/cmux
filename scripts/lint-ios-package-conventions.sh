@@ -57,90 +57,198 @@ for d in Packages/Shared/CMUXMobileCore Packages/iOS/CmuxMobile* ios/cmux; do
   [ -d "$d" ] && SCOPES+=("$d")
 done
 
+GLOBAL_SCOPES=()
+for d in Packages/Shared/CMUXMobileCore Packages/iOS/CmuxMobile*; do
+  [ -d "$d" ] && GLOBAL_SCOPES+=("$d")
+done
+
 fail=0
-baselined() { # rule, file, fingerprint
-  local key
-  [ -f "$BASELINE_FILE" ] || return 1
-  key="$(printf '%s\t%s\t%s' "$1" "$2" "$3")"
-  grep -Fxq "$key" "$BASELINE_FILE"
-}
+if ! python3 - "$BASELINE_FILE" "$FILES_FROM" --scopes ${SCOPES[@]+"${SCOPES[@]}"} --global-scopes ${GLOBAL_SCOPES[@]+"${GLOBAL_SCOPES[@]}"} <<'PY'
+import os
+import re
+import sys
 
-report() { # rule, severity, file, line, text
-  baselined "$1" "$3" "$5" && return 1
-  printf '%-7s %-28s %s:%s  %s\n' "$2" "$1" "$3" "$4" "$5"
-  return 0
-}
+argv = sys.argv[1:]
+baseline_file = argv[0]
+files_from = argv[1]
+rest = argv[2:]
+scopes = []
+global_scopes = []
+mode = None
+for tok in rest:
+    if tok == "--scopes":
+        mode = "scopes"
+    elif tok == "--global-scopes":
+        mode = "global"
+    elif mode == "scopes":
+        scopes.append(tok)
+    elif mode == "global":
+        global_scopes.append(tok)
 
-suppressed() { # file lineno
-  local f="$1" n="$2" start=$(( $2 > 2 ? $2 - 2 : 1 ))
-  sed -n "${start},${n}p" "$f" | grep -qE 'lint:allow|TRANSITIONAL' && return 0
-  return 1
-}
+baseline = set()
+if os.path.isfile(baseline_file):
+    with open(baseline_file, encoding="utf-8", errors="replace") as handle:
+        for raw_line in handle:
+            baseline.add(raw_line.rstrip("\n"))
 
-carveout_ok() { # file lineno — carve-out classes may also justify inline
-  local f="$1" n="$2" start=$(( $2 > 3 ? $2 - 3 : 1 ))
-  sed -n "${start},${n}p" "$f" | grep -qiE 'lint:allow|TRANSITIONAL|carve-out|justification|sanctioned' && return 0
-  return 1
-}
+target_files = None
+if files_from:
+    with open(files_from, encoding="utf-8", errors="replace") as handle:
+        target_files = [line.rstrip("\n") for line in handle if line.rstrip("\n")]
 
-scan() { # rule severity pattern carveout(0/1) pathspec...
-  local rule="$1" sev="$2" pat="$3" carve="$4"; shift 4
-  local paths=("$@")
-  if [ -n "$FILES_FROM" ]; then
-    # The changed files inside this scan's own scope only: these line scans cover the iOS
-    # line (above), so a changed macOS package file (CmuxNext's sanctioned singletons) is not theirs.
-    local scoped=() file scope
-    for file in ${TARGET_FILES[@]+"${TARGET_FILES[@]}"}; do
-      for scope in ${paths[@]+"${paths[@]}"}; do
-        case "$file" in "$scope"/*) scoped+=("$file"); break ;; esac
-      done
-    done
-    [ "${#scoped[@]}" -gt 0 ] || return 0
-    paths=("${scoped[@]}")
-  fi
-  local grep_args
-  if [ -n "$FILES_FROM" ]; then
-    grep_args=(-nHE "$pat" "${paths[@]}")
-  else
-    grep_args=(-rnE "$pat" "${paths[@]}" --include='*.swift' --exclude-dir=.build)
-  fi
-  while IFS=: read -r f n text; do
-    [ -z "$f" ] && continue
-    case "$f" in */Tests/*|*Tests.swift|*/.build/*) continue ;; esac
-    # skip pure comment lines (doc comments mentioning a banned API are fine)
-    echo "$text" | grep -qE '^[[:space:]]*//' && continue
-    if [ "$carve" = 1 ]; then carveout_ok "$f" "$n" && continue
-    else suppressed "$f" "$n" && continue; fi
-    if report "$rule" "$sev" "$f" "$n" "$(echo "$text" | sed 's/^[[:space:]]*//' | cut -c1-90)"; then
-      [ "$sev" = ERROR ] && fail=1
-    fi
-  done < <(grep "${grep_args[@]}" 2>/dev/null)
-}
+SUPPRESSED_RE = re.compile(r"lint:allow|TRANSITIONAL")
+CARVEOUT_RE = re.compile(r"lint:allow|TRANSITIONAL|carve-out|justification|sanctioned", re.I)
+LEAD_WS_RE = re.compile(r"^[ \t\r\n\f\v]+")
 
-echo "== singletons (no shared-singleton accessors) =="
-scan singleton ERROR 'static (let|var) (shared|standard|default)\b' 0 ${SCOPES[@]+"${SCOPES[@]}"}
 
-echo "== combine / old observation =="
-scan combine ERROR '(^|[^.])\b(import Combine|@Published|ObservableObject|PassthroughSubject|CurrentValueSubject)\b' 0 ${SCOPES[@]+"${SCOPES[@]}"}
+def is_excluded(path):
+    return (
+        "/Tests/" in path
+        or path.endswith("Tests.swift")
+        or "/.build/" in path
+    )
 
-echo "== locks (use actors) =="
-scan lock ERROR '\b(NSLock|NSRecursiveLock|OSAllocatedUnfairLock|os_unfair_lock|pthread_mutex_t|DispatchSemaphore|Mutex\()' 1 ${SCOPES[@]+"${SCOPES[@]}"}
 
-echo "== dispatch as sync / timer hacks =="
-scan dispatch WARN '\bDispatchQueue\.(main\.async|global)|DispatchQueue\(label' 1 ${SCOPES[@]+"${SCOPES[@]}"}
-scan timer ERROR '\b(Timer\.scheduledTimer|asyncAfter)\b' 1 ${SCOPES[@]+"${SCOPES[@]}"}
+file_list_cache = {}
 
-echo "== KVO =="
-scan kvo ERROR 'addObserver\([^)]*forKeyPath' 0 ${SCOPES[@]+"${SCOPES[@]}"}
 
-echo "== untyped wire payloads =="
-scan untyped WARN '\[String: Any\]' 1 ${SCOPES[@]+"${SCOPES[@]}"}
+def files_for(scan_scopes):
+    key = tuple(scan_scopes)
+    cached = file_list_cache.get(key)
+    if cached is not None:
+        return cached
+    if target_files is not None:
+        out = []
+        for f in target_files:
+            if is_excluded(f):
+                continue
+            for sc in scan_scopes:
+                if f.startswith(sc + "/"):
+                    out.append(f)
+                    break
+        file_list_cache[key] = out
+        return out
+    out = []
+    for sc in scan_scopes:
+        if not os.path.isdir(sc):
+            continue
+        for dirpath, dirnames, filenames in os.walk(sc):
+            dirnames[:] = sorted(
+                d for d in dirnames if d not in (".build", "Tests") and not d.endswith(".xcstrings.d")
+            )
+            if "/Tests/" in (dirpath + "/") or dirpath.endswith("/Tests"):
+                continue
+            for fn in sorted(filenames):
+                if not fn.endswith(".swift") or fn.endswith("Tests.swift"):
+                    continue
+                full = os.path.join(dirpath, fn)
+                if not is_excluded(full):
+                    out.append(full)
+    file_list_cache[key] = out
+    return out
 
-echo "== hardcoded global state in packages (inject instead) =="
-scan global WARN '\b(UserDefaults\.standard|FileManager\.default|Bundle\.main)\b' 1 Packages/Shared/CMUXMobileCore Packages/iOS/CmuxMobile* 2>/dev/null || true
 
-echo "== free functions (scope functionality to a type) =="
-scan free-function ERROR '^(@[A-Za-z()_ ]+ )?(public |internal |package |private |fileprivate )?func [a-zA-Z]' 0 ${SCOPES[@]+"${SCOPES[@]}"}
+file_text_cache = {}
+file_lines_cache = {}
+
+
+def read_text(path):
+    text = file_text_cache.get(path)
+    if text is None:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                text = handle.read()
+        except OSError:
+            text = ""
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        file_text_cache[path] = text
+    return text
+
+
+def read_lines(path):
+    lines = file_lines_cache.get(path)
+    if lines is None:
+        text = read_text(path)
+        lines = (text[:-1] if text.endswith("\n") else text).split("\n") if text else []
+        file_lines_cache[path] = lines
+    return lines
+
+
+RULES = [
+    ("== singletons (no shared-singleton accessors) ==", [
+        ("singleton", "ERROR", re.compile(r"static (?:let|var) (?:shared|standard|default)\b"), False, scopes,
+         ("static let ", "static var ")),
+    ]),
+    ("== combine / old observation ==", [
+        ("combine", "ERROR", re.compile(r"(?:(?:^|[^.])\b(?:import Combine|ObservableObject|PassthroughSubject|CurrentValueSubject)|(?:^|[^.\w])@Published)\b"), False, scopes,
+         ("Combine", "Published", "ObservableObject", "PassthroughSubject", "CurrentValueSubject")),
+    ]),
+    ("== locks (use actors) ==", [
+        ("lock", "ERROR", re.compile(r"\b(?:NSLock|NSRecursiveLock|OSAllocatedUnfairLock|os_unfair_lock|pthread_mutex_t|DispatchSemaphore|Mutex\()"), True, scopes,
+         ("NSLock", "NSRecursiveLock", "OSAllocatedUnfairLock", "os_unfair_lock", "pthread_mutex_t", "DispatchSemaphore", "Mutex(")),
+    ]),
+    ("== dispatch as sync / timer hacks ==", [
+        ("dispatch", "WARN", re.compile(r"\bDispatchQueue\.(?:main\.async|global)|DispatchQueue\(label"), True, scopes,
+         ("DispatchQueue",)),
+        ("timer", "ERROR", re.compile(r"\b(?:Timer\.scheduledTimer|asyncAfter)\b"), True, scopes,
+         ("scheduledTimer", "asyncAfter")),
+    ]),
+    ("== KVO ==", [
+        ("kvo", "ERROR", re.compile(r"addObserver\([^)]*forKeyPath"), False, scopes,
+         ("addObserver(",)),
+    ]),
+    ("== untyped wire payloads ==", [
+        ("untyped", "WARN", re.compile(r"\[String: Any\]"), True, scopes,
+         ("[String: Any]",)),
+    ]),
+    ("== hardcoded global state in packages (inject instead) ==", [
+        ("global", "WARN", re.compile(r"\b(?:UserDefaults\.standard|FileManager\.default|Bundle\.main)\b"), True, global_scopes,
+         ("UserDefaults.standard", "FileManager.default", "Bundle.main")),
+    ]),
+    ("== free functions (scope functionality to a type) ==", [
+        ("free-function", "ERROR", re.compile(r"^(?:@[A-Za-z()_ ]+ )?(?:public |internal |package |private |fileprivate )?func [a-zA-Z]"), False, scopes,
+         ("func ",)),
+    ]),
+]
+
+had_error = False
+for header, specs in RULES:
+    print(header)
+    for rule, sev, pat, carve, scan_scopes, needles in specs:
+        if not scan_scopes:
+            continue
+        for f in files_for(scan_scopes):
+            text = read_text(f)
+            if not any(n in text for n in needles):
+                continue
+            lines = read_lines(f)
+            for idx, line in enumerate(lines):
+                if not pat.search(line):
+                    continue
+                stripped_left = LEAD_WS_RE.sub("", line)
+                if stripped_left.startswith("//"):
+                    continue
+                if carve:
+                    ctx = "\n".join(lines[max(0, idx - 3):idx + 1])
+                    if CARVEOUT_RE.search(ctx):
+                        continue
+                else:
+                    ctx = "\n".join(lines[max(0, idx - 2):idx + 1])
+                    if SUPPRESSED_RE.search(ctx):
+                        continue
+                fp = stripped_left[:90]
+                if f"{rule}\t{f}\t{fp}" in baseline:
+                    continue
+                print(f"{sev:<7} {rule:<28} {f}:{idx + 1}  {fp}")
+                if sev == "ERROR":
+                    had_error = True
+
+sys.exit(1 if had_error else 0)
+PY
+then
+  fail=1
+fi
 
 echo "== namespace-enums and namespace-types =="
 NS_TYPE_ROOTS=()

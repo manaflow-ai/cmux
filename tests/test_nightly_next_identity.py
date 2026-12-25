@@ -177,7 +177,8 @@ def test_each_app_reads_the_feed_its_publisher_writes():
     assert 'local feed_url="$3"' in builder and builder.count(":SUFeedURL string") == 1
     # ...and nothing reassigns the values between the checks above and their use.
     assert len(re.findall(r"\bfeed_url=", builder)) == 1
-    decide = job_block("decide")
+    # Quoted text is not code: decide.cjs's messages say "variants=arm64" (cmux-infra's RC preparation checks).
+    decide = re.sub(r"'(?:[^'\\\n]|\\.)*'", "''", job_block("decide"))
     assert len(re.findall(r"\b(?:variants|feeds)\b\s*(?:\[[^\]]*\]\s*)?(?:\.(?:push|unshift|splice|fill|reverse|sort)\b|=(?!=))", decide)) == 2
     assert 'Add :SUFeedURL string ${feed_url}"' in builder
     # The arm64 variant bakes appcast-arm64.xml (only universal keeps appcast.xml).
@@ -188,11 +189,22 @@ def test_each_app_reads_the_feed_its_publisher_writes():
     # fast build stay arm64 only; RC builds universal + arm64 + x86_64 and publishes all three feeds. decide.cjs
     # holds this since the decide step moved out of nightly.yml (the inline `const variants = ...` line is gone).
     decide_js = re.sub(r"\s+", " ", (ROOT / "scripts/ci/nightly-steps/decide.cjs").read_text())
-    assert ("const variants = fastBuild ? ['arm64'] : track === 'nightly-next' ? ['arm64', 'x86_64'] "
-            ": track === 'rc' ? ['universal', 'arm64', 'x86_64'] : ['arm64'];") in decide_js
-    assert ("const feeds = track === 'nightly-next' ? ['appcast-arm64.xml', 'appcast-x86_64.xml'] "
-            ": track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] "
-            ": ['appcast-arm64.xml'];") in decide_js
+    if "rcVariantMap" in decide_js:
+        # cmux-infra#8653 (ci-infra/stable's decide.cjs): RC_VARIANTS picks all, split or one variant, and RC
+        # publishes exactly the feeds of the variants it built.
+        assert ("const rcVariantMap = { all: ['arm64', 'x86_64', 'universal'], split: ['arm64', 'x86_64'], "
+                "arm64: ['arm64'], x86_64: ['x86_64'], universal: ['universal'], };") in decide_js
+        assert ("const variants = fastBuild ? ['arm64'] : track === 'nightly-next' ? ['arm64', 'x86_64'] "
+                ": track === 'rc' ? rcVariantMap[rcMode] : ['arm64'];") in decide_js
+        assert ("const feeds = track === 'nightly-next' ? ['appcast-arm64.xml', 'appcast-x86_64.xml'] "
+                ": track === 'rc' && !fastBuild ? variants.map((v) => (v === 'universal' ? 'appcast.xml' "
+                ": `appcast-${v}.xml`)) : ['appcast-arm64.xml'];") in decide_js
+    else:
+        assert ("const variants = fastBuild ? ['arm64'] : track === 'nightly-next' ? ['arm64', 'x86_64'] "
+                ": track === 'rc' ? ['universal', 'arm64', 'x86_64'] : ['arm64'];") in decide_js
+        assert ("const feeds = track === 'nightly-next' ? ['appcast-arm64.xml', 'appcast-x86_64.xml'] "
+                ": track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] "
+                ": ['appcast-arm64.xml'];") in decide_js
     # Every variant a track builds bakes a feed that track publishes (universal reads appcast.xml).
     for variants, feeds in ((['arm64', 'x86_64'], ['appcast-arm64.xml', 'appcast-x86_64.xml']),
                             (['universal', 'arm64', 'x86_64'], ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml']),
@@ -273,7 +285,8 @@ def test_rc_app_build_avoids_bespoke_xl_builder_label():
     # which can strand attempt 1 before steps start when that narrow pool is unhealthy.
     route = next(line for line in job_block("build-nightly-app").splitlines() if "runs-on:" in line)
     assert "glaeda-nightly-only-xl-builder" not in route
-    assert route.endswith("vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
+    # #85390 renamed the nightly-only fallback glaeda-nightly-only-m4pro -> mac-nightly-only.
+    assert route.endswith("vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}")
     for name in ("build-nightly-app", "build-sign-notarize-nightly", "publish-nightly"):
         assert "glaeda-nightly-only-xl-builder" not in job_block(name)
 

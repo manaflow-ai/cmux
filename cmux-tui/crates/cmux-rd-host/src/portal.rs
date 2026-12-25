@@ -527,13 +527,16 @@ pub fn input_calls(event: &InputEvent, scale: (f64, f64)) -> Vec<InputCall> {
             .map(|code| InputCall::Button { code, down: *down })
             .into_iter()
             .collect(),
-        InputEvent::Scroll { dx, dy, .. } => [(AXIS_VERTICAL, *dy), (AXIS_HORIZONTAL, *dx)]
-            .into_iter()
-            .filter_map(|(axis, amount)| {
-                let steps = (amount / 100).clamp(-20, 20);
-                (steps != 0).then_some(InputCall::Axis { axis, steps })
-            })
-            .collect(),
+        // Discrete axis steps: no phases (this host never lists `input.scroll_phase`).
+        InputEvent::Scroll { dx, dy, .. } | InputEvent::ScrollPhased { dx, dy, .. } => {
+            [(AXIS_VERTICAL, *dy), (AXIS_HORIZONTAL, *dx)]
+                .into_iter()
+                .filter_map(|(axis, amount)| {
+                    let steps = (amount / 100).clamp(-20, 20);
+                    (steps != 0).then_some(InputCall::Axis { axis, steps })
+                })
+                .collect()
+        }
         // Desktop sessions do not offer the input.service cap.
         InputEvent::Text(_) | InputEvent::Service { .. } => Vec::new(),
     }

@@ -2,13 +2,14 @@ import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Testing
 
 /// A scroll asks Rust no row badge rule for a state it has seen. Each row a scroll brought in asked both rules
 /// (`badges`, then `simple` for the glow's tone): two JSON round trips on the main thread per configured row (the
 /// benchmark's scroll at 1,500 workspaces: 1,574 bridge calls for 839 row configures, 2026-12-07). The rules are
 /// pure, so the list keeps their answers (`WorkspaceRowBadgeRules`).
-@MainActor @Suite(.serialized) struct SidebarScrollBadgeRuleCallsTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarScrollBadgeRuleCallsTests {
     /// The states the rows cycle through: every seventh row is in the same one.
     static let states: [(UnreadState, StatusIndicatorState)] = [
         (.none, .idle), (.dot, .idle), (.count(3), .idle), (.none, .working(progress: nil)), (.count(1), .waiting(kind: .question)),

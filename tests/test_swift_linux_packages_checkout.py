@@ -14,7 +14,6 @@ Run: python3 tests/test_swift_linux_packages_checkout.py
 
 from __future__ import annotations
 
-import re
 import sys
 import unittest
 from pathlib import Path
@@ -24,18 +23,19 @@ WORKFLOW = ROOT / ".github/workflows/swift-linux-packages.yml"
 LAY = ".github/actions/ci-infra-lay"
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 from pr_test_lanes import UNKNOWN, Expression, evaluate, load_yaml  # noqa: E402
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
 
 def render(raw: object, context: dict[str, object]) -> str:
     """A `with:` value with each `${{ }}` replaced by its value; UNKNOWN fails loudly."""
 
-    def one(match: re.Match[str]) -> str:
+    def one(match: gh_expressions.Match) -> str:
         value = Expression(match.group(1), context).evaluate()
         if value is UNKNOWN:
             raise AssertionError(f"cannot evaluate {match.group(0)!r} for {context}")
         return "" if value is None else str(value)
 
-    return re.sub(r"\$\{\{(.*?)\}\}", one, str(raw or ""), flags=re.S)
+    return gh_expressions.EXPRESSION.sub(one, str(raw or ""))
 
 
 def first_checkout(job: dict, context: dict[str, object]) -> dict:

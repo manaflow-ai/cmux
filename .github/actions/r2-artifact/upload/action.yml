@@ -43,4 +43,21 @@ runs:
         INPUT_INCLUDE_HIDDEN_FILES: ${{ inputs.include-hidden-files }}
       run: |
         if [ "$RUNNER_OS" = Windows ]; then py=python; else py="$(command -v python3 || command -v python)"; fi
+        output_file=${GITHUB_OUTPUT:-}
+        output_size=0
+        if [ -n "$output_file" ] && [ -f "$output_file" ]; then
+          output_size=$(wc -c < "$output_file")
+        fi
+        set +e
         "$py" -I "$GITHUB_ACTION_PATH/../artifact.py" upload
+        upload_status=$?
+        set -e
+        if [ "$upload_status" -eq 0 ]; then
+          exit 0
+        fi
+        if [ -n "$output_file" ] && [ -f "$output_file" ] && \
+          tail -c +$((output_size + 1)) "$output_file" | grep -Fqx 'failure_kind=infrastructure'; then
+          echo "::warning::R2 artifact upload failed because the fleet store is unavailable; using GitHub artifact fallback"
+          exit 0
+        fi
+        exit "$upload_status"

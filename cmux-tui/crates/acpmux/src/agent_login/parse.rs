@@ -66,7 +66,9 @@ pub fn page_hosts(agent: Agent, url: &str) -> Vec<String> {
             "auth.anthropic.com",
         ],
         Agent::Codex => &["auth.openai.com"],
-        Agent::Grok => GROK_HOSTS,
+        // xAI's own sign-in hosts. The unified CLI's cursor.com link comes first as the link's
+        // host; an xAI device link never moves through Cursor's page, so it never closes one.
+        Agent::Grok => &["accounts.x.ai", "auth.x.ai"],
         Agent::Cursor => CURSOR_HOSTS,
         Agent::Github => GITHUB_HOSTS,
         Agent::Gemini | Agent::Antigravity => GOOGLE_HOSTS,

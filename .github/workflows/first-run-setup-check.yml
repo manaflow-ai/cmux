@@ -56,7 +56,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     container: ubuntu:24.04
     # The scheme-debug read waits up to 10 min for the head's app; the submit then ends in about a minute.
-    timeout-minutes: 20
+    timeout-minutes: 37
     env:
       SHA: ${{ github.event.pull_request.head.sha || inputs.ref }}
       PR: ${{ github.event.pull_request.number || '' }}
@@ -64,6 +64,7 @@ jobs:
       REPORT_CHECK: first run setup walk (advisory)
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1

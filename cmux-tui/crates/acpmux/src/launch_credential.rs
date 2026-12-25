@@ -9,7 +9,7 @@
 //! A credential never comes from anywhere else: whatever acpmux inherited or
 //! a preset sets is removed first, because it names some other terminal or
 //! session. Minting never holds up a launch: without the variable, a daemon
-//! on the socket, or an answer within [`MINT_TIMEOUT`], the agent starts
+//! on the socket, or an answer within the launch timeout, the agent starts
 //! without one and its messages go out unverified.
 
 use crate::config::LAUNCH_CREDENTIAL_ENV;
@@ -17,9 +17,6 @@ use crate::config::LAUNCH_CREDENTIAL_ENV;
 /// The variable naming the cmux session daemon socket.
 pub const SESSION_SOCKET_ENV: &str = "CMUX_TUI_SOCKET";
 
-/// How long a launch waits for the daemon's credential.
-#[cfg(unix)]
-const MINT_TIMEOUT: std::time::Duration = crate::rpc::ANSWER_WAIT;
 /// The longest reply line read from the daemon.
 #[cfg(unix)]
 const MAX_REPLY_BYTES: u64 = 64 * 1024;
@@ -28,22 +25,33 @@ const MAX_REPLY_BYTES: u64 = 64 * 1024;
 /// none (removed) without a session or a daemon that mints one. No agent acts
 /// as the terminal that started acpmux, not even through a preset, nor as the
 /// Chief whose host started it (`config::CHIEF_CREDENTIAL_ENV`).
-pub(crate) fn apply(cmd: &mut tokio::process::Command, session: Option<&str>) {
+pub(crate) fn apply(
+    cmd: &mut tokio::process::Command,
+    session: Option<&str>,
+    chief_socket: Option<&str>,
+) {
     cmd.env_remove(LAUNCH_CREDENTIAL_ENV);
     for key in crate::config::CHIEF_CREDENTIAL_ENV {
         cmd.env_remove(key);
     }
     let Some(session) = session else { return };
-    let Some(socket) = std::env::var_os(SESSION_SOCKET_ENV).filter(|s| !s.is_empty()) else {
+    // A Chief app link can name a listener whose former owner is
+    // restarting. Don't hold the turn for a full RPC timeout or mint
+    // a credential on the unrelated daemon that requested a restart.
+    let (socket, timeout) = match chief_socket {
+        Some(s) => (Some(std::ffi::OsString::from(s)), std::time::Duration::from_secs(1)),
+        None => (std::env::var_os(SESSION_SOCKET_ENV), crate::rpc::ANSWER_WAIT),
+    };
+    let Some(socket) = socket.filter(|s| !s.is_empty()) else {
         return;
     };
     let multi_thread = tokio::runtime::Handle::try_current()
         .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
     let path = std::path::Path::new(&socket);
     let minted = if multi_thread {
-        tokio::task::block_in_place(|| mint(path, session))
+        tokio::task::block_in_place(|| mint(path, session, timeout))
     } else {
-        mint(path, session)
+        mint(path, session, timeout)
     };
     if let Some(credential) = minted {
         cmd.env(LAUNCH_CREDENTIAL_ENV, credential).env(SESSION_SOCKET_ENV, &socket);
@@ -53,11 +61,11 @@ pub(crate) fn apply(cmd: &mut tokio::process::Command, session: Option<&str>) {
 /// One `credential.mint` on a new connection to `socket`, as the local user
 /// (acpmux removed its own credential at start, `main.rs`).
 #[cfg(unix)]
-fn mint(socket: &std::path::Path, session: &str) -> Option<String> {
+fn mint(socket: &std::path::Path, session: &str, timeout: std::time::Duration) -> Option<String> {
     use std::io::{BufRead, BufReader, Read, Write};
     let stream = std::os::unix::net::UnixStream::connect(socket).ok()?;
-    stream.set_read_timeout(Some(MINT_TIMEOUT)).ok()?;
-    stream.set_write_timeout(Some(MINT_TIMEOUT)).ok()?;
+    stream.set_read_timeout(Some(timeout)).ok()?;
+    stream.set_write_timeout(Some(timeout)).ok()?;
     let id = format!("acpmux-mint-{}", uuid::Uuid::now_v7().simple());
     let request = serde_json::json!({
         "protocol": "cmux.protocol/2",
@@ -69,7 +77,7 @@ fn mint(socket: &std::path::Path, session: &str) -> Option<String> {
     let mut line = serde_json::to_vec(&request).ok()?;
     line.push(b'\n');
     (&stream).write_all(&line).ok()?;
-    let deadline = std::time::Instant::now() + MINT_TIMEOUT;
+    let deadline = std::time::Instant::now() + timeout;
     let mut reader = BufReader::new((&stream).take(MAX_REPLY_BYTES));
     while std::time::Instant::now() < deadline {
         let mut reply = String::new();
@@ -90,6 +98,10 @@ fn mint(socket: &std::path::Path, session: &str) -> Option<String> {
 }
 
 #[cfg(not(unix))]
-fn mint(_socket: &std::path::Path, _session: &str) -> Option<String> {
+fn mint(
+    _socket: &std::path::Path,
+    _session: &str,
+    _timeout: std::time::Duration,
+) -> Option<String> {
     None
 }

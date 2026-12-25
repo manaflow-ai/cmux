@@ -44,8 +44,9 @@ function motionAllowed(): boolean {
 }
 
 export function GlyphIcon({ glyph }: { glyph: SlotGlyph }) {
-  // Resume's ▶ is the mic's kind of glyph, a line icon, never a solid one (cmux#51039).
-  if (glyph === "play") return <Icon name="media.play" size={16} />;
+  // Resume's ▶ is the mic's kind of glyph, a line icon, never a solid one (cmux#51039): the Resume action's own
+  // glyph, since media.play is solid in both masks for the sidebar's now-playing controls (#75033).
+  if (glyph === "play") return <Icon name="action.resume" size={16} />;
   if (glyph === "stopping") return <Spinner loading size={14} />;
   if (glyph === "pending") return <Spinner loading look="track" size={14} />;
   if (glyph === "stop") return <StopIcon />;

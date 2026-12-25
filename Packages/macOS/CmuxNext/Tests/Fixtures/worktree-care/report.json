@@ -42,6 +42,11 @@
     "reclaimable": 5368709120,
     "errors": [],
     "expired": [],
+    "store": { "path": "/Users/me/.cmux/worktrees.volume", "cap": 21474836480, "used": 6442450944 },
+    "refused": [
+      { "path": "/Users/me/.cmux/worktrees/app/large-build", "reason": "store admission budget" },
+      { "path": "/Users/me/.cmux/worktrees/app/second-build", "reason": "store admission budget" }
+    ],
     "autoCleanup": true,
     "at": 1795000000000
   },

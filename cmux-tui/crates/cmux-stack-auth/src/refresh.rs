@@ -127,6 +127,7 @@ pub(crate) fn random_unit() -> f64 {
 }
 
 /// Jitter in [0.5, 1], the range every backoff here scales by.
+#[cfg(any(feature = "http", test))]
 pub(crate) fn random_jitter() -> f64 {
     0.5 + random_unit() / 2.0
 }

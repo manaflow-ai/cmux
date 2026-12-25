@@ -8788,5 +8788,92 @@
         ]
       }
     }
+  },
+  "settings.choice.workStyleGUI": {
+    "class": "technical",
+    "source": "GUI",
+    "reason": "GUI (graphical user interface) is the standard technical abbreviation developers use in these languages."
+  },
+  "settings.choice.workStyleTerminals": {
+    "source": "Terminals",
+    "identityLocales": {
+      "de": {
+        "reason": "Terminals is the standard German plural of Terminal.",
+        "values": [
+          "Terminals"
+        ]
+      }
+    }
+  },
+  "settings.pageGroup.workflow": {
+    "source": "Workflow",
+    "identityLocales": {
+      "de": {
+        "reason": "Workflow is the standard German loanword for a way of working.",
+        "values": [
+          "Workflow"
+        ]
+      }
+    }
+  },
+  "mobile.share.section.chief": {
+    "class": "brand",
+    "source": "Chief"
+  },
+  "mobile.share.section.agents": {
+    "source": "Agents",
+    "identityLocales": {
+      "fr": {
+        "reason": "Agents is the standard French plural noun for AI agents.",
+        "values": [
+          "Agents"
+        ]
+      }
+    }
+  },
+  "mobile.share.section.terminals": {
+    "source": "Terminals",
+    "identityLocales": {
+      "de": {
+        "reason": "Terminals is the standard German plural of Terminal.",
+        "values": [
+          "Terminals"
+        ]
+      }
+    }
+  },
+  "mobile.share.section.workspaces": {
+    "source": "Workspaces",
+    "identityLocales": {
+      "de": {
+        "reason": "Workspaces is the German term the app uses for its Workspaces list.",
+        "values": [
+          "Workspaces"
+        ]
+      }
+    }
+  },
+  "mobile.share.offline": {
+    "source": "Offline",
+    "identityLocales": {
+      "de": {
+        "reason": "Offline is the standard German word for a disconnected device.",
+        "values": [
+          "Offline"
+        ]
+      }
+    }
+  },
+  "mobile.share.count.photos": {
+    "source": "%lld photos",
+    "identityLocales": {
+      "fr": {
+        "reason": "photo and photos are the standard French nouns.",
+        "values": [
+          "%lld photo",
+          "%lld photos"
+        ]
+      }
+    }
   }
 }

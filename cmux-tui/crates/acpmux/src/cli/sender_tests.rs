@@ -14,6 +14,37 @@ fn a_claude_code_or_codex_shell_is_an_agent_harness() {
     assert!(!harness_in(env(&[("TERM", "xterm")])));
 }
 
+#[test]
+fn a_send_under_capture_names_no_machine() {
+    let folder = std::env::temp_dir();
+    let folder = folder.to_str().unwrap();
+    let host = || "cmux-ci-worker".to_owned();
+    assert_eq!(
+        person_host_in(false, env(&[]), host).as_deref(),
+        Some("cmux-ci-worker"),
+        "a person's send names it"
+    );
+    assert_eq!(
+        person_host_in(false, env(&[(CAPTURE_SHELL_HOME_ENV, folder)]), host),
+        None,
+        "a capture's never"
+    );
+    // The app's own check: an absolute path to an existing folder, else not under capture.
+    assert!(
+        person_host_in(false, env(&[(CAPTURE_SHELL_HOME_ENV, "relative/home")]), host).is_some()
+    );
+    assert!(
+        person_host_in(false, env(&[(CAPTURE_SHELL_HOME_ENV, "/no/such/capture/home")]), host)
+            .is_some()
+    );
+    assert!(person_host_in(false, env(&[(CAPTURE_SHELL_HOME_ENV, "")]), host).is_some());
+    assert_eq!(
+        person_host_in(true, env(&[]), host),
+        None,
+        "an agent's send names its sender instead"
+    );
+}
+
 fn implicit(env: impl Fn(&str) -> Option<String>) -> Option<String> {
     super::implicit(env, || "my-mac".to_owned())
 }

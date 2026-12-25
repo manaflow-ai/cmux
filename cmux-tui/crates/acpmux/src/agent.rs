@@ -29,6 +29,7 @@ pub(crate) mod foreign_login;
 mod host_recovery;
 mod host_state;
 pub(crate) mod leader_exit;
+mod orphans;
 mod process_end;
 mod requests;
 #[cfg(unix)]
@@ -99,9 +100,9 @@ pub enum Inbound {
     /// One stderr line of the agent of `agent` (its generation and which of its pipes); `host_seq`
     /// names the agent host entry it came from. A `[non-json stdout]` note is the agent's stdout.
     Stderr(String, Option<u64>, Option<(u64, StderrPipe)>),
-    /// The agent process with this pid exited. The pid tells a late exit of
-    /// a replaced process apart from the current one.
-    Exited { pid: Option<u32>, code: Option<i32>, host_seq: Option<u64> },
+    /// The agent process with this generation and pid exited (`agent` fences late
+    /// exits even when `pid` is `None` or reused).
+    Exited { agent: u64, pid: Option<u32>, code: Option<i32>, host_seq: Option<u64> },
     /// Answered once every item queued before it was handled. A prompt's answer
     /// bypasses this queue, so a turn sends one before it settles: the agent's
     /// last notifications (the reply text) are applied first.
@@ -343,10 +344,13 @@ const LEADER_DRAIN: std::time::Duration = std::time::Duration::from_secs(2);
 const STDERR_DRAIN: std::time::Duration = std::time::Duration::from_secs(1);
 
 struct Pending {
+    /// Wire id of the latest ordinary prompt. Check membership in map
+    /// under the same lock that receives its response: an idle OpenCode
+    /// session may accept a steer but never read it.
+    prompt: Option<String>,
     map: HashMap<String, oneshot::Sender<Result<Value, RpcError>>>,
-    /// Answers that arrived with nobody waiting (a replayed answer to a
-    /// request of the previous daemon); `await_response` takes them.
-    orphans: std::collections::VecDeque<(String, Result<Value, RpcError>)>,
+    /// Answers that arrived with nobody waiting (a previous daemon's request); see `orphans.rs`.
+    orphans: orphans::Orphans,
     /// Requests whose client cancelled them (`request_cancel.rs`): their answers, which may
     /// still come, are dropped on purpose and logged, never taken as orphans.
     cancelled: crate::request_cancel::Cancelled,
@@ -995,6 +999,7 @@ impl ChildAgent {
 
         let (stdin_tx, stdin_rx) = mpsc::channel::<(String, Option<Fence>)>(256);
         let pending = Arc::new(Mutex::new(Pending {
+            prompt: None,
             map: HashMap::new(),
             orphans: Default::default(),
             cancelled: Default::default(),
@@ -1395,9 +1400,8 @@ impl ChildAgent {
                 if let Some(stop) = agent_for_exit.writer_stop.get() {
                     stop.agent_ended().await;
                 }
-                let _ = inbound
-                    .send(Inbound::Exited { pid: agent_for_exit.pid, code, host_seq: None })
-                    .await;
+                let (agent, pid) = (agent_for_exit.generation, agent_for_exit.pid);
+                let _ = inbound.send(Inbound::Exited { agent, pid, code, host_seq: None }).await;
             });
         }
         Ok(agent)

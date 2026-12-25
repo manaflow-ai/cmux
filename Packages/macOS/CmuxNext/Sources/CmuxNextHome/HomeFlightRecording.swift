@@ -1,5 +1,5 @@
 import CmuxNextHomeModel
-public import Foundation
+import Foundation
 import MessagesLabHome
 
 /// The app's switch for MessagesLab's flight recorder in the Home transcript

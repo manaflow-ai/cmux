@@ -119,7 +119,7 @@ class Selection(unittest.TestCase):
         self.assertEqual(self.catch_up.select([pr(1, headRefName="main")], limit=10), [])
 
     def test_only_leos_agent_prs_or_an_opted_in_pr_are_pushed_to(self):
-        # The rulebook: never push to a teammate's PR without Leo's OK (2026-10-21). Leo's agents act as
+        # The rulebook: never push to a teammate's PR unasked (2026-10-21). Agents act as
         # teamleaderleo; anyone else opts in with the generated-catch-up label.
         prs = [pr(1), pr(2, author={"login": "lawrencecchen"}), pr(3, author={"login": "austinywang"},
                labels=[{"name": "generated-catch-up"}]), pr(4, author=None), pr(5, author={"login": "TeamLeaderLeo"})]

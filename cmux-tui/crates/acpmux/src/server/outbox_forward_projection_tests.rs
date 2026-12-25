@@ -117,7 +117,8 @@ async fn a_refused_forward_reads_the_receiver_journal_once() {
     // copy a repair appends later still gains the sender's.
     let repaired = intent("p-repaired").await;
     forward_refused(&local, &repaired, &refusal);
-    let (open, settled) = outbox_status(&local, &repaired, &json!({"waitMs": 1_000})).await.unwrap();
+    let (open, settled) =
+        outbox_status(&local, &repaired, &json!({"waitMs": 1_000})).await.unwrap();
     assert!(!settled);
     assert_eq!(open["status"], "held", "{open}");
     assert!(remote.append_message_event(
@@ -127,7 +128,8 @@ async fn a_refused_forward_reads_the_receiver_journal_once() {
         "p-repaired".into(),
         1234
     ));
-    let (done, settled) = outbox_status(&local, &repaired, &json!({"waitMs": 10_000})).await.unwrap();
+    let (done, settled) =
+        outbox_status(&local, &repaired, &json!({"waitMs": 10_000})).await.unwrap();
     assert!(settled);
     assert_eq!(done["status"], "delivered", "{done}");
 
@@ -240,7 +242,8 @@ async fn restarted_forward_recovers_sender_projection_without_resending_prompt()
     resume(&restarted, pending);
     let loading = restarted.clone();
     tokio::spawn(async move { loading.load_store_async().await });
-    let (done, settled) = outbox_status(&restarted, &intent_id, &json!({"waitMs": 10_000})).await.unwrap();
+    let (done, settled) =
+        outbox_status(&restarted, &intent_id, &json!({"waitMs": 10_000})).await.unwrap();
     assert!(settled);
     assert_eq!(done["status"], "delivered", "{done}");
     let page = restarted

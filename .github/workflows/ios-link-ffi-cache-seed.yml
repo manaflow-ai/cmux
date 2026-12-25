@@ -18,6 +18,11 @@ name: iOS link FFI cache seed
 on:
   push:
     branches: [feat-cmux-next]
+    paths-ignore:
+      - "images/cmux-vm/inputs.lock.json"
+      - "workers/cmux-vm/wrangler.jsonc"
+      - "docs/**.md"
+      - "*.md"
   workflow_dispatch:
 
 permissions:
@@ -180,19 +185,35 @@ jobs:
     # host, so only the first seed on a host pays that.
     timeout-minutes: 60
     steps:
+      # A queued same-key fallback can outlive the seed that filled the cache.
+      # Recheck before the checkout or a warm/cold Rust build, as fleet does.
+      - name: Saved meanwhile
+        id: recheck
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
+          enableCrossOsArchive: true
+          key: ${{ needs.key.outputs.key }}
+          lookup-only: true
+
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        if: steps.recheck.outputs.cache-hit != 'true'
         timeout-minutes: 20
         with:
           persist-credentials: false
 
       - name: Select Xcode
+        if: steps.recheck.outputs.cache-hit != 'true'
         run: ./scripts/select-ci-xcode.sh
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: steps.recheck.outputs.cache-hit != 'true'
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
       - name: Key
+        if: steps.recheck.outputs.cache-hit != 'true'
         id: key
         env:
           SEED_INPUTS: ${{ needs.key.outputs.inputs }}
@@ -209,6 +230,7 @@ jobs:
 
       # cmux-next-ios/rust pins the same toolchain as cmux-tui.
       - name: Set up pinned Rust
+        if: steps.recheck.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-cmux-tui-rust
 
       # A runner that starts each job in a fresh workspace has no cmux-next-ios/rust/target, so every
@@ -217,6 +239,7 @@ jobs:
       # toolchain-stamped, trimmed); a reused workspace keeps its own warm target. This workflow runs
       # only on push and dispatch, so the slot holds only landed or dispatched code.
       - name: Build CmuxMobileLinkFFI.xcframework
+        if: steps.recheck.outputs.cache-hit != 'true'
         env:
           JOBS: "8"
         run: |
@@ -233,6 +256,7 @@ jobs:
           exit "$code"
 
       - name: Checked-in bindings match the generated ones
+        if: steps.recheck.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           if ! git diff --exit-code -- cmux-next-ios/; then
@@ -242,7 +266,7 @@ jobs:
 
       - name: Save CmuxMobileLinkFFI.xcframework (fleet entry)
         # A seed: only feat-cmux-next's entry is read by other refs (a lane's dispatch saves nothing).
-        if: github.ref == 'refs/heads/feat-cmux-next'
+        if: steps.recheck.outputs.cache-hit != 'true' && github.ref == 'refs/heads/feat-cmux-next'
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -252,7 +276,7 @@ jobs:
 
       - name: Save CmuxMobileLinkFFI.xcframework (this Xcode's entry)
         # A seed: only feat-cmux-next's entry is read by other refs (a lane's dispatch saves nothing).
-        if: github.ref == 'refs/heads/feat-cmux-next'
+        if: steps.recheck.outputs.cache-hit != 'true' && github.ref == 'refs/heads/feat-cmux-next'
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -262,7 +286,7 @@ jobs:
       # CI v2 warm affinity (cmuxterm-hq sched/warm.go, RFD 0106): this Mac's asker reports the marker, and the
       # controller prefers the Mac whose kept ios-ffi tree is nearest the next job's commit (12 s at most).
       - name: Mark the warm ios-ffi tree
-        if: ${{ github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' }}
+        if: ${{ steps.recheck.outputs.cache-hit != 'true' && github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' }}
         continue-on-error: true
         env:
           WARM_COMMIT: ${{ github.sha }}
@@ -343,6 +367,14 @@ jobs:
     needs: [key, r2]
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'workflow_dispatch' || needs.key.outputs.key != '') }}
     name: Is an iOS fast verdict seed due
+    # One check per ref at a time on a push: the answer is the newest seed's age and the head's package graph, so a
+    # check queued for a commit a newer push superseded only repeats the newer one. A started check finishes; a newer
+    # push replaces only the pending one (its seed then skips, the newer run's seed decides). A dispatch keeps its own.
+    # Why: 2026-12-11 00:52Z, 40 of 1235 queued cmux-linux jobs were this check, one per superseded feat-cmux-next
+    # push (42 pushes in 110 min), each waiting up to 2 h for a runner to answer "not due".
+    concurrency:
+      group: ios-fast-verdict-seed-due-${{ github.event_name == 'push' && github.ref || format('run-{0}', github.run_id) }}
+      cancel-in-progress: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 35 || 5 }}
     permissions:

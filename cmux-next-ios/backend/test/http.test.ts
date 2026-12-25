@@ -136,6 +136,14 @@ describe("dev and production Stack projects", () => {
     expect((await call("GET", "/v1/ice", await token("pat", { project: PROD_PROJECT, anonymous: true }))).status).toBe(401)
   })
 
+  it("accepts both names of Stack's API as the issuer, per project, and no other host", async () => {
+    const host = "https://api.hexclave.com"
+    expect((await call("GET", "/v1/ice", await token("pat", { host }))).status).toBe(200)
+    expect((await call("GET", "/v1/ice", await token("pat", { host, project: PROD_PROJECT }))).status).toBe(200)
+    expect((await call("GET", "/v1/ice", await token("pat", { host, project: PROD_PROJECT, audience: DEV_PROJECT }))).status).toBe(401)
+    expect((await call("GET", "/v1/ice", await token("pat", { host: "https://api.hexclave.com.evil.example" }))).status).toBe(401)
+  })
+
   it("membership comes from the caller's own project", async () => {
     const pat = await prod("pat")
     const mac = await register(pat, "mac", "team-p", "Pat's Mac")

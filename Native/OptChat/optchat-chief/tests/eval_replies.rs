@@ -162,3 +162,31 @@ fn sleep_with_an_unanswered_person_message_is_refused_in_the_turn() {
     assert!(refused.is_err(), "{refused:?}");
     assert!(h.brain.pending_wakes().is_empty(), "no wake saved");
 }
+
+#[test]
+fn upgrade_rechecks_old_ledger_before_a_stop_can_quote_a_report_as_the_owner() {
+    let mut old = Harness::new(silent());
+    old.connect();
+    old.say("user_local", "[inbox] New messages from other agents in 1 thread.\n- 1 new in release from Basil: deploy (thread topic:release)");
+    old.settle_posts();
+    let mut state = old.brain.state().clone();
+    state.inbox_origins_migrated = false;
+    state.awaiting[0].sender_checked = false;
+    state.awaiting[0].due_ms = Some(u64::MAX / 2);
+    {
+        let mut owner = old.owner.lock().unwrap();
+        let row = &mut owner.messages[0];
+        row.client_msg_id = "cli-1234567890abcdef1234567890abcdef".into();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    optchat_chief::state::StateFile::new(&dir.path().join("host.json"))
+        .save(&state)
+        .unwrap();
+    let mut h = Harness::in_dir(dir, endless_first_turn(), old.owner.clone());
+    running(&mut h, "check the weather");
+    let sp = spawner(&h);
+    let why =
+        run(&mut h, move || sp.stop_turn()).expect_err("the real message still needs a reply");
+    assert!(why.contains("check the weather"), "{why}");
+    assert!(!why.contains("[inbox]"), "{why}");
+}

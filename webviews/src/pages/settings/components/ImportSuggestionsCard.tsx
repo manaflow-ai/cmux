@@ -3,9 +3,10 @@
 // Every button runs the catalog action `import.card {id, action}`.
 import { Button } from "../../../ui/Button";
 import { parseImportCards, type ImportCardButton, type ImportCardData } from "../../../ui/ImportCards";
-import { useSettingsState, useStore } from "../context";
+import { deepEqual, useSettingsSelector, useStore } from "../context";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
 import { EmptyCallout } from "./EmptyCallout";
+import { t } from "../strings";
 
 const SYNCED_KINDS = new Set(["claudeCode", "codex", "ghostty"]);
 const CHAT_HISTORY_KINDS = new Set(["claudeCode", "codex"]);
@@ -161,6 +162,8 @@ function groupImportCards(cards: ImportCardData[]): ImportSectionGroup[] {
   const requests: ImportCardData[] = [];
   const browsers: ImportCardData[] = [];
   const workspaces: ImportCardData[] = [];
+  // Other cmux builds on this Mac (`cmux import`): Import adds only; Replace Differing… asks natively first.
+  const installs: ImportCardData[] = [];
   const synced: ImportCardData[] = [];
 
   for (const card of cards) {
@@ -168,6 +171,8 @@ function groupImportCards(cards: ImportCardData[]): ImportSectionGroup[] {
       requests.push(card);
     } else if (SYNCED_KINDS.has(card.kind)) {
       synced.push(card);
+    } else if (card.kind === "cmuxInstall") {
+      installs.push(card);
     } else if (card.kind === "browser") {
       browsers.push(card);
     } else {
@@ -190,6 +195,14 @@ function groupImportCards(cards: ImportCardData[]): ImportSectionGroup[] {
       cards: workspaces,
     });
   }
+  if (installs.length > 0) {
+    groups.push({
+      id: "installs",
+      title: t("settingsPage.import.installs.title"),
+      description: t("settingsPage.import.installs.description"),
+      cards: installs,
+    });
+  }
   if (synced.length > 0) {
     groups.push({
       id: "synced",
@@ -203,8 +216,8 @@ function groupImportCards(cards: ImportCardData[]): ImportSectionGroup[] {
 
 export function ImportSuggestionsCard() {
   const store = useStore();
-  const { host } = useSettingsState();
-  const list = parseImportCards(host?.import_suggestions);
+  const importSuggestions = useSettingsSelector((state) => state.host?.import_suggestions, deepEqual);
+  const list = parseImportCards(importSuggestions);
   // The card arrives with the host's lists: after a blank first paint it fades in (shared/loadFade.ts).
   const fade = useLoadFade(Boolean(list));
   if (!list) return null;

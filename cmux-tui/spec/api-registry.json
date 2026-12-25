@@ -9,18 +9,17 @@
     {
       "compat": "cmux-tui/spec/api-compat.json",
       "counts": {
-        "commands": 319,
-        "events": 102
+        "commands": 324,
+        "events": 103
       },
       "daemon": "cmux-tui daemon (Mac, Linux, and the session host on every Cloud machine)",
-      "digest": "fnv1a64:0666699313f58abe",
-      "gap": "identify {\"revisions\": true} reports the revision range and capability names, not schemas",
+      "digest": "fnv1a64:090077fa226c0927",
       "id": "mux",
       "lists": {
         "commands": "/commands",
         "events": "/events"
       },
-      "served_by": null,
+      "served_by": "api-describe, describe-api, api-list, api-llms (section mux; capabilities api-describe-v1, api-list-v1)",
       "spec": "cmux-tui/spec/sdk-schema.json",
       "transport": "unix socket, JSON lines (private mux protocol)"
     },
@@ -28,27 +27,26 @@
       "compat": null,
       "counts": {
         "errors": 29,
-        "operations": 402
+        "operations": 403
       },
       "daemon": "cmux-tui daemon (public cmux.protocol/2 boundary for the CLI and SDKs)",
-      "digest": "fnv1a64:3ed011822fb7a03f",
-      "gap": "only settings.schema is served; operations are not",
+      "digest": "fnv1a64:8b7c944c28fdcbe1",
       "id": "resource-api-v2",
       "lists": {
         "errors": "/errors",
         "operations": "/operations"
       },
-      "served_by": null,
+      "served_by": "api-describe, describe-api, api-list, api-llms on the daemon socket (section resource-api-v2)",
       "spec": "cmux-tui/spec/resource-operations-v2.json",
       "transport": "unix socket, cmux.protocol/2 envelopes"
     },
     {
       "compat": "cmux-tui/crates/acpmux/spec/acpmux-abi.compat.json",
       "counts": {
-        "methods": 550
+        "methods": 560
       },
       "daemon": "acpmux (agent sessions, Mac, Linux, Cloud)",
-      "digest": "fnv1a64:e11a8cbcfef3b211",
+      "digest": "fnv1a64:6457be37dba0adfd",
       "id": "acpmux",
       "lists": {
         "methods": "/methods"

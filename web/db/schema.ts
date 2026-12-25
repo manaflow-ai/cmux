@@ -641,6 +641,27 @@ export const cloudVmNetworks = pgTable(
 );
 
 /**
+ * The collision-safe IPv4 /20 reserved for a production team network.
+ * Reservations are separate from provider networks so a failed provider
+ * create keeps the same range for the retry.
+ */
+export const cloudVmTeamNetworkCidrs = pgTable(
+  "cloud_vm_team_network_cidrs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    teamId: text("team_id").notNull(),
+    provider: vmProvider("provider").notNull(),
+    cidr: text("cidr").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("cloud_vm_team_network_cidrs_team_provider_unique").on(table.teamId, table.provider),
+    uniqueIndex("cloud_vm_team_network_cidrs_provider_cidr_unique").on(table.provider, table.cidr),
+  ],
+);
+
+/**
  * One WireGuard tunnel per (user, device): the user's Mac as a member of their
  * own private network.
  *

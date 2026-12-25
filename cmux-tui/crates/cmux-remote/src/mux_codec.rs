@@ -1,3 +1,5 @@
+#![cfg_attr(not(feature = "workspace"), allow(dead_code))]
+
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Read, Write};

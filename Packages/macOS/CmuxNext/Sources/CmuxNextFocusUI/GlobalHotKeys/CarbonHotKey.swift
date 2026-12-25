@@ -1,4 +1,4 @@
-package import Carbon.HIToolbox
+import Carbon.HIToolbox
 package import CmuxNextActions
 
 /// One native registration per action and physical key. Several configured

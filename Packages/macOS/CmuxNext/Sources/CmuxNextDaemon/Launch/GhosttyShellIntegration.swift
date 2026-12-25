@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Ghostty's shell integration for a terminal the daemon spawns, built the
 /// way Ghostty builds it for its own shells (`ghostty/src/termio/Exec.zig`

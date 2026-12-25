@@ -84,7 +84,7 @@ struct AgentPeerUploads {
     /// reads its chat's `peer` from).
     static func target(tab: String, services: AppServices) -> Target? {
         let tabs = services.agentTabs
-        guard tabs.gitLink?(tab)?.isLocal == true, let session = tabs.session(of: tab),
+        guard (tabs.gitLink?(tab)?.isLocal == true || tabs.daemon(for: tabs.resolvedKey(tabs.tabKey(tab)))?.isLocal == true), let session = tabs.session(of: tab),
               let machine = peer(of: session, lanes: AgentLaneStore.shared) else { return nil }
         // The pane's own acpmux (`AgentTabStore.view(for:)`).
         return Target(session: session, machine: machine, host: tabs.localSessionHost ?? tabs.host)

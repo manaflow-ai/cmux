@@ -22,6 +22,8 @@ pub(crate) const MAX_ARGUMENT_BYTES: usize = 96 * 1024;
 
 /// `git <args>` in `dir`, its whole output.
 pub(crate) fn read(dir: &Path, overrides: &[Override], args: &[&str]) -> Result<Vec<u8>, String> {
+    // An automatic pass gives way to a host past its cores before each git it runs.
+    crate::budget::give_way();
     let output = run_git_within(dir, overrides, args, MAX_OUTPUT, READ).map_err(reason)?;
     if output.truncated {
         return Err(format!("git {} printed more than {MAX_OUTPUT} bytes", args.join(" ")));
@@ -44,6 +46,7 @@ pub(crate) fn read_scratch_objects(
     args: &[&str],
     memory_limit: u64,
 ) -> Result<Option<Vec<u8>>, String> {
+    crate::budget::give_way();
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let scratch =

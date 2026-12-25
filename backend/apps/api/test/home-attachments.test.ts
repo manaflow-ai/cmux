@@ -1,6 +1,6 @@
 /** Home attachments (home-messaging.md section 10.1): intent, upload, dedupe, downloads, retention. Helpers: home-attachments-support.ts. */
 import { describe, expect, it } from "vitest"
-import { attachmentPart, bytesOf, group, intent, objectIdOf, op, post, put, sha, signIn, testEnv, text, upload, urlFor, worker } from "./home-attachments-support.ts"
+import { attachmentPart, bytesOf, group, intent, objectIdOf, op, post, put, sha, signIn, testEnv, text, upload, urlFor, worker, patternBytes } from "./home-attachments-support.ts"
 
 describe("Home attachments: upload intent", { timeout: 60_000 }, () => {
   it("a participant gets an upload slot; a stranger is refused before any quota or token", async () => {
@@ -76,7 +76,8 @@ describe("Home attachments: upload and dedupe", { timeout: 60_000 }, () => {
       return { ...testEnv, HOME_ATTACHMENTS: wrap(testEnv.HOME_ATTACHMENTS, "bucket") }
     }
     const run = async (body: Uint8Array) => {
-      const r = await intent(alice, id, body, { multipart: true, mime_type: "application/octet-stream", name: "a.bin", width: undefined, height: undefined })
+      const hash = sha(body)
+      const r = await intent(alice, id, body, { sha256: hash, multipart: true, mime_type: "application/octet-stream", name: "a.bin", width: undefined, height: undefined })
       expect(r.json.value).toMatchObject({ state: "upload", mode: "multipart", method: "PUT" })
       const size = r.json.value.part_size as number
       const token = new URL(r.json.value.upload_url).pathname.split("/").pop()!
@@ -107,12 +108,12 @@ describe("Home attachments: upload and dedupe", { timeout: 60_000 }, () => {
       expect((await complete(parts.map((part) => ({ ...part, etag: "other" })))).status).toBe(409)
       const calls: Array<string> = []
       expect((await complete(parts, counted(calls))).status).toBe(200)
-      const downloaded = new Uint8Array(await (await worker.fetch((await urlFor(alice, id, sha(body))).json.value.url)).arrayBuffer())
-      expect([downloaded.byteLength, sha(downloaded)]).toEqual([body.byteLength, sha(body)])
+      const downloaded = new Uint8Array(await (await worker.fetch((await urlFor(alice, id, hash)).json.value.url)).arrayBuffer())
+      expect([downloaded.byteLength, sha(downloaded)]).toEqual([body.byteLength, hash])
       return { puts, complete: calls }
     }
     const one = await run(new Uint8Array(32_000_017).fill(1))
-    const two = await run(new Uint8Array(32 * 1024 * 1024 + 17).map((_, i) => i % 251))
+    const two = await run(patternBytes(32 * 1024 * 1024 + 17, 251))
     expect([one.puts.length, two.puts.length]).toEqual([1, 2])
     expect(new Set([...one.puts, ...two.puts]).size).toBe(1)
     expect(two.complete).toEqual(one.complete)

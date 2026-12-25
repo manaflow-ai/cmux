@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { KnownPaths } from "../attachments";
-import { clearPushedDrops, noteDomDrop, pushedDropPaths, receivePushedDrop } from "./dropPush";
+import { clearPushedDrops, noteDomDrop, pushedDropPaths, pushedPastePaths, receivePushedDrop } from "./dropPush";
 
 afterEach(() => clearPushedDrops());
 
@@ -54,4 +54,37 @@ test("a fallback that loses to the native push cannot tombstone a later drop", a
   await expect(pushedDropPaths([file], async () => undefined)).resolves.toEqual([
     { path: "/native/second/same-name.txt", folder: false },
   ]);
+});
+
+test("pushedPastePaths uses a pushed local paste immediately and skips ask for remote pastes", async () => {
+  const file = new File(["contents"], "clip.mov");
+  let asked = 0;
+  receivePushedDrop({ id: "paste-local", local: true, items: [{ path: "/Users/you/clip.mov", folder: false }] });
+  await expect(
+    pushedPastePaths([file], async () => {
+      asked += 1;
+      return undefined;
+    }),
+  ).resolves.toEqual([{ path: "/Users/you/clip.mov", folder: false }]);
+  expect(asked).toBe(0);
+
+  receivePushedDrop({
+    id: "paste-remote",
+    local: false,
+    items: [{ path: "/Users/you/clip.mov", folder: false, token: "drop-1" }],
+  });
+  await expect(
+    pushedPastePaths([file], async () => {
+      asked += 1;
+      return undefined;
+    }),
+  ).resolves.toBeUndefined();
+  expect(asked).toBe(0);
+});
+
+test("pushedPastePaths falls back to ask immediately without waiting when no push arrived", async () => {
+  const file = new File(["bytes"], "screenshot.png");
+  const started = performance.now();
+  await expect(pushedPastePaths([file], async () => undefined)).resolves.toBeUndefined();
+  expect(performance.now() - started).toBeLessThan(150);
 });

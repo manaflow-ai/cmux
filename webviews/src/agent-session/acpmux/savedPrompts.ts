@@ -7,6 +7,7 @@
 // after each save, so a prompt saved in another chat shows the next time the menu opens here.
 import { useSyncExternalStore } from "react";
 import { sameValue } from "./session-info/sameValue";
+import { intl } from "../../ui/intl";
 import type { SlashCommand } from "./slashCommands";
 
 export type SavedPrompt = {
@@ -148,9 +149,17 @@ export async function deletePrompt(name: string): Promise<void> {
 
 /// `list` with `row` in its name's place (a saved row replaces a settings one of the same name), by name.
 export function withPrompt(list: readonly SavedPrompt[], row: SavedPrompt): SavedPrompt[] {
-  return [...list.filter((prompt) => !sameName(prompt.name, row.name)), row].sort((a, b) =>
-    a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
-  );
+  const out: SavedPrompt[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const prompt = list[i]!;
+    if (!sameName(prompt.name, row.name)) out.push(prompt);
+  }
+  out.push(row);
+  if (out.length > 1) {
+    const collator = intl.Collator(undefined, { sensitivity: "base" });
+    out.sort((a, b) => collator.compare(a.name, b.name));
+  }
+  return out;
 }
 
 const subscribe = (listener: () => void) => {
@@ -174,12 +183,11 @@ export function seedSavedPrompts(next: readonly SavedPrompt[]): void {
 }
 
 /// A name as the `/` word types it: lower case, words joined by `-` (`Review PR` is `/review-pr`).
+const SLUG_NON_WORD_RE = /[^\p{L}\p{N}_.]+/gu;
+const SLUG_EDGE_DASH_RE = /^-+|-+$/g;
+
 export function promptSlug(name: string): string {
-  return name
-    .trim()
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}_.]+/gu, "-")
-    .replace(/^-+|-+$/g, "");
+  return name.trim().toLowerCase().replace(SLUG_NON_WORD_RE, "-").replace(SLUG_EDGE_DASH_RE, "");
 }
 
 /// The `/` menu's rows for the saved prompts: `source: "saved"`, the slug as the name, the first

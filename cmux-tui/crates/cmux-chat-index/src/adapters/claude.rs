@@ -5,48 +5,84 @@
 //! `agent-*.jsonl` (2.0.28-2.1.1), `<id>/subagents/` (2.1.2+). Claude
 //! 0.2.90-0.2.109 also kept a SQLite store, `<config dir>/__store.db`.
 
+use std::collections::HashSet;
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use memchr::memmem;
 use serde_json::Value;
 
-use super::{PathRole, file_stem, files_one_level_down, role};
+use super::{PathRole, file_stem, role};
 use crate::entry::{AdapterKind, ChatEntry, Resume, TitleSource};
-use crate::lines::{contains, fold_lines, read_first_record, read_head_tail};
+use crate::lines::OpenedSession;
 use crate::scan::FileRead;
 use crate::stamp::{FileStamp, FileState};
 use crate::text::{prompt_text, title_field};
 use crate::time::parse_rfc3339_ms;
 
+/// Lists Claude Code session files and the `<project>/<subdir>` directories seen in the same
+/// `read_dir` pass so `scan_root` skips `stat` on absent `<session>/custom-title.json` sidecars.
+pub(super) fn list_with_sidecar_dirs(root: &Path) -> io::Result<(Vec<PathBuf>, HashSet<PathBuf>)> {
+    let mut files = Vec::new();
+    let mut sidecar_dirs = HashSet::new();
+    for group in fs::read_dir(root)?.flatten() {
+        if !group.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let Ok(children) = fs::read_dir(group.path()) else { continue };
+        for child in children.flatten() {
+            let Ok(kind) = child.file_type() else { continue };
+            if kind.is_file() {
+                let name = child.file_name();
+                // Old-layout subagents sit beside sessions as agent-*.jsonl; new-layout
+                // ones are under <uuid>/subagents/ and are two levels down, so not listed.
+                if name
+                    .to_str()
+                    .is_some_and(|name| name.ends_with(".jsonl") && !name.starts_with("agent-"))
+                {
+                    files.push(child.path());
+                }
+            } else if kind.is_dir() || kind.is_symlink() {
+                sidecar_dirs.insert(child.path());
+            }
+        }
+    }
+    Ok((files, sidecar_dirs))
+}
+
 pub(super) fn list(root: &Path) -> io::Result<Vec<PathBuf>> {
-    // Old-layout subagents sit beside sessions as agent-*.jsonl; new-layout
-    // ones are under <uuid>/subagents/ and are two levels down, so not listed.
-    files_one_level_down(root, |name| name.ends_with(".jsonl") && !name.starts_with("agent-"))
+    list_with_sidecar_dirs(root).map(|(files, _)| files)
 }
 
 pub(super) fn read(
     path: &Path,
     stamp: FileStamp,
     prev: Option<&FileState>,
+    check_sidecar: bool,
 ) -> io::Result<FileRead> {
-    let window = read_head_tail(path)?;
+    let mut session = OpenedSession::open_head_tail(path)?;
     // The real first line (the head window drops a first line over 64 KiB).
-    let first = read_first_record(path)?;
+    let first = session.first_record()?;
     if first.is_some_and(|first| first.get("isSidechain") == Some(&Value::Bool(true))) {
         return Ok(FileRead {
             entry: None,
             state: FileState { stamp, offset: stamp.size, ..FileState::default() },
         });
     }
-    let (from, mut tally) = FileState::resume_point(prev, &stamp, path);
-    let offset = fold_lines(path, from, |line| {
-        if contains(line, br#""type":"user""#) || contains(line, br#""type":"assistant""#) {
+    let (from, mut tally) = session.resume_point(prev, &stamp);
+    let user_finder = memmem::Finder::new(br#""type":"user""#);
+    let assistant_finder = memmem::Finder::new(br#""type":"assistant""#);
+    let offset = session.fold_from(from, |line| {
+        if user_finder.find(line).is_some() || assistant_finder.find(line).is_some() {
             tally.messages += 1;
         }
     })?;
     let mut titles = Titles::default();
-    for record in window.all() {
-        titles.add(record);
+    if let Some(window) = session.window() {
+        for record in window.all() {
+            titles.add(record);
+        }
     }
     let session_id = file_stem(path).ok_or_else(|| io::Error::other("session file has no name"))?;
     if titles.continued_in {
@@ -56,7 +92,7 @@ pub(super) fn read(
             state: FileState { stamp, offset: stamp.size, ..FileState::default() },
         });
     }
-    if titles.custom.is_none() {
+    if titles.custom.is_none() && check_sidecar {
         titles.custom = sidecar_title(path, &session_id);
     }
     let (title, title_source) = titles.best();
@@ -74,7 +110,8 @@ pub(super) fn read(
         archived: false,
         resume: Resume::Adopt,
     };
-    Ok(FileRead { entry: Some(entry), state: FileState::folded(path, stamp, offset, tally) })
+    let state = session.folded_state(stamp, offset, tally);
+    Ok(FileRead { entry: Some(entry), state })
 }
 
 /// Last custom title > last AI title > last prompt > first typed prompt.
@@ -190,8 +227,7 @@ pub(super) fn add_legacy_store(root: &Path, entries: &mut Vec<ChatEntry>) {
         return;
     };
     let Ok(found) = legacy_sessions(&db) else { return };
-    let known: std::collections::HashSet<String> =
-        entries.iter().map(|entry| entry.session_id.clone()).collect();
+    let known: HashSet<String> = entries.iter().map(|entry| entry.session_id.clone()).collect();
     entries.extend(found.into_iter().filter(|entry| !known.contains(&entry.session_id)));
 }
 

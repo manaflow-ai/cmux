@@ -18,11 +18,11 @@ path = "tests/test_swift_linux_gated_imports.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_swift_linux_packages.py"
+path = "tests/test_swift_linux_listed_fleet_public_route.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_swift_linux_listed_fleet_public_route.py"
+path = "tests/test_swift_linux_packages.py"
 lane = "linux-guard"
 
 [[test]]

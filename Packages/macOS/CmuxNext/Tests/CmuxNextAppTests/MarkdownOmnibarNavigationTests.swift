@@ -5,13 +5,14 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextSettings
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
 /// The Markdown tab's omnibar is the browser's row with Back, Forward and Reload
 /// (plans/cmux-next/markdown-omnibar-DESIGN.md section 2b): the page's history message reaches the
 /// host, the buttons follow it, and each button runs its action on the tab.
-@MainActor @Suite struct MarkdownOmnibarNavigationTests {
+@MainActor @Suite(.closesItsWindows) struct MarkdownOmnibarNavigationTests {
     private final class Host: FilePageHosting {
         var history: [(canBack: Bool, canForward: Bool)] = []
         var showsOmnibar: Bool { true }

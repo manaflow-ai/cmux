@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ios_embedded_extensions.py"
+lane = "linux-guard"

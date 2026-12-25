@@ -166,12 +166,9 @@ fn the_classic_probe_answer_and_reply_name_their_step() {
     let probe = ok(
         c"onboarding_first_run_classic_probe",
         json!({"mode": "automatic", "ledgerNone": true, "firstWorkspace": false,
-            "available": true, "skips": null, "error": false}),
+            "available": false, "skips": null, "error": false}),
     );
-    assert_eq!(
-        probe,
-        json!({"firstContact": true, "action": {"kind": "baseline", "notice": true}})
-    );
+    assert_eq!(probe, json!({"firstContact": true, "action": {"kind": "baseline"}}));
     let answer = ok(
         c"onboarding_first_run_classic_answer",
         json!({"mode": "automatic", "firstContact": true, "answer": "unanswered"}),

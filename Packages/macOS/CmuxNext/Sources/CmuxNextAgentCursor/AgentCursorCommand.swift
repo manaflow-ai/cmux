@@ -13,6 +13,10 @@ public enum AgentCursorCommand: Equatable, Sendable {
     /// its name tag and caption stay inside it (``AgentCursorTagLayout``).
     /// Sent before each place or glide into a visible target.
     case confine(session: String, bounds: CGRect)
+    /// An input landed where the cursor already is (a second click on one button, a key in the
+    /// field it just clicked): no travel, but the cursor shows again, as after a place or glide
+    /// (it may have faded since its agent's last action), and its idle wait restarts.
+    case touch(session: String)
     /// Click feedback at the cursor's current point.
     case pulse(session: String)
     /// Show `text` in the keystroke caption beside the cursor (what the

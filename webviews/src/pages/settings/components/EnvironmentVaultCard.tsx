@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
+import { formatDate } from "../../../ui/intl";
 import { Select } from "../../../ui/Select";
 import { DOTENV_LINE_BREAK, parseDotenv, type DotenvPair } from "../../shared/dotenv";
 import { useCardWindow, windowGap } from "../cardWindow";
@@ -73,27 +74,27 @@ function VaultRows<Row extends { name: string }>({
 }) {
   const keys = useMemo(() => rows.map((entry) => entry.name), [rows]);
   const keep = useMemo(() => new Set(editing === null ? [] : [editing]), [editing]);
-  const rowWindow = useCardWindow(keys, ROW_ESTIMATE, (index) => (keys[index] === editing ? "editing" : ""), keep);
-  const { items: windowRows } = rowWindow;
+  const {
+    items: windowRows,
+    list: listRef,
+    padBottom,
+    onFocus,
+    onBlur,
+    measure: measureRow,
+  } = useCardWindow(keys, ROW_ESTIMATE, (index) => (keys[index] === editing ? "editing" : ""), keep);
   return (
-    <div
-      className={className}
-      ref={rowWindow.list}
-      style={{ paddingBottom: rowWindow.padBottom }}
-      onFocus={rowWindow.onFocus}
-      onBlur={rowWindow.onBlur}
-    >
+    <div className={className} ref={listRef} style={{ paddingBottom: padBottom }} onFocus={onFocus} onBlur={onBlur}>
       {windowRows.map(({ index, key, gap }) => (
         <Fragment key={key}>
           {windowGap(gap)}
-          {children(rows[index]!, rowWindow.measure, index)}
+          {children(rows[index]!, measureRow, index)}
         </Fragment>
       ))}
     </div>
   );
 }
 
-const when = (ms: number) => new Date(ms).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" });
+const when = (ms: number) => formatDate(ms, locale(), { dateStyle: "medium", timeStyle: "short" });
 
 type Failure = { message: string; keyShaped?: string } | null;
 
@@ -107,22 +108,22 @@ export function EnvironmentVaultCard() {
   const refresh = useCallback(async () => {
     const next = await store.vault();
     setState(next ?? { available: false, unsupported: true, entries: [], grants: [] });
-  }, [store]);
+  }, [store, setState]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
   /** Writes in order, then one fresh read; answers the ones the daemon refused. Null when another write is
    * still in flight (nothing was sent). */
   const runMany = useCallback(
-    async (gestures: VaultRun[]): Promise<BatchFailure[] | null> => {
-      if (inFlight.current) return null;
+    (gestures: VaultRun[]): Promise<BatchFailure[] | null> => {
+      if (inFlight.current) return Promise.resolve(null);
       inFlight.current = true;
       setBusy(true);
       setFailure(null);
       setNotice(null);
-      const failed: BatchFailure[] = [];
-      let warned = false;
-      try {
+      const execute = async (): Promise<BatchFailure[]> => {
+        const failed: BatchFailure[] = [];
+        let warned = false;
         for (const gesture of gestures) {
           const reply = await store.runVault(gesture);
           if (reply.error !== undefined)
@@ -132,10 +133,11 @@ export function EnvironmentVaultCard() {
         if (warned) setNotice(t("settingsPage.vault.noHostsWarning"));
         if (failed.length < gestures.length) await refresh();
         return failed;
-      } finally {
+      };
+      return execute().finally(() => {
         inFlight.current = false;
         setBusy(false);
-      }
+      });
     },
     [store, refresh],
   );

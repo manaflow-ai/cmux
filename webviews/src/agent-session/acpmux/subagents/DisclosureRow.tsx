@@ -115,6 +115,7 @@ export function DisclosureRow({
     animates,
     fadeIn,
   });
+  const { headerRef } = collapse;
   const bodyId = useId();
   const t = useT();
   const content = (
@@ -154,7 +155,7 @@ export function DisclosureRow({
       <TranscriptActivityRowShell
         className={`cv-disclosure__line${fit ? " cv-fit-row" : ""}${lineClassName ? ` ${lineClassName}` : ""}`}
         attributes={{ "data-find-skip": "", [HEADER_TOGGLE_ATTRIBUTE]: "" }}
-        headerRef={onOpen ? collapse.headerRef : undefined}
+        headerRef={onOpen ? headerRef : undefined}
         onClick={headerToggleClick(collapse.toggle)}
       >
         {leading}
@@ -179,7 +180,7 @@ export function DisclosureRow({
           </>
         ) : (
           <button
-            ref={collapse.headerRef}
+            ref={headerRef}
             type="button"
             className="cv-disclosure__toggle"
             aria-expanded={collapse.open}

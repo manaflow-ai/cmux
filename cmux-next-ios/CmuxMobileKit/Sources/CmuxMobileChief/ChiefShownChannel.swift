@@ -4,13 +4,6 @@ import Foundation
 import CmuxMobileLinkFFI
 #endif
 
-/// Whether a Chief conversation on screen is also read on the link's chat lane
-/// (`devswitch.link.chiefFocus` = `on`). Off unless set.
-public enum ChiefFocusRouting {
-    public static let key = "devswitch.link.chiefFocus"
-    public static var isOn: Bool { UserDefaults.standard.string(forKey: key) == "on" }
-}
-
 /// The second `chief` channel of a conversation, open only while the conversation is on screen:
 /// on the link's chat lane, the rank of the tab on screen (Aziz, 2026-12-13: the tab on screen,
 /// "whichever it is", goes ahead of the full list fetch). The conversation's own channel is
@@ -30,10 +23,9 @@ public struct ChiefShownChannel: Sendable {
         self.order = order
     }
 
-    /// The shown channel of a conversation on `link`; nil with the routing off, or in a build
-    /// without the Rust order.
-    public static func on(_ link: any MacLink, routed: Bool = ChiefFocusRouting.isOn) -> ChiefShownChannel? {
-        guard routed else { return nil }
+    /// The shown channel of a conversation on `link`; nil in a build without the Rust order.
+    /// There is no switch: a link with no chat lane opens none (``open``).
+    public static func on(_ link: any MacLink) -> ChiefShownChannel? {
         #if canImport(CmuxMobileLinkFFI)
         return ChiefShownChannel(order: { RustChiefOrder() }) { [weak link] in
             guard let link, link.hasChatLane else { return nil }

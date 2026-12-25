@@ -19,7 +19,7 @@
 // Cost: nothing while nothing waits. The group is made once per change of the waiting rows; the
 // same rows give the same row back, so the transcript keeps its identity.
 import { batchLaneNotices, flattenInboxRows, noticeOf } from "./laneNoticeBatches";
-import { PrefixFilter } from "./prefixFlatMap";
+import { keptWith, noteKeptPrefix, notedKeptPrefix, PrefixFilter } from "./prefixFlatMap";
 import { isLiveLine, PENDING_MESSAGES, QUEUED_MESSAGE, type AcpmuxRow } from "../model";
 
 /// The group's row id: one while any message waits.
@@ -100,10 +100,33 @@ export function bySender(rows: readonly AcpmuxRow[]): { key: string; rows: Acpmu
 /// guest's held prompt), with a running turn's live line kept the last row: the shimmer stays at
 /// the bottom, under what waits, as a held prompt already sits over it in its turn (Leo, 2026-11-03:
 /// "thinking shimmer not being at the bottom looks bad").
+const WAITING_HISTORY = 4;
+const lastWaitingRuns: Array<{ rows: WeakRef<AcpmuxRow[]>; out: WeakRef<AcpmuxRow[]>; keepLimit: number }> = [];
+
 export function withWaitingRows(rows: AcpmuxRow[], waiting: readonly AcpmuxRow[]): AcpmuxRow[] {
   if (waiting.length === 0) return rows;
   const last = rows.at(-1);
-  return last && isLiveLine(last) ? [...rows.slice(0, -1), ...waiting, last] : [...rows, ...waiting];
+  const hasLiveTail = Boolean(last && isLiveLine(last));
+  const prefixLen = hasLiveTail ? rows.length - 1 : rows.length;
+  const out = keptWith(rows, prefixLen, hasLiveTail ? [...waiting, last!] : waiting);
+  for (let i = lastWaitingRuns.length - 1; i >= 0; i -= 1) {
+    const entry = lastWaitingRuns[i]!;
+    const prevRows = entry.rows.deref();
+    const prevOut = entry.out.deref();
+    if (!prevRows || !prevOut) {
+      lastWaitingRuns.splice(i, 1);
+      continue;
+    }
+    const common = notedKeptPrefix(prevRows, rows);
+    if (common > 0) {
+      const kept = Math.min(common, entry.keepLimit, prefixLen);
+      if (kept > 0) noteKeptPrefix(out, prevOut, kept, true);
+      break;
+    }
+  }
+  lastWaitingRuns.push({ rows: new WeakRef(rows), out: new WeakRef(out), keepLimit: prefixLen });
+  if (lastWaitingRuns.length > WAITING_HISTORY) lastWaitingRuns.shift();
+  return out;
 }
 
 let version = 0;

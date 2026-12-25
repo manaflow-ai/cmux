@@ -40,7 +40,13 @@ export class AcpProcess {
   init: Json = {};
 
   constructor(cmd: string[], env: Record<string, string | undefined>, cwd: string) {
-    this.proc = Bun.spawn(cmd, { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: env as Record<string, string>, cwd });
+    const childEnv = {
+      ...env,
+      NO_BROWSER: "true",
+      NO_OPEN_BROWSER: "1",
+      CODEROUTER_NO_BROWSER: "1",
+    };
+    this.proc = Bun.spawn(cmd, { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: childEnv as Record<string, string>, cwd });
     void this.read();
     void this.drainStderr();
     void this.proc.exited.then(() => {

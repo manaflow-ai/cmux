@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_step_results_wave18.py"
+lane = "manual"
+reason = "Guards Step-Results Wave 18 intro-walk-check external gallery input closure and highlight markdown re-include."

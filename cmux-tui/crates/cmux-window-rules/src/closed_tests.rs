@@ -75,6 +75,29 @@ fn the_window_record_decides_on_this_mac_for_a_known_window() {
     assert_eq!(owner(&remote, Some("w2")), Owner::Window);
 }
 
+/// A window that only views another window's workspace (no record of its
+/// own): a tab or screen closed in the workspace it shows is its own, though
+/// the close named the owner's window; a workspace or window item is not.
+#[test]
+fn a_tab_of_the_workspace_this_window_shows_is_this_windows_whatever_the_record_names() {
+    let other = |kind| OwnerFacts {
+        kind,
+        local: true,
+        recorded_window: Some("owner".into()),
+        recorded_open: Some(true),
+        shown_here: true,
+        ..facts(Some("owner"))
+    };
+    assert_eq!(owner(&other(ItemKind::Tab), Some("view")), Owner::Window);
+    assert_eq!(owner(&other(ItemKind::Screen), Some("view")), Owner::Window);
+    assert_eq!(owner(&other(ItemKind::Workspace), Some("view")), Owner::OtherWindow);
+    let elsewhere = OwnerFacts { shown_here: false, ..other(ItemKind::Tab) };
+    assert_eq!(owner(&elsewhere, Some("view")), Owner::OtherWindow);
+    // Newest first: the view window's tab wins over an older group of its own.
+    let own_older = OwnerFacts { recorded_window: Some("view".into()), ..elsewhere.clone() };
+    assert_eq!(newest(&[elsewhere, other(ItemKind::Tab), own_older], Some("view")), Some(1));
+}
+
 #[test]
 fn a_window_item_of_an_unknown_window_belongs_to_another_and_a_workspace_to_its_window() {
     assert_eq!(

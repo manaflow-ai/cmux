@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib
 import json
 import math
 import os
@@ -21,6 +22,7 @@ import subprocess
 import sys
 from pathlib import Path
 from collections import Counter
+from contextlib import contextmanager
 from typing import Any
 
 # Keep the sibling sampler import working when this file is loaded by the bench
@@ -36,17 +38,17 @@ SCHEMA = "cmux-windowserver/v1"
 
 
 def scenario_command(scenario: str, app: str, out: Path, idle_s: float, tabs: int, samples: int) -> tuple[list[str], Path]:
-    if scenario == "spinner":
+    if scenario in ("idle", "spinner"):
         report_dir = out / scenario
-        return [sys.executable, "scripts/cmux-next/browser-idle-cost-live.py", "--app", app,
-                "--tabs", str(tabs), "--idle-s", str(idle_s), "--phases", "static,loading",
-                "--config", json.dumps({"appearance": {"statusIndicator": {"showPageLoading": True}}}),
-                "--workspace-cycle", "--no-sample", "--out", str(report_dir)], report_dir / f"browser-idle-cost-{tabs}.json"
-    if scenario == "idle":
-        report_dir = out / scenario
-        return [sys.executable, "scripts/cmux-next/browser-idle-cost-live.py", "--app", app,
-                "--tabs", str(tabs), "--idle-s", str(idle_s), "--phases", "static",
-                "--no-sample", "--out", str(report_dir)], report_dir / f"browser-idle-cost-{tabs}.json"
+        # Keep browser and typing probes on the same main screen, even with more than one display.
+        args = [sys.executable, "scripts/cmux-next/browser-idle-cost-live.py", "--app", app,
+                "--tabs", str(tabs), "--idle-s", str(idle_s), "--env", "CMUX_NEXT_TEST_WINDOW_SCREEN=0",
+                "--phases", "static,loading" if scenario == "spinner" else "static",
+                "--no-sample", "--out", str(report_dir)]
+        if scenario == "spinner":
+            args += ["--config", json.dumps({"appearance": {"statusIndicator": {"showPageLoading": True}}}),
+                     "--workspace-cycle"]
+        return args, report_dir / f"browser-idle-cost-{tabs}.json"
     report = out / f"{scenario}.json"
     args = [sys.executable, "scripts/cmux-next/typing-frame-bench.py", "--app", app,
             "--tag", f"windowserver-{scenario}", "--out", str(out / scenario), "--json", str(report),
@@ -90,6 +92,10 @@ def extract_runs(scenario: str, report: dict[str, Any]) -> list[dict[str, Any]]:
                      "frame_timing": run.get("frame_timing"), "streams": run.get("streams"),
                      "window_server_cpu_percent": cpu.get("window_server"),
                      "app_cpu_percent": cpu.get("app"), "gpu": run.get("gpu")})
+        if run.get("probe_csv"):
+            rows[-1]["probe_csv"] = run["probe_csv"]
+        if "stream_successes" in run:
+            rows[-1]["stream_successes"] = run["stream_successes"]
     return rows
 
 
@@ -124,9 +130,15 @@ def validate_report(scenario: str, report: dict[str, Any], samples: int) -> list
             if scenario == "typing":
                 if row.get("complete") is not True or (row.get("clear") or {}).get("verified") is not True:
                     raise RuntimeError("typing: key integrity or composer reset was not verified")
-                if row["phase"] == "load" and not any(
-                        isinstance(count, (int, float)) and count > 0 for count in row.get("streams") or []):
-                    raise RuntimeError("typing: requested background stream never ran")
+                if row["phase"] == "load":
+                    proof = row.get("stream_successes")
+                    calls = row.get("streams")
+                    if (not row.get("pane") or not isinstance(proof, dict) or len(proof) != 2
+                            or any(not pane or pane == row["pane"] or type(n) is not int or n <= 0
+                                   for pane, n in proof.items())
+                            or not isinstance(calls, list) or len(calls) != 2
+                            or any(type(n) is not int or n <= 0 for n in calls)):
+                        raise RuntimeError("typing: expected successful streams in two distinct background panes")
                 # frame_timing.valid concerns listener->frame comparisons only. Mock load is
                 # intentional here; retain that caveat but do not treat it as missing CPU/GPU.
     rows = extract_runs(scenario, report)
@@ -160,7 +172,7 @@ def run_scenario(scenario: str, app: str, root: Path, idle_s: float, tabs: int, 
     return validate_report(scenario, report, samples)
 
 
-def provenance(app: str, source_sha: str | None) -> dict[str, Any]:
+def provenance(app: str, source_sha: str | None, *, vdisplay: bool = False) -> dict[str, Any]:
     """Fingerprint the actual binary and probe files; caller-supplied source is explicitly a declaration."""
     def digest(path):
         value = hashlib.sha256()
@@ -169,10 +181,19 @@ def provenance(app: str, source_sha: str | None) -> dict[str, Any]:
                 value.update(block)
         return value.hexdigest()
 
-    result = {"declared_app_source_sha": source_sha, "app": str(Path(app).resolve()),
-              "harness_sha256": {name: digest(_SCRIPT_DIR / name) for name in (
-                  "windowserver-bench.py", "browser-idle-cost-live.py", "typing-frame-bench.py",
-                  "windowserver_gpu.py", "windowserver_metrics.py")}}
+    result = {"declared_app_source_sha": source_sha, "app": str(Path(app).resolve()), "harness_sha256": {}}
+    sources = [_SCRIPT_DIR / name for name in (
+        "windowserver-bench.py", "browser-idle-cost-live.py", "typing-frame-bench.py",
+        "windowserver_gpu.py", "windowserver_metrics.py", "perf-stress-session.py", "bench_launch.py")]
+    if vdisplay:
+        helper = _SCRIPT_DIR.parent / "ci/frame-pacing"
+        sources.extend(helper / name for name in ("vdisplay.m", "VDisplay-Info.plist"))
+    # A missing helper may itself be the reason startup failed. Keep the failure report.
+    for source in sources:
+        try:
+            result["harness_sha256"][source.name] = digest(source)
+        except OSError as error:
+            result.setdefault("harness_provenance_error", str(error))
     try:
         info_path = Path(app) / "Contents/Info.plist"
         info = plistlib.loads(info_path.read_bytes())
@@ -183,6 +204,28 @@ def provenance(app: str, source_sha: str | None) -> dict[str, Any]:
     except (OSError, ValueError, KeyError) as error:
         result["binary_provenance_error"] = str(error)
     return result
+
+
+@contextmanager
+def measurement_display(hz: int, root: Path):
+    """Keep all scenarios on one display. The stress window needs 1600 x 1000 usable points."""
+    if not hz:
+        yield None
+        return
+    stress = importlib.import_module("perf-stress-session")
+    display = stress.start_vdisplay(hz, root, hold=3600)
+    try:
+        yield {"size": stress.VDISPLAY_SIZE, "requested_hz": hz}
+        if display.poll() is not None:
+            raise RuntimeError("virtual display exited before measurement finished")
+    finally:
+        if display.poll() is None:
+            display.terminate()
+        try:
+            display.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            display.kill()
+            display.wait(timeout=5)
 
 
 def main() -> int:
@@ -196,6 +239,8 @@ def main() -> int:
     parser.add_argument("--idle-s", type=float, default=20.0)
     parser.add_argument("--tabs", type=int, default=5)
     parser.add_argument("--samples", type=int, default=40)
+    parser.add_argument("--vdisplay", type=int, default=0,
+                        help="request a virtual main display at this rate in Hz (0 keeps the current display)")
     parser.add_argument("--transport-envelope", action="store_true",
                         help="return success after writing a report, even when its validation verdict is failed")
     opts = parser.parse_args()
@@ -204,6 +249,8 @@ def main() -> int:
         parser.error("at least one scenario is required")
     if opts.rounds < 1:
         parser.error("rounds must be at least 1")
+    if opts.vdisplay < 0:
+        parser.error("vdisplay must be nonnegative")
     unknown = [item for item in scenarios if item not in SCENARIOS]
     if unknown:
         parser.error(f"unknown scenarios {unknown}; known: {','.join(SCENARIOS)}")
@@ -211,19 +258,34 @@ def main() -> int:
     root.mkdir(parents=True, exist_ok=True)
     rows: list[dict[str, Any]] = []
     failures: list[dict[str, str]] = []
-    for _round in range(opts.rounds):
-        for scenario in scenarios:
-            try:
-                for row in run_scenario(scenario, opts.app, root / f"round-{_round + 1}", opts.idle_s, opts.tabs, opts.samples):
-                    row["round"] = _round + 1
-                    rows.append(row)
-            except RuntimeError as error:
-                failures.append({"scenario": scenario, "round": str(_round + 1), "error": str(error)})
-                print(f"WINDOWSERVER-FAIL {error}", file=sys.stderr, flush=True)
+    display = None
+    try:
+        with measurement_display(opts.vdisplay, root) as display:
+            for number in range(1, opts.rounds + 1):
+                round_dir = root / f"round-{number}"
+                for scenario in scenarios:
+                    try:
+                        for row in run_scenario(scenario, opts.app, round_dir, opts.idle_s, opts.tabs, opts.samples):
+                            row["round"] = number
+                            if "probe_csv" in row:
+                                # Resolve the child's relative path from report.json in the extracted archive.
+                                csv = round_dir / scenario / row["probe_csv"]
+                                row["probe_csv"] = os.path.relpath(csv, Path(opts.json).parent.resolve())
+                            rows.append(row)
+                    except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+                        failures.append({"scenario": scenario, "round": str(number), "error": str(error)})
+                        print(f"WINDOWSERVER-FAIL {error}", file=sys.stderr, flush=True)
+    except (ImportError, RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+        failures.append({"scenario": "display", "error": str(error)})
+        print(f"WINDOWSERVER-FAIL display: {error}", file=sys.stderr, flush=True)
+    fingerprints = provenance(opts.app, opts.app_source_sha, vdisplay=bool(opts.vdisplay))
+    if "harness_provenance_error" in fingerprints:
+        failures.append({"scenario": "provenance", "error": fingerprints["harness_provenance_error"]})
     failed = bool(failures or not rows)
     result = {"verdict": "failed" if failed else "passed", "harness_exit_code": int(failed),
               "schema": SCHEMA, "app": os.path.abspath(opts.app), "host": os.uname().nodename,
-              "provenance": provenance(opts.app, opts.app_source_sha),
+              "provenance": fingerprints,
+              "display": display,
               "scenarios": scenarios, "rounds": opts.rounds, "runs": rows, "failures": failures,
               "attribution": {"window_server_cpu": "process CPU delta from the WindowServer process",
                               "gpu": "whole-device IOAccelerator utilization; no per-process attribution is available",

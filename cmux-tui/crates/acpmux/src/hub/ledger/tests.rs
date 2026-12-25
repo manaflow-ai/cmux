@@ -1053,3 +1053,13 @@ fn a_writer_past_the_close_bound_is_waited_for_until_its_lines_are_written() {
     let text = std::fs::read_to_string(dir.path().join(super::store::FILE)).unwrap();
     assert!(text.contains("slow-disk"), "the writer's lines are not on disk: {text}");
 }
+
+#[test]
+fn antigravity_vendor_falls_back_to_google_while_respecting_non_google_models() {
+    assert_eq!(vendor_of("antigravity", "gemini-4-neon-high"), "google");
+    assert_eq!(vendor_of("antigravity", "gemini-3.1-pro-preview"), "google");
+    assert_eq!(vendor_of("antigravity", ""), "google");
+    assert_eq!(vendor_of("agy", "gemini-4-carbon-low"), "google");
+    assert_eq!(vendor_of("antigravity", "claude-opus-5-5"), "anthropic");
+    assert_eq!(vendor_of("antigravity", "openai/gpt-5.5"), "openai");
+}

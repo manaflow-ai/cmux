@@ -105,8 +105,11 @@ public final class DemandTimer: Sendable {
                 source.resume()
                 state.source = source
             } else {
+                // The deadline is read off the clock now, at the schedule, not when the task first runs: a
+                // test clock that moves before the task starts must still fire it (ClaimDuringReconnectTests).
+                let sleep = Self.sleep(on: clock, for: delay)
                 state.task = Task { [weak self] in
-                    do { try await clock.sleep(for: delay) } catch { return }
+                    do { try await sleep() } catch { return }
                     guard let self, self.take(generation) else { return }
                     self.recordFire(reason: reason)
                     await action()
@@ -141,9 +144,15 @@ public final class DemandTimer: Sendable {
         Task(operation: action)
     }
 
-    /// A tenth of the delay, at most 100 ms, at least 1 ms: the kernel may join nearby deadlines into one wake.
+    /// A sleep until `delay` after the clock's present instant, read at this call.
+    private static func sleep<C: Clock<Duration>>(on clock: C, for delay: Duration) -> @Sendable () async throws -> Void {
+        let deadline = clock.now.advanced(by: delay)
+        return { try await clock.sleep(until: deadline, tolerance: nil) }
+    }
+
+    /// A tenth of the delay, at most 5 s, at least 1 ms: the kernel may join nearby deadlines into one wake.
     private static func leeway(_ nanos: Int) -> DispatchTimeInterval {
-        .nanoseconds(min(max(nanos / 10, 1_000_000), 100_000_000))
+        .nanoseconds(min(max(nanos / 10, 1_000_000), 5_000_000_000))
     }
 
     private static func nanoseconds(_ duration: Duration) -> UInt64 {

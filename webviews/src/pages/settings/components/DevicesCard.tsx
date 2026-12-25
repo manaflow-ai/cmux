@@ -11,7 +11,7 @@ import { DEVICE_SYMBOLS, deviceKindOf, type DeviceKind } from "../../../ui/devic
 import { Icon } from "../icons";
 import { Input } from "../../../ui/Input";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
-import { useSettingsState, useStore } from "../context";
+import { deepEqual, useSettingsSelector, useStore } from "../context";
 import { revealRow } from "../keyboard";
 import { joinConsentKey } from "../search";
 import { t } from "../strings";
@@ -26,6 +26,7 @@ import type {
   DevicesState,
 } from "../ops";
 import { Highlight } from "./Highlight";
+import { useHeldValue } from "../heldValue";
 
 function stripEllipsis(label: string): string {
   return label.replace(/(\.\.\.|…)+$/u, "").trim();
@@ -101,8 +102,8 @@ function AllowedGrant({ label }: { label: string }) {
  * scrolled to with its switch focused. */
 export function DevicesCard({ focus = null }: { focus?: string | null }) {
   const store = useStore();
-  const { devices, host } = useSettingsState();
-  const join = host?.devices_join ?? null;
+  const devices = useSettingsSelector((s) => s.devices);
+  const join = useSettingsSelector((s) => s.host?.devices_join ?? null, deepEqual);
   // Like Accounts: the host reads again when the card mounts (a stable callback ref runs once per mount).
   const mounted = useCallback(
     (node: HTMLDivElement | null) => {
@@ -628,6 +629,8 @@ function SharingGroup({ sharing, labels }: { sharing: NonNullable<DevicesState["
   const [agentsError, runAgents] = useRun();
   const titleId = useId();
   const agentsTitleId = useId();
+  const [sharingOn, holdSharing] = useHeldValue(sharing.on);
+  const [agentsMayShare, holdAgents] = useHeldValue(sharing.agentsMayShare);
   return (
     <section className="group" data-devices-group="sharing">
       <h3 className="group-title">{labels.sharingSection}</h3>
@@ -642,10 +645,10 @@ function SharingGroup({ sharing, labels }: { sharing: NonNullable<DevicesState["
             </div>
             <div className="row-control">
               <Switch
-                checked={sharing.on}
+                checked={sharingOn}
                 disabled={sharing.busy}
                 labelId={titleId}
-                onToggle={(on) => void run({ action: "setSharing", on })}
+                onToggle={(on) => holdSharing(on, () => run({ action: "setSharing", on }))}
               />
             </div>
           </div>
@@ -662,10 +665,10 @@ function SharingGroup({ sharing, labels }: { sharing: NonNullable<DevicesState["
             </div>
             <div className="row-control">
               <Switch
-                checked={sharing.agentsMayShare}
+                checked={agentsMayShare}
                 disabled={sharing.busy}
                 labelId={agentsTitleId}
-                onToggle={(on) => void runAgents({ action: "setAgentsMayShare", on })}
+                onToggle={(on) => holdAgents(on, () => runAgents({ action: "setAgentsMayShare", on }))}
               />
             </div>
           </div>

@@ -30,5 +30,6 @@ test("a prompt drawn as Markdown draws its tool words as badges too, never insid
   expect(html).toContain('data-tool="browser-use"');
   expect(html.match(/data-tool="computer-use"/g)).toHaveLength(1);
   expect(html).toContain("<code");
-  expect(html).toContain("@computer-use</code>");
+  // The code keeps the typed word; short code words keep together in a `cv-nobr` run.
+  expect(html).toMatch(/<code[^>]*>(?:<span class="cv-nobr">)?@computer-use(?:<\/span>)?<\/code>/);
 });

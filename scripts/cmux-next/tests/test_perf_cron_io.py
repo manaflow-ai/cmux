@@ -4,11 +4,9 @@ the fleet client faked: the row reference (no baseline ratchet), bisect progress
 culprit range deeper than the shallow clone (a real git repository), the issue ownership check, manage_issue,
 fetch_state paging and download_redirected (a local HTTP server), github_busy, and cmd_run_part's watch/cancel loop
 (a fake cmux-ci on disk). Run: python3 -I scripts/cmux-next/tests/test_perf_cron_io.py (not a CI job)."""
-import argparse, datetime, http.server, importlib.util, io, json, os, stat, subprocess, sys, tempfile, threading
+import argparse, datetime, http.server, importlib.util, io, json, os, stat, subprocess, tempfile, threading
 import unittest, zipfile
 from unittest import mock
-import importlib.util  # noqa: E402
-import os  # noqa: E402
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 # tests/git_fixture_env.py turns off git's background maintenance in temp repos.
@@ -434,7 +432,7 @@ class TokenWalkTests(unittest.TestCase):
         cron.SPENT_TOKENS.clear()
         self.addCleanup(cron.SPENT_TOKENS.clear)
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _LimitHandler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(self.server.shutdown)
         env = {"GH_TOKEN": "job", "PERF_CRON_POOL_TOKENS": "pool1 pool2",
                "GITHUB_API_URL": f"http://127.0.0.1:{self.server.server_port}"}
@@ -522,7 +520,7 @@ class FetchStateTests(unittest.TestCase):
     def setUp(self):
         _Handler.seen = []
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(self.server.shutdown)
         self.base = f"http://127.0.0.1:{self.server.server_port}"
 

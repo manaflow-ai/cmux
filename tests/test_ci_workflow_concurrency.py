@@ -29,13 +29,16 @@ from pathlib import Path
 import yaml
 
 
-class _Loader(yaml.SafeLoader):
+_BaseLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _Loader(_BaseLoader):
     """Leaves `on`, `yes`, `no` and `off` as the strings Actions reads, not booleans."""
 
 
 _Loader.yaml_implicit_resolvers = {
     first: [(tag, pat) for tag, pat in resolvers if not (first in "yYnNoO" and tag == "tag:yaml.org,2002:bool")]
-    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    for first, resolvers in _BaseLoader.yaml_implicit_resolvers.items()
 }
 
 
@@ -108,7 +111,32 @@ def findings(workflows: Path, allow: dict[str, str]) -> list[str]:
 class WorkflowConcurrency(unittest.TestCase):
     def test_every_push_and_pr_workflow_has_a_group(self) -> None:
         self.assertTrue(list(WORKFLOWS.glob("*.yml")), "no workflow files found, so nothing is checked")
-        self.assertEqual(findings(WORKFLOWS, ALLOW), [], "\n".join(findings(WORKFLOWS, ALLOW)))
+        found = findings(WORKFLOWS, ALLOW)
+        self.assertEqual(found, [], "\n".join(found))
+
+    def test_the_concurrency_check_loads_each_workflow_once(self) -> None:
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workflow = root / "fixture.yml"
+            workflow.write_text(
+                "on: [push, pull_request]\n"
+                "concurrency: &group {group: shared, cancel-in-progress: true}\n"
+                "jobs: {verify: {concurrency: *group}}\n",
+                encoding="utf-8",
+            )
+            doc = load_workflow(workflow)
+            self.assertEqual(doc["on"], ["push", "pull_request"])
+            self.assertIs(doc["concurrency"], doc["jobs"]["verify"]["concurrency"])
+            self.assertIs(doc["concurrency"]["cancel-in-progress"], True)
+            # ALLOW names the real workflows, which the fixture dir does not hold: judge the fixture alone.
+            with patch.object(sys.modules[__name__], "WORKFLOWS", root), patch.object(
+                sys.modules[__name__], "ALLOW", {}
+            ), patch.object(sys.modules[__name__], "load_workflow", wraps=load_workflow) as load:
+                self.test_every_push_and_pr_workflow_has_a_group()
+                load.assert_called_once_with(workflow)
 
     def test_every_allowed_workflow_says_why(self) -> None:
         for name, why in ALLOW.items():
@@ -135,6 +163,61 @@ class WorkflowConcurrency(unittest.TestCase):
             (d / "dispatch.yml").write_text("on:\n  workflow_dispatch:\n  issues:\njobs:\n  a:\n    runs-on: x\n")
             found = findings(d, {"gone.yml": "stale entry"})
         self.assertEqual([f.split(":")[0] for f in found], ["jobid.yml", "none.yml", "runid.yml", "gone.yml"], found)
+
+
+# backend.yml's promote-gates never waits in the production deploy queue, so a backlog of pushes cannot fill it.
+#
+# On 2026-12-15 promote-gates jobs 152859156593 and 152859156627 (runs 49618629817 and 49600251021) failed at
+# 19:55:04Z with no runner and no step: GitHub cut them at admission. promote-gates shared
+# `cmux-next-deploy-production` with promote-production, deploy-production and rollback-production, a `queue: max`
+# group, and GitHub keeps at most 100 pending jobs in such a group and fails every one after. 96 feat-cmux-next
+# backend runs were waiting on Linux runners then, and each one whose tests finished added a promote-gates job.
+#
+# promote-gates deploys nothing: it checks G1-G7 and the hold switch, and names a candidate. promote-production's
+# "Recheck the hold and the lineage" step re-reads both right before it deploys, in the production group, so the
+# gates need not run one at a time with a deploy. They run in their own group, one running and one pending per ref:
+# a newer push replaces only the pending gates, and that push's gates pick the newest staging-proven commit. A
+# dispatch (target=promote, maybe an exact candidate) keeps a group of its own, so a push never replaces it.
+# The production deploy jobs keep their ordered `queue: max` group.
+PRODUCTION_GROUP = "cmux-next-deploy-production"
+PRODUCTION_JOBS = ("promote-production", "deploy-production", "rollback-production")
+
+
+def backend_jobs() -> dict:
+    return load_workflow(WORKFLOWS / "backend.yml")["jobs"]
+
+
+class PromoteGatesQueue(unittest.TestCase):
+    def test_promote_gates_is_not_in_the_production_queue(self):
+        concurrency = backend_jobs()["promote-gates"].get("concurrency")
+        self.assertIsInstance(concurrency, dict, "promote-gates keeps a group of its own, one pending job per ref")
+        group = str(concurrency.get("group") or "")
+        self.assertNotIn(PRODUCTION_GROUP, group,
+                         "promote-gates deploys nothing; in the production queue: max group a backlog of pushes fills its "
+                         "100 pending slots and GitHub fails every job after (jobs 152859156593, 152859156627)")
+        self.assertNotEqual(concurrency.get("queue"), "max",
+                            "a queue: max group holds 100 pending jobs and fails the rest at admission")
+
+    def test_a_dispatch_never_shares_the_push_gates_group(self):
+        group = str(backend_jobs()["promote-gates"]["concurrency"]["group"])
+        self.assertIn("github.ref", group)
+        self.assertIn("workflow_dispatch", group)
+        self.assertIn("github.run_id", group)
+
+    def test_production_deploy_jobs_keep_their_ordered_queue(self):
+        all_jobs = backend_jobs()
+        for name in PRODUCTION_JOBS:
+            with self.subTest(job=name):
+                concurrency = all_jobs[name]["concurrency"]
+                self.assertTrue(str(concurrency["group"]).startswith(PRODUCTION_GROUP))
+                self.assertEqual(concurrency.get("queue"), "max")
+                self.assertIs(concurrency.get("cancel-in-progress"), False)
+
+    def test_promote_production_rechecks_before_it_deploys(self):
+        # The reason the gates may run beside a deploy: the deploying job re-reads the hold and lineage itself.
+        steps = backend_jobs()["promote-production"]["steps"]
+        names = [s.get("name") for s in steps]
+        self.assertIn("Recheck the hold and the lineage", names)
 
 
 if __name__ == "__main__":
