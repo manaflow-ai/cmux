@@ -15,6 +15,11 @@
 #               unbounded AsyncStream buffers, and deadlines raced inside a
 #               task group (the group waits for a loser that ignores
 #               cancellation, so the deadline becomes a hang).
+#   macOS services: a direct question to one that may never answer (the login
+#               item service, the permission checks), in any module. Ask through
+#               CmuxNextWakeups' SystemServiceCall: off the main thread, with a
+#               limit (cmux#89074). SYSTEM_SERVICE_PENDING counts the known ones
+#               per file, shrink only.
 #   main-actor modules (the uiSwiftSettings targets, main-actor by default):
 #               blocking descriptor IO and synchronous file reads, because
 #               unannotated code there runs on the main thread.
@@ -234,6 +239,43 @@ SIGNATURE_PENDING_FILES: set[str] = {
     "CmuxNextUpdater/UpdateDropBack.swift",
 }
 SIGNATURE_RULE = "SecStaticCodeCheckValidity (hashes the whole file; never on the main thread)"
+
+# A macOS service answers these synchronously, and not at all while it is stuck: asked on the main thread at
+# launch, that left cmux open with an empty first window for good (cmux#89074). Making the SMAppService is the
+# hit, so a call under another name counts too.
+SYSTEM_SERVICE = re.compile(r"\bSMAppService\.(mainApp\b|(agent|daemon|loginItem)\()"
+                            r"|\bCG(Preflight|Request)(ScreenCapture|PostEvent|ListenEvent)Access\("
+                            r"|\bAXIsProcessTrusted(WithOptions)?\(")
+# Prefix of this rule's counts beside the caller-isolated ones in a chunk's result.
+SERVICE_COUNT = "service:"
+SYSTEM_SERVICE_ASKED = re.compile(r"\.ask\s*[({]")
+SYSTEM_SERVICE_NEEDLES = ("SMAppService.", "AXIsProcessTrusted", "CGPreflight", "CGRequest")
+SYSTEM_SERVICE_RULE = ("direct question to a macOS service that may never answer; ask through SystemServiceCall "
+                       "(off the main thread, with a limit)")
+# The ones there when the rule landed, by file: lower a count when one goes, never raise it.
+SYSTEM_SERVICE_PENDING = {
+    "CmuxNextAgentPane/AgentPaneDictationHandoff.swift": 2,
+    "CmuxNextApp/Control/DebugAXFrame.swift": 2,
+    "CmuxNextApp/Server/ServerHelperClient.swift": 1,
+    "CmuxNextApp/Server/ServerStopServing.swift": 4,
+    "CmuxNextBrowser/Core/BrowserSystemCaptureGate.swift": 2,
+    "CmuxNextDesign/Windows/WindowFrame+ScreenCaptureKit.swift": 1,
+    "CmuxNextMacScreen/MacDisplayCapture.swift": 1,
+    "CmuxNextMacScreen/MacScreenAppPaneFollow.swift": 1,
+    "CmuxNextMacScreen/MacScreenShareHost.swift": 3,
+    "CmuxNextMacScreen/MacScreenStreamChild.swift": 1,
+    "CmuxNextOnboarding/Immersive/HandoffWindowMover.swift": 1,
+    "CmuxNextOnboarding/Immersive/LaunchAtLoginItem.swift": 3,
+    "CmuxNextOnboarding/Steps/SystemSettingsList.swift": 1,
+    "CmuxNextRemoteView/Upstream/RemoteUpstreamPermissions.swift": 1,
+    "CmuxNextServer/ServerLaunchAgent.swift": 2,
+}
+# CHECK_CONCURRENCY_SERVICE_PENDING ("FILE=N,...") names other counts (tests/test_check_concurrency_system_services.py).
+if "CHECK_CONCURRENCY_SERVICE_PENDING" in os.environ:
+    SYSTEM_SERVICE_PENDING = {
+        name: int(count) for name, _, count in
+        (entry.partition("=") for entry in os.environ["CHECK_CONCURRENCY_SERVICE_PENDING"].split(",") if entry)
+    }
 
 # A task group whose body sleeps within this many lines is a deadline race.
 TASK_GROUP_WINDOW = 8
@@ -882,13 +924,15 @@ def _conc_pass2_chunk(paths):
             if (module != WAKEUP_PRIMITIVES_MODULE and rel_slash not in WAKEUP_PENDING_FILES)
             else []
         )
+        has_system_service = any(n in text for n in SYSTEM_SERVICE_NEEDLES) and bool(SYSTEM_SERVICE.search(text))
+        service_lines = []
         has_pipe_alias = "fileHandleForWriting" in text
         has_task_group = "TaskGroup" in text and bool(TASK_GROUP.search(text))
         has_unowned_task = is_service and "Task" in text and bool(UNOWNED_TASK_M.search(text))
 
         if not (
             check_sync_import or has_crash_class or active_all or active_main
-            or active_wakeup or has_pipe_alias or has_task_group or has_unowned_task
+            or active_wakeup or has_pipe_alias or has_task_group or has_unowned_task or has_system_service
         ):
             continue
 
@@ -942,6 +986,9 @@ def _conc_pass2_chunk(paths):
                             line_allowed = allowed(lines, index)
                         if not line_allowed:
                             hits.append(name)
+            if (has_system_service and SYSTEM_SERVICE.search(code) and not SYSTEM_SERVICE_ASKED.search(code)
+                    and not allowed(lines, index)):
+                service_lines.append(index)
             if pipe_alias is not None and PIPE_WRITE_RULE not in hits and pipe_alias.search(code) and not allowed(lines, index):
                 hits.append(PIPE_WRITE_RULE)
             if has_task_group and TASK_GROUP.search(code) and not allowed(lines, index):
@@ -959,6 +1006,16 @@ def _conc_pass2_chunk(paths):
                 out_lines.append(f"concurrency: {rel_root}:{index + 1}: {name}")
                 out_lines.append(f"    {line.strip()}")
                 chunk_failures += 1
+        known = SYSTEM_SERVICE_PENDING.get(rel_slash, 0)
+        if service_lines:
+            chunk_caller_counts[SERVICE_COUNT + rel_slash] = len(service_lines)
+        if len(service_lines) > known:
+            for index in service_lines:
+                out_lines.append(f"concurrency: {rel_root}:{index + 1}: {SYSTEM_SERVICE_RULE}")
+                out_lines.append(f"    {lines[index].strip()}")
+                chunk_failures += 1
+            if known:
+                out_lines.append(f"    ({rel_slash} is pending with {known}; it now has {len(service_lines)})")
     return out_lines, chunk_failures, chunk_caller_counts
 
 
@@ -1111,6 +1168,10 @@ for key, count in sorted(CALLER_PENDING.items()) if not ONLY else []:
     if caller_counts.get(key, 0) < count:
         print(f"check-concurrency: note: {key} has {caller_counts.get(key, 0)} caller-isolated blocking call(s), "
               f"pending lists {count}; lower it in scripts/cmux-next/caller-isolated-blocking-pending.json")
+for key, count in sorted(SYSTEM_SERVICE_PENDING.items()) if not ONLY else []:
+    if caller_counts.get(SERVICE_COUNT + key, 0) < count:
+        print(f"check-concurrency: note: {key} asks a macOS service directly {caller_counts.get(SERVICE_COUNT + key, 0)} time(s), "
+              f"pending lists {count}; lower it in SYSTEM_SERVICE_PENDING")
 
 if failures:
     print(f"check-concurrency: {failures} violation(s). Fix the blocking call, or add a reviewed "

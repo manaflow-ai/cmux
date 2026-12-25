@@ -61,8 +61,11 @@ public struct MobileStandbyAgent {
                 let plist = bundle.bundleURL.appending(path: "Contents/Library/LaunchAgents/\(plistName)", directoryHint: .notDirectory)
                 return FileManager.checked.fileExists(atPath: plist.path)
             },
+            // concurrency-allow: SystemServiceCall runs it off the main thread, with a limit
             service: Service(status: { SMAppService.agent(plistName: plistName).status },
+                             // concurrency-allow: SystemServiceCall runs it off the main thread, with a limit
                              register: { try SMAppService.agent(plistName: plistName).register() },
+                             // concurrency-allow: SystemServiceCall runs it off the main thread, with a limit
                              unregister: { try SMAppService.agent(plistName: plistName).unregister() }))
     }
 

@@ -167,6 +167,7 @@ public final class CmuxRemoteService {
 
     /// This app's own Screen Recording and Accessibility now (read only, never a prompt).
     nonisolated static func appPermissions() -> RemoteHostConfigRequest.AppPermissions {
+        // concurrency-allow: SystemServiceCall runs it off the main thread, with a limit
         RemoteHostConfigRequest.AppPermissions(screenRecording: CGPreflightScreenCaptureAccess(), accessibility: AXIsProcessTrusted())
     }
 

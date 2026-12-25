@@ -41,6 +41,7 @@ public final class MacScreenSystemShortcuts {
     /// Permission and app state checks; tests replace them.
     /// macOS answers the Accessibility check through its own service, which may never return: ``accessibilityCall``
     /// asks off the main thread.
+    // concurrency-allow: SystemServiceCall runs it off the main thread, with a limit
     @ObservationIgnored public var checkAccessibility: @Sendable () -> Bool = { AXIsProcessTrusted() }
     @ObservationIgnored var accessibilityCall = SystemServiceCall(owner: "mac-screen.accessibilityCall")
     @ObservationIgnored private var accessibilityRead: Task<Void, Never>?
