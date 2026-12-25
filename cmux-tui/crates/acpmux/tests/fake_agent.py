@@ -1996,9 +1996,11 @@ def handle_prompt(rid, params):
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"{name}={digest}"}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
-    # "env: NAME" replies with that environment variable, for spawn-time checks.
-    if text.startswith("env:"):
-        name = text[4:].strip()
+    # "env: NAME" replies with that environment variable, for spawn-time checks. A fork whose agent cannot resume
+    # gets the chat so far as a block ahead of its first prompt (`hub/turns.rs` restored_transcript).
+    asked = text.rpartition("</restored_transcript>\n")[2] if text.startswith("<restored_transcript ") else text
+    if asked.startswith("env:"):
+        name = asked[4:].strip()
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"{name}={os.environ.get(name, '')}"}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
