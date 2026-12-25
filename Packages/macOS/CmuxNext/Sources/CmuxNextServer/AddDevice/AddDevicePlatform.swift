@@ -22,7 +22,7 @@ public nonisolated enum AddDevicePlatform: String, CaseIterable, Equatable, Send
     /// The sha256 of `web/public/tui/install-static.sh`, served unchanged forever at
     /// `https://cmux.com/tui/install-static/<sha256>.sh`. `cmux-tui/scripts/install-static-pin.py --write`
     /// sets it; its check (tests/test_tui_install_pin.py) fails when it differs from the script.
-    public static let installStaticSHA256 = "62891caac9c2e52c0554e83368a7101c26c764cf6709b95659565a01cb96168c"
+    public static let installStaticSHA256 = "614d049adb9247b7acb81147bee6bf77cc6ee5d86891420864d228226ee50ec3"
 
     /// Installs cmux from the immutable script, run only after it matches ``installStaticSHA256``
     /// (cmuxterm-hq docs/design/linux-signed-packages.md, section 4): saved in a fresh `mktemp -d`
@@ -30,11 +30,12 @@ public nonisolated enum AddDevicePlatform: String, CaseIterable, Equatable, Send
     /// `sha256sum` or, where there is none, `shasum -a 256`; `-c -` because a Mac's own `sha256sum`
     /// does not read stdin without the `-`. `then` runs only when the install succeeded. Never `curl | sh` of a
     /// moving URL. A Mac asks for the current cmux app's build: the script's default there is the classic
-    /// build of `main`, which has no `cmux server pair`.
+    /// build of `main`, which has no `cmux server pair`. `--with-acpmux`: pairing joins the new computer to the
+    /// team with acpmux, so without it the computer is approved and nothing can reach it.
     public static func pinnedInstall(then next: String) -> String {
         let url = "https://cmux.com/tui/install-static/\(installStaticSHA256).sh"
         return "(d=\"$(mktemp -d)\" && curl -fsSL \(url) -o \"$d/install.sh\""
             + " && echo \"\(installStaticSHA256)  $d/install.sh\" | $(command -v sha256sum || echo shasum -a 256) -c -"
-            + " && sh \"$d/install.sh\" $([ \"$(uname)\" = Darwin ] && echo --nightly); s=$?; rm -rf \"$d\"; exit \"$s\") && \(next)"
+            + " && sh \"$d/install.sh\" --with-acpmux $([ \"$(uname)\" = Darwin ] && echo --nightly); s=$?; rm -rf \"$d\"; exit \"$s\") && \(next)"
     }
 }

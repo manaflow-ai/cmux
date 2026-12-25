@@ -4,7 +4,7 @@
 // pipe a moving URL into sh (cmuxterm-hq docs/design/linux-signed-packages.md, section 4): the script is
 // saved in a fresh `mktemp -d` directory, checked against this sha256 (sha256sum on Linux, shasum -a 256
 // on a Mac), and only then run.
-export const INSTALL_STATIC_SHA256 = "62891caac9c2e52c0554e83368a7101c26c764cf6709b95659565a01cb96168c";
+export const INSTALL_STATIC_SHA256 = "614d049adb9247b7acb81147bee6bf77cc6ee5d86891420864d228226ee50ec3";
 
 export const INSTALL_STATIC_PINNED_URL = `https://cmux.com/tui/install-static/${INSTALL_STATIC_SHA256}.sh`;
 
