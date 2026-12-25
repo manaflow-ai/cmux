@@ -1,0 +1,6 @@
+public import CmuxNextBrowserCore
+
+public typealias PageChromiumResponse = CmuxNextBrowserCore.PageChromiumResponse
+public typealias PageOffscreenParking = CmuxNextBrowserCore.PageOffscreenParking
+public typealias PastedImagePNG = CmuxNextBrowserCore.PastedImagePNG
+public typealias PastedImagePNGHold = CmuxNextBrowserCore.PastedImagePNGHold

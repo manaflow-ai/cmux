@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// The skeleton of a set of sections the `sidebar_sections` op reads (cmux-layout-reducer `sidebar_sections.rs`):
 /// each shell and each node as an exact-equality key, a loose workspace node with its id. Only the sections that
@@ -92,7 +93,7 @@ nonisolated struct RustSidebarSections: Encodable {
         var isSame: Bool { changes?.allSatisfy(\.isSame) ?? false }
 
         private(set) lazy var body: Data? = changes.flatMap { changes in
-            isSame ? nil : try? JSONEncoder().encode(RustSidebarSections(old: old, new: new, changes: changes))
+            isSame ? nil : try? JSONCoders.encode(RustSidebarSections(old: old, new: new, changes: changes))
         }
 
         /// A node index the op answered for section `section` (an index in its window), counted in the whole section.

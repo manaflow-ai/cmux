@@ -14,7 +14,7 @@ public struct VoiceRoomHTTPPoster: VoiceRoomPosting {
         self.session = session
     }
 
-    public func post(_ line: VoiceRoomLine) async throws -> Bool {
+    @concurrent public func post(_ line: VoiceRoomLine) async throws -> Bool {
         var request = URLRequest(url: address.transcript, timeoutInterval: 15)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")

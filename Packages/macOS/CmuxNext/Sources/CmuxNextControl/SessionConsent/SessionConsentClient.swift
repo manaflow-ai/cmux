@@ -69,7 +69,7 @@ public struct SessionConsentClient: Sendable {
         struct Params: Encodable { var bundleId: String, tag: String?, stackProjectId: String, apiOrigin: String }
         struct Request: Encodable { var id = 1, method = SessionConsentResponder.method, params: Params }
         let params = Params(bundleId: bundleID, tag: tag, stackProjectId: stackProjectID, apiOrigin: apiOrigin)
-        guard let line = try? JSONEncoder().encode(Request(params: params)) else { return nil }
+        guard let line = try? JSONCoders.encode(Request(params: params)) else { return nil }
         let client = self
         return await withCheckedContinuation { continuation in
             // concurrency-allow: one bounded exchange of blocking socket calls (SO_SNDTIMEO/SO_RCVTIMEO cap each

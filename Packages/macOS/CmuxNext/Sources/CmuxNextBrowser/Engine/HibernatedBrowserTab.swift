@@ -173,3 +173,7 @@ private final class HibernatedSnapshotView: NSView {
         imageView.isHidden = true
     }
 }
+
+extension HibernatedBrowserTab {
+    public func fetchFavicon(_ url: URL) async -> NSImage? { await BrowserFaviconLoader.shared.favicon(at: url, profile: profileID) }
+}

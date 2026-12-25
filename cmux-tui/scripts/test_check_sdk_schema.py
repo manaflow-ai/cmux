@@ -7,6 +7,7 @@ import copy
 import importlib.util
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 
@@ -146,6 +147,36 @@ class LiveSchemaTests(unittest.TestCase):
             {name: (field.rust_type, field.attributes) for name, field in fields.items()},
             {"ignored": ("bool", ("default",)), "kept": ("u64", ())},
         )
+
+    def test_struct_fields_use_serde_rename_as_the_wire_name(self) -> None:
+        fields = CHECKER._parse_rust_fields(
+            '    #[serde(default, rename = "input_id", alias = "key")]\n'
+            "    key: Option<String>,\n",
+            "Rust struct Fixture",
+        )
+        self.assertEqual(sorted(fields), ["input_id"])
+        self.assertEqual(fields["input_id"].rust_name, "key")
+        self.assertEqual(CHECKER._runtime_field_aliases(fields["input_id"]), set())
+
+    def test_an_alias_other_than_the_rust_name_is_still_reported(self) -> None:
+        fields = CHECKER._parse_rust_fields(
+            '    #[serde(default, rename = "input_id", alias = "key", alias = "old_id")]\n'
+            "    key: Option<String>,\n",
+            "Rust struct Fixture",
+        )
+        self.assertEqual(CHECKER._runtime_field_aliases(fields["input_id"]), {"old_id"})
+
+        runtime = CHECKER.runtime_command_fields()
+        surface = runtime["send"]["surface"]
+        runtime["send"]["surface"] = CHECKER.RuntimeField(
+            surface.rust_name,
+            surface.wire_name,
+            surface.rust_type,
+            (*surface.attributes, 'alias = "old_surface"'),
+        )
+        with mock.patch.object(CHECKER, "runtime_command_fields", return_value=runtime):
+            with self.assertRaisesRegex(CHECKER.SdkSchemaError, "alias drift for send.surface.*old_surface"):
+                self.validate(copy.deepcopy(self.document), self.inventory)
 
     def test_struct_fields_leave_out_a_field_that_serde_skips(self) -> None:
         fields = CHECKER._parse_rust_fields(

@@ -1,6 +1,5 @@
 public import CmuxNextAgentPane
 import CmuxNextCompat
-import CmuxNextDaemonService
 import CmuxNextDesign
 public import CmuxNextPages
 public import CmuxNextSettings
@@ -67,7 +66,7 @@ public final class SettingsHarnesses {
     @ObservationIgnored let userHome: URL
     @ObservationIgnored private(set) var generation = 0
     /// The refusal text when this app cannot run updates (the App's localized string).
-    @ObservationIgnored private let unsupported: (@MainActor () -> String)?
+    @ObservationIgnored private let unsupported: (@MainActor () -> String)?; @ObservationIgnored private let personOnlyMessage: @MainActor () -> String
     /// Opens a provider's sign-in page beside the code in the app's own browser (`LinkOpener.openSignInPage`);
     /// its answer, run once that sign-in ended, shows the code's page again and closes the page's own tab while it is still on
     /// one of the hosts given (the daemon's `pageHosts`). Nil opens nothing (SettingsHarnesses+AccountSignIn.swift).
@@ -90,7 +89,7 @@ public final class SettingsHarnesses {
          claudeStatus: (@Sendable (String, String?) async -> Data?)? = nil,
          userHome: URL = FileManager.default.homeDirectoryForCurrentUser,
          unsupported: (@MainActor () -> String)? = nil,
-         openSignInPage: (@MainActor (URL, [String]) async -> (@MainActor () -> Void)?)? = nil) {
+         openSignInPage: (@MainActor (URL, [String]) async -> (@MainActor () -> Void)?)? = nil, personOnlyMessage: @escaping @MainActor () -> String = { "Only you can start this, with a click or key in the page." }) {
         self.environment = environment
         self.fetch = fetch ?? { try await AcpmuxEnvironment.settingsHarnessRows($0) }
         self.fetchHealth = fetchHealth ?? { try await AcpmuxEnvironment.harnessHealth($0, refresh: $1) }
@@ -102,7 +101,7 @@ public final class SettingsHarnesses {
         self.claudeStatus = claudeStatus
         self.userHome = userHome
         self.unsupported = unsupported
-        self.openSignInPage = openSignInPage
+        self.openSignInPage = openSignInPage; self.personOnlyMessage = personOnlyMessage
     }
 
     /// The page's `cmux.settings.harnesses.state` (webviews/src/pages/settings/ops.ts `HarnessesState`).
@@ -256,7 +255,7 @@ public final class SettingsHarnesses {
         let action = params["action"]?.stringValue ?? ""
         // Anything that runs an update (now, or after acpmux's next check) or settles one needs the person.
         let updates = ["update", "updateAll", "resumeUpdate", "dismissUpdate"].contains(action) || (action == "autoUpdate" && params["on"]?.boolValue == true)
-        guard !updates || context?.userGesture == true || context?.isConfirmedUser == true else { throw PageError(code: PageNativeOp.userOnlyCode, message: RefusalStrings.personOnlyFromPage) }
+        guard !updates || context?.userGesture == true || context?.isConfirmedUser == true else { throw PageError(code: PageNativeOp.userOnlyCode, message: personOnlyMessage()) }
         switch action {
         case "refresh":
             await refresh(recheck: params["recheck"]?.boolValue ?? false)
@@ -295,7 +294,7 @@ public final class SettingsHarnesses {
         case "accountEnable", "accountAdd", "accountSignIn", "accountSignOut", "accountRename", "accountDefault", "accountRemove":
             // A switch that lets routing move chats, a new login folder, or a sign-in: the person's.
             guard context?.userGesture == true || context?.isConfirmedUser == true else {
-                throw PageError(code: PageNativeOp.userOnlyCode, message: RefusalStrings.personOnlyFromPage)
+                throw PageError(code: PageNativeOp.userOnlyCode, message: personOnlyMessage())
             }
             return try await runAccount(action, params)
         case "registry":

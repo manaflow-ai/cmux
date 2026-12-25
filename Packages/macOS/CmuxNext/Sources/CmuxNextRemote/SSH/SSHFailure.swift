@@ -62,18 +62,52 @@ public enum SSHFailure: Error, Hashable, Sendable {
     public static func classifyLink(stderr: String) -> SSHFailure? {
         guard let failure = classify(status: 255, stderr: stderr) else { return nil }
         guard case .remoteFailed = failure else { return failure }
+        return remoteFailure(stderr.split(whereSeparator: \.isNewline).map(String.init)) ?? failure
+    }
+
+    /// Why the machine's own cmux-tui ended a dial that ssh reached and signed in to
+    /// (``remoteCommandFailed(_:)``), from the stderr of a link that keeps redialing: what the last
+    /// dials said, never an earlier one's, and never ssh's own words (a refused connection from
+    /// while the machine still booted). `reason` when the machine said nothing.
+    public static func classifyRemoteCommand(stderr: String, reason: String) -> SSHFailure {
+        let lines = stderr.split(whereSeparator: \.isNewline).map(String.init)
+        // The link names a failed dial at most every few seconds: the last may not be named yet, and others may lie between.
+        let named = lines.indices.filter { lines[$0].hasSuffix("; redialing") }
+        let last = lines[(named.dropLast().last.map { $0 + 1 } ?? 0)...]
+        let said = last.filter { line in !line.hasPrefix("remote connect: ") && !sshOwnPrefixes.contains { line.hasPrefix($0) } }
+        // The machine's cmux-tui says why it ends last: a session in use before that was an earlier dial's.
+        let current = said.lastIndex(where: namesSessionInUse).map { $0 == said.indices.last ? said[$0...] : said[($0 + 1)...] } ?? said[...]
+        return remoteFailure(Array(current)) ?? .remoteFailed(reason)
+    }
+
+    private static func namesSessionInUse(_ line: String) -> Bool {
+        sessionInUseNeedles.contains { line.localizedCaseInsensitiveContains($0) }
+    }
+
+    /// The machine's own error in `output`: a session in use, else its last distinct lines; nil when it is empty.
+    private static func remoteFailure(_ output: [String]) -> SSHFailure? {
         var seen = Set<String>()
-        let lines = stderr.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && seen.insert($0).inserted }
-        guard !lines.isEmpty else { return failure }
-        if let inUse = lines.first(where: { $0.localizedCaseInsensitiveContains(sessionInUseNeedle) }) {
+        let lines = output.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && seen.insert($0).inserted }
+        guard !lines.isEmpty else { return nil }
+        if let inUse = lines.first(where: namesSessionInUse) {
             return .sessionInUse(inUse.hasPrefix("cmux-tui: ") ? String(inUse.dropFirst("cmux-tui: ".count)) : inUse)
         }
         return .remoteFailed(lines.suffix(linkCauseLines).joined(separator: "\n"))
     }
 
+    /// A redial reason that says ssh reached and signed in to the machine and the remote command then
+    /// failed (`the ssh link ended (ssh exit 1)`, cmux-remote `provider/ssh.rs`). 255 is ssh's own
+    /// failure, 126 and 127 a missing cmux-tui.
+    public static func remoteCommandFailed(_ reason: String) -> Bool {
+        guard let mark = reason.range(of: "the ssh link ended (ssh exit ", options: .backwards) else { return false }
+        guard let status = Int32(reason[mark.upperBound...].prefix { $0.isNumber }) else { return false }
+        return ![0, 126, 127, 255].contains(status)
+    }
+
     /// cmux-tui's words for a session another daemon owns (`remote_cli.rs` `exit_cause`).
-    static let sessionInUseNeedle = "in use by another cmux daemon"
+    static let sessionInUseNeedles = ["in use by another cmux daemon", "already owned by another daemon"]
+    /// How ssh's own connection errors start.
+    static let sshOwnPrefixes = ["ssh: ", "kex_exchange_identification", "Connection closed by", "Connection reset by"]
     static let hostKeyNeedles = ["Host key verification failed", "REMOTE HOST IDENTIFICATION HAS CHANGED", "host key is known for",
                                  "No matching host key type", "Host key for", "has changed and you have requested strict checking"]
     static let authNeedles = ["Permission denied", "Too many authentication failures", "Authentication failed",
