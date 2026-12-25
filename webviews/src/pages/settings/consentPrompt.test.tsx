@@ -86,6 +86,8 @@ describe("consent before moving the person's own files", () => {
       const shown = row().querySelector(`[data-consent-prompt="${key}"]`)?.textContent ?? "";
       expect(shown).toContain(text(rowsByKey.get(key)!.help));
       expect(shown).toContain("cmux never empties that folder");
+      // All of it is readable in this dialog, not one line cut off with an ellipsis.
+      expect(getComputedStyle(row().querySelector("[data-consent-prompt] > .row-help")!).whiteSpace).toBe("normal");
       await click(row().querySelector('[data-consent-action="cancel"]')!);
       expect(row().querySelector("[data-consent-prompt]")).toBeNull();
       expect(row().querySelector("[role=switch]")!.getAttribute("aria-checked")).toBe("false");
