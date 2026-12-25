@@ -102,7 +102,11 @@ class WarmWhereUsed(unittest.TestCase):
         self.assertEqual((p.returncode, p.stdout.split()[-1:]), (0, ["1"]), p.stderr)
         shut = self.shut()
         self.assertIn("a slot was taken here: warm again", self.supervise())
-        self.assertTrue(self.built(), "the other slot is built again")
+        # The holder has the one slot this host keeps warm (IOS_LIVE_WARM_SLOTS 1); once released it is kept at the tip.
+        self.assertFalse(self.built(), "no warm build in a slot somebody holds")
+        self.host("lease", "release", "agent-b", IOS_LIVE_SLOT="1")
+        self.supervise()
+        self.assertTrue(self.built(), "the slot is kept at the tip again")
         self.assertEqual(self.shut(), shut, "no simulator is shut down on a host in use")
 
     def test_every_kind_of_real_use_keeps_a_host_warm(self) -> None:
