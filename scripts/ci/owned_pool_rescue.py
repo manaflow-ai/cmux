@@ -1353,6 +1353,16 @@ def feed_timeouts(api: "GitHub", target: "Target", jobs: Sequence[Mapping[str, A
 DISK_FULL = "disk_full"
 # classify_failures.SIGNATURES' name for that line ("No space left on device", ld's errno=28 among them).
 DISK_FULL_SIGNATURE = "disk-full"
+# A Mac too overloaded to answer the step wrapper: the same mark, the same re-run.
+STALLED_SIGNATURE = "machine-stalled"
+LOG_FAULTS = {DISK_FULL_SIGNATURE: "ran out of disk", STALLED_SIGNATURE: "stopped answering"}
+
+
+def log_fault_says(evidence: str) -> str:
+    """What the runner did, for the log line disk_full() found."""
+    import classify_failures
+    return next((LOG_FAULTS[sig.name] for sig in classify_failures.SIGNATURES
+                 if sig.name in LOG_FAULTS and sig.pattern.search(evidence)), LOG_FAULTS[DISK_FULL_SIGNATURE])
 
 
 def disk_full_candidate(job: Mapping[str, Any]) -> bool:
@@ -1366,14 +1376,14 @@ def disk_full_candidate(job: Mapping[str, Any]) -> bool:
 
 
 def disk_full(lines: Sequence[str]) -> str:
-    """The line of a finished job's log that says its failed step ran the disk out, or "" (classify_failures.py's
-    disk-full signature, matched only in a step that printed `##[error]`, as its classify_text() does)."""
+    """The line of a finished job's log that says its failed step ran the disk out or that its Mac stalled, or ""
+    (classify_failures.py's LOG_FAULTS signatures, matched only in a step that printed `##[error]`, as its classify_text() does)."""
     import classify_failures  # its imports are heavier than this module's; only a failed owned job needs it
-    signature = next(sig for sig in classify_failures.SIGNATURES if sig.name == DISK_FULL_SIGNATURE)
+    signatures = [sig for sig in classify_failures.SIGNATURES if sig.name in LOG_FAULTS]
     for _command, failed, output in classify_failures.log_sections("".join(lines)):
         if failed:
             for line in output:
-                if signature.pattern.search(line):
+                if any(signature.pattern.search(line) for signature in signatures):
                     return line.strip()[:200]
     return ""
 
@@ -1830,7 +1840,7 @@ def assess(jobs: Sequence[Mapping[str, Any]], *, now: dt.datetime, budget_second
         names = ", ".join(sorted(str(job.get("name") or job.get("id")) for job in turned_away))
         full = [job for job in turned_away if job.get(DISK_FULL)]
         if full and len(full) == len(turned_away):
-            return Look("refused", f"{names} ran out of disk on {route(full[0]) or refusal_route(full[0])} "
+            return Look("refused", f"{names} {log_fault_says(str(full[0].get(DISK_FULL)))} on {route(full[0]) or refusal_route(full[0])} "
                                    f"({full[0].get(DISK_FULL)}): "
                                    "the runner's fault, re-run on another runner")
         return Look("refused", f"{names} refused by {route(turned_away[0]) or refusal_route(turned_away[0])} "
@@ -5640,6 +5650,41 @@ def deleted_branch(api: GitHub, target: Target, run: Mapping[str, Any], sleep: C
     return f"its branch {branch} was deleted, so a re-run could not load its workflow (startup_failure)"
 
 
+def refusal_alone(jobs: Sequence[Mapping[str, Any]], target: Target) -> Mapping[str, Any] | None:
+    """The one refused job a cmux-next run with no pull request re-runs by id when another of its jobs is really red.
+
+    A base run (base tier, tip suite, base push) is the base's verdict, and its Linux checks are often red for their
+    own reason; that red kept a refused daemon test or scheme compile from ever running (run 51581703260, 2026-12-24).
+    GitHub re-runs one job of a finished run at a time, so a refused job no attempt has re-run yet (carried()) goes
+    first, and the next one waits for the next attempt's watch. sweep_target()'s attempt cap bounds them together. A
+    pull request's red run stays as it is: its author's next push replaces it."""
+    if target.path != CMUX_NEXT_WORKFLOW_PATH or target.pr_number:
+        return None
+    turned_away = [job for job in jobs if job.get("id") and (refused(job) or unacquired(job))]
+    waiting = [job for job in turned_away if carried(job, target.attempt_started_at)]
+    return next(iter(waiting or turned_away), None)
+
+
+def rerun_refused_job(api: GitHub, target: Target, job: Mapping[str, Any], sleep: Callable[[float], None],
+                      log: Callable[[str], None]) -> str:
+    """Re-runs refusal_alone()'s job and the jobs that need it, once the run has finished. Never a cancel, and no
+    fallback to a re-run of the failed jobs, which would retry the run's real failure too."""
+    run = read(lambda: api.run(target.run_id), sleep, log)
+    if int(run.get("run_attempt") or 0) != target.attempt:
+        return "not rescued: someone else already re-ran the run"
+    if run.get("status") != "completed":
+        return "not rescued: other jobs of the run still run, and one refused job is never worth a cancel"
+    left = pull_moved(api, target, sleep, log) or deleted_branch(api, target, run, sleep, log)
+    if left:
+        return f"not rescued: {left}"
+    try:
+        api.rerun_job(target.run_id, int(job["id"]), target.attempt + 1)
+    except urllib.error.HTTPError as error:
+        return f"not re-run: GitHub refused the re-run of job {job['id']} of run {target.run_id} ({error.code})"
+    return (f"re-ran refused job {job['id']} ({job.get('name')}) of run {target.run_id} and every job that needs it, "
+            f"keeping its other failures; {next_attempt(target)}")
+
+
 # The (run id, attempt) pairs this process logged CANCEL_SETTLED for. Its own log is unreadable until its job
 # ends (rescue_jobs() skips the reader's own run), so a later watch in the same sweeper reads this instead.
 SETTLED_HERE: set[tuple[int, int]] = set()
@@ -6491,8 +6536,11 @@ def follow(client: GitHub, target: Target, *, seconds: int, queue_rounds: str | 
     if outcome == "refused" and (target.refusals_only or target.side and not target.nightly):
         jobs = refusal_jobs if refusal_jobs is not None else read(
             lambda: client.jobs(target.run_id, target.attempt), sleep, log)
+        # Where one refused job can be re-run by id, a real failure an earlier attempt left counts too: a re-run of
+        # the failed jobs would retry it.
+        alone = None if dev_compile else refusal_alone(jobs, target)
         other = [str(job.get("name")) for job in jobs if job.get("conclusion") in ("failure", "timed_out")
-                 and not carried(job, target.attempt_started_at) and not refused(job)]
+                 and (alone is not None or not carried(job, target.attempt_started_at)) and not refused(job)]
         if other:
             # An `if: always()` aggregator that failed only because a job it needs was refused is
             # re-run with that job (downstream_of_refusals()); its `needs` come from the run's own file.
@@ -6514,8 +6562,13 @@ def follow(client: GitHub, target: Target, *, seconds: int, queue_rounds: str | 
             other = [name for name in other if name not in excused]
         if other:
             # A re-run of failed jobs would re-run these too: a real failure is never retried here.
-            return (f"not rescued: attempt {target.attempt} also failed for a reason that is not a refusal "
+            real = (f"attempt {target.attempt} also failed for a reason that is not a refusal "
                     f"({', '.join(sorted(other))})")
+            if alone is None:
+                return f"not rescued: {real}"
+            log(f"refused: {reason}; {real}, so only {alone.get('name')} is re-run")
+            log(rerun_refused_job(client, target, alone, rescue_sleep, log))
+            return "done"
     log(f"{'rescue' if outcome == 'rescue' else 'refused'}: {reason}")
     while True:
         # From attempt 2 on, keep what passed: only the owned jobs are moved.
