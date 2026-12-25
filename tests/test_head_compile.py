@@ -9,13 +9,20 @@ small script that fails where the real one did.
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
+import multiprocessing
+import multiprocessing.util
 import os
+import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -54,11 +61,35 @@ if dupes:
 """
 
 
+_HEAD_COMPILE_TEMPLATE = None
+
+
+def _get_head_compile_template():
+    global _HEAD_COMPILE_TEMPLATE
+    if _HEAD_COMPILE_TEMPLATE is not None:
+        return _HEAD_COMPILE_TEMPLATE
+    base_dir = Path(tempfile.mkdtemp(prefix="cmux-head-compile-tpl-"))
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None,
+        lambda p=base_dir, pid=owner_pid: shutil.rmtree(p, ignore_errors=True) if os.getpid() == pid else None,
+        exitpriority=0,
+    )
+    repo = Repo(base_dir / "repo")
+    base_sha = repo.commit(
+        "base",
+        {SUPERVISOR: "impl Supervisor {\n    fn tick() {}\n}\n", "README.md": "hi\n"},
+    )
+    _HEAD_COMPILE_TEMPLATE = (repo.root, base_sha)
+    return _HEAD_COMPILE_TEMPLATE
+
+
 class Repo:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, init: bool = True):
         self.root = root
-        root.mkdir(parents=True)
-        self.git("init", "-q", "--initial-branch=feat-cmux-next")
+        if init:
+            root.mkdir(parents=True)
+            self.git("init", "-q", "--initial-branch=feat-cmux-next")
 
     def git(self, *args: str) -> str:
         return subprocess.run(
@@ -81,11 +112,12 @@ class HeadCompileTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.hc = load()
-        self.repo = Repo(Path(self.tmp.name) / "repo")
+        tpl_repo, self.base = _get_head_compile_template()
+        repo_path = Path(self.tmp.name) / "repo"
+        shutil.copytree(tpl_repo, repo_path, symlinks=True)
+        self.repo = Repo(repo_path, init=False)
         self.check = Path(self.tmp.name) / "check.py"
         self.check.write_text(DUPLICATE_FN)
-        self.base = self.repo.commit("base", {SUPERVISOR: "impl Supervisor {\n    fn tick() {}\n}\n",
-                                              "README.md": "hi\n"})
 
     def signal_due_merges(self) -> tuple[str, str, str]:
         """#50100 and #50234 each add Supervisor::signal_due on the same base; squash-merged in that order."""
@@ -718,5 +750,142 @@ class HeadCompileReadsTheClient(unittest.TestCase):
                 self.assertEqual(done.returncode, 75, done.stdout)
 
 
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = pathlib.Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, quota // period))
+    except (OSError, ValueError):
+        try:
+            q = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            p = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if q > 0 and p > 0:
+                cpus = min(cpus, max(1, q // p))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: reaps terminated fork workers
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: reaps finished fork workers
+
+
+def _run_case_worker(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=1)
+    result = runner.run(suite)
+    failures = [(str(t), tb) for t, tb in result.failures]
+    errors = [(str(t), tb) for t, tb in result.errors]
+    unexpected = [str(t) for t in result.unexpectedSuccesses]
+    return (result.testsRun, len(result.skipped), len(result.expectedFailures), failures, errors, unexpected)
+
+
+def _run_parallel_or_main() -> None:
+    if (
+        len(sys.argv) != 1
+        or os.environ.get('TEST_HEAD_COMPILE_SERIAL') == "1"
+        or _available_cpus() <= 1
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or not hasattr(os, "fork")
+    ):
+        unittest.main()
+        return
+
+    loader = unittest.defaultTestLoader
+    work = []
+    for name, obj in list(globals().items()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method_name in loader.getTestCaseNames(obj):
+                work.append((name, method_name))
+
+    if len(work) <= 1:
+        unittest.main()
+        return
+
+    _get_head_compile_template()
+    workers = min(len(work), min(_available_cpus(), 8))
+    t0 = time.monotonic()
+    total_run = 0
+    total_skipped = 0
+    total_expected_failures = 0
+    all_failures = []
+    all_errors = []
+    all_unexpected = []
+    with _managed_fork_pool(workers) as pool:
+        for tests_run, skipped, exp_fail, failures, errors, unexpected in pool.imap_unordered(
+            _run_case_worker, work, chunksize=1
+        ):
+            total_run += tests_run
+            total_skipped += skipped
+            total_expected_failures += exp_fail
+            all_failures.extend(failures)
+            all_errors.extend(errors)
+            all_unexpected.extend(unexpected)
+
+    elapsed = time.monotonic() - t0
+    for kind, items in (("ERROR", all_errors), ("FAIL", all_failures)):
+        for test_id, tb in items:
+            sys.stderr.write("=" * 70 + "\n")
+            sys.stderr.write(f"{kind}: {test_id}\n")
+            sys.stderr.write("-" * 70 + "\n")
+            sys.stderr.write(tb + "\n")
+    for test_id in all_unexpected:
+        sys.stderr.write("=" * 70 + "\n")
+        sys.stderr.write(f"UNEXPECTED SUCCESS: {test_id}\n")
+    sys.stderr.write("-" * 70 + "\n")
+    sys.stderr.write(f"Ran {total_run} tests in {elapsed:.3f}s\n\n")
+    if all_failures or all_errors or all_unexpected:
+        parts = []
+        if all_failures:
+            parts.append(f"failures={len(all_failures)}")
+        if all_errors:
+            parts.append(f"errors={len(all_errors)}")
+        if total_skipped:
+            parts.append(f"skipped={total_skipped}")
+        if total_expected_failures:
+            parts.append(f"expected failures={total_expected_failures}")
+        if all_unexpected:
+            parts.append(f"unexpected successes={len(all_unexpected)}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+        sys.exit(1)
+    infos = []
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_expected_failures:
+        infos.append(f"expected failures={total_expected_failures}")
+    if infos:
+        sys.stderr.write(f"OK ({', '.join(infos)})\n")
+    else:
+        sys.stderr.write("OK\n")
+    sys.exit(0)
+
+
 if __name__ == "__main__":
-    unittest.main()
+    _run_parallel_or_main()
