@@ -31,7 +31,8 @@ ELSEWHERE = re.compile(r'(?:#\[path\s*=\s*|include!\(\s*)"([^"]+\.rs)"')
 def package_files(package: dict, folders: set[Path]) -> set[Path]:
     """The .rs files of a package: under its folder and its targets' folders, less any other package's folder."""
     home = Path(package["manifest_path"]).parent
-    sources = {Path(target["src_path"]) for target in package["targets"]}
+    # cargo keeps the `..` of a target that lives in another package's folder: `lib/../app/src/main.rs`
+    sources = {Path(os.path.normpath(target["src_path"])) for target in package["targets"]}
     roots = {home} | {source.parent for source in sources if not source.is_relative_to(home)}
     files = {source for source in sources if source.is_file()}
     for root in roots:
