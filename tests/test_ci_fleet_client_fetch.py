@@ -15,7 +15,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import types
 import unittest
+from unittest import mock
 from pathlib import Path
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
@@ -164,6 +166,41 @@ class Fetch(unittest.TestCase):
             f._error, f.runner_on_tailnet = orig_err, orig_on
         # Loopback is no tailnet address, so a local closed port reads as off the tailnet.
         self.assertFalse(f.runner_on_tailnet(url))
+
+    def test_a_controller_that_misses_an_answer_is_asked_again(self):
+        # 12-25 09:06Z: one unanswered file made the typecheck submit red (cmux#88767); the caller names no --tries.
+        sys.path.insert(0, str(HELPER.parent))
+        try:
+            import fleet_client_fetch as f
+        finally:
+            sys.path.pop(0)
+        files = {"ci-client.py": b"a", "fleet_client.py": b"b"}
+        manifest = json.dumps({"files": {n: hashlib.sha256(d).hexdigest() for n, d in files.items()}}).encode()
+        asked: list[str] = []
+        waits: list[float] = []
+        clock = types.SimpleNamespace(sleep=waits.append)
+        misses = {"fleet_client.py": 2}
+
+        def get(url, _timeout):
+            name = url.rsplit("/", 1)[1]
+            asked.append(name)
+            if misses.get(name, 0) > 0:
+                misses[name] -= 1
+                raise TimeoutError("no answer")
+            return manifest if name == "manifest" else files[name]
+        with mock.patch.object(f, "_get", get), mock.patch.object(f, "time", clock), \
+                mock.patch.object(f, "runner_on_tailnet", lambda _c: True):
+            self.assertEqual(f.main(["fetch", str(self.tmp / "c"), "http://controller"]), 0)
+            self.assertEqual((asked.count("ci-client.py"), asked.count("fleet_client.py"), waits), (1, 3, [5, 10]))
+            misses["fleet_client.py"] = 99
+            waits.clear()
+            self.assertEqual(f.main(["fetch", str(self.tmp / "d"), "http://controller", "--quiet"]), f.CONTROLLER_DOWN)
+            self.assertEqual(len(waits), f.PATIENT_TRIES - 1)
+        waits.clear()
+        with mock.patch.object(f, "_get", get), mock.patch.object(f, "time", clock), \
+                mock.patch.object(f, "runner_on_tailnet", lambda _c: False):
+            self.assertEqual(f.main(["fetch", str(self.tmp / "e"), "http://controller", "--quiet"]), f.NO_ROUTE)
+        self.assertEqual(waits, [], "a runner with no route waits for nothing")
 
     def test_probe(self):
         srv, url = serve({"ci-client.py": b"a"})

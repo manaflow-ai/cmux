@@ -43,6 +43,11 @@ NO_ROUTE = 7
 # A tailnet runner that got no answer: the controller is down or restarting. The action rides that out in the fetch's
 # retries instead of failing fast (cmux run 46589283933, 12-01 06:20Z, went red in 11 s on a controller blip).
 CONTROLLER_DOWN = 8
+# Tries of a fetch whose caller names none, while the controller gives no answer (or a 5xx) to a runner that has a route to
+# it: up to 75 s of waits between them. On 2026-12-25 09:06-09:08Z the controller's link was full after its deploy: four
+# typecheck submits asked once, waited 30 s for one file and went red (cmux#88767, #88769), and the next one passed. Nothing
+# is submitted by then, so asking again can start no second job. A runner with no route still stops at its first try.
+PATIENT_TRIES = 6
 TAILNET = ipaddress.ip_network("100.64.0.0/10")
 # The run's OIDC token for the public route (controller github_ci_public.go githubCIAudience).
 PUBLIC_AUDIENCE = "cmux-fleet-client"
@@ -92,6 +97,9 @@ def fetch_once(root: Path, controller: str, timeout: float, get=None) -> None:
     for name, digest in files.items():
         if "/" in name or name.startswith("."):
             raise ValueError(f"bad client file name {name!r}")
+        have = root / name
+        if have.is_file() and hashlib.sha256(have.read_bytes()).hexdigest() == digest:
+            continue  # an earlier try's: on a slow link each try gets further
         data = get(f"/v1/client/files/{name}")
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError(f"{name}: sha256 mismatch")
@@ -124,7 +132,16 @@ def public_get(public: str, token: str, timeout: float):
     return get
 
 
+def _worth_asking_again(exc: BaseException, controller: str) -> bool:
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code >= 500
+    return _no_route(exc) and runner_on_tailnet(controller)
+
+
 def run(tries: int, quiet: bool, what: str, attempt, sleep: float = 5, controller: str = "") -> int:
+    """TRIES 0: PATIENT_TRIES, but only while asking again can help (_worth_asking_again)."""
+    patient = tries == 0
+    tries = tries or PATIENT_TRIES
     no_route = 0
     last: BaseException | None = None
     for i in range(1, tries + 1):
@@ -134,6 +151,9 @@ def run(tries: int, quiet: bool, what: str, attempt, sleep: float = 5, controlle
         except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
             last = exc
             no_route += _no_route(exc)
+            if patient and not _worth_asking_again(exc, controller):
+                tries = i
+                break
             if i < tries:
                 time.sleep(i * sleep)
     kind = type(last).__name__
@@ -159,7 +179,8 @@ def main(argv: list[str] | None = None) -> int:
     f = sub.add_parser("fetch")
     f.add_argument("root", type=Path)
     f.add_argument("controller")
-    f.add_argument("--tries", type=int, default=1)
+    f.add_argument("--tries", type=int, default=0, help=f"default: up to {PATIENT_TRIES} while a controller this runner "
+                   "has a route to does not answer, else 1")
     f.add_argument("--timeout", type=float, default=30)
     f.add_argument("--quiet", action="store_true", help="no ::error line (the caller reports its own fallback)")
     f.add_argument("--sleep", type=float, default=5, help="seconds before try 2; try n waits n times this")
