@@ -61,8 +61,8 @@ const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// The tools socket taken from the environment at startup (`take_from_env`).
 static TAKEN: OnceLock<Option<PathBuf>> = OnceLock::new();
 
-/// A field of a newer app is ignored: this only reads.
 #[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(super) struct Params {
     pub path: String,

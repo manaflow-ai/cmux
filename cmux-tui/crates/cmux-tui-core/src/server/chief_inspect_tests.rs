@@ -228,11 +228,3 @@ fn the_owner_change_paths_are_forwarded_with_post_and_reads_with_get() {
     assert!(seen.iter().all(|r| r["query"].get("chief").is_none()), "{seen:?}");
     assert_eq!(seen[0]["query"]["text"], "new");
 }
-
-#[test]
-fn a_newer_apps_field_does_not_stop_an_inspect() {
-    let params: Params =
-        serde_json::from_value(json!({"path": "/notes", "query": {"q": "a"}, "future_field": 1}))
-            .unwrap();
-    assert_eq!((params.path.as_str(), params.query["q"].as_str()), ("/notes", "a"));
-}
