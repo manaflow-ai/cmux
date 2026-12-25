@@ -2,5 +2,10 @@
 # Throwaway: the live and the new cmux-tui-fmt.sh on this tree, with the real cargo.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$root/cmux-tui"
-for v in live new; do bash "$root/scripts/proof/fmt-$v.sh" --check > "/tmp/fmt-$v.$$" 2>&1; rc=$?; echo "PROOF $v exit $rc"; grep -aE "not a member|^Diff in|error" "/tmp/fmt-$v.$$" | head -5; [ $v = new ] && last=$rc; done
+date -u; cargo --version; cargo fmt --version; date -u
+last=1
+for v in live new; do
+  bash "$root/scripts/proof/fmt-$v.sh" --check > "/tmp/fmt-$v.$$" 2>&1; last=$?
+  echo "PROOF $v exit $last $(date -u +%T)"; grep -aE "not a member|^Diff in|error" "/tmp/fmt-$v.$$" | head -5
+done
 exit "$last"
