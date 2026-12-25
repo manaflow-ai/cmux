@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51824662688",
+  "recorded_at": "2026-12-25T18:03:36Z",
+  "reason": "cmux-tui 7cfac52ecf39 changes the image's cmux-tui (pinned 3641c3061ee7)",
+  "dry_run": false,
+  "cmux_tui": "7cfac52ecf393105383a68fc507a0b1576f07a21",
+  "fixes": [
+    {
+      "sha": "7cfac52ecf393105383a68fc507a0b1576f07a21",
+      "mergedAt": "2026-12-25T17:32:48Z",
+      "subject": "acpmux: a Cloud machine reports how its agent turns ended (#89056)"
+    },
+    {
+      "sha": "fd49d3fea53276f0830c883f789e3ef3a8e67caa",
+      "mergedAt": "2026-12-25T17:17:21Z",
+      "subject": "perf(cmux-follow-cam): 5.1x-7.6x SWAR thumbnail, 3.5x-64x FrameDiff, 2.7x-206x crop_plane (#89089)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T18:03:36Z",
+    "snapshot_id": "sh-c673e5989c2d4f139831591d2fba10c7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51824662688): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c412f0dd11b490160f0e527692211f31db2bcf03",
+    "image": "cloud-native-auto-7cfac52e-51824662688-1",
+    "revision": "ci-51824662688-1",
+    "at": "2026-12-25T18:03:36Z"
+  },
+  "rolled_back": false
+}
