@@ -807,6 +807,11 @@ path = "tests/test_ci_label_events_skip_full_ci.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_staging_journey_builds_bounded.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_staging_journey_builds_bounded.py"
+
+[[test]]
 path = "tests/test_ci_label_has_provider.py"
 lane = "linux-guard"
 
