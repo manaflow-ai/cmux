@@ -1,6 +1,7 @@
 import CmuxScreenKit
 import CoreGraphics
 import Foundation
+import CmuxNextCompat
 
 /// One JSON line between the app and its WebRTC stream host child (``MacScreenStreamProcess`` and
 /// ``MacScreenStreamChild``): the iPhone viewer's session served by `ScreenStreamHost` in a process
@@ -153,7 +154,7 @@ nonisolated struct MacScreenStreamLine: Codable, Sendable, Equatable {
 
     /// The line's JSON with its newline.
     var encoded: Data? {
-        guard var data = try? JSONEncoder().encode(self) else { return nil }
+        guard var data = try? JSONCoders.encode(self) else { return nil }
         data.append(UInt8(ascii: "\n"))
         return data
     }
@@ -171,7 +172,7 @@ nonisolated struct MacScreenStreamLineSplitter {
         while let newline = pending.firstIndex(of: UInt8(ascii: "\n")) {
             let line = pending[pending.startIndex ..< newline]
             pending.removeSubrange(pending.startIndex ... newline)
-            if let decoded = try? JSONDecoder().decode(MacScreenStreamLine.self, from: Data(line)) { lines.append(decoded) }
+            if let decoded = try? JSONCoders.decode(MacScreenStreamLine.self, from: Data(line)) { lines.append(decoded) }
         }
         if pending.count > Self.maximumLine { pending.removeAll() }
         return lines

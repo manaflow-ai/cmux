@@ -138,10 +138,10 @@ impl MotionSpring {
             Self::Zoom => 0.2,
             Self::Exit => 0.2,
             Self::TabOpen => 0.1,
-            Self::Split => 0.085,
+            Self::Split => 0.065,
             Self::Popover => 0.24,
             Self::PopoverClose => 0.15,
-            Self::PaneClose => 0.064,
+            Self::PaneClose => 0.049,
             Self::Unzoom => 0.15,
         };
         SpringParameters::new(response, 1.)

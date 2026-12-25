@@ -13,7 +13,10 @@ const DEFAULT_NAME = /^default\b/i;
 
 /// Whether a model or effort choice's name is the agent's own default.
 export function isDefaultChoiceName(name: string | undefined): boolean {
-  return name !== undefined && DEFAULT_NAME.test(name);
+  if (name === undefined || name.length < 7) return false;
+  const first = name.charCodeAt(0);
+  if (first !== 100 && first !== 68) return false;
+  return DEFAULT_NAME.test(name);
 }
 
 /// Whether a model or effort choice is the agent's own default.

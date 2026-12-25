@@ -15,13 +15,15 @@ public nonisolated struct AgentPaneGitHubRepository {
         return parse(outcome.text)
     }
 
+    private nonisolated static let slashSet = CharacterSet(charactersIn: "/")
+
     public static func parse(_ remote: String) -> String? {
         let value = remote.trimmingCharacters(in: .whitespacesAndNewlines)
         let path: String
         if value.hasPrefix("git@github.com:") {
             path = String(value.dropFirst("git@github.com:".count))
         } else if let url = URL(string: value), url.host?.lowercased() == "github.com" {
-            path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            path = url.path.trimmingCharacters(in: Self.slashSet)
         } else {
             return nil
         }

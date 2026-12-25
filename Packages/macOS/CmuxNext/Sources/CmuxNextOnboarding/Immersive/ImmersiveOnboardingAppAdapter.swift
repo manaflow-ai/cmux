@@ -2,6 +2,7 @@ public import AppKit
 public import CmuxNextBrowser
 public import CmuxNextDaemon
 public import CmuxNextSettings
+import CmuxNextCompat
 
 /// Lightweight value snapshot of a daemon workspace for onboarding orchestration.
 public struct ImmersiveWorkspaceSummary: Sendable {
@@ -269,9 +270,7 @@ public nonisolated struct SplashSidebarMetrics: Codable, Equatable, Sendable {
         self.trafficLightGap = trafficLightGap
     }
 
-    public static func decode(_ data: Data) -> SplashSidebarMetrics? {
-        try? JSONDecoder().decode(Self.self, from: data)
-    }
+    public static func decode(_ data: Data) -> SplashSidebarMetrics? { try? JSONCoders.decode(Self.self, from: data) }
 }
 
 @MainActor

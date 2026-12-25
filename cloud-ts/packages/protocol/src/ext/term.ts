@@ -32,7 +32,8 @@ export type TermOpen = { termId?: string; cols?: number; rows?: number; cwd?: st
 export type TermAttach = { termId: string; chan: number; since?: number; cols?: number; rows?: number; create?: TermOpen | boolean };
 export type TermAttached = { info: TermInfo; start: number; reset: boolean };
 
-export type TermResize = { termId: string; cols: number; rows: number };
+/** From a client `wake: false`: a machine asleep is not woken for it, and has it when it links next. */
+export type TermResize = { termId: string; cols: number; rows: number; wake?: false };
 export type TermKill = { termId: string };
 /** `close` from the machine on a viewer channel: the terminal's process exited. */
 export type TermClosed = { chan: number; exited?: boolean; code?: number | null; error?: string };

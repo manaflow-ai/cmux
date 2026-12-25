@@ -1,0 +1,39 @@
+# The link's tests with its UDP driver and TURN on Linux. The one step that ran them with `net` on was a Windows job,
+# where tests/turn.rs and tests/dlink_turn.rs are empty files (cfg(unix)): the relayed path ran nowhere.
+[step.cmux-rd-link-net]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+timeout = 180
+title = "Link: UDP driver and TURN tests"
+about = "cargo test -p cmux-rd-link --features net on Linux, tests/turn.rs and tests/dlink_turn.rs among them"
+needs = ["rust"]
+# reads_diff = false: pure cargo test on cmux-rd-link, cmux-rd-proto and cmux-transport, never the diff.
+reads_diff = false
+ignore = ["**/*.md"]
+inputs = [
+  "ci/steps.d/cmux-rd-link-net.toml",
+  "cmux-tui/crates/cmux-rd-link/**",
+  "cmux-tui/crates/cmux-rd-proto/**",
+  "cmux-tui/crates/cmux-transport/**",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/Cargo.lock",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
+]
+run = '''
+set -euo pipefail
+root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
+[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
+cd cmux-tui
+cargo test --locked -p cmux-rd-link --features net
+'''

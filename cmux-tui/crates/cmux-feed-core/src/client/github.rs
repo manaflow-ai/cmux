@@ -280,6 +280,8 @@ pub struct GitHubSync {
     /// Dedupe keys of the held pull requests the last fresh answer listed.
     held: HashSet<String>,
     details: HashMap<String, Detail>,
+    /// Secondary `url -> detail_key` index so [`Self::detail`] is O(1) on non-GitHub items.
+    by_url: HashMap<String, String>,
     /// Notice detail keys, least recently posted first.
     order: VecDeque<String>,
 }
@@ -300,14 +302,32 @@ impl GitHubSync {
 
     /// The detail of an item: by its dedupe key, its id, or its URL.
     pub fn detail(&self, item: &FeedItem) -> Option<&Detail> {
+        if self.details.is_empty() {
+            return None;
+        }
         item.dedupe_key
             .as_ref()
             .and_then(|key| self.details.get(key))
             .or_else(|| self.details.get(&item.id))
             .or_else(|| {
                 let url = item.context_str("url")?;
-                self.details.values().find(|detail| detail.url.as_deref() == Some(url))
+                let key = self.by_url.get(url)?;
+                self.details.get(key)
             })
+    }
+
+    fn remove_detail(&mut self, key: &str) {
+        if let Some(removed) = self.details.remove(key)
+            && let Some(url) = removed.url
+            && self.by_url.get(&url).is_some_and(|indexed| indexed == key)
+        {
+            self.by_url.remove(&url);
+            if let Some((other_key, _)) =
+                self.details.iter().find(|(_, detail)| detail.url.as_deref() == Some(url.as_str()))
+            {
+                self.by_url.insert(url, other_key.clone());
+            }
+        }
     }
 
     /// One answer of a polled query: the owner effects (a 304 says nothing
@@ -366,7 +386,7 @@ impl GitHubSync {
                 let mut gone: Vec<String> = self.held.difference(&listed).cloned().collect();
                 gone.sort();
                 for key in gone {
-                    self.details.remove(&key);
+                    self.remove_detail(&key);
                     effects.push(Effect::Withdraw(key));
                 }
                 self.held = listed;
@@ -378,7 +398,22 @@ impl GitHubSync {
 
     fn post(&mut self, item: FeedItem, detail: Detail) -> Effect {
         let key = item.dedupe_key.clone().unwrap_or_else(|| item.id.clone());
-        self.details.insert(key.clone(), detail);
+        let new_url = detail.url.clone();
+        if let Some(previous) = self.details.insert(key.clone(), detail)
+            && previous.url != new_url
+            && let Some(old_url) = previous.url
+            && self.by_url.get(&old_url).is_some_and(|indexed| indexed == &key)
+        {
+            self.by_url.remove(&old_url);
+            if let Some((other_key, _)) =
+                self.details.iter().find(|(_, d)| d.url.as_deref() == Some(old_url.as_str()))
+            {
+                self.by_url.insert(old_url, other_key.clone());
+            }
+        }
+        if let Some(url) = new_url {
+            self.by_url.insert(url, key.clone());
+        }
         // A request's detail stays as long as the owner keeps the request; a
         // notice's details are bounded like the owner's items, oldest first.
         if !item.is_request() {
@@ -386,7 +421,7 @@ impl GitHubSync {
             self.order.push_back(key);
             while self.order.len() > MAX_DETAILS {
                 if let Some(stale) = self.order.pop_front() {
-                    self.details.remove(&stale);
+                    self.remove_detail(&stale);
                 }
             }
         }
@@ -397,9 +432,19 @@ impl GitHubSync {
 /// `fi_` and 20 hex digits of the key's SHA-256: the same item id for the
 /// same GitHub thing on every poll.
 pub fn stable_id(key: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let digest = Sha256::digest(key.as_bytes());
-    let hex: String = digest.iter().take(10).map(|byte| format!("{byte:02x}")).collect();
-    format!("fi_{hex}")
+    let mut out = String::with_capacity(23);
+    out.push_str("fi_");
+    for &byte in digest.iter().take(10) {
+        if let Some(&hi) = HEX.get(usize::from(byte >> 4)) {
+            out.push(char::from(hi));
+        }
+        if let Some(&lo) = HEX.get(usize::from(byte & 0x0f)) {
+            out.push(char::from(lo));
+        }
+    }
+    out
 }
 
 fn base_item(

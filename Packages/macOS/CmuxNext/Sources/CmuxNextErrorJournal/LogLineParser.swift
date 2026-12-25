@@ -62,12 +62,14 @@ struct LogLineParser {
             case "ERROR": .error
             default: .fault
             }
-            let message = line[levelRange.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: " :]-\t"))
+            let message = line[levelRange.upperBound...].trimmingCharacters(in: Self.messageTrimSet)
             events.append(ErrorEvent(source: source, level: level, message: message.isEmpty ? line : message,
                                      context: ["file": file], date: date))
         }
         return events
     }
+
+    private static let messageTrimSet = CharacterSet(charactersIn: " :]-\t")
 
     private static func date(in line: String, range: NSRange) -> Date? {
         guard let match = timestamp?.firstMatch(in: line, range: range),
