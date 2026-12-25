@@ -1,7 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import type { FromControl, FromMachine, ToControl, ToMachine } from "@cloud-ts/protocol";
 import { parse } from "@cloud-ts/protocol";
-import { type Control, type Subscriber, visibleTo } from "./control.ts";
+import { BROKE_OFF, type Control, type Subscriber, visibleTo } from "./control.ts";
 import { binFrame } from "@cloud-ts/protocol/ext/bin";
 import { authenticate, buildRoutes, dispatch } from "./http.ts";
 import { handleLive } from "./live.ts";
@@ -83,10 +83,10 @@ export function serve(control: Control, o: ServerOpts) {
         if (d.kind === "machine") return control.onMachineMessage(d.machineId, d.link!, parse<FromMachine>(raw));
         handleLive(control, d.sub!, parse<ToControl>(raw));
       },
-      close(ws: ServerWebSocket<WsData>) {
+      close(ws: ServerWebSocket<WsData>, code: number) {
         const d = ws.data;
         if (d.kind === "machine" && d.link) control.onMachineClose(d.machineId, d.link);
-        if (d.kind === "live" && d.sub) control.dropSubscriber(d.sub);
+        if (d.kind === "live" && d.sub) control.dropSubscriber(d.sub, code === BROKE_OFF);
       },
     },
   });

@@ -2,7 +2,7 @@ import type { AgentKind, FromControl, FromMachine, Principal, ToControl, ToMachi
 import { newId, parse } from "@cloud-ts/protocol";
 import { binFrame } from "@cloud-ts/protocol/ext/bin";
 import { parsePool } from "../../control/src/config.ts";
-import { Control, type SentAgain, type Subscriber } from "../../control/src/control.ts";
+import { BROKE_OFF, Control, type SentAgain, type Subscriber } from "../../control/src/control.ts";
 import { Store } from "../../control/src/db.ts";
 import { NoDriver, RemoteDriver } from "../../control/src/drivers/remote.ts";
 import type { MachineDriver } from "../../control/src/drivers/types.ts";
@@ -144,6 +144,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         // Read when a token is made, by which time the first request has named the team.
         routeTag: () => (this.team ? `${ROUTE_TAG}${this.team}` : ""),
         socketNames: true,
+        ...(env.CLOUD_TS_TERM_HOLD_MS ? { termHoldMs: Number(env.CLOUD_TS_TERM_HOLD_MS) } : {}),
         // A feature's call to this API (the MCP tools) is answered here: the front is never called back through.
         localFetch: (req) => this.fetch(req),
         ...(cfg.signIn ? { signIn: cfg.signIn } : {}),
@@ -429,23 +430,23 @@ export function teamControlClass(cfg: TeamConfig = {}) {
     }
 
     webSocketClose(ws: HibernatableSocket, code: number) {
-      this.dropSocket(ws);
+      this.dropSocket(ws, code === BROKE_OFF);
       try {
         ws.close(code === 1005 || code === 1006 ? 1000 : code);
       } catch {}
     }
 
     webSocketError(ws: HibernatableSocket) {
-      this.dropSocket(ws);
+      this.dropSocket(ws, true);
     }
 
-    dropSocket(ws: HibernatableSocket) {
+    dropSocket(ws: HibernatableSocket, lost: boolean) {
       const att = ws.deserializeAttachment() as Att | null;
       const link = this.links.get(ws);
       if (link && att?.k === "m") this.control.onMachineClose(att.id, link);
       // A socket closing may be the event that woke the object: build its subscriber so the features can let go of it.
       const sub = this.subs.get(ws) ?? (att?.k === "c" && !att.over ? this.subOf(ws, att) : undefined);
-      if (sub) this.control.dropSubscriber(sub);
+      if (sub) this.control.dropSubscriber(sub, lost);
       if (att?.k === "c" && att.id) this.sql.run("DELETE FROM edge_sticky WHERE client_id = ?", att.id);
       this.links.delete(ws);
       this.subs.delete(ws);
