@@ -11,7 +11,7 @@ import Testing
 /// Settings and palette use the production registry binding; the owner boundary
 /// records requests and returns terminal receipts without running a package manager.
 @MainActor struct AgentCLIUpdateActionsTests {
-    typealias JSONValue = CmuxNextSettings.JSONValue
+    typealias JSONValue = CmuxNextDaemon.JSONValue
     @MainActor final class Owner {
         var starts: [(AgentCLIFamily, String)] = []
         var captures = 0
@@ -79,7 +79,7 @@ import Testing
                 }
                 var value = try JSONValue.parse(Data(result.utf8)).objectValue ?? [:]
                 value["terminal_id"] = .string(receipt.path.terminalID.rawValue)
-                return try JSONDecoder().decode(AgentCLIJobStatus.self, from: Data(JSONValue.object(value).compactText.utf8))
+                return try JSONDecoder().decode(AgentCLIJobStatus.self, from: try JSONEncoder().encode(JSONValue.object(value)))
             }, resolve: resolve)
         }
 

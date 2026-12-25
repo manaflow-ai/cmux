@@ -30,7 +30,7 @@ extension AppServices {
         entry.state.rowFavicon = { [weak self, weak entry] url, fetching, onUpdate in
             guard let self, let entry, let origin = BookmarkURL.faviconKey(for: url) else { return nil }
             let image = await favicons.settledFace(for: siteFaviconAddress(origin: origin), profile: browserProfiles.engineProfile(forTab: entry.key),
-                                                   tab: entry.tab, origin: origin, persist: !cache.browserTabs.isIncognitoTab(entry.key),
+                                                   tab: TabFaviconLiveTab(readFavicon: { [weak tab = entry.tab] in tab?.favicon }, keepsOrigin: { [weak tab = entry.tab] in switch tab?.state.phase { case .committed, .finished, nil: true; case .idle, .provisional, .failed: false } }, fetch: { [weak tab = entry.tab] in await tab?.fetchFavicon($0) }), origin: origin, persist: !cache.browserTabs.isIncognitoTab(entry.key),
                                                    fetching: fetching, onFresh: { onUpdate(NSImage(cgImage: $0.cgImage, size: .zero)) })
             return image.map { NSImage(cgImage: $0.cgImage, size: .zero) }
         }
