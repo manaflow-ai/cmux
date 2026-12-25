@@ -73,6 +73,24 @@ import AppKit
         #expect(sidebar.liveButton.isHidden)
     }
 
+    @Test func summaryMatchesTooltipAndMenuWithoutContradictoryEmptyRow() {
+        let saved = DesignSettings.shared.sidebarSections.showLiveToggle
+        defer { DesignSettings.shared.sidebarSections.showLiveToggle = saved }
+        let (sidebar, window) = Self.make(spaces: .bottom)
+        defer { window.close() }
+        let status = SidebarLiveState.Status(phase: .offline, pendingEdits: 7, others: 2, agents: 3)
+        sidebar.live = SidebarLiveState(status: status)
+        let lines = Strings.liveStatus(status)
+        #expect(lines.count == 3)
+        #expect(sidebar.liveButton.themedToolTip?.hasSuffix(lines.joined(separator: "\n")) == true)
+        let rows = sidebar.liveMenu().items
+        #expect(rows.prefix(3).map(\.title) == lines)
+        #expect(rows.prefix(3).allSatisfy { !$0.isEnabled })
+        #expect(!rows.contains { $0.title == Strings.liveNobody })
+        sidebar.live.status = nil
+        #expect(sidebar.liveMenu().items.contains { $0.title == Strings.liveNobody })
+    }
+
     @Test func clickAndMenu() {
         let saved = DesignSettings.shared.sidebarSections.showLiveToggle
         defer { DesignSettings.shared.sidebarSections.showLiveToggle = saved }
