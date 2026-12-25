@@ -813,6 +813,42 @@ class RustWorkspacesTests(unittest.TestCase):
         self.assertEqual({part[2] for part in self.planned_parts("--reads-only")}, {"new"})
 
     @_fork_case("RustWorkspacesTests")
+    def test_a_package_that_walks_every_file_runs_after_the_merge_not_on_each_pull_request(self) -> None:
+        # Five of cmux-tui's packages do: every one of 119 pull requests ran its tests, 58 without a file in it.
+        self.parts()
+        self.change("mw/t/tests/scan.rs", 'let all = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");\n')
+        self.base = self.head()
+        self.change("docs/other.md")
+        self.assertEqual(self.planned_parts("--reads-only"), [])
+        self.assertEqual({part[2] for part in self.planned_parts()}, {"t"})
+        self.base = self.head()
+        self.change("mw/r/src/lib.rs")
+        self.assertNotIn("t", {name for part in self.planned_parts("--reads-only") for name in part[2].split()})
+        self.assertEqual({part[2] for part in self.planned_parts()}, {""})
+
+    @_fork_case("RustWorkspacesTests")
+    def test_packages_another_workflow_tests_are_left_out_and_it_must_test_them(self) -> None:
+        self.parts()
+        listed = self.repo / ".github/rust-workspaces.toml"
+        flow = ".github/workflows/other.yml"
+        self.change(flow, "on:\n  push:\njobs:\n  t:\n    steps:\n      - run: cargo test -p q -p tt\n")
+        entry = 'known_red = "mw/red.toml"\n'
+        self.change(".github/rust-workspaces.toml", listed.read_text().replace(
+            entry, entry + f'elsewhere = {{ workflow = "{flow}", packages = ["q"] }}\n'))
+        self.assertEqual(self.script("check").returncode, 0)
+        self.base = self.head()
+        self.change("mw/p/src/lib.rs")
+        self.assertEqual({part[2] for part in self.planned_parts("--reads-only")}, {"p t"})
+        self.script("run", "mw", "--shard", "2/3", env={**self.env, "FAKE_NEXTEST": "1"})
+        self.assertIn("nextest run --locked --workspace --exclude q --cargo-profile", self.calls()[0][1])
+        self.change(".github/rust-workspaces.toml", listed.read_text().replace('["q"]', '["q", "t", "gone"]'))
+        said = self.script("check").stdout
+        self.assertIn(f"elsewhere names t, which {flow} does not test", said)
+        self.assertIn("elsewhere names gone, which is no package of it", said)
+        self.change(flow, "on:\n  workflow_dispatch:\n")
+        self.assertIn("runs only when a person starts it", self.script("check").stdout)
+
+    @_fork_case("RustWorkspacesTests")
     def test_a_part_runs_its_share_without_the_known_reds_and_the_first_checks_those(self) -> None:
         self.parts(self.RED)
         env = {**self.env, "FAKE_NEXTEST": "1", "FAKE_KNOWN_RED": "100"}
