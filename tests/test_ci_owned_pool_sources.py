@@ -46,6 +46,7 @@ ui-proof-stale-sweep.yml and feat-cmux-next's copy stayed on cmux-linux with no 
 
 from __future__ import annotations
 
+import atexit
 import functools
 import json
 import os
@@ -83,8 +84,12 @@ ON_CI = os.environ.get("GITHUB_ACTIONS") == "true"
 REPO = ROOT
 
 
+def _git_in(repo: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(repo), *args], input=stdin, capture_output=True, text=True, timeout=120)
+
+
 def git(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(REPO), *args], input=stdin, capture_output=True, text=True)
+    return _git_in(REPO, *args, stdin=stdin)
 
 
 def event_describes_tree() -> bool:
@@ -100,6 +105,33 @@ def event_describes_tree() -> bool:
     return result.returncode == 0 and bool(head) and head == os.environ.get("GITHUB_SHA")
 
 
+def _tree_entries(repo: Path, rev: str) -> dict[str, tuple[str, str]] | None:
+    listing = _git_in(repo, "ls-tree", "-r", "-z", rev, "--", sources.WORKFLOWS_DIR, "scripts/ci")
+    if listing.returncode != 0:
+        return None
+    entries: dict[str, tuple[str, str]] = {}
+    for record in listing.stdout.split("\0"):
+        if not record or "\t" not in record:
+            continue
+        meta, rel = record.split("\t", 1)
+        parts = meta.split()
+        if len(parts) >= 3:
+            entries[rel] = (parts[0], parts[2])
+    return entries
+
+
+def _tree_diff_count(other_repo: Path, other_rev: str) -> int | None:
+    if other_repo == REPO:
+        diff = git("diff", "--no-renames", "--name-only", other_rev, "HEAD", "--", sources.WORKFLOWS_DIR, "scripts/ci")
+        return len(diff.stdout.splitlines()) if diff.returncode == 0 else None
+    other_entries = _tree_entries(other_repo, other_rev)
+    head_entries = _tree_entries(REPO, "HEAD")
+    if other_entries is None or head_entries is None:
+        return None
+    return sum(1 for rel in (other_entries.keys() | head_entries.keys())
+               if other_entries.get(rel) != head_entries.get(rel))
+
+
 def nearest_branch() -> str | None:
     """The branch whose fresh tip changes the fewest workflow and CI script paths against HEAD; None when neither fetches.
 
@@ -107,12 +139,12 @@ def nearest_branch() -> str | None:
     """
     changed = {}
     for name in BRANCHES:
-        fresh = fetch_tip(name)
-        if fresh is None:
+        loc = fetch_tip_location(name)
+        if loc is None:
             continue
-        diff = git("diff", "--no-renames", "--name-only", fresh, "HEAD", "--", sources.WORKFLOWS_DIR, "scripts/ci")
-        if diff.returncode == 0:
-            changed[name] = len(diff.stdout.splitlines())
+        count = _tree_diff_count(*loc)
+        if count is not None:
+            changed[name] = count
     return min(changed, key=changed.get) if changed else None
 
 
@@ -175,6 +207,94 @@ def already_shallow_and_partial() -> bool:
 
 
 @functools.cache
+def ls_remote_tips() -> dict[str, str]:
+    """origin's current tip SHAs for BRANCHES in one lightweight ls-remote call."""
+    result = git("ls-remote", "origin", *(f"refs/heads/{name}" for name in BRANCHES))
+    if result.returncode != 0:
+        return {}
+    tips: dict[str, str] = {}
+    for line in result.stdout.splitlines():
+        parts = line.split()
+        if len(parts) != 2 or len(parts[0]) != 40:
+            continue
+        sha, ref = parts
+        if ref.startswith("refs/heads/"):
+            tips[ref[len("refs/heads/"):]] = sha
+    return tips
+
+
+def _local_tip(name: str) -> str | None:
+    """The remote tip SHA when this non-partial checkout already holds its full commit tree locally."""
+    if is_partial():
+        return None
+    sha = ls_remote_tips().get(name)
+    if sha and git("cat-file", "-e", f"{sha}^{{commit}}").returncode == 0:
+        return sha
+    return None
+
+
+@functools.cache
+def _sidecar_repo() -> Path | None:
+    """A private bare git repository mirroring origin's URL/auth so shallow non-partial CI checkouts can
+    fetch only workflow and scripts/ci trees+blobs (--filter=blob:none) without mutating REPO or downloading
+    the full monorepo snapshot."""
+    origin_url = git("remote", "get-url", "origin").stdout.strip()
+    if not origin_url:
+        return None
+    sidecar = Path(tempfile.mkdtemp(prefix="owned-pool-remote-"))
+    atexit.register(shutil.rmtree, str(sidecar), True)
+    if _git_in(sidecar, "init", "--bare", "--quiet").returncode != 0:
+        shutil.rmtree(sidecar, ignore_errors=True)
+        return None
+    if _git_in(sidecar, "remote", "add", "origin", origin_url).returncode != 0:
+        shutil.rmtree(sidecar, ignore_errors=True)
+        return None
+    # Carry any http extraheader / url.insteadOf config from REPO (e.g. Actions auth headers).
+    cfg = git("config", "--get-regexp", r"^(http\..*\.extraheader|url\..*\.insteadof)$")
+    if cfg.returncode == 0:
+        for line in cfg.stdout.splitlines():
+            if " " in line:
+                key, value = line.split(" ", 1)
+                _git_in(sidecar, "config", "--add", key, value)
+    return sidecar
+
+
+@functools.cache
+def _sidecar_fetch_tips() -> dict[str, tuple[Path, str]]:
+    """Batch-fetch missing BRANCHES tips into the blobless sidecar repo in one network call."""
+    if not (ON_CI and is_shallow() and not is_partial()):
+        return {}
+    missing = [name for name in BRANCHES if _local_tip(name) is None]
+    if not missing:
+        return {}
+    sidecar = _sidecar_repo()
+    if sidecar is None:
+        return {}
+    refspecs = [f"+refs/heads/{name}:{PRIVATE_REFS}{name}" for name in missing]
+    _git_in(sidecar, "fetch", "--no-tags", "--depth=1", "--filter=blob:none", "origin", *refspecs)
+    found: dict[str, tuple[Path, str]] = {}
+    for name in missing:
+        private = PRIVATE_REFS + name
+        if _git_in(sidecar, "rev-parse", "--verify", "--quiet", f"{private}^{{commit}}").returncode == 0:
+            found[name] = (sidecar, private)
+    return found
+
+
+def fetch_tip_location(name: str) -> tuple[Path, str] | None:
+    """(repo_path, private_ref) for origin's current tip of branch name, preferring local objects or a
+    blobless sidecar repo on shallow non-partial CI checkouts."""
+    if ON_CI and is_shallow() and not is_partial():
+        if _local_tip(name) is not None:
+            private = fetch_tip(name)
+            return (REPO, private) if private is not None else None
+        loc = _sidecar_fetch_tips().get(name)
+        if loc is not None:
+            return loc
+    private = fetch_tip(name)
+    return (REPO, private) if private is not None else None
+
+
+@functools.cache
 def fetch_tip(name: str) -> str | None:
     """origin's current tip of branch name, as a private ref; None when it cannot be fetched. Once per run.
 
@@ -189,6 +309,9 @@ def fetch_tip(name: str) -> str | None:
     """
     private = PRIVATE_REFS + name
     git("update-ref", "-d", private)
+    local_sha = _local_tip(name)
+    if local_sha is not None and git("update-ref", private, local_sha).returncode == 0 and has_ref(private):
+        return private
     if ON_CI and already_shallow_and_partial():
         git("fetch", "--no-tags", "--depth=1", "--filter=blob:none", "origin", f"+refs/heads/{name}:{private}")
     elif ON_CI and is_shallow():
@@ -200,6 +323,18 @@ def fetch_tip(name: str) -> str | None:
     return private if has_ref(private) else None
 
 
+def _fetch_required_blobs(repo: Path, private: str) -> bool:
+    """Batch-fetch workflow and scripts/ci blobs for private ref in a partial repo."""
+    listing = _git_in(repo, "ls-tree", private, f"{sources.WORKFLOWS_DIR}/", "scripts/ci/")
+    if listing.returncode != 0:
+        return False
+    blobs = [line.split()[2] for line in listing.stdout.splitlines() if line.split()[1:2] == ["blob"]]
+    if not blobs:
+        return True
+    return _git_in(repo, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "--no-tags", "--filter=blob:none",
+                   "--stdin", "origin", stdin="\n".join(blobs) + "\n").returncode == 0
+
+
 @functools.cache
 def fetch(ref: str) -> str | None:
     """fetch_tip() of the branch ref names, with the blobs of the files the detector reads; None when either fails."""
@@ -209,16 +344,24 @@ def fetch(ref: str) -> str | None:
     private = fetch_tip(name)
     if private is None:
         return None
-    if ON_CI and is_partial():
-        # A tip whose files cannot all be read is no tip: a missing blob would read as a missing file.
-        listing = git("ls-tree", private, f"{sources.WORKFLOWS_DIR}/", "scripts/ci/")
-        if listing.returncode != 0:
-            return None
-        blobs = [line.split()[2] for line in listing.stdout.splitlines() if line.split()[1:2] == ["blob"]]
-        if blobs and git("-c", "fetch.negotiationAlgorithm=noop", "fetch", "--no-tags", "--filter=blob:none",
-                         "--stdin", "origin", stdin="\n".join(blobs) + "\n").returncode != 0:
-            return None
+    if ON_CI and is_partial() and not _fetch_required_blobs(REPO, private):
+        return None
     return private
+
+
+@functools.cache
+def fetch_tree(ref: str) -> sources.Tree | None:
+    """Read-only sources.Tree for origin's fresh tip of ref (using the blobless sidecar on shallow full CI checkouts)."""
+    name = next((name for name, known in BRANCHES.items() if known == ref), None)
+    if name is None:
+        return None
+    loc = fetch_tip_location(name)
+    if loc is not None and loc[0] != REPO:
+        sidecar, private = loc
+        if _fetch_required_blobs(sidecar, private):
+            return sources.Tree(sidecar, private)
+    fresh = fetch(ref)
+    return sources.Tree(REPO, fresh) if fresh is not None else None
 
 
 class EventCheckoutProvenance(unittest.TestCase):
@@ -269,8 +412,7 @@ class OwnedPoolSources(unittest.TestCase):
             raise unittest.SkipTest("cannot tell whether this tree is main or feat-cmux-next (a ref is missing); "
                                     "set CMUX_OWNED_POOL_BRANCH")
         cls.ref = other_ref()
-        fresh = fetch(cls.ref)
-        cls.other = sources.Tree(ROOT, fresh) if fresh is not None else None
+        cls.other = fetch_tree(cls.ref)
         here = sources.Tree(ROOT)
         cls.trees = [here] + ([cls.other] if cls.other is not None else [])
         rescue_tree = cls.rescue_tree = cls.other if on_feat() else here
@@ -714,12 +856,12 @@ class MainTwinsAgree(unittest.TestCase):
             raise unittest.SkipTest("cannot tell whether this tree is main or feat-cmux-next; set "
                                     "CMUX_OWNED_POOL_BRANCH")
         cls.ref = other_ref()
-        fresh = fetch(cls.ref)
-        if fresh is None:
+        other = fetch_tree(cls.ref)
+        if other is None:
             if ON_CI:
                 raise AssertionError(f"{cls.ref} is not available, so the main twins were not compared")
             raise unittest.SkipTest(f"{cls.ref} is not available")
-        cls.here, cls.other = sources.Tree(ROOT), sources.Tree(ROOT, fresh)
+        cls.here, cls.other = sources.Tree(ROOT), other
 
     def twins(self) -> list[str]:
         shared = sorted(set(self.here.workflows()) & set(self.other.workflows()))
@@ -769,9 +911,18 @@ class FetchLeavesTheCheckoutAlone(unittest.TestCase):
         global REPO, ON_CI
         saved = REPO, ON_CI
         self.addCleanup(self.restore, saved)
-        for cached in (fetch_tip, fetch, is_shallow, is_partial):
+        for cached in (ls_remote_tips, _sidecar_repo, _sidecar_fetch_tips, fetch_tip, fetch, fetch_tree,
+                       is_shallow, is_partial):
             cached.cache_clear()
             self.addCleanup(cached.cache_clear)
+
+        def cleanup_sidecar() -> None:
+            if _sidecar_repo.cache_info().currsize:
+                sidecar = _sidecar_repo()
+                if sidecar is not None:
+                    shutil.rmtree(sidecar, ignore_errors=True)
+        # Registered last so LIFO cleanup deletes the temp dir before _sidecar_repo.cache_clear().
+        self.addCleanup(cleanup_sidecar)
         ON_CI = True
         self.tmp = Path(tempfile.mkdtemp(prefix="owned-pool-fetch-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -805,6 +956,50 @@ class FetchLeavesTheCheckoutAlone(unittest.TestCase):
         self.checkout("--depth=1")
         self.assertEqual(fetch("origin/main"), PRIVATE_REFS + "main")
         self.assertEqual(git("show", f"{PRIVATE_REFS}main:{sources.WORKFLOWS_DIR}/ci.yml").stdout, "name: ci 2\n")
+
+    def test_an_already_local_tip_skips_network_fetch(self) -> None:
+        global REPO
+        REPO = git_fixture_env.clone_repo(self.origin.as_uri(), self.tmp / "shallow-local", "--depth=1")
+        real_git = git
+        fetch_calls = []
+
+        def spy_git(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
+            if args and args[0] == "fetch":
+                fetch_calls.append(args)
+            return real_git(*args, stdin=stdin)
+
+        with mock.patch.object(sys.modules[__name__], "git", side_effect=spy_git):
+            self.assertEqual(fetch("origin/main"), PRIVATE_REFS + "main")
+        self.assertEqual(fetch_calls, [], "local tip should update ref without a network git fetch")
+        self.assertEqual(real_git("show", f"{PRIVATE_REFS}main:{sources.WORKFLOWS_DIR}/ci.yml").stdout, "name: ci 2\n")
+
+    def test_a_shallow_full_checkout_uses_sidecar_without_making_checkout_partial(self) -> None:
+        global REPO
+        work = self.tmp / "work"
+        ident = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "-C", str(work), "checkout", "-q", "-b", FEAT], check=True)
+        (work / sources.WORKFLOWS_DIR / "ci.yml").write_text("name: feat ci\n")
+        (work / "scripts" / "ci").mkdir(parents=True, exist_ok=True)
+        (work / "scripts" / "ci" / "helper.py").write_text("X = 1\n")
+        (work / "unrelated.bin").write_bytes(b"huge-unrelated-blob\n")
+        subprocess.run(["git", "-C", str(work), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(work), *ident, "commit", "-q", "-m", "feat"], check=True)
+        subprocess.run(["git", "-C", str(work), "push", "-q", str(self.origin), FEAT], check=True)
+
+        REPO = git_fixture_env.clone_repo(self.origin.as_uri(), self.tmp / "shallow-full", "--depth=1", "-b", "main")
+        self.assertTrue(is_shallow())
+        self.assertFalse(is_partial())
+
+        tree = fetch_tree(BRANCHES[FEAT])
+        self.assertIsNotNone(tree)
+        self.assertEqual(tree.read(f"{sources.WORKFLOWS_DIR}/ci.yml"), "name: feat ci\n")
+        self.assertEqual(tree.read("scripts/ci/helper.py"), "X = 1\n")
+        is_partial.cache_clear()
+        self.assertFalse(is_partial())
+        loc = fetch_tip_location(FEAT)
+        self.assertIsNotNone(loc)
+        self.assertNotEqual(loc[0], REPO)
+        self.assertEqual(_tree_diff_count(*loc), 2)
 
 
 if __name__ == "__main__":

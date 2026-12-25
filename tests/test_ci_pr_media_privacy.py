@@ -6,7 +6,9 @@ import argparse
 import contextlib
 import importlib.util
 import io
+import io
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import re
@@ -14,6 +16,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -1319,5 +1323,79 @@ class FeatWorkflowTests(unittest.TestCase):
         self.assertNotIn("${{", steps[publish]["run"])
 
 
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_class_worker(cls_name: str) -> tuple[str, int, bool, str]:
+    cls = globals()[cls_name]
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(cls)
+    stream = io.StringIO()
+    result = unittest.TextTestRunner(stream=stream, verbosity=1, buffer=True).run(suite)
+    return cls_name, result.testsRun, result.wasSuccessful(), stream.getvalue()
+
+
+def _maybe_run_parallel() -> None:
+    if (
+        len(sys.argv) != 1
+        or os.environ.get("TEST_CI_PR_MEDIA_PRIVACY_SERIAL") == "1"
+        or sys.platform == "win32"
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+    ):
+        return
+    classes = [
+        name for name, obj in globals().items()
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase
+        and unittest.defaultTestLoader.getTestCaseNames(obj)
+    ]
+    classes.sort(key=lambda n: (-len(unittest.defaultTestLoader.getTestCaseNames(globals()[n])), n))
+    workers = min(len(classes), 4, _available_cpus())
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    started = time.monotonic()
+    pool = ctx.Pool(processes=workers)
+    try:
+        results = pool.map(_run_class_worker, classes)
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: all map tasks completed and pool closed
+    total = sum(count for _, count, _, _ in results)
+    failed = [(name, output) for name, _, ok, output in results if not ok]
+    elapsed = time.monotonic() - started
+    for name, output in failed:
+        sys.stderr.write(f"=== FAIL {name} ===\n{output}\n")
+    sys.stderr.write(f"Ran {total} tests in {elapsed:.3f}s (parallel x{workers})\n\n")
+    sys.stderr.write("OK\n" if not failed else f"FAILED (failures={len(failed)})\n")
+    raise SystemExit(0 if not failed else 1)
+
+
 if __name__ == "__main__":
+    _maybe_run_parallel()
     unittest.main(buffer=True)

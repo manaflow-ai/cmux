@@ -46,7 +46,7 @@ NAMED_NOT_READ: dict[tuple[str, str], str] = {
 }
 
 
-def guard_router():
+def guard_router(repo=None):
     """covered(test, path, workflow, event, document): whether cmux-next-guards' routed guard run executes `test` for
     a change to `path` every time `event` starts the workflow.
 
@@ -56,7 +56,7 @@ def guard_router():
     import run_ci_guards  # noqa: PLC0415
 
     units = run_ci_guards.plan(run_ci_guards.load_yaml(ROOT / ".github/workflows/ci-guards.yml"), "BASE", "HEAD")
-    walker = detector.Walker(detector.Repo.load(ROOT))
+    walker = detector.Walker(repo if repo is not None else detector.Repo.load(ROOT))
     tests: dict[str, set[str]] = {}
     for unit in units:
         for step in unit.steps:
@@ -91,7 +91,8 @@ def guard_router():
 class WorkflowPathsCoverInputs(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.gaps, cls.unknown, cls.checked = detector.find_gaps(ROOT, covered=guard_router())
+        repo = detector.Repo.load(ROOT)
+        cls.gaps, cls.unknown, cls.checked = detector.find_gaps(ROOT, covered=guard_router(repo), repo=repo)
 
     def test_every_input_of_a_filtered_workflows_tests_starts_it(self):
         open_gaps = [g for g in self.gaps if (g.workflow, g.event) not in EXEMPT
@@ -267,6 +268,49 @@ class DetectorUnits(unittest.TestCase):
                                           'source "$DIR/lib.sh"\n. "$UNSET/x.sh"\n', "/r/s", {}, []))
         self.assertEqual(words[0], ["source", "/r/s/lib.sh"])
         self.assertEqual(words[1], [".", "$UNSET/x.sh"])
+
+    def test_parallel_prewarm_matches_serial_find_gaps(self):
+        import os
+        import subprocess
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git_fixture_env.init_repo(root)
+            (root / ".github/workflows").mkdir(parents=True)
+            (root / "tests").mkdir()
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "scripts/ci/shared_lib.py").write_text("VALUE = 1\n", encoding="utf-8")
+            (root / "outside.txt").write_text("x\n", encoding="utf-8")
+            run_lines = []
+            for i in range(36):
+                t = root / "tests" / f"test_mod_{i}.py"
+                extra = (
+                    "from pathlib import Path\n"
+                    "P = Path(__file__).resolve().parents[1] / 'outside.txt'\n"
+                    if i == 0 else ""
+                )
+                t.write_text(
+                    "import sys\nfrom pathlib import Path\n"
+                    "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts/ci'))\n"
+                    "import shared_lib\n" + extra,
+                    encoding="utf-8",
+                )
+                run_lines.append(f"python3 tests/test_mod_{i}.py")
+            (root / ".github/workflows/ci.yml").write_text(
+                "on:\n  pull_request:\n    paths: ['tests/**', 'scripts/ci/**']\n"
+                "jobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n"
+                + "".join(f"          {line}\n" for line in run_lines),
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "-C", tmp, "add", "."], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with mock.patch.dict(os.environ, {"CMUX_WPCI_SERIAL": "1"}):
+                ser = detector.find_gaps(root)
+            env_par = {k: v for k, v in os.environ.items() if k != "CMUX_WPCI_SERIAL"}
+            with mock.patch.dict(os.environ, env_par, clear=True):
+                par = detector.find_gaps(root)
+            self.assertEqual(par, ser)
+            self.assertEqual({g.input for g in par[0]}, {"outside.txt"})
 
 
 if __name__ == "__main__":

@@ -41,7 +41,9 @@ import ast
 import fnmatch
 import functools
 import json
+import multiprocessing
 import os
+import threading
 import re
 import shlex
 import subprocess
@@ -448,6 +450,8 @@ def python_facts(file_abs: str) -> PyFacts | None:
     """What FILE_ABS imports, builds as paths, puts on sys.path, globs and runs, or None when it does not parse.
     Cached on the path and its text: tooling_steps.py's router asks again for every step whose closure holds the file
     (611 parses of a few hundred files, about half its 10 s), and a file edited in between is parsed afresh."""
+    if _ACTIVE_RUN_FACTS is not None and file_abs in _ACTIVE_RUN_FACTS:
+        return _ACTIVE_RUN_FACTS[file_abs]
     try:
         source = Path(file_abs).read_text(encoding="utf-8")
     except (OSError, UnicodeError):
@@ -455,15 +459,26 @@ def python_facts(file_abs: str) -> PyFacts | None:
     key = (file_abs, source)
     if key not in _PY_FACTS:
         _PY_FACTS[key] = _python_facts(file_abs, source)
+    if _ACTIVE_RUN_FACTS is not None:
+        _ACTIVE_RUN_FACTS[file_abs] = _PY_FACTS[key]
     return _PY_FACTS[key]
 
 
 _PY_FACTS: dict[tuple[str, str], "PyFacts | None"] = {}
+_ACTIVE_RUN_FACTS: dict[str, "PyFacts | None"] | None = None
 
 
 _DOTTED_IDENT_RE = re.compile(r"[A-Za-z_][\w.]*")
 _PATH_CALL_NAMES = {"os.path.join", "path.join", "os.path.dirname", "dirname"} | PathEval.IDENTITY_FUNCS
 _PATH_ATTR_CALLS = PathEval.IDENTITY | {"joinpath", "with_name"}
+_INTERESTING_CALL_NAMES = frozenset({
+    "import_module", "__import__", "dirname",
+}) | PathEval.PATH_CALLS | PathEval.IDENTITY_FUNCS | RUN_CALLS
+_INTERESTING_CALL_ATTRS = frozenset({
+    "import_module", "insert", "append", "extend", "glob", "rglob", "iglob",
+    "join", "dirname", "joinpath", "with_name",
+}) | PathEval.PATH_CALLS | PathEval.IDENTITY_FUNCS | PathEval.IDENTITY | RUN_CALLS
+_AST_FIELDS_CACHE: dict[type, tuple[str, ...]] = {}
 _SKIP_AST_TYPES = frozenset({
     int, str, type(None), bool, bytes, float, complex,
     ast.Load, ast.Store, ast.Del, ast.Name, ast.Constant,
@@ -528,10 +543,14 @@ def _python_facts(file_abs: str, source: str) -> PyFacts | None:
     if not has_file and not has_dyn_import and not has_glob:
         return PyFacts(_collect_imports_only(tree), [], [], [], [], [])
 
+    has_sys_path = has_file and "sys.path" in source
     env: dict[str, list[ast.AST]] = {}
     name_loops: list[tuple[str, str]] = []
     interesting: list[ast.AST] = []
     skip = _SKIP_AST_TYPES
+    fields_cache = _AST_FIELDS_CACHE
+    call_names = _INTERESTING_CALL_NAMES
+    call_attrs = _INTERESTING_CALL_ATTRS
     _Import = ast.Import
     _ImportFrom = ast.ImportFrom
     _Call = ast.Call
@@ -542,6 +561,8 @@ def _python_facts(file_abs: str, source: str) -> PyFacts | None:
     _For = ast.For
     _comprehension = ast.comprehension
     _Name = ast.Name
+    _Attribute = ast.Attribute
+    _Constant = ast.Constant
     _Tuple = ast.Tuple
     _List = ast.List
     _Div = ast.Div
@@ -558,9 +579,12 @@ def _python_facts(file_abs: str, source: str) -> PyFacts | None:
             interesting.append(node)
             continue
         if t is _Call:
-            interesting.append(node)
+            fn = node.func
+            ft = type(fn)
+            if (ft is _Name and fn.id in call_names) or (ft is _Attribute and fn.attr in call_attrs):
+                interesting.append(node)
         elif t is _BinOp:
-            if has_file:
+            if has_file and type(node.left) is not _Constant:
                 ot = type(node.op)
                 if ot is _Div or ot is _Add:
                     interesting.append(node)
@@ -568,7 +592,7 @@ def _python_facts(file_abs: str, source: str) -> PyFacts | None:
             for target in node.targets:
                 if type(target) is _Name:
                     env.setdefault(target.id, []).append(node.value)
-            if has_file:
+            if has_sys_path and type(node.value) in (_List, _Tuple):
                 interesting.append(node)
         elif t is _AnnAssign or t is _NamedExpr:
             if type(node.target) is _Name and node.value:
@@ -580,7 +604,13 @@ def _python_facts(file_abs: str, source: str) -> PyFacts | None:
                     env.setdefault(node.target.id, []).extend(node.iter.elts)
                 elif it is _Name:
                     name_loops.append((node.target.id, node.iter.id))
-        for value in node.__dict__.values():
+        fields = fields_cache.get(t)
+        if fields is None:
+            fields = t._fields
+            fields_cache[t] = fields
+        d = node.__dict__
+        for fname in fields:
+            value = d.get(fname)
             vt = type(value)
             if vt in skip:
                 continue
@@ -1519,14 +1549,136 @@ def literal_env(env) -> dict[str, str]:
     return {str(k): str(v) for k, v in env.items() if isinstance(v, (str, int)) and "${{" not in str(v)}
 
 
-def find_gaps(root: Path, covered=None, workflows: list[Path] | None = None):
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _py_facts_worker(batch: list[str]) -> list[tuple[str, PyFacts | None]]:
+    out: list[tuple[str, PyFacts | None]] = []
+    for file_abs in batch:
+        try:
+            source = Path(file_abs).read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            out.append((file_abs, None))
+            continue
+        out.append((file_abs, _python_facts(file_abs, source)))
+    return out
+
+
+def _prewarm_py_facts(repo: Repo, walker: Walker, entry_pairs: list[tuple[str, str]],
+                      active_cache: dict[str, PyFacts | None]) -> None:
+    if (
+        os.environ.get("CMUX_WPCI_SERIAL") == "1"
+        or sys.platform == "win32"
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or getattr(sys.modules.get(__name__), "_py_facts_worker", None) is not _py_facts_worker
+    ):
+        return
+    workers = min(4, _available_cpus())
+    if workers < 2:
+        return
+
+    def collect_wave(rels: set[str]) -> list[str]:
+        todo: list[str] = []
+        for rel in sorted(rels):
+            if rel.endswith(".py"):
+                abs_path = repo.abs(rel)
+                if abs_path not in active_cache:
+                    todo.append(abs_path)
+        return todo
+
+    wave1_rels = {test for test, _ in entry_pairs if test.endswith(".py")}
+    # Include scripts/ci/*.py in wave 1 when any workflow tests Python files under tests/ or scripts/ci/,
+    # since guard suites transitively import them and parsing both in one map halves IPC rounds.
+    if any(r.startswith(("tests/", "scripts/ci/")) for r in wave1_rels):
+        for rel in repo.sorted():
+            if rel.startswith("scripts/ci/") and rel.endswith(".py"):
+                wave1_rels.add(rel)
+    wave1 = collect_wave(wave1_rels)
+    if len(wave1) < 32:
+        return
+
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    pool = ctx.Pool(processes=workers)
+    try:
+        chunks = [wave1[i::workers] for i in range(workers)]
+        for batch_out in pool.map(_py_facts_worker, [c for c in chunks if c]):
+            for file_abs, facts in batch_out:
+                active_cache[file_abs] = facts
+        # Second wave: direct relative/sys_path/run Python targets referenced by wave 1 facts.
+        wave2_rels: set[str] = set()
+        for rel in wave1_rels:
+            facts = active_cache.get(repo.abs(rel))
+            if facts is None:
+                continue
+            here = os.path.dirname(rel)
+            search = [here] + [d for raw in facts.sys_path if (d := repo.rel(raw)) is not None]
+            for raw in facts.runs:
+                r = repo.rel(raw)
+                if r and r.endswith(".py") and repo.is_file(r):
+                    wave2_rels.add(r)
+            for module, level, names in facts.imports:
+                if level:
+                    base = here
+                    for _ in range(level - 1):
+                        base = os.path.dirname(base)
+                    found = walker.resolve_module(module, names, [base], relative=True)
+                else:
+                    if module.split(".")[0] in STDLIB:
+                        continue
+                    found = walker.resolve_module(module, names, search)
+                if found:
+                    for f in found:
+                        if f.endswith(".py"):
+                            wave2_rels.add(f)
+        wave2 = collect_wave(wave2_rels)
+        if len(wave2) >= 16:
+            chunks2 = [wave2[i::workers] for i in range(workers)]
+            for batch_out in pool.map(_py_facts_worker, [c for c in chunks2 if c]):
+                for file_abs, facts in batch_out:
+                    active_cache[file_abs] = facts
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: all map tasks completed and pool closed
+
+
+def find_gaps(root: Path, covered=None, workflows: list[Path] | None = None, *, repo: Repo | None = None):
     """(gaps, unknown, checked): every input a filtered event's tests read that its filter does not admit."""
-    repo = Repo.load(root)
+    global _ACTIVE_RUN_FACTS
+    repo = repo if repo is not None else Repo.load(root)
     walker = Walker(repo)
     gaps: list[Finding] = []
     checked: dict[str, list[str]] = {}
     paths = workflows if workflows is not None else sorted(
         [*(repo.root / ".github/workflows").glob("*.yml"), *(repo.root / ".github/workflows").glob("*.yaml")])
+    planned: list[tuple[str, object, str, str, list[str], list[tuple[str, str]]]] = []
+    all_entries: list[tuple[str, str]] = []
     for workflow in paths:
         name = repo.rel(str(workflow)) or workflow.name
         try:
@@ -1540,7 +1692,7 @@ def find_gaps(root: Path, covered=None, workflows: list[Path] | None = None):
                 # No pull request runs it: the push filter picks what to release or publish, not what to test.
                 walker.note_unknown(name, "push-only filter (a release trigger) not checked")
                 continue
-            closures: dict[str, list[tuple[str, ...]]] = {}  # input -> one chain per test that reads it
+            step_entries: list[tuple[str, str]] = []
             for run, workdir, env in steps_for(repo, document, event, unknown=walker.note_unknown):
                 if "${{" in workdir or "$" in workdir:
                     walker.note_unknown(name, f"working-directory {workdir}")
@@ -1552,10 +1704,22 @@ def find_gaps(root: Path, covered=None, workflows: list[Path] | None = None):
                     walker.note_unknown(name, "a step whose ${{ never ends")
                     continue
                 for test in walker.entries(run, cwd, env):
-                    for found, chain in walker.closure(test, cwd).items():
-                        chains = closures.setdefault(found, [])
-                        if all(c[0] != chain[0] for c in chains):
-                            chains.append(chain)
+                    step_entries.append((test, cwd))
+                    all_entries.append((test, cwd))
+            planned.append((name, document, event, kind, patterns, step_entries))
+
+    prev_active = _ACTIVE_RUN_FACTS
+    active_cache: dict[str, PyFacts | None] = {}
+    _ACTIVE_RUN_FACTS = active_cache
+    try:
+        _prewarm_py_facts(repo, walker, all_entries, active_cache)
+        for name, document, event, kind, patterns, step_entries in planned:
+            closures: dict[str, list[tuple[str, ...]]] = {}  # input -> one chain per test that reads it
+            for test, cwd in step_entries:
+                for found, chain in walker.closure(test, cwd).items():
+                    chains = closures.setdefault(found, [])
+                    if all(c[0] != chain[0] for c in chains):
+                        chains.append(chain)
             checked.setdefault(name, []).extend(sorted({c[0] for cs in closures.values() for c in cs}))
             for found, chains in sorted(closures.items()):
                 if admits(kind, patterns, found):
@@ -1565,6 +1729,8 @@ def find_gaps(root: Path, covered=None, workflows: list[Path] | None = None):
                                                                                     document))]
                 if open_chains:
                     gaps.append(Finding(name, event, found, open_chains[0]))
+    finally:
+        _ACTIVE_RUN_FACTS = prev_active
     unknown = {k: sorted(v) for k, v in sorted(walker.unknown.items())}
     return gaps, unknown, checked
 
