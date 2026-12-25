@@ -78,7 +78,7 @@ pub(crate) async fn run(http: &Http, args: &Map<String, Value>) -> Result<Value,
             if let Some(fingerprint) =
                 optional_text(args, "device_fingerprint").map(str::trim).filter(|f| !f.is_empty())
             {
-                body["deviceFingerprint"] = json!(fingerprint);
+                put(&mut body, "deviceFingerprint", json!(fingerprint));
             }
             let answer =
                 send(http, Method::POST, &["api", "vm", id, "attach-endpoint"], Some(body), 20)
@@ -98,7 +98,7 @@ async fn list(http: &Http) -> Result<Value, Failure> {
         .ok_or_else(|| Failure::Decoding("/api/vm: no vms".into()))?;
     let mut out = json!({ "machines": vms.iter().filter_map(row).collect::<Vec<_>>() });
     if let Some(options) = answer.pointer("/limits/memoryOptionsMb").filter(|o| o.is_array()) {
-        out["memoryOptionsMb"] = options.clone();
+        put(&mut out, "memoryOptionsMb", options.clone());
     }
     Ok(out)
 }
@@ -121,7 +121,7 @@ async fn create(http: &Http, args: &Map<String, Value>) -> Result<Value, Failure
     // A create that answers no status has finished: classic's own app reads it as running.
     let mut vm = answer;
     if vm.get("status").and_then(Value::as_str).is_none_or(str::is_empty) {
-        vm["status"] = json!("running");
+        put(&mut vm, "status", json!("running"));
     }
     row(&vm).ok_or_else(|| Failure::Decoding("/api/vm: the create answered no machine".into()))
 }
@@ -188,10 +188,10 @@ pub(crate) fn attachable(answer: &Value) -> Result<Value, Failure> {
     if let Some(addresses) =
         answer.get("networkAddresses").or_else(|| answer.get("network_addresses"))
     {
-        out["networkAddresses"] = addresses.clone();
+        put(&mut out, "networkAddresses", addresses.clone());
     }
     if let Some(build) = build {
-        out["daemonBuild"] = build.clone();
+        put(&mut out, "daemonBuild", build.clone());
     }
     Ok(out)
 }
@@ -238,6 +238,13 @@ fn vm_id(args: &Map<String, Value>) -> Result<&str, Failure> {
         return Err(Failure::Transport("the call needs a classic VM id".into()));
     }
     Ok(id)
+}
+
+/// Sets `key` of a JSON object; any other value has no keys and stays as it is.
+fn put(object: &mut Value, key: &str, value: Value) {
+    if let Some(object) = object.as_object_mut() {
+        object.insert(key.into(), value);
+    }
 }
 
 /// One classic route: its JSON answer, or classic's refusal.
