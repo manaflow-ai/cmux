@@ -252,10 +252,10 @@ import Testing
         // macOS answers again: the first call returns, and a later look registers the login item. A look that comes
         // before that call has returned finds it still out and asks once more after the same wait.
         login.answer()
-        while host.standby.agentStatus != .on {
-            try await retry.waitForSleeper()
-            retry.advance(by: IPhoneHostStandby.agentUnknownRetryDelay)
-            try await Self.until { host.standby.isAgentSettled && (host.standby.agentStatus == .on || host.standby.agentRetry.isScheduled) }
+        // Only a retry that is asleep is moved on: a timer that was just advanced still counts as scheduled until it fires.
+        try await Self.until {
+            if !retry.sleeperDeadlines.isEmpty { retry.advance(by: IPhoneHostStandby.agentUnknownRetryDelay) }
+            return host.standby.agentStatus == .on
         }
         #expect(login.calls == ["register"])
         #expect(host.pageJSON["standby"]?["line"] == .string(IPhoneHostStrings.standbyOn))
