@@ -150,7 +150,7 @@ import Testing
 
     static func open(_ mac: ScriptedChiefMac, transcripts: ConversationTranscriptCache, kept: ChiefAttachmentBytes,
                      counts: Counts) async throws -> Phone {
-        let link = MockMacLink { _, request in mac.respond(request) }
+        let link = MockMacLink(shape: Self.probeShape) { _, request in mac.respond(request) }
         let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
         let scope = try #require(ChiefAttachmentBytes.scope(accountID: "acct_1", macID: "mac-studio"))
         let session = ChiefSession(backend: ChiefOfflineBackend(), transcripts: transcripts, keptBytes: kept)
@@ -183,12 +183,12 @@ import Testing
     /// or changes in the store. On a busy host one read outlasted the quiet spell below: a page was
     /// judged with two of its ten attachments read, and the rest were counted to the next page.
     static func settle(_ store: ConversationStore, _ mac: ScriptedChiefMac, _ counts: Counts, _ seeded: Seeded) async throws {
-        try await waitUntil("every photo and poster of the loaded messages to show") {
+        if !Self.probeOld { try await waitUntil("every photo and poster of the loaded messages to show") {
             store.messages.allSatisfy { message in
                 let first = message.attachments.first
                 return seeded.attachments[message.seq ?? 0] == nil || first?.localData != nil || first?.video?.poster != nil
             }
-        }
+        } }
         var last = (-1, -1), quiet = 0
         while quiet < 3 {
             try await Task.sleep(for: .milliseconds(60))
