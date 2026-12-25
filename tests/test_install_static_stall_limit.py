@@ -15,7 +15,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-COPY = Path(__file__).resolve().parents[1] / "web/public/tui/install-static/e97619bbbd1f6891385612e48bc8a21640a353c46332443cd6c290533f598a31.sh"
+COPY = Path(__file__).resolve().parents[1] / "web/public/tui/install-static/0c88e6f46f26e6341708ca07717b8f7b2393bd53efb000a629b3724565d83d8a.sh"
 BODY = b"x" * 4096
 
 

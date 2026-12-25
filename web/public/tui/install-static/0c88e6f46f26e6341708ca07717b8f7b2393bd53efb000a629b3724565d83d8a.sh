@@ -809,7 +809,17 @@ elif [ "$os" = Linux ]; then
   fi
 else
   # macOS: outside the Linux release file (no darwin target yet).
-  clr_curl "$base_url/manifest.json" "$tmp_dir/manifest.json" 1048576 # unsigned: macOS only
+  # URL OUT CAP, as clr_curl. curl names its own failures; a file over CAP is named here.
+  mac_download() {
+    clr_rc=0
+    clr_curl "$1" "$2" "$3" || clr_rc=$?
+    if [ "$clr_rc" = 3 ]; then
+      echo "cmux: $1 is larger than the $3 bytes allowed; it was cut off and nothing was installed" >&2
+      echo "next: run this again later; if it repeats, report it at https://github.com/manaflow-ai/cmux/issues" >&2
+    fi
+    return "$clr_rc"
+  }
+  mac_download "$base_url/manifest.json" "$tmp_dir/manifest.json" 1048576 # unsigned: macOS only
   checksum="$(
     sed -n "s/.*\"$artifact\"[[:space:]]*:[[:space:]]*\"\\([0-9a-f][0-9a-f]*\\)\".*/\\1/p" \
       "$tmp_dir/manifest.json"
@@ -833,7 +843,7 @@ else
   case "$artifact_base_url" in
     */latest) artifact_base_url="${artifact_base_url%/latest}/$commit" ;;
   esac
-  clr_curl "$artifact_base_url/$artifact" "$tmp_dir/cmux" 1073741824 # unsigned: macOS only
+  mac_download "$artifact_base_url/$artifact" "$tmp_dir/cmux" 1073741824 # unsigned: macOS only
   if [ "$(clr_sha "$tmp_dir/cmux")" != "$checksum" ]; then
     echo "cmux: checksum verification failed" >&2
     echo "next: run this again; if it repeats, report it at https://github.com/manaflow-ai/cmux/issues" >&2

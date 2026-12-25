@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-COPY = Path(__file__).resolve().parents[1] / "web/public/tui/install-static/e97619bbbd1f6891385612e48bc8a21640a353c46332443cd6c290533f598a31.sh"
+COPY = Path(__file__).resolve().parents[1] / "web/public/tui/install-static/0c88e6f46f26e6341708ca07717b8f7b2393bd53efb000a629b3724565d83d8a.sh"
 COMMIT, PUBLISHER, NAME = "a" * 40, "b" * 40, "cmux-tui-aarch64-apple-darwin"
 BINARY = b"#!/bin/sh\necho cmux 2.0.0\n"
 
@@ -59,6 +59,13 @@ esac
     def test_a_manifest_without_a_commit_is_refused(self) -> None:
         done, cmux = self.install({"binaries": self.manifest()["binaries"]})
         self.assertIn("manifest has no commit", done.stderr)
+        self.assertFalse(cmux.exists())
+
+    def test_a_manifest_that_is_too_large_says_so(self) -> None:
+        done, cmux = self.install(self.manifest(padding="x" * 1048576))
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("manifest.json is larger than the 1048576 bytes allowed", done.stderr)
+        self.assertIn("next: run this again later", done.stderr)
         self.assertFalse(cmux.exists())
 
     def test_the_copy_is_named_by_its_sha256(self) -> None:
