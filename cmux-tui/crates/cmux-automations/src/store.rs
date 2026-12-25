@@ -749,21 +749,6 @@ impl Store {
         out
     }
 
-    fn find_run_in_text(text: &str, run_id: &str) -> Option<Run> {
-        let can_prefilter = !run_id.contains(['"', '\\']);
-        for line in text.lines().rev() {
-            if can_prefilter && !line.contains(run_id) {
-                continue;
-            }
-            if let Ok(parsed) = serde_json::from_str::<Run>(line)
-                && parsed.id == run_id
-            {
-                return Some(parsed);
-            }
-        }
-        None
-    }
-
     /// The run history of one automation, in the order runs were made.
     pub fn runs(&self, id: &str) -> Result<Vec<Run>, StoreError> {
         let file = match File::open(self.dir(id).join("runs.jsonl")) {
@@ -787,7 +772,18 @@ impl Store {
         let mut lock = Flock::shared(file)?;
         let mut text = String::new();
         lock.0.read_to_string(&mut text)?;
-        Ok(Self::find_run_in_text(&text, run))
+        let can_prefilter = !run.contains(['"', '\\']);
+        for line in text.lines().rev() {
+            if can_prefilter && !line.contains(run) {
+                continue;
+            }
+            if let Ok(parsed) = serde_json::from_str::<Run>(line)
+                && parsed.id == run
+            {
+                return Ok(Some(parsed));
+            }
+        }
+        Ok(None)
     }
 
     fn append_locked(lock: &mut Flock, run: &Run) -> Result<(), StoreError> {
@@ -815,7 +811,11 @@ impl Store {
         let mut text = String::new();
         lock.0.seek(SeekFrom::Start(0))?;
         lock.0.read_to_string(&mut text)?;
-        if Self::find_run_in_text(&text, &run.id).is_some() {
+        let can_prefilter = !run.id.contains(['"', '\\']);
+        if text.lines().rev().any(|line| {
+            (!can_prefilter || line.contains(&run.id))
+                && serde_json::from_str::<Run>(line).is_ok_and(|parsed| parsed.id == run.id)
+        }) {
             return Ok(false);
         }
         Self::append_locked(&mut lock, run)?;
