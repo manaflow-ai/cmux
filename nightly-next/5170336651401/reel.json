@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "build": "5170336651401",
+  "notes": "notes/5170336651401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88617,
+      "title": "swift test sampler: unbuffered output, so a hang names the test that hung",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88362,
+      "title": "fix(cmux-next): emptying the address bar takes the old suggestions off at once",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88362/hv-c83f94ec3aa0-video.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88620,
+      "title": "perf(webviews): replace quadratic array scans with O(N) lookups in hot paths",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88620/hv-3480aab59b25-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88611,
+      "title": "perf(bundle): prune dead classic markdown-viewer files and deflate codicon.ttf + agent-session.html (-436 KiB blocks)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88619,
+      "title": "perf(cmux-shotdiff): skip-identical SSIM & stack [f64;64], 0-alloc reverse glob rules & streaming SHA-256 input_key (Wave 15)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88584,
+      "title": "perf(acpmux,agent-pane): add lightweight _acpmux/status modes and reuse status socket",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
