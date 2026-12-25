@@ -1438,6 +1438,7 @@ async fn a_machine_in_neither_list_is_gone_at_once() {
 #[tokio::test]
 async fn a_sleeping_machine_whose_namesake_is_up_keeps_its_chats() {
     const NEW_ID: &str = "0198f2a4-0000-7000-8000-00000000000e";
+    const NAME: &str = "machine-b/fix-login";
     let namesake = |mut b: AddressBook| {
         b.daemons.push(daemon("d-new", "machine-b", "person-1"));
         b.sessions.push(session(NEW_ID, "fix-login", "machine-b", "d-new", "ready"));
@@ -1457,7 +1458,7 @@ async fn a_sleeping_machine_whose_namesake_is_up_keeps_its_chats() {
             assert_eq!(named(&hub), [("connected".to_owned(), 1)], "one row, its own chats");
             assert_eq!((stale(&hub, B_ID), stale(&hub, NEW_ID)), (Some(true), Some(false)));
         }
-        assert_eq!(hub.mesh_book_resolve("fix-login").as_deref(), Some(NEW_ID), "the live one");
+        assert_eq!(hub.mesh_book_resolve(NAME).as_deref(), Some(NEW_ID), "the live one");
         // Both asleep: still one row, and both keep their chats.
         let mut both = silent.clone();
         if let Some(asleep) = &mut both.asleep {
@@ -1532,7 +1533,7 @@ async fn a_sleeping_machines_chats_stay_listed_as_last_known() {
         assert_eq!(asleep["stale"], true, "{asleep}");
         assert_eq!(asleep["peerState"], "offline", "{asleep}");
         assert_eq!(asleep["status"], "unreachable", "{asleep}");
-        assert_eq!(asleep["name"], "fix-login");
+        assert_eq!(asleep["name"], before["name"]);
         assert_eq!(asleep["updatedAt"], before["updatedAt"]);
     }
     let row = hub.mesh_book_hosts().into_iter().find(|r| r["name"] == "machine-b").unwrap();
