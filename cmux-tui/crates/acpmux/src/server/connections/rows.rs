@@ -87,13 +87,13 @@ pub(crate) async fn check_models(dir: Option<PathBuf>, params: &Value) -> Result
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct EndpointFields {
-    kind: &'static str,
-    base_url: String,
-    models: Vec<String>,
+    pub(super) kind: &'static str,
+    pub(super) base_url: String,
+    pub(super) models: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    preset: Option<String>,
+    pub(super) preset: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    revision: Option<String>,
+    pub(super) revision: Option<String>,
 }
 
 pub(crate) struct Facts {
