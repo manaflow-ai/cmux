@@ -304,13 +304,42 @@ describe("Wave 34 120Hz perf regressions", () => {
       expect(hitTests).toBe(1);
       expect(lastPoint).toEqual({ x: 150, y: 75 });
 
+      // Two deliberate moves B -> C in a single frame after inspectMenuTarget preserve B as grace origin
+      // and break the hold instead of keeping the held element.
+      const other = win.document.createElement("span");
+      other.textContent = "Other";
+      win.document.body.append(other);
+      let time = 1000;
+      const heldPicker = installUiPointer(win.document, { post: () => {}, now: () => time });
+      let hitTarget: Element = target;
+      (win.document as unknown as Record<string, unknown>).elementFromPoint = (x: number, y: number) => {
+        hitTests += 1;
+        lastPoint = { x, y };
+        return hitTarget;
+      };
+      heldPicker.inspectMenuTarget(10, 10);
+      expect(heldPicker.current()).toBe(target);
+      hitTarget = other;
+      // Move B establishes the grace origin synchronously; move C 200px away in the same frame keeps B
+      // as origin so a click at C after the 500ms grace window picks `other` instead of the held `target`.
+      win.document.dispatchEvent(new win.MouseEvent("mousemove", { clientX: 20, clientY: 20 }));
+      win.document.dispatchEvent(new win.MouseEvent("mousemove", { clientX: 220, clientY: 20 }));
+      flushFrames();
+      expect(heldPicker.current() === target).toBe(true);
+      time += 600;
+      heldPicker.pick(220, 20);
+      expect(heldPicker.current() === other).toBe(true);
+      heldPicker.stop();
+      other.remove();
+
       // Calling stop() with a pending move frame cancels the rAF cleanly.
+      const hitsBeforeStop = hitTests;
       win.document.dispatchEvent(new win.MouseEvent("mousemove", { clientX: 200, clientY: 100 }));
       expect(queuedFrames.size).toBe(1);
       picker.stop();
       expect(queuedFrames.size).toBe(0);
       flushFrames();
-      expect(hitTests).toBe(1);
+      expect(hitTests).toBe(hitsBeforeStop);
     } finally {
       win.document.addEventListener = origAdd;
       (win.document as unknown as Record<string, unknown>).elementFromPoint = prevElementFromPoint;

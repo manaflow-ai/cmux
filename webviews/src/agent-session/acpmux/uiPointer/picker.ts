@@ -126,21 +126,24 @@ export function installUiPointer(doc: Document, options: Options): UiPointerCont
     const next = pendingMove;
     pendingMove = null;
     if (!next || !listening) return;
-    pointer = next;
     if (held && grace) {
-      grace = graceAfterMove(grace, now(), next.x, next.y);
-      if (grace) {
-        overlay?.show(current, pointer);
-        return;
-      }
-      held = null;
+      overlay?.show(current, next);
+      return;
     }
     const element = elementAt(next.x, next.y);
     if (element !== current) trail = [];
     outlineOn(element);
   };
   const onMove = (event: MouseEvent) => {
-    pendingMove = { x: event.clientX, y: event.clientY };
+    const next = { x: event.clientX, y: event.clientY };
+    pointer = next;
+    // Update the hold's grace state synchronously on every move (pure math, zero DOM reads) so two
+    // moves B -> C within one frame preserve B as the grace origin rather than overwriting it with C.
+    if (held && grace) {
+      grace = graceAfterMove(grace, now(), next.x, next.y);
+      if (!grace) held = null;
+    }
+    pendingMove = next;
     if (moveFrame) return;
     if (view?.requestAnimationFrame) {
       moveFrame = view.requestAnimationFrame(flushMove);
