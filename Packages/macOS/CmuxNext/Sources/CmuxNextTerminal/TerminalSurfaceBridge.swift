@@ -28,7 +28,7 @@ nonisolated final class SurfaceBridge: @unchecked Sendable {
     private let isTypingNow = Atomic<Bool>(false)
     var isTyping: Bool { isTypingNow.load(ordering: .relaxed) }
 
-    /// Runs `body`, a call that hands Ghostty what a person typed or pasted. Ghostty calls `io_write_cb` for it before
+    /// Every call that hands Ghostty a person's key, text or paste goes through here. Ghostty calls `io_write_cb` for it before
     /// that call returns (ghostty.h, "io_write_cb is called"), so what it writes meanwhile is typed, and everything
     /// else (the mouse, the focus, a reply) is not.
     @MainActor func typing<T>(_ body: () -> T) -> T {

@@ -746,10 +746,6 @@ public final class TerminalSurfaceView: NSView {
 
     // MARK: Binding actions
 
-    /// Every call that hands Ghostty a person's key, text or paste goes through here (``SurfaceBridge/typing(_:)``): what
-    /// is typed behind a file paste waits for it (``TerminalPasteHold``).
-    func typing<T>(_ body: () -> T) -> T { bridgeOwner.typing(body) }
-
     /// Runs a Ghostty binding action such as `copy_to_clipboard` or
     /// `search:foo` (ghostty.h:1665).
     @discardableResult
@@ -757,7 +753,7 @@ public final class TerminalSurfaceView: NSView {
         guard let surface else { return false }
         return clipboardRequests.asUserClipboardWrite {
             action.withCString { pointer in
-                typing { ghostty_surface_binding_action(surface, pointer, UInt(action.utf8.count)) }
+                bridgeOwner.typing { ghostty_surface_binding_action(surface, pointer, UInt(action.utf8.count)) }
             }
         }
     }

@@ -342,7 +342,7 @@ public final class TerminalSession {
     public func sendText(_ text: String) {
         guard let surface = surfaceView.surface, !text.isEmpty else { return }
         text.withCString { pointer in
-            surfaceView.typing { ghostty_surface_text(surface, pointer, UInt(text.utf8.count)) }
+            surfaceView.bridge.takeUnretainedValue().typing { ghostty_surface_text(surface, pointer, UInt(text.utf8.count)) }
         }
     }
 
