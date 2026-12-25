@@ -115,7 +115,7 @@ extension AgentPaneRequest {
              "transport.close", "dictation.toggle", "dictation.start", "dictation.stop", "dictation.cancel", "dictation.handoff",
              "dictation.sources", "dictation.audio", "dictation.recording.upload", "dictation.recording.cancel",
              "dictation.openSettings", "action.run":
-            self = Self.policyDecoded(method: method, params: params) ?? .unsupported(method)
+            self = AgentPaneRequestPolicy().decode(method: method, params: params) ?? .unsupported(method)
         case "uiPointer.report":
             guard let params, JSONSerialization.isValidJSONObject(params),
                   let data = try? JSONSerialization.data(withJSONObject: params),

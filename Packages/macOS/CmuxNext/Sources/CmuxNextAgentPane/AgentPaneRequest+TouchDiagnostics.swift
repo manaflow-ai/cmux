@@ -1,8 +1,8 @@
-extension AgentPaneRequest {
+struct AgentPaneTouchDiagnostics {
     /// The diagnostic label is independent of the request's associated payload.
     /// Exhaustive so each new request must choose its label.
-    nonisolated var touchCaseName: String {
-        switch self {
+    nonisolated func caseName(_ request: AgentPaneRequest) -> String {
+        switch request {
         case .ready: return "ready"
         case .imessage: return "imessage"
         case .reconnect: return "reconnect"
@@ -176,7 +176,7 @@ extension AgentPaneRequest {
 
     /// A nil result leaves the observed history unchanged. Keep the original
     /// admission rule: the last name may cross the limit.
-    nonisolated static func appendTouchCase(_ name: @autoclosure () -> String, to history: String?) -> String? {
+    nonisolated func appendTouchCase(_ name: @autoclosure () -> String, to history: String?) -> String? {
         guard (history?.count ?? 0) < 200 else { return nil }
         let label = name()
         guard history?.split(separator: ",").contains(Substring(label)) != true else { return nil }

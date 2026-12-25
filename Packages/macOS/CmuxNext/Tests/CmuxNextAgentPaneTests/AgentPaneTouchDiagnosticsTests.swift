@@ -9,15 +9,15 @@ struct AgentPaneTouchDiagnosticsTests {
 
     @Test func diagnosticNamesIgnoreRequestPayloads() {
         let payload = String(repeating: "x", count: 1_048_576)
-        #expect(AgentPaneRequest.unsentDraft(payload).touchCaseName == "unsentDraft")
-        #expect(AgentPaneRequest.newChatLeftover(payload).touchCaseName == "newChatLeftover")
-        #expect(AgentPaneRequest.unsupported(payload).touchCaseName == "unsupported")
-        #expect(AgentPaneRequest.touched.touchCaseName == "touched")
+        #expect(AgentPaneTouchDiagnostics().caseName(AgentPaneRequest.unsentDraft(payload)) == "unsentDraft")
+        #expect(AgentPaneTouchDiagnostics().caseName(AgentPaneRequest.newChatLeftover(payload)) == "newChatLeftover")
+        #expect(AgentPaneTouchDiagnostics().caseName(AgentPaneRequest.unsupported(payload)) == "unsupported")
+        #expect(AgentPaneTouchDiagnostics().caseName(AgentPaneRequest.touched) == "touched")
     }
 
     @Test func historyAdmissionSkipsSaturatedNamesAndPreservesDuplicates() throws {
         let history = String(repeating: "x", count: 199)
-        let crossed = try #require(AgentPaneRequest.appendTouchCase("unsentDraft", to: history))
+        let crossed = try #require(AgentPaneTouchDiagnostics().appendTouchCase("unsentDraft", to: history))
         #expect(crossed.count == 211)
         #expect(crossed == history + ",unsentDraft")
         var calls = 0
@@ -25,13 +25,13 @@ struct AgentPaneTouchDiagnosticsTests {
             calls += 1
             return "touched"
         }
-        let saturated = AgentPaneRequest.appendTouchCase(countedName(), to: crossed)
+        let saturated = AgentPaneTouchDiagnostics().appendTouchCase(countedName(), to: crossed)
         #expect(saturated == nil)
         #expect(calls == 0)
-        let duplicate = AgentPaneRequest.appendTouchCase(countedName(), to: "touched")
+        let duplicate = AgentPaneTouchDiagnostics().appendTouchCase(countedName(), to: "touched")
         #expect(duplicate == nil)
         #expect(calls == 1)
-        #expect(AgentPaneRequest.appendTouchCase("touched", to: nil) == "touched")
+        #expect(AgentPaneTouchDiagnostics().appendTouchCase("touched", to: nil) == "touched")
     }
 
     @Test func touchBookkeepingPreservesDraftDeliveryAndPassiveRequests() async {

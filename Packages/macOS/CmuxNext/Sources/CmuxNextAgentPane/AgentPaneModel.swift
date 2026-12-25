@@ -583,7 +583,7 @@ public final class AgentPaneModel {
         case .cloudFolderEnv, .cloudInference: break
         case .imessage(let action) where action.isPassive: break
         default:
-            if let updated = AgentPaneRequest.appendTouchCase(request.touchCaseName, to: touchedBy) {
+            if let updated = AgentPaneTouchDiagnostics().appendTouchCase(AgentPaneTouchDiagnostics().caseName(request), to: touchedBy) {
                 touchedBy = updated
             }
             if !pageTouched { AgentPaneNewTabFrame.shared.pageReportedTouch(self) } // a picture taken from this page may hold input the host did not see
