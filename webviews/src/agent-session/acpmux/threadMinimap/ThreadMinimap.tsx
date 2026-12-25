@@ -601,7 +601,16 @@ function ThreadMinimapView({
   /// A press is under way: the focus it brings is not keyboard focus.
   const pressing = useRef(false);
   const scrub = useRef<
-    { pointer: number; y: number; startRow: number; startScrollTop: number; moved: boolean; at?: number } | undefined
+    | {
+        pointer: number;
+        y: number;
+        startRow: number;
+        startScrollTop: number;
+        moved: boolean;
+        at?: number;
+        left?: boolean;
+      }
+    | undefined
   >(undefined);
   /// The card a wheel of the transcript put away stays away until the pointer moves (readerWheel.ts).
   const [readerQuiet] = useState(() => new ReaderQuiet());
@@ -1332,19 +1341,24 @@ function ThreadMinimapView({
         pending.tick !== undefined && performance.now() < pending.until ? tickIndex(keys, pending.tick) : -1;
       const top = Math.min(layoutScrollTop(node), Math.max(0, total - node.clientHeight));
       // A filtered rail's first kept prompt can lie below the view (model.ts filterTurns): with none at or above the top, forward goes to it (-1) and back has nowhere to go. Unfiltered, that is only the chat's top.
-      const first = all.at(all.pendingCount);
-      const below = filtered && first !== undefined && turnScrollTop(first, tops) > top + LANDING_OFFSET;
-      let reading = below ? -1 : Math.max(0, all.pendingCount - 1);
+      // Only held turns `[all.heldStart, all.laterStart)` have transcript positions (`tops(turn.index)`); unloaded `earlier`/`later` turns have `index === -1` so `turnScrollTop` would return 0.
+      const first = all.heldStart < all.laterStart ? all.at(all.heldStart) : undefined;
+      const below =
+        filtered && all.heldStart === 0 && first !== undefined && turnScrollTop(first, tops) > top + LANDING_OFFSET;
+      let reading = below ? -1 : Math.max(0, all.heldStart - 1);
       if (stepping >= 0) reading = stepping;
       else
-        for (let index = all.pendingCount; index < all.length; index += 1)
+        for (let index = all.heldStart; index < all.laterStart; index += 1)
           if (turnScrollTop(all.at(index)!, tops) <= top + 1) reading = index;
+      const readingTurn = reading >= 0 ? all.at(reading) : undefined;
       const start =
         reading < 0
           ? by > 0
             ? 0
             : -1
-          : by > 0 || stepping >= 0 || turnScrollTop(all.at(reading)!, tops) >= top - 1
+          : by > 0 ||
+              stepping >= 0 ||
+              (readingTurn !== undefined && readingTurn.index >= 0 && turnScrollTop(readingTurn, tops) >= top - 1)
             ? reading + by
             : reading;
       for (let index = start; index >= 0 && index < all.length; index += by) if (matches(index)) return index;
@@ -1829,8 +1843,38 @@ function ThreadMinimapView({
   }, [shown, dismiss, wave]);
 
   if (!shown) return null;
+  const leaveRail = (relatedTarget: EventTarget | null = null) => {
+    pointerY.current = undefined;
+    readerQuiet.clear();
+    wave?.release();
+    setHovered(undefined);
+    // Into the card keeps it; elsewhere it goes this frame.
+    if (!within(card.current, relatedTarget)) {
+      if (placement.overlapsText) hideRailAfterGrace();
+      else {
+        setRailRevealed(false);
+        intend(null);
+      }
+    }
+  };
+  const pointInBox = (el: HTMLElement | null, event: Pick<MouseEvent, "clientX" | "clientY">): boolean | undefined => {
+    if (!el) return undefined;
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) return undefined;
+    return (
+      event.clientX >= rect.left &&
+      event.clientX <= rect.right &&
+      event.clientY >= rect.top &&
+      event.clientY <= rect.bottom
+    );
+  };
   /// Ends press `state` on `node` (watchPress: pointerup, or a release the page never heard).
-  const endScrub = (state: NonNullable<typeof scrub.current>, node: HTMLElement, how: PressEnd) => {
+  const endScrub = (
+    state: NonNullable<typeof scrub.current>,
+    node: HTMLElement,
+    how: PressEnd,
+    event?: PointerEvent,
+  ) => {
     stopPress.current = undefined;
     if (scrub.current !== state) return;
     pressing.current = false;
@@ -1841,6 +1885,13 @@ function ThreadMinimapView({
     if (how === "up" || how === "cancel") swallowClick.current = true;
     setScrubbing(false);
     if (node.hasPointerCapture?.(state.pointer)) node.releasePointerCapture(state.pointer);
+    const overRail = event ? pointInBox(rail.current, event) : undefined;
+    const overCard = event ? pointInBox(card.current, event) : undefined;
+    const lost = how === "blur" || how === "cancel";
+    const offRail = lost || (overRail !== undefined ? !overRail : Boolean(state.left));
+    if (offRail) {
+      leaveRail(!lost && overCard === true ? card.current : null);
+    }
   };
   const browsing = railBrowsing.current && railBrowsing.current.sessionId === sessionId;
   const fades = railFades(
@@ -1937,21 +1988,16 @@ function ThreadMinimapView({
           data-snap={snap || undefined}
           data-arrive={fadeIn || undefined}
           onPointerLeave={(event) => {
-            if (scrub.current?.moved) return;
-            pointerY.current = undefined;
-            readerQuiet.clear();
-            wave?.release();
-            setHovered(undefined);
-            // Into the card keeps it; elsewhere it goes this frame.
-            if (!within(card.current, event.relatedTarget)) {
-              if (placement.overlapsText) hideRailAfterGrace();
-              else {
-                setRailRevealed(false);
-                intend(null);
-              }
+            if (scrub.current?.moved) {
+              scrub.current.left = !within(card.current, event.relatedTarget);
+              return;
             }
+            leaveRail(event.relatedTarget);
           }}
-          onPointerEnter={revealAndWarm}
+          onPointerEnter={() => {
+            if (scrub.current) scrub.current.left = false;
+            revealAndWarm();
+          }}
           onBlur={(event) => {
             const next = event.relatedTarget as Node | null;
             if (event.currentTarget.contains(next) || card.current?.contains(next)) return;
@@ -2055,7 +2101,7 @@ function ThreadMinimapView({
               stopPress.current?.();
               stopPress.current = watchPress(node.ownerDocument, {
                 pointerId: event.pointerId,
-                end: (how) => endScrub(state, node, how),
+                end: (how, endEvent) => endScrub(state, node, how, endEvent),
               });
             }}
             onPointerMove={(event) => {

@@ -1642,8 +1642,7 @@ async fn completed_process_event_stream_uses_bulk_lane_then_finishes() {
 }
 
 /// A reconnect's READY snapshot is large and the bytes printed right after it
-/// are small. Both must reach the app in host order: output tagged with the
-/// new generation that overtakes its READY is wiped when the READY lands.
+/// are small. They ride two lanes; the app must see the output last (READY wipes it).
 #[tokio::test]
 #[cfg(unix)]
 async fn mux_control_delivers_a_large_snapshot_before_the_output_after_it() {
@@ -1681,14 +1680,12 @@ async fn mux_control_delivers_a_large_snapshot_before_the_output_after_it() {
         MuxUploadBudget::new(),
         false,
     ));
-
     let read = async {
         let mut assembler = crate::mux_codec::MuxLineAssembler::<()>::default();
-        let mut events = Vec::new();
-        while events.len() < 2 {
+        let mut order = crate::mux_resume_order::SnapshotResumeOrder::default();
+        let (mut lanes, mut shown) = (Vec::new(), Vec::new());
+        while lanes.len() < 2 {
             let chunk = stream.receive().await.unwrap().expect("stream ended early");
-            // Empty frames carry flow control, and every lane opens with the
-            // service's `opened` answer; neither is a mux packet.
             if chunk.payload.is_empty()
                 || serde_json::from_slice::<serde_json::Value>(&chunk.payload)
                     .is_ok_and(|answer| answer["type"] == "opened")
@@ -1696,15 +1693,18 @@ async fn mux_control_delivers_a_large_snapshot_before_the_output_after_it() {
                 continue;
             }
             if let Some(line) = assembler.push_retaining(chunk.lane, chunk.payload, ()).unwrap() {
-                let value: serde_json::Value = serde_json::from_slice(line.payload()).unwrap();
-                events.push((value["event"].as_str().unwrap().to_owned(), line.lane()));
+                lanes.push(line.lane());
+                for line in order.admit(line.payload()) {
+                    let value: serde_json::Value = serde_json::from_slice(&line).unwrap();
+                    shown.push(value["event"].as_str().unwrap().to_owned());
+                }
             }
         }
-        events
+        (lanes, shown)
     };
-    let events = acpmux_bridge::tests::within(read).await;
-    let expected = [("snapshot".to_owned(), Lane::Bulk), ("output".to_owned(), Lane::Bulk)];
-    assert_eq!(events, expected);
+    let (lanes, shown) = acpmux_bridge::tests::within(read).await;
+    assert_ne!(lanes[0], lanes[1]);
+    assert!(shown.ends_with(&["snapshot".into(), "output".into()]), "{shown:?}");
     serve.abort();
     fake.abort();
     client_mux.shutdown().await;
