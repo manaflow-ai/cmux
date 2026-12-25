@@ -1,0 +1,279 @@
+diff --git a/scripts/ci/cmux-next-daemon-tests.sh b/scripts/ci/cmux-next-daemon-tests.sh
+index e20152b5ec2..baaa349f475 100755
+--- a/scripts/ci/cmux-next-daemon-tests.sh
++++ b/scripts/ci/cmux-next-daemon-tests.sh
+@@ -19,19 +19,10 @@ cd "$root/cmux-tui"
+ # Match the cmux-tui-artifacts job environment so the extracted gate stays identical to CI.
+ export CARGO_INCREMENTAL=0 CMUX_GHOSTTY_SRC="" GHOSTTY_ZIG_SOURCE=ghostty-next
+ unset CMUX_ZIG ZIG
+-# Use lld on Linux when available and no linker override is already configured.
+-if [[ "$(uname -s)" == Linux ]] && command -v ld.lld >/dev/null 2>&1 \
+-  && [[ -z "${CARGO_ENCODED_RUSTFLAGS:-}" && "${RUSTFLAGS:-}" != *-fuse-ld* && "${RUSTFLAGS:-}" != *linker=* ]]; then
+-  has_linker_override=0
+-  while IFS= read -r var; do
+-    [[ -n "$var" ]] || continue
+-    if [[ "$var" == *_LINKER && -n "${!var:-}" ]]; then has_linker_override=1; break; fi
+-    if [[ "$var" == *_RUSTFLAGS && ( "${!var:-}" == *-fuse-ld* || "${!var:-}" == *linker=* ) ]]; then has_linker_override=1; break; fi
+-  done < <(compgen -v CARGO_TARGET_ || true)
+-  if (( has_linker_override == 0 )); then
+-    export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C link-arg=-fuse-ld=lld"
+-  fi
+-fi
++# The profile, linker flags and profile arguments, shared with the member tests, which reuse this build.
++# shellcheck source=scripts/ci/lib/cmux-next-gate-cargo.sh
++source "$root/scripts/ci/lib/cmux-next-gate-cargo.sh"
++cmux_next_gate_cargo
+ # A small VM disk (a 67 GB loop volume held 4.9 GB at start) fills with the test binaries' debug info: job 147935090938
+ # (artifacts run 48195657000) had 62 GiB free at the floor check and lost its compile to "No space left on device"
+ # 14 min in (rustc-LLVM IO failure, ld Bus error), so the daemon-tests marker for that tree never came. The tests
+@@ -40,8 +31,6 @@ fi
+ # an acpmux edit: 575 s with line tables, 533 s with none (cmux-ci jobs 2986a64e, 2026-12-13); full debug info, which
+ # a runner with 100 GiB free used to keep, is slower and bigger still, and a target over the R2 cache's 28 GiB cap
+ # is not saved (cmux-tui-test-target.sh), so the next run rebuilds cold. A caller's CARGO_PROFILE_DEV_DEBUG wins.
+-export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
+-export CARGO_PROFILE_FAST_TEST_DEBUG="${CARGO_PROFILE_FAST_TEST_DEBUG:-${CARGO_PROFILE_DEV_DEBUG}}"
+ echo "cmux_next tests: building the test binaries with profile=fast-test debug=${CARGO_PROFILE_FAST_TEST_DEBUG}"
+ # The acpmux lib test rustc alone peaked at 19.8 GiB (max RSS, `cargo test -p acpmux --no-run -j1`, run 46182122708),
+ # past this job's memory.max of 14 GiB, so it was SIGKILLed at every job count (runs 46173475162, 46179078616: jobs
+@@ -52,10 +41,6 @@ echo "cmux_next tests: building the test binaries with profile=fast-test debug=$
+ # so the exports this script had (CARGO_PROFILE_DEV_PACKAGE_ACPMUX_*) never reached acpmux (rustc 1.95: the acpmux
+ # units kept line tables and 256 codegen units; cmuxterm-hq docs/handbook/release-build-is-one-thread.md). The test
+ # profile inherits the dev profile's package entries, so `cargo test` gets them.
+-acpmux_profile_config=(
+-  --config "profile.fast-test.package.acpmux.debug=${CARGO_PROFILE_DEV_PACKAGE_ACPMUX_DEBUG:-0}"
+-  --config "profile.fast-test.package.acpmux.codegen-units=${CARGO_PROFILE_DEV_PACKAGE_ACPMUX_CODEGEN_UNITS:-16}"
+-)
+ log_dir="${RUNNER_TEMP:-$(mktemp -d)}"
+ # Bound cargo's parallel rustc by memory, the rule scripts/ci/cargo-groups.sh uses: one job per
+ # CARGO_GROUPS_GIB_PER_GROUP (4) GiB of the lesser of the cgroup's memory.max and MemAvailable, at least 1, at most
+@@ -136,7 +121,7 @@ if [[ "$free_now" =~ ^[0-9]+$ ]] && ((free_now < ${CMUX_NEXT_TESTS_MIN_FREE_GIB:
+ read -r -a members < <(printf '%s\n' "$(../scripts/ci/cmux-next-daemon-test-packages.sh)")
+ echo "cmux_next_ test members: ${members[*]}"
+ # The acpmux profile arguments ride with the package list into the one cargo test call below.
+-members+=("${acpmux_profile_config[@]}")
++members+=("${cmux_next_gate_args[@]}")
+ # Only the acpmux lib test shards that hold a cmux_next_ test (crates/acpmux/build.rs `test_shards`):
+ # the lib test rustc compiled all ~305k lines of the crate's test modules with the lib and peaked
+ # past a 16 GiB machine; the cmux_next_ tests sit in one shard. Prints nothing when it cannot place a
+@@ -177,7 +162,7 @@ for attempt in 1 2 3; do
+   # cmux-tui before the real run (2m39s, run 38014219284). The filter
+   # must still match tests: a run that passed none is red.
+   status=0
+-  cargo test --profile fast-test "${members[@]}" --locked cmux_next_ 2>&1 | tee "$log" || status=$?
++  cargo test "${members[@]}" --locked cmux_next_ 2>&1 | tee "$log" || status=$?
+   # A stale Cargo.lock: named with its fix (cargo-locks.py explain), never retried.
+   if [[ "$status" -ne 0 ]] && python3 ../scripts/cmux-next/cargo-locks.py explain "$log"; then
+     exit "$status"
+diff --git a/scripts/ci/cmux-next-member-tests.sh b/scripts/ci/cmux-next-member-tests.sh
+index 3520ddf2833..c043cfba016 100755
+--- a/scripts/ci/cmux-next-member-tests.sh
++++ b/scripts/ci/cmux-next-member-tests.sh
+@@ -72,10 +72,10 @@ args=("${selected[@]}" "${targets[@]}")
+ lone=1
+ [[ " ${targets[*]} " == *" --lib "* || " ${targets[*]} " == *" --bins "* ]] && [[ ${#selected[@]} -gt 2 ]] && lone=0
+ member_tests() {
+-  if [ "$lone" -eq 1 ]; then cargo test "${args[@]}" --locked "$filter"; return; fi
++  if [ "$lone" -eq 1 ]; then cargo test "${cmux_next_gate_args[@]}" "${args[@]}" --locked "$filter"; return; fi
+   local built rc=0
+   built="$(mktemp /tmp/cmux-next-member-build.XXXXXX.json)"
+-  cargo test "${args[@]}" --locked --no-run --message-format=json-render-diagnostics >"$built" || rc=$?
++  cargo test "${cmux_next_gate_args[@]}" "${args[@]}" --locked --no-run --message-format=json-render-diagnostics >"$built" || rc=$?
+   if [ "$rc" -eq 0 ]; then
+     while IFS=$'\t' read -r version name exe; do
+       echo "     Running $exe"
+@@ -105,6 +105,11 @@ if [[ -f "$repo/scripts/ci/lib/rust-cache-env.sh" ]]; then
+   source "$repo/scripts/ci/lib/rust-cache-env.sh"
+   cmux_next_rust_cache_env
+ fi
++# The gate's profile, linker flags and profile arguments: without them the restored target is never read, and the same
++# tests compile again beside it under target/debug.
++# shellcheck source=scripts/ci/lib/cmux-next-gate-cargo.sh
++source "$repo/scripts/ci/lib/cmux-next-gate-cargo.sh"
++cmux_next_gate_cargo
+ # Two rustc at once, when the slot's memory holds 16 GiB for each: at a fixed -j2 a 24 GiB pool slot had both the
+ # acpmux and cmux-tui-core rustc SIGKILLed (PR pipeline runs 46151362183, 46159118214). The job count is not part of
+ # a fingerprint, so the saved target stays fresh.
+diff --git a/scripts/ci/cmux-tui-test-target.sh b/scripts/ci/cmux-tui-test-target.sh
+index 55244c432c2..b37c32cf03b 100755
+--- a/scripts/ci/cmux-tui-test-target.sh
++++ b/scripts/ci/cmux-tui-test-target.sh
+@@ -74,6 +74,14 @@ metric() {
+ # realpath -m is GNU-only: macOS's realpath takes only -q, so a Mac fleet step died at its first path flag
+ # (2026-11-30, step 5ca89cc230ba3684342d935c: "realpath: illegal option -- m"). Python's realpath resolves a
+ # path that need not exist, as -m does, on both.
++# shellcheck source=scripts/ci/lib/cmux-next-gate-cargo.sh
++source "$repo/scripts/ci/lib/cmux-next-gate-cargo.sh"
++# A cargo build is under the gate's profile folder, under debug (acpmux's own build, below), or both. Only debug was
++# looked for, so a gate build that started without a cache counted as no build and was never saved.
++has_build() { [[ -d "$target/$cmux_next_gate_profile" || -d "$target/debug" ]]; }
++has_workspace_build() {
++  compgen -G "$target/$cmux_next_gate_profile/.fingerprint/acpmux-*" >/dev/null || compgen -G "$target/debug/.fingerprint/acpmux-*" >/dev/null
++}
+ realpath_m() { python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
+ 
+ # Only in GitHub Actions on this repository: a laptop or a lane keeps its own target.
+@@ -177,8 +185,8 @@ restore() {
+   # workspace's crates before saving, so keeping it skipped the R2 target and rebuilt all 91 of them (5m19s, job
+   # 140315082442, 2026-11-27). Set it aside, take the R2 target, and put it back only on a miss.
+   local aside=""
+-  if [[ -d "$target/debug" ]]; then
+-    if compgen -G "$target/debug/.fingerprint/acpmux-*" >/dev/null; then
++  if has_build; then
++    if has_workspace_build; then
+       say "cmux-tui/target already holds a workspace build; kept, nothing restored"
+       return 0
+     fi
+@@ -218,7 +226,7 @@ restore_r2() {
+     rm -rf -- "$target"
+     return 1
+   fi
+-  if [[ ! -d "$target/debug" ]]; then
++  if ! has_build; then
+     say "miss ($prefix*): cold build"
+     return 1
+   fi
+@@ -259,7 +267,7 @@ save() {
+     say "only a feat-cmux-next push saves; nothing saved"
+     return 0
+   fi
+-  if [[ ! -d "$target/debug" ]]; then
++  if ! has_build; then
+     say "no build in cmux-tui/target; nothing saved"
+     return 0
+   fi
+diff --git a/scripts/ci/lib/cmux-next-gate-cargo.sh b/scripts/ci/lib/cmux-next-gate-cargo.sh
+new file mode 100644
+index 00000000000..b8968d24d0a
+--- /dev/null
++++ b/scripts/ci/lib/cmux-next-gate-cargo.sh
+@@ -0,0 +1,34 @@
++#!/usr/bin/env bash
++# The cargo profile, linker flags and profile arguments of the cmux_next_ daemon gate, in one place. The gate
++# (cmux-next-daemon-tests.sh) and the member tests (cmux-next-member-tests.sh) both call cmux_next_gate_cargo and pass
++# "${cmux_next_gate_args[@]}" to cargo test, because the member tests start from the gate's saved target
++# (cmux-tui-test-target.sh): another profile or other RUSTFLAGS is another set of files, and nothing saved is reused.
++#
++# Why one place: from 2026-12-21 13:30Z (#10252) the gate alone built with fast-test. Each `linux` leg then unpacked
++# 14.4 GiB of fast-test output, read none of its 7,721 files, and compiled the same tests again under target/debug
++# (10 GiB more): cmux-next-tui-core compiled 541 crates after a cache hit, hit its 45-minute bound and ran no test
++# (base linux (1/4), job 159838732349).
++# Test: scripts/ci/tests/cmux-next-gate-cargo.test.sh.
++cmux_next_gate_profile=fast-test  # also target/<this>, the folder cmux-tui-test-target.sh looks for
++cmux_next_gate_cargo() {
++  # Use lld on Linux when available and no linker override is already configured.
++  if [[ "$(uname -s)" == Linux ]] && command -v ld.lld >/dev/null 2>&1 \
++    && [[ -z "${CARGO_ENCODED_RUSTFLAGS:-}" && "${RUSTFLAGS:-}" != *-fuse-ld* && "${RUSTFLAGS:-}" != *linker=* ]]; then
++    local has_linker_override=0 var
++    while IFS= read -r var; do
++      [[ -n "$var" ]] || continue
++      if [[ "$var" == *_LINKER && -n "${!var:-}" ]]; then has_linker_override=1; break; fi
++      if [[ "$var" == *_RUSTFLAGS && ( "${!var:-}" == *-fuse-ld* || "${!var:-}" == *linker=* ) ]]; then has_linker_override=1; break; fi
++    done < <(compgen -v CARGO_TARGET_ || true)
++    if (( has_linker_override == 0 )); then
++      export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C link-arg=-fuse-ld=lld"
++    fi
++  fi
++  export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
++  export CARGO_PROFILE_FAST_TEST_DEBUG="${CARGO_PROFILE_FAST_TEST_DEBUG:-${CARGO_PROFILE_DEV_DEBUG}}"
++  cmux_next_gate_args=(
++    --profile "$cmux_next_gate_profile"
++    --config "profile.fast-test.package.acpmux.debug=${CARGO_PROFILE_DEV_PACKAGE_ACPMUX_DEBUG:-0}"
++    --config "profile.fast-test.package.acpmux.codegen-units=${CARGO_PROFILE_DEV_PACKAGE_ACPMUX_CODEGEN_UNITS:-16}"
++  )
++}
+diff --git a/scripts/ci/tests/cmux-next-gate-cargo.test.sh b/scripts/ci/tests/cmux-next-gate-cargo.test.sh
+new file mode 100755
+index 00000000000..6bf3faa483c
+--- /dev/null
++++ b/scripts/ci/tests/cmux-next-gate-cargo.test.sh
+@@ -0,0 +1,56 @@
++#!/usr/bin/env bash
++# The cmux_next_ member tests build exactly what the daemon gate saves: same profile, profile arguments and linker flags
++# (scripts/ci/lib/cmux-next-gate-cargo.sh). Runs both real scripts against a stub cargo and compares what it was given.
++# Before that file, the member tests built target/debug beside a restored 14.4 GiB target/fast-test nobody read.
++set -euo pipefail
++ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
++TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
++repo="$TMP/repo"; bin="$TMP/bin"
++mkdir -p "$repo/scripts/ci" "$repo/scripts/cmux-next" "$repo/cmux-tui/crates/cmux-tui" "$bin"
++cp -R "$ROOT/scripts/ci/lib" "$repo/scripts/ci/lib"
++cp "$ROOT"/scripts/ci/cmux-next-{daemon,member}-tests.sh "$repo/scripts/ci/"
++git init -q "$repo"
++printf 'channel = "1.95.0"\n' > "$repo/cmux-tui/rust-toolchain.toml"
++printf 'name = "cmux-tui"\n' > "$repo/cmux-tui/crates/cmux-tui/Cargo.toml"
++printf '#!/usr/bin/env bash\necho "-p cmux-tui --test it"\n' > "$repo/scripts/ci/cmux-next-daemon-test-packages.sh"
++printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/scripts/ci/cmux-tui-test-target.sh"
++printf '#!/usr/bin/env bash\necho 1\n' > "$repo/scripts/ci/cargo-mem-jobs.sh"
++printf 'import sys\nsys.exit(1)\n' > "$repo/scripts/cmux-next/cargo-locks.py"
++cat > "$bin/cargo" <<'SH'
++#!/usr/bin/env bash
++[[ "${1:-}" == test ]] || exit 0
++{
++  shift
++  while (($#)); do
++    case "$1" in
++      --profile|--config) printf '%s %s\n' "$1" "$2"; shift ;;
++      --release) echo "$1" ;;
++    esac
++    shift
++  done
++  printf 'RUSTFLAGS=%s\nFAST_TEST_DEBUG=%s\nDEV_DEBUG=%s\n' \
++    "${RUSTFLAGS:-}" "${CARGO_PROFILE_FAST_TEST_DEBUG:-}" "${CARGO_PROFILE_DEV_DEBUG:-}"
++} | sort > "$SEEN"
++echo 'test result: ok. 1 passed; 0 failed'
++SH
++printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/rustup"
++printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/ld.lld"
++# Linux on any host, so the linker flag is part of what is compared.
++printf '#!/usr/bin/env bash\n[[ "${1:-}" == -s || $# -eq 0 ]] && { echo Linux; exit; }\nexec /usr/bin/uname "$@"\n' > "$bin/uname"
++chmod +x "$bin"/* "$repo"/scripts/ci/*.sh
++seen() { # NAME SCRIPT [ARG...]
++  local name="$1"; shift
++  (cd "$repo" && env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_PROFILE_DEV_DEBUG -u CARGO_PROFILE_FAST_TEST_DEBUG \
++    PATH="$bin:$PATH" SEEN="$TMP/$name" RUNNER_TEMP="$TMP" CMUX_RUST_CACHE=off CARGO_GROUPS_NO_GIANT_LOCK=1 \
++    bash "$@" > "$TMP/$name.out" 2>&1) || true
++  [[ -s "$TMP/$name" ]] || { echo "FAIL: $name never ran cargo test"; tail -n 20 "$TMP/$name.out"; exit 1; }
++}
++seen gate scripts/ci/cmux-next-daemon-tests.sh
++seen member scripts/ci/cmux-next-member-tests.sh crates/cmux-tui
++seen member-one scripts/ci/cmux-next-member-tests.sh crates/cmux-tui it idle_wakeups::cmux_next_
++[[ "$(grep -c '^--profile ' "$TMP/gate")" == 1 ]] || { echo "FAIL: the gate names its profile once"; cat "$TMP/gate"; exit 1; }
++grep -q 'fuse-ld=lld' "$TMP/gate" || { echo "FAIL: the gate links with lld where it exists"; cat "$TMP/gate"; exit 1; }
++for name in member member-one; do
++  diff "$TMP/gate" "$TMP/$name" || { echo "FAIL: $name builds other files than the gate saves"; exit 1; }
++done
++echo "cmux-next-gate-cargo: ok"
+diff --git a/scripts/ci/tests/cmux-tui-test-target.test.sh b/scripts/ci/tests/cmux-tui-test-target.test.sh
+index f425e1a0256..4ffa66342cc 100644
+--- a/scripts/ci/tests/cmux-tui-test-target.test.sh
++++ b/scripts/ci/tests/cmux-tui-test-target.test.sh
+@@ -6,6 +6,7 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+ repo="$TMP/repo"
+ mkdir -p "$repo/scripts/ci" "$repo/cmux-tui" "$TMP/bin"
+ cp "$ROOT/scripts/ci/cmux-tui-test-target.sh" "$repo/scripts/ci/"
++cp -R "$ROOT/scripts/ci/lib" "$repo/scripts/ci/lib"
+ touch "$repo/cmux-tui/rust-toolchain.toml" "$repo/scripts/ci/zig-tarballs.sha256"
+ export CALLS="$TMP/calls" TARGET="$repo/cmux-tui/target"
+ unset CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR
+@@ -52,7 +53,7 @@ PY
+ chmod +x "$TMP/bin/"*
+ run() {
+   rm -rf "$TARGET"
+-  mkdir -p "$TARGET/debug/incremental"
++  mkdir -p "$TARGET/${BUILD_IN:-debug}/incremental"
+   : > "$CALLS"
+   CARGO_TARGET_DIR= PATH="$TMP/bin:$PATH" GITHUB_ACTIONS=true GITHUB_REPOSITORY=manaflow-ai/cmux \
+     GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/feat-cmux-next \
+@@ -108,4 +109,12 @@ for override_name in CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR; do
+   [[ "$(cat "$CALLS")" == "$(printf 'prewarm\nmanifest\nsave')" ]]
+   unset "$override_name"
+ done
++# A gate build that started without a cache has only the gate's profile folder: it is saved, and a restore keeps it.
++source "$ROOT/scripts/ci/lib/cmux-next-gate-cargo.sh"
++BUILD_IN="$cmux_next_gate_profile" run 26 28 1
++[[ "$(cat "$CALLS")" == "$(printf 'prewarm\nmanifest\nsave')" ]] || { echo "a build under $cmux_next_gate_profile alone was not saved"; exit 1; }
++rm -rf "$TARGET"; mkdir -p "$TARGET/$cmux_next_gate_profile/.fingerprint/acpmux-0"
++GITHUB_ACTIONS=true GITHUB_REPOSITORY=manaflow-ai/cmux CARGO_TARGET_DIR= PATH="$TMP/bin:$PATH" \
++  bash "$repo/scripts/ci/cmux-tui-test-target.sh" restore > "$TMP/out"
++grep -q 'already holds a workspace build' "$TMP/out"
+ echo "cmux-tui-test-target: ok"

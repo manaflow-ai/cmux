@@ -95,26 +95,6 @@ jobs:
             key: linux-1of4
             name: base linux (1/4)
             minutes: 330
-          - job: linux
-            shard: "2/4"
-            key: linux-2of4
-            name: base linux (2/4)
-            minutes: 330
-          - job: linux
-            shard: "3/4"
-            key: linux-3of4
-            name: base linux (3/4)
-            minutes: 330
-          - job: linux
-            shard: "4/4"
-            key: linux-4of4
-            name: base linux (4/4)
-            minutes: 330
-          - job: web-browser
-            shard: ""
-            key: web-browser
-            name: base web-browser
-            minutes: 85
     name: ${{ matrix.name }}
     needs: [coalesce]
     # The ref's serial lane moved here from the workflow: only the legs hold it, not the record job after them. One
@@ -165,6 +145,11 @@ jobs:
         with:
           path: tests
           what: tests
+      - name: Drill, cmux-infra#10445's scripts over the laid copy
+        run: |
+          git apply --verbose --exclude='tests/*' .github/drill/member-gate-profile.patch
+          chmod +x scripts/ci/tests/cmux-next-gate-cargo.test.sh
+          bash scripts/ci/tests/cmux-next-gate-cargo.test.sh
       # The pool admits a job on one job's need (17 GiB). The linux leg is not one job's: every step of the table
       # on a red base, cold cargo `gate` builds among them, for up to 80 minutes. Run 46206931100 (job
       # 141171770222, cmux-runner-pool-c1f-0313-2, 11-29 00:58Z) ran the VM's disk to zero: "No space left on
@@ -260,7 +245,7 @@ jobs:
           start="$(date +%s)"
           set +e
           export CI_ALONE_DEADLINE=$(( start + 55 * 60 ))
-          ci/run run --job "$TABLE_JOB" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} 2>&1 | tee "$RUNNER_TEMP/linux-first.log"
+          ci/run run --job "$TABLE_JOB" --only cmux-next-tui-core,cmux-next-idle-wakeups 2>&1 | tee "$RUNNER_TEMP/linux-first.log"
           statuses=("${PIPESTATUS[@]}")
           first="${statuses[0]}"
           [[ "${statuses[1]}" -eq 0 ]] || exit 1
@@ -333,6 +318,18 @@ jobs:
           echo "::error::Failed twice on this tip: $twice"
           echo "Failed twice on this tip (the base is red): $twice" >> "$GITHUB_STEP_SUMMARY"
           exit 1
+      - name: Drill, what the restored target cost and what was read
+        if: ${{ !cancelled() }}
+        run: |
+          for d in fast-test debug; do
+            [ -d "cmux-tui/target/$d" ] || { echo "drill: target/$d absent"; continue; }
+            find "cmux-tui/target/$d" -type f -printf '%As %Cs %Ts %s\n' | awk -v d="$d" '
+              { n++; b+=$4; if ($1>$2+60) {r++; rb+=$4}; if ($3>$2-600) {w++; wb+=$4} }
+              END { printf "drill: target/%s: %d files %.1f GiB; read after unpacking %d (%.1f GiB); written by this leg %d (%.1f GiB)\n", d, n, b/2^30, r, rb/2^30, w, wb/2^30 }'
+          done
+          du -sxh cmux-tui/target /opt/cargo 2>/dev/null || true
+          grep -cE '^ +Compiling ' "$RUNNER_TEMP/linux-first.log" | sed 's/^/drill: crates compiled in the first pass: /'
+          grep -E 'test result:|cmux-tui test target:|Running .*(deps|unittests)' "$RUNNER_TEMP"/linux-*.log || true
       # The record job learns which legs passed from these markers, not from the REST jobs list: that read
       # shares the installation's hourly quota and answered HTTP 403 on all 4 tries in run 46206931100
       # (11-29 03:09-03:12Z), so the green 'base web-browser' tip went unrecorded. Artifacts ride the
