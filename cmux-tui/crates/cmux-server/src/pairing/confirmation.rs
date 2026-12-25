@@ -28,7 +28,8 @@ pub(super) fn token(
         })
         .ok_or_else(invalid)?;
     let ids = json!({"user": paired.user, "install": paired.install});
-    let challenge = transport.backend_post(&record.api, "/v1/auth/challenge", &ids, None)?;
+    let route = cmux_cloud_routes::auth_challenge().path;
+    let challenge = transport.backend_post(&record.api, &route, &ids, None)?;
     let expected = format!("cmux-auth-v1\n{environment}\n{}\n", paired.install);
     let nonce = challenge["nonce"]
         .as_str()
@@ -48,7 +49,7 @@ pub(super) fn token(
         .map_err(|_| invalid())?;
     let answer = transport.backend_post(
         &record.api,
-        "/v1/auth/token",
+        &cmux_cloud_routes::auth_token().path,
         &json!({
             "user": paired.user, "install": paired.install, "nonce": nonce, "signature": signature
         }),
