@@ -17,6 +17,8 @@ import { SwitchNotice } from "./SwitchNotice";
 type Props = {
   error: string;
   code?: string;
+  /// The failure's words and codes, kept under Details (startFailureCause).
+  cause?: string;
   share?: "shared" | "forbidden";
   harness?: LoginAgent | "pi" | "cmux";
   name?: string;
@@ -105,6 +107,7 @@ function CompactAlternative({ name, error }: { name: string; error: string }) {
 function GallerySwitchNotice({
   error,
   code,
+  cause,
   share,
   harness,
   name,
@@ -141,6 +144,7 @@ function GallerySwitchNotice({
           phase: "failed",
           error,
           ...(code && { code }),
+          ...(cause && { cause }),
           ...(signInExpired && { signInExpired }),
         }}
         // A start that only lost the line to acpmux is started again by the pane (App.tsx useAutoRetry).
@@ -222,6 +226,18 @@ export default componentEntry<Props>({
       },
       play: shareRefused,
       note: "Share with Me refused (only the creator or a team admin shares): the same button becomes Ask the Owner, which copies a request naming the machine.",
+    },
+    "machine-cannot-start-it": {
+      props: {
+        error: "This machine can't start this chat.",
+        code: "remote.sandbox_refused",
+        cause: "This machine can't start this chat. (code -32000, reason remote.sandbox_refused)",
+        elsewhere: true,
+      },
+      play: async (ctx) => {
+        await ctx.click({ selector: ".acpmux-switch-failed summary" });
+      },
+      note: "A machine that can't start this chat, however often it is asked: what to do instead, the code under Details.",
     },
     "no-folder": {
       props: {
