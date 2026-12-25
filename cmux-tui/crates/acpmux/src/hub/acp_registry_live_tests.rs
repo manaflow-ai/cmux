@@ -4,8 +4,8 @@
 //! agent from the ACP Registry, started the way cmux starts it: `registry::parse` checks the entry, `Agent::launch`
 //! picks how it starts here (on PATH, `npx`, `uvx`), `ChildAgent::spawn` runs it, and [`negotiate`] is the
 //! `initialize` a session sends. No account or model is used: a session that needs a login passes when the agent
-//! says so the way the protocol asks: an error to `session/new` after naming `authMethods`, or ACP's `auth_required`
-//! error (-32000) whose message names the login, which cmux shows as is.
+//! answers `session/new` with a sign-in challenge cmux can recognize. An `authMethods` list in `initialize`
+//! describes the available logins and says nothing about the cause of a later session error.
 //!
 //! It is ignored by default and needs two variables, so `cargo test` stays offline:
 //! - `ACP_CONFORMANCE_REGISTRY`: a registry.json (the CDN copy a run fetched);
@@ -87,10 +87,54 @@ fn said(detail: String, stderr: &Stderr) -> String {
     format!("{detail}; its stderr: {}", tail.iter().cloned().collect::<Vec<_>>().join(" | "))
 }
 
-/// ACP's `auth_required` error (-32000) in the agent's own words: cmux shows that message, which
-/// names the login to run (`auggie login`), when the agent lists no `authMethods` to offer.
-fn auth_required(e: &str) -> bool {
-    e.starts_with("error -32000: ") && e.to_ascii_lowercase().contains("auth")
+/// A response from the agent must actually require sign-in. The ACP sign-in code overlaps with
+/// generic server errors, so even those responses need sign-in wording.
+fn session_sign_in(error: &mut RpcError, harness: &str) -> bool {
+    if matches!(error.code, -32700 | -32602..=-32600)
+        || error.message.contains(crate::agent::AGENT_CLOSED)
+        || crate::turn_errors::says_unreachable(&error.message)
+    {
+        return false;
+    }
+    let detail = error.message.to_ascii_lowercase();
+    crate::recovery::start_sign_in(error, harness)
+        || (error.code == crate::recovery::ACP_AUTH_REQUIRED
+            && [
+                "authentication is required",
+                "credentials are required",
+                "missing api key",
+                "configure your api key",
+                "log in",
+                "sign in",
+            ]
+            .iter()
+            .any(|reason| detail.contains(reason)))
+}
+
+fn session_new_case(
+    init: &Value,
+    harness: &str,
+    response: Option<Result<Value, RpcError>>,
+) -> (bool, String) {
+    match response {
+        Some(Ok(value)) if value.get("sessionId").and_then(Value::as_str).is_some() => {
+            (true, "sessionId".into())
+        }
+        Some(Ok(_)) => (false, "answered with no sessionId".into()),
+        Some(Err(mut error)) => {
+            if session_sign_in(&mut error, harness) {
+                let detail = if crate::cli::harness_login::auth_methods(init).is_empty() {
+                    "asks for a login in its own words"
+                } else {
+                    "asks for a login it named"
+                };
+                (true, detail.into())
+            } else {
+                (false, format!("error {}: {}", error.code, error.message))
+            }
+        }
+        None => (false, format!("no answer in {} s", BOUND.as_secs())),
+    }
 }
 
 async fn within<T>(
@@ -179,34 +223,14 @@ async fn a_registry_agent_passes_the_conformance_cases() {
         }
         match init {
             Ok(n) => {
-                let auth = n
-                    .result
-                    .get("authMethods")
-                    .and_then(Value::as_array)
-                    .is_some_and(|a| !a.is_empty());
-                match within(
+                let response = tokio::time::timeout(
+                    BOUND,
                     child.request(method::SESSION_NEW, json!({"cwd": cwd, "mcpServers": []})),
                 )
                 .await
-                {
-                    Ok(r) if r.get("sessionId").and_then(Value::as_str).is_some() => {
-                        report.case("session_new", true, "sessionId")
-                    }
-                    Ok(_) => report.case("session_new", false, "answered with no sessionId"),
-                    Err(e) if auth => {
-                        report.case("session_new", true, format!("asks for a login it named ({e})"))
-                    }
-                    Err(e) if auth_required(&e) => report.case(
-                        "session_new",
-                        true,
-                        format!("asks for a login in its own words ({e})"),
-                    ),
-                    Err(e) => report.case(
-                        "session_new",
-                        false,
-                        said(format!("{e}; no authMethods named"), stderr),
-                    ),
-                }
+                .ok();
+                let (pass, detail) = session_new_case(&n.result, &id, response);
+                report.case("session_new", pass, said(detail, stderr));
             }
             Err(_) => report.case("session_new", false, "initialize failed first"),
         }
@@ -248,4 +272,41 @@ async fn a_registry_agent_passes_the_conformance_cases() {
     }
     let _ = std::fs::remove_dir_all(&cwd);
     assert!(report.failed.is_empty(), "failed: {}", report.failed.join(", "));
+}
+
+#[test]
+fn registry_session_sign_in_requires_a_login_challenge() {
+    let advertised = json!({"authMethods": [{"id": "login", "name": "Sign in"}]});
+    let none = json!({"authMethods": []});
+    assert!(session_new_case(&none, "registry-agent", Some(Ok(json!({"sessionId": "s"})))).0);
+    for (code, message) in [
+        (-32000, "Authentication required"),
+        (-32000, "Authentication is required before this operation can be performed"),
+        (-32000, "Provider credentials are required"),
+        (-32000, "Missing API key for the provider"),
+        (-32000, "Log in to Muse before opening a session"),
+        (-32603, "Invalid API key · Please run /login"),
+    ] {
+        for init in [&advertised, &none] {
+            let (pass, detail) =
+                session_new_case(init, "registry-agent", Some(Err(RpcError::new(code, message))));
+            assert!(pass, "{message}: {detail}");
+        }
+    }
+    for (code, message) in [
+        (-32601, "Method not found: session/new"),
+        (-32602, "[environment_policy.missing] session admission requires environmentPolicy"),
+        (-32603, "Internal error"),
+        (-32603, "Could not start pi: executable not found"),
+        (-32000, "HTTP 503: Authentication is required"),
+        (-32000, "Quota exceeded for this project"),
+    ] {
+        let (pass, detail) = session_new_case(
+            &advertised,
+            "registry-agent",
+            Some(Err(RpcError::new(code, message))),
+        );
+        assert!(!pass, "{message}: {detail}");
+    }
+    assert!(!session_new_case(&advertised, "registry-agent", None).0);
 }
