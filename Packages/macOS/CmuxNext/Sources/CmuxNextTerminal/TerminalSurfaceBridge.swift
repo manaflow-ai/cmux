@@ -51,6 +51,8 @@ nonisolated enum TerminalOutgoing: Sendable {
     case filePaste(TerminalFilePaste)
     /// A pasted image that needs a PNG encode (a TIFF): encoded on the writer task, then handed over as a file paste.
     case filePasteEncoding(TerminalPasteboardContents)
+    /// The writer's own paste ended, in its place among what was typed meanwhile (``TerminalPasteHold``).
+    case filePasteEnded(Int, failed: Bool)
     case resize(TerminalGridSize, pixelWidth: Int, pixelHeight: Int)
     case focusGained
     /// Take over from the "Sized for" chip.
@@ -87,6 +89,10 @@ nonisolated struct TerminalInputSink: Sendable {
     func pasteImageEncoding(_ contents: TerminalPasteboardContents) {
         typed.forget()
         continuation.yield(.filePasteEncoding(contents))
+    }
+
+    func pasteEnded(_ id: Int, failed: Bool) {
+        continuation.yield(.filePasteEnded(id, failed: failed))
     }
 
     func resize(_ grid: TerminalGridSize, pixelWidth: Int, pixelHeight: Int) {
