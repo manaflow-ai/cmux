@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::badges::State;
-use super::title::{SEPARATOR, eq_ignore_case, same, trimmed};
+use super::title::{is_redundant_local_detail, same, trimmed};
 
 /// A row's facts, as `SidebarWorkspace` holds them.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -96,14 +96,7 @@ pub fn description_line(description: Option<&str>) -> Option<String> {
 /// Drops the synthetic "local · <title>" label (`nonRedundantDetail`).
 pub fn non_redundant_detail(detail: Option<&str>, title: &str) -> Option<String> {
     let detail = non_empty(detail)?;
-    let mut parts = detail.split(SEPARATOR).map(trimmed);
-    if let (Some(first), Some(second), None) = (parts.next(), parts.next(), parts.next())
-        && first.eq_ignore_ascii_case("local")
-        && eq_ignore_case(second, trimmed(title))
-    {
-        return None;
-    }
-    Some(detail)
+    (!is_redundant_local_detail(&detail, title)).then_some(detail)
 }
 
 /// Two titles name the same thing (`sameTitle`): equal trimmed, ignoring case and diacritics.

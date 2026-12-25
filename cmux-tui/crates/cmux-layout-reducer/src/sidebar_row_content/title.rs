@@ -60,6 +60,31 @@ pub(crate) fn eq_ignore_case(a: &str, b: &str) -> bool {
     }
 }
 
+/// Whether `detail` is a synthetic `local · <title>` line matching `title` (ignoring case).
+pub(crate) fn is_redundant_local_detail(detail: &str, title: &str) -> bool {
+    let mut parts = detail.split(SEPARATOR).map(trimmed);
+    matches!(
+        (parts.next(), parts.next(), parts.next()),
+        (Some(host), Some(name), None)
+            if host.eq_ignore_ascii_case("local") && eq_ignore_case(name, trimmed(title))
+    )
+}
+
+/// Lowercased alphanumeric characters, avoiding an intermediate String for ASCII inputs.
+pub(crate) fn alnum_lower(text: &str) -> String {
+    if text.is_ascii() {
+        return text
+            .bytes()
+            .filter(u8::is_ascii_alphanumeric)
+            .map(|b| b.to_ascii_lowercase() as char)
+            .collect();
+    }
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .filter(|c| c.is_alphabetic() || c.is_numeric())
+        .collect()
+}
+
 /// Swift's case- and diacritic-insensitive comparison: both sides decomposed, their combining
 /// marks dropped, lowercased.
 pub(crate) fn folded(text: &str) -> String {
