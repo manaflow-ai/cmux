@@ -151,11 +151,10 @@ public nonisolated struct UpdateFrontmostApp: Equatable, Sendable {
     }
 
     /// AppKit's answer. Read once, just before the app quits for the relaunch.
-    /// `NSApp` is nil in a process that made no application (a test run): such a process is never frontmost.
     @MainActor public static func current() -> UpdateFrontmostApp {
         let front = NSWorkspace.shared.frontmostApplication
         let me = ProcessInfo.processInfo.processIdentifier
-        return UpdateFrontmostApp(isThisApp: NSApp?.isActive == true || front?.processIdentifier == me,
+        return UpdateFrontmostApp(isThisApp: NSApp.isActive || front?.processIdentifier == me,
                                   pid: front?.processIdentifier, bundleID: front?.bundleIdentifier)
     }
 }
