@@ -1,7 +1,6 @@
 //! Browser surfaces share the CDP event-lane pool: N live browser surfaces add
 //! no event thread each (perf-lead F6, chrome-parity p01-process task 206).
 //! Its own test binary, so the process thread count is this test's alone.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -9,7 +8,7 @@ use std::os::unix::net::UnixStream;
 use std::thread;
 use std::time::{Duration, Instant};
 
-mod support;
+use crate::support;
 use base64::Engine as _;
 use cmux_tui_core::{BrowserStatus, Mux, SurfaceOptions, server};
 use serde_json::{Value, json};

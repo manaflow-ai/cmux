@@ -3,10 +3,34 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+#[cfg(unix)]
+#[path = "../activity.rs"]
+mod activity;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "../browser_event_lanes.rs"]
+mod browser_event_lanes;
 #[path = "../color_ownership.rs"]
 mod color_ownership;
+#[cfg(unix)]
+#[path = "../diff_comments.rs"]
+mod diff_comments;
+#[cfg(unix)]
+#[path = "../frontend_hello.rs"]
+mod frontend_hello;
+#[cfg(unix)]
+#[path = "../git_opens_own_work_tree.rs"]
+mod git_opens_own_work_tree;
+#[cfg(unix)]
+#[path = "../launch_credential.rs"]
+mod launch_credential;
 #[path = "../lock_scope_lints.rs"]
 mod lock_scope_lints;
+#[cfg(unix)]
+#[path = "../native_hosted_browser_provider.rs"]
+mod native_hosted_browser_provider;
+#[cfg(unix)]
+#[path = "../phone_link.rs"]
+mod phone_link;
 #[path = "../render_scroll.rs"]
 mod render_scroll;
 #[path = "../reorganize_keeps_content.rs"]
@@ -15,8 +39,17 @@ mod reorganize_keeps_content;
 mod split_first_prompt;
 #[path = "../sqlite_page_cache.rs"]
 mod sqlite_page_cache;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "../terminal_ports.rs"]
+mod terminal_ports;
+#[cfg(unix)]
+#[path = "../terminal_resources.rs"]
+mod terminal_resources;
 #[path = "../terminal_titles.rs"]
 mod terminal_titles;
+#[cfg(unix)]
+#[path = "../url_open.rs"]
+mod url_open;
 #[path = "../websocket_listener_rule.rs"]
 mod websocket_listener_rule;
 #[path = "../websocket_transport.rs"]

@@ -8,9 +8,8 @@
 //! first reach, hands that daemon off (`daemon shutdown` without
 //! `--end-agents`, then SIGTERM when it still holds this home's daemon.lock)
 //! and starts its own.
-#![cfg(target_os = "linux")]
 
-mod exe;
+use crate::exe;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;

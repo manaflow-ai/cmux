@@ -5,7 +5,6 @@
 //! Server…"), then finds the chief the app placed on its install.
 
 // tungstenite's handshake callback returns its own (large) error response type.
-#![allow(clippy::result_large_err)]
 
 use std::io::Write as _;
 use std::net::TcpListener;

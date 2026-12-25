@@ -177,16 +177,12 @@ cmux-pool-pod:live_host
 cmux-process:windows_tree
 cmux-projection:git_mount_restart
 cmux-projection:overlay_stress
-cmux-remote:carrier_local_socket_e2e
 cmux-remote:direct_wss_e2e
 cmux-remote:first_dial_e2e
 cmux-remote:it
 cmux-remote:lane_setup_latency
 cmux-remote:machine_scale_stress_e2e
-cmux-remote:netdrop_fuzz_e2e
-cmux-remote:no_dead_view_e2e
 cmux-remote:no_dead_view_mux_e2e
-cmux-remote:pty_reconnect_e2e
 cmux-remote:rc_faults
 cmux-remote:redial_budget_e2e
 cmux-remote:relay_busy_backoff_e2e
@@ -194,11 +190,7 @@ cmux-remote:relay_do_batch_e2e
 cmux-remote:relay_mint_down_e2e
 cmux-remote:relay_registration_renewal_e2e
 cmux-remote:relay_wss_diagnostic
-cmux-remote:session_expiry_e2e
-cmux-remote:ssh_cross_platform_bootstrap
 cmux-remote:switch_duplicate_e2e
-cmux-remote:wireguard_hub_control_e2e
-cmux-remote:wireguard_hub_e2e
 cmux-sdk:local_socket_windows  # Windows only; its automatic step runs on Linux
 cmux-server:cli
 cmux-server:it
@@ -214,26 +206,18 @@ cmux-supervise-core:supervisor_faults
 cmux-sync:converge
 cmux-terminal-projection:feed_throughput  # a bench, #[ignore]d
 cmux-tui-cdp:chrome_smoke
-cmux-tui-core:activity
 cmux-tui-core:attach_mode_bench
-cmux-tui-core:browser_event_lanes
 cmux-tui-core:browser_runtime
 cmux-tui-core:chief_tools_socket_env
 cmux-tui-core:daemon_socket_rtt
 cmux-tui-core:flow_trace_bind
-cmux-tui-core:frontend_hello
 cmux-tui-core:git_fingerprint
 cmux-tui-core:git_lane
-cmux-tui-core:git_opens_own_work_tree
 cmux-tui-core:git_reads_real_folders
 cmux-tui-core:git_status
 cmux-tui-core:it
 cmux-tui-core:kitty_file_media
-cmux-tui-core:launch_credential
-cmux-tui-core:native_hosted_browser_provider
-cmux-tui-core:phone_link
 cmux-tui-core:pty
-cmux-tui-core:url_open
 cmux-tui:acp_subsession_mcp
 cmux-tui:acpmux_bin_cmux_layout
 cmux-tui:agent_message_launch_credential

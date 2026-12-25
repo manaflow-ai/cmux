@@ -1,5 +1,3 @@
-#![cfg(unix)]
-
 use cmux_tui_core::Actor;
 use cmux_tui_core::{Mux, SurfaceOptions, server};
 use serde_json::{Value, json};

@@ -4,16 +4,15 @@
 //! screencast only while a frame viewer is attached. The daemon-hosted
 //! contract (metrics + screencast on attach) stays covered by
 //! `browser_runtime.rs`.
-#![cfg(unix)]
+use crate::support;
+use cmux_tui_core::{BrowserStatus, Mux, SurfaceOptions, server};
+use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
-mod support;
-use cmux_tui_core::{BrowserStatus, Mux, SurfaceOptions, server};
-use serde_json::{Value, json};
 use support::DaemonMuxOps;
 use tungstenite::{Message, accept};
 

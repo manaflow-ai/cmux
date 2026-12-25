@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! P8 slice 3b-2 over a real session socket: a role-main `client-hello`
 //! with the install-key proof makes a connection the verified app, and only
 //! the verified app reaches origin `user` (`apps-set`). Every other order,
