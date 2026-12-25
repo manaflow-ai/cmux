@@ -518,13 +518,21 @@ impl RemoteSurface {
         if let Some(colors) = deferred.as_deref() {
             // Apply the older snapshot before any later raw DECSCUSR or OSC 4
             // in this frame, without terminating the interrupted PTY sequence.
-            let (prefix, rest) = bytes.split_at(term.vt_prefix_to_ground(bytes));
+            let split = term.vt_prefix_to_boundary(bytes);
+            let prefix = &bytes[..split];
             feed(term, prefix);
+            // ESC dispatches the previous OSC with live clipboard capture and
+            // simultaneously starts the next command. Complete ST on the mirror
+            // before injecting colors, then reuse the original ESC for that command.
+            let interrupted = prefix.ends_with(b"\x1b");
+            if interrupted {
+                feed(term, b"\\");
+            }
             if term.vt_stream_is_ground() {
                 apply_color_sequences(term, colors);
                 deferred.take();
             }
-            bytes = rest;
+            bytes = &bytes[split - usize::from(interrupted)..];
         }
         drop(deferred);
         if !bytes.is_empty() {

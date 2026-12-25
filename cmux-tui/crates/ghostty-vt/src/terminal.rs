@@ -1132,16 +1132,26 @@ struct C1Normalizer {
 }
 
 impl C1Normalizer {
+    // Track byte framing, not Unicode validity. Even malformed continuations
+    // must be treated identically by normalization and boundary probing.
+    fn advance(&mut self, byte: u8) -> bool {
+        if self.utf8_remaining != 0 && matches!(byte, 0x80..=0xbf) {
+            self.utf8_remaining -= 1;
+            return true;
+        }
+        self.utf8_remaining = match byte {
+            0xc2..=0xdf => 1,
+            0xe0..=0xef => 2,
+            0xf0..=0xf4 => 3,
+            _ => 0,
+        };
+        false
+    }
+
     fn normalize<'a>(&mut self, data: &'a [u8]) -> Cow<'a, [u8]> {
         let mut output: Option<Vec<u8>> = None;
         for (index, &byte) in data.iter().enumerate() {
-            let continuation = if self.utf8_remaining != 0 && matches!(byte, 0x80..=0xbf) {
-                self.utf8_remaining -= 1;
-                true
-            } else {
-                self.utf8_remaining = 0;
-                false
-            };
+            let continuation = self.advance(byte);
             let replacement = (!continuation).then_some(byte).and_then(|byte| match byte {
                 0x90 => Some(b'P'),
                 0x98 => Some(b'X'),
@@ -1160,14 +1170,6 @@ impl C1Normalizer {
                 output.extend_from_slice(&[0x1b, replacement]);
             } else if let Some(output) = output.as_mut() {
                 output.push(byte);
-            }
-            if !continuation {
-                self.utf8_remaining = match byte {
-                    0xc2..=0xdf => 1,
-                    0xe0..=0xef => 2,
-                    0xf0..=0xf4 => 3,
-                    _ => 0,
-                };
             }
         }
         output.map(Cow::Owned).unwrap_or(Cow::Borrowed(data))
@@ -2276,10 +2278,9 @@ impl Terminal {
         normalized
     }
 
-    /// Length of the prefix that finishes the current sequence, or the whole
-    /// slice if more input is needed. Check `vt_stream_is_ground` after feeding
-    /// the prefix before inserting emulator-owned bytes.
-    pub fn vt_prefix_to_ground(&self, bytes: &[u8]) -> usize {
+    /// Stop at ground or the ESC that interrupts a sequence. In the latter
+    /// case the caller must preserve that ESC for the next command.
+    pub fn vt_prefix_to_boundary(&self, bytes: &[u8]) -> usize {
         if self.vt_stream_is_ground() {
             return 0;
         }
@@ -2290,9 +2291,14 @@ impl Terminal {
             utf8_next: self.vt_boundary.utf8_next,
             ..Default::default()
         };
+        let mut normalizer = C1Normalizer { utf8_remaining: self.c1_normalizer.utf8_remaining };
         for (index, &byte) in bytes.iter().enumerate() {
+            if byte == 0x1b {
+                return index + 1 + usize::from(bytes.get(index + 1) == Some(&b'\\'));
+            }
+            normalizer.advance(byte);
             probe.feed_byte(byte);
-            if probe.is_safe() {
+            if probe.is_safe() && normalizer.utf8_remaining == 0 {
                 return index + 1;
             }
         }
