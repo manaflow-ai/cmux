@@ -76,7 +76,8 @@ class Plan(unittest.TestCase):
         cloud = [s for s in plan
                  if not s["skip"] and r"CmuxNextAppTests\.(?:Cloud" in s["filter"]]
         self.assertEqual(len(cloud), 2)
-        self.assertEqual(sum(s["tests"] for s in cloud), 282)
+        family = shards.suite_counts(PACKAGE / "Tests" / "CmuxNextAppTests")
+        self.assertEqual(sum(s["tests"] for s in cloud), sum(n for name, n in family.items() if name.startswith("Cloud")))
         self.assertLess(max(s["tests"] for s in cloud), 1.5 * sum(s["tests"] for s in cloud) / len(cloud))
         for suite in ("CloudCodexDeviceRecoveryTests", "CloudWorkerMachineFilesTests", "CloudStartSessionTests"):
             with self.subTest(suite=suite):
