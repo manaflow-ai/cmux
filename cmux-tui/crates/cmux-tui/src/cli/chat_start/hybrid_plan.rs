@@ -11,7 +11,7 @@ use super::super::super::auth_token::machines_app_token;
 use super::super::super::{GlobalArgs, Platform};
 
 /// The plan's read on the start path (`billing.status`, a network call in the app).
-// timeout: a start waits no longer than this for its plan; past it the cached plan decides.
+// timeout: a start waits no longer than this for its plan; past it it goes on as a Cloud one.
 const PLAN_TIMEOUT: Duration = Duration::from_secs(5);
 /// How old a cached plan that grants the hybrid start may be and still decide it. The driver reads
 /// the plan again after each start, so this bounds only a plan that changed with no start since.
