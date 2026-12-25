@@ -1012,9 +1012,32 @@ run_suite() {
   # source (scripts/ci/swift_static_suites.py; 2026-12-03 an omnibar gate lost two 13-minute CmuxNext builds
   # per shard this way). The build-time guard below still reads what the build really holds.
   # CMUX_SWIFT_STATIC_SUITE_CHECK=0 skips it should the reader ever be wrong.
+  local absent_rows=()
   if [ "$lane_os" != Linux ] && [ "${CMUX_SWIFT_STATIC_SUITE_CHECK:-1}" != 0 ]; then
     local static_configuration=debug
     [ "${CMUX_SWIFT_SUITE_CONFIGURATION:-debug}" != release ] || static_configuration=release
+    # SWIFT_SUITES_ONLY=1: a change picked these suites, not a person (swift-test-fleet-wait.sh). Its route reads the
+    # pull request merged with its base, so a suite only the base has can be among them. It did not run here; that is no
+    # reason to run none of the others.
+    if [ "${SWIFT_SUITES_ONLY:-}" = 1 ]; then
+      local sorted_suites sorted_as sorted_name kept_suites=()
+      sorted_suites="$(python3 scripts/ci/swift_static_suites.py check "$suite_package" "${suite_filters[@]}" \
+        --configuration "$static_configuration" --sort)" || exit 1
+      while read -r sorted_as sorted_name; do
+        case "$sorted_as" in
+          kept) kept_suites+=("$sorted_name") ;;
+          gone) absent_rows+=("$(printf '%-48s %-24s %6ss' "$sorted_name" "skipped (not in this commit)" 0)") ;;
+        esac
+      done < <(printf '%s\n' "$sorted_suites")
+      if [ "${#kept_suites[@]}" -eq 0 ]; then
+        printf 'Swift suite results (%s):\n' "$suite_package"
+        printf '%-48s %-24s %7s\n' suite result time
+        printf '%s\n' "${absent_rows[@]}"
+        echo "0 of ${#absent_rows[@]} suites ran: this commit has none of them (exit 77)"
+        exit 77
+      fi
+      suite_filters=("${kept_suites[@]}")
+    fi
     python3 scripts/ci/swift_static_suites.py check "$suite_package" "${suite_filters[@]}" \
       --configuration "$static_configuration" || exit 1
   fi
@@ -1224,6 +1247,7 @@ run_suite() {
     [ "$ran" -eq 0 ] || ran_suites=$((ran_suites + 1))
     rows+=("$(printf '%-48s %-24s %6ss' "$(filter_label "$filter")" "$result" "$((SECONDS - started))")")
   done
+  rows+=(${absent_rows[@]+"${absent_rows[@]}"})
   local table
   table="$(printf '%-48s %-24s %7s\n' suite result time; printf '%s\n' "${rows[@]}")"
   printf 'Swift suite results (%s):\n%s\n' "$suite_package" "$table"

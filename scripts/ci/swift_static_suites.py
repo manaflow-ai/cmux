@@ -305,6 +305,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("package")
     parser.add_argument("filters", nargs="*")
     parser.add_argument("--configuration", default="debug", choices=("debug", "release"))
+    parser.add_argument("--sort", action="store_true",
+                        help="with check: print `kept FILTER` or `gone FILTER` for each filter instead of failing "
+                             "(suites a change picked, which this commit may not have)")
     args = parser.parse_args(argv)
     package_dir = Path(args.package)
     if not (package_dir / "Package.swift").is_file():
@@ -316,10 +319,15 @@ def main(argv: list[str]) -> int:
         print("\n".join(ids))
         return 0
     if not ids:
+        if args.sort:
+            print("\n".join(f"kept {f}" for arg in args.filters for f in arg.split(",") if f))
         return 0  # no test source to read (a generated or stand-in package): the build-time guard decides
     wanted = [f for arg in args.filters for f in arg.split(",") if f]
     joined = "\n".join(i + "/" for i in ids)
     missing = [f for f in wanted if not filter_matches(f, ids, joined)]
+    if args.sort:
+        print("\n".join(f"{'gone' if f in missing else 'kept'} {f}" for f in wanted))
+        return 0
     for flt in missing:
         print(f"::error title=Swift suite not compiled::{flt} in {package_dir}: no type of that name holds a test"
               f" the {args.configuration} build compiles (a helper type, or a suite inside an #if this configuration"
