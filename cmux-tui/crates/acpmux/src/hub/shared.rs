@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// daemons grew 520 to 900 MB an hour. The record itself is the one copy an event holds.
 /// `T` is a sized value whose heap the last strong share frees: a `Weak<str>` would keep a line's
 /// bytes in its allocation.
-pub struct Shared<T>(std::sync::Mutex<Slot<T>>);
+pub struct Shared<T>(parking_lot::Mutex<Slot<T>>);
 
 struct Slot<T> {
     /// The value while a connection still sends it, held or not.
@@ -98,19 +98,19 @@ static HELD_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 impl<T> Default for Shared<T> {
     fn default() -> Self {
-        Self(std::sync::Mutex::new(Slot { seen: std::sync::Weak::new(), held: None }))
+        Self(parking_lot::Mutex::new(Slot { seen: std::sync::Weak::new(), held: None }))
     }
 }
 
 impl<T> Drop for Shared<T> {
     fn drop(&mut self) {
-        self.0.get_mut().unwrap_or_else(|e| e.into_inner()).release();
+        self.0.get_mut().release();
     }
 }
 
 impl<T> std::fmt::Debug for Shared<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let held = self.0.lock().map(|w| w.seen.strong_count() > 0).unwrap_or(false);
+        let held = self.0.lock().seen.strong_count() > 0;
         f.debug_struct("Shared").field("held", &held).finish()
     }
 }
@@ -131,7 +131,7 @@ impl<T: Weigh> Shared<T> {
         owed: usize,
         build: impl FnOnce() -> Option<T>,
     ) -> Option<Arc<T>> {
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = self.0.lock();
         if let Some(value) = slot.seen.upgrade() {
             return Some(value);
         }
@@ -156,12 +156,12 @@ impl<T: Weigh> Shared<T> {
 
     /// Lets go of the value kept for later connections.
     pub(crate) fn release(&self) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).release();
+        self.0.lock().release();
     }
 
     /// Whether a connection still holds what it shares, or it is kept for one (tests).
     #[cfg(test)]
     pub(crate) fn held(&self) -> bool {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).seen.strong_count() > 0
+        self.0.lock().seen.strong_count() > 0
     }
 }

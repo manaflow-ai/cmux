@@ -594,7 +594,7 @@ impl Hub {
         self.catch_up_locked(session, false);
         let (record, _stored) =
             self.append_at_locked(session, dir, kind, msg, None, None, false, true);
-        Ok(record)
+        Ok(Arc::unwrap_or_clone(record))
     }
 
     fn load_hash_state(

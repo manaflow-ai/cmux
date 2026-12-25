@@ -1,6 +1,5 @@
 public import AppKit
 import CmuxNextCompat
-import struct CmuxNextControl.LaunchPriorChat
 public import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextDictation

@@ -13,6 +13,8 @@ mod auto_archive_ledger;
 mod auto_archive_plan;
 #[path = "../auto_namer.rs"]
 mod auto_namer;
+#[path = "../bookmarks_apply_ffi/cases.rs"]
+mod bookmarks_apply;
 #[path = "../browser_rules.rs"]
 mod browser_rules;
 #[path = "../browser_tabs.rs"]
@@ -23,10 +25,28 @@ mod close_focus_rules;
 mod close_selection;
 #[path = "../closed_tabs.rs"]
 mod closed_tabs;
+#[path = "../cloud_bootstrap_ffi/cases.rs"]
+mod cloud_bootstrap;
+#[path = "../cloud_config_ffi/cases.rs"]
+mod cloud_config;
+#[path = "../cloud_handler_ffi/cases.rs"]
+mod cloud_handler;
+#[path = "../cloud_handoff_ffi/cases.rs"]
+mod cloud_handoff;
+#[path = "../cloud_hybrid_ffi/cases.rs"]
+mod cloud_hybrid;
+#[path = "../cloud_machine_ffi/cases.rs"]
+mod cloud_machine;
+#[path = "../cloud_move_ffi/cases.rs"]
+mod cloud_move;
+#[path = "../cloud_start_ffi/cases.rs"]
+mod cloud_start;
 #[path = "../dock_model.rs"]
 mod dock_model;
 #[path = "../drag_handle.rs"]
 mod drag_handle;
+#[path = "../drop_rules_ffi/cases.rs"]
+mod drop_rules;
 #[path = "../empty_workspace.rs"]
 mod empty_workspace;
 #[path = "../feed_push.rs"]
@@ -73,6 +93,14 @@ mod mobile_host;
 mod new_placement;
 #[path = "../new_tab_prefetch.rs"]
 mod new_tab_prefetch;
+#[path = "../notification_notices_ffi/cases.rs"]
+mod notification_notices;
+#[path = "../onboarding_ffi/cases.rs"]
+mod onboarding;
+#[path = "../onboarding_first_run_ffi/cases.rs"]
+mod onboarding_first_run;
+#[path = "../onboarding_steps_ffi/cases.rs"]
+mod onboarding_steps;
 #[path = "../optimistic.rs"]
 mod optimistic;
 #[path = "../pane_close.rs"]
@@ -195,6 +223,7 @@ mod window_close_selection;
 mod window_close_selection_settle;
 #[path = "../window_registry.rs"]
 mod window_registry;
+mod window_rules;
 #[path = "../window_rules_swift_out.rs"]
 mod window_rules_swift_out;
 #[path = "../window_sidebar_doc_drag.rs"]

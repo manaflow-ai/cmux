@@ -1,4 +1,5 @@
 internal import CCmuxLayoutReducerFFI
+import CmuxNextCompat
 import Foundation
 
 /// The phone tab's rules in Rust (`cmux-phone-core`, the app FFI's `phone` op): the tools' output
@@ -25,7 +26,7 @@ enum PhoneRules {
             throw Refusal(kind: kind)
         }
         do {
-            return try JSONDecoder().decode(T.self, from: reply)
+            return try JSONCoders.decode(T.self, from: reply)
         } catch {
             throw PhoneError.unreadable(what: what)
         }
@@ -41,7 +42,7 @@ enum PhoneRules {
 
     /// `value` as a request field (its JSON object); null when it does not encode.
     static func field<T: Encodable>(_ value: T) -> Any {
-        (try? JSONEncoder().encode(value)).flatMap { try? JSONSerialization.jsonObject(with: $0, options: .fragmentsAllowed) } ?? NSNull()
+        (try? JSONCoders.encode(value)).flatMap { try? JSONSerialization.jsonObject(with: $0, options: .fragmentsAllowed) } ?? NSNull()
     }
 
     private static func raw(_ op: String, _ fields: [String: Any]) -> Data? {

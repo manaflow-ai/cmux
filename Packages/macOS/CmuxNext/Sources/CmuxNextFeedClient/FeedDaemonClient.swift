@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextWakeups
 package import CmuxNextDaemon
 import Foundation
@@ -206,7 +207,7 @@ package nonisolated struct FeedDaemonItems: Decodable, Sendable {
 
     /// Decodes a daemon reply off the main actor (a view can hold many items).
     @concurrent package static func decode<T: Decodable & Sendable>(_ type: T.Type, from value: JSONValue) async throws -> T {
-        try JSONDecoder().decode(T.self, from: JSONEncoder().encode(value))
+        try JSONCoders.decode(T.self, from: JSONCoders.encode(value))
     }
 }
 

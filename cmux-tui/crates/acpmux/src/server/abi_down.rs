@@ -42,19 +42,52 @@ impl Conn {
     /// [`Self::written_down`] of a shared `session/update` line, parsed only when a rule
     /// changes that event for this connection's revision.
     pub(super) fn written_down_line(&self, line: &str) -> Option<String> {
+        self.written_down_line_for(crate::rpc::method::SESSION_UPDATE, line)
+    }
+
+    /// Enqueues a pre-serialized notification line for a local raw-text connection, preserving
+    /// durable gating, wire-size accounting, perf-watch accounting, and ABI write-down.
+    // perf-hot: 1us acpmux-token-fanout (every streamed token, per attached connection)
+    pub(super) fn send_notification_line(&self, method: &str, line: std::borrow::Cow<'_, str>) {
+        self.raise_gate();
+        if line.len() > crate::rpc::MAX_MESSAGE_BYTES {
+            crate::wire_size::observe(crate::wire_size::What::Method(method), crate::rpc::OVER_CAP);
+            self.left_out_too_large(Some(method), crate::rpc::OVER_CAP);
+            return;
+        }
+        crate::wire_size::observe(crate::wire_size::What::Method(method), line.len());
+        if crate::perf_watch::on() {
+            self.perf_bytes(|| method.to_owned(), line.len());
+        }
+        if let Some(rewritten) = self.written_down_line_for(method, &line) {
+            self.out.push(rewritten);
+            return;
+        }
+        self.out.push(line.into_owned());
+    }
+
+    /// [`Self::written_down`] of a pre-serialized notification line for `method`, parsed only
+    /// when a rule changes that event for this connection's revision.
+    pub(super) fn written_down_line_for(&self, method: &str, line: &str) -> Option<String> {
         // perf-hot: one atomic load for a connection at this build's revision (every one today).
         let to = self.abi_down.load(Ordering::Relaxed);
         if to == 0 {
             return None;
         }
-        let kind = format!("event:{}", crate::rpc::method::SESSION_UPDATE);
+        let kind = format!("event:{method}");
         if !crate::abi_compat::changes(&kind, to) {
             return None;
         }
         let mut value: Value = serde_json::from_str(line).ok()?;
         let params = value.get_mut("params")?;
-        crate::abi_compat::down_event(crate::rpc::method::SESSION_UPDATE, to, params)
-            .then(|| value.to_string())
+        if !crate::abi_compat::down_event(method, to, params) {
+            return None;
+        }
+        let mut out = value.to_string();
+        if line.ends_with('\n') {
+            out.push('\n');
+        }
+        Some(out)
     }
 
     /// An already serialized `result` of a `method` request, written down like
