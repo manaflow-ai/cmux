@@ -174,3 +174,37 @@ describe("TurnRenderCache incremental streaming fast path", () => {
     expect(disk.getCalls[1]!.length).toBe(2);
   });
 });
+
+test("an oversized height batch does not evict and queue its own settled rows again on every token", async () => {
+  const disk = createDisk();
+  let enqueued = 0;
+  const cache = new TurnRenderCache({ backend: disk.backend, l1MaxEntries: 3, now: () => ++enqueued });
+  const heights = new WeakMap<object, RowHeight>();
+  const finished = Array.from({ length: 12 }, (_, i) => {
+    const row = { id: String(i), kind: "assistant", version: 1, text: "Reply " + i };
+    heights.set(row, { width: 760, height: 50 + i });
+    return row;
+  });
+  const live = { id: "live", version: 1, text: "a", streaming: true };
+  const rows = [...finished, live];
+  cache.putRowHeights(rows, heights, 760, 1, "look");
+  await cache.flush();
+  expect(enqueued).toBe(finished.length);
+  const next = [...finished, { ...live, version: 2, text: "ab" }];
+  noteKeptPrefix(next, rows, finished.length);
+  cache.putRowHeights(next, heights, 760, 1, "look");
+  expect(enqueued).toBe(finished.length);
+  expect(cache.l1Size).toBe(3);
+
+  const last = finished.at(-1)!;
+  heights.set(last, { width: 760, height: 90 });
+  const appended = [...finished, { id: "footer", version: 1 }];
+  noteKeptPrefix(appended, next, finished.length);
+  cache.putRowHeights(appended, heights, 760, 1, "look");
+  expect(cache.getRowHeight(last, 760, 1, "look")?.height).toBe(90);
+  await cache.flush();
+  expect(disk.store.size).toBe(finished.length);
+  const reopened = new TurnRenderCache({ backend: disk.backend });
+  await reopened.hydrateRows(finished, 760, 1, "look");
+  for (const row of finished) expect(reopened.getRowHeight(row, 760, 1, "look")).toEqual(heights.get(row));
+});
