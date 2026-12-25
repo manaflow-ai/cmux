@@ -443,7 +443,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const queueNow = useRef(queue);
   queueNow.current = queue;
   // Typed text of Saves that failed before acpmux had them while another editor was open (or a sibling's recovery was claimed): each waits per row for a free editor.
-  const recovered = useRef(new Map<string, { text: string; original: string; generation: number }>());
+  const recovered = useRef(new Map<string, { text: string; original: string; initial?: string; generation: number }>());
   // The images the open edit drops from its prompt.
   const [dropped, setDropped] = useState<ReadonlySet<string>>(new Set());
   const setEditing = (id: string | undefined) => {
@@ -641,10 +641,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const draft = useRef<{ id: string; original: string; initial?: string; text: string }>(undefined);
   // A refreshed listing can replace a row while its editor still has focus.
   // Hold the text the editor opened on, including before the first keystroke.
+  const editableText = (prompt: string) =>
+    withoutSkillDollars(withoutAttachedFileNotes(parseAnnotatedPrompt(prompt)?.request ?? prompt), skills);
   const beginEdit = (entry: QueuedEntry) => {
     if (entry.previewOnly || entry.author !== undefined) return;
-    const request = parseAnnotatedPrompt(entry.prompt)?.request ?? entry.prompt;
-    const initial = withoutSkillDollars(withoutAttachedFileNotes(request), skills);
+    const initial = editableText(entry.prompt);
     draft.current = { id: entry.id, original: entry.prompt, initial, text: initial };
     setEditing(entry.id);
   };
@@ -660,7 +661,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       if (!row) onLost?.(waiting.text, id);
       else if (saveGeneration.current.get(id) === waiting.generation) {
         editingNow.current = id;
-        draft.current = { id, original: waiting.original, text: waiting.text };
+        draft.current = { id, original: waiting.original, initial: waiting.initial, text: waiting.text };
         setEditing(id);
         return;
       }
@@ -1198,6 +1199,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   };
   const save = (entry: QueuedEntry, text: string) => {
     const open = draft.current;
+    const initial = open?.id === entry.id ? (open.initial ?? editableText(entry.prompt)) : editableText(entry.prompt);
     if (entry.author !== undefined || entry.previewOnly || (open?.id === entry.id && open.original !== entry.prompt)) {
       if (open?.id === entry.id && text.trim() && text !== (open.initial ?? open.original)) onLost?.(text, entry.id);
       return cancel(shown.indexOf(entry));
@@ -1214,7 +1216,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     // The editor shows a Codex skill as `/name` (withoutSkillDollars): each returns as `/$name`, a
     // skill the prompt named keeping its name where a command shares it.
     // Its response annotations block (annotationModel.ts) is kept: the editor showed the words alone.
-    const next = withRequest(entry.prompt, withSkillDollars(text.trim(), skills, pickedSkillsOf(entry.prompt, skills)));
+    const clean = text.trim();
+    const next = withRequest(entry.prompt, withSkillDollars(clean, skills, pickedSkillsOf(entry.prompt, skills)));
     // Text alone keeps every image; a removed image sends the rest.
     const removed = kept.length < images.length;
     const keepsMedia =
@@ -1239,7 +1242,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       (ok) => {
         settleSave(entry.id);
         // A superseded Save's answer is stale: the newer save's text counts.
-        if (!ok && latest()) onLost?.(next, entry.id);
+        if (!ok && latest()) onLost?.(clean, entry.id);
       },
       (error: unknown) => {
         settleSave(entry.id);
@@ -1247,11 +1250,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         // Another edit is open (or a sibling recovery just claimed the editor): its draft isn't ours to
         // drop, so this text waits and the row stays queued.
         if (editingNow.current !== undefined || leavingNow.current.has(entry.id)) {
-          recovered.current.set(entry.id, { text: next, original: entry.prompt, generation });
+          recovered.current.set(entry.id, { text: clean, original: entry.prompt, initial, generation });
           return;
         }
         editingNow.current = entry.id;
-        draft.current = { id: entry.id, original: entry.prompt, text: next };
+        draft.current = { id: entry.id, original: entry.prompt, initial, text: clean };
         setEditing(entry.id);
       },
     );
@@ -1661,7 +1664,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           onRemove={editing === entry.id ? (id) => setDropped((current) => new Set(current).add(id)) : undefined}
           onLeave={
             editing === entry.id
-              ? () => save(entry, draft.current?.id === entry.id ? draft.current.text : entry.prompt)
+              ? () =>
+                  save(entry, draft.current?.id === entry.id ? draft.current.text : withoutSkillDollars(prompt, skills))
               : undefined
           }
           onCancel={editing === entry.id ? () => cancel(index) : undefined}
