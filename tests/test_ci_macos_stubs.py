@@ -333,6 +333,19 @@ class SysCrateCoverageTests(unittest.TestCase):
             self.assertEqual(install, "/System/Library/Frameworks/CoreWLAN.framework/Versions/A/CoreWLAN")
             self.assertEqual(held, {"_CWErrorDomain", "_CWKeychainDeleteWiFiPassword"})
 
+    def test_a_static_lifetime_is_no_symbol(self) -> None:
+        # objc2-core-services 0.3.2: `&'static CFString` put _CFString in the CoreServices stub.
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "lib.rs").write_text('extern "C" {\n    pub static kKey: Option<&\'static CFString>;\n'
+                                           '    pub static mut kCount: u8;\n    pub fn Take(x: &\'static Item);\n}\n')
+            self.assertEqual(stubs.declared_externs(Path(tmp)), {"_kKey", "_kCount", "_Take"})
+
+    def test_no_stub_holds_a_name_our_oldest_macos_lacks(self) -> None:
+        for path in sorted((ROOT / "scripts/ci/macos-stubs").glob("*.tbd")):
+            held = stubs.read_stub(path)[1]
+            self.assertEqual(sorted(held & (stubs.NOT_ON_OLDEST_MACOS.keys() | {"_CFString", "_LSSharedFileListItem"})),
+                             [], path.name)
+
     def test_the_stubs_hold_the_keychain_search_that_broke_the_link(self) -> None:
         held = stubs.read_stub(ROOT / "scripts/ci/macos-stubs/Security.tbd")[1]
         for name in ("_kSecMatchSearchList", "_SecKeychainItemDelete", "_kSecUseAuthenticationUISkip"):

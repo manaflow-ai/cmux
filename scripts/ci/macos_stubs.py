@@ -225,6 +225,8 @@ SYS_CRATES = {
     # netwatch (iroh, #56513) links these two; neither framework had a stub, so every
     # Linux link of the daemon failed "framework not found for -framework CoreWLAN".
     "objc2-core-wlan": "CoreWLAN",
+    # The lock's notify takes FSEvents from this crate (it was fsevent-sys before).
+    "objc2-core-services": "CoreServices",
     "objc2-security-foundation": "SecurityFoundation",
     "security-framework-sys": "Security",
     "system-configuration-sys": "SystemConfiguration",
@@ -247,7 +249,16 @@ SYS_CRATES_FILE = "sys-crates.txt"
 # objc2 declares its runtime calls in its own extern_c! and extern_c_unwind! blocks (objc2::ffi), not a bare
 # `extern "C" {`: reading only the bare form found 10 of its externs and left objc_alloc out.
 EXTERN_BLOCK = re.compile(r'(?:extern\s+"C(?:-unwind)?"|\bextern_c(?:_unwind)?!)\s*\{')
-EXTERN_ITEM = re.compile(r"\b(?:static(?:\s+mut)?|fn)\s+([A-Za-z_][A-Za-z0-9_]*)")
+# Not after a quote: in `kX: &'static CFString` the `'static` is a lifetime, and CFString no symbol.
+EXTERN_ITEM = re.compile(r"(?<!')\b(?:static(?:\s+mut)?|fn)\s+([A-Za-z_][A-Za-z0-9_]*)")
+# Names a binding crate declares that a Mac on our oldest macOS (14.0) does not have, read from Xcode 27.2's export
+# lists and headers. A stub that held one would let the Linux link pass and leave the failure to a person's Mac, so a
+# call to one must fail here.
+NOT_ON_OLDEST_MACOS = {
+    "_MDQueryGetSortOptionFlagsForAttribute": "in Metadata's header, exported by no macOS SDK library",
+    "_kMDItemMediaExtensions": "macOS 15.0",
+    "_MDItemGetCacheFileDescriptors": "macOS 15.2",
+}
 LOCKED = re.compile(r'^\[\[package\]\]\nname = "([^"]+)"\nversion = "([^"]+)"', re.M)
 
 
@@ -312,6 +323,7 @@ def cmd_sys_crates(stub_dir: Path, lock: Path, system: Path | None = None) -> in
             compat = re.search(r"^compatibility-version:\s+(\S+)", text, re.M).group(1)
             for version in versions:
                 declared = declared_externs(crate_source(name, version, Path(scratch)) / "src") - exported_by_system
+                declared -= NOT_ON_OLDEST_MACOS.keys()
                 added = declared - held
                 held |= declared
                 rows.append(f"{name} {version} {framework} {len(declared)}")
