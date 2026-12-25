@@ -72,19 +72,19 @@ public final class AcpmuxPersonSession {
     /// Borrows a proven person line for `environment` (or falls back to one-shot when busy).
     /// Callers MUST call ``AcpmuxPersonLease/close()`` (e.g. via `defer`) to return the line.
     public func open(_ environment: AcpmuxEnvironment,
-                     deadline: Duration = .seconds(5)) async -> AcpmuxPersonLease? {
+                     deadline: Duration = .seconds(5)) async -> AcpmuxPersonLease? { // timeout: matches AcpmuxPersonLine.open default local Unix-socket deadline
         try? await acquire(environment, enrolling: false, allowForeign: false, deadline: deadline).get()
     }
 
     /// Borrows a proven person line using ``AcpmuxPersonLine/connectEnrolling(_:deadline:)`` semantics.
     public func connectEnrolling(_ environment: AcpmuxEnvironment,
-                                 deadline: Duration = .seconds(5)) async -> Result<AcpmuxPersonLease, AcpmuxPersonLine.OpenFailure> {
+                                 deadline: Duration = .seconds(5)) async -> Result<AcpmuxPersonLease, AcpmuxPersonLine.OpenFailure> { // timeout: matches AcpmuxPersonLine.connect default local Unix-socket deadline
         await acquire(environment, enrolling: true, allowForeign: true, deadline: deadline)
     }
 
     /// Executes one RPC on the reused line (transparently reconnecting once on stale/EOF socket).
     public func call(_ environment: AcpmuxEnvironment, method: String, params: [String: Any],
-                     enrolling: Bool = false, deadline: Duration = .seconds(5)) async -> [String: Any]? {
+                     enrolling: Bool = false, deadline: Duration = .seconds(5)) async -> [String: Any]? { // timeout: matches AcpmuxPersonLine.open default local Unix-socket deadline
         let opened = await acquire(environment, enrolling: enrolling, allowForeign: enrolling, deadline: deadline)
         guard case .success(let lease) = opened else { return nil }
         defer { lease.close() }
@@ -225,7 +225,7 @@ public final class AcpmuxPersonLease: AgentDialogLine {
         self.environment = nil
         self.key = nil
         self.line = line
-        self.callDeadline = .seconds(5)
+        self.callDeadline = .seconds(5) // timeout: matches AcpmuxPersonLine.open default local Unix-socket deadline
         self.pooled = false
         self.reused = false
     }
