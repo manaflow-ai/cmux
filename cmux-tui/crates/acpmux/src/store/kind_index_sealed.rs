@@ -118,7 +118,7 @@ pub(super) fn lines_of(bytes: &[u8], header: &Header) -> Option<Vec<u8>> {
 /// The lines of a compressed copy, open, read as if it were the plain copy: its header's bytes,
 /// then its lines from [`HEADER_WIDTH`] on (`Window`). A read decodes the chunk that holds its
 /// first byte and keeps it for the next read.
-pub(super) struct Lines {
+pub(in crate::store) struct Lines {
     file: std::fs::File,
     head: Vec<u8>,
     chunks: Vec<Chunk>,
@@ -283,6 +283,24 @@ impl LocalStore {
             sealed.insert(dir, now);
         }
         Ok(saved)
+    }
+}
+
+/// Opens the copy at `path` for random-access line reads (`Read + Seek`), transparently decoding
+/// `SCHEMA_ZST` compressed copies as if plain (header at `0..HEADER_WIDTH`, lines from
+/// `HEADER_WIDTH` onward). None when the copy does not open or its header/table does not read.
+pub(in crate::store) fn open_copy(path: &Path) -> Option<Source> {
+    let mut file = crate::config::private_state_file(path).ok()?;
+    let mut head = Vec::with_capacity(HEADER_WIDTH);
+    (&mut file).take(HEADER_WIDTH as u64).read_to_end(&mut head).ok()?;
+    let end = head.iter().position(|b| *b == b'\n')?;
+    let header: Header = serde_json::from_slice(head.get(..end)?).ok()?;
+    if header.schema == SCHEMA_ZST {
+        Some(Source::Sealed(Box::new(Lines::open(file, head, &header)?)))
+    } else if header.schema == SCHEMA {
+        Some(Source::Plain(file))
+    } else {
+        None
     }
 }
 
