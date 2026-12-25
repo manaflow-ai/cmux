@@ -452,11 +452,11 @@ test("a move request that arrives after the chat went on here is refused; one wi
   // The chat goes on here, then the old request arrives.
   const { chat: here } = await client.call<{ chat: { epoch: number } }>("POST", `/v1/move/chats/${before.id}/stay`);
   expect(here.epoch).toBe(before.epoch + 1);
-  await expect(arrive(before.epoch)).rejects.toMatchObject({ status: 409, code: "outdated" });
+  await expect(arrive(before.epoch)).rejects.toMatchObject({ status: 409, refusal: { code: "outdated" } });
   expect((await getChat(client, before.id)).chat).toMatchObject({ place: "local", epoch: here.epoch });
   expect((await client.threads()).length).toBe(threads);
 
   // A client that sends no number is served as before; a chat in Cloud cannot be told to stay here.
   expect((await arrive()).chat).toMatchObject({ place: "cloud", epoch: here.epoch + 1 });
-  await expect(client.call("POST", `/v1/move/chats/${before.id}/stay`)).rejects.toMatchObject({ status: 409, code: "in_cloud" });
+  await expect(client.call("POST", `/v1/move/chats/${before.id}/stay`)).rejects.toMatchObject({ status: 409, refusal: { code: "in_cloud" } });
 });
