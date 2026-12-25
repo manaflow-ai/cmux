@@ -2430,6 +2430,7 @@ exit "$status"
 
 [step.tooling-tests-1]
 job = "linux"
+land_gate = true
 timeout = 300
 # reuse = false: diffs HEAD^1..HEAD + $CI_PATHS_FILE with inputs = ["**"] (0% hit rate, dead writes; Wave 19).
 reuse = false
@@ -2476,6 +2477,7 @@ exit "$status"
 
 [step.tooling-tests-2]
 job = "linux"
+land_gate = true
 timeout = 300
 # reuse = false: diffs HEAD^1..HEAD + $CI_PATHS_FILE with inputs = ["**"] (0% hit rate, dead writes; Wave 19).
 reuse = false
@@ -2527,6 +2529,7 @@ exit "$status"
 
 [step.tooling-tests-3]
 job = "linux"
+land_gate = true
 timeout = 300
 # reuse = false: diffs HEAD^1..HEAD + $CI_PATHS_FILE with inputs = ["**"] (0% hit rate, dead writes; Wave 19).
 reuse = false
@@ -2577,6 +2580,7 @@ exit "$status"
 
 [step.tooling-tests-4]
 job = "linux"
+land_gate = true
 timeout = 300
 # reuse = false: diffs HEAD^1..HEAD + $CI_PATHS_FILE with inputs = ["**"] (0% hit rate, dead writes; Wave 19).
 reuse = false
@@ -2618,6 +2622,7 @@ exit "$status"
 
 [step.tooling-tests-5]
 job = "linux"
+land_gate = true
 timeout = 300
 # reuse = false: diffs HEAD^1..HEAD + $CI_PATHS_FILE with inputs = ["**"] (0% hit rate, dead writes; Wave 19).
 reuse = false
