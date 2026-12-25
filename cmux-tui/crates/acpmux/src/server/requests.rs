@@ -3709,6 +3709,12 @@ async fn dispatch_method(
         method::MUX_WAKE => {
             let s = hub.resolve(session_key(&params)?)?;
             let set = |k: &str| params.get(k).and_then(Value::as_bool) == Some(true);
+            // `ask` only reads the mark.
+            if conn.origin == Origin::Local
+                && params.get("fromCloud").and_then(Value::as_str) == Some("ask")
+            {
+                return Ok(json!({"sessionId": s.id, "woke": false, "inCloud": s.in_cloud_now()}));
+            }
             if conn.origin == Origin::Local && set("fromCloud") {
                 hub.back_from_cloud(&s, conn.socket_peer, set("force"))?;
             }

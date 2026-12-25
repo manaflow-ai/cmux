@@ -139,7 +139,27 @@ impl Session {
     }
 }
 
+impl Session {
+    /// The mark as it is told: no mover's pid or path.
+    pub(crate) fn in_cloud_now(&self) -> Option<InCloud> {
+        self.in_cloud().map(|mark| InCloud { mover: None, ..mark })
+    }
+}
+
 impl Hub {
+    /// Refuses to start a move of a chat that is in Cloud, or that another process takes there.
+    pub(super) fn refuse_second_move(
+        &self,
+        session: &Session,
+        next: Option<&InCloud>,
+    ) -> Result<(), RpcError> {
+        let Some(next) = next.filter(|next| next.moving()) else { return Ok(()) };
+        match self.settle_in_cloud(session) {
+            Some(mark) if mark.mover != next.mover => Err(refusal(session, &mark)),
+            _ => Ok(()),
+        }
+    }
+
     /// Refuses a prompt or an agent start of a chat that runs in Cloud. A move whose mover is gone
     /// is settled first, so such a chat answers at once.
     pub(super) fn refuse_in_cloud(&self, session: &Session) -> Result<(), RpcError> {

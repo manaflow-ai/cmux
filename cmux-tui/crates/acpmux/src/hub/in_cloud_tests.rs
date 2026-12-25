@@ -196,6 +196,19 @@ async fn a_move_under_way_is_its_movers() {
     hub.prompt(&s, text("go on"), "test", false).await.unwrap();
 }
 
+/// A second move would lose the thread it is in, or run beside the first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_moves_once_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = dir.path().join("moves.json");
+    let (hub, s) = chat_in_cloud().await;
+    refused(&hub, &s, hub.pause_for_cloud(&s, Some(moving(&list, true))).await);
+    assert_eq!(s.in_cloud(), Some(there()));
+    // Told again where it is, as each bridge start may: no change.
+    hub.pause_for_cloud(&s, Some(there())).await.unwrap();
+    assert_eq!(s.in_cloud(), Some(there()));
+}
+
 /// The mover died. The bridge's list decides: a thread for this chat, and it runs there; none,
 /// no list or an unreadable one, and it runs here again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -44,6 +44,7 @@ impl Hub {
         session: &Arc<Session>,
         cloud: Option<InCloud>,
     ) -> Result<Value, RpcError> {
+        self.refuse_second_move(session, cloud.as_ref())?;
         let marked = |mut answer: Value| -> Result<Value, RpcError> {
             if let Some(mark) = &cloud {
                 answer["inCloud"] = json!(mark);
