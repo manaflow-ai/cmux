@@ -148,11 +148,28 @@ async function hasCommit(root: string, sha: string) {
   return /^[0-9a-f]{40,64}$/.test(sha) && (await git(root, ["cat-file", "-e", `${sha}^{commit}`], { ok: true })).code === 0;
 }
 
+/** The bundle being written in each repository. */
+const bundling = new Map<string, Promise<unknown>>();
+
 /**
  * Write a bundle with what the other side lacks, given the commits it has. Returns null when
  * it already has all three snapshot commits (a repeat move with nothing new).
+ *
+ * One at a time per repository: a bundle's refs have fixed names (the other side reads them), and a working chat's
+ * checkpoint may still be writing its own when the chat moves. The first to end took the other's refs away.
  */
 export async function makeBundle(s: Snapshot, otherHaves: string[], outPath: string): Promise<string | null> {
+  const before = bundling.get(s.root) ?? Promise.resolve();
+  const mine = before.catch(() => {}).then(() => writeBundle(s, otherHaves, outPath));
+  bundling.set(s.root, mine);
+  try {
+    return await mine;
+  } finally {
+    if (bundling.get(s.root) === mine) bundling.delete(s.root);
+  }
+}
+
+async function writeBundle(s: Snapshot, otherHaves: string[], outPath: string): Promise<string | null> {
   const bases: string[] = [];
   for (const h of otherHaves) if (await hasCommit(s.root, h)) bases.push(h);
   const tmpRefs: string[] = [];
