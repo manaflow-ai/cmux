@@ -132,6 +132,8 @@ extension AgentPaneView {
 public struct AgentPaneNewTabPreparer {
     private var awaitingPaint: Set<ObjectIdentifier> = []
     private var awaitingHandshake: Set<ObjectIdentifier> = []
+    /// The folder the prepared page was given, watched for a change that comes with no change of pane or tab.
+    public let folder = AgentPaneNewTabFolderWatch()
 
     public init() {}
 
