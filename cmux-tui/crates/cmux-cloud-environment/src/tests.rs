@@ -499,3 +499,39 @@ fn the_launch_seed_is_the_arguments_then_the_environment() {
     assert!(backend(&["cmux", "--cloud-backend=dev", "--cloud-backend", "prod"]).is_err());
     assert!(backend(&["cmux", "--cloud-backend", "https://example.com"]).is_err());
 }
+
+#[test]
+fn only_development_and_staging_addresses_are_known_as_such() {
+    for name in [
+        "local",
+        "http://127.0.0.1:7338",
+        "http://[::1]:7338",
+        "dev",
+        "preview-12",
+        "staging",
+        "https://api.s7.wdev.cmux.dev",
+        "https://dev-box.tail137216.ts.net:8443",
+    ] {
+        let at = Environment::parse(name).unwrap().configuration();
+        for origin in [&at.api_origin, &at.vm_origin, &at.platform_origin] {
+            assert!(is_development_or_staging_origin(origin), "{name}: {origin}");
+        }
+    }
+    let production = Environment::Prod.configuration();
+    for origin in [
+        production.api_origin.as_str(),
+        &production.vm_origin,
+        &production.platform_origin,
+        &production.auth_web_origin,
+        "https://vm.cmux.dev.",
+        "https://api.standin.invalid",
+        "https://a-new-address.cmux.dev",
+        "https://cmux-platform-staging.debussy.workers.dev.standin.invalid",
+        "http://vm-staging.cmux.dev",
+        "https://user@vm-staging.cmux.dev",
+        "not-a-url",
+        "",
+    ] {
+        assert!(!is_development_or_staging_origin(origin), "{origin}");
+    }
+}
