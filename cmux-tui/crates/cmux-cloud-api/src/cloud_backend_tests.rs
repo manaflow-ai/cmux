@@ -498,7 +498,7 @@ fn a_call_on_v3_to_an_address_that_is_told_no_backend_is_refused() {
         ] {
             let request = Request {
                 call: (*call).into(),
-                args: json!({"action": "list"}),
+                args: json!({"action": "list"}).as_object().unwrap().clone(),
                 ..test_request(api, Some("v3"))
             };
             let (answer, _) =
