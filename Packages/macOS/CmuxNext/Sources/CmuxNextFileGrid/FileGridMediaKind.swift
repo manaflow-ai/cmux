@@ -22,7 +22,22 @@ public nonisolated enum FileGridMediaKind: String, Sendable, Hashable, CaseItera
     ///
     /// - Parameter pathExtension: the extension without its dot.
     public init(pathExtension: String) {
-        guard !pathExtension.isEmpty, let type = UTType(filenameExtension: pathExtension.lowercased()) else {
+        guard !pathExtension.isEmpty else {
+            self = .other
+            return
+        }
+        let ext = pathExtension.lowercased()
+        switch ext {
+        case "png", "jpg", "jpeg", "jpe", "heic", "heif", "gif", "webp", "tif", "tiff", "bmp", "ico", "avif":
+            self = .image
+            return
+        case "mov", "mp4", "m4v":
+            self = .video
+            return
+        default:
+            break
+        }
+        guard let type = UTType(filenameExtension: ext) else {
             self = .other
             return
         }

@@ -43,7 +43,7 @@ futures-channel = { version = "0.3", default-features = false, features = ["sink
 futures-core = { version = "0.3" }
 futures-io = { version = "0.3" }
 futures-sink = { version = "0.3" }
-futures-util = { version = "0.3", features = ["channel", "io", "sink"] }
+futures-util = { version = "0.3", default-features = false, features = ["async-await", "channel", "io", "sink", "std"] }
 generic-array = { version = "0.14", default-features = false, features = ["more_lengths", "zeroize"] }
 getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
 getrandom-6f8ce4dd05d13bba = { package = "getrandom", version = "0.2", default-features = false, features = ["std"] }
@@ -67,7 +67,7 @@ noq-udp = { version = "1", default-features = false, features = ["fast-apple-dat
 num-bigint = { version = "0.4" }
 num-traits = { version = "0.2", features = ["i128", "libm"] }
 once_cell = { version = "1" }
-p256 = { version = "0.13", features = ["ecdh"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdh", "ecdsa", "pkcs8", "std"] }
 parking_lot = { version = "0.12", features = ["arc_lock"] }
 percent-encoding = { version = "2" }
 pkcs8 = { version = "0.10", default-features = false, features = ["pem", "std"] }
@@ -108,7 +108,7 @@ strum = { version = "0.28", features = ["derive"] }
 subtle = { version = "2", features = ["const-generics"] }
 syn-f595c2ba2a3f28df = { package = "syn", version = "2", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
 sync_wrapper = { version = "1", default-features = false, features = ["futures"] }
-tar = { version = "0.4" }
+tar = { version = "0.4", default-features = false }
 thiserror = { version = "2" }
 time = { version = "0.3", features = ["formatting", "local-offset", "macros", "parsing"] }
 tinystr = { version = "0.8", default-features = false, features = ["zerovec"] }
@@ -118,7 +118,7 @@ tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
 tokio-util = { version = "0.7", features = ["codec", "io-util", "rt"] }
 toml_datetime = { version = "0.6", default-features = false, features = ["serde"] }
 toml_edit = { version = "0.22", features = ["serde"] }
-tracing = { version = "0.1", features = ["log"] }
+tracing = { version = "0.1", default-features = false, features = ["log", "std"] }
 tracing-core = { version = "0.1" }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tungstenite = { version = "0.29", default-features = false, features = ["__rustls-tls", "handshake"] }
@@ -128,7 +128,7 @@ url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["serde", "v4", "v7"] }
 x25519-dalek = { version = "2", features = ["reusable_secrets", "static_secrets"] }
 zerocopy = { version = "0.8", default-features = false, features = ["derive", "simd"] }
-zeroize = { version = "1", features = ["derive"] }
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 zerotrie = { version = "0.2", default-features = false, features = ["yoke", "zerofrom"] }
 zstd = { version = "0.13", default-features = false, features = ["zdict_builder"] }
 zstd-safe = { version = "7", default-features = false, features = ["std", "zdict_builder"] }
@@ -168,7 +168,7 @@ futures-channel = { version = "0.3", default-features = false, features = ["sink
 futures-core = { version = "0.3" }
 futures-io = { version = "0.3" }
 futures-sink = { version = "0.3" }
-futures-util = { version = "0.3", features = ["channel", "io", "sink"] }
+futures-util = { version = "0.3", default-features = false, features = ["async-await", "channel", "io", "sink", "std"] }
 generic-array = { version = "0.14", default-features = false, features = ["more_lengths", "zeroize"] }
 getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
 getrandom-6f8ce4dd05d13bba = { package = "getrandom", version = "0.2", default-features = false, features = ["std"] }
@@ -192,7 +192,7 @@ noq-udp = { version = "1", default-features = false, features = ["fast-apple-dat
 num-bigint = { version = "0.4" }
 num-traits = { version = "0.2", features = ["i128", "libm"] }
 once_cell = { version = "1" }
-p256 = { version = "0.13", features = ["ecdh"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdh", "ecdsa", "pkcs8", "std"] }
 parking_lot = { version = "0.12", features = ["arc_lock"] }
 percent-encoding = { version = "2" }
 pkcs8 = { version = "0.10", default-features = false, features = ["pem", "std"] }
@@ -234,7 +234,7 @@ subtle = { version = "2", features = ["const-generics"] }
 syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["extra-traits", "full", "visit-mut"] }
 syn-f595c2ba2a3f28df = { package = "syn", version = "2", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
 sync_wrapper = { version = "1", default-features = false, features = ["futures"] }
-tar = { version = "0.4" }
+tar = { version = "0.4", default-features = false }
 thiserror = { version = "2" }
 time = { version = "0.3", features = ["formatting", "local-offset", "macros", "parsing"] }
 tinystr = { version = "0.8", default-features = false, features = ["zerovec"] }
@@ -244,7 +244,7 @@ tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
 tokio-util = { version = "0.7", features = ["codec", "io-util", "rt"] }
 toml_datetime = { version = "0.6", default-features = false, features = ["serde"] }
 toml_edit = { version = "0.22", features = ["serde"] }
-tracing = { version = "0.1", features = ["log"] }
+tracing = { version = "0.1", default-features = false, features = ["log", "std"] }
 tracing-core = { version = "0.1" }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tungstenite = { version = "0.29", default-features = false, features = ["__rustls-tls", "handshake"] }
@@ -254,7 +254,7 @@ url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["serde", "v4", "v7"] }
 x25519-dalek = { version = "2", features = ["reusable_secrets", "static_secrets"] }
 zerocopy = { version = "0.8", default-features = false, features = ["derive", "simd"] }
-zeroize = { version = "1", features = ["derive"] }
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 zerotrie = { version = "0.2", default-features = false, features = ["yoke", "zerofrom"] }
 zstd = { version = "0.13", default-features = false, features = ["zdict_builder"] }
 zstd-safe = { version = "7", default-features = false, features = ["std", "zdict_builder"] }

@@ -88,7 +88,7 @@ fn cloud_mobile_mode_requires_a_phone_asking_mode() {
     .expect("bridge metadata");
     assert!(bridge_hub.cloud_mobile_mode_asks(&bridge_meta));
     let mut agent_meta = bridge_meta.clone();
-    agent_meta.modes = Some(json!({"currentModeId": "agent"}));
+    agent_meta.modes = Some(json!({"currentModeId": "agent"}).into());
     assert!(!bridge_hub.cloud_mobile_mode_asks(&agent_meta));
 }
 
@@ -104,7 +104,7 @@ async fn a_current_mode_written_over_modes_that_are_not_an_object_does_not_panic
         hub.write_mode_state(&session, [ModeWrite::CurrentMode(json!("plan"))]);
         // The modes stay as sent, the mode is kept apart as for a harness with no modes, and
         // the meta lock still opens.
-        assert_eq!(session.meta().modes, Some(modes));
+        assert_eq!(session.meta().modes.as_deref(), Some(&modes));
         let kept = session.floor.undeclared_mode.lock().unwrap().clone();
         assert_eq!(kept.as_deref(), Some("plan"));
         *session.floor.undeclared_mode.lock().unwrap() = None;
@@ -123,13 +123,16 @@ async fn config_option_model_fallback_syncs_models_current_model_id() {
         .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() })
         .await
         .expect("session");
-    session.meta.lock().unwrap().models = Some(json!({
-        "currentModelId": "gemini-4-neon",
-        "availableModels": [
-            {"modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
-            {"modelId": "gemini-4-hydrogen-medium", "name": "Gemini 4 Hydrogen (Medium)"},
-        ],
-    }));
+    session.meta.lock().unwrap().models = Some(
+        json!({
+            "currentModelId": "gemini-4-neon",
+            "availableModels": [
+                {"modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
+                {"modelId": "gemini-4-hydrogen-medium", "name": "Gemini 4 Hydrogen (Medium)"},
+            ],
+        })
+        .into(),
+    );
     hub.write_mode_state(
         &session,
         [ModeWrite::ConfigOptions(json!([
@@ -237,7 +240,7 @@ async fn check_dispatch_refuses_when_mode_flips_non_asking_during_trust_gate() {
         let mut m = session.meta.lock().unwrap();
         m.remote_origin = true;
         m.family = Some("claude".into());
-        m.modes = Some(json!({"currentModeId": "default"}));
+        m.modes = Some(json!({"currentModeId": "default"}).into());
     }
 
     let (arrived_tx, arrived_rx) = tokio::sync::oneshot::channel();
@@ -302,7 +305,7 @@ async fn restore_web_control_holds_meta_lock_against_concurrent_mode_leave() {
         let mut m = session.meta.lock().unwrap();
         m.remote_origin = true;
         m.family = Some("claude".into());
-        m.modes = Some(json!({"currentModeId": "default"}));
+        m.modes = Some(json!({"currentModeId": "default"}).into());
     }
 
     let (arrived_tx, arrived_rx) = tokio::sync::oneshot::channel();

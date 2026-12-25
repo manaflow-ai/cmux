@@ -49,8 +49,26 @@ def _walk_scope(root: pathlib.Path, scope: str, suffixes: tuple[str, ...]) -> li
     base = root / scope
     if not base.is_dir():
         return []
-    files = sorted(str(p.relative_to(root)) for p in base.rglob("*") if p.is_file())
-    return [f for f in files if f.endswith(suffixes)]
+    scope_clean = scope.rstrip("/")
+    init_prefix = "" if not scope_clean or scope_clean == "." else f"{scope_clean}/"
+    found: list[str] = []
+    stack = [(os.fspath(base), init_prefix)]
+    while stack:
+        cur, prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{prefix}{entry.name}/"))
+                        elif entry.name.endswith(suffixes) and entry.is_file(follow_symlinks=True):
+                            found.append(f"{prefix}{entry.name}")
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    found.sort()
+    return found
 
 
 def tracked(root: pathlib.Path, scope: str, suffixes: tuple[str, ...]) -> list[str]:

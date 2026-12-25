@@ -146,29 +146,41 @@ def violations(root: Path) -> list[str]:
         return found
     rtm = load_test_modules()
     test_modules = rtm.TestModules()
-    root_str = str(root)
-    prefix = root_str.rstrip(os.sep) + os.sep
-    plen = len(prefix)
     work: list[tuple[str, str, bool, bool]] = []
-    for dirpath, dirnames, filenames in os.walk(str(crates)):
-        dirnames[:] = [d for d in dirnames if d != "target"]
-        for name in filenames:
-            if not name.endswith(".rs"):
-                continue
-            full = os.path.join(dirpath, name)
-            rel_str = full[plen:] if full.startswith(prefix) else str(Path(full).relative_to(root))
-            rel_parts = rel_str.split(os.sep)
-            is_test = (
-                "tests" in rel_parts
-                or name in ("tests.rs", "test.rs")
-                or name.endswith("_tests.rs")
-                or name.endswith("_test.rs")
-            )
-            if rtm.is_test_name(name):
-                test_modules.add_file(full, b"")
-                continue
-            track_mod = not any(p in rtm.SKIP_DIRS or p.startswith(".") for p in rel_parts[:-1])
-            work.append((full, rel_str, is_test, track_mod))
+    crates_rel = os.path.relpath(str(crates), str(root)).strip(os.sep)
+    init_prefix = "" if not crates_rel or crates_rel == "." else f"{crates_rel}{os.sep}"
+    init_parts = () if not crates_rel or crates_rel == "." else tuple(crates_rel.split(os.sep))
+    init_track = not any(p in rtm.SKIP_DIRS or p.startswith(".") for p in init_parts)
+    init_in_tests = "tests" in init_parts
+    stack = [(os.fspath(crates), init_prefix, init_track, init_in_tests)]
+    while stack:
+        cur, rel_prefix, track_mod, in_tests = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name != "target":
+                                sub_track = track_mod and (name not in rtm.SKIP_DIRS and not name.startswith("."))
+                                stack.append((entry.path, f"{rel_prefix}{name}{os.sep}", sub_track, in_tests or name == "tests"))
+                            continue
+                    except OSError:
+                        continue
+                    if not name.endswith(".rs"):
+                        continue
+                    if rtm.is_test_name(name):
+                        test_modules.add_file(entry.path, b"")
+                        continue
+                    is_test = (
+                        in_tests
+                        or name in ("tests.rs", "test.rs")
+                        or name.endswith("_tests.rs")
+                        or name.endswith("_test.rs")
+                    )
+                    work.append((entry.path, f"{rel_prefix}{name}", is_test, track_mod))
+        except OSError:
+            pass
 
     candidates: list[tuple[str, str, list[str]]] = []
     workers = min(os.cpu_count() or 1, 8)

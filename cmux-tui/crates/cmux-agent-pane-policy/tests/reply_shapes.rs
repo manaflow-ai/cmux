@@ -3,14 +3,14 @@
 //! method's replies never reach the page unfiltered. The cases of the filter
 //! itself are tests/cases/replies.json (parity.rs `replies`).
 
-use cmux_agent_pane_policy::{ReplyShape, data::POLICY_JSON, policy};
+use cmux_agent_pane_policy::{ReplyShape, data::policy_json, policy};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// Every reply shape in policy.json parses.
 #[test]
 fn every_reply_shape_parses() {
-    let raw: Value = serde_json::from_str(POLICY_JSON).unwrap();
+    let raw: Value = serde_json::from_str(&policy_json()).unwrap();
     let methods: BTreeSet<&String> = raw["reply_shapes"].as_object().unwrap().keys().collect();
     let parsed: BTreeSet<&String> = policy().reply_shapes.keys().collect();
     assert_eq!(parsed, methods, "reply shapes that parse vs policy.json reply_shapes");

@@ -86,98 +86,9 @@ pub const CHECKPOINT_QUIET: Duration = Duration::from_millis(50);
 /// the hint finds the lines a dropped notice told of.
 pub const HINT_POLL: Duration = Duration::from_secs(5);
 
-/// The permits an actor reading history takes, one per chunk (the design doc's "Migration"
-/// step 1): an actor that has had no `at_end` since it started is reading history. Two
-/// permits, given first come first served, so at most two chats read history at once, they
-/// take turns by the chunk, and a live chat's short gap waits for at most one chunk of each.
-pub struct HistoryPermits {
-    state: Mutex<Permits>,
-    turn: std::sync::Condvar,
-    /// The most permits held at once, for tests and gates.
-    held_max: AtomicU64,
-}
-
-struct Permits {
-    free: usize,
-    held: usize,
-    /// Tickets of the actors waiting, in the order they came.
-    waiting: std::collections::VecDeque<u64>,
-    next: u64,
-}
-
-/// One chunk's permit; given back when dropped.
-pub struct HistoryPermit {
-    permits: Arc<HistoryPermits>,
-}
-
-impl Drop for HistoryPermit {
-    fn drop(&mut self) {
-        let mut state = self.permits.lock();
-        state.free += 1;
-        state.held -= 1;
-        drop(state);
-        self.permits.turn.notify_all();
-    }
-}
-
-impl HistoryPermits {
-    pub fn new(permits: usize) -> Self {
-        Self {
-            state: Mutex::new(Permits {
-                free: permits,
-                held: 0,
-                waiting: std::collections::VecDeque::new(),
-                next: 0,
-            }),
-            turn: std::sync::Condvar::new(),
-            held_max: AtomicU64::new(0),
-        }
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Permits> {
-        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    /// Waits for a permit in turn; None once `stop` is set (a close, a purge), so a stop never
-    /// waits behind another chat's chunk.
-    pub fn acquire(self: &Arc<Self>, stop: &AtomicBool) -> Option<HistoryPermit> {
-        let mut state = self.lock();
-        let ticket = state.next;
-        state.next += 1;
-        state.waiting.push_back(ticket);
-        loop {
-            if stop.load(Ordering::Acquire) {
-                state.waiting.retain(|waiting| *waiting != ticket);
-                drop(state);
-                self.turn.notify_all();
-                return None;
-            }
-            if state.free > 0 && state.waiting.front() == Some(&ticket) {
-                state.waiting.pop_front();
-                state.free -= 1;
-                state.held += 1;
-                self.held_max.fetch_max(state.held as u64, Ordering::Relaxed);
-                drop(state);
-                // The next in line may take the other permit.
-                self.turn.notify_all();
-                return Some(HistoryPermit { permits: self.clone() });
-            }
-            state = self
-                .turn
-                .wait_timeout(state, Duration::from_millis(50))
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .0;
-        }
-    }
-
-    pub fn held(&self) -> usize {
-        self.lock().held
-    }
-
-    pub fn held_max(&self) -> u64 {
-        self.held_max.load(Ordering::Relaxed)
-    }
-}
+#[path = "chat/history_permits.rs"]
+mod history_permits;
+pub use history_permits::{HistoryPermit, HistoryPermits};
 
 #[derive(Clone)]
 pub struct ChatConfig {
@@ -586,12 +497,14 @@ pub struct ChatActor {
     join: Option<JoinHandle<()>>,
     stop: Arc<AtomicBool>,
     stopped: Arc<tokio::sync::Notify>,
+    history: Option<Arc<HistoryPermits>>,
 }
 
 impl ChatActor {
     /// Starts a supervised actor. Hydration runs on this dedicated worker, never on a tokio
     /// runtime worker. A panic reopens from the checkpoint.
     pub fn spawn(config: ChatConfig) -> Self {
+        let history = config.history.clone();
         let (tx, rx) = sync_channel(256);
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::new(tokio::sync::Notify::new());
@@ -665,7 +578,7 @@ impl ChatActor {
                 let _ = runtime.block_on(scope.close(Duration::from_secs(1)));
             })
             .ok();
-        Self { handle, join, stop, stopped }
+        Self { handle, join, stop, stopped, history }
     }
 
     pub fn join(mut self) {
@@ -674,6 +587,9 @@ impl ChatActor {
         // depends on the failed actor accepting another user request.
         let _ = self.handle.tx.try_send(Request::Wake);
         self.stopped.notify_one();
+        if let Some(history) = &self.history {
+            history.notify_stop();
+        }
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }

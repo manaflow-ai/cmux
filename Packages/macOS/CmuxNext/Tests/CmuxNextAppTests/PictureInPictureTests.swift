@@ -42,8 +42,8 @@ import Testing
     @Test func theCardsSourceFloatsTheVideoOfTheTabItShows() async throws {
         let tab = Self.tab()
         let media = BrowserMediaState(title: "Clip", isPlaying: true, isVideo: true, isPictureInPicture: true)
-        let source = BrowserTabsNowPlaying()
-        source.follow(sessions: { [NowPlayingSession(tab: tab.id, media: media)] }, tab: { _ in tab })
+        let source = BrowserTabsNowPlaying(labels: SidebarNowPlaying.Labels(play: BrowserMediaStrings.play, pause: BrowserMediaStrings.pause, previous: BrowserMediaStrings.previous, next: BrowserMediaStrings.next, pictureInPicture: BrowserMediaStrings.pictureInPicture, exitPictureInPicture: BrowserMediaStrings.exitPictureInPicture, reveal: BrowserMediaStrings.goToTab))
+        source.follow(sessions: { [NowPlayingSession(tab: tab.id, media: media)] }, tabURL: { _ in .some(tab.state.url) }, sendMedia: { _, cmd in await tab.media(cmd) }, fetchArtwork: { _, url in await tab.fetchFavicon(url) })
         let shown = try #require(source.nowPlaying, "the source shows no tab")
         #expect(shown.canPictureInPicture && shown.isPictureInPicture)
         #expect(!shown.labels.pictureInPicture.isEmpty && !shown.labels.exitPictureInPicture.isEmpty)

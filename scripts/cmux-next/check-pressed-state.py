@@ -483,19 +483,30 @@ def source_files(root: Path) -> list[str]:
         base = os.path.join(root_str, prefix)
         if not os.path.isdir(base):
             continue
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = [d for d in dirnames if d not in _WALK_SKIP_DIRS]
-            for name in filenames:
-                if not name.endswith((".swift", ".css", ".tsx", ".ts", ".jsx")):
-                    continue
-                if name.endswith(SKIPPED_SUFFIXES):
-                    continue
-                full = os.path.join(dirpath, name)
-                rel = full[prefix_len:] if full.startswith(root_prefix) else os.path.relpath(full, root_str)
-                if os.sep != "/":
-                    rel = rel.replace(os.sep, "/")
-                if scanned(rel):
-                    out.append(rel)
+        init_prefix = prefix.rstrip("/") + "/"
+        stack = [(base, init_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in _WALK_SKIP_DIRS:
+                                    stack.append((entry.path, f"{rel_prefix}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith((".swift", ".css", ".tsx", ".ts", ".jsx")):
+                            continue
+                        if name.endswith(SKIPPED_SUFFIXES):
+                            continue
+                        rel = f"{rel_prefix}{name}"
+                        if scanned(rel):
+                            out.append(rel)
+            except OSError:
+                pass
     return sorted(out)
 
 

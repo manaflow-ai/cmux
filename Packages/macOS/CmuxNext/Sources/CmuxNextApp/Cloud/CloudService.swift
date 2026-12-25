@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextAgentPane
 import CmuxNextApps
 import CmuxNextCloud
-import CmuxNextCloudCredentials
 import CmuxNextCloudUI
 import CmuxNextCompat
 import CmuxNextControl
@@ -75,7 +74,7 @@ final class CloudService {
         self.work = work
         configuration = selectedConfiguration ?? .unavailable
         auth = CloudAuth(configuration: configuration, captureFixture: authCaptureFixture,
-                         consentSession: SessionConsentClient.consentSession(configuration))
+                         consentSession: SessionConsentClient.consentSession(bundleID: configuration.bundleID ?? "", stackProjectID: configuration.stackProjectID, apiOrigin: configuration.apiBaseURL.absoluteString))
         let basePaths = CloudPaths.standard(bundleID: configuration.bundleID)
         paths = configuration.runtimeSelection?.storageNamespace.map { CloudPaths(root: basePaths.root.appendingPathComponent($0, isDirectory: true)) } ?? basePaths
         installIDs = CloudInstallIDs(machine: basePaths, backend: paths, work: work)

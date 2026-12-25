@@ -15,7 +15,7 @@ public struct BrowserImportClient: Sendable {
 
     /// One read: `request` is the operation's fields as JSON (`reader` names the reader), and the
     /// reply is its result as JSON, `{ok}` or `{error: {kind, message}}`.
-    public func read(_ request: Data) async throws -> Data {
+    @concurrent public func read(_ request: Data) async throws -> Data {
         let fields = try JSONDecoder().decode([String: JSONValue].self, from: request)
         let reply = try await connection.resourceRequest({ id in
             ResourceRequestEnvelope(id: id, operation: "browser_import.read", params: fields, idempotencyKey: nil)

@@ -32234,6 +32234,29 @@
     "vi": "Chief",
     "zh-Hans": "Chief",
     "zh-Hant": "Chief"
+   },
+   "menu.home.newChiefTab": {
+    "ar": "علامة تبويب Chief جديدة",
+    "bs": "Nova kartica za Chief",
+    "da": "Ny Chief-fane",
+    "de": "Neuer Chief-Tab",
+    "en": "New Chief Tab",
+    "es": "Nueva pestaña de Chief",
+    "fr": "Nouvel onglet Chief",
+    "it": "Nuova scheda Chief",
+    "ja": "新しいChiefタブ",
+    "km": "ផ្ទាំង Chief ថ្មី",
+    "ko": "새 Chief 탭",
+    "nb": "Ny Chief-fane",
+    "pl": "Nowa karta Chief",
+    "pt-BR": "Nova aba do Chief",
+    "ru": "Новая вкладка Chief",
+    "th": "แท็บ Chief ใหม่",
+    "tr": "Yeni Chief Sekmesi",
+    "uk": "Нова вкладка Chief",
+    "vi": "Thẻ Chief mới",
+    "zh-Hans": "新建 Chief 标签页",
+    "zh-Hant": "新增 Chief 分頁"
    }
   },
   "ImportActions": {

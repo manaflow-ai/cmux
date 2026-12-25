@@ -13,7 +13,7 @@ reason (the engine itself, or why the view cannot run in Chromium yet).
 
 Usage: python3 -I scripts/cmux-next/check-webview-factory.py [PACKAGE_DIR]
 """
-import pathlib, re, sys
+import os, pathlib, re, sys
 
 root = pathlib.Path(__file__).resolve().parents[2]
 package = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else root / "Packages/macOS/CmuxNext"
@@ -25,8 +25,20 @@ made = re.compile(r"(?<![A-Za-z0-9_.])(?:[A-Z][A-Za-z0-9_]*)?WKWebView\s*\(\s*(?
 subclass = re.compile(r"\b(?:class|actor)\s+\w+\s*(?:<[^>]*>)?\s*:\s*(?:[\w.]+\s*,\s*)*WKWebView\b")
 allow = re.compile(r"//\s*webview-allow:\s*\S")
 failures = []
-for path in sorted(sources.rglob("*.swift")):
-    raw = path.read_bytes()
+swift_entries = []
+stack = [(os.fspath(sources), "Sources/")]
+while stack:
+    cur, prefix = stack.pop()
+    with os.scandir(cur) as it:
+        for entry in it:
+            if entry.is_dir(follow_symlinks=False):
+                stack.append((entry.path, f"{prefix}{entry.name}/"))
+            elif entry.name.endswith(".swift"):
+                swift_entries.append((f"{prefix}{entry.name}", entry.path))
+swift_entries.sort(key=lambda item: item[0].split("/"))
+for rel_path, full_path in swift_entries:
+    with open(full_path, "rb") as fh:
+        raw = fh.read()
     if b"WKWebView" not in raw:
         continue
     lines = raw.decode("utf-8").splitlines()
@@ -36,7 +48,7 @@ for path in sorted(sources.rglob("*.swift")):
             continue
         if allow.search(line) or (index > 0 and allow.search(lines[index - 1])):
             continue
-        failures.append(f"{path.relative_to(sources.parent)}:{index + 1}: {line.strip()}")
+        failures.append(f"{rel_path}:{index + 1}: {line.strip()}")
 if failures:
     print("A WKWebView outside the engine decision (make a PageWebView or a BrowserTab, or add"
           " `// webview-allow: <reason>`):")

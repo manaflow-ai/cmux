@@ -5,7 +5,24 @@
 // inside it is code, and "```x``` y" opens nothing.
 
 const OPENER = /^\s*(`{3,})([^\s`]*)[^`]*$/;
+const CLOSE_FALLBACK_CACHE_LIMIT = 64;
 const CLOSE_FALLBACK_CACHE = new Map<number, RegExp>();
+
+function closeFallbackRegex(open: number): RegExp {
+  const existing = CLOSE_FALLBACK_CACHE.get(open);
+  if (existing !== undefined) {
+    CLOSE_FALLBACK_CACHE.delete(open);
+    CLOSE_FALLBACK_CACHE.set(open, existing);
+    return existing;
+  }
+  const re = new RegExp("^\\s*`{" + open + ",}\\s*$");
+  if (CLOSE_FALLBACK_CACHE.size >= CLOSE_FALLBACK_CACHE_LIMIT) {
+    const oldest = CLOSE_FALLBACK_CACHE.keys().next().value;
+    if (oldest !== undefined) CLOSE_FALLBACK_CACHE.delete(oldest);
+  }
+  CLOSE_FALLBACK_CACHE.set(open, re);
+  return re;
+}
 
 function isAsciiWs(code: number): boolean {
   return code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12;
@@ -16,14 +33,7 @@ function closesBacktickFence(open: number, line: string): boolean {
   let i = 0;
   while (i < len) {
     const c = line.charCodeAt(i);
-    if (c >= 128) {
-      let re = CLOSE_FALLBACK_CACHE.get(open);
-      if (!re) {
-        re = new RegExp("^\\s*`{" + open + ",}\\s*$");
-        CLOSE_FALLBACK_CACHE.set(open, re);
-      }
-      return re.test(line);
-    }
+    if (c >= 128) return closeFallbackRegex(open).test(line);
     if (!isAsciiWs(c)) break;
     i += 1;
   }
@@ -32,14 +42,7 @@ function closesBacktickFence(open: number, line: string): boolean {
   if (i - tickStart < open) return false;
   while (i < len) {
     const c = line.charCodeAt(i);
-    if (c >= 128) {
-      let re = CLOSE_FALLBACK_CACHE.get(open);
-      if (!re) {
-        re = new RegExp("^\\s*`{" + open + ",}\\s*$");
-        CLOSE_FALLBACK_CACHE.set(open, re);
-      }
-      return re.test(line);
-    }
+    if (c >= 128) return closeFallbackRegex(open).test(line);
     if (!isAsciiWs(c)) return false;
     i += 1;
   }

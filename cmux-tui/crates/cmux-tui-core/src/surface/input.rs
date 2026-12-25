@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "line_editor.rs"]
+mod line_editor;
+
 /// How long hosted input waits for a lost host connection to come back (a
 /// reconnect or an in-place replacement host, cx-6so.49) before it fails.
 #[cfg(any(unix, windows))]
@@ -27,6 +30,17 @@ pub(super) fn host_connection_lost(error: &std::io::Error) -> bool {
     )
 }
 
+/// Bytes in their place in the terminal's input: written, or taken by its input port.
+#[cfg(any(unix, windows))]
+pub(super) struct InputTaken(Option<input_port::PendingWrite>);
+
+#[cfg(any(unix, windows))]
+impl InputTaken {
+    pub(super) fn written(self) -> std::io::Result<()> {
+        self.0.map_or(Ok(()), input_port::PendingWrite::wait)
+    }
+}
+
 impl Surface {
     /// Write input bytes to the PTY child. On the input lane (R-DAEMON-STATE S1) a hosted terminal's write answers
     /// when its input port wrote it ([`InputReply::Written`]), with the write's error as before.
@@ -41,29 +55,6 @@ impl Surface {
         bytes: &[u8],
         reply: InputReply,
     ) -> std::io::Result<()> {
-        self.mark_input_written();
-        self.write_unmarked(bytes, reply)
-    }
-
-    /// The terminal's answers to its program's queries: bytes nobody typed.
-    pub(super) fn write_query_answers(&self, bytes: &[u8]) -> std::io::Result<()> {
-        self.write_unmarked(bytes, InputReply::Written)
-    }
-
-    /// Whether a client (a person's keys or paste, the API, a script) ever wrote input to this
-    /// runtime. False means nothing can be typed on its shell's prompt, whatever its cells say.
-    /// Only a runtime this daemon started knows it: an adopted one starts at false again.
-    pub(crate) fn input_was_written(&self) -> bool {
-        self.as_pty().is_some_and(|pty| pty.input_port.input_written.load(Ordering::Acquire))
-    }
-
-    fn mark_input_written(&self) {
-        if let Some(pty) = self.as_pty() {
-            pty.input_port.input_written.store(true, Ordering::Release);
-        }
-    }
-
-    fn write_unmarked(&self, bytes: &[u8], reply: InputReply) -> std::io::Result<()> {
         let Some(pty) = self.as_pty() else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::Unsupported,
@@ -166,12 +157,28 @@ impl Surface {
         bytes: &[u8],
         reply: InputReply,
     ) -> Option<std::io::Result<()>> {
+        Some(match Self::input_port_takes(pty)? {
+            Err(refused) => Err(refused),
+            Ok(false) => Ok(()),
+            Ok(true) => match reply {
+                InputReply::Accepted => {
+                    pty.input_port.enqueue(&pty.terminal, kind, bytes).map_err(Into::into)
+                }
+                InputReply::Written => pty.input_port.write(&pty.terminal, kind, bytes),
+            },
+        })
+    }
+
+    /// Whether `pty`'s input goes to its input port now: false drops it (an exited host's final screen), an error
+    /// refuses it, `None` when the lane is off or the terminal is not hosted.
+    #[cfg(any(unix, windows))]
+    fn input_port_takes(pty: &PtySurface) -> Option<std::io::Result<bool>> {
         if !pty.mux.upgrade().is_some_and(|mux| mux.input_lane.on()) {
             return None;
         }
         match pty.input_route.load().as_deref() {
             None => None,
-            Some(input_port::InputRoute::Exited) => Some(Ok(())),
+            Some(input_port::InputRoute::Exited) => Some(Ok(false)),
             Some(input_port::InputRoute::Failed) => {
                 Some(Err(input_port::InputNotWritten::mark(std::io::Error::new(
                     std::io::ErrorKind::NotConnected,
@@ -187,13 +194,20 @@ impl Surface {
                     "the terminal's host connection ended; input not written",
                 ))))
             }
-            Some(input_port::InputRoute::Hosted(_)) => Some(match reply {
-                InputReply::Accepted => {
-                    pty.input_port.enqueue(&pty.terminal, kind, bytes).map_err(Into::into)
-                }
-                InputReply::Written => pty.input_port.write(&pty.terminal, kind, bytes),
-            }),
+            Some(input_port::InputRoute::Hosted(_)) => Some(Ok(true)),
         }
+    }
+
+    /// [`Self::write_bytes`] up to where no later write can pass these bytes.
+    #[cfg(any(unix, windows))]
+    pub(super) fn take_bytes(&self, bytes: &[u8]) -> std::io::Result<InputTaken> {
+        if let Some(pty) = self.as_pty()
+            && let Some(Ok(true)) = Self::input_port_takes(pty)
+        {
+            let pending = pty.input_port.begin_write(&pty.terminal, MessageKind::Input, bytes)?;
+            return Ok(InputTaken(Some(pending)));
+        }
+        self.write_bytes(bytes).map(|()| InputTaken(None))
     }
 
     /// Send input to a hosted terminal's host, across a lost host
@@ -264,7 +278,6 @@ impl Surface {
                 "browser surface does not accept PTY bytes",
             )));
         };
-        self.mark_input_written();
         let mut runtime = pty.runtime.lock().unwrap();
         match &mut *runtime {
             PtyRuntime::Local { writer, .. } => writer
@@ -330,7 +343,6 @@ impl Surface {
         if bytes.is_empty() {
             return Ok(());
         }
-        self.mark_input_written();
         // Keep-on-exit terminals accept and drop paste input the same way
         // as keystrokes: the final screen is read-only, not broken.
         #[cfg(any(unix, windows))]
