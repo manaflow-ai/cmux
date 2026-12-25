@@ -267,6 +267,8 @@ PLATFORM_MSGS = frozenset({
     # A Cloud v2 wake's split (cmux-platform#3676): the platform's ownerResume (CloudV2Platform.ts, the carrier's read,
     # join, call and wait to running) and the cloud-v2 driver's (platform.ts PlatformDriver.resume: the call, the exec
     # wait, the install exec). Production 2026-12-10 had wakes with 5 s and 1.9 s that no trace held.
+    # Why the platform made no Cloud v2 machine, for a chat or for a spare (platform.ts createRefused): fixed words.
+    "cloud.v2.create_refused",
     "cloud.v2.owner_resume",
     "cloud.v2.resume",
     "cloud.verify.slow",
@@ -1697,6 +1699,32 @@ def http_request(j):
     return out
 
 
+# cloud.v2.create_refused's `code`: the refusals a machine's create answers (cmux-platform Refusals.ts CLOUD_REFUSALS),
+# the sign-in's, and the caller's own word for no answer.
+CREATE_REFUSED_CODES = frozenset("""
+    auth.required auth.unauthenticated auth.unauthorized auth.denied auth.forbidden auth.sso_required
+    team.not_member team.roles_required policy.denied
+    approval.denied approval.pending cloud.plan.required cloud.quota.exceeded cloud.quota.vm_limit cloud.rate_limited
+    cloud.size.locked cloud.spend_cap.reached cloud.member_budget.reached cloud.agent_budget.reached
+    cloud.intro.week_used cloud.intro.used cloud.intro.usage_unknown cloud.pool.used cloud.pool.week_used
+    cloud.no_snapshot_configured cloud.provider.image_withdrawn cloud.provider.refused cloud.provider.unavailable
+    cloud.machine.unavailable cloud.machine.create_in_flight cloud.capacity.unavailable machine.placement_unavailable
+    machine.provider_unavailable workspace_machine.machine_gone validation.invalid idempotency.conflict
+    mutation.indeterminate owner.unreachable platform.unreachable
+""".split())
+
+
+def create_refused(j):
+    """cloud.v2.create_refused's typed projection: what the machine was for and the refusal's code, each from a fixed
+    list ("other" for any other), and whether the platform called it retryable."""
+    out = {"msg": "cloud.v2.create_refused"}
+    for k, words in (("for", ("spare", "chat")), ("code", CREATE_REFUSED_CODES)):
+        out[k] = j[k] if isinstance(j.get(k), str) and j[k] in words else "other"
+    if isinstance(j.get("retryable"), bool):
+        out["retryable"] = j["retryable"]
+    return out
+
+
 def public_log(j):
     """(fields, why): fields only for an allowlisted platform msg or cmux-vm event, else None and the drop reason."""
     if any(k in j for k in base.TENANT_KEYS):
@@ -1720,6 +1748,8 @@ def public_log(j):
         return idle_kept(j), None
     if msg == "http.request":
         return http_request(j), None
+    if msg == "cloud.v2.create_refused":
+        return create_refused(j), None
     if msg.startswith("cloud.work_machine."):
         return work_machine(j), None
     if msg == "machine.reap_stranded":

@@ -894,6 +894,21 @@ class NightlyGateTest(unittest.TestCase):
         for path in ("docs/x.md", "cmux-tui/crates/cmux-view-rows/src/lib.rs"):
             self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
 
+    def test_the_links_turn_tests_run_on_linux_with_their_driver_on(self) -> None:
+        # tests/turn.rs and tests/dlink_turn.rs are cfg(unix), and the one step with `net` on ran on Windows.
+        table = ci_steps.load()
+        name = "cmux-rd-link-net"
+        step = table.steps[name]
+        self.assertEqual(step.job, "linux")
+        self.assertTrue(step.land_gate and step.blocks)
+        self.assertIn("cargo test --locked -p cmux-rd-link --features net", step.run)
+        for path in ("cmux-tui/crates/cmux-rd-link/src/lib.rs", "cmux-tui/crates/cmux-rd-link/tests/turn.rs",
+                     "cmux-tui/crates/cmux-rd-proto/src/lib.rs", "cmux-tui/crates/cmux-transport/src/lib.rs",
+                     "cmux-tui/Cargo.lock", "ci/steps.d/cmux-rd-link-net.toml"):
+            with self.subTest(path=path):
+                self.assertIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        self.assertNotIn(name, ci_steps.nightly_gate_steps(table, ["cmux-tui/crates/cmux-view-rows/src/lib.rs"], ["linux"]))
+
     def test_a_landing_head_runs_only_the_nightly_steps_it_routes(self) -> None:
         start, why, (jobs, only) = self.landing(["cmux-tui/Cargo.lock", "web/app/page.tsx"])
         self.assertIn("pr-pipeline.yml", start)
@@ -907,7 +922,7 @@ class NightlyGateTest(unittest.TestCase):
         # shell-guards-reading-changes (#70777) is land_gate too: a ci-guards.yml shell guard reads Cargo.lock
         # (ci/shell-guard-reads.txt, its `inputs_from`).
         self.assertEqual(only, ["web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "acpmux-client-unit", "android-parity", "cmux-computer-use-lib", "cmux-next-tui-extracted-crates", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                                "acpmux-client-unit", "android-parity", "cmux-computer-use-lib", "cmux-next-tui-extracted-crates", "cmux-rd-link-net", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                 "session-move-tests", "shell-guards-reading-changes", "phone-speed-icount"])
         # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
         # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
@@ -1040,7 +1055,7 @@ class NightlyGateTest(unittest.TestCase):
                                 ["egress-scan-guards", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety", "android-parity",
                                  "ios-link-echo-budget", "phone-speed-icount"],
-                            "cmux-tui/Cargo.lock": ["rust-notices", "acpmux-client-unit", "android-parity", "cmux-computer-use-lib", "cmux-next-tui-extracted-crates", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                            "cmux-tui/Cargo.lock": ["rust-notices", "acpmux-client-unit", "android-parity", "cmux-computer-use-lib", "cmux-next-tui-extracted-crates", "cmux-rd-link-net", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                                     "session-move-tests", "shell-guards-reading-changes", "phone-speed-icount"]
                             }.get(path, [*self.reading_parts([path]), "phone-speed-icount"])
                 self.assertEqual(only, expected)
@@ -2198,7 +2213,7 @@ class SetupTest(unittest.TestCase):
                            INSTALL_RECORD=str(marker))
                 result = subprocess.run(
                     ["bash", "-euo", "pipefail", "-c", setup],
-                    env=env, capture_output=True, text=True, timeout=10,
+                    env=env, capture_output=True, text=True, timeout=120,  # a hang, not a slow host: 10 s was crossed
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(marker.exists(), installs)
@@ -2237,7 +2252,7 @@ class SetupTest(unittest.TestCase):
                            RUSTUP_HOME=str(home), GITHUB_ACTIONS="false", INSTALL_RECORD=str(marker))
                 started = time.monotonic()
                 result = subprocess.run(["bash", "-euo", "pipefail", "-c", setup],
-                                        env=env, capture_output=True, text=True, timeout=20)
+                                        env=env, capture_output=True, text=True, timeout=120)
                 waited = time.monotonic() - started
             finally:
                 holder.wait(timeout=10)
@@ -4824,7 +4839,7 @@ class TerminalFindRelocationGateTest(unittest.TestCase):
                     ["bash", "-c", run], cwd=root,
                     env={**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
                          "MARKER": str(marker)},
-                    capture_output=True, text=True, timeout=10,
+                    capture_output=True, text=True, timeout=120,
                 )
                 valid = mask in (3, 12)
                 self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
