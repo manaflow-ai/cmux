@@ -132,15 +132,15 @@ struct EditListModel {
             var changed: [String] = []
             for _ in 0..<(1 + pick(3)) {
                 if pick(2) == 0, !loose.isEmpty {
-                    let i = pick(loose.count)
-                    loose[i].title = ListFixture.title(pick(1000), &rng)
+                    let i = pick(loose.count), seed = pick(1000)
+                    loose[i].title = ListFixture.title(seed, &rng)
                     loose[i].detail = pick(2) == 0 ? "" : "main"
                     changed.append(loose[i].id)
                 } else {
                     let g = pick(groups.count)
                     guard !groups[g].members.isEmpty, !groups[g].collapsed else { continue }
-                    let i = pick(groups[g].members.count)
-                    groups[g].members[i].title = ListFixture.title(pick(1000), &rng)
+                    let i = pick(groups[g].members.count), seed = pick(1000)
+                    groups[g].members[i].title = ListFixture.title(seed, &rng)
                     changed.append(groups[g].members[i].id)
                 }
             }
@@ -163,8 +163,8 @@ struct EditListModel {
         return motion
     }
 
-    static func engine(_ snapshot: ListSnapshot, motion: ListMotion = Self.motion) -> ListLayoutEngine {
-        let engine = ListLayoutEngine(presenter: ListFixturePresenter(), motion: motion)
+    static func engine(_ snapshot: ListSnapshot, motion: ListMotion? = nil) -> ListLayoutEngine {
+        let engine = ListLayoutEngine(presenter: ListFixturePresenter(), motion: motion ?? Self.motion)
         engine.backgroundLayout = false
         engine.setViewport(width: 260, height: 600, scale: 2)
         engine.apply(snapshot, animated: false)
