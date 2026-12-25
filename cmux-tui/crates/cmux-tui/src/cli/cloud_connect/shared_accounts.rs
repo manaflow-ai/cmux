@@ -15,9 +15,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::{GlobalArgs, OutputMode};
+use super::super::{GlobalArgs, OutputMode};
 
-pub(super) const USAGE: &str = "\
+const USAGE: &str = "\
 cmux accounts shared: AI accounts for all your Cloud workspaces (off by default).
 
 Usage:
@@ -96,15 +96,15 @@ fn helper_args(words: &[String], json: bool) -> Result<Vec<String>, &'static str
 
 /// The helper on `path`, else in `home`'s `.local/bin`.
 fn find_helper(path: Option<&OsStr>, home: Option<&Path>) -> Option<PathBuf> {
-    super::agents_doctor::on_path(path, HELPER).or_else(|| {
+    super::super::agents_doctor::on_path(path, HELPER).or_else(|| {
         let bin = home?.join(".local/bin");
-        super::agents_doctor::on_path(Some(bin.as_os_str()), HELPER)
+        super::super::agents_doctor::on_path(Some(bin.as_os_str()), HELPER)
     })
 }
 
 /// `Some(exit code)` when `args` is `accounts shared ...`; the app answers the other words.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (global, words) = super::parse_globals(args).ok()?;
+    let (global, words) = super::super::parse_globals(args).ok()?;
     let [scope, noun, words @ ..] = words.as_slice() else { return None };
     if scope != "accounts" || noun != "shared" {
         return None;
@@ -152,7 +152,7 @@ fn run(global: &GlobalArgs, words: &[String]) -> i32 {
 }
 
 fn failure(global: &GlobalArgs, code: &str, message: &str, exit: i32) -> i32 {
-    super::wire::print_local_error(
+    super::super::wire::print_local_error(
         &json!({"code": code, "message": message, "details": {}, "retryable": false}),
         global.output,
         exit,

@@ -386,8 +386,6 @@ mod script;
 mod setup;
 #[cfg(unix)]
 mod share_cli;
-#[cfg(unix)]
-mod shared_accounts;
 mod shorthand;
 #[cfg(unix)]
 mod sign_clones;
@@ -1168,7 +1166,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| agent_move::run_if_requested(args))
         .or_else(|| agent_start::run_if_requested(args))
         .or_else(|| agent_config::run_if_requested(args))
-        .or_else(|| shared_accounts::run_if_requested(args))
         .or_else(|| chat_start::run_if_requested(args))
         .or_else(|| mcp::run_if_requested(args))
         .or_else(|| workflow::run_if_requested(args))
