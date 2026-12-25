@@ -7,14 +7,14 @@
 //! fresh ghostty-vt terminal and checks every frame against the real screen. The phone's
 //! Swift decoder (`AgentCLIHybridFrame.swift` `terminalBytes`) makes the same bytes.
 
-use std::fmt::Write as _;
-
-use crate::hybrid::{Delta, Span};
 use crate::stream::Frame;
+use crate::wire::Reader;
 use crate::{
     BLINK, BOLD, Color, FAINT, INVERSE, INVISIBLE, ITALIC, STRIKETHROUGH, Style, UNDERLINE,
     UNDERLINE_STYLE,
 };
+
+const V1_EMPTY: u8 = 2;
 
 /// Where the viewer's cursor goes after a frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -24,19 +24,45 @@ pub struct Cursor {
     pub visible: bool,
 }
 
+fn push_u16(out: &mut String, mut value: u16) {
+    if value < 10 {
+        out.push(char::from(b'0' + value as u8));
+        return;
+    }
+    let mut buf = [0u8; 5];
+    let mut len = 0usize;
+    while value > 0 {
+        if let Some(slot) = buf.get_mut(len) {
+            *slot = b'0' + (value % 10) as u8;
+            len += 1;
+        }
+        value /= 10;
+    }
+    for &b in buf.get(..len).unwrap_or_default().iter().rev() {
+        out.push(char::from(b));
+    }
+}
+
+fn push_cup(out: &mut String, row1: u16, col1: u16) {
+    out.push_str("\x1b[");
+    push_u16(out, row1);
+    out.push(';');
+    push_u16(out, col1);
+    out.push('H');
+}
+
 fn sgr(out: &mut String, style: Style) {
     out.push_str("\x1b[0");
     for (bit, code) in [
-        (BOLD, "1"),
-        (FAINT, "2"),
-        (ITALIC, "3"),
-        (BLINK, "5"),
-        (INVERSE, "7"),
-        (INVISIBLE, "8"),
-        (STRIKETHROUGH, "9"),
+        (BOLD, ";1"),
+        (FAINT, ";2"),
+        (ITALIC, ";3"),
+        (BLINK, ";5"),
+        (INVERSE, ";7"),
+        (INVISIBLE, ";8"),
+        (STRIKETHROUGH, ";9"),
     ] {
         if style.attrs & bit != 0 {
-            out.push(';');
             out.push_str(code);
         }
     }
@@ -45,27 +71,39 @@ fn sgr(out: &mut String, style: Style) {
         match (style.attrs & UNDERLINE_STYLE) >> 9 {
             0 => out.push_str(";4"),
             kind => {
-                let _ = write!(out, ";4:{}", kind + 1);
+                out.push_str(";4:");
+                push_u16(out, kind + 1);
             }
         }
     }
-    let color = |out: &mut String, color: Color, base: u8, bright: u8, extended: u8| match color {
+    let color = |out: &mut String, color: Color, base: u16, bright: u16, extended: &str| match color
+    {
         Color::Default => {}
         Color::Palette(i) if i < 8 => {
-            let _ = write!(out, ";{}", base + i);
+            out.push(';');
+            push_u16(out, base + u16::from(i));
         }
         Color::Palette(i) if i < 16 => {
-            let _ = write!(out, ";{}", bright + i - 8);
+            out.push(';');
+            push_u16(out, bright + u16::from(i - 8));
         }
         Color::Palette(i) => {
-            let _ = write!(out, ";{extended};5;{i}");
+            out.push_str(extended);
+            out.push_str(";5;");
+            push_u16(out, u16::from(i));
         }
         Color::Rgb(r, g, b) => {
-            let _ = write!(out, ";{extended};2;{r};{g};{b}");
+            out.push_str(extended);
+            out.push_str(";2;");
+            push_u16(out, u16::from(r));
+            out.push(';');
+            push_u16(out, u16::from(g));
+            out.push(';');
+            push_u16(out, u16::from(b));
         }
     };
-    color(out, style.fg, 30, 90, 38);
-    color(out, style.bg, 40, 100, 48);
+    color(out, style.fg, 30, 90, ";38");
+    color(out, style.bg, 40, 100, ";48");
     out.push('m');
 }
 
@@ -76,57 +114,89 @@ fn set_style(out: &mut String, style: &mut Option<Style>, want: Style) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct CellRef<'a> {
+    text: &'a str,
+    style: Style,
+}
+
+enum SpanRef<'a> {
+    Set { row: u16, col: u16, cells: Vec<CellRef<'a>> },
+    Clear { row: u16, col: u16, len: u16 },
+}
+
+/// Decodes `bytes` directly into borrowed spans with contiguous `Set` spans on the same row
+/// coalesced in place (no per-cell `String` allocation and no second cloning pass).
+fn decode_joined_runs(bytes: &[u8]) -> Option<(i16, Vec<SpanRef<'_>>)> {
+    let mut r = Reader::new(bytes);
+    let _seq = r.varint()?;
+    let _at_ms = r.varint()?;
+    let shift = r.shift()?;
+    let count = r.varint()?;
+    let cap = usize::try_from(count).unwrap_or(0).min(1024);
+    let mut out: Vec<SpanRef<'_>> = Vec::with_capacity(cap);
+    for _ in 0..count {
+        let row = r.u16()?;
+        let col = r.u16()?;
+        let len = r.varint()?;
+        let n = u16::try_from(len >> 1).ok()?;
+        if len & 1 == 0 {
+            out.push(SpanRef::Clear { row, col, len: n });
+            continue;
+        }
+        let style = r.style()?;
+        let join = matches!(
+            out.last(),
+            Some(SpanRef::Set { row: prev_row, col: prev_col, cells })
+                if *prev_row == row && usize::from(*prev_col) + cells.len() == usize::from(col)
+        );
+        if join && let Some(SpanRef::Set { cells, .. }) = out.last_mut() {
+            cells.reserve(usize::from(n));
+            for _ in 0..n {
+                cells.push(CellRef { text: r.text_slice(V1_EMPTY)?, style });
+            }
+        } else {
+            let mut cells = Vec::with_capacity(usize::from(n));
+            for _ in 0..n {
+                cells.push(CellRef { text: r.text_slice(V1_EMPTY)?, style });
+            }
+            out.push(SpanRef::Set { row, col, cells });
+        }
+    }
+    r.is_at_end().then_some((shift, out))
+}
+
 /// The bytes that apply `frame` to a terminal of `rows` rows showing the frame's base (a
 /// blank one for a keyframe), then put the cursor at `cursor`. `None` when `frame.data` is
 /// not a delta.
-/// The spans with each run of `Set` spans that continue one another on a row joined as one: a span
-/// holds cells of one style, and a blank cell's foreground is not compared, so a wide glyph's empty
-/// right cell can begin the next span. Drawn apart, the glyph went first and the next span's space
-/// on its right half erased it in the viewer's terminal (the 958-test agent set's full-screen
-/// frames parity failure, 2026-12-03); joined, the empty cell goes first, as within a span.
-fn runs(spans: &[Span]) -> Vec<Span> {
-    let mut out: Vec<Span> = Vec::with_capacity(spans.len());
-    for span in spans {
-        if let (
-            Some(Span::Set { row, col, cells }),
-            Span::Set { row: next_row, col: next_col, cells: more },
-        ) = (out.last_mut(), span)
-            && row == next_row
-            && usize::from(*col) + cells.len() == usize::from(*next_col)
-        {
-            cells.extend(more.iter().cloned());
-            continue;
-        }
-        out.push(span.clone());
-    }
-    out
-}
-
 pub fn frame_bytes(frame: &Frame, rows: u16, cursor: Cursor) -> Option<Vec<u8>> {
-    let delta = Delta::decode(&frame.data)?;
+    let (shift, spans) = decode_joined_runs(&frame.data)?;
     // Synchronized output (mode 2026): the viewer draws the frame as one update.
-    let mut out = String::from("\x1b[?2026h\x1b[?25l\x1b[0m");
+    let mut out = String::with_capacity(frame.data.len().saturating_mul(3).saturating_add(64));
+    out.push_str("\x1b[?2026h\x1b[?25l\x1b[0m");
     if frame.base.is_none() {
         out.push_str("\x1b[H\x1b[2J");
     }
-    match delta.shift {
+    match shift {
         0 => {}
         up if up > 0 => {
             // Line feeds on the last row: the rows that leave the top go to scrollback.
-            let _ = write!(out, "\x1b[{rows};1H");
+            push_cup(&mut out, rows, 1);
             for _ in 0..up {
                 out.push('\n');
             }
         }
         down => {
-            let _ = write!(out, "\x1b[{}T", down.unsigned_abs());
+            out.push_str("\x1b[");
+            push_u16(&mut out, down.unsigned_abs());
+            out.push('T');
         }
     }
     let mut style: Option<Style> = None;
-    for span in &runs(&delta.spans) {
+    for span in &spans {
         match span {
-            Span::Set { row, col, cells } => {
-                let _ = write!(out, "\x1b[{};{}H", row + 1, col + 1);
+            SpanRef::Set { row, col, cells } => {
+                push_cup(&mut out, row + 1, col + 1);
                 // Whether the cursor stands at the next cell's column. After a glyph that is
                 // not one ASCII character it may not: the viewer's terminal gives it the width
                 // its own Unicode tables say (🚀 and ✅ are wide in Ghostty), so the next
@@ -146,18 +216,18 @@ pub fn frame_bytes(frame: &Frame, rows: u16, cursor: Cursor) -> Option<Vec<u8>> 
                     {
                         // The empty cell right of a glyph first: a wide glyph then covers it,
                         // a narrow one leaves it blank. Which it is is the viewer's to say.
-                        let _ = write!(out, "\x1b[{};{}H", row + 1, x.saturating_add(2));
+                        push_cup(&mut out, row + 1, x.saturating_add(2));
                         set_style(&mut out, &mut style, next.style);
                         out.push(' ');
-                        let _ = write!(out, "\x1b[{};{}H", row + 1, x.saturating_add(1));
+                        push_cup(&mut out, row + 1, x.saturating_add(1));
                         set_style(&mut out, &mut style, cell.style);
-                        out.push_str(&cell.text);
+                        out.push_str(cell.text);
                         skip = true;
                         placed = false;
                         continue;
                     }
                     if !placed {
-                        let _ = write!(out, "\x1b[{};{}H", row + 1, x.saturating_add(1));
+                        push_cup(&mut out, row + 1, x.saturating_add(1));
                     }
                     set_style(&mut out, &mut style, cell.style);
                     if cell.text.is_empty() {
@@ -165,21 +235,25 @@ pub fn frame_bytes(frame: &Frame, rows: u16, cursor: Cursor) -> Option<Vec<u8>> 
                         placed = true;
                         continue;
                     }
-                    out.push_str(&cell.text);
+                    out.push_str(cell.text);
                     placed = ascii;
                 }
             }
-            Span::Clear { row, col, len } => {
+            SpanRef::Clear { row, col, len } => {
                 // The drawn screen under the overlay is blank: these cells go back to blank.
                 if style != Some(Style::PLAIN) {
                     out.push_str("\x1b[0m");
                     style = Some(Style::PLAIN);
                 }
-                let _ = write!(out, "\x1b[{};{}H\x1b[{len}X", row + 1, col + 1);
+                push_cup(&mut out, row + 1, col + 1);
+                out.push_str("\x1b[");
+                push_u16(&mut out, *len);
+                out.push('X');
             }
         }
     }
-    let _ = write!(out, "\x1b[0m\x1b[{};{}H", cursor.y + 1, cursor.x + 1);
+    out.push_str("\x1b[0m");
+    push_cup(&mut out, cursor.y + 1, cursor.x + 1);
     if cursor.visible {
         out.push_str("\x1b[?25h");
     }

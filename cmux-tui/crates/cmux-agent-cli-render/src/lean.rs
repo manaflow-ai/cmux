@@ -19,11 +19,12 @@
 //! `vt::frame_bytes` draws; `tests/parity.rs` checks every frame of the recorded sessions
 //! through it and measures the link's bytes against the PTY's.
 
-use crate::hybrid::{Delta, Span};
+use std::collections::HashMap;
+
+use crate::Style;
 use crate::stream::Frame;
 use crate::vt::Cursor;
 use crate::wire::{Reader, put, put_shift, put_style, put_text};
-use crate::{Cell, Style};
 
 /// The frame has no base: it draws over a blank screen.
 const KEYFRAME: u64 = 1;
@@ -38,6 +39,7 @@ const CURSOR_VISIBLE: u64 = 1 << 4;
 
 /// Cell tokens.
 const EMPTY: u8 = 0;
+const V1_EMPTY: u8 = 2;
 const RUN: u8 = 2;
 /// A run of fewer equal cells is written cell by cell.
 const MIN_RUN: usize = 4;
@@ -46,6 +48,7 @@ const MIN_RUN: usize = 4;
 #[derive(Debug, Default)]
 pub struct LeanEncoder {
     styles: Vec<Style>,
+    style_index: HashMap<Style, usize>,
     last: Option<u64>,
     cursor: Option<Cursor>,
     size: Option<(u16, u16)>,
@@ -66,7 +69,11 @@ impl LeanEncoder {
         frame: &Frame,
         cursor: Cursor,
     ) -> Option<Vec<u8>> {
-        let delta = Delta::decode(&frame.data)?;
+        let mut r = Reader::new(&frame.data);
+        let _seq = r.varint()?;
+        let _at_ms = r.varint()?;
+        let shift = r.shift()?;
+        let count = r.varint()?;
         let mut flags = 0;
         let follows = self.last.is_some()
             && frame.base == self.last
@@ -87,7 +94,7 @@ impl LeanEncoder {
         if cursor.visible {
             flags |= CURSOR_VISIBLE;
         }
-        let mut out = Vec::with_capacity(frame.data.len());
+        let mut out = Vec::with_capacity(frame.data.len().saturating_add(16));
         put(&mut out, flags);
         if head {
             put(&mut out, stream.len() as u64);
@@ -105,24 +112,14 @@ impl LeanEncoder {
             put(&mut out, u64::from(cursor.x));
             put(&mut out, u64::from(cursor.y));
         }
-        put_shift(&mut out, delta.shift);
-        put(&mut out, delta.spans.len() as u64);
-        for span in &delta.spans {
-            match span {
-                Span::Set { row, col, cells } => {
-                    put(&mut out, u64::from(*row));
-                    put(&mut out, u64::from(*col));
-                    put(&mut out, ((cells.len() as u64) << 1) | 1);
-                    let style = cells.first().map(|cell| cell.style).unwrap_or_default();
-                    self.put_style(&mut out, style);
-                    put_cells(&mut out, cells);
-                }
-                Span::Clear { row, col, len } => {
-                    put(&mut out, u64::from(*row));
-                    put(&mut out, u64::from(*col));
-                    put(&mut out, u64::from(*len) << 1);
-                }
+        put_shift(&mut out, shift);
+        put(&mut out, count);
+        let saved_styles = self.styles.len();
+        if !self.transcode_spans(&mut r, count, &mut out) || !r.is_at_end() {
+            for style in self.styles.drain(saved_styles..) {
+                self.style_index.remove(&style);
             }
+            return None;
         }
         self.last = Some(frame.frame);
         self.cursor = Some(cursor);
@@ -130,14 +127,56 @@ impl LeanEncoder {
         Some(out)
     }
 
+    fn transcode_spans(&mut self, r: &mut Reader<'_>, count: u64, out: &mut Vec<u8>) -> bool {
+        for _ in 0..count {
+            let (Some(row), Some(col), Some(len)) = (r.u16(), r.u16(), r.varint()) else {
+                return false;
+            };
+            let Ok(n) = u16::try_from(len >> 1) else { return false };
+            put(out, u64::from(row));
+            put(out, u64::from(col));
+            if len & 1 == 0 {
+                put(out, u64::from(n) << 1);
+                continue;
+            }
+            let Some(style) = r.style() else { return false };
+            put(out, (u64::from(n) << 1) | 1);
+            let span_style = if n == 0 { Style::default() } else { style };
+            self.put_style(out, span_style);
+            let mut run_text: Option<&str> = None;
+            let mut run_len: usize = 0;
+            for _ in 0..n {
+                let Some(text) = r.text_slice(V1_EMPTY) else { return false };
+                match run_text {
+                    Some(prev) if prev == text => run_len += 1,
+                    Some(prev) => {
+                        flush_run(out, prev, run_len);
+                        run_text = Some(text);
+                        run_len = 1;
+                    }
+                    None => {
+                        run_text = Some(text);
+                        run_len = 1;
+                    }
+                }
+            }
+            if let Some(prev) = run_text {
+                flush_run(out, prev, run_len);
+            }
+        }
+        true
+    }
+
     fn put_style(&mut self, out: &mut Vec<u8>, style: Style) {
-        if let Some(index) = self.styles.iter().position(|known| *known == style) {
+        if let Some(&index) = self.style_index.get(&style) {
             put(out, index as u64);
             return;
         }
-        put(out, self.styles.len() as u64);
+        let index = self.styles.len();
+        put(out, index as u64);
         put_style(out, style);
         self.styles.push(style);
+        self.style_index.insert(style, index);
     }
 }
 
@@ -169,31 +208,27 @@ impl LeanDecoder {
     /// The frame `bytes` carries; `None` when they are not a lean frame this connection can
     /// read (then the decoder is left as it was).
     pub fn decode(&mut self, bytes: &[u8]) -> Option<Decoded> {
-        let mut next = self.clone_state();
-        let decoded = next.read(&mut Reader::new(bytes))?;
-        *self = next;
-        Some(decoded)
-    }
-
-    fn clone_state(&self) -> LeanDecoder {
-        LeanDecoder {
-            styles: self.styles.clone(),
-            stream: self.stream.clone(),
-            size: self.size,
-            last: self.last,
-            cursor: self.cursor,
+        let saved_styles = self.styles.len();
+        match self.read(&mut Reader::new(bytes), bytes.len()) {
+            Some(decoded) => Some(decoded),
+            None => {
+                self.styles.truncate(saved_styles);
+                None
+            }
         }
     }
 
-    fn read(&mut self, r: &mut Reader<'_>) -> Option<Decoded> {
+    fn read(&mut self, r: &mut Reader<'_>, input_len: usize) -> Option<Decoded> {
         let flags = r.varint()?;
-        if flags & HEAD != 0 {
+        let (new_stream, next_size) = if flags & HEAD != 0 {
             let len = usize::try_from(r.varint()?).ok()?;
-            self.stream = String::from_utf8(r.take(len)?.to_vec()).ok()?;
-            self.size = (r.u16()?, r.u16()?);
+            let s = std::str::from_utf8(r.take(len)?).ok()?.to_owned();
+            (Some(s), (r.u16()?, r.u16()?))
         } else if self.last.is_none() {
             return None;
-        }
+        } else {
+            (None, self.size)
+        };
         let (number, base) = if flags & NUMBERED != 0 {
             let number = r.varint()?;
             let base = if flags & KEYFRAME != 0 { None } else { Some(r.varint()?) };
@@ -202,50 +237,69 @@ impl LeanDecoder {
             let last = self.last?;
             (last + 1, Some(last))
         };
+        let mut next_cursor = self.cursor;
         if flags & CURSOR != 0 {
-            self.cursor.x = r.u16()?;
-            self.cursor.y = r.u16()?;
+            next_cursor.x = r.u16()?;
+            next_cursor.y = r.u16()?;
         }
-        self.cursor.visible = flags & CURSOR_VISIBLE != 0;
+        next_cursor.visible = flags & CURSOR_VISIBLE != 0;
         let shift = r.shift()?;
         let count = r.varint()?;
-        let mut spans = Vec::new();
+        let mut data = Vec::with_capacity(input_len.saturating_mul(2).saturating_add(16));
+        // v1 Delta header: seq = 0, at_ms = 0, shift, span count.
+        put(&mut data, 0);
+        put(&mut data, 0);
+        put_shift(&mut data, shift);
+        put(&mut data, count);
         for _ in 0..count {
             let row = r.u16()?;
             let col = r.u16()?;
             let len = r.varint()?;
             let n = u16::try_from(len >> 1).ok()?;
+            put(&mut data, u64::from(row));
+            put(&mut data, u64::from(col));
             if len & 1 == 0 {
-                spans.push(Span::Clear { row, col, len: n });
+                put(&mut data, u64::from(n) << 1);
                 continue;
             }
             let style = self.read_style(r)?;
-            let mut cells = Vec::with_capacity(usize::from(n));
-            while cells.len() < usize::from(n) {
+            put(&mut data, (u64::from(n) << 1) | 1);
+            put_style(&mut data, if n == 0 { Style::default() } else { style });
+            let mut written = 0usize;
+            let total = usize::from(n);
+            while written < total {
                 if r.peek()? == RUN {
                     r.byte()?;
                     let times = usize::try_from(r.varint()?).ok()?;
-                    let text = r.text(EMPTY)?;
-                    if times == 0 || cells.len() + times > usize::from(n) {
+                    let text = r.text_slice(EMPTY)?;
+                    if times == 0 || written.checked_add(times).is_none_or(|end| end > total) {
                         return None;
                     }
-                    cells.extend((0..times).map(|_| Cell { text: text.clone(), style }));
+                    for _ in 0..times {
+                        put_text(&mut data, text, V1_EMPTY);
+                    }
+                    written += times;
                 } else {
-                    cells.push(Cell { text: r.text(EMPTY)?, style });
+                    let text = r.text_slice(EMPTY)?;
+                    put_text(&mut data, text, V1_EMPTY);
+                    written += 1;
                 }
             }
-            spans.push(Span::Set { row, col, cells });
         }
         if !r.is_at_end() {
             return None;
         }
+        if let Some(stream) = new_stream {
+            self.stream = stream;
+        }
+        self.size = next_size;
         self.last = Some(number);
-        let delta = Delta { seq: 0, at_ms: 0, shift, spans };
+        self.cursor = next_cursor;
         Some(Decoded {
             stream: self.stream.clone(),
             cols: self.size.0,
             rows: self.size.1,
-            frame: Frame { frame: number, base, data: delta.encode() },
+            frame: Frame { frame: number, base, data },
             cursor: self.cursor,
         })
     }
@@ -264,21 +318,16 @@ impl LeanDecoder {
     }
 }
 
-/// A span's cells, equal neighbors of [`MIN_RUN`] or more as one run.
-fn put_cells(out: &mut Vec<u8>, cells: &[Cell]) {
-    let mut rest = cells;
-    while let Some(first) = rest.first() {
-        let same = rest.iter().take_while(|cell| cell.text == first.text).count();
-        if same >= MIN_RUN {
-            out.push(RUN);
-            put(out, same as u64);
-            put_text(out, &first.text, EMPTY);
-        } else {
-            for cell in rest.iter().take(same) {
-                put_text(out, &cell.text, EMPTY);
-            }
+/// Emits a run of `len` equal cells (`RUN` token when `len >= MIN_RUN`, else raw cells).
+fn flush_run(out: &mut Vec<u8>, text: &str, len: usize) {
+    if len >= MIN_RUN {
+        out.push(RUN);
+        put(out, len as u64);
+        put_text(out, text, EMPTY);
+    } else {
+        for _ in 0..len {
+            put_text(out, text, EMPTY);
         }
-        rest = rest.get(same..).unwrap_or_default();
     }
 }
 
