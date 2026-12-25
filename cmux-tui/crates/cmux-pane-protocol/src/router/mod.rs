@@ -145,18 +145,33 @@ fn owner(app_id: &str) -> &str {
 /// [`namespace_for`]). Labels are `[a-z0-9_]`, starting with a letter or
 /// digit.
 pub fn valid_app_id(app_id: &str) -> bool {
-    let labels: Vec<&str> = app_id.split('.').collect();
-    let label_ok = |label: &&str| {
-        label.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-            && label.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_'))
-    };
-    app_id.len() <= 128 && labels.iter().all(label_ok) && (first_party(app_id) || labels.len() >= 2)
+    if app_id.len() > 128 {
+        return false;
+    }
+    let mut count = 0usize;
+    for label in app_id.split('.') {
+        if !label.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+            || !label.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_'))
+        {
+            return false;
+        }
+        count = count.saturating_add(1);
+    }
+    first_party(app_id) || count >= 2
 }
 
 /// The namespace of third-party app `<publisher>/<name>`: lowercase, `-`
 /// becomes `_`, `/` becomes `.` (`octo/diff-tools` is `octo.diff_tools`).
 pub fn namespace_for(app: &str) -> String {
-    app.to_ascii_lowercase().replace('-', "_").replace('/', ".")
+    let mut out = String::with_capacity(app.len());
+    for ch in app.chars() {
+        out.push(match ch {
+            '-' => '_',
+            '/' => '.',
+            c => c.to_ascii_lowercase(),
+        });
+    }
+    out
 }
 
 fn loopback_endpoint(endpoint: &Endpoint) -> bool {

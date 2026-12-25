@@ -21,8 +21,8 @@ const HELPER_BOUND: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The rewritten request, or `None` when it is not one of the proxy's github.com paths.
 pub fn map_request(input: &str) -> Option<String> {
-    let mut path = None;
-    let mut rest = Vec::new();
+    let mut path: Option<&str> = None;
+    let mut rest: Vec<&str> = Vec::new();
     for line in input.lines() {
         if line.is_empty() {
             break;
@@ -30,14 +30,17 @@ pub fn map_request(input: &str) -> Option<String> {
         let (key, value) = line.split_once('=')?;
         match key {
             "protocol" | "host" => {}
-            "path" => path = Some(value.to_owned()),
-            _ => rest.push(line.to_owned()),
+            "path" => path = Some(value),
+            _ => rest.push(line),
         }
     }
-    let gh_path = path?.strip_prefix("github.com/")?.to_owned();
-    let mut out = format!("protocol=https\nhost=github.com\npath={gh_path}\n");
+    let gh_path = path?.strip_prefix("github.com/")?;
+    let mut out = String::with_capacity(input.len().saturating_add(16));
+    out.push_str("protocol=https\nhost=github.com\npath=");
+    out.push_str(gh_path);
+    out.push('\n');
     for line in rest {
-        out.push_str(&line);
+        out.push_str(line);
         out.push('\n');
     }
     Some(out)
@@ -45,23 +48,24 @@ pub fn map_request(input: &str) -> Option<String> {
 
 /// Keeps only what a helper answer may carry back to git.
 pub fn filter_answer(answer: &str) -> String {
-    answer
-        .lines()
-        .filter(|l| {
-            l.split_once('=').is_some_and(|(k, _)| {
-                matches!(
-                    k,
-                    "username"
-                        | "password"
-                        | "password_expiry_utc"
-                        | "oauth_refresh_token"
-                        | "authtype"
-                        | "credential"
-                )
-            })
-        })
-        .map(|l| format!("{l}\n"))
-        .collect()
+    let mut out = String::with_capacity(answer.len());
+    for l in answer.lines() {
+        if l.split_once('=').is_some_and(|(k, _)| {
+            matches!(
+                k,
+                "username"
+                    | "password"
+                    | "password_expiry_utc"
+                    | "oauth_refresh_token"
+                    | "authtype"
+                    | "credential"
+            )
+        }) {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 pub fn run(op: &str) -> u8 {

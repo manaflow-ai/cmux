@@ -200,7 +200,7 @@ pub struct Scene {
     rng: Rng,
     font: Font,
     /// Terminal grid (rows of characters) for the text scenes.
-    grid: Vec<Vec<u8>>,
+    grid: std::collections::VecDeque<Vec<u8>>,
     cursor: (usize, usize),
     frame: u64,
     /// The desktop under the dragged window, drawn once.
@@ -247,15 +247,15 @@ impl Scene {
         let cols = self.width / CELL_W;
         match self.kind {
             SceneKind::Scroll => {
-                self.grid.remove(0);
+                self.grid.pop_front();
                 let line = text_line(&mut self.rng, cols);
-                self.grid.push(line);
+                self.grid.push_back(line);
             }
             SceneKind::Typing => {
                 let row = self.grid.len() - 1;
                 if self.grid[row].len() >= cols.min(72) || self.rng.below(40) == 0 {
-                    self.grid.remove(0);
-                    self.grid.push(Vec::new());
+                    self.grid.pop_front();
+                    self.grid.push_back(Vec::new());
                 } else {
                     let ch =
                         if self.rng.below(6) == 0 { b' ' } else { 33 + self.rng.below(94) as u8 };
