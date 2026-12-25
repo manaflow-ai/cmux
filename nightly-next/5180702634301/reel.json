@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "build": "5180702634301",
+  "notes": "notes/5180702634301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88999,
+      "title": "fix(acpmux,webviews): keep Antigravity reactive replies visible instead of trapping them in an open background_turn",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88957,
+      "title": "acpmux tests: a changed record is met on both relay paths",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89000,
+      "title": "test(machines): the provider environment test runs its helper",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89016,
+      "title": "perf(webviews): wave 34 shared ResizeObserver hub, trayGlide child diffing, and passive rAF uiPointer",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89016/hv-6e7169cafdba-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88514,
+      "title": "perf(rust): replace remaining Vec::remove(0) queues with VecDeque across workspace crates",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88514/hv-ae6cb9ede811-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88880,
+      "title": "test(tabs): the lifted chip's shadow test makes the pill narrower",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89018,
+      "title": "perf(cmux-encode): 2-row i420_to_bgrx, zero-alloc SWAR annexb_nals/h264_is_idr & panic-free u16 bgrx_rect_to_i420",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88996,
+      "title": "perf(chat): skip search for pure insertions and deletions, trace copies 2,000 → 0",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88996/hv-7ec7714cd635-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89020,
+      "title": "perf(ci): parallelize nightly-tree-at-install, test_verify_cmux_tui_hosted, and test_pr_red_checks_comment (Wave 46)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88912,
+      "title": "test(agent-pane-policy): the page's requests include the picker's next pick",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89008,
+      "title": "fix(webviews): prevent phantom tail-room lift and delayed drop on chat tab switch",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89008/hv-98ea7f6c429a-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
