@@ -9,7 +9,7 @@ import Testing
 /// the mouse, so it hands the press's drags and release to ``GlassMenu/trackPress(_:)``: these tests
 /// send it the same `leftMouseDragged` and `leftMouseUp` events, in the control's window, at the
 /// rows' places on screen.
-@MainActor @Suite(.serialized, .closesItsWindows, .enabled("no screen: the menu opens on its window's screen") { await MainActor.run { !NSScreen.screens.isEmpty } })
+@MainActor @Suite(.serialized, .closesItsWindows, .enabled("no screen: the menu opens on its window's screen") { await TestScreen.testsRun })
 struct GlassMenuPressTrackTests {
     private struct Fixture {
         let window: NSWindow

@@ -10,7 +10,7 @@ import Testing
 /// mask) run off it. `debug.window_snapshot` takes one every second while a journey films a motion;
 /// on the main thread each one was a 15-38 ms missed refresh in every film (RESIZE P0, 2026-11-07).
 @MainActor
-@Suite(.closesItsWindows, .enabled("no screen: the window server has no window to capture") { await MainActor.run { !NSScreen.screens.isEmpty } })
+@Suite(.closesItsWindows, .enabled("no screen: the window server has no window to capture") { await TestScreen.testsRun })
 struct WindowOverlaysCaptureOffMainTests {
     @Test func theWindowServerCaptureRunsOffTheMainThread() async throws {
         _ = NSApplication.shared
