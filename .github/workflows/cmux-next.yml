@@ -4305,7 +4305,7 @@ jobs:
         working-directory: *swift-test-package
         env:
           CMUX_NEXT_TEST_HANG_SECONDS: "900"
-          MAIN_THREAD_HOLDERS: 'CmuxNextControlTests\.(MainThreadWatchdogPolicyTests|MainThreadWatchdogTests|MainThreadWatchdogTaskWakeTests|MainTaskBoardSpanTests|ActionBudgetSpanTests|ControlLaneTests|MainFrameBudgetTests|MainActorWorkQueueTests|HangEpisode[A-Za-z]*Tests|ActionBatchTests|ActionRunCreatedTests|TerminalStartDeadlineTests)\b'
+          MAIN_THREAD_HOLDERS: 'CmuxNextControlTests\.(MainThreadWatchdogPolicyTests|MainThreadWatchdogTests|MainThreadWatchdogTaskWakeTests|MainTaskBoardSpanTests|ActionBudgetSpanTests|ControlLaneTests|MainFrameBudgetTests|MainActorWorkQueueTests|HangEpisode[A-Za-z]*Tests|ActionBatchTests|ActionRunCreatedTests|TerminalStartDeadlineTests|LayoutCacheWriteMainThreadCostTests|LayoutCacheFlushNowOffMainTests)\b'
         run: bash -e ../../../scripts/ci/cmux-next-steps/swift-test-run-control-package-tests-and-callback-regressions.sh
 
       # Why: 2026-11-24-swift-test-12.md, note-234
