@@ -188,11 +188,25 @@ pub fn spare_refusal(cwd: &Path) -> Option<String> {
 /// a hold there left every queue waiting for good after an update restarted the daemon. A Mac the
 /// fleet registry lists and does not mark as a person's own (`placement::personal`) is such a
 /// machine too: its chats run in the home folder with no person at it, so its home folder (and the
-/// home folder's repository) counts as off macOS here. Privacy-protected folders and other volumes
-/// stay held on every machine.
+/// home folder's repository) counts as off macOS here. The root folder does too, on such a machine
+/// and off macOS: a Codex lane started with no folder runs in `/`, and on 2026-12-10 a daemon
+/// restart on a fleet Mac held about 15 of them there ("/ is the root folder") with their cut
+/// turns and rate-limit continuations, "failed turn" for 33 minutes until another session
+/// attached to each (RFD 0205: no session strands on "failed turn"). It is restored work: the
+/// chat already ran there. A spare (`spare_refusal`) still never starts in `/`. Privacy-protected
+/// folders and other volumes stay held on every machine.
 pub fn restored_work_refusal(cwd: &Path) -> Option<String> {
     let macos = cfg!(target_os = "macos") && !unattended_fleet_machine();
-    spare_refusal_in(cwd, dirs::home_dir().as_deref(), macos)
+    restored_work_refusal_in(cwd, dirs::home_dir().as_deref(), macos)
+}
+
+/// `restored_work_refusal` for the user whose home folder is `home`, on a machine with a person's
+/// privacy prompts (`macos`) or not.
+pub fn restored_work_refusal_in(cwd: &Path, home: Option<&Path>, macos: bool) -> Option<String> {
+    if !macos && cwd.is_absolute() && fold(cwd) == "/" {
+        return None;
+    }
+    spare_refusal_in(cwd, home, macos)
 }
 
 /// Whether this host is an unattended fleet machine (`restored_work_refusal`), read once per
@@ -394,6 +408,31 @@ mod spare_tests {
             assert!(!unattended_fleet_machine_in(Some(&reg), name), "{name}");
         }
         assert!(!unattended_fleet_machine_in(None, "lane"), "no registry: the macOS hold stays");
+    }
+
+    /// A daemon restart on an unattended fleet Mac held every Codex lane that runs in `/` for a
+    /// person who never opens it (2026-12-10, about 15 chats "failed turn" for 33 minutes). Its
+    /// restored work goes on there off macOS and on such a machine; a person's Mac keeps the hold,
+    /// a spare never starts in `/`, and other volumes and protected folders stay held.
+    #[test]
+    fn restored_work_in_the_root_folder_goes_on_without_a_person() {
+        let home = Path::new("/home/someone");
+        assert!(restored_work_refusal_in(Path::new("/"), Some(home), false).is_none());
+        assert!(restored_work_refusal_in(Path::new("//"), Some(home), false).is_none());
+        assert!(restored_work_refusal_in(home, Some(home), false).is_none());
+        assert!(
+            restored_work_refusal_in(Path::new("/"), Some(home), true).is_some(),
+            "a person's Mac keeps the hold"
+        );
+        assert!(spare_refusal_in(Path::new("/"), Some(home), false).is_some(), "no spare in /");
+        assert!(
+            restored_work_refusal_in(Path::new("/Volumes/backup"), Some(home), false).is_some()
+        );
+        assert!(
+            restored_work_refusal_in(Path::new("/home/someone/Downloads"), Some(home), false)
+                .is_some()
+        );
+        assert!(restored_work_refusal_in(Path::new("relative"), Some(home), false).is_some());
     }
 }
 
