@@ -52,8 +52,6 @@ const OPT_OUTS: &[&str] = &[
 ];
 
 /// The planning turn of each chat, by session id: its turn id, until that turn's end.
-const MAX_ASKED: usize = 4096;
-
 static ASKED: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
 
 /// Drops `session`'s pending planning-turn marker when the session closes or is evicted.
@@ -136,13 +134,7 @@ pub(crate) fn start(session_id: &str, turn_id: &str, text: &str) -> Option<Value
     if !wants_plan(text) || !enabled() {
         return None;
     }
-    {
-        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
-        if asked.len() >= MAX_ASKED && !asked.contains_key(session_id) {
-            asked.clear();
-        }
-        asked.insert(session_id.into(), turn_id.into());
-    }
+    ASKED.lock().unwrap_or_else(|e| e.into_inner()).insert(session_id.into(), turn_id.into());
     Some(json!({
         "type": "text",
         "text": instruction(reply_window()),

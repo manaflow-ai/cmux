@@ -138,14 +138,9 @@ fn harness_began(session: &Session) -> bool {
     counted.is_some_and(|turn| began.get(&session.id) == Some(&turn))
 }
 
-const MAX_BEGAN: usize = 4096;
-
 /// Notes that `session`'s turn `turn_id` began its model request ([`BEGAN`]).
 pub(super) fn note_began(session: &Session, turn_id: &str) {
     let mut began = BEGAN.lock().unwrap_or_else(|e| e.into_inner());
-    if began.len() >= MAX_BEGAN && !began.contains_key(&session.id) {
-        began.clear();
-    }
     began.insert(session.id.clone(), turn_id.to_owned());
 }
 
@@ -347,6 +342,7 @@ impl Hub {
     /// tool call of it is open.
     pub(super) fn hold_stalled_count(&self, session: &Session) {
         *session.stalled_counted.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        forget(&session.id);
         session.open_tools.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.reset_loop_detector(session);
         self.reset_claim_runs(session);

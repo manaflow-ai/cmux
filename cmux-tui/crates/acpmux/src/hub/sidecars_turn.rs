@@ -158,9 +158,18 @@ struct State {
 
 static STATES: LazyLock<Mutex<HashMap<String, State>>> = LazyLock::new(Default::default);
 
-/// Drops `session`'s in-flight turn sidecar state when the session closes or is evicted.
+/// Drops `session`'s in-flight turn sidecar state when the session closes.
 pub(super) fn forget(session: &str) {
     STATES.lock().unwrap_or_else(|e| e.into_inner()).remove(session);
+}
+
+/// Drops `session`'s turn sidecar state on idle eviction only if no `pending` reminder is owed
+/// to the chat's next prompt.
+pub(super) fn forget_if_no_pending(session: &str) {
+    let mut map = STATES.lock().unwrap_or_else(|e| e.into_inner());
+    if map.get(session).is_some_and(|st| st.pending.is_empty()) {
+        map.remove(session);
+    }
 }
 
 fn with_state<T>(key: &str, f: impl FnOnce(&mut State) -> T) -> T {
