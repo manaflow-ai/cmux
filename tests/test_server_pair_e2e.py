@@ -23,6 +23,10 @@ class ServerPairE2E(unittest.TestCase):
         self.assertRegex(line, r'^\(d="\$\(mktemp -d\)" && curl -fsSL https://cmux\.com/tui/install-static/[0-9a-f]{64}\.sh -o ')
         self.assertTrue(line.endswith('; exit "$s") && ~/.cmux/bin/cmux server pair --json'), line)
 
+    def test_the_iphones_line_is_the_macs_with_the_invite(self):
+        mac = e2e.shown_line(read(e2e.LINE), "").removesuffix("server pair")
+        self.assertEqual(e2e.phone_line(read(e2e.PHONE_LINE), "ABCDE-12345", "--json"), f"{mac}pair ABCDE-12345 --json")
+
     def test_a_line_that_ends_otherwise_is_refused(self):
         with self.assertRaises(e2e.Failed):
             e2e.shown_line(read(e2e.LINE).replace("cmux server pair\"", "cmux server up\""), "")

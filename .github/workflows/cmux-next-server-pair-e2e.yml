@@ -14,6 +14,7 @@ on:
       - .github/workflows/cmux-next-server-pair-e2e.yml
       - scripts/cmux-next/server-pair-e2e.py
       - Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/AddDevicePlatform.swift
+      - cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MachineInvite.swift
       - web/public/tui/install-static.sh
       - cmux-tui/crates/cmux-server/src/pairing/**
       - cmux-tui/crates/cmux-server/src/cli/pairing.rs
@@ -46,7 +47,7 @@ jobs:
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         timeout-minutes: 10
@@ -55,11 +56,17 @@ jobs:
           sparse-checkout: |
             /scripts/cmux-next/server-pair-e2e.py
             /Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/AddDevicePlatform.swift
+            /cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MachineInvite.swift
             /cmux-tui/crates/cmux-server-core/src/pairing/bip39-english.txt
           sparse-checkout-cone-mode: false
       - name: The app's line, the code, the check words, the approval
-        timeout-minutes: 12
-        env:
+        timeout-minutes: 9
+        env: &account
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
         run: python3 -I scripts/cmux-next/server-pair-e2e.py
+      - name: The iPhone's line for a Mac's invite, the same way
+        if: ${{ !cancelled() }}
+        timeout-minutes: 9
+        env: *account
+        run: python3 -I scripts/cmux-next/server-pair-e2e.py --phone

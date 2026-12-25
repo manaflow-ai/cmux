@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Add Device end to end on staging: the line the app shows, the code, the check words, the approval.
 
-    CMUX_DOGFOOD_STACK_EMAIL=... CMUX_DOGFOOD_STACK_PASSWORD=... server-pair-e2e.py [--summary FILE]
+    CMUX_DOGFOOD_STACK_EMAIL=... CMUX_DOGFOOD_STACK_PASSWORD=... server-pair-e2e.py [--phone] [--summary FILE]
 
 1. New computer: runs the app's own line (AddDevicePlatform.swift, macOrLinux) in an empty HOME. It downloads the pinned
    installer from cmux.com, checks its sha256 and installs cmux. Only `server pair` gets two words more: the staging API
@@ -13,6 +13,9 @@
 4. Both ends are undone: `server unpair` must answer `signed_out`; when anything fails before it, `server.revoke` removes
    the host. A second approval of the spent code must not add a host again.
 5. Nothing stays on the machine it ran on: no process of the test HOME, no new cmux LaunchAgent or user unit.
+
+--phone runs the line the iPhone shows instead (MachineInvite.swift): a Mac's invite, minted here with
+`server.pair.invite`, and `cmux pair <invite>` on the new computer. Everything after the code is the same.
 
 Not covered: the app's windows (AddDeviceFlowTests.swift, AddServerFlowTests.swift) and a session opened on the machine.
 Never printed: the password, tokens, the code, the words. No model is called.
@@ -36,6 +39,7 @@ import uuid
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 LINE = "Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/AddDevicePlatform.swift"
+PHONE_LINE = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MachineInvite.swift"
 WORDS = "cmux-tui/crates/cmux-server-core/src/pairing/bip39-english.txt"
 API = "https://cloud-api-staging.cmux.dev"
 STACK_API = "https://api.stack-auth.com/api/v1/auth/password/sign-in"
@@ -66,6 +70,21 @@ def shown_line(source, then):
     line = line.replace(r"\(installStaticSHA256)", sha[1]).replace(r"\(next)", f"{shown[1]} {then}".strip()).replace(r"\"", '"')
     if "\\(" in line or "server pair" not in line or not line.startswith("("):
         raise Failed("the app's line could not be read whole from AddDevicePlatform.swift")
+    return line
+
+
+def phone_line(source, invite, then):
+    """The line the iPhone shows for a new machine (MachineInvite.swift, installLine), with `then` after it."""
+    sha = re.search(r'installStaticSHA256 = "([0-9a-f]{64})"', source)
+    start = source.find("var installLine: String {")
+    if not sha or start < 0 or r'var line: String { "cmux pair \(display)" }' not in source:
+        raise Failed("MachineInvite.swift no longer has the line this test reads (installStaticSHA256, installLine, line)")
+    parts = re.findall(r'^\s*(?:return|\+) "(.*)"$', source[start:source.index("\n    }", start)], re.M)
+    line = "".join(parts).replace(r"\(url)", f"https://cmux.com/tui/install-static/{sha[1]}.sh")
+    line = line.replace(r"\(Self.installStaticSHA256)", sha[1]).replace(r"\(line)", f"cmux pair {invite} {then}".strip())
+    line = line.replace(r"\"", '"')
+    if "\\(" in line or f"cmux pair {invite}" not in line or not line.startswith("("):
+        raise Failed("the iPhone's line could not be read whole from MachineInvite.swift")
     return line
 
 
@@ -218,11 +237,12 @@ def leftovers(root, before):
     return left + [f"service {name}" for name in sorted(services() - before)]
 
 
-def journey(app, computer, words, log):
+def journey(app, computer, words, log, phone=False):
     began = time.monotonic()
     name = f"pair-e2e-{os.environ.get('GITHUB_RUN_ID') or uuid.uuid4().hex[:8]}"
-    with open(os.path.join(ROOT, LINE)) as f:
-        line = shown_line(f.read(), f"--name {name} --api-origin {API} --json")
+    more = f"--name {name} --api-origin {API} --json"
+    with open(os.path.join(ROOT, PHONE_LINE if phone else LINE)) as f:
+        source = f.read()
     ensured = value("user.ensure", *app.op("user.ensure", {}))
     team = value("team.policy.get", *app.read("team.policy.get", {})).get("team") or ensured.get("personal_team")
     if not team:
@@ -234,11 +254,16 @@ def journey(app, computer, words, log):
         raise Failed("a code nobody made found a computer")
     log(f"an unknown code finds nothing ({said(status, answer)})")
 
+    if phone:  # the Mac mints the invite its QR carries; the phone that scans it shows the line
+        minted = value("server.pair.invite", *app.op("server.pair.invite", {"team": team}))
+        line = phone_line(source, minted.get("display"), more)
+    else:
+        line = shown_line(source, more)
     computer.add(line)
     if not computer.seen.wait(CODE_S) or not computer.progress:
         raise Failed(computer.last_words("the new computer showed no code"))
     code, shown = computer.progress["code"], list(computer.progress["words"])
-    log(f"the app's line installed cmux and showed a code after {time.monotonic() - began:.0f} s")
+    log(f"the {'iPhone' if phone else 'app'}'s line installed cmux and showed a code after {time.monotonic() - began:.0f} s")
 
     found = value("server.pair.preview", *app.read("server.pair.preview", {"code": code}))
     if (found.get("info") or {}).get("name") != name:
@@ -293,6 +318,7 @@ def journey(app, computer, words, log):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--phone", action="store_true", help="the line the iPhone shows for a Mac's invite")
     parser.add_argument("--summary", default=os.environ.get("GITHUB_STEP_SUMMARY"))
     args = parser.parse_args()
     lines = []
@@ -311,7 +337,7 @@ def main():
     try:
         if not email or not password:
             raise Failed("CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD are not set: no test account to approve with")
-        journey(App(email, password), computer, words, log)
+        journey(App(email, password), computer, words, log, args.phone)
     except (Failed, OSError, subprocess.SubprocessError) as error:
         failed = str(error)[:900]
     finally:
@@ -322,7 +348,7 @@ def main():
         else:
             log("nothing left running, no service added")
         shutil.rmtree(root, ignore_errors=True)
-    log(f"FAILED: {failed}" if failed else "PASSED: Add Device end to end on staging")
+    log(f"FAILED: {failed}" if failed else f"PASSED: {'the iPhone' if args.phone else 'the app'}'s line end to end on staging")
     if failed:
         print(f"::error title=Add Device end to end::{failed}")
     if args.summary:
