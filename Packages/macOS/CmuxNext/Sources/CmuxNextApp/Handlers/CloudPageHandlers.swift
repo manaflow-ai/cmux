@@ -7,6 +7,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextHomeEngine
+import CmuxNextIcons
 import CmuxNextLayout
 import CmuxNextPages
 import CmuxNextSidebar
@@ -36,8 +37,7 @@ private final class ClassicCloudPage: InternalPageProvider {
     var icon: IconName? { .cloud }
 
     func makeView(for key: String, in window: WindowController?) -> NSView {
-        guard let services else { return NSView() }
-        return ClassicCloudPaneView(controller: ClassicCloudController(services: services, in: window?.state))
+        services.map { ClassicCloudPaneView(controller: ClassicCloudController(services: $0, in: window?.state)) } ?? NSView()
     }
 }
 
