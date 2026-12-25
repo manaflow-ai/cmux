@@ -24,7 +24,7 @@ async fn chat() -> (Arc<Hub>, Arc<Session>) {
 }
 
 fn there() -> InCloud {
-    InCloud { chat_id: Some("mv_1".into()), thread_id: Some("th_1".into()), mover: None }
+    InCloud { chat_id: Some("mv_1".into()), thread_id: Some("th_1".into()), ..InCloud::default() }
 }
 
 /// A move under way: by this test's own process, or by one that is gone.

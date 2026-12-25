@@ -98,7 +98,7 @@ export class MoveRegistry {
     } catch {}
     if (!chats || typeof chats !== "object") throw unreadable("the list of moved chats is damaged");
     const entries = Object.values(chats) as (Partial<MoveEntry> | null)[];
-    const whole = (e: Partial<MoveEntry> | null) => !!e && typeof e.chatId === "string" && (e.place === "local" || (e.place === "cloud" && (!!e.asked || typeof e.threadId === "string" && e.threadId !== ""));
+    const whole = (e: Partial<MoveEntry> | null) => !!e && typeof e.chatId === "string" && (e.place === "local" || (e.place === "cloud" && (!!e.asked || (typeof e.threadId === "string" && e.threadId !== ""))));
     const mine = entries.filter((e) => e && [e.chatId, e.local, e.session, e.shown].includes(id));
     // A damaged entry may be this chat's, whatever ids are left in it.
     if (mine.length ? !mine.every(whole) : !entries.every(whole)) throw unreadable("the entry of a moved chat is damaged");
