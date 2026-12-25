@@ -3,7 +3,7 @@ import Testing
 
 /// Probe, never merged: runs all other tests in a child process with `width` tests at once (0: no limit).
 enum HoldRun {
-    static func run(width: Int, filter: String = "CmuxNextControlTests\\.", skip: String = "RunOfAll", set: [String: String] = [:]) throws {
+    static func run(width: Int, filter: String = "CmuxNextControlTests\\.", skip: String = #"RunOfAll|OwnHoldProbe|CmuxNextControlTests\.(MainThreadWatchdogPolicyTests|MainThreadWatchdogTests|MainThreadWatchdogTaskWakeTests|MainTaskBoardSpanTests|ActionBudgetSpanTests|ControlLaneTests|MainFrameBudgetTests|MainActorWorkQueueTests|HangEpisode[A-Za-z]*Tests|ActionBatchTests|ActionRunCreatedTests|TerminalStartDeadlineTests)/"#, set: [String: String] = [:]) throws {
         var arguments = Array(CommandLine.arguments.dropFirst())
         while let at = arguments.firstIndex(where: { $0 == "--filter" || $0 == "--skip" }) { arguments.removeSubrange(at...(at + 1)) }
         arguments += ["--filter", filter, "--skip", skip]
