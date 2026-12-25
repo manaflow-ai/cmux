@@ -341,7 +341,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 args.inference_mode.is_some(),
                 client.daemon_lists(crate::session_env::inference::FIELD),
             )
-            .map_err(errors::AppError::usage)?;
+            .map_err(|error| errors::AppError::usage(error.message()))?;
             // A machine a person works at places command-line sessions on a fleet host
             // (`cli/place.rs` `new_target`); the app's chats never come through here.
             let interactive = crate::cli::place::here_is_interactive();

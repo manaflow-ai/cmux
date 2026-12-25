@@ -113,7 +113,14 @@ fn inference_mode_never_defaults_or_goes_to_an_unrelated_harness() -> Result<(),
 
 #[test]
 fn an_explicit_inference_mode_requires_a_daemon_that_advertises_it() {
-    assert!(super::require_inference_feature(true, false).is_err());
+    let failure = super::require_inference_feature(true, false).unwrap_err();
+    for (locale, recovery) in
+        [("C", "Update or restart cmux"), ("ja_JP.UTF-8", "cmux を更新または再起動")]
+    {
+        let env = [("LC_ALL".to_owned(), locale.to_owned())].into_iter().collect();
+        let message = crate::tool_env::sync_scope(env, || failure.message());
+        assert!(message.contains("--inference-mode") && message.contains(recovery), "{message}");
+    }
     assert!(super::require_inference_feature(true, true).is_ok());
     assert!(super::require_inference_feature(false, false).is_ok());
 }

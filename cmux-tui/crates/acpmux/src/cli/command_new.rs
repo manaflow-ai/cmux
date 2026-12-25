@@ -43,17 +43,33 @@ impl InferenceMode {
     }
 }
 
+/// Both CLIs use the same recovery instructions. cmux selects its catalog from
+/// the person's settings, while standalone acpmux follows the caller's locale.
+#[derive(Clone, Copy, Debug)]
+pub struct MissingInferenceFeature;
+
+impl MissingInferenceFeature {
+    pub const ENGLISH: &str = "The running daemon does not support --inference-mode. Update or restart cmux, then try again.";
+    pub const JAPANESE: &str = "実行中のデーモンは --inference-mode に対応していません。cmux を更新または再起動してから、もう一度お試しください。";
+
+    pub(crate) fn message(self) -> &'static str {
+        if crate::sender_env::japanese(crate::tool_env::var) {
+            Self::JAPANESE
+        } else {
+            Self::ENGLISH
+        }
+    }
+}
+
 /// Refuse an explicit inference route when the connected daemon predates the
 /// `inferenceMode` field. Older daemons ignore unknown metadata, so sending the
 /// request would silently fall back to their default route.
 pub fn require_inference_feature(
     requested: bool,
     daemon_supports: bool,
-) -> Result<(), &'static str> {
+) -> Result<(), MissingInferenceFeature> {
     if requested && !daemon_supports {
-        return Err(
-            "the running acpmux daemon is older than this CLI and cannot carry --inference-mode; update or restart cmux before starting this chat",
-        );
+        return Err(MissingInferenceFeature);
     }
     Ok(())
 }

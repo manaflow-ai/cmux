@@ -27,7 +27,7 @@ pub(super) fn require_inference_feature(meta: &Value, daemon_supports: bool) -> 
     let requested =
         meta.get(acpmux::cli::command_new::INFERENCE_FEATURE).is_some_and(|value| !value.is_null());
     acpmux::cli::command_new::require_inference_feature(requested, daemon_supports)
-        .map_err(str::to_owned)
+        .map_err(|_| crate::localization::catalog().chat_inference.old_daemon.to_owned())
 }
 
 /// Starts a chat in `cwd` with `meta` as its `_meta.acpmux`; the

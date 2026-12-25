@@ -704,7 +704,8 @@ pub(in crate::cli) fn new(
     let meta = session_meta(chat, &place.key);
     let created =
         chat::acp::new_session(cwd.as_deref(), Value::Object(meta), socket).map_err(|error| {
-            not_run("chat.create_failed", format!("cannot start the chat: {error}"))
+            let messages = &crate::localization::catalog().chat_inference;
+            not_run("chat.create_failed", messages.create_failed.replace("{error}", &error))
         })?;
     let session = created["sessionId"].as_str().unwrap_or_default().to_owned();
     if session.is_empty() {

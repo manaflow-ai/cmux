@@ -172,12 +172,11 @@ fn particle_chat_starts_carry_the_mode_or_refuse_an_older_daemon() {
     fake_app_with_acpmux(&app, Some(agent), None);
     let (send, received) = mpsc::channel();
     std::thread::spawn(move || {
-        // One old daemon, then each of three modes on each of two harnesses.
-        for (index, stream) in listener.incoming().take(7).enumerate() {
+        // The old daemon in each language, then three modes on each of two harnesses.
+        for (index, stream) in listener.incoming().take(8).enumerate() {
             let mut stream = stream.unwrap();
             let mut requests = Vec::new();
-            // The first connection represents a daemon before the feature was introduced.
-            let features = if index == 0 { vec![] } else { vec!["inferenceMode"] };
+            let features = if index < 2 { vec![] } else { vec!["inferenceMode"] };
             for line in BufReader::new(stream.try_clone().unwrap()).lines() {
                 let q: Value = serde_json::from_str(&line.unwrap()).unwrap();
                 let result = match q["method"].as_str() {
@@ -196,10 +195,11 @@ fn particle_chat_starts_carry_the_mode_or_refuse_an_older_daemon() {
             }
         }
     });
-    let launch = |harness: &str, model: &str, mode: &str| {
+    let launch = |harness: &str, model: &str, mode: &str, locale: &str| {
         let result = Command::new(bin())
             .env_clear()
             .env("HOME", root.path())
+            .env("LC_ALL", locale)
             .arg("--app-socket")
             .arg(&app)
             .args(["--json", "chat", "--on", "here", "--harness", harness])
@@ -209,14 +209,26 @@ fn particle_chat_starts_carry_the_mode_or_refuse_an_older_daemon() {
         let requests = received.recv_timeout(Duration::from_secs(5)).unwrap();
         (result, requests)
     };
-    let (refused, requests) = launch("cmux", "particle-ai/particle-1", "zdr");
-    assert!(!refused.status.success(), "{refused:?}");
-    assert!(requests.is_empty(), "a daemon that might ignore ZDR got {requests:?}");
+    for (locale, prefix, recovery) in [
+        ("C", "Could not start the chat.", "Update or restart cmux"),
+        ("ja_JP.UTF-8", "チャットを開始できませんでした。", "cmux を更新または再起動"),
+    ] {
+        let (refused, requests) = launch("cmux", "particle-ai/particle-1", "zdr", locale);
+        assert!(!refused.status.success(), "{refused:?}");
+        assert!(requests.is_empty(), "a daemon that might ignore ZDR got {requests:?}");
+        let bytes = if refused.stdout.is_empty() { &refused.stderr } else { &refused.stdout };
+        let reply: Value = serde_json::from_slice(bytes).unwrap();
+        let error = error_of(&reply);
+        assert_eq!(error["code"], "chat.create_failed", "{reply}");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.starts_with(prefix), "{message}");
+        assert!(message.contains("--inference-mode") && message.contains(recovery), "{message}");
+    }
     for (harness, model) in
         [("cmux", "particle-ai/particle-1"), ("cloud-v2", "claude/particle-ai/particle-1")]
     {
         for mode in ["free", "free_zdr", "zdr"] {
-            let (result, requests) = launch(harness, model, mode);
+            let (result, requests) = launch(harness, model, mode, "C");
             assert!(result.status.success(), "{result:?}");
             assert_eq!(requests.len(), 1);
             let meta = &requests[0];
