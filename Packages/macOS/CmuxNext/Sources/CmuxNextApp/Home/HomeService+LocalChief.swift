@@ -6,7 +6,7 @@ import Foundation
 import os
 
 /// New Chief on this Mac's Chief owner (UniiChat, Codex and Muse, ``ChiefBackend/createsOnThisMac``;
-/// Claude when the person picks "Make it on this Mac")
+/// Claude when the person picks Runs On "This Mac")
 /// and the engines the Home list's Chief rows show as badges.
 extension HomeService {
     /// Opens the person's direct message with each of this Mac's Chiefs that has none, so a Chief

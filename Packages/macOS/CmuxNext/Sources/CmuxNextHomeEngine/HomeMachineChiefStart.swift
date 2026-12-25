@@ -3,7 +3,7 @@ public import CmuxNextCloud
 public import CmuxNextDaemon
 public import CmuxNextHomeModel
 
-/// New Chief's "On its own Cloud machine" (``HomeNewChiefSheet/onCreateOnMachine``): a Chief on a Cloud machine of its
+/// New Chief's Runs On "Its Own Cloud Machine" (``HomeNewChiefSheet/onCreateOnMachine``): a Chief on a Cloud machine of its
 /// own, which the Rust `machine.chief_start` makes, pairs, keeps from idle-pausing and starts the host on
 /// (``CloudCLICall/startChiefOnMachine(key:name:signedIn:socket:)``). The hosted Chief path is untouched.
 @MainActor

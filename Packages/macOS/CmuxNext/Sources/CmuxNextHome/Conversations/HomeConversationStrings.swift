@@ -238,11 +238,22 @@ enum HomeConversationStrings {
                defaultValue: "A Chief is an agent with its own conversation and memory. Chiefs are optional.", bundle: .localizedModule)
     }
     static var chiefName: String { String(localized: "home.chief.new.name", defaultValue: "Name", bundle: .localizedModule) }
+    /// The Name field's placeholder in New Chief (its row's label says Name).
+    static var chiefNamePlaceholder: String {
+        String(localized: "home.chief.new.namePlaceholder", defaultValue: "Give it a name", bundle: .localizedModule)
+    }
     static var chiefCreate: String { String(localized: "home.chief.new.create", defaultValue: "Create", bundle: .localizedModule) }
     static var chiefBackend: String { String(localized: "home.chief.new.backend", defaultValue: "Backend", bundle: .localizedModule) }
-    static var chiefOwnMachine: String { String(localized: "home.chief.new.ownMachine", defaultValue: "On its own Cloud machine", bundle: .localizedModule) }
-    /// New Chief's opt-in: a Claude Chief made on this Mac's Chief owner instead of the cloud `chief.create`.
-    static var chiefThisMac: String { String(localized: "home.chief.new.thisMac", defaultValue: "Make it on this Mac", bundle: .localizedModule) }
+    /// New Chief's Runs On row: where a cloud engine's Chief runs.
+    static var chiefPlace: String { String(localized: "home.chief.new.place", defaultValue: "Runs On", bundle: .localizedModule) }
+    /// Runs On's default: cmux's hosted Cloud (the cloud `chief.create`).
+    static var chiefPlaceCloud: String { String(localized: "home.chief.new.place.cloud", defaultValue: "Hosted by cmux", bundle: .localizedModule) }
+    /// Runs On: a Cloud machine of the Chief's own.
+    static var chiefPlaceOwnMachine: String {
+        String(localized: "home.chief.new.place.ownMachine", defaultValue: "Its Own Cloud Machine", bundle: .localizedModule)
+    }
+    /// Runs On: this Mac's Chief owner instead of the cloud `chief.create`.
+    static var chiefPlaceThisMac: String { String(localized: "home.chief.new.place.thisMac", defaultValue: "This Mac", bundle: .localizedModule) }
 
     // MARK: Sidebar previews
 
