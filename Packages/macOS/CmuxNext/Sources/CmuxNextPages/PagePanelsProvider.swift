@@ -1,5 +1,6 @@
 /// Constants shared by app-panel providers and pages (e.g. `CmuxNextAgentPane` and `CmuxNextApps`).
-public enum PagePanelsConstants {
+public struct PagePanelsConstants {
+    public init() {}
     public nonisolated static let namespace = "cmux.apps.panels."
     public nonisolated static let bundlePrefix = "__appbundle"
     public nonisolated static let customizeNamespace = "cmux.customize."
