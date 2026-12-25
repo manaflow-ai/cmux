@@ -337,41 +337,89 @@ describe("Wave 37 120Hz perf, CPU & RAM regressions", () => {
     }
   });
 
-  test("agentAvatar and chiefFace bound retained base64 caches while keeping drawn sessions pinned", async () => {
-    const { MAX_AVATARS, drawAgentAvatar, hasAgentAvatar, loadAgentAvatar, setAgentAvatarHost } =
+  test("agentAvatar and chiefFace bound retained base64 caches, protect drawn entries, and reject stale replies", async () => {
+    const { MAX_AVATARS, drawAgentAvatar, hasAgentAvatar, loadAgentAvatar, removeAgentAvatar, setAgentAvatarHost } =
       await import("../src/agent-session/acpmux/agentAvatar");
-    const { MAX_CHIEF_FACES, loadChiefFace, setChiefFaceHost } = await import("../src/agent-session/acpmux/chiefFace");
+    const { MAX_CHIEF_FACES, loadChiefFace, setChiefFaceHost, useChiefFace } =
+      await import("../src/agent-session/acpmux/chiefFace");
 
     try {
-      // 1. agentAvatar LRU cap + pinned drawn session protection
+      // 1. agentAvatar LRU cap + pinned drawn session protection + trim on release
       setAgentAvatarHost(async () => ({ src: "data:image/png;base64,AAAA" }));
-      const unpin = drawAgentAvatar("pinned-session");
-      await loadAgentAvatar("pinned-session");
-      for (let i = 0; i < MAX_AVATARS + 20; i += 1) {
-        await loadAgentAvatar(`sess-${i}`);
+      const unpins: Array<() => void> = [];
+      for (let i = 0; i < MAX_AVATARS + 5; i += 1) {
+        unpins.push(drawAgentAvatar(`pinned-${i}`));
+        await loadAgentAvatar(`pinned-${i}`);
       }
-      // Pinned session must survive eviction even though it was oldest.
-      expect(hasAgentAvatar("pinned-session")).toBe(true);
-      // Oldest non-drawn session was evicted to stay within MAX_AVATARS.
-      expect(hasAgentAvatar("sess-0")).toBe(false);
-      // Most recent session is retained.
-      expect(hasAgentAvatar(`sess-${MAX_AVATARS + 19}`)).toBe(true);
-      unpin();
+      expect(hasAgentAvatar("pinned-0")).toBe(true);
+      expect(hasAgentAvatar(`pinned-${MAX_AVATARS + 4}`)).toBe(true);
+      // Releasing the first 5 pinned sessions trims the cache back down to MAX_AVATARS immediately.
+      for (let i = 0; i < 5; i += 1) unpins[i]!();
+      expect(hasAgentAvatar("pinned-0")).toBe(false);
+      expect(hasAgentAvatar("pinned-4")).toBe(false);
+      expect(hasAgentAvatar("pinned-5")).toBe(true);
+      for (let i = 5; i < unpins.length; i += 1) unpins[i]!();
 
-      // 2. chiefFace LRU cap
+      // 2. Superseded in-flight avatar reply never resurrects an old picture even after an eviction wave
+      let resolveStale!: (value: unknown) => void;
+      const stalePromise = new Promise((resolve) => {
+        resolveStale = resolve;
+      });
+      let firstSlowRead = true;
+      setAgentAvatarHost(async (method, params) => {
+        if (method === "agent.avatar" && params.sessionId === "race-sess" && firstSlowRead) {
+          firstSlowRead = false;
+          return stalePromise;
+        }
+        if (method === "agent.avatar.remove") return {};
+        if (method === "agent.avatar" && params.sessionId === "race-sess") return { src: null };
+        return { src: "data:image/png;base64,CCCC" };
+      });
+      const slow = loadAgentAvatar("race-sess");
+      await removeAgentAvatar("race-sess");
+      for (let i = 0; i < MAX_AVATARS + 10; i += 1) {
+        await loadAgentAvatar(`evict-${i}`);
+      }
+      resolveStale({ src: "data:image/png;base64,STALE" });
+      await slow;
+      expect(hasAgentAvatar("race-sess")).toBe(false);
+
+      // 3. Mounted useChiefFace stays pinned across > MAX_CHIEF_FACES loads and trims when unmounted
       let chiefCalls = 0;
       setChiefFaceHost(async (_m, params) => {
         chiefCalls += 1;
         return { name: `Chief ${String(params.chief)}`, src: "data:image/png;base64,BBBB" };
       });
-      for (let i = 0; i < MAX_CHIEF_FACES + 15; i += 1) {
-        await loadChiefFace(`chief-${i}`);
+      function ChiefBadge({ id }: { id: string }) {
+        const value = useChiefFace(id);
+        return createElement("span", { "data-chief": id }, value?.name ?? "none");
       }
-      expect(chiefCalls).toBe(MAX_CHIEF_FACES + 15);
-      // Reloading evicted chief-0 hits the host again.
+      const host = win.document.getElementById("root")!;
+      activeRoot = createRoot(host);
+      await act(async () => {
+        activeRoot!.render(createElement(ChiefBadge, { id: "chief-mounted" }));
+      });
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+      expect(host.textContent).toBe("Chief chief-mounted");
+
+      for (let i = 0; i < MAX_CHIEF_FACES + 15; i += 1) {
+        await act(async () => {
+          await loadChiefFace(`chief-${i}`);
+        });
+      }
+      // Mounted Chief must keep its displayed name & picture even after > MAX_CHIEF_FACES other loads.
+      expect(host.textContent).toBe("Chief chief-mounted");
+
+      // Unmounting releases the pin and trims the cache cleanly.
+      act(() => {
+        activeRoot!.unmount();
+      });
+      activeRoot = undefined;
+      expect(chiefCalls).toBe(MAX_CHIEF_FACES + 16);
+      // Evicted chief-0 hits the host again on loadChiefFace.
       const face0 = await loadChiefFace("chief-0");
       expect(face0?.name).toBe("Chief chief-0");
-      expect(chiefCalls).toBe(MAX_CHIEF_FACES + 16);
+      expect(chiefCalls).toBe(MAX_CHIEF_FACES + 17);
     } finally {
       setAgentAvatarHost(undefined);
       setChiefFaceHost(undefined);
