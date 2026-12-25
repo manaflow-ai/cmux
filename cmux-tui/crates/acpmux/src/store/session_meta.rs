@@ -2,6 +2,7 @@
 
 use super::*;
 
+#[path = "tool_inventory.rs"]
 mod tool_inventory;
 pub use tool_inventory::{ToolInventory, ToolRow};
 
