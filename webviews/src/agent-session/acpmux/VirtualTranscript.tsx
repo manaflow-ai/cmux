@@ -8247,6 +8247,7 @@ function TranscriptView({
     working,
     onJumpLatest,
     needsYou,
+    unreadCount: sinceMessages,
   });
 }
 

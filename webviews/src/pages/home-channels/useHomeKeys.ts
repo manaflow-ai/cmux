@@ -10,6 +10,8 @@ import { useEffect, useEffectEvent } from "react";
 export interface HomeKeyActions {
   openPalette(): void;
   move(delta: 1 | -1, unreadOnly: boolean): void;
+  /** Jump the open timeline to its newest message. */
+  jumpLatest?(): void;
   /** `inField`: the key came from a text field (going back would drop what is typed). */
   escape(inField: boolean): boolean;
   /** Cmd-[: back to the list on the narrow page (false: nothing to go back to). */
@@ -35,7 +37,14 @@ export function useHomeKeys(actions: HomeKeyActions): void {
       return;
     const key = event.key.toLowerCase();
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
-    if (key === "k" && event.metaKey && !event.shiftKey && !event.altKey) actions.openPalette();
+    if (
+      actions.jumpLatest &&
+      !editable(event.target) &&
+      ((key === "end" && plain) ||
+        (key === "arrowdown" && event.metaKey && !event.shiftKey && !event.altKey && !event.ctrlKey))
+    )
+      actions.jumpLatest();
+    else if (key === "k" && event.metaKey && !event.shiftKey && !event.altKey) actions.openPalette();
     else if (event.altKey && !event.metaKey && (key === "arrowup" || key === "arrowdown"))
       actions.move(key === "arrowdown" ? 1 : -1, event.shiftKey);
     else if (

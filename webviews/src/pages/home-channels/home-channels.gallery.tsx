@@ -69,6 +69,8 @@ type Props = {
   sendLater?: SendLaterStyle;
   /** The Chief DM has two scheduled messages of mine, one the owner could not send. */
   scheduled?: boolean;
+  /** `window.cmuxGalleryHomeArrive(text)` posts a Chief message in the selected conversation. */
+  arrivals?: boolean;
 };
 
 /** The app's side of the page bridge, in the gallery frame. The page's own calls and subscribes
@@ -121,7 +123,11 @@ class GalleryBridgeHost {
   }
 }
 
-type GalleryHostWindow = Window & { cmuxGalleryHost?: GalleryBridgeHost };
+type GalleryHostWindow = Window & {
+  cmuxGalleryHost?: GalleryBridgeHost;
+  /** Chief posts a message in the open conversation (variant `chat-navigation`). */
+  cmuxGalleryHomeArrive?: (body: string) => void;
+};
 
 function HomeChannelsGallery({
   select,
@@ -147,6 +153,7 @@ function HomeChannelsGallery({
   cloudError,
   sendLater,
   scheduled = false,
+  arrivals = false,
 }: Props) {
   const [store] = useState(() => {
     // Every variant starts at the ladder's default: a level another variant picked stays in its own.
@@ -170,6 +177,8 @@ function HomeChannelsGallery({
       (window as GalleryHostWindow).cmuxGalleryHost = bridge;
       host = bridge.client;
     }
+    if (provider && arrivals && select)
+      (window as GalleryHostWindow).cmuxGalleryHomeArrive = (body) => provider.arrive(select, body);
     const created = new HomeChannelsStore(provider, undefined, host);
     // The gallery owns its window hash: the page never writes it here.
     created.routed = false;
@@ -1138,6 +1147,10 @@ export default componentEntry<Props>({
             ).length === 1,
         );
       },
+    },
+    "chat-navigation": {
+      note: "Home chat navigation: the shown scrollbar remains available, scrolling up reveals Jump to latest, and End returns to the newest message.",
+      props: { select: "c-chief", pane: "conversation", arrivals: true },
     },
   },
 });
