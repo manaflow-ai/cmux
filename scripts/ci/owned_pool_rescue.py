@@ -37,11 +37,11 @@ or refused there has its failed and cancelled jobs re-run on attempt 3, which
 always takes Blacksmith.
 
 An owned runner can also refuse a job it was handed: glaeda's job-started
-hook exits 1 when the host is busy (its lock is held), and the job fails
-within seconds, before any step of the workflow succeeds. GitHub does not
-retry it, so the pull request would stay red until someone re-ran it. A job
-on the persistent pool that failed within REFUSAL_SECONDS of starting, with
-its runner setup step failed or no workflow step succeeded, counts as refused
+hook exits 1 when the host is busy (its lock is held, or its memory stayed
+short for up to 30 minutes), and the job fails before any step of the workflow
+succeeds. GitHub does not retry it, so the pull request would stay red until
+someone re-ran it. A job on the persistent pool whose runner setup step failed,
+or that failed within REFUSAL_SECONDS with no workflow step succeeded, counts as refused
 (compile admission's `always()` metrics steps still succeed after a refusal).
 A failed job that ran no step at all counts too, whatever its length: GitHub
 fails a job whose runner went away only after 10 minutes ("The self-hosted
@@ -509,9 +509,10 @@ JOB_TIMEOUT_SECONDS = E2E_WATCH_LIMIT_SECONDS + RESCUE_GRACE_SECONDS + JOB_TIMEO
 RERUN_MARGIN_SECONDS = 60
 # A refused job fails within the runner's setup; a real failure of the first
 # step after checkout takes longer than this, and one that does not is cheap to
-# retry. glaeda's hook once waited up to 240 s inside that setup for the mini's
-# capacity before refusing; it now waits with no limit (SETUP_WAIT_SECONDS
-# covers that), so a refusal is the hook's other checks, which answer at once.
+# retry. This bounds only a job judged by its later steps: a failed setup step is
+# a refusal however long it took (refused()), because since 2026-12-15 the hook
+# holds a job for memory 10 to 30 minutes and then refuses it, for this rescue
+# to place it on another Mac.
 REFUSAL_SECONDS = 360
 # The last attempt of the bot's own re-runs that may run on an owned pool
 # (pr_runner_pool.LAST_OWNED_ATTEMPT): attempt 2 is placed like attempt 1. A
@@ -729,13 +730,15 @@ def refused(job: Mapping[str, Any]) -> bool:
     if any(step.get("name") in XCODE_SELECTION_STEPS and step.get("conclusion") == "failure"
            for step in steps):
         return True
+    # The hook runs inside the runner's own setup, so a failed setup step is a
+    # refusal even when the job's `always()` steps still ran and succeeded, and
+    # whatever its length: no code of the workflow ran before it (run
+    # 51843159320, refused for memory after 40 minutes, had no second try).
+    if any(step.get("name") in SETUP_STEPS and step.get("conclusion") == "failure" for step in steps):
+        return True
     started, completed = parse_time(job.get("started_at")), parse_time(job.get("completed_at"))
     if started is None or completed is None or (completed - started).total_seconds() > REFUSAL_SECONDS:
         return False
-    # The hook runs inside the runner's own setup, so a failed setup step is a
-    # refusal even when the job's `always()` steps still ran and succeeded.
-    if any(step.get("name") in SETUP_STEPS and step.get("conclusion") == "failure" for step in steps):
-        return True
     return not any(step.get("conclusion") == "success" and step.get("name") not in SETUP_STEPS
                    for step in steps)
 
