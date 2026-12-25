@@ -16,6 +16,12 @@ import Foundation
 /// (`PreferredEditorService`), the single decision point for "open this file
 /// for the user": the preferred editor when configured, the system default
 /// otherwise. Non-file URLs go through `externalOpen` (the system browser).
+///
+/// Opens that leave cmux (Finder, an editor, another app) run through
+/// `deferOperation`. Ghostty calls the open-URL action while it holds the
+/// surface lock, and a Finder reveal spins a nested event loop: running it
+/// inside the callback lets queued main-actor work call back into Ghostty and
+/// wait on that lock forever.
 @MainActor
 struct TerminalLinkOpenCoordinator {
     private let defaults: UserDefaults
@@ -25,31 +31,51 @@ struct TerminalLinkOpenCoordinator {
     private let fileOpen: any FileOpening
     private let recordsDiagnostics: Bool
     private let deferOperation: @MainActor (@escaping @MainActor @Sendable () -> Void) -> Void
+    private let defersOutsideOpens: Bool
 
     /// Creates a coordinator using the supplied routing collaborators.
     ///
     /// The production preferred-editor service is created at the point of
     /// opening so it always reads the current editor setting.
+    ///
+    /// - Parameter reportsOutsideOpenResult: Opens outside cmux run inline so
+    ///   ``open(_:)`` returns whether they succeeded. Only for callers that are
+    ///   not inside a Ghostty callback and must report a real result.
     init(
         defaults: UserDefaults = .standard,
         containerResolver: (@MainActor (UUID?, UUID?) -> (any TerminalLinkOpenContainer)?)? = nil,
         externalOpen: @escaping @MainActor @Sendable (URL) -> Bool = { NSWorkspace.shared.open($0) },
         fileOpen: (any FileOpening)? = nil,
         recordsDiagnostics: Bool = true,
+        reportsOutsideOpenResult: Bool = false,
         deferOperation: @escaping @MainActor (@escaping @MainActor @Sendable () -> Void) -> Void = { operation in
             Task { @MainActor in operation() }
         }
     ) {
+        let fileOpen = fileOpen ?? PreferredEditorService(defaults: defaults)
+        let outsideOpen: @MainActor @Sendable (URL) -> Bool
+        if reportsOutsideOpenResult {
+            outsideOpen = externalOpen
+            self.fileOpen = fileOpen
+        } else {
+            outsideOpen = { url in
+                deferOperation {
+                    if !externalOpen(url) { NSSound.beep() }
+                }
+                return true
+            }
+            self.fileOpen = DeferredFileOpening(base: fileOpen, deferOperation: deferOperation)
+        }
         self.defaults = defaults
         self.recordsDiagnostics = recordsDiagnostics
         self.externalNavigationHandler = BrowserExternalNavigationHandler(
             defaults: defaults,
-            openURL: externalOpen
+            openURL: outsideOpen
         )
         self.containerResolver = containerResolver ?? Self.resolveContainer
-        self.externalOpen = externalOpen
-        self.fileOpen = fileOpen ?? PreferredEditorService(defaults: defaults)
+        self.externalOpen = outsideOpen
         self.deferOperation = deferOperation
+        self.defersOutsideOpens = !reportsOutsideOpenResult
     }
 
     /// Opens a terminal link according to the source terminal and URL policy.
@@ -99,17 +125,19 @@ struct TerminalLinkOpenCoordinator {
                     "link.openURL resolvedAsFileLocation=\(reference.path):\(line)" +
                     (reference.column.map { ":\($0)" } ?? "")
                 )
-                PreferredEditorService(defaults: defaults).open(
-                    URL(fileURLWithPath: reference.path),
-                    line: reference.line,
-                    column: reference.column
-                )
+                let editor = PreferredEditorService(defaults: defaults)
+                let fileURL = URL(fileURLWithPath: reference.path)
+                let column = reference.column
+                performOutsideOpen {
+                    editor.open(fileURL, line: line, column: column)
+                }
                 return true
             }
 
             if reference.line == nil, TerminalFolderOpener.isFolder(reference.path) {
                 log("link.openURL resolvedAsFolder=\(reference.path)")
-                TerminalFolderOpener.open(reference.path)
+                let path = reference.path
+                performOutsideOpen { TerminalFolderOpener.open(path) }
                 return true
             }
 
@@ -387,6 +415,14 @@ struct TerminalLinkOpenCoordinator {
         return externalOpen(url)
     }
 
+    private func performOutsideOpen(_ operation: @escaping @MainActor @Sendable () -> Void) {
+        if defersOutsideOpens {
+            deferOperation(operation)
+        } else {
+            operation()
+        }
+    }
+
     /// Returns whether a raw link is an explicit local `file` URL.
     private func isExplicitFileURL(_ rawValue: String) -> Bool {
         URL(string: rawValue)?.scheme?.caseInsensitiveCompare("file") == .orderedSame
@@ -411,5 +447,14 @@ struct TerminalLinkOpenCoordinator {
         #if DEBUG
         if recordsDiagnostics { cmuxDebugLog(message()) }
         #endif
+    }
+}
+
+private struct DeferredFileOpening: FileOpening {
+    let base: any FileOpening
+    let deferOperation: @MainActor (@escaping @MainActor @Sendable () -> Void) -> Void
+
+    func open(_ url: URL) {
+        deferOperation { base.open(url) }
     }
 }
