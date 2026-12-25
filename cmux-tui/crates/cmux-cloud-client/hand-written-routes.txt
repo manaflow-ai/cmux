@@ -9,8 +9,6 @@ cmux-host/src/cloud/client.rs /v1/auth/challenge
 cmux-host/src/cloud/client.rs /v1/auth/token
 cmux-server/src/pairing/confirmation.rs /v1/auth/challenge
 cmux-server/src/pairing/confirmation.rs /v1/auth/token
-cmux-tui-cloud-conversations/src/environments.rs /v1/cloud-environments
-cmux-tui-cloud-conversations/src/environments.rs /v1/cloud-environments/{id}
 cmux-tui/src/cli/machine_join.rs /v1/machines/credentials
 cmux-tui/src/cli/machine_join.rs /v1/machines/credentials/{machine_id}/{action}
 cmux-tui/src/cli/machine_join.rs /v1/machines/join-tokens
@@ -18,3 +16,13 @@ cmux-tui/src/cli/machine_join/vault.rs /v1/machines/{}/vault
 cmux-tui/src/link/start_chat_cli.rs /v1/workspaces/{}/machine
 cmux-tui/src/link/start_chat_cli/reservations.rs /v1/machines/reservations
 cmux-tui/src/link/start_chat_cli/reservations.rs /v1/machines/reservations/{}
+# Written later, while no CI step ran this test (found 2026-12-25). They move onto the client too.
+acpmux/src/mesh_http.rs /v1/machines/credentials/self
+cmux-cloud-config/src/install_auth.rs /v1/auth/challenge
+cmux-cloud-config/src/install_auth.rs /v1/auth/token
+cmux-server/src/pairing/unpair.rs /v1/auth/challenge
+cmux-tui/src/cli/automation_webhook.rs /v1/machines/{}/fork
+cmux-tui/src/cli/automation_webhook.rs /v1/workspaces/{}/machine/import
+cmux-tui/src/cli/runnable_link.rs /v1/machines/{machine}
+# cmux-cloud-api/src/chat_secrets.rs sends by itself for good: the secrets are wiped from memory after sending.
+# Its method and path come from cmux_cloud_routes, so it has no literal to list here.

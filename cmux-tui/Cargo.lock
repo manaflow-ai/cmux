@@ -1880,6 +1880,7 @@ dependencies = [
  "cmux-build-space",
  "cmux-cloud-client",
  "cmux-cloud-machine",
+ "cmux-cloud-routes",
  "cmux-egress",
  "cmux-json",
  "reqwest",
@@ -1980,6 +1981,13 @@ dependencies = [
  "serde",
  "serde_json",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "cmux-cloud-routes"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -2510,6 +2518,7 @@ dependencies = [
  "base64 0.22.1",
  "cmux-apps",
  "cmux-cloud-environment",
+ "cmux-cloud-routes",
  "cmux-cloud-start-core",
  "cmux-file-lock",
  "cmux-git-cache",
@@ -3959,6 +3968,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "cmux-cloud-environment",
+ "cmux-cloud-routes",
  "cmux-cloud-wire",
  "cmux-egress",
  "cmux-json",

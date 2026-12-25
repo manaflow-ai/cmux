@@ -20,6 +20,8 @@ test-support = []
 [dependencies]
 # Only allowlist checks/allow_named and environment host constants; no HTTP/WS stack.
 cmux-egress = { path = "../cmux-egress", default-features = false }
+# The platform's routes as its spec has them; the backend sends.
+cmux-cloud-routes.workspace = true
 cmux-cloud-environment = { path = "../cmux-cloud-environment", default-features = false }
 cmux-json.workspace = true
 cmux-relay-snapshot = { workspace = true, optional = true }
