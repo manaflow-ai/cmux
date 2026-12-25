@@ -241,7 +241,7 @@ extension AgentShareStrings {
 }
 
 /// The Invite People sheet's words (design chat-multiplayer.md 2), for the App's view.
-public extension AgentShareInviteSheetModel {
+public public extension AgentShareInviteSheetModel {
     var title: String {
         String(format: String(localized: "agentShare.sheet.title", defaultValue: "Invite People to “%@”", table: "AgentShare", bundle: .localizedModule), chat)
     }

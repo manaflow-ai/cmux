@@ -1,4 +1,4 @@
-public import AppKit
+public import AppKit; public import CmuxNextWakeups
 
 extension CEFTab: BrowserContentVisibilityReporting {
     /// The page window over this tab's content view, if the fork shows one

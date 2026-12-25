@@ -1,3 +1,4 @@
+@testable import CmuxNextProcessEnvironment
 @testable import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon

@@ -1,4 +1,4 @@
-import Foundation
+import Foundation; public import CmuxNextWakeups
 
 extension CEFEngine {
     /// Whether this build's Chromium can store imported passwords (fork API

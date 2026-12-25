@@ -1,4 +1,4 @@
-public import CmuxNextCompat
+public import CmuxNextCompat; public import CmuxNextWakeups
 public import Foundation
 
 /// Chromium storage paths, keyed by the daemon's profile id

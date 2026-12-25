@@ -1,4 +1,4 @@
-import CmuxNextBrowserCore
+import CmuxNextWakeups
 
 /// Lines about pages' pictures in the app's input journal, in bench and Debug builds; a Release build writes none.
 ///

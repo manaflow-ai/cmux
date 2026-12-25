@@ -1,6 +1,6 @@
+public import CmuxNextWakeups
 public import AppKit
 public import CmuxNextDesign
-public import CmuxNextBrowserCore
 import Foundation
 import WebKit
 

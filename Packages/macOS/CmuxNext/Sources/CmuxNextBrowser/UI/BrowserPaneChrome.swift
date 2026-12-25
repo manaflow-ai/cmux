@@ -1,4 +1,4 @@
-public import CmuxNextBrowserCore
+public import CmuxNextBrowserCore; public import CmuxNextWakeups
 public import AppKit
 
 /// One browser chrome per pane (#32909 step B, Chrome's model: one `BrowserView` and toolbar per window, the tab's

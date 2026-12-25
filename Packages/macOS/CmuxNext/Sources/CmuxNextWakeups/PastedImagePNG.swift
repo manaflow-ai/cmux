@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextWakeups
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers

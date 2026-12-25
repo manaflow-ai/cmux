@@ -1,4 +1,4 @@
-public import CmuxNextBrowserCore
+public import CmuxNextBrowserCore; public import CmuxNextWakeups
 
 /// A browser tab that reports media, and how Now Playing picks among them:
 /// macOS Now Playing (`BrowserNowPlaying`) and the sidebar's card

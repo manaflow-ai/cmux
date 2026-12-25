@@ -10,24 +10,9 @@ import CmuxNextWakeups
 /// its own: it reads the chat's shares again after each change, its own or the daemon's
 /// (`agent-session-share-changed`: a join, a departure, an expiry), while it is open.
 @MainActor @Observable
-public final class AgentShareInviteSheetModel {
+public final class AgentShareInviteSheetModel: AgentShareInviteSheetModeling {
     /// One invited account.
-    public struct Row: Hashable, Identifiable, Sendable {
-        /// Trimmed and lowercased by the daemon.
-        public var account: String
-        /// `view`, `talk` or `drive`.
-        public var role: String
-        /// A device of the account is in the chat now.
-        public var joined: Bool
-
-        public var id: String { account }
-
-        public init(account: String, role: String, joined: Bool) {
-            self.account = account
-            self.role = role
-            self.joined = joined
-        }
-    }
+    public typealias Row = AgentShareInviteRow
 
     /// The daemon work behind the sheet.
     public struct Work {

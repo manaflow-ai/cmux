@@ -1,5 +1,5 @@
+public import CmuxNextWakeups
 public import AppKit
-public import CmuxNextBrowserCore
 public import CmuxNextSettings
 
 /// The browser chrome's React surfaces (``BrowserChromeWebContent``): a transparent WebKit page

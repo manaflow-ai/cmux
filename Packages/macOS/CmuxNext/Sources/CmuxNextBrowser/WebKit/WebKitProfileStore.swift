@@ -1,4 +1,4 @@
-public import Foundation
+public import Foundation; public import CmuxNextWakeups
 public import WebKit
 import Network
 
