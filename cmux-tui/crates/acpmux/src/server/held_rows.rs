@@ -95,9 +95,9 @@ pub(super) fn flush_sharing(
 ) -> Option<Arc<Value>> {
     let held = conn.held_rows.take();
     let mut shared = None;
-    let mut built: Option<(&str, Arc<Value>)> = None;
+    let mut built: Option<(&str, Arc<Value>, Option<&crate::hub::SharedRow>)> = None;
     for row in &held {
-        if built.as_ref().is_none_or(|(id, _)| *id != row.session_id) {
+        if built.as_ref().is_none_or(|(id, _, _)| *id != row.session_id) {
             let lean = conn.omit_time_breakdown.load(Ordering::SeqCst)
                 || super::omits_time_breakdown(conn, &row.session_id);
             let build = |seq: u64| {
@@ -108,21 +108,33 @@ pub(super) fn flush_sharing(
                 }
                 Some(summary)
             };
-            let summary = match ev {
+            let (summary, cell) = match ev {
                 Some(ev) if ev.remote.is_none() && ev.session_id == row.session_id => {
-                    let summary = ev.row.cells[if lean { 2 } else { 1 }]
-                        .get_or_build(|| build(ev.record.seq));
+                    let cell = &ev.row.cells[if lean { 2 } else { 1 }];
+                    let summary = cell.get_or_build(|| build(ev.record.seq));
                     shared.clone_from(&summary);
-                    summary
+                    (summary, Some(cell))
                 }
-                _ => build(row.seq).map(Arc::new),
+                _ => (build(row.seq).map(Arc::new), None),
             };
             let Some(summary) = summary else { continue };
-            built = Some((&row.session_id, summary));
+            built = Some((&row.session_id, summary, cell));
         }
-        let Some((_, summary)) = &built else { continue };
+        let Some((_, summary, cell)) = &built else { continue };
         let notice = json!({"sessionId": row.session_id, "kind": row.kind, "recordKind": row.kind, "seq": row.seq, "listSeq": row.list_seq});
-        if session_patch::send_row(conn, &row.session_id, true, true, summary, notice) {
+        let sent = match cell {
+            Some(cell) => session_patch::send_row_with_shape(
+                conn,
+                &row.session_id,
+                true,
+                true,
+                summary,
+                || cell.shape_for(summary),
+                notice,
+            ),
+            None => session_patch::send_row(conn, &row.session_id, true, true, summary, notice),
+        };
+        if sent {
             continue;
         }
         conn.send_row(
