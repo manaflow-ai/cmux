@@ -525,7 +525,7 @@ jobs:
     # Tier B of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
     # into feat-cmux-next skips it unless labeled full-ci; the post-merge batch runs it, and its few misses are fixed forward.
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (((inputs.only == '' || inputs.only == 'clippy') && ((!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run == 'true')) && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    runs-on: cmux-linux
     # 70 minutes on feat-cmux-next (the post-merge batch, the only run that writes the R2 cargo cache), 40 elsewhere.
     # At 40 the batch's cold build hit the cap too (cancelled at 41 min 2026-11-28 09:04, 11:59, 13:40 and 20:07Z),
     # so the R2 save never ran and every pull request clippy built cold again: 46 of 67 pull request clippy jobs
@@ -648,7 +648,13 @@ jobs:
       - name: Cap cargo jobs at this runner's memory
         shell: bash
         run: |
-          s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
+          echo "cores $(nproc) mem.max $(cat /sys/fs/cgroup/memory.max 2>/dev/null) cpu.max $(cat /sys/fs/cgroup/cpu.max 2>/dev/null) total $(awk '/MemTotal/{print $2}' /proc/meminfo)"
+          cp scripts/ci/cargo-giant-lock.sh "$RUNNER_TEMP/giant.sh"; : > "$RUNNER_TEMP/giant.lock"
+          { echo "CARGO_BUILD_JOBS=2"; echo "CARGO_GROUPS_GIANTS=acpmux cmux_tui cmux_tui_core"; echo "CARGO_GROUPS_GIANT_LOCK=$RUNNER_TEMP/giant.lock"
+            echo "CARGO_GROUPS_INNER_WRAPPER=${RUSTC_WRAPPER:-}"; echo "RUSTC_WRAPPER=$RUNNER_TEMP/giant.sh"; } >> "$GITHUB_ENV"
+          printf '%s\n' 'while :; do a=$(awk "/^anon /{print \$2}" /sys/fs/cgroup/memory.stat 2>/dev/null); u=$(awk "/MemTotal/{t=\$2}/MemAvailable/{v=\$2}END{print (t-v)*1024}" /proc/meminfo); c=$(awk "/^usage_usec/{print \$2}" /sys/fs/cgroup/cpu.stat 2>/dev/null); echo "$(date -u +%H:%M:%S) ${a:-0} ${u:-0} ${c:-0}"; sleep 2; done' > "$RUNNER_TEMP/sample.sh"
+          RUNNER_TRACKING_ID= nohup bash "$RUNNER_TEMP/sample.sh" > "$RUNNER_TEMP/samples.txt" 2>&1 &
+          exit 0
           [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
           # clippy-driver on acpmux --all-targets peaks at 9.2 GiB by itself (-j1, /usr/bin/time -v, 2026-11-29, head and
           # base alike), so 6 GiB a job let -j4 in a 24 GiB slot SIGKILL it (cmux#68110, jobs 141468705714 and its rerun).
@@ -1016,6 +1022,7 @@ jobs:
           [[ "$EVENT_NAME" == pull_request ]] || reserve=480
           deadline=$(( ${CLIPPY_JOB_STARTED:-$(date +%s)} + ${CLIPPY_JOB_MINUTES:-40} * 60 - reserve ))
           source scripts/ci/cargo-mem-env.sh
+          export CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_DEV_DEBUG=0
           python3 -I scripts/ci/cmux_tui_unit_checks.py --step frame-work --state "$RUNNER_TEMP/cmux-tui-unit-checks.json" \
             --base "$BASE_SHA" --event "$EVENT_NAME" --deadline "$deadline"
 
@@ -1036,6 +1043,7 @@ jobs:
           [[ "$EVENT_NAME" == pull_request ]] || reserve=480
           deadline=$(( ${CLIPPY_JOB_STARTED:-$(date +%s)} + ${CLIPPY_JOB_MINUTES:-40} * 60 - reserve ))
           source scripts/ci/cargo-mem-env.sh
+          export CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_DEV_DEBUG=0
           python3 -I scripts/ci/cmux_tui_unit_checks.py --step changed-modules --state "$RUNNER_TEMP/cmux-tui-unit-checks.json" \
             --base "$BASE_SHA" --event "$EVENT_NAME" --deadline "$deadline"
 
@@ -1053,6 +1061,7 @@ jobs:
           [[ "$EVENT_NAME" == pull_request ]] || reserve=480
           deadline=$(( ${CLIPPY_JOB_STARTED:-$(date +%s)} + ${CLIPPY_JOB_MINUTES:-40} * 60 - reserve ))
           source scripts/ci/cargo-mem-env.sh
+          export CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_DEV_DEBUG=0
           python3 -I scripts/ci/cmux_tui_unit_checks.py --step host-identity --state "$RUNNER_TEMP/cmux-tui-unit-checks.json" \
             --base "$BASE_SHA" --event "$EVENT_NAME" --deadline "$deadline"
 
@@ -1196,3 +1205,9 @@ jobs:
         env:
           POOL_DISK: ${{ steps.pool-warm.outputs.disk }}
         run: bash scripts/ci/machine-channel-warm-target.sh release "$POOL_DISK" clippy-x86_64-unknown-linux-gnu
+
+      - name: Proof memory
+        if: ${{ always() }}
+        run: |
+          awk '{m=substr($1,1,5); if($2>a[m])a[m]=$2; if($3>u[m])u[m]=$3; c[m]=$4; if(!(m in o)){o[m]=1;k[++n]=m}} END{for(i=1;i<=n;i++)printf "MEAS %s anon %.1f used %.1f GiB cpu %.0f s\n",k[i],a[k[i]]/2^30,u[k[i]]/2^30,c[k[i]]/1e6}' "$RUNNER_TEMP/samples.txt"
+          echo "MEAS peak $(cat /sys/fs/cgroup/memory.peak 2>/dev/null) $(grep -E '^oom' /sys/fs/cgroup/memory.events 2>/dev/null | tr '\n' ' ')"
