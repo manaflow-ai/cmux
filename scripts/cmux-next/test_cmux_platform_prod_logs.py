@@ -189,6 +189,52 @@ class GuardTests(unittest.TestCase):
         for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM), "hunter2", "token=abc"):
             self.assertNotIn(leak, text)
 
+    def test_idle_kept_names_the_rule_and_the_maker_in_fixed_words(self):
+        def kept(**more):
+            row = {"msg": "cloud.idle.kept", "team": TEAM, "machine": VM, "why": "recent", "running_s": 90_000, **more}
+            log = logs.window_totals([event(row)], ["cloud.idle.kept"])[1][0]["log"]
+            return {k: log[k] for k in ("rule", "made", "window") if k in log}
+
+        self.assertEqual(kept(rule="owner_window", window_s=604_800, made="claimed_spare"),
+                         {"rule": "owner_window", "window": "gt24h", "made": "claimed_spare"})
+        self.assertEqual(kept(rule="owner_window", window_s=86_400, made="person")["window"], "le24h")
+        self.assertEqual(kept(rule="never", made="workflow"), {"rule": "never", "made": "workflow"})
+        self.assertEqual(kept(rule="Jane's", made=VM, window_s="1"), {"rule": "other", "made": "other"})
+        self.assertEqual(kept(), {})
+
+    def test_a_refused_create_leaves_as_fixed_words(self):
+        def refused(**row):
+            rows = logs.window_totals([event({"msg": "cloud.v2.create_refused", **row})], ["cloud.v2.create_refused"])[1]
+            return {k: v for k, v in rows[0]["log"].items() if k != "msg"}
+
+        self.assertEqual(refused(**{"for": "spare", "code": "cloud.quota.exceeded", "retryable": False}),
+                         {"for": "spare", "code": "cloud.quota.exceeded", "retryable": False})
+        self.assertEqual(refused(**{"for": "chat", "code": "platform.unreachable", "retryable": True})["for"], "chat")
+        self.assertEqual(refused(**{"for": VM, "code": "Jane's plan", "retryable": "no", "message": "for Jane"}),
+                         {"for": "other", "code": "other"})
+        self.assertEqual(logs.window_needle(["cloud.v2.create_refused"]), "cloud.v2.create_refused")
+
+    def test_window_counts_requests_by_route_and_status_with_no_id(self):
+        def req(status, route="/v1/cloud/machines/:/exec", ms=12, **more):
+            return event({"msg": "http.request", "method": "POST", "route": route, "status": status, "ms": ms, **more})
+
+        head, rows = logs.window_totals(
+            [req(404), req(404, ms=99), req(500, threw=True), req(200), req(204, route="/v1/me"), req(101),
+             req(403, route="/v1/cloud/machines/" + VM), req(401, route="/v1/a b"), req("x")], ["http.request"])
+        self.assertNotIn("logs_dropped_unlisted", head)
+        got = {json.dumps(r["log"], sort_keys=True): r["n"] for r in rows}
+        base = {"msg": "http.request", "refused": "yes", "method": "POST"}
+        want = [({**base, "http": "404", "route": "/v1/cloud/machines/:/exec"}, 2),
+                ({**base, "http": "500", "route": "/v1/cloud/machines/:/exec", "threw": True}, 1),
+                ({"msg": "http.request", "refused": "no"}, 3),
+                ({**base, "http": "403", "route": "other"}, 1),
+                ({**base, "http": "401", "route": "other"}, 1),
+                ({"msg": "http.request", "refused": "unknown"}, 1)]
+        self.assertEqual(got, {json.dumps(k, sort_keys=True): n for k, n in want})
+        self.assertNotIn(VM, json.dumps(rows))
+        # The one msg is asked of the query itself: every line of the Worker would fill the pages in three minutes.
+        self.assertEqual(logs.window_needle(["http.request"]), "http.request")
+
     def test_window_ranks_durable_object_cpu_by_rpc_method(self):
         # Staging CloudDO answered "Durable Object is overloaded" in drill windows (2026-11-28): the window sums
         # cpuTimeMs and wallTimeMs per shape and ranks the shapes in the header, so one read names the hot path.
