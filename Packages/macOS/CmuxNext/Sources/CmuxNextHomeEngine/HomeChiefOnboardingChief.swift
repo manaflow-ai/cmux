@@ -1,8 +1,9 @@
 public import CmuxNextHome
 public import CmuxNextDaemon
-import CmuxNextHomeModel
+public import CmuxNextHomeModel
 import Foundation
 public import Observation
+import CmuxNextCompat
 
 /// The Chief that Meet Chief sets up (``ChiefOnboarding/follow(in:conversation:store:archivedChiefs:registry:chief:)``):
 /// the harness step reads and writes its brain's engine (``HomeChiefEngineSource``, as the Chief settings card does,
@@ -228,10 +229,9 @@ public final class HomeChiefOnboardingChief {
         guard let entries = catalog?["harnesses"]?.arrayValue,
               let entry = entries.first(where: { $0["harness"]?.stringValue == harness }),
               let rows = entry["models"]?.arrayValue else { return [] }
-        let decoder = JSONDecoder()
         let models = rows.compactMap { row -> ChiefEngineReport.Model? in
             guard row["unavailable"] == nil, let id = row["id"]?.stringValue, keepDefault || id != "default" else { return nil }
-            if let data = try? JSONEncoder().encode(row), let model = try? decoder.decode(ChiefEngineReport.Model.self, from: data) {
+            if let data = try? JSONCoders.encode(row), let model = try? JSONCoders.decode(ChiefEngineReport.Model.self, from: data) {
                 return model
             }
             return ChiefEngineReport.Model(id: id, name: row["name"]?.stringValue ?? id)

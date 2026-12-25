@@ -104,7 +104,7 @@ public nonisolated final class HomeSidebarLaunchCache: Sendable {
     /// The last snapshot for `account`; nil when there is none, it is another account's, or another schema's.
     public func load(account: String) -> HomeSidebarLaunchSnapshot? {
         guard let data = try? Data(contentsOf: url),
-              let file = try? JSONDecoder().decode(File.self, from: data),
+              let file = try? JSONCoders.decode(File.self, from: data),
               Self.accepts(file, account: account) else { return nil }
         let snapshot = file.snapshot
         state.withLock { $0.written = snapshot }
@@ -138,7 +138,7 @@ public nonisolated final class HomeSidebarLaunchCache: Sendable {
             defer { state.pending = nil }
             return state.pending
         }
-        guard let snapshot, let data = try? JSONEncoder().encode(File(schema: HomeSidebarLaunchSnapshot.schema, snapshot: snapshot)) else { return }
+        guard let snapshot, let data = try? JSONCoders.encode(File(schema: HomeSidebarLaunchSnapshot.schema, snapshot: snapshot)) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if (try? data.write(to: url, options: .atomic)) != nil { state.withLock { $0.written = snapshot } }
     }

@@ -1,6 +1,7 @@
 // What the anchored list's shell reads besides the engine's frame: the scroller's box, how far the
 // bottom stack reaches over it, and the chat's Retry target.
 
+import { observeElementResize, observeElementsResize } from "../../../ui/sharedResizeObserver";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { dockClearSpans, dockClearStops } from "../conversation/dockClear";
@@ -50,10 +51,7 @@ export function useListBox(ref: React.RefObject<HTMLElement | null>): ListBox {
       drawNow(() => setBox((before) => (sameBox(before, next) ? before : next)), fromObserver && changed);
     };
     measure(false);
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => measure(true));
-    observer.observe(node);
-    return () => observer.disconnect();
+    return observeElementResize(node, () => measure(true));
   }, [ref]);
   return box;
 }
@@ -243,17 +241,15 @@ export function useListDock(
     freezeRef.current = motion.freeze;
     toGrow = motion.toGrow;
     settle = motion.settle;
-    const stackObserver = new ResizeObserver(motion.resized);
-    stackObserver.observe(targetDock);
+    const stopStack = observeElementResize(targetDock, motion.resized);
     // The view's own resize moves the stack's reach with no motion of the stack's.
-    const viewObserver = new ResizeObserver(() => {
+    const stopView = observeElementResize(view, () => {
       motion.settle();
       measure(true, motion.toGrow());
     });
-    viewObserver.observe(view);
     return () => {
-      stackObserver.disconnect();
-      viewObserver.disconnect();
+      stopStack();
+      stopView();
       motion.stop();
       freezeRef.current = () => {};
       unmounted();
@@ -302,11 +298,7 @@ export function useClearTop(ref: React.RefObject<HTMLElement | null>, floats: bo
       setClearTop((now) => (now === line ? now : line));
     };
     measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => flushSync(measure));
-    observer.observe(scroller);
-    if (header) observer.observe(header);
-    return () => observer.disconnect();
+    return observeElementsResize([scroller, header], () => flushSync(measure));
   }, [ref, floats, topInset]);
   return clearTop;
 }

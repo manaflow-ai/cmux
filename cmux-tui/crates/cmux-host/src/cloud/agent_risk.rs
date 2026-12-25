@@ -75,6 +75,15 @@ pub const ACTIONS: &[Action] = &[
         class: Class::Free,
         what: "Browse in this machine's browser",
     },
+    // Reads GitHub's checks and runs; changes nothing.
+    Action { id: "wait-ci", verb: Some("wait-ci"), class: Class::Free, what: "Wait on CI for" },
+    // Adds or lists a checkout on this machine. The verb has no way to remove one (`agent_scope.rs`).
+    Action {
+        id: "worktree",
+        verb: Some("worktree"),
+        class: Class::Free,
+        what: "Add a worktree of",
+    },
     Action {
         id: "message-own-agents",
         verb: Some("message-agent"),

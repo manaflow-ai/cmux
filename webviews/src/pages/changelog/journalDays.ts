@@ -1,5 +1,7 @@
 // The day list's logic for JournalPage and SheetPage: a sibling .ts so JournalPage.tsx exports only
 // components (Fast Refresh).
+import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import {
   useCallback,
   useLayoutEffect,
@@ -90,9 +92,7 @@ export function useDayWindow(
     const place = () =>
       setTop(Math.round(element.getBoundingClientRect().top + (element.ownerDocument.defaultView?.scrollY ?? 0)));
     place();
-    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(place) : undefined;
-    resize?.observe(element.closest("main") ?? element);
-    return () => resize?.disconnect();
+    return observeElementResize(element.closest("main") ?? element, place);
   }, [list, windowed]);
   const [focused, setFocused] = useState<number>();
   const onFocus = (event: FocusEvent<HTMLElement>) => {
@@ -167,17 +167,16 @@ export function loadNear(builds: IndexEntry[], store: ChangelogStore, pending: b
   return (el: HTMLElement | null) => {
     if (!el || !pending) return;
     const load = () => builds.forEach((b) => void store.ensure(b.build));
-    if (typeof IntersectionObserver === "undefined" || nearViewport(el)) return load();
-    const observer = new IntersectionObserver(
-      (records) => {
-        if (!records.some((r) => r.isIntersecting)) return;
-        observer.disconnect();
+    if (!hasIntersectionObserver(el) || nearViewport(el)) return load();
+    return observeElementIntersection(
+      el,
+      (entry, stop) => {
+        if (!entry.isIntersecting) return;
+        stop();
         load();
       },
       { rootMargin: `${NEAR_MARGIN}px 0px` },
     );
-    observer.observe(el);
-    return () => observer.disconnect();
   };
 }
 

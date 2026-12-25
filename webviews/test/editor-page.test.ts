@@ -367,18 +367,38 @@ await requireBrowserLane("editor-page.test.ts", async () => {
         expect(bytesOf(target).toString("utf8")).toBe("base mine\n");
       });
 
-      test("a clean file follows a change on disk", async () => {
+      test("a clean file follows a change on disk without losing model, scroll, cursor, or syntax", async () => {
         await fresh();
-        const target = file("follow.txt", "one\n");
+        const makeLines = (tag: string) =>
+          Array.from({ length: 120 }, (_, i) => `export const line_${i} = "${tag}_${i}";`).join("\n") + "\n";
+        const target = file("follow.ts", makeLines("one"));
         await openEditor(page, target);
+        await page.waitForFunction(
+          () => window.__cmuxEditor!.view()!.monacoEditor.getModel()?.getLanguageId() === "typescript",
+        );
+        const before = await page.evaluate(() => {
+          const editor = window.__cmuxEditor!.view()!.monacoEditor;
+          editor.setPosition({ lineNumber: 80, column: 5 });
+          editor.revealLineInCenter(80);
+          (window as unknown as Record<string, unknown>).__cleanReloadModel = editor.getModel();
+          return {
+            scrollTop: editor.getScrollTop(),
+            lineNumber: editor.getPosition()?.lineNumber ?? 0,
+            column: editor.getPosition()?.column ?? 0,
+          };
+        });
+        expect(before.scrollTop).toBeGreaterThan(200);
+        expect(before.lineNumber).toBe(80);
+
         // The dev server's file watcher starts on open; a write it misses while starting is retried.
         let followed = false;
         for (let tries = 0; tries < 5 && !followed; tries += 1) {
-          fs.writeFileSync(target, `two ${tries}\n`);
+          const next = makeLines(`two_${tries}`);
+          fs.writeFileSync(target, next);
           followed = await page
             .waitForFunction(
               (text) => window.__cmuxEditor!.view()!.monacoEditor.getModel()!.getValue() === text,
-              `two ${tries}\n`,
+              next,
               { timeout: 3_000 },
             )
             .then(
@@ -387,7 +407,26 @@ await requireBrowserLane("editor-page.test.ts", async () => {
             );
         }
         expect(followed).toBe(true);
-        expect(await page.evaluate(() => document.documentElement.dataset.cmuxEditorStatus)).toBe("saved");
+        const after = await page.evaluate(() => {
+          const editor = window.__cmuxEditor!.view()!.monacoEditor;
+          const model = editor.getModel();
+          const sameModel = model === (window as unknown as Record<string, unknown>).__cleanReloadModel;
+          delete (window as unknown as Record<string, unknown>).__cleanReloadModel;
+          return {
+            sameModel,
+            languageId: model?.getLanguageId(),
+            scrollTop: editor.getScrollTop(),
+            lineNumber: editor.getPosition()?.lineNumber ?? 0,
+            column: editor.getPosition()?.column ?? 0,
+            status: document.documentElement.dataset.cmuxEditorStatus,
+          };
+        });
+        expect(after.sameModel).toBe(true);
+        expect(after.languageId).toBe("typescript");
+        expect(after.lineNumber).toBe(80);
+        expect(after.column).toBe(5);
+        expect(Math.abs(after.scrollTop - before.scrollTop)).toBeLessThanOrEqual(4);
+        expect(after.status).toBe("saved");
       });
 
       test("files outside the workspace and non-UTF-8 files open read only and never save", async () => {

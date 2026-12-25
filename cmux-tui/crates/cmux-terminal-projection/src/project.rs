@@ -3,6 +3,7 @@
 //! the phone's grid, and kept up to date by repainting only from the first
 //! row that changed.
 
+use crate::csi::push_u64_dec;
 use crate::line_runs::LineRuns;
 use crate::relayout;
 use crate::style::{Color, FAINT, Style};
@@ -32,157 +33,8 @@ pub struct Wrapped {
     pub empty: bool,
 }
 
-/// Re-wraps one logical line (host rows, the last one not wrapped, or the
-/// screen's last) at `cols`. `cursor`: (host row index in `rows`, column).
-pub fn wrap_line(
-    term: &Terminal,
-    rows: &[&Row],
-    host_cols: usize,
-    cols: usize,
-    cursor: Option<(usize, usize)>,
-    compact: bool,
-) -> Wrapped {
-    let cols = cols.max(2);
-    if compact && let Some(laid) = relayout::layout(term, rows, host_cols, cols, cursor) {
-        return laid;
-    }
-    let cursor_cell = cursor.map(|(k, x)| k * host_cols + x);
-    let Units { mut units, spacer_heads, padded } = line_units(term, rows, host_cols, compact);
-    let cursor_spacers = cursor_cell.map_or(0, |c| spacer_heads.partition_point(|&at| at < c));
-    let cut = compact && compact_anchored(term, rows, host_cols, cols, &mut units);
-    let cursor_offset = cursor_cell.map(|c| c - cursor_spacers);
-    let mut out = vec![ProjectedRow::default()];
-    let mut col = 0;
-    let mut cursor_at = None;
-    let place = |out: &mut Vec<ProjectedRow>, col: &mut usize, width: usize| -> (usize, usize) {
-        if *col + width > cols {
-            if let Some(row) = out.last_mut() {
-                row.wrapped = true;
-            }
-            out.push(ProjectedRow::default());
-            *col = 0;
-        }
-        (out.len() - 1, *col)
-    };
-    let mut end_offset = 0;
-    for (offset, cell) in &units {
-        let width = cell.width();
-        if let Some(target) = cursor_offset
-            && cursor_at.is_none()
-            && *offset >= target
-        {
-            // The cursor is on this glyph (or on the empty cells before it).
-            cursor_at =
-                Some(place(&mut out, &mut col, 1.max(if *offset == target { width } else { 1 })));
-        }
-        let (row, _) = place(&mut out, &mut col, width);
-        if let Some(out_row) = out.get_mut(row) {
-            out_row.cells.push(*cell);
-        }
-        col += width;
-        end_offset = offset + width;
-    }
-    if cut && cursor_offset.is_some() && cursor_at.is_none() {
-        // Past a row cut at the phone's edge: the cursor stays on it.
-        cursor_at = Some((out.len() - 1, col.min(cols - 1)));
-    }
-    if let (Some(target), None) = (cursor_offset, cursor_at) {
-        // Past the line's end: the blank cells up to the cursor count.
-        let blanks = target.saturating_sub(end_offset);
-        if compact && padded && col + blanks >= cols {
-            // Compact, in the padding it dropped (an app mid-way through
-            // printing a right-aligned row, a network read cut it there):
-            // the cursor waits at the line's last row's end. The padding
-            // goes on no new row: a row added at the screen's bottom
-            // scrolls the phone, and no later frame can take it back.
-            cursor_at = Some((out.len() - 1, col.min(cols - 1)));
-        } else if col + blanks < cols {
-            // On the line's last row.
-            cursor_at = Some((out.len() - 1, col + blanks));
-        } else {
-            // Past the phone's edge (a prompt's cursor far right on the
-            // host, or right after a line that fills the phone's row): the
-            // line goes on in blank cells through the cursor's own, so its
-            // rows wrap by the phone's autowrap and the cursor sits at the
-            // host's column of the logical line, not clamped to the edge.
-            for _ in 0..=blanks {
-                cursor_at = Some(place(&mut out, &mut col, 1));
-                if let Some(row) = out.last_mut() {
-                    row.cells.push(Cell::blank(0));
-                }
-                col += 1;
-            }
-        }
-    }
-    let empty = units.is_empty() && cursor_at.is_none();
-    Wrapped { rows: out, cursor: cursor_at, empty }
-}
-
-/// A logical line's glyphs for the cell-by-cell wrap: each with its offset
-/// in the host line, its trailing blanks trimmed.
-struct Units {
-    units: Vec<(usize, Cell)>,
-    /// Host offsets of the line's spacer heads, ascending. A spacer head (the
-    /// host's empty last cell before a wide glyph that wrapped) is the host's
-    /// own artifact: offsets after it do not count it.
-    spacer_heads: Vec<usize>,
-    /// Compact: the line's end was written padding (see below), dropped.
-    padded: bool,
-}
-
-fn line_units(term: &Terminal, rows: &[&Row], host_cols: usize, compact: bool) -> Units {
-    let mut units: Vec<(usize, Cell)> = Vec::new();
-    let mut spacer_heads = Vec::new();
-    for (k, row) in rows.iter().enumerate() {
-        for (x, cell) in row.cells.iter().enumerate() {
-            let at = k * host_cols + x;
-            if cell.kind == SPACER_HEAD {
-                spacer_heads.push(at);
-                continue;
-            }
-            if cell.kind == WIDE_TAIL {
-                continue;
-            }
-            units.push((at - spacer_heads.len(), *cell));
-        }
-    }
-    // Trailing blanks that draw nothing go (the host row's empty end). Laid
-    // out as the host's lines exactly, only cells never written go, as
-    // Ghostty's own reflow trims them: a space the program printed is a
-    // cell of the line (a right-aligned row's padding, a line ending in a
-    // space), and its rows wrap on the phone as on a resized Mac.
-    // Compact also drops written spaces that pad the line (a run of them,
-    // or one reaching the host's edge: an app filling its row or centering
-    // a title), not the one space a line ends in before the edge: the
-    // program drawn at the phone's width wraps that one too.
-    let edge = rows
-        .last()
-        .and_then(|row| row.cells.get(host_cols.saturating_sub(1)))
-        .is_some_and(|c| c.ch == u32::from(b' '));
-    let run = units
-        .iter()
-        .rev()
-        .skip_while(|(_, c)| c.ch == 0)
-        .take_while(|(_, c)| c.ch == u32::from(b' '))
-        .take(2)
-        .count();
-    let padded = edge || run >= 2;
-    while let Some((_, cell)) = units.last() {
-        let style = term.styles.get(cell.style);
-        let trimmed = if compact {
-            (cell.ch == 0 || (padded && cell.is_empty_or_space()))
-                && style.is_invisible_when_blank()
-        } else {
-            cell.ch == 0 && cell.kind != WIDE && style.bg == Color::Default
-        };
-        if trimmed {
-            units.pop();
-        } else {
-            break;
-        }
-    }
-    Units { units, spacer_heads, padded }
-}
+pub use wrap::wrap_line;
+use wrap::{Units, WrapScratch, encode_line_with, line_units, wrap_line_into};
 
 /// Where each host cell `(row in rows, column)` of `cells` lands on the
 /// phone, as `wrap_line(.., Some(cell), ..).cursor` would give it, from one
@@ -762,6 +614,8 @@ pub struct View {
     /// [`Terminal::screen_cleared`] when the grid's rows were set: a clear
     /// or a switch of screens since gives the rows back to the host's screen.
     cleared_at: Option<u64>,
+    /// Reusable buffers across paints to avoid per-line heap churn.
+    scratch: WrapScratch,
 }
 
 impl View {
@@ -788,6 +642,7 @@ impl View {
             grid_below: None,
             fresh: true,
             cleared_at: None,
+            scratch: WrapScratch::default(),
         }
     }
 
@@ -909,7 +764,8 @@ impl View {
         let base = term.history_dropped;
         let history_len = term.history.len();
         let mut first = (self.settled_host - base) as usize;
-        let mut newly: Vec<ProjectedRow> = Vec::new();
+        let mut tail: Vec<ProjectedRow> = Vec::new();
+        let mut row_buf: Vec<&Row> = Vec::new();
         if reset {
             // Settled lines, each as it was written before at this width.
             self.line_cache.drop_before(base);
@@ -932,8 +788,21 @@ impl View {
                     continue;
                 }
                 let Some(last) = settled_end(term, first, compact) else { break };
-                let rows: Vec<&Row> = term.history.iter().take(last + 1).skip(first).collect();
-                let (bytes, rows) = encode_line(term, &rows, cols, compact);
+                let (bytes, rows) = if first == last {
+                    if let Some(row) = term.history.get(first) {
+                        encode_line_with(term, &[row], cols, compact, &mut self.scratch)
+                    } else {
+                        break;
+                    }
+                } else {
+                    row_buf.clear();
+                    for idx in first..=last {
+                        if let Some(row) = term.history.get(idx) {
+                            row_buf.push(row);
+                        }
+                    }
+                    encode_line_with(term, &row_buf, cols, compact, &mut self.scratch)
+                };
                 self.line_cache.push(at, base + last as u64 + 1, &bytes, rows);
                 out.extend_from_slice(&bytes);
                 count += rows;
@@ -945,43 +814,88 @@ impl View {
         // Otherwise they settle as rows the phone's terminal already has.
         while !reset && first < history_len {
             let Some(last) = settled_end(term, first, self.compact) else { break };
-            let rows: Vec<&Row> = term.history.iter().take(last + 1).skip(first).collect();
-            newly.extend(wrap_line(term, &rows, term.cols, self.cols, None, self.compact).rows);
+            if first == last {
+                if let Some(row) = term.history.get(first) {
+                    wrap_line_into(
+                        term,
+                        &[row],
+                        term.cols,
+                        self.cols,
+                        None,
+                        self.compact,
+                        &mut self.scratch,
+                        &mut tail,
+                    );
+                }
+            } else {
+                row_buf.clear();
+                for idx in first..=last {
+                    if let Some(row) = term.history.get(idx) {
+                        row_buf.push(row);
+                    }
+                }
+                wrap_line_into(
+                    term,
+                    &row_buf,
+                    term.cols,
+                    self.cols,
+                    None,
+                    self.compact,
+                    &mut self.scratch,
+                    &mut tail,
+                );
+            }
             first = last + 1;
         }
-        let settled_rows = newly.len();
+        let settled_rows = tail.len();
         // 2. The live lines: the unsettled scrollback tail and the screen.
         let (cursor_x, cursor_y) = term.primary_cursor();
         let screen = term.primary_rows();
-        let live_rows: Vec<&Row> = term.history.iter().skip(first).chain(screen.iter()).collect();
-        let cursor_row = live_rows.len() - screen.len() + cursor_y;
-        let mut live: Vec<ProjectedRow> = Vec::new();
+        row_buf.clear();
+        row_buf.reserve(history_len.saturating_sub(first) + screen.len());
+        for idx in first..history_len {
+            if let Some(row) = term.history.get(idx) {
+                row_buf.push(row);
+            }
+        }
+        row_buf.extend(screen.iter());
+        let cursor_row = row_buf.len() - screen.len() + cursor_y;
         let mut cursor: Option<(usize, usize)> = None;
         // Rows of the live part up to its last line with something in it.
         let mut keep = 0;
         let mut start = 0;
-        while start < live_rows.len() {
+        while start < row_buf.len() {
             let mut end = start;
-            while end + 1 < live_rows.len() && joins_at(term, &live_rows, end, self.compact) {
+            while end + 1 < row_buf.len() && joins_at(term, &row_buf, end, self.compact) {
                 end += 1;
             }
             let in_line =
                 (start..=end).contains(&cursor_row).then(|| (cursor_row - start, cursor_x));
-            let line = live_rows.get(start..=end).unwrap_or_default();
-            let wrapped = wrap_line(term, line, term.cols, self.cols, in_line, self.compact);
-            if let Some((row, col)) = wrapped.cursor {
-                cursor = Some((live.len() + row, col));
+            let line = row_buf.get(start..=end).unwrap_or_default();
+            let before = tail.len() - settled_rows;
+            let (wrapped_cursor, empty) = wrap_line_into(
+                term,
+                line,
+                term.cols,
+                self.cols,
+                in_line,
+                self.compact,
+                &mut self.scratch,
+                &mut tail,
+            );
+            if let Some((row, col)) = wrapped_cursor {
+                cursor = Some((before + row, col));
             }
-            live.extend(wrapped.rows);
-            if !wrapped.empty {
-                keep = live.len();
+            if !empty {
+                keep = tail.len() - settled_rows;
             }
             start = end + 1;
         }
+        let raw_live_len = tail.len() - settled_rows;
         let cursor_end = cursor.map_or(0, |(row, _)| row + 1);
         // The host's screen is a screen: at least the phone's rows of it, so a
         // cleared screen keeps its prompt at the top as on the host.
-        let screen_floor = self.rows.min(live.len());
+        let screen_floor = self.rows.min(raw_live_len);
         let content_end = keep.max(cursor_end);
         let mut live_len = match self.grid_below {
             // A reset keeps the grid's blank rows; output takes them first.
@@ -996,14 +910,19 @@ impl View {
         if !reset && live_len < min_len {
             live_len = min_len;
         }
-        live.resize(live_len, ProjectedRow::default());
+        let target_tail_len = settled_rows + live_len;
+        if tail.len() > target_tail_len {
+            for row in tail.drain(target_tail_len..) {
+                self.scratch.recycle_row(row);
+            }
+        } else if tail.len() < target_tail_len {
+            tail.resize(target_tail_len, ProjectedRow::default());
+        }
         self.rows_below = live_len - content_end;
         if self.grid_below.is_some() {
             self.grid_below = Some(self.rows_below);
         }
         // 3. Rows from the old settled end: the newly settled ones, then the live ones.
-        let mut tail = newly;
-        tail.extend(live.iter().cloned());
         let from = self.settled_end;
         let mut first_changed: Option<(u64, usize)> = None;
         for (i, row) in tail.iter().enumerate() {
@@ -1029,6 +948,9 @@ impl View {
             && !reset
         {
             // A change in rows the phone's terminal scrolled away: start over.
+            for r in tail {
+                self.scratch.recycle_row(r);
+            }
             self.needs_reset = true;
             term.reset_needed = false;
             return self.paint_now(term, passthrough);
@@ -1117,7 +1039,11 @@ impl View {
             } else {
                 tail.get(i..).and_then(|t| t.iter().rposition(|r| !r.cells.is_empty())).unwrap_or(0)
             };
-            for (k, projected) in tail.get(i..=i + last).unwrap_or_default().iter().enumerate() {
+            let emit_slice = tail.get(i..=i + last).unwrap_or_default();
+            let est_bytes: usize = emit_slice.iter().map(|r| r.cells.len() + 2).sum();
+            out.reserve(est_bytes);
+            let mut phone_style_id: Option<u16> = None;
+            for (k, projected) in emit_slice.iter().enumerate() {
                 let skip = if k == 0 { common.min(projected.cells.len()) } else { 0 };
                 if k > 0 {
                     // A soft wrap is the phone's own autowrap (a wrapped row
@@ -1128,24 +1054,29 @@ impl View {
                         // host's own empty rows have.
                         if let Some(style) = self.phone_style.filter(|s| s.bg != Color::Default) {
                             self.phone_style = Some(plain_keeping_link(&mut out, style));
+                            phone_style_id = None;
                         }
                         out.extend_from_slice(b"\r\n");
                     }
                     abs += 1;
                     col = 0;
                 }
-                for cell in projected.cells.iter().skip(skip) {
-                    let style = term.styles.get(cell.style);
-                    if self.phone_style != Some(style) {
-                        write_style(term, &mut out, self.phone_style, style);
-                        self.phone_style = Some(style);
+                for &cell in projected.cells.get(skip..).unwrap_or_default() {
+                    if phone_style_id != Some(cell.style) {
+                        let style = term.styles.get(cell.style);
+                        if self.phone_style != Some(style) {
+                            write_style(term, &mut out, self.phone_style, style);
+                            self.phone_style = Some(style);
+                        }
+                        phone_style_id = Some(cell.style);
                     }
-                    if cell.ch == 0 {
-                        out.push(b' ');
+                    if cell.ch < 0x80 {
+                        out.push(if cell.ch == 0 { b' ' } else { cell.ch as u8 });
+                        col += 1;
                     } else {
-                        term.write_cell(*cell, &mut out);
+                        term.write_cell(cell, &mut out);
+                        col += cell.width();
                     }
-                    col += cell.width();
                 }
                 if k > 0 && tail.get(i + k - 1).is_some_and(|r| r.wrapped) {
                     let entered = projected.cells.first().map(|c| term.styles.get(c.style));
@@ -1153,6 +1084,7 @@ impl View {
                         && end_after_autowrap(projected, entered, self.cols)
                     {
                         self.phone_style = Some(plain_keeping_link(&mut out, style));
+                        phone_style_id = None;
                         out.extend_from_slice(b"\x1b[K");
                     }
                 }
@@ -1162,7 +1094,14 @@ impl View {
         }
         self.settled_end = new_settled_end;
         self.settled_host = base + first as u64;
-        self.shown = live;
+        for old_row in self.shown.drain(..) {
+            self.scratch.recycle_row(old_row);
+        }
+        let mut tail_iter = tail.into_iter();
+        for settled in tail_iter.by_ref().take(settled_rows) {
+            self.scratch.recycle_row(settled);
+        }
+        self.shown.extend(tail_iter);
         // 4. The cursor.
         let visible_row = cursor
             .map(|(row, col)| (self.settled_end + row as u64, col))
@@ -1226,62 +1165,35 @@ impl View {
         let last = end.max(1) - 1;
         if row <= last.max(top) && row >= top {
             let screen_row = row - top;
-            out.extend_from_slice(format!("\x1b[{};{}H", screen_row + 1, col + 1).as_bytes());
+            out.extend_from_slice(b"\x1b[");
+            push_u64_dec(out, screen_row + 1);
+            out.push(b';');
+            push_u64_dec(out, (col + 1) as u64);
+            out.push(b'H');
         } else {
             // Below the rows written so far: to the last one, then down.
             let from = if end == 0 { 0 } else { last };
             let screen_row = from - top;
-            out.extend_from_slice(format!("\x1b[{};1H", screen_row + 1).as_bytes());
+            out.extend_from_slice(b"\x1b[");
+            push_u64_dec(out, screen_row + 1);
+            out.extend_from_slice(b";1H");
             if let Some(style) = self.phone_style.filter(|s| s.bg != Color::Default) {
                 // Rows a line feed scrolls in take the current background.
                 self.phone_style = Some(plain_keeping_link(out, style));
             }
             for _ in from..row {
-                out.extend_from_slice(b"\n");
+                out.push(b'\n');
             }
             if col > 0 {
-                out.extend_from_slice(format!("\x1b[{}G", col + 1).as_bytes());
+                out.extend_from_slice(b"\x1b[");
+                push_u64_dec(out, (col + 1) as u64);
+                out.push(b'G');
             } else {
                 out.push(b'\r');
             }
         }
         self.phone_cursor = (row, col);
     }
-}
-
-/// A settled line as a reset writes it: from the default style, back to
-/// it, then a line break. Its bytes and its rows at `cols`.
-fn encode_line(term: &Terminal, rows: &[&Row], cols: usize, compact: bool) -> (Vec<u8>, u64) {
-    let wrapped = wrap_line(term, rows, term.cols, cols, None, compact);
-    let mut out = Vec::new();
-    let mut style = Style::default();
-    let mut previous_wrapped = false;
-    for row in &wrapped.rows {
-        // A line's rows follow by the phone's own autowrap.
-        let entered = row.cells.first().map(|c| term.styles.get(c.style));
-        for cell in &row.cells {
-            let next = term.styles.get(cell.style);
-            if next != style {
-                write_style(term, &mut out, Some(style), next);
-                style = next;
-            }
-            if cell.ch == 0 {
-                out.push(b' ');
-            } else {
-                term.write_cell(*cell, &mut out);
-            }
-        }
-        if previous_wrapped && end_after_autowrap(row, entered, cols) {
-            style = plain_keeping_link(&mut out, style);
-            out.extend_from_slice(b"\x1b[K");
-        }
-        previous_wrapped = row.wrapped;
-    }
-    if style != Style::default() {
-        write_style(term, &mut out, Some(style), Style::default());
-    }
-    out.extend_from_slice(b"\r\n");
-    (out, wrapped.rows.len() as u64)
 }
 
 /// Whether the rest of `row` must be erased in the default style once its
@@ -1321,6 +1233,9 @@ pub(crate) fn write_style(
         without_link.write_sgr(out);
     }
 }
+
+#[path = "project_wrap.rs"]
+mod wrap;
 
 #[cfg(test)]
 #[path = "project_tests.rs"]

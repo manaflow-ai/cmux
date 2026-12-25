@@ -2,7 +2,7 @@
 // An opened command's Shell block draws the command in its code colors (shellHighlight.ts) over its
 // output. The command is tokenized once per command string: output streaming under it, chunk by
 // chunk, never re-renders or re-tokenizes it, nor a sibling step's command.
-import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -25,7 +25,7 @@ await mock.module("./shellHighlight", () => ({
 }));
 const { ShellBlock } = await import("./ShellBlock");
 const { Lines } = await import("./BlockParts");
-const { OUTPUT_LINE_WINDOW } = await import("./blockPartsModel");
+const { createHiddenLineCounter, OUTPUT_LINE_WINDOW } = await import("./blockPartsModel");
 
 const { shellTokens, MAX_HIGHLIGHTED_COMMAND } = highlight;
 
@@ -280,6 +280,50 @@ test("ShellBlock keeps chunk identity when the live output tail slides", async (
   const middle = line("line 200\n", "line 200");
   await act(async () => root!.render(<ShellBlock command="sleep 5" output={lines(501)} live />));
   expect(line("line 200\n", "line 200")).toBe(middle);
+});
+
+test("a hidden prefix counts only line breaks, even after a rewrite or truncation", () => {
+  const count = createHiddenLineCounter();
+  for (const prefix of ["a", "a\r", "a\r\n", "a\r\npart", "ab\nc\nxy", "ab\nc\nxy\n", "ab", "", "\n\n"]) {
+    expect(count(prefix)).toBe(prefix.split("\n").length - 1);
+  }
+});
+
+test("sliding the live tail does not redraw completed middle chunks", async () => {
+  const output = Array.from({ length: 500 }, (_, i) => `check ${i}`).join("\n");
+  await act(async () => root!.render(<ShellBlock command="bun test" output={output} live />));
+  // A reused DOM node alone does not prove the line elements were not rebuilt.
+  const map = spyOn(Array.prototype, "map");
+  let redraws = 0;
+  try {
+    await act(async () => root!.render(<ShellBlock command="bun test" output={output + "\ncheck 500"} live />));
+    redraws = map.mock.contexts.filter((lines) => Array.isArray(lines) && lines.includes("check 250")).length;
+  } finally {
+    map.mockRestore();
+  }
+  expect(container.querySelector(".cv-shell__output")?.textContent).toBe(
+    output.slice(output.indexOf("check 101")) + "\ncheck 500",
+  );
+  expect(redraws).toBe(0);
+});
+
+test("streaming a long shell output never splits the hidden lines", async () => {
+  let output = "passed\n".repeat(20_000);
+  const render = () => act(async () => root!.render(<ShellBlock command="bun test" output={output} live />));
+  await render();
+  const split = spyOn(String.prototype, "split");
+  let largeSplits = 0;
+  try {
+    for (let n = 0; n < 12; n++) {
+      output += `test ${n} passed\n`;
+      await render();
+    }
+    largeSplits = split.mock.contexts.filter((text) => String(text).length > 100_000).length;
+  } finally {
+    split.mockRestore();
+  }
+  expect(container.querySelector(".cv-shell__output")?.textContent).toBe(output.split("\n").slice(-401).join("\n"));
+  expect(largeSplits).toBe(0);
 });
 
 test("a live suffix keeps its final line free of an extra newline", async () => {

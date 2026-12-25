@@ -15,7 +15,11 @@ import { homePath } from "../../sessionList";
 import { chatProject } from "../chatFolders";
 import { machineHue } from "../../machineColor";
 import type { ProjectRowLook } from "../EnvironmentSection";
-import { SESSION_INFO_MACHINE_MOVES, SESSION_INFO_MACHINE_WORDS } from "../environmentSectionModel";
+import {
+  SESSION_INFO_MACHINE_MOVES,
+  SESSION_INFO_MACHINE_WORDS,
+  sessionInfoMachineSource,
+} from "../environmentSectionModel";
 import { chatMachine, type ChatPlace } from "../../chatMachine";
 import type { AttachedCloudRepo, PendingCloudRepo } from "../cloudRepositoryPickerModel";
 import type { NativeInfoRect } from "./model";
@@ -201,7 +205,7 @@ export function environmentSection(
     grants = [],
   } = input;
   const openUrl = nativeExternalUrl(onOpenUrl);
-  const machine = chatMachine(summary, input.machineName, input.peerKinds, input.place);
+  const machine = chatMachine(sessionInfoMachineSource(summary), input.machineName, input.peerKinds, input.place);
   const branch = summary?.branch;
   const project = chatProject(summary, repository);
   const repositoryUrl = repository ? `https://github.com/${repository}` : undefined;

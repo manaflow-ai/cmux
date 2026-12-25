@@ -571,10 +571,10 @@ fn is_space(c: char) -> bool {
 /// Drops an agent-session row's synthetic `local · <title>` line (`nonRedundantDetail`).
 pub fn non_redundant_detail(detail: Option<&str>, title: &str) -> Option<String> {
     let detail = non_empty(detail)?;
-    let parts: Vec<&str> = detail.split(SEPARATOR).map(str::trim).collect();
-    if let [kind, name] = parts.as_slice()
-        && kind.to_lowercase() == "local"
-        && name.to_lowercase() == title.trim().to_lowercase()
+    let mut parts = detail.split(SEPARATOR).map(str::trim);
+    if let (Some(kind), Some(name), None) = (parts.next(), parts.next(), parts.next())
+        && kind.eq_ignore_ascii_case("local")
+        && crate::sidebar_row_content::title::eq_ignore_case(name, title.trim())
     {
         return None;
     }
@@ -591,6 +591,9 @@ pub fn description_line(description: Option<&str>) -> Option<String> {
 }
 
 fn folded(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     text.nfd().filter(|&c| !is_combining_mark(c)).collect::<String>().to_lowercase()
 }
 
@@ -598,7 +601,12 @@ fn folded(text: &str) -> String {
 /// title names nothing (`WorkspaceRowContent.sameTitle`).
 pub fn same_title(a: &str, b: &str) -> bool {
     let (a, b) = (a.trim(), b.trim());
-    !a.is_empty() && folded(a) == folded(b)
+    !a.is_empty()
+        && if a.is_ascii() && b.is_ascii() {
+            a.eq_ignore_ascii_case(b)
+        } else {
+            folded(a) == folded(b)
+        }
 }
 
 /// The status block a workspace reported (`SidebarWorkspaceStatus`): its entries' display texts.

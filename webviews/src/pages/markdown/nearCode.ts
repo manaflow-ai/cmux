@@ -3,6 +3,8 @@
 // the blocks near what the reader sees: a long file with code in many languages opens without
 // coloring code nobody has scrolled to, and a block is colored a screen before it scrolls in.
 
+import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
+
 /** The nearest ancestor that scrolls vertically, or null for the page itself. */
 function scrollParent(element: Element): Element | null {
   for (let at = element.parentElement; at; at = at.parentElement) {
@@ -18,8 +20,13 @@ function scrollParent(element: Element): Element | null {
  * position stopped being near: the block was replaced).
  */
 export class NearCodeBlocks {
-  private observer: IntersectionObserver | null = null;
+  private rootResolved = false;
+  private root: Element | null = null;
   private readonly positions = new Map<Element, () => number | undefined>();
+  private readonly stops = new Map<Element, () => void>();
+  private readonly pendingNear: number[] = [];
+  private flushing = false;
+  private disposed = false;
 
   constructor(
     private readonly editor: Element,
@@ -31,35 +38,67 @@ export class NearCodeBlocks {
     return typeof IntersectionObserver !== "undefined";
   }
 
-  watch(element: Element, position: () => number | undefined): void {
-    this.observer ??= new IntersectionObserver((entries) => this.seen(entries), {
-      root: scrollParent(this.editor),
-      rootMargin: "100% 0px",
+  private resolveRoot(): Element | null {
+    if (!this.rootResolved) {
+      this.root = scrollParent(this.editor);
+      this.rootResolved = true;
+    }
+    return this.root;
+  }
+
+  private queueNear(position: number): void {
+    this.pendingNear.push(position);
+    if (this.flushing) return;
+    this.flushing = true;
+    queueMicrotask(() => {
+      this.flushing = false;
+      if (this.disposed || this.pendingNear.length === 0) {
+        this.pendingNear.length = 0;
+        return;
+      }
+      const batch = this.pendingNear.splice(0, this.pendingNear.length);
+      this.report(batch);
     });
-    this.positions.set(element, position);
+  }
+
+  watch(element: Element, position: () => number | undefined): void {
+    if (!hasIntersectionObserver(element)) return;
+    this.disposed = false;
     // Observing anew delivers the element's current state, so a re-armed block in view reports.
-    this.observer.unobserve(element);
-    this.observer.observe(element);
+    this.stops.get(element)?.();
+    this.stops.delete(element);
+    this.positions.set(element, position);
+    const stop = observeElementIntersection(
+      element,
+      (entry) => {
+        if (!entry.isIntersecting) return;
+        const pos = this.positions.get(element)?.();
+        this.forget(element);
+        if (pos !== undefined) this.queueNear(pos);
+      },
+      { root: this.resolveRoot(), rootMargin: "100% 0px" },
+    );
+    if (this.positions.has(element)) this.stops.set(element, stop);
+    else stop();
   }
 
   forget(element: Element): void {
     this.positions.delete(element);
-    this.observer?.unobserve(element);
+    const stop = this.stops.get(element);
+    if (stop) {
+      this.stops.delete(element);
+      stop();
+    }
   }
 
   disconnect(): void {
-    this.observer?.disconnect();
+    this.disposed = true;
+    this.pendingNear.length = 0;
+    this.flushing = false;
+    for (const stop of this.stops.values()) stop();
+    this.stops.clear();
     this.positions.clear();
-  }
-
-  private seen(entries: IntersectionObserverEntry[]): void {
-    const near: number[] = [];
-    for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      const position = this.positions.get(entry.target)?.();
-      this.forget(entry.target);
-      if (position !== undefined) near.push(position);
-    }
-    if (near.length) this.report(near);
+    this.rootResolved = false;
+    this.root = null;
   }
 }

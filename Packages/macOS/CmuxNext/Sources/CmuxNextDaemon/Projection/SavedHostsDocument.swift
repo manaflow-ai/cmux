@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// SSH hosts the user entered, kept in the home daemon's personal state
 /// (frontend projection `ssh-hosts`) until their first successful connect.
@@ -60,10 +61,10 @@ public struct SavedHostsDocument: Codable, Sendable, Hashable {
     }
 
     func jsonValue() throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(self))
+        try JSONCoders.decode(JSONValue.self, from: JSONCoders.encode(self))
     }
 
     init(jsonValue: JSONValue) throws {
-        self = try JSONDecoder().decode(SavedHostsDocument.self, from: JSONEncoder().encode(jsonValue))
+        self = try JSONCoders.decode(SavedHostsDocument.self, from: JSONCoders.encode(jsonValue))
     }
 }

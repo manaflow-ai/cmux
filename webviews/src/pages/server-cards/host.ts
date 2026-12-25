@@ -1,6 +1,7 @@
 // The server page's host: the menu bar item's popover (ServerPanelPopover.swift), one route at a time
 // (`#/server-panel`). The page measures its route and the popover takes that size in the same frame.
 import { useLayoutEffect, useRef, type RefObject } from "react";
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import type { PageClient } from "../shared/pageClient";
 
 export const CardOps = {
@@ -32,9 +33,7 @@ export function useCardSize(client: PageClient | null, card: string, ref: RefObj
   useLayoutEffect(() => latest.current());
   useLayoutEffect(() => {
     const element = ref.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => latest.current());
-    observer.observe(element);
-    return () => observer.disconnect();
+    if (!element) return;
+    return observeElementResize(element, () => latest.current());
   }, [ref]);
 }
