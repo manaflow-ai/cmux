@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
+import CmuxNextTestSupport
 import Darwin
 import Foundation
 import Testing
@@ -24,7 +25,7 @@ struct CmdNThenNewTerminalTabTests {
 
             // The daemon answers nothing until both keys were handled, so Cmd-N's stand-in is still the target of the
             // Ctrl-` in every run (the person's quick Cmd-N + Ctrl-`), whatever the host's speed.
-            #expect(kill(pid, SIGSTOP) == 0)
+            #expect(stopUntilResumed(pid) == 0)
             var resumed = false
             defer { if !resumed { kill(pid, SIGCONT) } }
             var work = services.registry.capturingWork {
@@ -87,7 +88,7 @@ struct CmdNThenNewTerminalTabTests {
             let before = Set(store.workspaces.map(\.id))
 
             // Cmd-N with the daemon stopped: the window shows its stand-in workspace and pane.
-            #expect(kill(pid, SIGSTOP) == 0)
+            #expect(stopUntilResumed(pid) == 0)
             var resumed = false
             defer { if !resumed { kill(pid, SIGCONT) } }
             var work = services.registry.capturingWork {
@@ -162,7 +163,7 @@ struct CmdNThenNewTerminalTabTests {
             let shown = services.refusalHUD.shownCount
 
             // Cmd-N with the daemon stopped, so its stand-in pane's controller is caught before the hand-over.
-            #expect(kill(pid, SIGSTOP) == 0)
+            #expect(stopUntilResumed(pid) == 0)
             var resumed = false
             defer { if !resumed { kill(pid, SIGCONT) } }
             var work = services.registry.capturingWork {
@@ -217,7 +218,7 @@ struct CmdNThenNewTerminalTabTests {
             let before = Set(store.workspaces.map(\.id))
             let coordinator = services.keyRouter.creationInputCoordinator
 
-            #expect(kill(pid, SIGSTOP) == 0)
+            #expect(stopUntilResumed(pid) == 0)
             var resumed = false
             defer { if !resumed { kill(pid, SIGCONT) } }
             var work = services.registry.capturingWork {

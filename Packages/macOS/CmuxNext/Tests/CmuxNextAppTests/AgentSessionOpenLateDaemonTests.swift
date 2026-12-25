@@ -3,6 +3,7 @@ import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextDaemon
 import CmuxNextTabs
+import CmuxNextTestSupport
 import Darwin
 import Foundation
 import Testing
@@ -76,7 +77,7 @@ struct AgentSessionOpenLateDaemonTests {
         let key = WorkspaceKey.generate()
         let session = "s-late-ws-\(UUID().uuidString.prefix(8).lowercased())"
 
-        #expect(kill(pid, SIGSTOP) == 0)
+        #expect(stopUntilResumed(pid) == 0)
         defer { kill(pid, SIGCONT) } // a throw before the SIGCONT below never leaves the daemon stopped
         let work = try AgentSessionWorkspace.open(session: session, name: "late lane", key: key, cwd: nil, services: services)
         // Every request misses its 2 s deadline, past the old ten-second budget: the daemon stays stopped
@@ -115,7 +116,7 @@ struct AgentSessionOpenLateDaemonTests {
         let before = Self.daemonTabs(store)
         let session = "s-late-tab-\(UUID().uuidString.prefix(8).lowercased())"
 
-        #expect(kill(pid, SIGSTOP) == 0)
+        #expect(stopUntilResumed(pid) == 0)
         defer { kill(pid, SIGCONT) } // a throw before the SIGCONT below never leaves the daemon stopped
         let pending = try tabs.open(in: pane.handle, of: services.daemon, session: session, linked: true)
         // Past two 2 s control deadlines, unless the open ends first (it gave up on the stopped daemon).
@@ -165,7 +166,7 @@ struct AgentSessionOpenLateDaemonTests {
         }
 
         // The daemon holds both runs' requests, so the second comes while the first is in flight.
-        #expect(kill(pid, SIGSTOP) == 0)
+        #expect(stopUntilResumed(pid) == 0)
         defer { kill(pid, SIGCONT) } // a throw before the SIGCONT below never leaves the daemon stopped
         var first = false, second = false
         let work = services.registry.capturingWork {
@@ -202,7 +203,7 @@ struct AgentSessionOpenLateDaemonTests {
         let pane = try #require(store.workspaces.first?.screens.first?.panes.first, "the launch window shows no pane")
 
         #expect(DaemonCommandScope.current == nil)
-        #expect(kill(pid, SIGSTOP) == 0)
+        #expect(stopUntilResumed(pid) == 0)
         defer { kill(pid, SIGCONT) } // a throw before the SIGCONT below never leaves the daemon stopped
         let started = ContinuousClock.now
         let pending = try tabs.open(in: pane.handle, of: services.daemon)

@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextApp
 import CmuxNextDaemon
+import CmuxNextTestSupport
 import Darwin
 import Foundation
 import Testing
@@ -144,7 +145,7 @@ struct AgentSessionWorkspaceChatOnlyTests {
                 workspace.key == key && workspace.screens.flatMap(\.panes).flatMap(\.tabs).isEmpty
             }
         }, within: .seconds(10))
-        #expect(kill(pid, SIGSTOP) == 0)
+        #expect(stopUntilResumed(pid) == 0)
         // Let the keyed tab request go out while the daemon is stopped. Its first short
         // deadline must expire before the daemon resumes, forcing the production retry path.
         await releaseFirstTab.open()

@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Testing
 @testable import CmuxNextDaemon
+import CmuxNextTestSupport
 
 /// cx-jniyz.4: an owner that stops answering while the app is connected
 /// (SIGSTOP, a wedged main loop) keeps its socket open, so no EOF ever
@@ -33,7 +34,7 @@ struct StoppedOwnerTests {
         let storeTask = Task { await store.run(connection: connection) }
         try await store.waitUntil("connected") { store.connectionState.isConnected }
 
-        kill(owner, SIGSTOP)
+        stopUntilResumed(owner)
         // Sent while the owner is stopped, with no client deadline (as a create waits for its daemon); it goes out
         // well before SIGCONT, which waits for at least two missed asks below.
         let pending = Task { try await connection.request(IdentifyRequest(), timeout: nil) }

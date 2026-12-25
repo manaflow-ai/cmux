@@ -6,6 +6,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Darwin
 import Foundation
 import Testing
@@ -52,7 +53,7 @@ struct WorkspaceCloseSlowDaemonTests {
 
     /// Stops the daemon for `stopped`, then lets it go; it is let go on a throw too.
     private static func stopDaemon(_ pid: pid_t, whileStopped: @MainActor () -> Void = {}) async {
-        #expect(kill(pid, SIGSTOP) == 0)
+        #expect(stopUntilResumed(pid) == 0)
         try? await Task.sleep(for: stopped) // test-only: the daemon answers past the 2 s deadline
         whileStopped()
         #expect(kill(pid, SIGCONT) == 0)
@@ -235,7 +236,7 @@ struct WorkspaceCloseSlowDaemonTests {
             services.daemon.closeReplyBound = bound
             kill(pid, SIGCONT)
         }
-        #expect(kill(pid, SIGSTOP) == 0)
+        #expect(stopUntilResumed(pid) == 0)
         try await body()
     }
 
