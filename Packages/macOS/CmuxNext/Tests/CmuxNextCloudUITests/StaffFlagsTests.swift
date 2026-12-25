@@ -165,7 +165,7 @@ import Testing
         #expect(service.isVisible)
     }
 
-    /// The origin rules and the token's redaction are the relay's (cmux-tui `cloud_flags_relay_tests.rs`); here a
+    /// The origin rules and the token's redaction are the relay's (cmux-tui `cli/staff_flags/relay_tests.rs`); here a
     /// refusal and a relay that does not answer show their own words and send the token nowhere else.
     @Test func aRefusalAndADeadRelayShowTheirWordsAndNeverTheToken() async {
         let refused = StaffFlagsService(

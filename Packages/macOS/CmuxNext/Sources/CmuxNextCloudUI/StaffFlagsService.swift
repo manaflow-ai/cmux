@@ -22,7 +22,7 @@ public nonisolated struct StaffFlagsSnapshot: Sendable, Hashable, Codable {
     public func normalized() -> Self { staffEligible ? self : Self(effective: effective, staffEligible: false, personalOverrides: [:], definitions: definitions, sources: nil) }
 }
 /// Server-verified `@cmux.com` Staff Flags state (`/v1/me/flags`). Trusts only server `staff_eligible == true`.
-/// The calls themselves are Rust's: the bundled `cmux cloud flags-relay` (cmux-tui `cli/cloud_flags_relay.rs`), which
+/// The calls themselves are Rust's: the bundled `cmux cloud flags-relay` (cmux-tui `cli/staff_flags/relay.rs`), which
 /// checks the origin, follows no redirect and keeps the token out of its errors.
 @MainActor @Observable
 public final class StaffFlagsService {
