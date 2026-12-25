@@ -93,7 +93,7 @@ ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b" + LINE_BOUNDARIES +
 
 FAILED = (
     # Swift Testing: `name()`, or a display name (`@Test("A capped plan …")` prints `✘ Test "A capped plan …"`).
-    re.compile(r"✘ Test (\"[^\"\n]*\"|.+?\)) (?:recorded an issue|failed)"),
+    re.compile(r"✘ Test (\"[^\"\n]*\"|[^✘\n]+?\)) (?:recorded an issue|(?:with \d+ test cases? )?failed)"),
     re.compile(r"Test Case '-\[(\S+ \S+)\]' failed"),  # XCTest
     re.compile(r"^test (\S+) \.\.\. FAILED$"),  # cargo test
     # unittest, with a subTest's message and parameters kept (`FAIL: test_x (mod.C.test_x) [msg] (path='a.py')`):
@@ -829,6 +829,13 @@ PYTEST_TOTAL = re.compile(r"^=+ (.*?) =+$")
 PYTEST_COUNTED = re.compile(r"\b(\d+) (failed|errors?)\b")
 SWIFT_ISSUES = re.compile(r"^✘ Test run with \d+ tests?\b.*\bwith (\d+) issues?\b(?:.*?\bincluding (\d+) known issues?)?")
 SWIFT_ISSUE_LINE = re.compile(r"✘ (?:Test|Suite) .* recorded an issue\b")
+# A failed test's closing line names the test (FAILED[0] reads it, a parametrised test's too) and counts its issues; those
+# counts add up to the run's (2026-12-25: in 8 of the 18 runs of one full suite they did while the issue lines alone fell
+# short, 5 of 10 in one run: a parametrised test's, or a line lost to the test process's own output). The issue lines alone
+# called such a red "not whole". The totals speak only when they are the run's count exactly, each closing line once: one
+# printed twice, or any other sum, leaves the issue lines to decide.
+SWIFT_TEST_TOTAL = re.compile(r"✘ Test (?!run with )(?:\"[^\"\n]*\"|[^✘\n]+?\)) (?:with \d+ test cases? )?failed after \S+ seconds"
+                              r" with (\d+) issues?\b(?:[^✘\n]*?\bincluding (\d+) known issues?)?")
 
 
 def unnamed_failures(lines: list[str], steps: list[list[str]] | None = None) -> list[str]:
@@ -853,6 +860,7 @@ def runner_unnamed(lines: list[str], _outer: list[str] | None = None) -> list[st
     """unnamed_failures of every runner but bun, whose count read_bun sets against the identities it keeps."""
     found: list[str] = []
     since = Counter()  # per runner, named failures not yet accounted for by a summary
+    swift_totals: dict[str, int] = {}  # the run's failures by their tests' closing lines (SWIFT_TEST_TOTAL), each once
     cargo_parents: list[int] = []
     xc_family = 0  # XCTest, xcresult `FAILED:` and xcodebuild listing names, anywhere in LINES
     xc_summaries: list[str] = []
@@ -888,6 +896,8 @@ def runner_unnamed(lines: list[str], _outer: list[str] | None = None) -> list[st
         if "recorded an issue" in text and "✘ " in text and SWIFT_ISSUE_LINE.search(text):
             if ("✘ Test " in text and FAILED[0].search(text)) or ("✘ Suite " in text and SUITE_FAILED.search(text)):
                 since["swift"] += 1
+        elif "✘ Test " in text and (match := SWIFT_TEST_TOTAL.search(text)) and FAILED[0].search(text):
+            swift_totals[match.group(0)] = int(match.group(1)) - int(match.group(2) or 0)
         if text.startswith("test ") and " ... FAILED" in text and FAILED[2].search(text):
             since["cargo"] += 1
         if text.startswith(("FAIL: ", "ERROR: ")) and FAILED[3].search(text):
@@ -928,6 +938,9 @@ def runner_unnamed(lines: list[str], _outer: list[str] | None = None) -> list[st
         elif text.startswith("✘ Test run with ") and FAILURE_MARKERS[4].search(text):
             match = SWIFT_ISSUES.match(text)
             runner, reported = "swift", int(match.group(1)) - int(match.group(2) or 0) if match else None
+            if reported is not None and reported == sum(swift_totals.values()):
+                since[runner] = max(since[runner], reported)
+            swift_totals = {}
         elif "Executed " in text and FAILURE_MARKERS[3].search(text):
             xc_summaries.append(text)
         if runner:
