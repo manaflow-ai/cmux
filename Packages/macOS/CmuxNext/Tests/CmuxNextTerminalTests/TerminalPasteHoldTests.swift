@@ -284,7 +284,8 @@ struct TerminalPasteHoldTests {
     }
 }
 
-private nonisolated final class ClockedPasteIO: TerminalIO, Sendable {
+/// A fake remote terminal whose uploads each take `upload` on the test's clock, and what it received, in order.
+nonisolated final class ClockedPasteIO: TerminalIO, Sendable {
     enum Received: Sendable, Equatable {
         case upload(String), committed(String), failed(String), cancelled(String)
         case input(String)
