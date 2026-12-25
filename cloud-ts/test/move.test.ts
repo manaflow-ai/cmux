@@ -373,10 +373,9 @@ test("a machine that cannot say whether it is ready is refused in words for the 
     return readyForMove(client, chat, { machineId }).then(() => null, (e) => e); // prettier-ignore
   };
   try {
-    const older = await said("unknown move request ready");
-    expect(older.message).toContain("needs an update");
-    expect(older.refusal).toMatchObject({ code: "ready_failed", details: { cause: "unknown move request ready" } });
-    expect((await said("move/ready timed out")).message).toContain("did not answer");
+    const silent = await said("move/ready timed out");
+    expect(silent.message).toContain("did not answer");
+    expect(silent.refusal).toMatchObject({ code: "ready_failed", details: { cause: "move/ready timed out" } });
   } finally {
     control.requestMachine = asked;
   }
@@ -428,3 +427,24 @@ test("a move whose answer is lost is finished when Cloud has the chat, and can b
   expect((await client.threads()).length).toBe(threads + 1);
   expect(await cloudTurn(r.thread!.id, "two")).toBe("turn 2: two");
 });
+
+test("a machine whose agent is older than the readiness question takes the move all the same", async () => {
+  const at = makeRepo("older-agent");
+  const local = await localSession(at);
+  await local.say("one");
+  local.stop();
+  const chat = { cwd: at, agent: "claude" as const, agentSessionId: local.id, title: "older agent", home: localHome };
+  const control = app.control as unknown as { requestMachine: (id: string, ns: string, type: string, ...rest: unknown[]) => Promise<unknown> };
+  const asked = control.requestMachine;
+  // What an agent from before the question answers; it knows every other request of a move.
+  control.requestMachine = (id, ns, type, ...rest) => (type === "ready" ? Promise.reject(new Error("unknown move request ready")) : asked.call(app.control, id, ns, type, ...rest));
+  try {
+    const ready = await readyForMove(client, chat);
+    const moved = await moveToCloud(client, chat, { machineId: ready.machineId });
+    expect(moved.chat.place).toBe("cloud");
+    expect(app.control.getThread(moved.thread!.id)!.machineId).toBe(ready.machineId);
+    expect(await cloudTurn(moved.thread!.id, "two")).toBe("turn 2: two");
+  } finally {
+    control.requestMachine = asked;
+  }
+}, 60_000);
