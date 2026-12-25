@@ -1,7 +1,7 @@
 /// Constants shared by app-panel providers and pages (e.g. `CmuxNextAgentPane` and `CmuxNextApps`).
 public enum PagePanelsConstants {
     public nonisolated static let namespace = "cmux.apps.panels."
-    public nonisolated static let bundlePrefix = "__appbundle/"
+    public nonisolated static let bundlePrefix = "__appbundle"
 }
 
 /// Page-level seam for app-panel providers (`AppsPanelsPageProvider` in `CmuxNextApps`), so
