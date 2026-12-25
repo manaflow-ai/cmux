@@ -1565,11 +1565,14 @@
   --uc-chip-pad: 7px;
   --uc-chip-gap: 5px;
   --uc-chip-text: calc(var(--text-body) * 12.5 / 13);
-  /* The folder glyph's box (13.5 x 11.5 px of ink) and the strip's own lead before its first chip. */
-  --uc-folder-glyph: 16.25px;
+  /* The folder glyph's box (13 x 11 px of ink; the chips' one 16 px glyph, newtab-chip-scale.test.ts) and the strip's
+     own lead before its first chip. */
+  --uc-folder-glyph: 16px;
   --uc-strip-lead: 4px;
   --uc-model-gap: 6px;
-  --uc-name-weight: 500;
+  /* One label weight across the chips (newtab-chip-scale.test.ts "one label size"): the model name draws at 400 as
+     the folder, the computer and the mode do; 500 here made it the one heavier label. */
+  --uc-name-weight: 400;
   --uc-field-top: 15px;
   --uc-field-inline: 18px;
   --uc-field-text: calc(var(--text-content) * 14.5 / 14);
@@ -1763,10 +1766,10 @@ html:root .nt-screen .nt-composer .nt-above .acpmux-location-button > svg.acpmux
 html:root .nt-screen .nt-composer .nt-above .acpmux-location-button > svg.acpmux-location-icon:not(.acpmux-env-icon):first-child [stroke-width] {
   stroke-width: 1.25;
 }
-/* The laptop's 20 x 16 view box. */
+/* The laptop's 20 x 16 view box, at its own size: the chips' one 16 px glyph height (newtab-chip-scale.test.ts). */
 html:root .nt-screen .nt-composer .nt-above .acpmux-location-button > svg.acpmux-macbook-icon:first-child {
-  --uc-glyph-w: 20.28px;
-  --uc-glyph-h: 16.22px;
+  --uc-glyph-w: 20px;
+  --uc-glyph-h: 16px;
   width: var(--uc-glyph-w);
   height: var(--uc-glyph-h);
   margin: 0;
@@ -1778,7 +1781,7 @@ html:root .nt-screen .nt-composer .nt-above .acpmux-location-button > svg.acpmux
 }
 html:root .nt-screen .nt-composer .nt-above .acpmux-location-label { translate: 0 -0.17px; }
 html:root .nt-screen .nt-composer .nt-foot .acpmux-access-trigger > svg:first-child {
-  --uc-glyph: 16.3px;
+  --uc-glyph: 16px;
   width: var(--uc-glyph);
   height: var(--uc-glyph);
   stroke-width: 1.25;
@@ -1795,10 +1798,10 @@ html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpm
    older column rule left it a -1 px end margin, so the mode's gap read 4 px against the folder's and This Mac's 5;
    cmux#68791). */
 html:root .nt-screen .nt-composer .nt-foot .acpmux-access-trigger > :first-child { margin-inline: 0; }
-/* The agent mark: its ray tips are thinner than a pixel, so it draws at 16.6 px to read 13.5. */
+/* The agent mark: the chips' one 16 px glyph (newtab-chip-scale.test.ts; it drew 16.6 px to read 13.5 of ink). */
 html:root .nt-screen .nt-composer .nt-foot .acpmux-model .acpmux-picker-button > :is(.agent-mark, :has(> .agent-mark)):first-child,
 html:root .nt-screen .nt-composer .nt-foot .acpmux-model .acpmux-picker-button > :first-child > .agent-mark {
-  --uc-glyph: 16.6px;
+  --uc-glyph: 16px;
   width: var(--uc-glyph);
   height: var(--uc-glyph);
   margin: 0;
@@ -1833,7 +1836,7 @@ html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpm
   color: var(--uc-ink);
 }
 
-/* Model: 26 px tall, 8 px padding, 6 px gap; the name 500 in the soft ink, the effort 400 in the muted ink. */
+/* Model: 26 px tall, 8 px padding, 6 px gap; the name 500 in the chips' ink, the effort 400 in the muted ink. */
 :root .nt-screen .nt-foot .acpmux-composer-foot .acpmux-model .acpmux-picker-button {
   height: var(--uc-chip-h);
   min-height: var(--uc-chip-h);
@@ -1846,9 +1849,12 @@ html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpm
   letter-spacing: -0.003em;
   transition: background-color var(--uc-motion);
 }
+/* At rest the name is in the chips' one ink (Lawrence 2026-11-09: "maybe we should just make them all the same
+   color"; newtab-chip-ink-edges.test.ts): the folder, the computer and the mode rest in --uc-chip-ink, so the model
+   does too. Hover, an open menu and focus still lift it to the text ink below. */
 :root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button :is(.acpmux-model-name, .acpmux-model-short) {
   font-weight: var(--uc-name-weight);
-  color: var(--uc-soft);
+  color: var(--uc-chip-ink);
 }
 :root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button .acpmux-model-detail:not([data-auth-warn]) {
   font-weight: 400;

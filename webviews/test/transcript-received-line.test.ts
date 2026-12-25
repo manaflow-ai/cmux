@@ -5,13 +5,15 @@
 // received line is a one-line row like any tool row (leo-workspace design/chat-transcript.md, "One-line
 // row pitch"; design/transcript-spacing.md): the same 22px line and text size, its mark on the shared
 // icon column, the sender named once ("merge-timeout · lane-vm-01", never "lane-vm-01/merge-timeout
-// · lane-vm-01"), and the footer's room above it (transcriptSpacing.ts `footer-to-next`).
+// · lane-vm-01"), and the footer's room above it (transcriptSpacing.ts `footer-to-received`: the run gap the next
+// turn's first line stands under a footer, transcriptGrid.ts FOOTER_WORKING_GAP_LOOKS; `footer-to-next` is an
+// inbox row's).
 //
 // CMUX_TRANSCRIPT_RECEIVED_LOG=1 logs what it measured.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { TRANSCRIPT_SPACING } from "../src/agent-session/acpmux/transcriptSpacing";
+import { TRANSCRIPT_SPACING, TRANSCRIPT_SPACING_KINDS } from "../src/agent-session/acpmux/transcriptSpacing";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
@@ -23,7 +25,9 @@ await requireBrowserLane("transcript-received-line.test.ts", async () => {
     { name: "Apple System Colors Light", file: "light" },
     { name: "Catppuccin Mocha", file: "dark" },
   ];
-  const value = (id: string) => TRANSCRIPT_SPACING.find((row) => row.id === id)!.value;
+  // footer-to-received lives in TRANSCRIPT_SPACING_KINDS (transcriptSpacing.ts), the rest in TRANSCRIPT_SPACING.
+  const value = (id: string) =>
+    [...TRANSCRIPT_SPACING, ...TRANSCRIPT_SPACING_KINDS].find((row) => row.id === id)!.value;
 
   try {
     await (await chromium.launch({ headless: true })).close();
@@ -178,7 +182,7 @@ await requireBrowserLane("transcript-received-line.test.ts", async () => {
     });
     test(`the received line sits the footer's room under it (${theme.file})`, async () => {
       const got = await of(theme);
-      expect(Math.abs(got.received!.centre - got.glyph! - value("footer-to-next"))).toBeLessThanOrEqual(1);
+      expect(Math.abs(got.received!.centre - got.glyph! - value("footer-to-received"))).toBeLessThanOrEqual(1);
     });
     test(`the received line and the run's line are one line apart (${theme.file})`, async () => {
       const got = await of(theme);
