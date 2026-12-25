@@ -403,6 +403,8 @@ pub(super) fn raw_command(mux: &Mux, client: u64, command: &Command) -> bool {
         | Command::CloseTerminal { .. }
         | Command::RenameSurface { .. }
         | Command::RenameWorkspace { .. }
+        | Command::SetWorkspaceLabel { .. }
+        | Command::SetTerminalTailPin { .. }
         | Command::RenamePane { .. }
         | Command::SetSplitRatio { .. }
         | Command::SetDividerVisible { .. }
