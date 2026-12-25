@@ -433,6 +433,7 @@ extension SidebarListViewComponents {
         }
         // A group's card is gone: the runs it stood between draw in their own blocks again (`SidebarListView+LineBlocks`).
         releaseLines()
+        pruneOffscreen() // the views the drop's rows kept far past the window park (`moveInLook`)
         updateHover()
         if let anchor = drag.renameOnLand { inlineRename.beginGroup(of: anchor) }
     }
@@ -592,8 +593,7 @@ extension SidebarListViewComponents {
                 Motion.withoutAnimation { view.frame = target }
                 continue
             }
-            SidebarDragSpring.move(view, to: target)
-            SidebarDragSpring.fade(view, to: 1)
+            moveInLook(view, to: target, drawn: realize) // on the drag's spring, or put there (`SidebarListView+FarRowViews`)
             switch (row.key, view) {
             case let (.block(id), block as SidebarBlockRowView):
                 if let content = blockContent(id, includeGap: true) { block.springShow(content, width: bounds.width) }
