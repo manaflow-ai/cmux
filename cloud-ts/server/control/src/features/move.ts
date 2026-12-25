@@ -41,6 +41,10 @@ const json = (v: unknown, status = 200) => Response.json(v, { status });
 const fail = (status: number, code: string, message: string, details?: Record<string, unknown>) =>
   json({ error: message, code, ...(details ? { details } : {}) }, status);
 
+/** An awake machine keeps its agent until it wakes the next time; one from before `ready` does not know the question. */
+const OLDER_AGENT = "Your Cloud machine needs an update, which it gets the next time it wakes up. Until then this chat stays on your computer.";
+const NO_ANSWER = "Your Cloud machine did not answer. This chat stays on your computer. Try again in a moment.";
+
 type Row = {
   id: string;
   thread_id: string | null;
@@ -461,10 +465,15 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           // The machine a start would take: a waiting spare first. This step is most of what a person waits for.
           machineId = await readyMachine(r, b.size, rc.principal);
         }
-        const probe = await ctx.requestMachine<MachineReadyResponse>(machineId, MOVE_NS, "ready", { agent: r.agent }, 15_000).catch((e: unknown) => {
+        let probe: MachineReadyResponse;
+        try {
+          probe = await ctx.requestMachine<MachineReadyResponse>(machineId, MOVE_NS, "ready", { agent: r.agent }, 15_000);
+        } catch (e) {
           ctx.control.releaseSpare(machineId, r.id); // no move follows a no: the spare is anybody's again
-          throw e;
-        });
+          // The person reads this sentence: what the machine said goes in the details.
+          const cause = (e as Error).message;
+          return fail(502, "ready_failed", cause.startsWith("unknown move request") ? OLDER_AGENT : NO_ANSWER, { cause });
+        }
         if (!probe.ok) ctx.control.releaseSpare(machineId, r.id);
         if (!probe.ok) return fail(422, probe.code, probe.message, probe.details);
         return json({ machineId, agent: probe.agent } satisfies ReadyResponse);

@@ -549,6 +549,10 @@ def parse_codex(lines: list[str]) -> dict:
 # ---------------------------------------------------------------- the run
 
 
+DAEMON_READY_TIMEOUT_S = 30.0
+DAEMON_READY_POLL_S = 0.2
+
+
 def start_daemon(arm: str, spec: dict, log_dir: Path) -> subprocess.Popen | None:
     daemon = spec.get("daemon")
     if not daemon:
@@ -563,14 +567,15 @@ def start_daemon(arm: str, spec: dict, log_dir: Path) -> subprocess.Popen | None
         argv[argv.index("--owner-pid") + 1] = str(os.getpid())
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True)
     ready = daemon.get("ready_socket")
-    deadline = time.monotonic() + 30
+    timeout = DAEMON_READY_TIMEOUT_S
+    deadline = time.monotonic() + timeout
     while ready and not Path(ready).exists():
         if proc.poll() is not None:
             raise RuntimeError(f"{arm}: its daemon exited ({proc.returncode})")
         if time.monotonic() > deadline:
             stop_proc(proc)
-            raise RuntimeError(f"{arm}: its daemon made no {ready} in 30 s")
-        time.sleep(0.2)
+            raise RuntimeError(f"{arm}: its daemon made no {ready} in {int(timeout)} s")
+        time.sleep(DAEMON_READY_POLL_S)
     if ready:
         # The socket file is made before the daemon listens on it: until it takes a connection.
         wait_until(lambda: proc.poll() is not None or accepts(ready), 10.0, f"{arm}: its daemon's {ready} took no connection")

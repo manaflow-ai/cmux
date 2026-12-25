@@ -36,6 +36,9 @@ CHECKS = (
     ("feature-flags", "static_analysis", "Feature flag policy", ["python3", "scripts/lint-feature-flags.py"]),
     ("backend-migrations", "static_analysis", "cmux-next backend migrations only through a PR",
      ["python3", "scripts/check-backend-migration-flow.py"]),
+    ("cloud-handlers-tests", "tests", "Cloud action handler check tests", ["python3", "tests/test_check_cloud_action_handlers.py"]),
+    ("cloud-handlers", "static_analysis", "Every Cloud action has a handler",
+     ["python3", "scripts/cmux-next/check-cloud-action-handlers.py"]),
 )
 
 
@@ -61,6 +64,9 @@ CHECK_INPUTS = {
     "feature-flags": ("web/*", "Packages/*", "ios/*",
                       "scripts/retired-feature-flags.txt"),
     "backend-migrations": ("backend/db/migrations/*",),
+    "cloud-handlers-tests": ("scripts/cmux-next/check-cloud-action-handlers.py",),
+    "cloud-handlers": ("plans/cmux-next/action-catalog.json", "plans/cmux-next/cloud-actions-without-handler.txt",
+                       "Packages/macOS/CmuxNext/Sources/*"),
 }
 
 

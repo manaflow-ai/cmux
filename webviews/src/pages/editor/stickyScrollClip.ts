@@ -1,3 +1,4 @@
+import { createSharedResizeObserver } from "../../ui/sharedResizeObserver";
 // Clips Monaco's scrolling code (`.lines-content`) and gutter (`.margin`) directly below the
 // active `.sticky-widget` header instead of painting an opaque slab behind `.sticky-widget`.
 // That keeps the editor's glass/wallpaper backdrop seamless through the sticky header while
@@ -102,7 +103,7 @@ export function installStickyScrollClip(hostDom: HTMLElement | null): () => void
   };
 
   const stickyStyleObserver = typeof MutationObserver === "function" ? new MutationObserver(syncStickyHeight) : null;
-  const stickyResizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(syncStickyHeight) : null;
+  const stickyResizeObserver = createSharedResizeObserver(syncStickyHeight);
 
   const bindStickyWidget = () => {
     const found =

@@ -1,3 +1,4 @@
+import { createSharedResizeObserver, type SharedResizeObserverHandle } from "../../../ui/sharedResizeObserver";
 import { createContext, useCallback, useContext, useLayoutEffect, useRef } from "react";
 import { TEXT_ROLL_WIDTH } from "../../../ui/motion/TextRoll";
 import { cssTimeMs } from "../conversation/fold";
@@ -30,7 +31,8 @@ const SLIDE = TEXT_ROLL_WIDTH;
 export function useGlide(row: { readonly current: HTMLElement | null }, selector: string): () => void {
   const before = useRef<Placed | undefined>(undefined);
   const laid = useRef<Placed | undefined>(undefined);
-  const observer = useRef<ResizeObserver | undefined>(undefined);
+  const observer = useRef<SharedResizeObserverHandle | undefined>(undefined);
+  const observedChildren = useRef(new Set<Element>());
   const glideChild = useCallback(() => {
     // If the row also rendered, its layout effect runs after its children's and owns this move.
     const node = row.current;
@@ -46,8 +48,8 @@ export function useGlide(row: { readonly current: HTMLElement | null }, selector
     if (!node) return;
     laid.current = glideFrom(node, selector, first);
     // Watch every child the row has now, so a child that changes size on its own moves the parts too.
-    if (!observer.current && typeof ResizeObserver === "function")
-      observer.current = new ResizeObserver(() => {
+    if (!observer.current)
+      observer.current = createSharedResizeObserver(() => {
         const node = row.current;
         if (!node || !laid.current) return;
         // A width ease in the row (Tick slide) carries what follows it; don't glide on top of it. A roll
@@ -56,10 +58,27 @@ export function useGlide(row: { readonly current: HTMLElement | null }, selector
         const easing = node.getAnimations({ subtree: true }).some((animation) => animation.id === SLIDE);
         laid.current = glideFrom(node, selector, easing ? undefined : stillDrawnAt(laid.current));
       });
-    observer.current?.disconnect();
-    for (const child of node.children) observer.current?.observe(child);
+    const next = new Set<Element>(Array.from(node.children));
+    for (const prev of observedChildren.current) {
+      if (!next.has(prev)) {
+        observer.current.unobserve(prev);
+        observedChildren.current.delete(prev);
+      }
+    }
+    for (const child of next) {
+      if (!observedChildren.current.has(child)) {
+        observer.current.observe(child);
+        observedChildren.current.add(child);
+      }
+    }
   });
-  useLayoutEffect(() => () => observer.current?.disconnect(), []);
+  useLayoutEffect(
+    () => () => {
+      observer.current?.disconnect();
+      observedChildren.current.clear();
+    },
+    [],
+  );
   return glideChild;
 }
 

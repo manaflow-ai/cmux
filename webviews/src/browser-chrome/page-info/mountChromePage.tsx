@@ -2,6 +2,7 @@
 // BrowserChromeWebHost: the host pushes the page's state on `cmux.<page>.state`; the page sends
 // each command on `cmux.<page>.command` and the height its content needs on `cmux.<page>.size`,
 // which sizes the native panel or window around it.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useLayoutEffect, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { PageClient } from "../../pages/shared/pageClient";
@@ -50,8 +51,7 @@ export function mountChromePage<State, Command>(
       void client.call(`cmux.${page}.size`, { height, revision: (state as Numbered).revision });
     }
   };
-  const sizes = new ResizeObserver(report);
-  sizes.observe(root);
+  const stopResize = observeElementResize(root, report);
 
   const strings = pageInfoStrings();
   setDocumentLanguage(strings.language);
@@ -73,7 +73,7 @@ export function mountChromePage<State, Command>(
     </UiProvider>,
   );
   return () => {
-    sizes.disconnect();
+    stopResize();
     void unsubscribe.then((stop) => stop());
     react.unmount();
   };

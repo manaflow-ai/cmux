@@ -1,4 +1,4 @@
-public import AppKit
+public import AppKit; public import CmuxNextBrowserCore
 import CmuxNextDesign
 public import Foundation
 public import Observation
