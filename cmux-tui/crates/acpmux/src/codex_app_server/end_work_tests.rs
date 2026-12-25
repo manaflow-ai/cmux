@@ -232,3 +232,84 @@ fn a_subagent_that_cannot_be_read_is_not_counted_as_ended() {
         assert_eq!(answers(&out)[0].get("result").is_some(), ended, "{answer}");
     }
 }
+
+fn closed(thread: &str) -> Value {
+    json!({"method": "thread/closed", "params": {"threadId": thread}})
+}
+
+/// A thread that closes without `turn/completed` leaves nothing to wait for, whether or not Codex
+/// answered the interrupt; the chat's other turn is still waited for.
+#[test]
+fn a_thread_that_closes_is_not_waited_for() {
+    for answered in [true, false] {
+        let mut work = EndWork::default();
+        open(&mut work, 1, "thread/start", "a");
+        work.observe(&started("sub", Some("a")));
+        work.observe(&line("turn/started", "a", "t1"));
+        work.observe(&line("turn/started", "sub", "s1"));
+        let ids = sent(&work.request(&ask(END_TURNS)).unwrap());
+        let id = |thread: &str| ids.iter().find(|(_, t, _)| t == thread).unwrap().2.clone();
+        if answered {
+            assert!(
+                answers(&work.response(&json!({"id": id("sub"), "result": {}})).unwrap())
+                    .is_empty()
+            );
+        }
+        assert!(answers(&work.observe(&closed("sub"))).is_empty(), "the chat's own turn runs");
+        assert!(answers(&work.response(&json!({"id": id("a"), "result": {}})).unwrap()).is_empty());
+        let done = answers(&work.observe(&line("turn/completed", "a", "t1")));
+        assert_eq!(done, vec![json!({"jsonrpc": "2.0", "id": 7, "result": {"ended": 2}})]);
+        let late = work.response(&json!({"id": id("sub"), "result": {}})).unwrap();
+        assert!(answers(&late).is_empty(), "one answer to the hub");
+    }
+}
+
+/// The same for the only thread, which answers at once.
+#[test]
+fn the_last_thread_that_closes_answers_the_request() {
+    let mut work = EndWork::default();
+    open(&mut work, 1, "thread/start", "a");
+    work.observe(&line("turn/started", "a", "t1"));
+    assert!(answers(&work.request(&ask(END_TURNS)).unwrap()).is_empty());
+    let done = answers(&work.observe(&closed("a")));
+    assert_eq!(done, vec![json!({"jsonrpc": "2.0", "id": 7, "result": {"ended": 1}})]);
+}
+
+/// A clean Codex does not answer because its thread closed; another thread's is still waited for.
+#[test]
+fn a_clean_of_a_closed_thread_is_not_waited_for() {
+    let mut work = EndWork::default();
+    open(&mut work, 1, "thread/start", "a");
+    work.observe(&started("sub", Some("a")));
+    let ids = sent(&work.request(&ask(END_TERMINALS)).unwrap());
+    assert!(answers(&work.observe(&closed("sub"))).is_empty(), "the other clean is open");
+    let own = ids.iter().find(|(_, t, _)| t == "a").unwrap().2.clone();
+    let done = answers(&work.response(&json!({"id": own, "result": {}})).unwrap());
+    assert_eq!(done[0]["result"]["ended"], 2);
+}
+
+/// A read Codex does not answer because its thread closed; a late answer starts no interrupt.
+#[test]
+fn a_read_of_a_closed_thread_is_not_waited_for() {
+    let mut work = EndWork::default();
+    open(&mut work, 1, "thread/start", "a");
+    work.observe(&json!({"method": "item/completed",
+                         "params": {"threadId": "a", "item": spawn("a", "sub")}}));
+    let read = sent(&work.request(&ask(END_TURNS)).unwrap());
+    assert_eq!(read[0].0, "thread/read");
+    let done = answers(&work.observe(&closed("sub")));
+    assert_eq!(done, vec![json!({"jsonrpc": "2.0", "id": 7, "result": {"ended": 0}})]);
+    let sub = json!({"id": "sub", "turns": [{"id": "s1", "status": "inProgress"}]});
+    let late = work.response(&json!({"id": read[0].2, "result": {"thread": sub}})).unwrap();
+    assert!(late.is_empty(), "nothing is sent for a closed thread");
+}
+
+/// Another chat's thread that closes changes nothing here.
+#[test]
+fn another_chats_closed_thread_answers_nothing() {
+    let mut work = EndWork::default();
+    open(&mut work, 1, "thread/start", "a");
+    work.observe(&line("turn/started", "a", "t1"));
+    work.request(&ask(END_TURNS)).unwrap();
+    assert!(work.observe(&closed("theirs")).is_empty());
+}

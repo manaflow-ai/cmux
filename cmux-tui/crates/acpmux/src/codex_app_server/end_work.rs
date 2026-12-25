@@ -51,8 +51,8 @@ fn refusal(error: &Value) -> String {
 /// One of the hub's two requests, until its answer.
 struct Asked {
     client: Value,
-    /// Our request ids Codex has not answered yet.
-    open: BTreeSet<String>,
+    /// Our request ids Codex has not answered yet, with the thread each names.
+    open: BTreeMap<String, String>,
     /// The turns (thread, turn) that have not said they ended (`END_TURNS`).
     turns: BTreeSet<(String, String)>,
     /// How many turns or threads it named.
@@ -110,7 +110,7 @@ impl EndWork {
         let client = msg.get("id")?.clone();
         let mut asked = Asked {
             client,
-            open: BTreeSet::new(),
+            open: BTreeMap::new(),
             turns: BTreeSet::new(),
             named: 0,
             failed: Vec::new(),
@@ -120,7 +120,7 @@ impl EndWork {
         if method == END_TURNS {
             for (thread, turn) in self.running.clone() {
                 let (id, line) = self.interrupt(&thread, &turn);
-                asked.open.insert(id);
+                asked.open.insert(id, thread.clone());
                 asked.turns.insert((thread, turn));
                 asked.named += 1;
                 out.push(line);
@@ -131,7 +131,7 @@ impl EndWork {
                 let id = self.id();
                 out.push(Out::Server(json!({"jsonrpc": "2.0", "id": id, "method": "thread/read",
                     "params": {"threadId": thread, "includeTurns": true}})));
-                asked.open.insert(id.clone());
+                asked.open.insert(id.clone(), thread.clone());
                 self.reads.insert(id, thread);
             }
             self.turns = Some(asked);
@@ -139,8 +139,8 @@ impl EndWork {
             for thread in self.threads.clone() {
                 let id = self.id();
                 out.push(Out::Server(json!({"jsonrpc": "2.0", "id": id,
-                    "method": "thread/backgroundTerminals/clean", "params": {"threadId": thread}})));
-                asked.open.insert(id);
+                    "method": "thread/backgroundTerminals/clean", "params": {"threadId": &thread}})));
+                asked.open.insert(id, thread);
                 asked.named += 1;
             }
             self.terminals = Some(asked);
@@ -159,7 +159,7 @@ impl EndWork {
             return Some(self.read(id, &thread, raw));
         }
         for asked in [&mut self.turns, &mut self.terminals].into_iter().flatten() {
-            if asked.open.remove(id)
+            if asked.open.remove(id).is_some()
                 && let Some(error) = raw.get("error")
             {
                 asked.failed.push(refusal(error));
@@ -192,7 +192,7 @@ impl EndWork {
         let turn = self.running.get(thread)?.clone();
         let (id, line) = self.interrupt(thread, &turn);
         let asked = self.turns.as_mut()?;
-        asked.open.insert(id);
+        asked.open.insert(id, thread.to_owned());
         asked.turns.insert((thread.to_owned(), turn));
         asked.named += 1;
         Some(line)
@@ -246,6 +246,7 @@ impl EndWork {
                 self.threads.remove(&thread);
                 self.unheard.remove(&thread);
                 self.running.remove(&thread);
+                return self.closed(&thread);
             }
             "turn/started" => {
                 self.unheard.remove(&thread);
@@ -270,6 +271,16 @@ impl EndWork {
             _ => {}
         }
         Vec::new()
+    }
+
+    /// Nothing runs on a closed thread: neither its turn nor Codex's answer about it is waited for.
+    fn closed(&mut self, thread: &str) -> Vec<Out> {
+        self.reads.retain(|_, read| read != thread);
+        for asked in [&mut self.turns, &mut self.terminals].into_iter().flatten() {
+            asked.open.retain(|_, named| named != thread);
+            asked.turns.retain(|(of, _)| of != thread);
+        }
+        self.settled()
     }
 
     /// The answer to this link's own start, resume or fork of `thread`, with what it runs already.
