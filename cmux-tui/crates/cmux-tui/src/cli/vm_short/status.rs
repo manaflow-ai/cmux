@@ -15,7 +15,10 @@ pub(super) fn print_status(
     args.extend(words.iter().cloned());
     match super::super::cloud_start_chat::app_step(global, &args) {
         Ok(answer) => {
-            print!("{}", super::super::vm_words::respell(&status_lines(&answer, listed)));
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0));
+            print!("{}", super::super::vm_words::respell(&status_lines(&answer, listed, now)));
             0
         }
         Err(error) => super::super::wire::print_local_error(&error, global.output, 1),
@@ -24,7 +27,7 @@ pub(super) fn print_status(
 
 /// The app's `machine-status` answer as those lines; a fact it does not have has no line. The team
 /// comes from the VM's row in the list, and only a shared team's VM has one.
-pub(super) fn status_lines(answer: &Value, listed: &Value) -> String {
+pub(super) fn status_lines(answer: &Value, listed: &Value, now: i64) -> String {
     let text = |from: &Value, key: &str| {
         let text = from.get(key).and_then(Value::as_str).filter(|text| !text.is_empty())?;
         Some(super::super::wire::sanitize_remote_text(text))
@@ -44,6 +47,7 @@ pub(super) fn status_lines(answer: &Value, listed: &Value) -> String {
         ("ID", id.map(|id| format!("vm:{id}"))),
         ("Team", row.and_then(|row| text(row, "team"))),
         ("State", text(answer, "state").or_else(|| text(answer, "status"))),
+        ("Awake", answer.get("awake").and_then(|why| super::awake::line(why, now))),
         ("CPUs", number("cpus").map(|cpus| format!("{cpus:.0}"))),
         ("Memory", memory),
         ("Disk", answer.get("disk").map(|disk| super::disk_cell(Some(disk)))),
