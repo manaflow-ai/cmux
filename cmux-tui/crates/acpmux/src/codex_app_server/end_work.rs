@@ -326,6 +326,6 @@ impl EndWork {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "end_work_tests.rs"]
 mod tests;
