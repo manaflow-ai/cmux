@@ -2,7 +2,7 @@ package import CmuxNextAgentPane
 public import CmuxNextOnboarding
 import CmuxNextPages
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// Settings > Accounts' in-place sign-in (logins done right; Leo, 2026-11-22: "we likewise want gh
 /// auth or device stuff to be much more convienient ui/ux wise ... this is simply logins, done

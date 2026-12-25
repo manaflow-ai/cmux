@@ -1,7 +1,7 @@
 //! A turn whose session is slow to start on a loaded machine: it waits on no wall clock of its
 //! own, says how long it has taken, and a stop or the turn's limit still ends it.
 
-mod common;
+use crate::common;
 
 use std::sync::Mutex;
 use std::time::Duration;

@@ -27,7 +27,13 @@ final class TerminalLinkSelectionUITests: XCTestCase {
         ("two-links", nil),
         ("codex-head", codexPath),
         ("codex-tail", codexPath),
+        ("home-path", homeReport),
     ]
+
+    /// T124: `~/…` paths as Claude Code prints them (`links` rows 11 and 12), opened on the Mac
+    /// under its home folder.
+    static let homeReport = "file:///~/Development/reports/agent-triple-logo.html"
+    static let homeDropped = "file:///~/Development/reports/agent-triple-logo-mac-dropped/"
 
     /// The path Codex's plain reply wrapped after a `/` short of the right edge (`links` row 10).
     static let codexPath = "file:///Users/example/Development/cmux-v2-record-club/world/proof.html"
@@ -118,6 +124,33 @@ final class TerminalLinkSelectionUITests: XCTestCase {
         }
     }
 
+    /// A tap on a word of an OSC 8 link's label opens the link the program set (Claude Code
+    /// and Codex label links with any words); a tap on prose opens nothing.
+    @MainActor
+    func testTapOnAnOSC8LabelOpensItsLink() {
+        for (scenario, link) in [("osc8-word", "https://cmux.com/blog/terminal-links"), ("prose", nil)] {
+            let app = launch(scenario, press: true)
+            let value = ready(app, scenario)
+            guard let point = Self.point(value) else { return XCTFail("no point: \(value)") }
+            attach(app, "\(scenario)-before-tap")
+            let window = app.windows.firstMatch.frame
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: point.x - window.minX, dy: point.y - window.minY))
+                .tap()
+            let probe = app.descendants(matching: .any)["terminal.linkdemo.probe"]
+            var opened: String?
+            for _ in 0..<(link == nil ? 4 : 10) where opened == nil {
+                let value = probe.value as? String ?? ""
+                opened = value.range(of: " opened=").map { String(value[$0.upperBound...].prefix { $0 != " " }) }
+                if opened == nil { pause(0.5) }
+            }
+            XCTAssertEqual(opened, link, scenario)
+            pause(1)
+            attach(app, "\(scenario)-tapped")
+            app.terminate()
+        }
+    }
+
     /// A long press on the home folder in the first row of a path Codex wrapped short of the
     /// edge: Open Link opens the whole path through `proof.html`, not the folder.
     @MainActor
@@ -143,6 +176,43 @@ final class TerminalLinkSelectionUITests: XCTestCase {
                 if opened == nil { pause(0.5) }
             }
             XCTAssertEqual(opened, Self.codexPath, scenario)
+            pause(2)
+            attach(app, "\(scenario)-opened")
+            app.terminate()
+        }
+    }
+
+    /// T124 (Aziz's recording): a long press on a `~/…` path an agent printed offers Open Link,
+    /// and Open Link opens the path in the in-app browser. The press lands on the blank end of
+    /// the short row above the path, where a finger's touch reads: it still takes the path,
+    /// whole, with the menu at the selection.
+    @MainActor
+    func testLongPressOnAHomePathOpensIt() {
+        for (scenario, path) in [("home-path", Self.homeReport), ("home-near", Self.homeDropped)] {
+            let app = launch(scenario, press: true)
+            let value = ready(app, scenario)
+            guard let point = Self.point(value) else { return XCTFail("no point: \(value)") }
+            attach(app, "\(scenario)-before")
+            let window = app.windows.firstMatch.frame
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: point.x - window.minX, dy: point.y - window.minY))
+                .press(forDuration: 0.9)
+            let open = app.menuItems["Open Link"]
+            XCTAssertTrue(open.waitForExistence(timeout: 5), "\(scenario): Open Link\n\(app.debugDescription)")
+            attach(app, "\(scenario)-menu")
+            let probe = app.descendants(matching: .any)["terminal.linkdemo.probe"]
+            app.menuItems["Open Link"].tap()
+            var opened: String?
+            for _ in 0..<10 where opened == nil {
+                let value = probe.value as? String ?? ""
+                opened = value.range(of: " opened=").map { String(value[$0.upperBound...].prefix { $0 != " " }) }
+                if opened == nil { pause(0.5) }
+            }
+            XCTAssertEqual(opened, path, scenario)
+            // The in-app browser shows the opened tab.
+            let address = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier == 'browser.addressLabel'")).firstMatch
+            XCTAssertTrue(address.waitForExistence(timeout: 15), "\(scenario): a browser tab opened\n\(app.debugDescription)")
             pause(2)
             attach(app, "\(scenario)-opened")
             app.terminate()

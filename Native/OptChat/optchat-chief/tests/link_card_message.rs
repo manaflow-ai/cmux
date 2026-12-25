@@ -2,7 +2,7 @@
 //! a PR link sent alone, then "what's the state of this?", reached the
 //! Chief as only the question; the link card had no line in its log).
 
-mod common;
+use crate::common;
 use common::*;
 
 use cmux_conversation::{Origin, Part};

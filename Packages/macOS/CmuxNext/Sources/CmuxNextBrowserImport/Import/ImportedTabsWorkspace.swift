@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A source profile's open tabs as one workspace: named after the source
 /// ("Google Chrome · Work"), on the browser profile its data went to.

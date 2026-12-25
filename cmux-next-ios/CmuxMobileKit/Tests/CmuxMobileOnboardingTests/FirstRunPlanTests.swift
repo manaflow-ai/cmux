@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CoreGraphics
 import Testing
 @testable import CmuxMobileOnboarding
 
@@ -98,6 +99,29 @@ import Testing
     @Test func everyStepNameRoundTrips() {
         for step in SetupFlow.Step.allCases { #expect(SetupFlow.Step(rawValue: step.rawValue) == step) }
     }
+
+    /// The optional Share diagnostics page: after the other questions, before the plans page, and never on its own,
+    /// so an install that finished setup before (an upgrade) or a returning account is not asked.
+    @Test func theDiagnosticsPageFollowsTheQuestionsAndNeverStandsAlone() {
+        #expect(SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: true, offersDiagnostics: true)
+            == [.intro, .team, .pairMac, .notifications, .diagnostics])
+        #expect(SetupFlow.plan(teamCount: 1, macReady: true, asksNotifications: true, sellsPlans: true, offersDiagnostics: true)
+            == [.intro, .notifications, .diagnostics, .plan])
+        #expect(SetupFlow.plan(teamCount: 1, macReady: true, asksNotifications: false, offersDiagnostics: true).isEmpty)
+        #expect(SetupFlow.plan(teamCount: 1, macReady: true, asksNotifications: false, sellsPlans: true, offersDiagnostics: true).isEmpty)
+        #expect(SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: true, permissions: .checklist, offersDiagnostics: true)
+            == [.intro, .team, .pairMac, .permissions, .diagnostics])
+        // Not offered (a saved choice, the team, cmux INTERNAL, a dev build): setup as it was.
+        #expect(SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: true, offersDiagnostics: false)
+            == SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: true))
+    }
+
+    @Test func captureStepsHaveTheDiagnosticsPageOnlyWhereOffered() {
+        #expect(!SetupFlow.captureSteps(sellsPlans: true, permissions: false).contains(.diagnostics))
+        let offered = SetupFlow.captureSteps(sellsPlans: true, permissions: false, diagnostics: true)
+        #expect(offered == [.intro, .team, .pairMac, .notifications, .diagnostics, .plan])
+        #expect(SetupFlow.path(to: .diagnostics, in: offered) == [.team, .pairMac, .notifications, .diagnostics])
+    }
 }
 
 /// Connect your Mac waits until a Mac in the chosen space allows this iPhone
@@ -173,7 +197,30 @@ import Testing
     /// One line shows under each screenshot; VoiceOver hears the page's name before it.
     @Test func voiceOverHearsThePageNameWithItsLine() {
         let terminal = IntroTourPage.all[0]
-        #expect(terminal.spoken == "Your terminals. Type, scroll back, stop a process.")
+        #expect(terminal.spoken == "Your terminals. Ghostty terminals on your phone, with smooth scrolling.")
+    }
+
+    /// The terminal and agent pages' lines (Aziz 2026-12-17).
+    @Test func terminalAndAgentPagesSayWhatTheyShow() {
+        #expect(String(localized: IntroTourPage.all[0].detail) == "Ghostty terminals on your phone, with smooth scrolling.")
+        #expect(String(localized: IntroTourPage.all[1].detail) == "Agent chats, diff views and session artifacts in one place.")
+    }
+
+    /// Every page has its own line (Aziz 2026-12-17).
+    @Test func chiefAndBrowserPagesSayWhatTheyShow() {
+        #expect(String(localized: IntroTourPage.all[2].detail) == "Orchestrate your cmux experience with Chief.")
+        #expect(String(localized: IntroTourPage.all[3].detail) == "Stream your browser sessions.")
+    }
+
+    /// A caption wraps balanced: 100 pt of text in an 80 pt column takes two rows, so it wraps at
+    /// 50 pt, two even rows, not 80 and 20. One row stays at its own width; a tiny column is kept.
+    @Test func balancedLinesWrapAtTheNarrowestWidthWithTheSameRows() {
+        let rows: (CGFloat) -> CGFloat = { width in (100 / width).rounded(.up) * 20 }
+        let two = BalancedLines.balancedWidth(full: 80, height: rows)
+        #expect(two >= 50 && two <= 51)
+        let one = BalancedLines.balancedWidth(full: 300, height: rows)
+        #expect(one >= 100 && one <= 101)
+        #expect(BalancedLines.balancedWidth(full: 1, height: rows) == 1)
     }
 }
 #endif

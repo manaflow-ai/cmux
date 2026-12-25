@@ -2,7 +2,7 @@ import XCTest
 
 /// Sign-ins from Macs, walked on the production alert, tab page and Settings pages
 /// (`BrowserSignInDemoRoot`): the Mac's new tab at its dev server's sign-in-only page opens on
-/// the iPhone (On iPhone, the default), asks "Use your sign-in from …?", and each answer's
+/// the iPhone (Always on iPhone, pinned by the demo), asks "Use your sign-in from …?", and each answer's
 /// page shows whether the request carried the Mac's cookie. Then each Mac's choice in Settings
 /// (none, one and several Macs; Ask, Always Allow, Never Allow), the Mac's switch off, an older
 /// Mac, and the Mac refusing an incognito tab. Light and dark; every step is an attachment.

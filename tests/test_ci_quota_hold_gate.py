@@ -37,19 +37,44 @@ runs that step on every combination).
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import sys
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 
-from test_ci_required_checks_are_bounded import context_of, load  # noqa: E402
+from test_ci_required_checks_are_bounded import context_of  # noqa: E402
 from test_ci_required_checks_have_no_path_filters import REQUIRED_CHECKS  # noqa: E402
 
 WORKFLOWS = ROOT / ".github/workflows"
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
+@functools.lru_cache(maxsize=None)
+def _read_repo_workflow(path: Path) -> tuple[str, dict]:
+    text = path.read_text(encoding="utf-8")
+    parsed = _safe_load_yaml(text)
+    return text, parsed if isinstance(parsed, dict) else {}
+
+
+def _load_workflow(path: Path) -> tuple[str, dict]:
+    if path.parent == WORKFLOWS:
+        return _read_repo_workflow(path)
+    text = path.read_text(encoding="utf-8")
+    parsed = _safe_load_yaml(text)
+    return text, parsed if isinstance(parsed, dict) else {}
+
+
 VARIABLE = "CI_QUOTA_HOLD"
 GATE = "vars.CI_QUOTA_HOLD != '1'"
 
@@ -176,7 +201,7 @@ def events(workflow: dict) -> dict:
 def draft_violations(paths: list[Path] | None = None, listed: dict[str, tuple[str, ...]] = DRAFT_SKIPPED) -> list[str]:
     paths = workflow_files() if paths is None else paths
     by_name = {path.name: path for path in paths}
-    workflows = {path: load(path) for path in paths}
+    workflows = {path: _load_workflow(path)[1] for path in paths}
     owners = {path.name for path in required_owners(workflows)}
     failures: list[str] = []
     for name in listed:
@@ -212,8 +237,9 @@ def draft_violations(paths: list[Path] | None = None, listed: dict[str, tuple[st
 
 def violations(paths: list[Path] | None = None, gated: dict[str, tuple[str, ...]] = HOLD_GATED) -> list[str]:
     paths = workflow_files() if paths is None else paths
-    texts = {path: path.read_text(encoding="utf-8") for path in paths}
-    workflows = {path: load(path) for path in paths}
+    loaded = {path: _load_workflow(path) for path in paths}
+    texts = {path: pair[0] for path, pair in loaded.items()}
+    workflows = {path: pair[1] for path, pair in loaded.items()}
     by_name = {path.name: path for path in paths}
     failures: list[str] = []
 
@@ -259,7 +285,7 @@ class QuotaHoldGateTests(unittest.TestCase):
         self.assertEqual(violations(), [])
 
     def test_the_gated_workflows_produce_no_required_check(self) -> None:
-        owners = {path.name for path in required_owners({p: load(p) for p in workflow_files()})}
+        owners = {path.name for path in required_owners({p: _load_workflow(p)[1] for p in workflow_files()})}
         self.assertTrue(owners, "no workflow owns a required check; the mirror is unreadable")
         self.assertFalse(owners & {name for name, jobs in HOLD_GATED.items() if not jobs})
 

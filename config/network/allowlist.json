@@ -541,6 +541,39 @@
    "purpose": "cmux console (staging): the GitHub connect completion page for staging builds"
   },
   {
+   "host": "account-api.cmux.dev",
+   "category": "backend",
+   "builds": [
+    "release",
+    "dev"
+   ],
+   "named_in": "code",
+   "ports": [
+    {
+     "port": "tcp/443",
+     "use": "HTTPS (TLS)"
+    }
+   ],
+   "ips": "cloudflare",
+   "purpose": "cmux account deletion Worker: checks App Store subscription status and deletes the cmux account"
+  },
+  {
+   "host": "account-api-staging.cmux.dev",
+   "category": "backend",
+   "builds": [
+    "dev"
+   ],
+   "named_in": "code",
+   "ports": [
+    {
+     "port": "tcp/443",
+     "use": "HTTPS (TLS)"
+    }
+   ],
+   "ips": "cloudflare",
+   "purpose": "cmux account deletion Worker on staging"
+  },
+  {
    "host": "cmux-platform-production.debussy.workers.dev",
    "category": "backend",
    "builds": [

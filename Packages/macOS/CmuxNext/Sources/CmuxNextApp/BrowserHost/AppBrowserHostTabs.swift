@@ -176,7 +176,7 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
     /// background (``openSessionTab(_:url:)``), then its page. The session
     /// owns the tab: its end closes it (``endSessionTab(_:)``) unless it was
     /// kept. The driver navigates it.
-    func openAutomationTab(url: URL?, place: AutomationTabPlace) async throws -> WebKitTab {
+    func openAutomationTab(url: URL?, place: AutomationTabPlace) async throws -> any BrowserAutomationWebKitTab {
         guard let services else { throw AutomationTabError.unavailable }
         let tab = try await openSessionTab(.webkit, url: nil, place: place)
         guard let page = services.cache.browser(for: tab)?.tab as? WebKitTab else {
@@ -260,7 +260,7 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
         } else {
             let state = window.state
             guard state.machineID == MachineRegistry.localID, let id = state.workspaceID,
-                  let workspace = services.daemon.store.workspaces.first(where: { $0.id == id }) else { throw .noPane }
+                  let workspace = services.daemon.store.workspace(id: id) else { throw .noPane }
             let screen = workspace.screens.first { $0.id == state.activeScreenID } ?? workspace.screens.first
             guard let model = screen.flatMap({ $0.defaultPane.flatMap($0.pane) ?? $0.panes.first }) else { throw .noPane }
             pane = model
@@ -281,7 +281,7 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
     /// A WebKit tab no pane shows moves its chrome into an off-screen render
     /// window before a driver call (``AgentRenderWindows``); a pane that
     /// shows it later takes it back.
-    func keepRendering(_ tab: WebKitTab) async -> Bool {
+    func keepRendering(_ tab: any BrowserAutomationWebKitTab) async -> Bool {
         guard let services, let entry = services.cache.existingBrowser(tab.id.rawValue), (entry.tab as? WebKitTab) === tab else { return false }
         return renderWindows.keepRendering(tabID: tab.id.rawValue, chrome: entry.chrome ?? tab.contentView, webView: tab.webView)
     }

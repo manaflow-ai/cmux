@@ -40,7 +40,7 @@ enum ChiefInspectorHandlers {
         let memory = ChiefMemoryPageService(services: context.services)
         context.services.pages.register(memory)
         ChiefComputerPages.bind(into: registry, context: context)
-        // Not offered when the web fallback has no Chief to read here or on a paired server (as `chief.openUsage`).
+        // Not offered when the web fallback has no Chief to read here or on a paired server.
         registry.bind(actionID, unavailable: { opensWebPage && !HomeBrainHost.canStart() && remoteChief(context) == nil ? ChiefInspectorStrings.noLocalChief : nil }, run: { invocation in
             if opensWebPage {
                 try openWeb(invocation, remotePage: remotePage, context: context)
@@ -248,7 +248,7 @@ nonisolated struct ChiefInspectorEndpoint: Decodable, Equatable, Sendable {
         let file = muxHome.appendingPathComponent("optchat/inspector.json")
         // concurrency-allow: nonisolated; the action reads it in Task.detached (bind above)
         guard let data = try? Data(contentsOf: file),
-              let endpoint = try? JSONDecoder().decode(ChiefInspectorEndpoint.self, from: data),
+              let endpoint = try? JSONCoders.decode(ChiefInspectorEndpoint.self, from: data),
               endpoint.url.host == "127.0.0.1",
               endpoint.pid.map(Self.isRunning) ?? true else {
             throw Missing()
@@ -266,7 +266,7 @@ nonisolated struct ChiefInspectorEndpoint: Decodable, Equatable, Sendable {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.userAuthenticationRequired) }
-        let ticket = try JSONDecoder().decode(Ticket.self, from: data).ticket
+        let ticket = try JSONCoders.decode(Ticket.self, from: data).ticket
         return Self.pageURL(base: url, ticket: ticket)
     }
 

@@ -1,4 +1,4 @@
-public import AppKit
+public import AppKit; public import CmuxNextBrowserCore
 import Foundation
 
 extension CEFTab {

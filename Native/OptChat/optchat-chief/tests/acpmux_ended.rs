@@ -29,6 +29,11 @@ fn serve_once_then_shut_down(listener: UnixListener, socket: std::path::PathBuf)
                 let Ok(line) = line else { break };
                 let req: Value = serde_json::from_str(&line).unwrap();
                 let id = req["id"].clone();
+                if req["method"] == "initialize" {
+                    // Slower than a keeper probe, but the body is served
+                    // on this authenticated connection.
+                    std::thread::sleep(std::time::Duration::from_millis(2500));
+                }
                 let result = if req["method"] == "_acpmux/sessions" {
                     json!({"sessions": []})
                 } else {
@@ -67,6 +72,11 @@ fn after_its_acpmux_daemon_shuts_down_the_host_starts_no_other() {
         std::env::set_var("ACPMUX_BIN", &bin);
         std::env::set_var("ACPMUX_HOME", dir.path());
     }
+    // A keeper that died before unlinking leaves its marker behind.
+    // The live daemon holds the lock despite the stale socket file.
+    drop(UnixListener::bind(dir.path().join("listeners-held.sock")).unwrap());
+    let lock = std::fs::File::create(dir.path().join("daemon.lock")).unwrap();
+    lock.try_lock().unwrap();
     serve_once_then_shut_down(UnixListener::bind(&socket).unwrap(), socket.clone());
     let acpmux = Acpmux::new(socket, None, Vec::new());
     let (tx, rx) = channel();

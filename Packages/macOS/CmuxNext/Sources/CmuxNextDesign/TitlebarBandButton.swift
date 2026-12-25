@@ -26,7 +26,7 @@ public final class TitlebarBandButton: ClickableButton {
     }
     /// Optional compact count/status text supplied by a content-owned tool.
     public var badge: String? {
-        didSet { badgeLabel.stringValue = badge ?? ""; badgeLabel.isHidden = badge == nil; needsLayout = true }
+        didSet { guard badge != oldValue else { return }; badgeLabel.stringValue = badge ?? ""; badgeLabel.isHidden = badge == nil; needsLayout = true }
     }
     /// The glyph's point size, read at layout so density changes apply live; nil draws at
     /// `Metrics.toolbarSymbolPointSize`, the top controls' one size (a split button's menu indicator draws smaller).

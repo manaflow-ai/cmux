@@ -73,20 +73,40 @@ def load(path: Path = ALLOWLIST) -> dict:
     return json.loads(path.read_text())
 
 
-def ice_hosts(root: Path = ROOT) -> dict[str, list[str]]:
-    """{host: [file, ...]} for every stun/turn URI host in scope, comments and test modules blanked."""
-    p = subprocess.run(["git", "-C", str(root), "grep", "-I", "-l", "-z", "-E", "-i", "(stun|turn)s?:[a-z0-9]",
-                        "--", *ICE_SCOPE["include"]], capture_output=True)
-    if p.returncode not in (0, 1):
-        raise RuntimeError(p.stderr.decode(errors="replace"))
+def _start_ice_grep(root: Path) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(
+        ["git", "-C", str(root), "grep", "-I", "-l", "-z", "-E", "-i", "(stun|turn)s?:[a-z0-9]",
+         "--", *ICE_SCOPE["include"]],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+
+def _finish_ice_grep(proc: subprocess.Popen[bytes], root: Path) -> dict[str, list[str]]:
+    try:
+        stdout, stderr = proc.communicate(timeout=60)
+    except BaseException:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        raise
+    if proc.returncode not in (0, 1):
+        raise RuntimeError(stderr.decode(errors="replace"))
     found: dict[str, list[str]] = {}
-    for rel in sorted(r for r in p.stdout.decode().split("\0") if r and in_scope(r, ICE_SCOPE)):
+    for rel in sorted(r for r in stdout.decode().split("\0") if r and in_scope(r, ICE_SCOPE)):
         path = root / rel
         if path.is_symlink() or not path.is_file():
             continue
         for host in sorted(ice_hosts_in(path.read_text(encoding="utf-8", errors="replace"), rel)):
             found.setdefault(host, []).append(rel)
     return found
+
+
+def ice_hosts(root: Path = ROOT) -> dict[str, list[str]]:
+    """{host: [file, ...]} for every stun/turn URI host in scope, comments and test modules blanked."""
+    with _start_ice_grep(root) as proc:
+        return _finish_ice_grep(proc, root)
 
 
 def ice_found_in(texts: dict[str, str]) -> dict[str, list[str]]:
@@ -105,7 +125,7 @@ def ice_named_anywhere(hosts: set[str], root: Path = ROOT) -> set[str]:
     argv = ["git", "-C", str(root), "grep", "-I", "-l", "-z", "-i", "-F"]
     for host in sorted(hosts):
         argv += ["-e", host]
-    p = subprocess.run([*argv, "--", *ICE_SCOPE["include"]], capture_output=True)
+    p = subprocess.run([*argv, "--", *ICE_SCOPE["include"]], capture_output=True, timeout=60)
     if p.returncode not in (0, 1):
         raise RuntimeError(p.stderr.decode(errors="replace"))
     rels = [r for r in p.stdout.decode().split("\0") if r]
@@ -231,8 +251,16 @@ def coverage(root: Path = ROOT) -> list[str]:
     if base and paths is not None:
         guard_delta.note("network allowlist", base, paths)
         return change_problems(base, paths, data, privacy_doc, relays, root)
-    found = outbound.scan(root)
-    return coverage_problems(data, code_hosts(found, privacy_doc), ice_hosts(root), relays, set(found))
+    with _start_ice_grep(root) as ice_proc:
+        try:
+            found = outbound.scan(root)
+            ice = _finish_ice_grep(ice_proc, root)
+        except BaseException:
+            if ice_proc.poll() is None:
+                ice_proc.kill()
+                ice_proc.wait()
+            raise
+    return coverage_problems(data, code_hosts(found, privacy_doc), ice, relays, set(found))
 
 
 def ports_text(e: dict) -> str:

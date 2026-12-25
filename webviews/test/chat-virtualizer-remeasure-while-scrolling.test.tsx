@@ -311,3 +311,89 @@ test.each([0, 12])("visible reply growth preserves the %ipx gap before the obser
     else Reflect.deleteProperty(window, "ResizeObserver");
   }
 });
+
+test("useChatVirtualizer forwards ResizeObserverEntry to measureElement and reuses cached size on ref re-attach", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { useChatVirtualizer } = await import("../src/ui/useChatVirtualizer");
+  const original = Object.getOwnPropertyDescriptor(window, "ResizeObserver");
+  const observersByTarget = new Map<Element, (entries: any[]) => void>();
+  Object.defineProperty(window, "ResizeObserver", {
+    configurable: true,
+    value: class {
+      private readonly cb: (entries: any[]) => void;
+      constructor(cb: (entries: any[]) => void) {
+        this.cb = cb;
+      }
+      observe(target: Element) {
+        observersByTarget.set(target, this.cb);
+      }
+      unobserve(target: Element) {
+        if (observersByTarget.get(target) === this.cb) observersByTarget.delete(target);
+      }
+      disconnect() {}
+    },
+  });
+  const seenEntries: Array<ResizeObserverEntry | undefined> = [];
+  let measureCalls = 0;
+  let api: ReturnType<typeof useChatVirtualizer>["api"] | undefined;
+  let scrollerEl: HTMLDivElement | null = null;
+  let row0El: HTMLDivElement | null = null;
+  function Mini() {
+    const scrollerRef = useRef<HTMLDivElement | null>(null);
+    const handle = useChatVirtualizer({
+      count: 3,
+      getScrollElement: () => scrollerRef.current,
+      estimateSize: () => 48,
+      getItemKey: (i) => `k-${i}`,
+      measureElement: (_el, entry) => {
+        measureCalls += 1;
+        seenEntries.push(entry);
+        return entry?.borderBoxSize?.[0]?.blockSize ?? 64;
+      },
+      followOnAppend: false,
+      scrollEndThreshold: 32,
+      overscan: 2,
+      paddingStart: 0,
+      paddingEnd: 0,
+      initialRect: { width: 400, height: 200 },
+    });
+    api = handle.api;
+    return (
+      <div
+        ref={(el) => {
+          scrollerRef.current = el;
+          scrollerEl = el;
+        }}
+      >
+        <div
+          data-index={0}
+          ref={(el) => {
+            row0El = el;
+            handle.api.measureElement(el);
+          }}
+        />
+      </div>
+    );
+  }
+  try {
+    act(() => root?.unmount());
+    root = createRoot(document.getElementById("root")!);
+    act(() => root!.render(<Mini />));
+    expect(scrollerEl).not.toBeNull();
+    expect(row0El).not.toBeNull();
+    const callsAfterMount = measureCalls;
+    // Re-attaching ref for an already-cached row must reuse itemSizeCache without calling measureElement.
+    act(() => api!.measureElement(row0El));
+    expect(measureCalls).toBe(callsAfterMount);
+    // Delivering a ResizeObserver entry must forward the entry so borderBoxSize is used directly.
+    const fakeEntry = { target: row0El!, borderBoxSize: [{ blockSize: 112, inlineSize: 400 }] };
+    act(() => observersByTarget.get(row0El!)?.([fakeEntry]));
+    expect(seenEntries.at(-1)).toBe(fakeEntry as unknown as ResizeObserverEntry);
+    expect(api!.getMeasurements()[0]!.size).toBe(112);
+  } finally {
+    act(() => root?.unmount());
+    root = undefined;
+    if (original) Object.defineProperty(window, "ResizeObserver", original);
+    else Reflect.deleteProperty(window, "ResizeObserver");
+  }
+});

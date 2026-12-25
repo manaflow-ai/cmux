@@ -12,10 +12,6 @@ use std::sync::Arc;
 
 pub(super) const TOOLS: &[&str] = &["watch_add", "watch_ls", "watch_rm"];
 
-/// The instruction the server gives with the tools.
-pub(super) const STEER: &str = "To learn when other sessions finish or block, call \
-watch_add once instead of polling ls, last or info.";
-
 pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({

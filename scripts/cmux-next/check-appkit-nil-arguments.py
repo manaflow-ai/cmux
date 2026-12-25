@@ -43,6 +43,7 @@ _MODIFIERS = r"(?:(?:public|open|package|internal|fileprivate|private|final|noni
 OVERRIDE = re.compile(
     r"\boverride\s+" + _MODIFIERS + r"func\s+(" + "|".join(NIL_FROM_APPKIT) + r")\s*\(\s*_\s+\w+\s*:\s*([\w.]+)\s*([?!]?)"
 )
+_NIL_NAMES_B = tuple(name.encode("ascii") for name in NIL_FROM_APPKIT)
 ALLOW = re.compile(r"//\s*crash-allow:\s*\S")
 
 
@@ -66,14 +67,29 @@ def hits_in_source(text: str, rel: str) -> list[str]:
 
 
 def check_root(root: Path, files: list[str], changed_range: str = "") -> list[str]:
-    listed = traps.swift_files(root, files)
-    if changed_range:
+    if files:
+        listed = traps.swift_files(root, files)
+    elif changed_range:
         changed = traps.changed_files_in_range(root, changed_range)
-        listed = [(path, rel) for path, rel in listed if rel in changed]
+        if not changed:
+            return []
+        listed = [(root / rel, rel) for rel in sorted(changed) if (root / rel).is_file()]
+    else:
+        grepped = traps._git_grep_swift_files(root, tuple(NIL_FROM_APPKIT), word=False)
+        listed = grepped if grepped is not None else traps.swift_files(root, [])
     findings = []
     for path, rel in listed:
-        if path.is_file():
-            findings += hits_in_source(path.read_text(encoding="utf-8", errors="replace"), rel)
+        try:
+            with open(path, "rb") as handle:
+                raw_b = handle.read()
+        except OSError:
+            continue
+        if not any(name_b in raw_b for name_b in _NIL_NAMES_B):
+            continue
+        text = raw_b.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        findings += hits_in_source(text, rel)
     return findings
 
 

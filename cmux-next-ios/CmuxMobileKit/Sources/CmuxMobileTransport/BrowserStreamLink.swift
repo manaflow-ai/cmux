@@ -102,6 +102,13 @@ extension BrowserStreamConnection {
 public protocol BrowserStreamOpening: Sendable {
     /// `tab`: the tab's key on the Mac (`s<surface>`); `url`: its first page.
     func openBrowser(tab: String, url: String?, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection
+    /// Opens a page nobody looks at (a browser card's picture, taken without opening its tab):
+    /// `tab` names the phone's preview host on the Mac, which starts blank, stops no other
+    /// host (the open is refused `no_room` instead) and is stopped when this stream closes.
+    /// Only for a Mac that says `browser-preview-v1`: an older Mac would start an ordinary
+    /// host and keep it. Its video rides its own channel, so it never takes the link's media
+    /// lane from the page on screen.
+    func openBrowserPreview(tab: String, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection
     /// The shown workspace has browser tabs: open the WebRTC media session
     /// beside a WireGuard link ahead of the first one (no-op otherwise).
     func warmMedia()
@@ -120,6 +127,10 @@ public protocol BrowserStreamOpening: Sendable {
 
 extension BrowserStreamOpening {
     public func warmMedia() {}
+
+    public func openBrowserPreview(tab: String, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection {
+        throw LinkError(code: "no_previews", message: "This link takes no card previews")
+    }
 
     public func openSurface(tab: String, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection {
         throw LinkError(code: "no_surface_host", message: "This Mac does not stream simulators")

@@ -14,6 +14,9 @@ nonisolated extension Strings {
     static var mediaExitPictureInPicture: String {
         String(localized: "browser.media.exitPictureInPicture", defaultValue: "Exit Picture in Picture", bundle: .localizedModule)
     }
+    static var mediaGoToTab: String {
+        String(localized: "browser.media.goToTab", defaultValue: "Go to Tab", bundle: .localizedModule)
+    }
 }
 
 /// The media controls' titles for surfaces outside the browser (the
@@ -26,4 +29,5 @@ public nonisolated struct BrowserMediaStrings {
     public static var next: String { Strings.mediaNext }
     public static var pictureInPicture: String { Strings.mediaPictureInPicture }
     public static var exitPictureInPicture: String { Strings.mediaExitPictureInPicture }
+    public static var goToTab: String { Strings.mediaGoToTab }
 }

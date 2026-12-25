@@ -1,4 +1,4 @@
-public import CmuxNextAgentIntegrations
+import CmuxNextAgentIntegrations
 public import AppKit
 public import CmuxNextPages
 public import CmuxNextSettings
@@ -141,19 +141,15 @@ public final class SetupCardPageProvider: PageProvider {
         self.setup = setup
         self.agents = setup.agents(source: agents)
         self.environment = environment
-        // Only the whole card has the cmux Classic row, so only it can answer the launch's classic import.
-        if !forChief { setup.cardOpened() }
         self.agents.start()
         readCLI()
     }
 
     /// The card's own reads end; the shared agents model (``FirstRunSetup/agents(source:)``) and its install go on.
-    /// A classic import asking on this card's row goes back to the dialog when no other card is drawn.
     func stop() {
         cliRead?.cancel()
         guard !stopped, !forChief else { return }
         stopped = true
-        setup.cardClosed()
     }
 
     @ObservationIgnored private var stopped = false
@@ -285,9 +281,6 @@ public final class SetupCardPageProvider: PageProvider {
             guard let look = environment.look, !forChief else { throw PageError.invalidParams("no density row") }
             guard let id = action["id"]?.stringValue, DensityPreset(rawValue: id) != nil else { throw PageError.invalidParams("unknown density") }
             write(look, DensitySetting.configPath, .string(id))
-        // cmux Classic: Import or Not Now answers the launch's classic import, which asks here instead of its dialog.
-        case "importClassic" where !forChief: setup.answerClassic(.accepted)
-        case "declineClassic" where !forChief: setup.answerClassic(.declined)
         case "installCLI":
             // Only the row's own offer: Install when missing, Replace for another cmux app's CLI; never over a
             // `cmux` that is no cmux app's.

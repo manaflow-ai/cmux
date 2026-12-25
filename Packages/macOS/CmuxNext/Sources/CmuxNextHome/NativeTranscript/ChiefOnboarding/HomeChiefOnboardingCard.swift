@@ -68,8 +68,8 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
     /// The customize step's views.
     var customizeViews: [NSView] { [avatar, nameFieldBox, nameField, permissionsLabel, modeSegments, modeHint] }
 
-    /// Chief's bubbles' and the card's widest (the lab's `max-width: 432px`), plus the tail's room before them.
-    static let maxWidth: CGFloat = 432 + HomeChiefOnboardingBubble.tailReach
+    /// Chief's bubbles' and the card's widest (the lab's `max-width: 432px`).
+    static let maxWidth: CGFloat = 432
     /// How far a new step's content rises into place.
     static let rise: CGFloat = 6
 
@@ -341,7 +341,15 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
         super.layout()
         let frames = frames(width: bounds.width)
         syncSeparators(frames.lines)
-        for (view, frame) in frames.place where view.frame != frame { view.frame = frame }
+        for (view, frame) in frames.place where view.frame != frame {
+            view.frame = frame
+            if let bubble = view as? HomeChiefOnboardingBubble, bubble.outgoing { bubble.updateGradientPoints() }
+        }
+    }
+
+    /// Refreshes outgoing bubbles' viewport-anchored gradient after the card shifts vertically in the pane.
+    func updateBubbleGradients() {
+        for view in history.map(\.answer) + retries.map(\.sent) { view.updateGradientPoints() }
     }
 
     override func viewDidChangeBackingProperties() {

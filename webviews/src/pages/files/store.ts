@@ -315,7 +315,7 @@ export class FilesStore {
       window.addEventListener("pointerup", endDrag, true);
       window.addEventListener("pointercancel", endDrag, true);
       window.addEventListener("pointerdown", endDrag, true);
-      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("pointermove", onMove, { capture: true, passive: true });
       window.addEventListener("keydown", onKey, true);
       window.addEventListener("blur", endDrag);
     }
@@ -392,31 +392,69 @@ export class FilesStore {
     }
   }
 
+  private readonly entryNameLowerCache = new WeakMap<readonly FileEntry[], string[]>();
+
+  private lowerNamesFor(entries: readonly FileEntry[]): string[] {
+    let cached = this.entryNameLowerCache.get(entries);
+    if (cached && cached.length === entries.length) return cached;
+    cached = entries.map((entry) => entry.name.toLowerCase());
+    this.entryNameLowerCache.set(entries, cached);
+    return cached;
+  }
+
   searchEntries(query: string): SearchHit[] {
     const q = query.trim().toLowerCase();
     if (!q) return [];
-    const wantsHidden = q.startsWith(".");
-    const scored: Array<{ hit: SearchHit; rank: number; hidden: number; depth: number }> = [];
+    const wantsHidden = q.charCodeAt(0) === 46;
+    const qHasSlash = q.includes("/");
+    const scored: Array<{
+      entry: FileEntry;
+      folder: string;
+      path: string;
+      rank: number;
+      hidden: number;
+      depth: number;
+    }> = [];
     for (const [folder, state] of this.folders.entries()) {
-      for (const entry of state.entries ?? []) {
-        const path = joinPath(folder, entry.name);
-        const nameLower = entry.name.toLowerCase();
-        const pathLower = path.toLowerCase();
-        if (!pathLower.includes(q)) continue;
-        const isHidden = path.split("/").some((segment) => segment.startsWith("."));
+      const entries = state.entries;
+      if (!entries || entries.length === 0) continue;
+      const folderLower = folder ? folder.toLowerCase() : "";
+      const folderHidden = folder.length > 0 && (folder.charCodeAt(0) === 46 || folder.includes("/."));
+      const folderHasQ = folderLower.length > 0 && folderLower.includes(q);
+      const folderPrefixLower = folderLower ? `${folderLower}/` : "";
+      let depth = 0;
+      if (folder.length > 0) {
+        depth = 1;
+        for (let pos = folder.indexOf("/"); pos >= 0; pos = folder.indexOf("/", pos + 1)) depth += 1;
+      }
+      const lowerNames = this.lowerNamesFor(entries);
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i]!;
+        const nameLower = lowerNames[i]!;
+        const isHidden = folderHidden || entry.name.charCodeAt(0) === 46 || entry.name.includes("/.");
         if (isHidden && !wantsHidden && !nameLower.startsWith(q)) continue;
-        let rank = 4;
-        if (nameLower === q) rank = 0;
-        else if (nameLower.startsWith(q)) rank = 1;
-        else if (nameLower.includes(q)) {
-          const idx = nameLower.indexOf(q);
-          const prev = idx > 0 ? nameLower[idx - 1] : "";
-          rank = prev === "-" || prev === "_" || prev === "." || prev === " " ? 2 : 3;
+        let idx = -1;
+        if (folderHasQ) {
+          idx = nameLower.indexOf(q);
+        } else if (!qHasSlash) {
+          idx = nameLower.indexOf(q);
+          if (idx < 0) continue;
+        } else {
+          const pathLower = folderPrefixLower ? `${folderPrefixLower}${nameLower}` : nameLower;
+          if (!pathLower.includes(q)) continue;
+          idx = nameLower.indexOf(q);
         }
-        const depth = folder ? folder.split("/").length : 0;
-        const git = entry.git ?? this.gitBadgeFor(path);
+        let rank = 4;
+        if (idx === 0) {
+          rank = nameLower.length === q.length ? 0 : 1;
+        } else if (idx > 0) {
+          const prev = nameLower.charCodeAt(idx - 1);
+          rank = prev === 45 || prev === 95 || prev === 46 || prev === 32 ? 2 : 3;
+        }
         scored.push({
-          hit: { path, name: entry.name, folder, kind: entry.kind, ...(git ? { git } : {}) },
+          entry,
+          folder,
+          path: joinPath(folder, entry.name),
           rank,
           hidden: isHidden ? 1 : 0,
           depth,
@@ -428,10 +466,23 @@ export class FilesStore {
         a.hidden - b.hidden ||
         a.rank - b.rank ||
         a.depth - b.depth ||
-        a.hit.name.length - b.hit.name.length ||
-        a.hit.path.localeCompare(b.hit.path),
+        a.entry.name.length - b.entry.name.length ||
+        a.path.localeCompare(b.path),
     );
-    return scored.slice(0, 40).map((item) => item.hit);
+    const limit = Math.min(40, scored.length);
+    const out: SearchHit[] = [];
+    for (let i = 0; i < limit; i += 1) {
+      const item = scored[i]!;
+      const git = item.entry.git ?? this.gitBadgeFor(item.path);
+      out.push({
+        path: item.path,
+        name: item.entry.name,
+        folder: item.folder,
+        kind: item.entry.kind,
+        ...(git ? { git } : {}),
+      });
+    }
+    return out;
   }
 
   select(path: string | undefined): void {

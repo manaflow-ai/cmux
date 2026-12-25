@@ -45,6 +45,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from typing import NamedTuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -64,15 +65,34 @@ _NOT_NEWLINE = re.compile(r"[^\n]")
 def _blank(m: re.Match) -> str:
     text = m.group()
     if text.startswith("/"):
-        return _NOT_NEWLINE.sub(" ", text)
+        return " " * len(text) if "\n" not in text else _NOT_NEWLINE.sub(" ", text)
     quote = text.index('"')
     tail = len(text) - text.rindex('"')
-    return text[:quote + 1] + _NOT_NEWLINE.sub(" ", text[quote + 1:len(text) - tail]) + text[len(text) - tail:]
+    inner = text[quote + 1:len(text) - tail]
+    blanked = " " * len(inner) if "\n" not in inner else _NOT_NEWLINE.sub(" ", inner)
+    return text[:quote + 1] + blanked + text[len(text) - tail:]
+
+
+_MASKED_SIMPLE = re.compile(r'//[^\n]*|"(?:\\.|[^"\\\n])*"', re.S)
+
+
+def _blank_simple(m: re.Match) -> str:
+    text = m.group()
+    if text[0] == "/":
+        return " " * len(text)
+    if "\n" not in text:
+        return '"' + " " * (len(text) - 2) + '"'
+    return '"' + _NOT_NEWLINE.sub(" ", text[1:-1]) + '"'
 
 
 def mask_code(text: str) -> str:
     """TEXT with comments and string contents blanked, same length and line breaks."""
+    if "/" not in text and '"' not in text:
+        return text
+    if "/*" not in text and '#"' not in text and '"""' not in text:
+        return _MASKED_SIMPLE.sub(_blank_simple, text)
     return _MASKED.sub(_blank, text)
+
 
 PACKAGE = "Packages/macOS/CmuxNext"
 BASELINE = "scripts/cmux-next/bridge-on-main-baseline.json"
@@ -118,12 +138,54 @@ def payload_ffi(root: str) -> list[str]:
     return sorted(names)
 
 
+_SEED_NEEDLES = (
+    "HomeRules", "HomeRust", "welcomeRule", "dockRule", "cmux_",
+    "CloudStartCore", "CloudMachineRules", "CloudMoveCore", "LaunchSnapshot",
+)
+_KNOWN_SEEDS: set[re.Pattern[str]] = {BASE_SEED}
+
+
+def _seed_spans(s: Source, cache: dict[str, tuple[list[int], list[int]]] | None = None) -> tuple[list[int], list[int]]:
+    if cache is not None:
+        cached = cache.get(s.path)
+        if cached is not None:
+            return cached
+    if SEED in _KNOWN_SEEDS and not any(needle in s.masked for needle in _SEED_NEEDLES):
+        res: tuple[list[int], list[int]] = ([], [])
+    else:
+        starts: list[int] = []
+        ends: list[int] = []
+        for m in SEED.finditer(s.masked):
+            starts.append(m.start())
+            ends.append(m.end())
+        res = (starts, ends)
+    if cache is not None:
+        cache[s.path] = res
+    return res
+
+
+def _has_seed_in(
+    s: Source,
+    start: int,
+    end: int,
+    seed_cache: dict[str, tuple[list[int], list[int]]] | None = None,
+) -> bool:
+    starts, ends = _seed_spans(s, seed_cache)
+    if not starts:
+        return False
+    idx = bisect.bisect_left(starts, start)
+    return idx < len(starts) and ends[idx] <= end
+
+
 def extend_seed(root: str) -> None:
     """Add the headers' payload FFI calls to SEED (once per run)."""
     global SEED
     names = payload_ffi(root)
     SEED = BASE_SEED if not names else re.compile(
         BASE_SEED.pattern + r"|(?<![\w.])(" + "|".join(map(re.escape, names)) + r")\s*\(")
+    _KNOWN_SEEDS.add(SEED)
+
+
 ALLOW = re.compile(r"//\s*bridge-ok:\s*\S")
 COMMENT_ONLY = re.compile(r"^\s*(//|\*|/\*)")
 DECL = re.compile(r"(?<![\w.])(func\s+(?P<func>[A-Za-z_]\w*)|var\s+(?P<var>[A-Za-z_]\w*)\s*:|subscript\s*(?=\())")
@@ -232,6 +294,8 @@ def brace_map(masked: str) -> dict[int, int]:
 
 
 def declarations(path: str, masked: str, closers: dict[int, int]) -> list[Decl]:
+    if "func" not in masked and "var" not in masked and "subscript" not in masked:
+        return []
     decls = []
     for m in DECL.finditer(masked):
         name = m.group("func") or m.group("var") or "subscript"
@@ -285,22 +349,67 @@ class Source(NamedTuple):
     closers: dict
 
 
-def load(root: str) -> list[Source]:
+def _collect_swift_paths(root: str) -> list[tuple[str, str]]:
     sources_dir = os.path.join(root, PACKAGE, "Sources")
-    out = []
-    for dirpath, _, files in os.walk(sources_dir):
-        for filename in sorted(files):
-            if not filename.endswith(".swift"):
+    if not os.path.isdir(sources_dir):
+        return []
+    sep = os.sep
+    root_prefix = root.rstrip(sep) + sep
+    prefix_len = len(root_prefix)
+    items: list[tuple[str, str]] = []
+    stack = [sources_dir]
+    while stack:
+        dirpath = stack.pop()
+        try:
+            with os.scandir(dirpath) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir(follow_symlinks=True)
+            except OSError:
                 continue
-            path = os.path.join(dirpath, filename)
-            with open(path, encoding="utf-8", errors="replace") as handle:
-                text = handle.read()
-            masked = mask_code(text)
-            relative = os.path.relpath(path, root).replace(os.sep, "/")
-            closers = brace_map(masked)
-            out.append(Source(relative, text, masked, text.split("\n"), declarations(relative, masked, closers), closers))
-    out.sort(key=lambda s: s.path)
+            if is_dir:
+                try:
+                    is_link = entry.is_symlink()
+                except OSError:
+                    continue
+                if not is_link:
+                    stack.append(entry.path)
+                continue
+            if not entry.name.endswith(".swift"):
+                continue
+            path = entry.path
+            if path.startswith(root_prefix):
+                relative = path[prefix_len:] if sep == "/" else path[prefix_len:].replace(sep, "/")
+            else:
+                relative = os.path.relpath(path, root).replace(sep, "/")
+            items.append((relative, path))
+    items.sort(key=lambda pair: pair[0])
+    return items
+
+
+def _parse_source(relative: str, path: str) -> Source:
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+    masked = mask_code(text)
+    closers = brace_map(masked)
+    return Source(relative, text, masked, text.split("\n"), declarations(relative, masked, closers), closers)
+
+
+def _load_chunk_with_tokens(
+    items: list[tuple[str, str]],
+) -> list[tuple[Source, tuple[list[int], list[str]], tuple[list[int], list[int]]]]:
+    out: list[tuple[Source, tuple[list[int], list[str]], tuple[list[int], list[int]]]] = []
+    for relative, path in items:
+        s = _parse_source(relative, path)
+        out.append((s, tokens(s), _seed_spans(s)))
     return out
+
+
+def load(root: str) -> list[Source]:
+    return [_parse_source(relative, path) for relative, path in _collect_swift_paths(root)]
 
 
 def _innermost(decls: list[Decl], offset: int) -> Decl | None:
@@ -326,14 +435,22 @@ CASE_PATTERN = re.compile(r"\bcase\b[^:=\n]*$")
 def tokens(s: Source) -> tuple[list[int], list[str]]:
     """Offsets and names of every call (`name(`, `name[`, `name {`) and member read (`.name`) in S, in order;
     not an enum case in a `case` pattern."""
-    offsets, names = [], []
-    for m in TOKEN.finditer(s.masked):
-        if s.masked.startswith(".", m.start()):
-            line_start = s.masked.rfind("\n", 0, m.start()) + 1
-            if CASE_PATTERN.search(s.masked, line_start, m.start()):
+    masked = s.masked
+    offsets: list[int] = []
+    names: list[str] = []
+    if "case" not in masked:
+        for m in TOKEN.finditer(masked):
+            offsets.append(m.start())
+            names.append(m.group(1))
+        return offsets, names
+    for m in TOKEN.finditer(masked):
+        start = m.start()
+        if masked[start] == ".":
+            line_start = masked.rfind("\n", 0, start) + 1
+            if masked.find("case", line_start, start) != -1 and CASE_PATTERN.search(masked, line_start, start):
                 continue
-        offsets.append(m.start())
-        names.append(m.group("c"))
+        offsets.append(start)
+        names.append(m.group(1))
     return offsets, names
 
 
@@ -370,25 +487,45 @@ def param_call(s: Source, spans: dict[str, list[tuple[int, int]]], offset: int, 
             and any(a < offset < b for a, b in spans[name]))
 
 
-def _local_clean(s: Source, toks: dict[str, tuple], via: dict[str, str]) -> set[str]:
+def _local_clean(
+    s: Source,
+    toks: dict[str, tuple],
+    via: dict[str, str],
+    spans: dict[str, list[tuple[int, int]]] | None = None,
+    seed_cache: dict[str, tuple[list[int], list[int]]] | None = None,
+) -> set[str]:
     """Names S declares whose every declaration in S makes no bridge call and calls nothing in VIA: an unqualified
     call to one in S is that local declaration (a local pure `holdsConnect`, not CloudMachineRules')."""
     out: dict[str, bool] = {}
-    spans = param_spans(s)
+    if spans is None:
+        spans = param_spans(s)
     for d in s.decls:
-        clean = not SEED.search(s.masked, d.open, d.end) and not any(
+        clean = not _has_seed_in(s, d.open, d.end, seed_cache) and not any(
             n in via and n != d.name and not param_call(s, spans, o, n)
             for o, n in _slice(toks[s.path], d.open, d.end))
         out[d.name] = out.get(d.name, True) and clean
     return {n for n, clean in out.items() if clean}
 
 
-def reach(sources: list[Source], toks: dict[str, tuple]) -> dict[str, str]:
+def reach(
+    sources: list[Source],
+    toks: dict[str, tuple],
+    *,
+    seed_cache: dict[str, tuple[list[int], list[int]]] | None = None,
+) -> dict[str, str]:
     """{name: the callee it reaches the bridge through} for every followed name that reaches a Rust bridge call.
     Two passes: the second drops the edges of unqualified calls to a file's own bridge-free declaration."""
-    via = _reach(sources, toks, {})
-    local = {s.path: _local_clean(s, toks, via) for s in sources}
-    return _reach(sources, toks, local) if any(local.values()) else via
+    if seed_cache is None:
+        seed_cache = {}
+    counts: dict[str, int] = {}
+    spans_map: dict[str, dict[str, list[tuple[int, int]]]] = {}
+    for s in sources:
+        spans_map[s.path] = param_spans(s)
+        for d in s.decls:
+            counts[d.name] = counts.get(d.name, 0) + 1
+    via = _reach(sources, toks, {}, counts=counts, spans_map=spans_map, seed_cache=seed_cache)
+    local = {s.path: _local_clean(s, toks, via, spans_map[s.path], seed_cache) for s in sources}
+    return _reach(sources, toks, local, counts=counts, spans_map=spans_map, seed_cache=seed_cache) if any(local.values()) else via
 
 
 def local_call(s: Source, offset: int, name: str, local: dict[str, set[str]]) -> bool:
@@ -396,25 +533,37 @@ def local_call(s: Source, offset: int, name: str, local: dict[str, set[str]]) ->
     return name in local.get(s.path, ()) and _unqualified(s.masked, offset)
 
 
-def _reach(sources: list[Source], toks: dict[str, tuple], local: dict[str, set[str]]) -> dict[str, str]:
-    counts: dict[str, int] = {}
-    for s in sources:
-        for d in s.decls:
-            counts[d.name] = counts.get(d.name, 0) + 1
+def _reach(
+    sources: list[Source],
+    toks: dict[str, tuple],
+    local: dict[str, set[str]],
+    *,
+    counts: dict[str, int] | None = None,
+    spans_map: dict[str, dict[str, list[tuple[int, int]]]] | None = None,
+    seed_cache: dict[str, tuple[list[int], list[int]]] | None = None,
+) -> dict[str, str]:
+    if counts is None:
+        counts = {}
+        for s in sources:
+            for d in s.decls:
+                counts[d.name] = counts.get(d.name, 0) + 1
     followed = lambda n: n not in NOT_FOLLOWED and counts.get(n, 0) < AMBIGUOUS_AT
     via: dict[str, str] = {}
     callers: dict[str, set[str]] = {}
+    has_local = bool(local)
     for s in sources:
-        spans = param_spans(s)
+        spans = spans_map[s.path] if spans_map is not None else param_spans(s)
+        s_local = local.get(s.path) if has_local else None
         for d in s.decls:
             if not followed(d.name):
                 continue
             for o, n in _slice(toks[s.path], d.open, d.end):
-                if local_call(s, o, n, local) or param_call(s, spans, o, n):
+                if (s_local and n in s_local and _unqualified(s.masked, o)) or param_call(s, spans, o, n):
                     continue
                 callers.setdefault(n, set()).add(d.name)
-        for m in SEED.finditer(s.masked):
-            d = _innermost(s.decls, m.start())
+        seed_starts, _ = _seed_spans(s, seed_cache)
+        for pos in seed_starts:
+            d = _innermost(s.decls, pos)
             if d is not None and followed(d.name) and d.name not in via:
                 via[d.name] = SEED_NAME
     queue = list(via)
@@ -436,25 +585,35 @@ def chain(name: str, via: dict[str, str]) -> str:
     return " -> ".join(out)
 
 
+_ROW_CLOSURE_NEEDLES = ("chiefAvatar", "rowSource", "row", "cell", "avatar")
+
+
 def _row_regions(s: Source) -> list[tuple[int, int, str]]:
     regions = []
+    masked = s.masked
     for d in s.decls:
         if d.kind == "func" and ROW_FUNC.match(d.name):
             regions.append((d.open, d.end, f"func {d.name}"))
-    for m in BODY_VAR.finditer(s.masked):
-        d = next((d for d in s.decls if d.start == m.start()), None)
-        if d is not None:
-            regions.append((d.open, d.end, "var body"))
-    for m in FOR_EACH.finditer(s.masked):
-        close = s.closers.get(m.end() - 1, len(s.masked))
-        k = close + 1
-        while k < len(s.masked) and s.masked[k] in " \t\n":
-            k += 1
-        end = s.closers.get(k, len(s.masked)) if k < len(s.masked) and s.masked[k] == "{" else close
-        regions.append((m.start(), end, "ForEach"))
-    for m in ROW_CLOSURE.finditer(s.masked):
-        opening = m.end() - 1
-        regions.append((opening, s.closers.get(opening, len(s.masked)), f"{m.group(1)}: closure"))
+    if "body" in masked and "some" in masked:
+        decl_by_start = {d.start: d for d in s.decls}
+        for m in BODY_VAR.finditer(masked):
+            d = decl_by_start.get(m.start())
+            if d is not None:
+                regions.append((d.open, d.end, "var body"))
+    if "ForEach" in masked:
+        n = len(masked)
+        for m in FOR_EACH.finditer(masked):
+            close = s.closers.get(m.end() - 1, n)
+            k = close + 1
+            while k < n and masked[k] in " \t\n":
+                k += 1
+            end = s.closers.get(k, n) if k < n and masked[k] == "{" else close
+            regions.append((m.start(), end, "ForEach"))
+    if any(needle in masked for needle in _ROW_CLOSURE_NEEDLES):
+        n = len(masked)
+        for m in ROW_CLOSURE.finditer(masked):
+            opening = m.end() - 1
+            regions.append((opening, s.closers.get(opening, n), f"{m.group(1)}: closure"))
     return regions
 
 
@@ -474,17 +633,33 @@ def _action_spans(s: Source) -> list[tuple[int, int]]:
     return spans
 
 
-def row_hits(sources: list[Source], via: dict[str, str], toks: dict[str, tuple]) -> list[tuple[str, int, str, str]]:
+def row_hits(
+    sources: list[Source],
+    via: dict[str, str],
+    toks: dict[str, tuple],
+    *,
+    seed_cache: dict[str, tuple[list[int], list[int]]] | None = None,
+) -> list[tuple[str, int, str, str]]:
     hits = []
     for s in sources:
+        regions = _row_regions(s)
+        if not regions:
+            continue
         seen_lines: set[int] = set()
         actions = _action_spans(s)
-        local = {s.path: _local_clean(s, toks, via)}
         spans = param_spans(s)
-        for start, end, region in _row_regions(s):
-            found = [(m.start(), SEED_NAME) for m in SEED.finditer(s.masked, start, end)]
+        s_local = _local_clean(s, toks, via, spans, seed_cache)
+        seed_starts, seed_ends = _seed_spans(s, seed_cache)
+        for start, end, region in regions:
+            found = []
+            if seed_starts:
+                si = bisect.bisect_left(seed_starts, start)
+                while si < len(seed_starts) and seed_starts[si] < end:
+                    if seed_ends[si] <= end:
+                        found.append((seed_starts[si], SEED_NAME))
+                    si += 1
             found += [(o, chain(n, via)) for o, n in _slice(toks[s.path], start, end)
-                      if n in via and not (n in local.get(s.path, ()) and _unqualified(s.masked, o))
+                      if n in via and not (n in s_local and _unqualified(s.masked, o))
                       and not param_call(s, spans, o, n)]
             for offset, what in sorted(found):
                 if any(a < offset < b for a, b in actions):
@@ -511,7 +686,12 @@ def _bare(masked: str, local: str, start: int, end: int, labels: set[str] | None
     return out
 
 
-def sinks(sources: list[Source], via: dict[str, str]) -> dict[str, set[str]]:
+def sinks(
+    sources: list[Source],
+    via: dict[str, str],
+    *,
+    seed_cache: dict[str, tuple[list[int], list[int]]] | None = None,
+) -> dict[str, set[str]]:
     """{declaration name: argument labels} whose JSON parameter that declaration hands on bare, through any
     number of calls, as a field of a Rust bridge request."""
     out: dict[str, set[str]] = {}
@@ -519,11 +699,12 @@ def sinks(sources: list[Source], via: dict[str, str]) -> dict[str, set[str]]:
     sources = [s for s in sources if "JSONValue" in s.text]
     for s in sources:
         for d in s.decls:
-            if not SEED.search(s.masked, d.open, d.end) and not (d.name in via and via[d.name] == SEED_NAME):
+            if not _has_seed_in(s, d.open, d.end, seed_cache) and not (d.name in via and via[d.name] == SEED_NAME):
                 continue
             for label, local, typ in d.params:
                 if "JSONValue" in typ and _bare(s.masked, local, d.open, d.end, None):
                     out.setdefault(d.name, set()).add(label)
+    sink_res: dict[str, re.Pattern[str]] = {}
     changed = True
     while changed:
         changed = False
@@ -532,8 +713,15 @@ def sinks(sources: list[Source], via: dict[str, str]) -> dict[str, set[str]]:
                 for label, local, typ in d.params:
                     if "JSONValue" not in typ or label in out.get(d.name, set()):
                         continue
+                    body = s.masked[d.open:d.end]
                     for sink, labels in list(out.items()):
-                        for call in re.finditer(rf"(?<![\w]){re.escape(sink)}\s*\(", s.masked[d.open:d.end]):
+                        if sink not in body:
+                            continue
+                        rx = sink_res.get(sink)
+                        if rx is None:
+                            rx = re.compile(rf"(?<![\w]){re.escape(sink)}\s*\(")
+                            sink_res[sink] = rx
+                        for call in rx.finditer(body):
                             opening = d.open + call.end() - 1
                             close = s.closers.get(opening, len(s.masked))
                             if _bare(s.masked, local, opening + 1, close, labels):
@@ -543,13 +731,21 @@ def sinks(sources: list[Source], via: dict[str, str]) -> dict[str, set[str]]:
     return out
 
 
-def file_hits(sources: list[Source], sink: dict[str, set[str]]) -> list[tuple[str, int, str, str]]:
+def file_hits(
+    sources: list[Source],
+    sink: dict[str, set[str]],
+    *,
+    seed_cache: dict[str, tuple[list[int], list[int]]] | None = None,
+) -> list[tuple[str, int, str, str]]:
     hits = []
+    sink_res = {name: re.compile(rf"(?<![\w]){re.escape(name)}\s*\(") for name in sink}
     for s in sources:
         if "fileRoot" not in s.text:
             continue
         for name, labels in sink.items():
-            for call in re.finditer(rf"(?<![\w]){re.escape(name)}\s*\(", s.masked):
+            if name not in s.masked:
+                continue
+            for call in sink_res[name].finditer(s.masked):
                 opening = call.end() - 1
                 close = s.closers.get(opening, len(s.masked))
                 for label, (a, b) in _work._arguments(s.masked, opening + 1, close).items():
@@ -563,26 +759,291 @@ def file_hits(sources: list[Source], sink: dict[str, set[str]]) -> list[tuple[st
                         line = _line_of(s.masked, opening)
                         if not allowed(s.lines, line - 1):
                             hits.append((s.path, line, FILE_RULE, f"{name}(_:): {s.lines[line - 1].strip()}"))
-        for m in SEED.finditer(s.masked):
-            close = s.closers.get(m.end() - 1, len(s.masked))
-            if FILE_ROOT.search(s.masked, m.end(), close):
-                line = _line_of(s.masked, m.start())
+        seed_starts, seed_ends = _seed_spans(s, seed_cache)
+        for start_pos, end_pos in zip(seed_starts, seed_ends):
+            close = s.closers.get(end_pos - 1, len(s.masked))
+            if FILE_ROOT.search(s.masked, end_pos, close):
+                line = _line_of(s.masked, start_pos)
                 if not allowed(s.lines, line - 1):
                     hits.append((s.path, line, FILE_RULE, f"{SEED_NAME}: {s.lines[line - 1].strip()}"))
     return hits
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _summarize_chunk(
+    items: list[tuple[str, str]],
+) -> list[tuple[str, str, list[tuple[str, bool, tuple[str, ...], tuple[str, ...]]], tuple[str, ...], bool, tuple[str, ...], bool, bool]]:
+    """Extract compact call-graph and row/sink-relevance summaries per file without pickling full Source/tokens."""
+    out = []
+    bisect_left = bisect.bisect_left
+    empty_tuple: tuple[str, ...] = ()
+    for relative, path in items:
+        with open(path, "rb") as handle:
+            text = handle.read().decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        masked = mask_code(text)
+        closers = brace_map(masked)
+        decls = declarations(relative, masked, closers)
+        s = Source(relative, text, masked, [], decls, closers)
+        regions = _row_regions(s)
+        if decls or regions:
+            tok_offsets, tok_names = tokens(s)
+            seed_starts, seed_ends = _seed_spans(s)
+            spans = param_spans(s)
+        else:
+            tok_offsets, tok_names = [], []
+            seed_starts, seed_ends = [], []
+            spans = {}
+        n_tok = len(tok_offsets)
+        has_spans = bool(spans)
+
+        decl_records: list[tuple[str, bool, tuple[str, ...], tuple[str, ...]]] = []
+        has_bare_json = False
+        text_has_json = "JSONValue" in text
+        for d in decls:
+            d_open = d.open
+            d_end = d.end
+            if text_has_json and not has_bare_json:
+                for _lbl, loc, typ in d.params:
+                    if "JSONValue" in typ and loc in masked[d_open:d_end]:
+                        if re.search(rf"(?<![\w.]){re.escape(loc)}\s*[,)]", masked[d_open:d_end]):
+                            has_bare_json = True
+                            break
+            has_seed = False
+            if seed_starts:
+                si = bisect_left(seed_starts, d_open)
+                has_seed = si < len(seed_starts) and seed_ends[si] <= d_end
+            qual: set[str] = set()
+            unqual: set[str] = set()
+            ti = bisect_left(tok_offsets, d_open)
+            while ti < n_tok:
+                o = tok_offsets[ti]
+                if o >= d_end:
+                    break
+                n = tok_names[ti]
+                ti += 1
+                prev_ch = masked[o - 1] if o > 0 else ""
+                if prev_ch not in ". \t":
+                    is_unqual = True
+                elif prev_ch == ".":
+                    is_unqual = False
+                else:
+                    is_unqual = _unqualified(masked, o)
+                if has_spans and is_unqual and n in spans and masked[o] != ".":
+                    if any(a < o < b for a, b in spans[n]):
+                        continue
+                if is_unqual:
+                    unqual.add(n)
+                else:
+                    qual.add(n)
+            decl_records.append((
+                d.name,
+                has_seed,
+                tuple(qual) if qual else empty_tuple,
+                tuple(unqual) if unqual else empty_tuple,
+            ))
+
+        if seed_starts:
+            seed_set: list[str] = []
+            for pos in seed_starts:
+                d = _innermost(decls, pos)
+                if d is not None:
+                    seed_set.append(d.name)
+            seed_decl_names = tuple(dict.fromkeys(seed_set)) if seed_set else empty_tuple
+        else:
+            seed_decl_names = empty_tuple
+
+        has_row_seed = False
+        row_callees: set[str] = set()
+        if regions:
+            for start, end, _region in regions:
+                if not has_row_seed and seed_starts:
+                    si = bisect_left(seed_starts, start)
+                    while si < len(seed_starts) and seed_starts[si] < end:
+                        if seed_ends[si] <= end:
+                            has_row_seed = True
+                            break
+                        si += 1
+                ti = bisect_left(tok_offsets, start)
+                while ti < n_tok:
+                    o = tok_offsets[ti]
+                    if o >= end:
+                        break
+                    n = tok_names[ti]
+                    ti += 1
+                    if has_spans and n in spans and masked[o] != "." and _unqualified(masked, o):
+                        if any(a < o < b for a, b in spans[n]):
+                            continue
+                    row_callees.add(n)
+
+        has_file_root = "fileRoot" in text
+        out.append((
+            relative,
+            path,
+            decl_records,
+            seed_decl_names,
+            has_row_seed,
+            tuple(row_callees) if row_callees else empty_tuple,
+            has_bare_json,
+            has_file_root,
+        ))
+    return out
+
+
+def _reach_from_summaries(
+    summaries: list[tuple[str, str, list[tuple[str, bool, tuple[str, ...], tuple[str, ...]]], tuple[str, ...], bool, tuple[str, ...], bool, bool]],
+) -> dict[str, str]:
+    counts: dict[str, int] = {}
+    for _rel, _path, decl_records, _sdn, _hrs, _rc, _hj, _hfr in summaries:
+        for dname, _hs, _q, _u in decl_records:
+            counts[dname] = counts.get(dname, 0) + 1
+
+    def _run_pass(local_by_rel: dict[str, set[str]]) -> dict[str, str]:
+        via: dict[str, str] = {}
+        callers: dict[str, set[str]] = {}
+        has_local = bool(local_by_rel)
+        for rel, _path, decl_records, seed_decl_names, _hrs, _rc, _hj, _hfr in summaries:
+            s_local = local_by_rel.get(rel) if has_local else None
+            for dname, _hs, qual, unqual in decl_records:
+                if dname in NOT_FOLLOWED or counts.get(dname, 0) >= AMBIGUOUS_AT:
+                    continue
+                for n in qual:
+                    callers.setdefault(n, set()).add(dname)
+                if s_local:
+                    for n in unqual:
+                        if n not in s_local:
+                            callers.setdefault(n, set()).add(dname)
+                else:
+                    for n in unqual:
+                        callers.setdefault(n, set()).add(dname)
+            for dname in seed_decl_names:
+                if dname not in NOT_FOLLOWED and counts.get(dname, 0) < AMBIGUOUS_AT and dname not in via:
+                    via[dname] = SEED_NAME
+        queue = list(via)
+        while queue:
+            callee = queue.pop()
+            for caller in sorted(callers.get(callee, ())):
+                if caller not in via:
+                    via[caller] = callee
+                    queue.append(caller)
+        return via
+
+    via = _run_pass({})
+    local_by_rel: dict[str, set[str]] = {}
+    any_local = False
+    for rel, _path, decl_records, _sdn, _hrs, _rc, _hj, _hfr in summaries:
+        out_clean: dict[str, bool] = {}
+        for dname, has_seed, qual, unqual in decl_records:
+            clean = not has_seed and not any(n in via and n != dname for n in qual) and not any(
+                n in via and n != dname for n in unqual
+            )
+            out_clean[dname] = out_clean.get(dname, True) and clean
+        cleaned = {n for n, is_clean in out_clean.items() if is_clean}
+        if cleaned:
+            any_local = True
+            local_by_rel[rel] = cleaned
+    return _run_pass(local_by_rel) if any_local else via
+
+
 def collect(root: str) -> dict[str, dict[str, list[tuple[int, str]]]]:
     extend_seed(root)
+    items = _collect_swift_paths(root)
+    workers = min(_usable_cpus(), 8)
+    use_summary_pool = (
+        len(items) >= 256
+        and workers >= 2
+        and sys.platform != "win32"
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_summarize_chunk", None) is _summarize_chunk
+    )
+    if use_summary_pool:
+        try:
+            import multiprocessing
+
+            chunk_size = max(64, (len(items) + workers * 4 - 1) // (workers * 4))
+            chunks = [items[i:i + chunk_size] for i in range(0, len(items), chunk_size)]
+            ctx = multiprocessing.get_context("fork")
+            pool = ctx.Pool(processes=workers)
+        except (OSError, ValueError):
+            use_summary_pool = False
+        else:
+            try:
+                batches = pool.map(_summarize_chunk, chunks)
+                summaries = [entry for batch in batches for entry in batch]
+                via = _reach_from_summaries(summaries)
+                via_keys = via.keys()
+                row_items: list[tuple[str, str]] = []
+                sink_items: list[tuple[str, str]] = []
+                file_items: list[tuple[str, str]] = []
+                needed_paths: dict[str, str] = {}
+                for rel, path, _dr, _sdn, has_row_seed, row_callees, has_json, has_file_root in summaries:
+                    need_row = has_row_seed or any(n in via_keys for n in row_callees)
+                    if need_row:
+                        row_items.append((rel, path))
+                        needed_paths[rel] = path
+                    if has_json:
+                        sink_items.append((rel, path))
+                        needed_paths[rel] = path
+                    if has_file_root:
+                        file_items.append((rel, path))
+                        needed_paths[rel] = path
+                needed_list = sorted(needed_paths.items())
+                parsed_by_rel: dict[str, Source] = {}
+                toks: dict[str, tuple[list[int], list[str]]] = {}
+                seed_cache: dict[str, tuple[list[int], list[int]]] = {}
+                if len(needed_list) >= 32 and getattr(sys.modules.get(__name__), "_load_chunk_with_tokens", None) is _load_chunk_with_tokens:
+                    n_chunk = max(16, (len(needed_list) + workers * 2 - 1) // (workers * 2))
+                    n_chunks = [needed_list[i:i + n_chunk] for i in range(0, len(needed_list), n_chunk)]
+                    for batch in pool.map(_load_chunk_with_tokens, n_chunks):
+                        for s, t, seeds in batch:
+                            parsed_by_rel[s.path] = s
+                            toks[s.path] = t
+                            seed_cache[s.path] = seeds
+                else:
+                    for rel, path in needed_list:
+                        s = _parse_source(rel, path)
+                        parsed_by_rel[rel] = s
+                        toks[rel] = tokens(s)
+                        seed_cache[rel] = _seed_spans(s)
+                pool.close()
+                pool.join()
+            except BaseException:
+                pool.terminate()
+                pool.join()
+                raise
+            row_sources = [parsed_by_rel[rel] for rel, _ in row_items]
+            sink_sources = [parsed_by_rel[rel] for rel, _ in sink_items]
+            file_sources = [parsed_by_rel[rel] for rel, _ in file_items]
+            result: dict[str, dict[str, list[tuple[int, str]]]] = {}
+            for f, line, rule, text in (
+                row_hits(row_sources, via, toks, seed_cache=seed_cache)
+                + file_hits(file_sources, sinks(sink_sources, via, seed_cache=seed_cache), seed_cache=seed_cache)
+            ):
+                result.setdefault(f, {}).setdefault(rule, []).append((line, text))
+            for rules in result.values():
+                for hit_items in rules.values():
+                    hit_items.sort()
+            return result
     sources = load(root)
     toks = {s.path: tokens(s) for s in sources}
-    via = reach(sources, toks)
-    result: dict[str, dict[str, list[tuple[int, str]]]] = {}
-    for f, line, rule, text in row_hits(sources, via, toks) + file_hits(sources, sinks(sources, via)):
+    seed_cache = {s.path: _seed_spans(s) for s in sources}
+    via = reach(sources, toks, seed_cache=seed_cache)
+    result = {}
+    for f, line, rule, text in (
+        row_hits(sources, via, toks, seed_cache=seed_cache)
+        + file_hits(sources, sinks(sources, via, seed_cache=seed_cache), seed_cache=seed_cache)
+    ):
         result.setdefault(f, {}).setdefault(rule, []).append((line, text))
     for rules in result.values():
-        for items in rules.values():
-            items.sort()
+        for hit_items in rules.values():
+            hit_items.sort()
     return result
 
 

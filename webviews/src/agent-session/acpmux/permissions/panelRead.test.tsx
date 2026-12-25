@@ -14,6 +14,7 @@ import { importWithDom } from "../../../../test/support/importWithDom";
 const hadComputerUseHook = "cmuxAcpmuxComputerUseState" in globalThis;
 const { setLastingGrace, LASTING_MS } = await importWithDom(() => import("../../../ui/lasting"));
 const { PermissionPanel } = await importWithDom(() => import("./Panel"));
+const { usePermissionUpkeep } = await importWithDom(() => import("./upkeep"));
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -112,5 +113,53 @@ test("a failed answer (the read is fine) keeps Refresh", async () => {
 test("an answer in doubt keeps Check and retry", async () => {
   const host = await render({ ...readFailed, uncertain: true });
   expect(host.querySelector(".acpmux-permission-error button")).not.toBeNull();
+  expect(host.querySelector("[data-still-trying]")).toBeNull();
+});
+
+test("a failed or loading read before the chat attaches shows nothing and does not retry", async () => {
+  setLastingGrace(0);
+  const host = installDom();
+  root = createRoot(host);
+  let refreshes = 0;
+  let shownStill = false;
+  function Harness({ state, attached }: { state: PermissionClientState; attached: boolean }) {
+    const still = usePermissionUpkeep(
+      state,
+      { onRetry: () => undefined, onRevoke: () => undefined, onRefresh: () => void (refreshes += 1) },
+      true,
+      attached,
+    );
+    shownStill = still;
+    return (
+      <PermissionPanel
+        state={state}
+        still={still}
+        onRespond={() => undefined}
+        onRetry={() => undefined}
+        onRevoke={() => undefined}
+        onRefresh={() => void (refreshes += 1)}
+      />
+    );
+  }
+  await act(async () => {
+    root!.render(<Harness state={readFailed} attached={false} />);
+  });
+  expect(shownStill).toBe(false);
+  expect(host.querySelector("[data-still-trying]")).toBeNull();
+  expect(host.querySelector(".acpmux-permission-panel")).toBeNull();
+  expect(refreshes).toBe(0);
+
+  // Once the chat attaches on a live link, a still-failed read resumes upkeep and shows the quiet line.
+  await act(async () => {
+    root!.render(<Harness state={readFailed} attached={true} />);
+  });
+  expect(shownStill).toBe(true);
+  expect(host.querySelector("[data-still-trying]")).not.toBeNull();
+
+  // Dropping the link (disconnect / reconnect with loading: true) clears the quiet line immediately.
+  await act(async () => {
+    root!.render(<Harness state={{ ...readFailed, error: undefined, loading: true }} attached={false} />);
+  });
+  expect(shownStill).toBe(false);
   expect(host.querySelector("[data-still-trying]")).toBeNull();
 });

@@ -100,7 +100,7 @@ pub fn names(vars: &[(String, String)]) -> String {
 /// Copies [`KEPT_FILE`] to [`ENV_FILE`] for the work user, or removes [`ENV_FILE`] when there is
 /// no valid kept file. Run at each session host spawn (`/run` is empty after a boot) and after a
 /// bind. Best effort: a failure logs and leaves the machine without the cache.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 pub fn publish(paths: &crate::config::Paths) {
     let out = paths.at(ENV_FILE);
     // SAFETY: geteuid has no preconditions.
@@ -136,7 +136,7 @@ pub fn publish(paths: &crate::config::Paths) {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 fn remove(path: &std::path::Path) {
     match std::fs::remove_file(path) {
         Ok(()) => eprintln!("cmux-host: compiler cache off: {} removed", path.display()),

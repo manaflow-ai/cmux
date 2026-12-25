@@ -1,5 +1,5 @@
 public import AppKit
-public import Foundation
+import Foundation
 
 /// Tabs whose page is drawn above the host window (`.childWindow`
 /// presentation) and therefore need to be told where native UI covers them.

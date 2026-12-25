@@ -11,24 +11,31 @@ type At = { readonly screenX: number; readonly screenY: number; readonly clientX
 
 /** The pointer's last moved-to point, read by `pointerover` (which comes before the `pointermove` of the same move). */
 export class PointerMotion {
-  private last: At | undefined;
+  private hasLast = false;
+  private screenX = 0;
+  private screenY = 0;
+  private clientX = 0;
+  private clientY = 0;
 
   /** A `pointermove`: true when the pointer is somewhere new (an engine's synthetic move at the same point is not). */
   moved(event: At): boolean {
     const arrived = this.arrived(event);
-    this.last = { screenX: event.screenX, screenY: event.screenY, clientX: event.clientX, clientY: event.clientY };
+    this.hasLast = true;
+    this.screenX = event.screenX;
+    this.screenY = event.screenY;
+    this.clientX = event.clientX;
+    this.clientY = event.clientY;
     return arrived;
   }
 
   /** A `pointerover`: true when the pointer moved onto the element, false when the element moved under it. */
   arrived(event: At): boolean {
-    const last = this.last;
     return (
-      last === undefined ||
-      last.screenX !== event.screenX ||
-      last.screenY !== event.screenY ||
-      last.clientX !== event.clientX ||
-      last.clientY !== event.clientY
+      !this.hasLast ||
+      this.screenX !== event.screenX ||
+      this.screenY !== event.screenY ||
+      this.clientX !== event.clientX ||
+      this.clientY !== event.clientY
     );
   }
 }

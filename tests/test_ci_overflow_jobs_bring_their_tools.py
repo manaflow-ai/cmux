@@ -62,7 +62,7 @@ def unprovided_calls(job: dict) -> list[str]:
 
 def overflow_jobs():
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        doc = yaml.load(path.read_text(), Loader=yaml.BaseLoader) or {}
+        doc = yaml.load(path.read_text(), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader)) or {}
         for name, job in (doc.get("jobs") or {}).items():
             if isinstance(job, dict) and OVERFLOW.search(str(job.get("runs-on", ""))):
                 yield path.name, name, job

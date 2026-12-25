@@ -57,13 +57,23 @@ class SwiftReach(unittest.TestCase):
     def test_a_stale_pull_goes_to_the_standby_reach(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            answer = {"sha": SHA, "shots": {"shell.sidebar": base64.b64encode(PNG).decode()}}
+            answer = {"sha": SHA, "built_sha": SHA, "shots": {"shell.sidebar": base64.b64encode(PNG).decode()}}
             w = self.worker(tmp, standby_script(tmp, answer))
             shots = w.peer_shoot(SHA, ["shell.sidebar"], tmp / "out", branch="lane/x")
             self.assertEqual(shots, {"shell.sidebar": {"system": "shell.sidebar-system.png"}})
             self.assertEqual((tmp / "out/shell.sidebar-system.png").read_bytes(), PNG)
             self.assertEqual(json.loads((tmp / "job.json").read_text()),
                              {"sha": SHA, "scenes": ["shell.sidebar"], "branch": "lane/x"})
+
+    def test_pictures_of_another_build_or_an_unnamed_one_are_refused(self) -> None:
+        shots = {"shell.sidebar": base64.b64encode(PNG).decode()}
+        for answer in ({"sha": SHA, "built_sha": "b" * 40, "shots": shots}, {"sha": SHA, "shots": shots}):
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                w = self.worker(tmp, standby_script(tmp, answer))
+                with self.assertRaisesRegex(upw.LookError, "not aaaaaaaaaaaa: none kept"):
+                    w.swift_side(SHA, ["shell.sidebar"])
+                self.assertFalse(w.is_cached("swift", SHA, ["shell.sidebar"]))
 
     def test_a_fresh_pull_keeps_the_pull_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

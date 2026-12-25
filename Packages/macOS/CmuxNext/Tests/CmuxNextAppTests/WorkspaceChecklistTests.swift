@@ -150,7 +150,7 @@ struct WorkspaceChecklistTests {
         do {
             _ = try WorkspaceChecklistEdit.make(for: "toggleChecklistItemComplete", invocation: ActionInvocation(), items: [])
         } catch { thrown = error }
-        let failure = try #require(thrown as? ActionFailure)
+        let failure = try #require(thrown.flatMap { $0 as? ActionFailure })
         #expect(failure.isQuiet, "an empty checklist's refusal shows the refusal toast")
         let registry = ActionRegistry(catalog: [])
         var refusals: [(String, Bool)] = []

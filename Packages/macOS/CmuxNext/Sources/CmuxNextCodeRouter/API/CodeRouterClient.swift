@@ -1,5 +1,5 @@
 public import CmuxEgress
-import CmuxNextCloud
+import CmuxNextCompat
 public import Foundation
 
 /// A CodeRouter control-plane failure. Messages come from the server's
@@ -117,8 +117,8 @@ public struct CodeRouterClient: Sendable {
         let session = session, prepared = request
         let data: Data, response: URLResponse
         do {
-            (data, response) = try await withDeadline(timeout, label: "\(method) \(path)") { try await session.data(for: prepared) }
-        } catch is DeadlineExceeded {
+            (data, response) = try await HTTPServerProbe.withDeadline(timeout) { try await session.data(for: prepared) }
+        } catch is HTTPServerProbe.DeadlineExceeded {
             throw CodeRouterError.timedOut(path)
         } catch let error as URLError where error.code == .timedOut {
             throw CodeRouterError.timedOut(path)
@@ -140,7 +140,7 @@ public struct CodeRouterClient: Sendable {
     }
 
     private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
-        do { return try JSONDecoder().decode(T.self, from: data) } catch { throw CodeRouterError.decoding(String(describing: T.self)) }
+        do { return try JSONCoders.decode(T.self, from: data) } catch { throw CodeRouterError.decoding(String(describing: T.self)) }
     }
 
     /// A single path segment; `/`, `.` and `..` would change the route.

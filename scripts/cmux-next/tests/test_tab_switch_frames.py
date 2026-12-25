@@ -426,21 +426,20 @@ class ChatTabReadback(unittest.TestCase):
         self.assertEqual(harness.open_chat_tab("chat"), "tab_chat")
         control.action.assert_called_once_with("agent.openSessionTab", session="chat", target="pane:pane_1")
 
-    def build_with_late_chat(self, chat_session):
+    def build_harness(self, opened, chats):
+        """A harness whose chat opens answer OPENED in order and whose pane then holds CHATS' tabs."""
         control = mock.Mock()
         control.action.return_value = {}
         terminal = {"id": "tab_term", "terminal": "term_1"}
         control.focused_tabs.return_value = ([terminal], {"id": "pane_1"})
         harness = tsf.Harness(types.SimpleNamespace(), types.SimpleNamespace(control=control), None, self.root)
         harness.workspace_ids = mock.Mock(side_effect=[[], ["workspace_1"]])
-        harness.open_chat_tab = mock.Mock(side_effect=tsf.Unmeasurable("chat open timed out"))
+        harness.open_chat_tab = mock.Mock(side_effect=opened)
         harness.pages_loaded = mock.Mock(return_value=True)
         harness.calibrate = mock.Mock()
-        chat = {"id": "tab_chat", "agent_session": chat_session}
-        browser = {"id": "tab_chromium"}
-        harness.pane_tabs = mock.Mock(side_effect=[([terminal, chat], None),
-                                                    ([terminal, chat, browser], None),
-                                                    ([terminal, chat, browser], None)])
+        tabs = [terminal, *({"id": f"tab_{session}", "agent_session": session} for session in chats),
+                {"id": "tab_chromium"}]
+        harness.pane_tabs = mock.Mock(return_value=(tabs, None))
         return harness
 
     def setUp(self):
@@ -448,19 +447,26 @@ class ChatTabReadback(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = folder.name
 
-    def test_build_recovers_a_chat_arriving_after_open_timed_out(self):
-        harness = self.build_with_late_chat("chat")
+    def test_build_measures_the_chat_it_opened(self):
+        harness = self.build_harness(["tab_chat"], ["chat"])
         with mock.patch.object(tsf.time, "sleep"):
             harness.build("chat")
         self.assertEqual(harness.ids, {"terminal": "tab_term", "chat": "tab_chat", "chromium": "tab_chromium"})
         self.assertEqual(harness.index, {"terminal": 1, "chat": 2, "chromium": 3})
-        self.assertIsNone(harness.chat_note)
-        self.assertEqual(harness.pane_tabs.call_count, 3)
 
-    def test_build_rejects_a_late_chat_for_a_different_session(self):
-        harness = self.build_with_late_chat("other")
-        with mock.patch.object(tsf.time, "sleep"), self.assertRaisesRegex(tsf.Unmeasurable, "unexpected chat tab"):
+    def test_build_stops_when_the_measured_chat_did_not_open(self):
+        # chat-long-return needs this chat with its long transcript on screen (#83713): one that arrives after its
+        # open timed out was never checked for that, so the run has no number to give.
+        harness = self.build_harness([tsf.Unmeasurable("chat open timed out")], ["chat"])
+        with mock.patch.object(tsf.time, "sleep"), self.assertRaisesRegex(tsf.Unmeasurable, "chat open timed out"):
             harness.build("chat")
+        harness.pane_tabs.assert_not_called()
+
+    def test_build_rejects_a_second_chat_arriving_after_its_open_timed_out(self):
+        harness = self.build_harness(["tab_chat", tsf.Unmeasurable("chat2 open timed out")], ["chat", "other"])
+        with mock.patch.object(tsf.time, "sleep"), self.assertRaisesRegex(tsf.Unmeasurable, "unexpected chat tab"):
+            harness.build("chat", "other")
+        self.assertEqual(harness.chat2_note, "chat2 open timed out")
 
 
 class SetupFaultRows(unittest.TestCase):

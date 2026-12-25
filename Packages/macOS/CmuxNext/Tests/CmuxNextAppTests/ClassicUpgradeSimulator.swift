@@ -125,9 +125,10 @@ final class ClassicUpgradeSimulator {
     ///   - documentRemote: wraps the home daemon's sidebar document remote (a test holds its replies).
     ///   - tap: relays the app's daemon connection and counts its commands (``Launch/treeReads``).
     ///   - shell: the daemon's `SHELL`, the program each terminal runs.
+    ///   - environment: the launch decision under test, resolved before the simulator starts.
     init(mac: Mac, ssh: (@MainActor (String) throws -> DaemonService)? = nil,
          documentRemote: (@MainActor (any SidebarDocRemote) -> any SidebarDocRemote)? = nil, tap: DaemonCommandTap? = nil,
-         shell: String = "/bin/sh") throws {
+         shell: String = "/bin/sh", environment: AppEnvironment = AppEnvironment.current([:])) throws {
         self.mac = mac
         self.tap = tap
         let binary = try #require(SameTreeDaemonBinary.url)
@@ -138,7 +139,7 @@ final class ClassicUpgradeSimulator {
                                  stateDirectory: mac.root.appendingPathComponent("state"), installKey: installKey),
             environment: { [home = mac.daemonHome] in home.daemonEnvironment(shell: shell) })
         _ = NSApplication.shared
-        services = AppServices(environment: AppEnvironment.current([:]))
+        services = AppServices(environment: environment)
         if let documentRemote {
             // `AppServices.sidebarLayout`'s own start, with the document's remote wrapped.
             let services = services

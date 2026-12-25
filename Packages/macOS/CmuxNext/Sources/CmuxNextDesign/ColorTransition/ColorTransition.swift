@@ -213,8 +213,10 @@ public nonisolated struct ColorTransition: Sendable, Hashable {
 
     // MARK: Colors
 
+    private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     static func rgb(_ color: CGColor?) -> ThemeRGB? {
-        guard let color, let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let color, let srgb = srgbSpace,
               let converted = color.converted(to: srgb, intent: .defaultIntent, options: nil),
               let c = converted.components, c.count >= 4 else { return nil }
         return ThemeRGB(red: Double(c[0]), green: Double(c[1]), blue: Double(c[2]), alpha: Double(c[3]))

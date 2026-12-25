@@ -21,6 +21,23 @@ fn send_takes_its_text_as_a_flag_or_words_and_keeps_the_apps_flags() {
 }
 
 #[test]
+fn read_and_wait_help_shows_both_chat_targets_in_each_language() {
+    for japanese in [false, true] {
+        let read = read_usage("read", japanese);
+        let wait = read_usage("wait", japanese);
+        assert!(read.contains("chat read SESSION|last [--after ID] [--limit N]"));
+        assert!(read.contains("chat read [--to CHIEF] [--last N]"));
+        assert!(read.contains("agent history SESSION -n 1 --json"));
+        assert!(wait.contains("chat wait SESSION|HOST/NAME|last [--timeout DURATION]"));
+        assert!(wait.contains("chat wait [--to CHIEF] [--after SEQ]"));
+        for help in [read, wait] {
+            assert!(help.contains("agent who --workspace LINK --json"));
+        }
+        assert_eq!(read_usage("list", japanese), if japanese { USAGE_JA } else { USAGE });
+    }
+}
+
+#[test]
 fn read_and_wait_with_a_session_id_are_an_agent_chats_not_the_chiefs() {
     // Before, `cmux chat read <uuid>` asked the Chief and answered "the Chief is not
     // running" (exit 3) for a chat `cmux chat` itself started.

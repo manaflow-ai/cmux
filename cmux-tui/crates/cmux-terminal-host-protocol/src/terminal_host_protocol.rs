@@ -233,6 +233,7 @@ impl TerminalExit {
 /// Callers that retain an owning guard can use the boolean to avoid issuing a
 /// second kill against a PID that may already have been reused after a
 /// successful wait.
+#[cfg(feature = "pty")]
 pub fn wait_for_native_child_status_with_reap_result(
     child: &mut (dyn cmux_pty::Child + Send + Sync),
 ) -> (TerminalExit, bool) {

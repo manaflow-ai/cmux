@@ -902,15 +902,31 @@ impl Brain {
         }
         let text = message.unwrap_or(RESUME_PROMPT);
         if let Some(s) = self.state.sub_mut(id) {
+            // A resume made while a result is still owed must not
+            // become a prefix on the next conversation's assignment.
+            let continuation = s.waiting_ms != 0;
             s.inbox.insert(
                 0,
                 crate::state::InboxMessage {
                     text: text.to_owned(),
+                    assignment: None,
+                    continuation,
                     at_ms: now_ms(),
                 },
             );
+            self.save();
         }
         let waiting = self.state.sub(id).map_or(0, |(_, s)| s.inbox.len());
+        if self
+            .state
+            .sub(id)
+            .is_some_and(|(_, s)| s.inbox_batch() == 0)
+        {
+            return outcome(
+                "queued",
+                format!("{id} will resume after its current run ends"),
+            );
+        }
         self.flush_inbox(id);
         let left = self.state.sub(id).map_or(0, |(_, s)| s.inbox.len());
         if left == waiting {
@@ -919,7 +935,10 @@ impl Brain {
                 format!("{id} could not be resumed; see its status"),
             );
         }
-        outcome("done", format!("{id} resumed with {waiting} message(s)"))
+        outcome(
+            "done",
+            format!("{id} resumed with {} message(s)", waiting - left),
+        )
     }
 
     fn control_cancel(&mut self, sub: &SubRecord) -> Result<String, String> {
@@ -929,6 +948,7 @@ impl Brain {
         }
         if let Some(s) = self.state.sub_mut(id) {
             s.cancelled = true;
+            s.continuation_result = None;
             s.inbox.clear();
             s.after_stop = None;
             s.told_ms = now_ms();
@@ -985,6 +1005,12 @@ impl Brain {
             s.resume_attempts = 0;
         }
         self.save();
+        if !sub.inbox.is_empty()
+            && matches!(sub.status, SubStatus::Done | SubStatus::Reported)
+            && !sub.cancelled
+        {
+            return self.control_resume(sub, Some(&text));
+        }
         if Self::running(sub) {
             // #16: one alive in a wait or a tool (a recent heartbeat) keeps
             // it; the message is steered in and read when that call ends.
@@ -1159,6 +1185,9 @@ impl Brain {
     /// automatically, and the Chief hears of it only when the continues did
     /// not help (#5); one wait or tool past its limit gets one note.
     pub(super) fn sub_tick(&mut self) {
+        if self.agents_up {
+            self.retry_idle_inboxes(None);
+        }
         let now = self.now();
         let quiet_ids: Vec<String> = self
             .state
@@ -1229,7 +1258,6 @@ impl Brain {
             .flat_map(|r| r.subs.iter())
             .filter(|s| {
                 s.waiting()
-                    && s.stopped
                     && !s.paused
                     && now.saturating_sub(s.waiting_checked_ms)
                         >= WAIT_CHECK_EVERY.as_millis() as u64
@@ -1252,7 +1280,7 @@ impl Brain {
     /// (its harness went away with it, or an end held in its inbox passed its
     /// deadline unread), or it still waits after [`WAIT_SURFACE_AFTER`], its
     /// report reaches the Chief now, once.
-    fn check_waiting(&mut self, id: &str, session: &str, now: u64) {
+    pub(super) fn check_waiting(&mut self, id: &str, session: &str, now: u64) {
         let Some((floor, before, since)) = self
             .state
             .sub(id)
@@ -1275,10 +1303,19 @@ impl Brain {
                 return;
             }
         };
+        let mut events = events;
+        if self.finish_sub_events(id, floor, &mut events) {
+            return;
+        }
         let background = super::children::background_after(&before, &events);
         // An end acpmux holds in its inbox is a wake on its way, until its deadline.
-        let held = super::children::held_wake_due(&events)
-            .is_some_and(|due| now < due.saturating_add(super::children::HELD_WAKE_GRACE_MS));
+        let wakes = self
+            .state
+            .sub(id)
+            .map_or_else(Vec::new, |(_, s)| s.waiting_wakes.clone());
+        let held = super::children::held_wake_due(wakes, &events)
+            .iter()
+            .any(|(_, due)| now < due.saturating_add(super::children::HELD_WAKE_GRACE_MS));
         let ended = background.is_empty() && !held;
         let long = now.saturating_sub(since) >= WAIT_SURFACE_AFTER.as_millis() as u64;
         let Some(spawn) = self.state.sub(id).map(|(s, _)| s.clone()) else {
@@ -1289,7 +1326,9 @@ impl Brain {
         };
         sub.background = background;
         sub.waiting_checked_ms = now;
-        if !(ended || long) {
+        // A long wait is surfaced only once. Its process can still
+        // disappear with no wake, so keep checking for an actual end.
+        if !(ended || long && sub.stopped) {
             self.save();
             return;
         }
@@ -1301,11 +1340,18 @@ impl Brain {
                 minutes(now.saturating_sub(since))
             )
         };
-        let words = sub.report.clone().unwrap_or_default();
-        sub.report = Some(format!("{note} {words}"));
-        sub.stopped = false;
+        let words = sub.report.as_deref().unwrap_or(&sub.last_report);
+        sub.replace_report(Some(format!("{note} {words}")));
+        // A queued continuation still owes the original conversation
+        // a result. Keep the end of the wait an interim update until
+        // the child has actually completed that request.
+        sub.stopped = ended && sub.inbox.iter().any(|m| m.continuation);
+        if sub.stopped && sub.continuation_result.is_none() {
+            sub.continuation_result = sub.report.clone();
+        }
         sub.status = SubStatus::Done;
         if ended {
+            sub.waiting_wakes.clear();
             sub.waiting_ms = 0;
             sub.waiting_checked_ms = 0;
         }
@@ -1316,6 +1362,9 @@ impl Brain {
             json!({"id": id, "ended": ended, "waited_ms": now.saturating_sub(since)}),
         );
         self.deliver(&spawn);
+        if ended {
+            self.flush_inbox(id);
+        }
     }
 
     fn watch_sub(&mut self, id: &str, now: u64) {

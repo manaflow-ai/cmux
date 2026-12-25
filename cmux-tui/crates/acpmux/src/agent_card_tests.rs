@@ -181,7 +181,10 @@ fn only_local_session_cards_describe_visible_panes() {
     for place in [Place::Local, Place::Cloud, Place::AutoCloud] {
         let card = session_card(place);
         assert!(card.len() < 300, "{place:?}: {card}");
-        assert!(card.contains("cmux chat"), "{card}");
+        assert!(
+            card.contains("cmux chat in the cmux desktop app UI (not a plain terminal)"),
+            "{card}"
+        );
         assert_eq!(card.contains("panes"), place == Place::Local, "{card}");
         if place != Place::Local {
             assert!(card.contains("If enabled") && card.contains("headless"), "{card}");

@@ -104,7 +104,7 @@ import Testing
             chief.use(ChiefMockBackend(sleep: { _ in }))
             try await waitUntil("\(id) to load") { chief.store.hasLoadedNewest && !chief.store.messages.isEmpty }
             chief.use(ChiefOfflineBackend())
-            #expect(chief.store.isShowingKeptTranscript)
+            #expect(!chief.store.messages.isEmpty, "offline in place, its rows stay")
         }
         mac.useTranscriptAccount("user_b")
         cloud.useTranscriptAccount("user_b")
@@ -124,7 +124,7 @@ import Testing
         try await waitUntil("Mac A's Chief to load") { session.store.hasLoadedNewest && !session.store.messages.isEmpty }
         let seen = session.store.messages.compactMap(\.seq)
         session.use(ChiefOfflineBackend())
-        #expect(session.store.isShowingKeptTranscript)
+        #expect(!session.store.messages.isEmpty, "offline in place, its rows stay")
 
         session.useTranscriptAccount("user_b")
         #expect(session.store.messages.isEmpty)

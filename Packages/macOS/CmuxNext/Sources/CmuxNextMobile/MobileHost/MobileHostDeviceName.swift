@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The name this Mac registers with the mobile service: what the iPhone app lists it by.
 ///

@@ -108,8 +108,9 @@ import Foundation
         }
     }
 
-    /// What made stand-in `handle`: a pending split's (or column's, row's) provisional pane, the first pane of a
-    /// pending Cmd-N workspace, or of one whose create succeeded (``DaemonStore/adoptedStandIn(_:)``).
+    /// What made stand-in `handle`: a pending split's (or column's, row's) provisional pane, or one that settled
+    /// lately (``IntentLog/settledPane(ofStandIn:)``); the first pane of a pending Cmd-N workspace, or of one whose
+    /// create succeeded (``DaemonStore/adoptedStandIn(_:)``).
     static func standInOrigin(of handle: PaneID, in store: DaemonStore) -> StandInOrigin? {
         guard handle.rawValue >= ProvisionalPane.firstHandle else { return nil }
         for entry in store.intentLog.entries {
@@ -121,6 +122,9 @@ import Foundation
             default: continue
             }
         }
+        // A snapshot that brings the daemon's pane makes a new record, so the window's still has the stand-in's handle
+        // for a step after the split settled: Open as Page right after Edit Source opened nothing.
+        if let paneID = store.intentLog.settledPane(ofStandIn: handle) { return .pane(paneID) }
         return store.adoptedStandIn(handle).map(StandInOrigin.workspace)
     }
 

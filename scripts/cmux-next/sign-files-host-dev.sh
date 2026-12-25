@@ -37,23 +37,32 @@ trap 'rm -rf "$work"' EXIT
 ditto -x -k "$zip" "$work"
 app="$work/cmux Files (dev).app"
 [[ -d "$app" ]] || { echo "error: $zip has no cmux Files (dev).app" >&2; exit 1; }
-[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" == "$bundle_id" ]] ||
+[[ "$(/usr/bin/python3 -I -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb")).get("CFBundleIdentifier",""))' "$app/Contents/Info.plist")" == "$bundle_id" ]] ||
   { echo "error: unexpected bundle id" >&2; exit 1; }
 # codesign-retry.sh: with --timestamp, Apple's timestamp service fails for a moment now and then.
 "$SCRIPT_DIR/../codesign-retry.sh" --force --options runtime "$timestamp" ${keychain[@]+"${keychain[@]}"} --sign "$identity" "$app"
-team="$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+cs_info="$(codesign -dvv "$app" 2>&1)"
+team="$(printf '%s\n' "$cs_info" | sed -n 's/^TeamIdentifier=//p')"
 [[ "$team" == "$team_id" ]] || { echo "error: signed by team '$team', expected $team_id" >&2; exit 1; }
 requirement="identifier \"$bundle_id\" and anchor apple generic and certificate leaf[subject.OU] = \"$team_id\""
 codesign --verify --strict --deep -R "=$requirement" "$app" || { echo "error: the signature does not satisfy $requirement" >&2; exit 1; }
-kind="$(codesign -dvv "$app" 2>&1 | sed -En 's/^Authority=(Apple Development|Developer ID Application).*/\1/p' | head -1)"
+kind="$(printf '%s\n' "$cs_info" | sed -En 's/^Authority=(Apple Development|Developer ID Application).*/\1/p' | head -1)"
 mkdir -p "$out"
 rm -f "$out/$asset"
 ditto -c -k --keepParent "$app" "$out/$asset"
-sha="$(shasum -a 256 "$out/$asset" | awk '{print $1}')"
-unsigned_sha="$(shasum -a 256 "$zip" | awk '{print $1}')"
-/usr/bin/python3 -I - "$SCRIPT_DIR/files-host-dev.pin.json" "$asset" "$sha" "$bundle_id" "$kind" "$team_id" "$unsigned_sha" <<'PY'
-import json, sys
-path, asset, sha, bundle_id, kind, team, unsigned = sys.argv[1:]
+sha="$(/usr/bin/python3 -I - "$SCRIPT_DIR/files-host-dev.pin.json" "$out/$asset" "$zip" "$asset" "$bundle_id" "$kind" "$team_id" <<'PY'
+import hashlib, json, sys
+
+def sha_file(p: str) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+path, signed_zip, unsigned_zip, asset, bundle_id, kind, team = sys.argv[1:8]
+sha = sha_file(signed_zip)
+unsigned = sha_file(unsigned_zip)
 pin = {
     "asset": asset,
     "arch": "arm64",
@@ -65,8 +74,10 @@ pin = {
     "team_id": team,
     "unsigned_sha256": unsigned,
 }
-with open(path, "w") as handle:
+with open(path, "w", encoding="utf-8") as handle:
     json.dump(pin, handle, indent=2)
     handle.write("\n")
+print(sha)
 PY
+)"
 echo "signed: $out/$asset ($sha); pin written to $SCRIPT_DIR/files-host-dev.pin.json"

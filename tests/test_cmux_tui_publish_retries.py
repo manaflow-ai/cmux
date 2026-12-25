@@ -31,19 +31,33 @@ import os
 import re
 import subprocess
 import sys
+import copy
+import functools
 import tempfile
 import unittest
 from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
 ATTEST = "actions/attest-build-provenance@"
 
 
+@functools.lru_cache(maxsize=1)
+def _load_cached() -> dict:
+    return _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
+
+
 def load() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    return copy.deepcopy(_load_cached())
 
 
 class PublishRetries(unittest.TestCase):
@@ -283,6 +297,7 @@ class DispatchesHaveASpareToken(unittest.TestCase):
                     bare.add((name, step.get("name")))
         self.assertEqual(bare - BARE_DISPATCH_OK, set(),
                          "mint the cmux-bot App token and pass GH_TOKEN_SPARE, as request-image-roll does")
+
 
 class ReusedTreeAsksForTheImageRoll(unittest.TestCase):
     """2026-11-28 10:21-11:20Z: every feat-cmux-next window run reused a tree its PR run had published, so

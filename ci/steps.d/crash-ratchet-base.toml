@@ -16,4 +16,6 @@ inputs = [
   "scripts/ci/crash-ratchet-against-base.sh",
 ]
 pr_scope = false
+# reuse = false: crash-ratchet-against-base.sh compares against HEAD^1, which step_key does not hash.
+reuse = false
 run = "EVENT_NAME=pull_request scripts/ci/crash-ratchet-against-base.sh"

@@ -9,7 +9,8 @@ import Testing
 /// refuses for its folder's trust (`trust.pending` for a folder nobody answered for, `trust.untrusted`
 /// for one the person marked Don't Trust) carries the Mac's trust question (``FolderTrustAsk``), and
 /// the phone's Trust Folder records `trusted` on that Mac (`acp.trust.set`) before the start goes
-/// on. Before, New Task, New Agent Chat With… and a new chat tab on an older Mac only refused.
+/// on. Before, New Task, a started chat's pick of another agent and a new chat tab on an older Mac
+/// only refused.
 @MainActor
 @Suite struct FolderTrustStartTests {
     /// A Mac whose acpmux refuses `session/new` for `reason` in any folder until it is trusted.

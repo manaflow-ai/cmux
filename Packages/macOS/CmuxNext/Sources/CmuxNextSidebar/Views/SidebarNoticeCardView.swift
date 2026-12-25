@@ -304,7 +304,7 @@ final class SidebarNoticeCardView: NSView {
     }
 
     /// Where the card draws its symbol (``GlyphPlacement``).
-    var glyphPlacement = GlyphPlacement.above { didSet { needsLayout = true } }
+    var glyphPlacement = GlyphPlacement.above { didSet { if glyphPlacement != oldValue { needsLayout = true } } }
 
     /// Every row's frame for a notice in a card `width` wide, and the card's height: the one measure
     /// that sizes the card (``height(for:width:)``) and places its views (`layout()`), so the

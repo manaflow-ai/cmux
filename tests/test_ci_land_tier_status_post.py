@@ -25,14 +25,29 @@ from __future__ import annotations
 import os
 import stat
 import subprocess
+import copy
+import functools
 import tempfile
 import unittest
 from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/pr-router.yml"
+
+
+@functools.lru_cache(maxsize=1)
+def _workflow_doc() -> dict:
+    return _safe_load_yaml(WORKFLOW.read_text())
+
 
 FAKE_GH = """#!/bin/sh
 echo "$GH_TOKEN $*" >> "$CALLS"
@@ -61,7 +76,7 @@ exit 0
 
 
 def route_steps() -> list[dict]:
-    return yaml.safe_load(WORKFLOW.read_text())["jobs"]["route"]["steps"]
+    return copy.deepcopy(_workflow_doc()["jobs"]["route"]["steps"])
 
 
 def step(name: str) -> dict:
@@ -193,13 +208,13 @@ class LandTierStatusPost(unittest.TestCase):
         self.assertEqual(self.output, "")
 
     def test_the_route_job_exports_the_unposted_flag(self) -> None:
-        route = yaml.safe_load(WORKFLOW.read_text())["jobs"]["route"]
+        route = _workflow_doc()["jobs"]["route"]
         self.assertEqual(step("Post the land tier status").get("id"), "land-status-post")
         self.assertIn("steps.land-status-post.outputs.unposted", route["outputs"]["land_status_unposted"])
         self.assertIn("steps.route.outputs.land_status", route["outputs"]["land_status"])
 
     def test_an_unposted_status_gets_a_job_that_retries_and_goes_red(self) -> None:
-        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["land-tier-status"]
+        job = _workflow_doc()["jobs"]["land-tier-status"]
         self.assertEqual(job["needs"], ["route"])
         self.assertIn("needs.route.outputs.land_status_unposted == 'true'", job["if"])
         post = [s for s in job["steps"] if s.get("name") == "Post the land tier status"][0]
@@ -272,8 +287,8 @@ class LandTierStatusPost(unittest.TestCase):
         self.assertNotIn("rerun after", said)
 
     def job_post(self) -> dict:
-        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["land-tier-status"]
-        return [s for s in job["steps"] if s.get("name") == "Post the land tier status"][0]
+        job = _workflow_doc()["jobs"]["land-tier-status"]
+        return copy.deepcopy([s for s in job["steps"] if s.get("name") == "Post the land tier status"][0])
 
     def test_a_rate_limit_past_the_bound_ends_the_job_green_with_a_warning(self) -> None:
         # the false red: job 141205394949 (2026-11-29 02:51Z), every token rate limited, red; a rerun passed

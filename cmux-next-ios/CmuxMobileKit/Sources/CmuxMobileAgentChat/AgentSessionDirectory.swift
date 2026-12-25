@@ -52,6 +52,12 @@ public final class AgentSessionDirectory {
     /// read them (live data sets it).
     @ObservationIgnored public var newChatPicker: (@MainActor (_ macID: String, _ harness: String?) -> NewChatPicker?)?
 
+    /// What the chat composer's folder chip offers before the first message on Mac `macID` (named
+    /// `macName`): the Mac's recent folders and, where its folders can be browsed, the folder browser
+    /// (its Use This Folder hands the folder back through `choose`). nil: the chip lists only the
+    /// chat's own folder (the app sets it; the Workspaces list's inline composer reads the same).
+    @ObservationIgnored public var folderChoices: (@MainActor (_ macID: String, _ macName: String) -> ChatFolderChoices)?
+
     /// The draft for the chat of workspace `id` (`resolve` maps a placeholder's id to the Mac's),
     /// taken once; nil when there is none for it, or it is too old.
     public func takeNewChatDraft(for id: String, now: Date = Date(), resolve: (String) -> String) -> String? {
@@ -66,6 +72,10 @@ public final class AgentSessionDirectory {
     }
 
     public init() {}
+
+    /// The signed-in account's id (live data sets it): what this phone keeps on disk for a chat
+    /// outside its store is kept under it (its grid card's picture). Nil: no account.
+    @ObservationIgnored public var accountID: (@MainActor () -> String?)?
 
     /// A tab's store key: tab ids (`s<surface>`) repeat across Macs, so a
     /// tab of a known Mac is keyed with it.
@@ -251,6 +261,19 @@ extension View {
     /// Registers `AgentChatDestination` on the enclosing NavigationStack.
     public func agentChatDestinations() -> some View {
         navigationDestination(for: AgentChatDestination.self) { AgentChatDestinationView(destination: $0) }
+    }
+}
+/// The folder chip's choices for one Mac (``AgentSessionDirectory/folderChoices``).
+public struct ChatFolderChoices {
+    /// The Mac's recent folders, newest first.
+    public var recent: [String]
+    /// The folder browser sheet for this Mac, whose Use This Folder calls `choose`; nil: no Browse
+    /// Folders… (the person chose Don't Allow, or the Mac predates folder browsing).
+    public var browser: (@MainActor (_ choose: @escaping @MainActor (String) -> Void) -> AnyView)?
+
+    public init(recent: [String], browser: (@MainActor (_ choose: @escaping @MainActor (String) -> Void) -> AnyView)? = nil) {
+        self.recent = recent
+        self.browser = browser
     }
 }
 #endif

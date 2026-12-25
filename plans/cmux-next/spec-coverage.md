@@ -36,7 +36,7 @@ Some items appear in two areas (for example TeamVmDO, P10 and git actions), so t
 4. The CodeRouter plan lets VM tokens manage the account pool. The spec denies account rights to automation VM tokens. Owner: none (package 20).
 5. SV-R4 is not applied: cmux-server-core still sets 0700 on the user-mode root. Owner: L10.
 6. Effect is pinned to 4.0.0-rc.117, not the 4.0.0 release (D25 wants exact pins of the release). Owner: backend lead.
-7. The bottom band default has an extra icon-only Customize item between Settings and the account icon (56f2f5c247c). S11 says only Settings and the account icon. Lawrence must confirm.
+7. The bottom band default has an extra icon-only Customize item between Settings and the account icon (56f2f5c247c). S11 says only Settings and the account icon. Open: the lane confirms or removes it.
 8. S7 asks for the license to be recorded in the copy commit of the reference code. No license record was found. Owner: ACP/agent pane lead.
 9. The agent pane calls `file.search`, but no Rust handler serves it (package 7).
 
@@ -379,7 +379,7 @@ Source: spec/backend.md, spec/home-and-agents.md, spec/plan-ios-rewrite.md, spec
 | Dogfood readiness app-receipt | DONE | CmuxiOSAuth/DogfoodReadinessReceipt.swift | - |
 | Install on the phone, sign in, screenshots | IN PROGRESS | L14 a137f79e0edfeef9c | The phone never connected. |
 | Delete the old iOS code (IOS1; step 3) | IN PROGRESS | L14 a137f79e0edfeef9c | Branch 01bf7e0fc8c waits for the phone gate. |
-| Density and compose prototypes behind a DEV switch (step 4) | DONE | CmuxiOSApp/DevOptions.swift | Lawrence's pick pending. |
+| Density and compose prototypes behind a DEV switch (step 4) | DONE | CmuxiOSApp/DevOptions.swift | Choice pending. |
 | CloudHomeSource over cmux.wire/1 (step 5) | IN PROGRESS | L14 a137f79e0edfeef9c | Blocked: Home ops not routed. |
 | Mac local conversations on iOS while the Mac is reachable (D10) | IN PROGRESS | L14 a137f79e0edfeef9c | Needs transport. |
 | Transcript on CmuxHomeRender (IOS3) | IN PROGRESS | L14 a137f79e0edfeef9c | Interim view today. |
@@ -1002,7 +1002,7 @@ Source: spec/enterprise.md, spec/integrations.md, spec/tasks.md, spec/tasks-desi
 | Fork model: template, contract tests, upgrade flow (S4, D17) | IN PROGRESS | coordinator: Tasks lead | Drift test and property suite landed. |
 | Tasks as first-party app cmux/tasks with server block | IN PROGRESS | coordinator: Tasks lead | Schema fixture landed. No manifest. |
 | Tasks web dashboard | IN PROGRESS | coordinator: Tasks lead | Not started. |
-| Tasks decisions T1-T5 (tasks-design s11) | IN PROGRESS | coordinator: Tasks lead | Not in decisions.md. Lawrence must decide. |
+| Tasks decisions T1-T5 (tasks-design s11) | IN PROGRESS | coordinator: Tasks lead | Not in decisions.md; decide and record them there. |
 
 ## NO OWNER work packages, in priority order
 
@@ -1043,7 +1043,7 @@ Order: Lawrence's direct asks first (decisions marked as Lawrence's, plus Home, 
 - Goal: no build ships a feature gated on a capability its bundled daemon lacks, and Lawrence gets a new app on a schedule.
 - Files: .github/workflows/cmux-next.yml, nightly.yml, release.yml, scripts/cmux-next/pin-cmux-tui.sh, CmuxNextDaemon DaemonEndpoint.swift (awaitingPin), cmux.rc.entitlements.
 - Done when: a planted unserved capability fails CI; a scheduled build reaches Lawrence without manual steps (nightly-next may be enough); a non-protected branch workflow cannot read signing secrets; an installed RC has the passkey entitlement.
-- Depends on: L21 first publish; Lawrence approves the secrets move and picks D6. Coordinate with: L21, L6, passkeys lead.
+- Depends on: L21 first publish; a repo admin makes the secrets move; the passkeys lead picks D6. Coordinate with: L21, L6, passkeys lead.
 
 **P6. Visual parity tooling (P2, B11)**
 - Covers: debug verbs for the unverified states (pressed, hover card open, status set, palette row hover); screenshot-diff harness with CI gating and per-port coverage; Reduce Transparency fallback for the remaining raw glass panels.
@@ -1085,7 +1085,7 @@ Order: Lawrence's direct asks first (decisions marked as Lawrence's, plus Home, 
 - Goal: build what vm-image.md planned.
 - Files: images/cmux-vm (new), cmux-server-core manifest, cmux-tui (host role), web/scripts/build-devbox-freestyle.ts, CmuxNextCloud, CmuxNextSettings, CmuxNextWakeups.
 - Done when: a CI bake is reproducible from the lock and passes the smoke test; clone tests pass with no 1 s poll; tampered and downgraded manifests are refused.
-- Depends on: signing key custody decision; Lawrence approves any production default. Coordinate with: L1 a62c42237cb5703d4 (resume it for this), L10.
+- Depends on: signing key custody decision; any production default goes through the release rails. Coordinate with: L1 a62c42237cb5703d4 (resume it for this), L10.
 
 **P12. Automations tier 1 (A11, A12, A13, A16, A17, A20, C1)**
 - Covers: env.cmux binding from the catalog; one code.storage repo per team with automation.deploy and code_ref; Dynamic Workers and Dynamic Workflows; observability by default; telemetry store (R8); cmux-automations skill and CLI verbs; tier 2 automations-host role and soak results; Rust Workflows engine (R3); app job queue (R9); Chief-written apps in code.storage.

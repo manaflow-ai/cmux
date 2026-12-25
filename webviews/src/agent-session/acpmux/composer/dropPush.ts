@@ -164,6 +164,19 @@ function nextPush(ms: number): Promise<void> {
   });
 }
 
+/// Where the files of the person's paste on a chat on this Mac are: from the host's push when it
+/// already arrived (no request, and no wait when it did not, so clipboard images with no file URLs
+/// never pay PUSH_WAIT_MS), else `ask` (`chat.attach.dropped`).
+export function pushedPastePaths(
+  files: readonly File[],
+  ask: () => Promise<KnownPaths | undefined>,
+): Promise<KnownPaths | undefined> {
+  const now = takeLocal(files);
+  if (now) return Promise.resolve(now);
+  if (heldRemote(files)) return Promise.resolve(undefined);
+  return ask();
+}
+
 /// Where the files of the person's drop on a chat on this Mac are: from the host's push when it has
 /// come (no request), else the first of the push and `ask` (`chat.attach.dropped`, an older host) to
 /// know them. Undefined when neither does.

@@ -155,19 +155,12 @@ extension HomeService {
         return auth.user.map { CloudIdentity.workerUserID(stackProjectID: auth.configuration.stackProjectID, stackUserID: $0.id) } ?? "local"
     }
 
-    /// Reads each listed local Chief's own avatar for its tile (its picture in the daemon's
-    /// Chief registry, which the profile and chiefs tools write, else its profile.json text;
-    /// none: its monogram), as each Chief's header does. A Chief's picture never shows on another's row.
-    func refreshChiefAvatars() {
-        let chiefs = Set(homeStore.rows.filter { !isCloudConversation($0.id) }
-            .flatMap { $0.summary.participants.filter(\.isChief).map(\.id.rawValue) })
-        let reader = HomeChiefAvatars(muxHome: HomeBrainHost.muxHome(tag: services.environment.tag),
-                                      registry: DaemonChiefAvatarRegistry(connection: connection))
-        // task-owner: one read of a few small files off the main actor; ends when it is set
-        Task { [weak self] in
-            let avatars = await reader.read(chiefs: chiefs)
-            guard let self, directory.chiefAvatars != avatars else { return }
-            directory.chiefAvatars = avatars
+    func followChiefAvatars() {
+        directory.followChiefAvatars(muxHome: HomeBrainHost.muxHome(tag: services.environment.tag),
+                                     connection: { [weak self] in self?.connection }) { [weak self] in
+            guard let self else { return [] }
+            return Set(homeStore.rows.filter { !isCloudConversation($0.id) }
+                .flatMap { $0.summary.participants.filter(\.isChief).map(\.id.rawValue) })
         }
     }
 

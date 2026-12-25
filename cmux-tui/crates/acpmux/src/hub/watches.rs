@@ -316,7 +316,7 @@ impl Watches {
             let weak = weak.clone();
             async move {
                 let Some(hub) = weak.upgrade() else { return };
-                let mut events = hub.subscribe(); // Subscribe before startup/reconciliation.
+                let mut events = hub.subscribe_control(); // Subscribe before startup/reconciliation.
                 hub.wait_logs().await;
                 hub.wait_startup().await;
                 let mut refresh = true;
@@ -356,7 +356,7 @@ fn concerns(hub: &Hub, e: &HubEvent) -> bool {
     }
     let key = match &e.remote {
         Some(r) => format!("{}/{}", r.peer, e.session_id),
-        None => e.session_id.clone(),
+        None => e.session_id.as_str().to_owned(),
     };
     let inner = hub.watches.inner.lock().unwrap_or_else(|e| e.into_inner());
     inner.saved.watches.values().any(|w| w.active && w.sessions.contains(&key))

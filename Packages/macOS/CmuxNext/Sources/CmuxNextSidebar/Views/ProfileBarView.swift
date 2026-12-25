@@ -21,6 +21,7 @@ final class ProfileBarView: NSView {
     var contextMenuProvider: ((SidebarContextTarget) -> NSMenu?)?
 
     private(set) var hovered: Int?
+    private var hoverTrackingArea: NSTrackingArea?
     private var pressedSlot: Int?
     private var pressedProfile: ProfileKey?
     /// A press belongs to the Space under the pointer at mouse-down, even before a drag begins.
@@ -295,8 +296,7 @@ final class ProfileBarView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        keepVisibleRectTrackingArea(&hoverTrackingArea, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways])
     }
 
     override func mouseMoved(with event: NSEvent) { setHovered(interactionIndex(at: convert(event.locationInWindow, from: nil))) }

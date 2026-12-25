@@ -58,6 +58,19 @@ public final class UpdateWindowHandoff {
         self.unsaved = unsaved
     }
 
+    /// Runs the three independent pre-leave capture pipelines (window launch image + record flush,
+    /// agent pane images, and browser page frames) concurrently after synchronous preparation.
+    public static func runSavesConcurrently(prepare: @MainActor () -> Void,
+                                            windows: @escaping @MainActor () async -> Void,
+                                            agents: @escaping @MainActor () async -> Void,
+                                            pages: @escaping @MainActor () async -> Void) async {
+        prepare()
+        async let w: Void = windows()
+        async let a: Void = agents()
+        async let p: Void = pages()
+        _ = await (w, a, p)
+    }
+
     /// Installs the updater's hooks: the windows leave as Sparkle commits to the relaunch, not at the click; a failed
     /// install brings them back.
     public func attach(to updater: UpdaterService) {

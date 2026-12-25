@@ -104,6 +104,7 @@ impl ResourceOperation {
                 | Self::ChatList
                 | Self::SidebarViewGet
                 | Self::ClosedList
+                | Self::ClosedLookup
                 | Self::WindowRecordList
                 | Self::SettingsSchema
                 | Self::SettingsList

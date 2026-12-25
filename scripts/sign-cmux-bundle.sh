@@ -338,33 +338,7 @@ fi
 # The Chromium helpers that start pages, extensions and the GPU process can JIT.
 "$SCRIPT_DIR/cmux-next/check-cef-helper-jit.sh" "$APP_PATH"
 
-# PlistBuddy reads the file itself (XML or binary): from a pipe it reads only the first 64 KB.
-APP_ID="$(/usr/libexec/PlistBuddy -c "Print :com.apple.application-identifier" "$APP_ENTITLEMENTS" 2>/dev/null || true)"
-
-if [[ -n "$APP_ID" ]]; then
-  [[ "$(/usr/bin/codesign -d --entitlements :- "$APP_PATH" 2>&1 || true)" == *"$APP_ID"* ]] || {
-    echo "error: signed app missing application-identifier $APP_ID" >&2
-    exit 1
-  }
-fi
-# The WebAuthn browser entitlement is an Apple-approved capability request.
-# Stable and nightly request it; the RC App ID's request is still pending, so
-# cmux.rc.entitlements omits it. Assert it only when the channel asks for it,
-# so a channel that requests it can never ship without it.
-if plutil -convert xml1 -o - "$APP_ENTITLEMENTS" 2>/dev/null \
-  | grep -q "com.apple.developer.web-browser.public-key-credential"; then
-  /usr/bin/codesign -d --entitlements :- "$APP_PATH" 2>&1 \
-    | grep -q "com.apple.developer.web-browser.public-key-credential" || {
-      echo "error: signed app missing web-browser entitlement" >&2
-      exit 1
-    }
-else
-  echo "note: $(basename "$APP_ENTITLEMENTS") does not request the web-browser entitlement; skipping that check"
-fi
-
-# These capabilities identify cmux as the responsible app for child-process
-# requests to macOS personal-information services. Keep this check next to the
-# signing step so a release cannot silently regress to the old denial behavior.
+# Read signed app entitlements ONCE (was 3x codesign -d + plutil + 5x PlistBuddy + grep).
 SIGNED_ENTITLEMENTS="$(mktemp "${TMPDIR:-/tmp}/cmux-signed-entitlements.XXXXXX")"
 trap 'cmux_codesign_parallel_cleanup; rm -f "$SIGNED_ENTITLEMENTS" "$EFFECTIVE_APP_ENTITLEMENTS" "$RECONCILE_SUMMARY"' EXIT
 /usr/bin/codesign -d --entitlements :- "$APP_PATH" 2>/dev/null > "$SIGNED_ENTITLEMENTS" || {
@@ -372,44 +346,104 @@ trap 'cmux_codesign_parallel_cleanup; rm -f "$SIGNED_ENTITLEMENTS" "$EFFECTIVE_A
   exit 1
 }
 
+# Verify application-identifier, WebAuthn web-browser entitlement (when requested),
+# personal-information entitlements, and absence of NetworkExtension in one python3 -I pass.
+python3 -I - "$APP_ENTITLEMENTS" "$SIGNED_ENTITLEMENTS" <<'PY'
+import os
+import plistlib
+import sys
+
+req_path, signed_path = sys.argv[1], sys.argv[2]
+
+
+def load_plist(path: str) -> tuple[dict, bytes]:
+    with open(path, "rb") as f:
+        raw = f.read()
+    data = raw
+    idx = data.find(b"<?xml")
+    if idx > 0:
+        data = data[idx:]
+    if not data.strip():
+        return {}, raw
+    return plistlib.loads(data), raw
+
+
+req_dict, _ = load_plist(req_path)
+signed_dict, signed_raw = load_plist(signed_path)
+
+app_id = req_dict.get("com.apple.application-identifier")
+if isinstance(app_id, str) and app_id:
+    if signed_dict.get("com.apple.application-identifier") != app_id and app_id.encode("utf-8") not in signed_raw:
+        print(f"error: signed app missing application-identifier {app_id}", file=sys.stderr)
+        sys.exit(1)
+
+web_browser_key = "com.apple.developer.web-browser.public-key-credential"
+if web_browser_key in req_dict:
+    if web_browser_key not in signed_dict and web_browser_key.encode("utf-8") not in signed_raw:
+        print("error: signed app missing web-browser entitlement", file=sys.stderr)
+        sys.exit(1)
+else:
+    print(f"note: {os.path.basename(req_path)} does not request the web-browser entitlement; skipping that check")
+
+for ent in (
+    "com.apple.security.personal-information.addressbook",
+    "com.apple.security.personal-information.calendars",
+    "com.apple.security.personal-information.location",
+    "com.apple.security.personal-information.photos-library",
+):
+    if signed_dict.get(ent) is not True:
+        print(f"error: signed app missing enabled {ent}", file=sys.stderr)
+        sys.exit(1)
+
+ne_key = "com.apple.developer.networking.networkextension"
+if ne_key in signed_dict or ne_key.encode("utf-8") in signed_raw:
+    print("error: signed app carries a NetworkExtension entitlement; cmux-next ships no Cloud tunnel system extension", file=sys.stderr)
+    sys.exit(1)
+PY
+
 # Every keychain access group the channel requests must reach the signature.
 # cmux, RC and NIGHTLY keep the sign-in session in 7WLXT3NR37.com.cmuxterm.app.shared:
 # a signature without it cannot read the shared item, and each update signs the person out.
 python3 "$SCRIPT_DIR/check-signed-keychain-groups.py" "$APP_ENTITLEMENTS" "$SIGNED_ENTITLEMENTS"
 
-for entitlement in \
-  com.apple.security.personal-information.addressbook \
-  com.apple.security.personal-information.calendars \
-  com.apple.security.personal-information.location \
-  com.apple.security.personal-information.photos-library; do
-  # plist-exists: codesign -d wrote $SIGNED_ENTITLEMENTS above or the script exited
-  value="$(/usr/libexec/PlistBuddy -c "Print :$entitlement" "$SIGNED_ENTITLEMENTS" 2>/dev/null || true)"
-  if [[ "$value" != "true" ]]; then
-    echo "error: signed app missing enabled $entitlement" >&2
+# Helpers must NOT carry the main app's application-identifier.
+# Pre-filter Mach-O executables via 4-byte magic in one python3 -I pass instead of
+# spawning /usr/bin/file + grep per entry across Resources/{bin,libexec}.
+while IFS= read -r helper; do
+  [[ -n "$helper" ]] || continue
+  if /usr/bin/codesign -d --entitlements :- "$helper" 2>&1 \
+       | grep -q "application-identifier"; then
+    echo "error: helper $(basename "$helper") unexpectedly carries application-identifier" >&2
     exit 1
   fi
-done
+done < <(
+  python3 -I - "$APP_PATH/Contents/Resources" <<'PY'
+import os
+import sys
 
-# No NetworkExtension entitlement may reach the signed app: without a
-# provisioning profile that grants it and a bundled extension, it would not
-# launch.
-if grep -q "com.apple.developer.networking.networkextension" "$SIGNED_ENTITLEMENTS"; then
-  echo "error: signed app carries a NetworkExtension entitlement; cmux-next ships no Cloud tunnel system extension" >&2
-  exit 1
-fi
-
-# Helpers must NOT carry the main app's application-identifier.
-for helper_dir in bin libexec; do
-  for helper in "$APP_PATH/Contents/Resources/$helper_dir"/*; do
-    [[ ! -L "$helper" ]] || continue
-    [[ -f "$helper" && -x "$helper" ]] || continue
-    /usr/bin/file -b "$helper" | grep -q 'Mach-O' || continue
-    if /usr/bin/codesign -d --entitlements :- "$helper" 2>&1 \
-         | grep -q "application-identifier"; then
-      echo "error: helper $(basename "$helper") unexpectedly carries application-identifier" >&2
-      exit 1
-    fi
-  done
-done
+res = sys.argv[1]
+MACHO_MAGICS = {
+    b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",
+    b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca",
+}
+for sub in ("bin", "libexec"):
+    d = os.path.join(res, sub)
+    if not os.path.isdir(d):
+        continue
+    for name in sorted(os.listdir(d)):
+        fp = os.path.join(d, name)
+        if os.path.islink(fp) or not os.path.isfile(fp) or not os.access(fp, os.X_OK):
+            continue
+        try:
+            with open(fp, "rb") as f:
+                magic = f.read(4)
+        except OSError:
+            continue
+        if magic in MACHO_MAGICS:
+            print(fp)
+PY
+)
 
 echo "==> signing OK: $APP_PATH"

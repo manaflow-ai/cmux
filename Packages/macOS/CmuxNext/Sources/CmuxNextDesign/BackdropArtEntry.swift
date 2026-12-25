@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 public import CmuxNextDesignTokens
 
 /// One work's catalog record, generated from `art/manifest.json` with

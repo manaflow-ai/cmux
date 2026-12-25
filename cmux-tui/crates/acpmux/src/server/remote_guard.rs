@@ -99,6 +99,7 @@ mod agent_home_folder;
 use agent_home_folder::mark_made_by_acpmux;
 mod cancel_owner;
 mod chat_folder;
+mod vm_boundary;
 pub(crate) use chat_folder::CHAT_FOLDER_REASON;
 use chat_folder::{ChatFolderFault, chat_folder_fault, repair_writable};
 mod folder_path;
@@ -112,8 +113,8 @@ pub(super) use hint::POLICY_REFUSED;
 pub(super) use hint::check;
 use hint::{CWD_MISSING, CWD_OUTSIDE_ROOTS, MODE_REFUSED};
 use peer_folder::{
-    configured_web_roots, cwd_refused, guarded_roots, make_inside_root, outside_told,
-    owner_checkout, owner_home_folder,
+    PeerFolder, configured_web_roots, cwd_refused, guarded_roots, make_inside_root, outside_told,
+    owner_checkout, owner_home_folder, peer_folder,
 };
 
 /// Whether a session method acpmux does not handle itself goes on to the
@@ -913,10 +914,6 @@ async fn asking_modes(hub: &std::sync::Arc<crate::hub::Hub>, family: &str) -> Ve
     hub.web_modes().modes(family).to_vec()
 }
 
-fn family_of(m: &crate::store::SessionMeta) -> String {
-    crate::web_modes::family_of(m)
-}
-
 /// Whether a session's mode asks: none reported, or listed for its family.
 fn is_cloud_mobile(params: &Value) -> bool {
     params.pointer("/_meta/acpmux/via").and_then(Value::as_str) == Some("cloud-mobile")
@@ -1009,7 +1006,9 @@ pub(super) async fn settle_web_session_mode(
         let _ = hub.kill(s, true).await;
         return Err(no_reviewed_asking_mode());
     }
-    if mode_asks(hub, &s.meta(), cloud_mobile).await {
+    if vm_boundary::settle_skips(hub, s, peer, cloud_mobile).await
+        || mode_asks(hub, &s.meta(), cloud_mobile).await
+    {
         return Ok(());
     }
     let modes_of = hub.trusted_mode_family(&s.meta());
@@ -1152,16 +1151,16 @@ pub(super) async fn web_starts_asking(
     // A remote chain never resumes a local harness session (REMOTE-FLOOR v3).
     let web = control == crate::hub::Control::Web;
     let cloud_mobile = web && is_cloud_mobile(params);
-    // A session whose caller asked for the VM boundary this machine takes
-    // (`hub/vm_boundary.rs`): the owner's peer daemon's session with no policy
-    // stays without one, and `requests.rs` starts it approve-all.
-    let vm_host_peer = crate::hub::vm_boundary_peer_approves(
-        vm_boundary && hub.takes_vm_boundary().await,
-        cfg!(target_os = "macos"),
-        control == crate::hub::Control::Peer,
-        hub.approve_all_allowed(),
-    );
-    if m == method::SESSION_NEW && !owner {
+    // VM boundary peer (`hub/vm_boundary.rs`): stays without forced `ask` and starts approve-all.
+    let vm_host_peer = owner
+        && hub.allows_full_access_now()
+        && crate::hub::vm_boundary_peer_approves(
+            vm_boundary && hub.takes_vm_boundary().await,
+            cfg!(target_os = "macos"),
+            control == crate::hub::Control::Peer,
+            hub.approve_all_allowed(),
+        );
+    if m == method::SESSION_NEW && !(owner && control == crate::hub::Control::Peer) {
         let meta = params.pointer("/_meta/acpmux");
         let pick = |key: &str| {
             meta.and_then(|m| m.get(key))
@@ -1360,27 +1359,7 @@ pub(super) async fn web_starts_asking(
     }
     let meta = s.meta();
     if sets_mode {
-        // The decision `_acpmux/web_modes` reports as `asks`.
-        let (id, value) = if m == method::SESSION_SET_MODE {
-            (None, params.get("modeId").and_then(Value::as_str))
-        } else {
-            let id = params.get("configId").and_then(Value::as_str);
-            (Some(id.unwrap_or_default()), params.get("value").and_then(Value::as_str))
-        };
-        // By the modes the configured harness offers (`Hub::trusted_mode_family`); a refused
-        // family is refused
-        // whatever its modes.
-        let refused = hub.web_modes().refused().contains(&family_of(&meta));
-        return if hub.any_mode_for_web(&meta)
-            || (!refused
-                && hub.web_modes().config_value_asks(&hub.trusted_mode_family(&meta), id, value))
-        {
-            Ok(())
-        } else {
-            Err(RpcError::invalid_params(format!(
-                "{m}: this mode or option is accepted only from the local app or the unix socket, never from a remote WebSocket connection"
-            )))
-        };
+        return vm_boundary::check_mode_set(hub, &meta, owner, control, m, params).await;
     }
     // The owner's phone with Full access copies a chat in the mode it has, as it drives one
     // (`Hub::owner_phone_full_access`): the floor holds the copy's turns once that ends.
@@ -1439,9 +1418,10 @@ fn folder_refused(field: &str) -> RpcError {
     .with_data(serde_json::json!({"reason": CWD_MISSING, "field": field}))
 }
 
-/// The folder a proven peer's `session/new` with no `cwd` runs in. Cloud peers
-/// get the same durable per-chat location as the daemon start path,
-/// `~/chats/<id>`; other peers retain the owner-only temporary scratch root.
+/// The folder a proven peer's `session/new` with no `cwd` runs in (`peer_folder`). On a Cloud
+/// machine it is a durable per-chat location, `~/chats/<id>`: the temporary folder does not
+/// outlive a reboot, and a chat a device started there could not go on after one. Peers of other
+/// machines retain the owner-only temporary scratch root.
 async fn peer_scratch(params: &Value, cloud_peer: bool) -> Result<String, RpcError> {
     let name = params
         .pointer("/_meta/acpmux/name")
@@ -1450,24 +1430,16 @@ async fn peer_scratch(params: &Value, cloud_peer: bool) -> Result<String, RpcErr
         .map(scratch_name)
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| format!("session-{}", uuid::Uuid::now_v7().simple()));
-    let dir = if cloud_peer {
-        // Daemon starts use numeric surface ids. Keep a peer's numeric session
-        // name in its own namespace so the two paths cannot share a chat.
-        let folder_name = name
-            .parse::<u64>()
-            .ok()
-            .map(|_| format!("peer-{name}"))
-            .unwrap_or_else(|| name.clone());
-        cloud_chat_folder(&folder_name).await?
-    } else {
-        peer_scratch_root()?.join(name)
+    let (dir, temp) = match peer_folder(name, cloud_peer, crate::cloud_host::is_cloud_vm()) {
+        PeerFolder::Chats(name) => (cloud_chat_folder(&name).await?, false),
+        PeerFolder::Temp(name) => (peer_scratch_root()?.join(name), true),
     };
     let failed = |why: String| {
         RpcError::invalid_params(format!("the peer's scratch folder could not be made: {why}"))
     };
     // `cloud_chat_folder` creates the stable directory itself and retries
     // must reuse it. The legacy peer scratch path remains fresh per name.
-    if !cloud_peer {
+    if temp {
         let dir = dir.clone();
         let made = tokio::task::spawn_blocking(move || {
             crate::home_fs::create_dir_all(&dir, 0o700)?;

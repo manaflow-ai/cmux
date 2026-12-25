@@ -212,10 +212,10 @@ public final class AgentPaneDroppedPaths {
     /// is no drop record or it holds a recording preview, whose copy only the page's ask
     /// (`chat.attach.dropped`) makes. Reads no file: whether an item is a folder is its URL's
     /// trailing slash (Finder's), and the page also knows WebKit's `<name>.zip` for one.
-    func pushed(local: Bool) -> [String: Any]? {
+    func pushed(local: Bool, kind: Kind = .drop) -> [String: Any]? {
         // Keep the record available for the base `chat.attach.dropped` fallback. The page consumes
         // a pushed remote token separately, and a local chat uses the base gestureAt lookup.
-        guard let record = held[.drop]?.last, !record.items.contains(where: \.needsSnapshot) else { return nil }
+        guard let record = held[kind]?.last, !record.items.isEmpty, !record.items.contains(where: \.needsSnapshot) else { return nil }
         let items = record.items.map { item -> [String: Any] in
             var entry: [String: Any] = ["path": item.url.path, "folder": item.url.hasDirectoryPath]
             // A directory cannot be streamed by AgentPaneDroppedFileReader. Leave its token
@@ -319,8 +319,11 @@ public final class AgentPaneDroppedPaths {
     }
 
     /// The file URLs `pasteboard` holds (Finder's copied or dragged files and folders); none for text
-    /// or a picture.
+    /// or a picture. Checks `types` first so text and screenshot pastes never materialize URL objects
+    /// on the main thread, and resolves file reference URLs once here.
     public static func fileURLs(on pasteboard: NSPasteboard) -> [URL] {
-        pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        guard pasteboard.types?.contains(.fileURL) == true else { return [] }
+        let raw = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return raw.map { url in (url as NSURL).isFileReferenceURL() ? (url as NSURL).filePathURL ?? url : url }
     }
 }

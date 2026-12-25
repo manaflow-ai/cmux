@@ -1,7 +1,6 @@
 public import AppKit
 public import CmuxNextActions
-public import CmuxNextDaemon
-import Foundation
+public import Foundation
 
 /// Run a PR as This App… and Undo Last PR Run (step B of #43637): the palette face of
 /// `cmux app try <PR|branch|sha>` and `cmux app try undo`, the Rust command in cmux-tui `cli/app`
@@ -15,8 +14,6 @@ public struct AppTryActions {
     public init() {}
     public static let runID: ActionID = "app.try.run"
     public static let undoID: ActionID = "app.try.undo"
-    private static let toast = CLIRowToast(id: "app-try", category: "app-try", didNotFinish: { AppTryStrings.didNotFinish },
-                                           failed: { AppTryStrings.failed($0) })
     /// A full-app path downloads and installs a whole build before the app restarts into it.
     private static let runTimeout: Duration = .seconds(900)
     private static let undoTimeout: Duration = .seconds(600)
@@ -26,12 +23,19 @@ public struct AppTryActions {
     ///   - bundled: The cmux CLI inside this app's bundle.
     ///   - app: This app's bundle path, which the run swaps.
     ///   - window: The window the progress toasts go to.
-    public static func bind(into registry: ActionRegistry, bundled: BundledExecutable, app: String = Bundle.main.bundlePath,
-                            window: @escaping @MainActor () -> NSWindow?) {
-        Task { _ = await bundled.resolve() } // task-owner: none; one bounded file read whose answer bundled keeps
-        let noCLI: @MainActor () -> String? = { bundled.known == nil ? AppTryStrings.noCLI : nil }
+    ///   - presentToast: Shows a progress or outcome toast in a window.
+    public static func bind(into registry: ActionRegistry,
+                            resolveCLI: @escaping @Sendable () async -> URL?,
+                            knownCLI: @escaping @MainActor () -> URL?,
+                            runCLI: @escaping CLIRowToast.CLIRunner,
+                            app: String = Bundle.main.bundlePath,
+                            window: @escaping @MainActor () -> NSWindow?,
+                            presentToast: @escaping @MainActor @Sendable (_ id: String, _ message: String, _ duration: Duration, _ window: NSWindow) -> Void) {
+        let toast = CLIRowToast(id: "app-try", category: "app-try", didNotFinish: { AppTryStrings.didNotFinish }, failed: { AppTryStrings.failed($0) }, runCLI: runCLI, present: presentToast)
+        Task { _ = await resolveCLI() } // task-owner: none; one bounded file read whose answer bundled keeps
+        let noCLI: @MainActor () -> String? = { knownCLI() == nil ? AppTryStrings.noCLI : nil }
         registry.bindEffect(runID, unavailable: noCLI, effect: { invocation in
-            guard let cli = bundled.known else { return .refused(AppTryStrings.noCLI) }
+            guard let cli = knownCLI() else { return .refused(AppTryStrings.noCLI) }
             let target = invocation["target"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !target.isEmpty else {
                 guard !registry.isCapturingRefusal else { return .refused(AppTryStrings.targetRequired) }
@@ -47,7 +51,7 @@ public struct AppTryActions {
             return .applied(result: { await toast.run(cli, arguments, timeout: runTimeout, done: nil, in: window) })
         })
         registry.bindEffect(undoID, unavailable: noCLI, effect: { _ in
-            guard let cli = bundled.known else { return .refused(AppTryStrings.noCLI) }
+            guard let cli = knownCLI() else { return .refused(AppTryStrings.noCLI) }
             let window = window()
             toast.show(AppTryStrings.undoing, in: window, duration: undoTimeout)
             return .applied(result: { await toast.run(cli, ["app", "try", "undo"], timeout: undoTimeout, done: nil, in: window) })

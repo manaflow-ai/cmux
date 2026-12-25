@@ -18,12 +18,13 @@ public nonisolated struct HangReportSignposts: Sendable {
     public static let categories: Set<String> = ["action", "motion", "key", "switch", "create", "cef", "launch"]
     /// The characters and length an interval name may have.
     public static let namePattern = #"^[a-z0-9_.\-]{1,48}$"#
+    private static let nameRegex = try? NSRegularExpression(pattern: namePattern)
 
     /// Makes the value from its parts.
     public init() {}
 
     /// Whether an interval of this category and name may be sent.
     public static func allows(category: String, name: String) -> Bool {
-        categories.contains(category) && name.range(of: namePattern, options: .regularExpression) != nil
+        categories.contains(category) && nameRegex?.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
     }
 }

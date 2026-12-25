@@ -300,3 +300,49 @@ test("a cancelled wait never runs", () => {
   clock.advance(SCROLL_HOLD_MAX_MS);
   expect(ran).toBe(0);
 });
+
+test("createScrollQuiet avoids redundant clock.clear/clock.set on repeated scrolled() bursts", () => {
+  const base = manualClock();
+  let setCalls = 0;
+  let clearCalls = 0;
+  const clock = {
+    now: base.now,
+    set: (run: () => void, ms: number) => {
+      setCalls += 1;
+      return base.set(run, ms);
+    },
+    clear: (id: unknown) => {
+      clearCalls += 1;
+      base.clear(id);
+    },
+    advance: base.advance,
+  };
+  const quiet = createScrollQuiet(clock, undefined);
+  let ran = 0;
+  quiet.scrolled();
+  quiet.afterScroll(() => (ran += 1));
+  expect(setCalls).toBe(1);
+  expect(clearCalls).toBe(0);
+
+  // 20 rapid 120Hz wheel ticks (160ms total < SCROLL_QUIET_MS): zero timer churn.
+  for (let i = 0; i < 20; i += 1) {
+    clock.advance(8);
+    quiet.scrolled();
+  }
+  expect(ran).toBe(0);
+  expect(setCalls).toBe(1);
+  expect(clearCalls).toBe(0);
+
+  // Initial timer wakes at t=250 (90ms after last scroll): re-arms once for remaining 160ms.
+  clock.advance(SCROLL_QUIET_MS - 160);
+  expect(ran).toBe(0);
+  expect(setCalls).toBe(2);
+  expect(clearCalls).toBe(0);
+
+  // Fires at exact rest time (160 + SCROLL_QUIET_MS).
+  clock.advance(159);
+  expect(ran).toBe(0);
+  clock.advance(1);
+  expect(ran).toBe(1);
+  expect(quiet.scrolling()).toBe(false);
+});

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import CmuxNextCompat
 
 /// A write to a key an MDM profile or the team policy manages.

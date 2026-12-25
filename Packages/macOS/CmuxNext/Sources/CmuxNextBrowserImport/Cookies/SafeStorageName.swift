@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The name of one Keychain item a browser keeps its storage key in: the
 /// service ("Claude Safe Storage", "Helium Storage Key") and its account.

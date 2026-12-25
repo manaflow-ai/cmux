@@ -8,6 +8,12 @@
 //! left, the scan took rustc's `rustc version 1.95.0 (<hash> <date>)` and
 //! every Linux self-update failed as a push mismatch.
 
+// Only checked when `acpmux` is built with `--features build-id`: default dev/test builds omit
+// `acpmux-build-id` so `libacpmux` stays cached across unrelated commits. Shipped binaries are
+// always stamped and always checked by `crates/acpmux-standalone/tests/build_stamp.rs` and
+// `crates/cmux-tui/tests/acpmux_binary_build_stamp.rs`.
+#![cfg(feature = "build-id")]
+
 use crate::daemon_env;
 // This process starts nothing; it only reads the binary.
 

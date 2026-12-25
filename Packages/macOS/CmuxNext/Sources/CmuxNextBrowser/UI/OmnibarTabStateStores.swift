@@ -1,5 +1,5 @@
-public import AppKit
-public import CmuxNextDesign
+import AppKit
+import CmuxNextDesign
 import CmuxNextWakeups
 
 /// Per-tab omnibar state for a pane's shared compact address field (`PaneTabRowFieldRow.ownRow`).

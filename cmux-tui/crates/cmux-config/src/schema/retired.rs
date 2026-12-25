@@ -23,7 +23,8 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 use serde_json::Value;
 
-const EMBEDDED: &str = include_str!("../../../../../schemas/settings/retired-keys.json");
+static EMBEDDED: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../../schemas/settings/retired-keys.json"));
 
 #[derive(Deserialize)]
 struct RetiredFile {
@@ -110,7 +111,7 @@ pub fn retired_entries() -> &'static [Retired] {
 fn parse() -> RetiredFile {
     // The file is compiled in; gen-settings-sources.py --check validates it in CI.
     // crash-allow: compiled in, and the settings behavior tests parse it on every run.
-    serde_json::from_str(EMBEDDED).expect("retired-keys.json parses")
+    serde_json::from_str(&EMBEDDED.inflate()).expect("retired-keys.json parses")
 }
 
 fn path(dotted: &str) -> Vec<String> {

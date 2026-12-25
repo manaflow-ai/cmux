@@ -5,6 +5,7 @@ public import CmuxNextDesignTokens
 /// mark drawing the indicator layer uses, so a notification attachment
 /// (cx-kxa2 notification landing) shows the icon the sidebar shows.
 extension StatusIconSet {
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
     /// The still image of `state` (with `kind` for a waiting state) at
     /// `pointSize`, tinted with the theme roles resolved under `appearance`
     /// (nil: the current drawing appearance; inside a `ThemeScope.perform`
@@ -23,7 +24,7 @@ extension StatusIconSet {
         (appearance ?? NSAppearance.currentDrawing()).performAsCurrentDrawingAppearance {
             colors = .current(loading: config.settings.color)
         }
-        guard let color = colors?.color(for: plan.tint), let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let color = colors?.color(for: plan.tint), let space = Self.srgbSpace,
               let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: pixels * 4,
                                       space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -42,9 +43,10 @@ extension StatusIconSet {
 /// animated one), with the layer's geometry.
 @MainActor
 enum StatusGlyphArt {
+    private nonisolated static let deviceGraySpace = CGColorSpaceCreateDeviceGray()
     static func mask(_ plan: StatusIndicatorPlan, pixels: Int, scale: CGFloat, config: StatusIndicatorConfig) -> CGImage? {
         guard let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: pixels,
-                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
+                                      space: Self.deviceGraySpace, bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
         let rect = CGRect(x: 0, y: 0, width: pixels, height: pixels)
         let thickness = config.settings.thickness * scale
         context.setFillColor(gray: 0, alpha: 1)

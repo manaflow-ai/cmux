@@ -17,7 +17,7 @@ unicode-segmentation = { workspace = true }
 
 [dev-dependencies]
 # The selection a fresh build resolves, for the sign-in allowlist test (stack_redirects_tests.rs).
-cmux-cloud-environment = { workspace = true }
+cmux-cloud-environment = { path = "../cmux-cloud-environment", default-features = false }
 
 [lints]
 workspace = true

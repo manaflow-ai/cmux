@@ -78,4 +78,31 @@ import Testing
                                             backdrop: WindowBackdrop(backgroundOpacity: 1, backgroundBlur: 0), inheritedHasArt: false)
         #expect(plan == .none, "no theme art, shared: the pane draws nothing")
     }
+
+    @Test func backdropStoreEvictsLeastRecentlyUsedUnderCountAndByteCeilings() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "backdrop-lru-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let items = try Self.pictures(5, in: folder, tag: "lru")
+        let store = BackdropImageStore(maxPixelSize: 64, snapshots: nil, maxCachedImages: 3)
+        for index in 0..<3 {
+            #expect(await store.image(items[index]) != nil)
+        }
+        // Touch index 0 so index 1 becomes least recently used.
+        #expect(store.cached(items[0]) != nil)
+        #expect(await store.image(items[3]) != nil)
+        #expect(store.images.count == 3)
+        #expect(store.cached(items[0]) != nil, "recently touched entry survives LRU eviction")
+        #expect(store.cached(items[1]) == nil, "least recently used entry is evicted")
+        #expect(store.cached(items[3]) != nil, "newly decoded entry stays cached")
+
+        // Byte ceiling: each 64x40 RGBA bitmap is ~10 KB; a 16 KB cap keeps at most 1 bitmap in RAM.
+        let tight = BackdropImageStore(maxPixelSize: 64, snapshots: nil, maxCachedImages: 16, maxCachedBytes: 16 * 1024)
+        for item in items {
+            #expect(await tight.image(item) != nil)
+        }
+        #expect(tight.images.count == 1)
+        #expect(tight.totalImageBytes <= 16 * 1024)
+        #expect(tight.cached(items[4]) != nil, "newest backdrop stays cached under byte ceiling")
+    }
 }

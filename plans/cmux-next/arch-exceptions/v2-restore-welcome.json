@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-21",
+  "row": "app_lines",
+  "allow": 19,
+  "why": "The app owns activation, localized import messages and the native progress panel. Connect these to the daemon result and the welcome lifecycle here. The onboarding target owns progress state and completion rules.",
+  "author": "lucasr1b",
+  "owner": "lucasr1b",
+  "receipt": "Review (independent Codex reviewer): SHIP at ee98d38a57dc0864028566883812a5036e05cf05",
+  "expiry": "2027-03-20"
+}

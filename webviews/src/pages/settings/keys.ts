@@ -47,7 +47,13 @@ function time(value: string | null | undefined): number | null {
 }
 
 function strings(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item !== "") : [];
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const item = value[i];
+    if (typeof item === "string" && item !== "") out.push(item);
+  }
+  return out;
 }
 
 /** A record's state: the CLI's, else from its expiry (an older CLI that did not say). */
@@ -86,49 +92,91 @@ export function actorLabel(by: string | null | undefined): string | null {
 /** The card's key rows: live first, then expired, then revoked; newest first within each (ties by
  * id, so the order never flickers). */
 export function keyRows(state: KeysState | null | undefined, now: number): KeyRow[] {
-  return (state?.keys ?? [])
-    .filter((record) => typeof record?.id === "string" && record.id !== "")
-    .map((record): KeyRow => {
-      const name = record.name?.trim() || null;
-      const label = record.label?.trim() || name || record.bucket?.trim() || record.id;
-      const uses = (Array.isArray(record.uses) ? record.uses : [])
-        .filter((use) => typeof use?.target === "string" && use.target !== "")
-        .map((use) => (typeof use.count === "number" && use.count > 1 ? `${use.target} ×${use.count}` : use.target));
-      return {
-        id: record.id,
-        label,
-        name: name && name !== label ? name : null,
-        provider: record.provider || "local",
-        purpose: record.purpose?.trim() || null,
-        hosts: strings(record.hosts),
-        places: [...new Set([...strings(record.stores), ...uses])],
-        by: actorLabel(record.by),
-        askedBy: actorLabel(record.asked_by),
-        createdAt: time(record.created_at),
-        expiresAt: time(record.expires_at),
-        state: keyState(record, now),
-      };
-    })
-    .sort(
+  const keys = state?.keys;
+  if (!keys || keys.length === 0) return [];
+  const rows: KeyRow[] = [];
+  for (let i = 0; i < keys.length; i += 1) {
+    const record = keys[i];
+    if (!record || typeof record.id !== "string" || record.id === "") continue;
+    const name = record.name?.trim() || null;
+    const label = record.label?.trim() || name || record.bucket?.trim() || record.id;
+    const places: string[] = [];
+    const seenPlaces = new Set<string>();
+    const stores = record.stores;
+    if (Array.isArray(stores)) {
+      for (let s = 0; s < stores.length; s += 1) {
+        const item = stores[s];
+        if (typeof item === "string" && item !== "" && !seenPlaces.has(item)) {
+          seenPlaces.add(item);
+          places.push(item);
+        }
+      }
+    }
+    const rawUses = record.uses;
+    if (Array.isArray(rawUses)) {
+      for (let u = 0; u < rawUses.length; u += 1) {
+        const use = rawUses[u];
+        if (!use || typeof use.target !== "string" || use.target === "") continue;
+        const formatted = typeof use.count === "number" && use.count > 1 ? `${use.target} ×${use.count}` : use.target;
+        if (!seenPlaces.has(formatted)) {
+          seenPlaces.add(formatted);
+          places.push(formatted);
+        }
+      }
+    }
+    rows.push({
+      id: record.id,
+      label,
+      name: name && name !== label ? name : null,
+      provider: record.provider || "local",
+      purpose: record.purpose?.trim() || null,
+      hosts: strings(record.hosts),
+      places,
+      by: actorLabel(record.by),
+      askedBy: actorLabel(record.asked_by),
+      createdAt: time(record.created_at),
+      expiresAt: time(record.expires_at),
+      state: keyState(record, now),
+    });
+  }
+  if (rows.length > 1) {
+    const collator = intl.Collator();
+    rows.sort(
       (a, b) =>
         stateOrder[a.state] - stateOrder[b.state] ||
         (b.createdAt ?? 0) - (a.createdAt ?? 0) ||
-        a.id.localeCompare(b.id),
+        collator.compare(a.id, b.id),
     );
+  }
+  return rows;
 }
 
 /** `next` with each row equal to the one `previous` had for its id replaced by that one, so a memo
  * row whose key did not change skips a new read of the list. */
 export function keepUnchangedKeys(previous: readonly KeyRow[], next: KeyRow[]): KeyRow[] {
-  const held = new Map(previous.map((row) => [row.id, row]));
-  return next.map((row) => {
+  if (previous.length === 0 || next.length === 0) return next.slice();
+  const held = new Map<string, KeyRow>();
+  for (let i = 0; i < previous.length; i += 1) {
+    const row = previous[i]!;
+    held.set(row.id, row);
+  }
+  const out: KeyRow[] = [];
+  for (let i = 0; i < next.length; i += 1) {
+    const row = next[i]!;
     const old = held.get(row.id);
-    return old && sameKey(old, row) ? old : row;
-  });
+    out.push(old && sameKey(old, row) ? old : row);
+  }
+  return out;
 }
 
-const sameList = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && a.every((item, index) => item === b[index]);
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 function sameKey(a: KeyRow, b: KeyRow): boolean {
   return (
@@ -136,35 +184,48 @@ function sameKey(a: KeyRow, b: KeyRow): boolean {
     a.name === b.name &&
     a.provider === b.provider &&
     a.purpose === b.purpose &&
-    sameList(a.hosts, b.hosts) &&
-    sameList(a.places, b.places) &&
     a.by === b.by &&
     a.askedBy === b.askedBy &&
     a.createdAt === b.createdAt &&
     a.expiresAt === b.expiresAt &&
-    a.state === b.state
+    a.state === b.state &&
+    sameList(a.hosts, b.hosts) &&
+    sameList(a.places, b.places)
   );
 }
 
 /** The waiting requests, oldest first (the one asked first is answered first). */
 export function keyRequestRows(state: KeysState | null | undefined): KeyRequestRow[] {
-  return (state?.requests ?? [])
-    .filter((request: KeyRequestWire) => typeof request?.id === "string" && typeof request.name === "string")
-    .map((request) => ({
+  const requests = state?.requests;
+  if (!requests || requests.length === 0) return [];
+  const rows: KeyRequestRow[] = [];
+  for (let i = 0; i < requests.length; i += 1) {
+    const request: KeyRequestWire | undefined = requests[i];
+    if (!request || typeof request.id !== "string" || typeof request.name !== "string") continue;
+    rows.push({
       id: request.id,
       name: request.name,
       purpose: request.purpose?.trim() ?? "",
       hosts: strings(request.hosts),
       requester: actorLabel(request.requester) ?? request.requester ?? "",
       askedAt: time(request.asked_at),
-    }))
-    .sort((a, b) => (a.askedAt ?? 0) - (b.askedAt ?? 0) || a.id.localeCompare(b.id));
+    });
+  }
+  if (rows.length > 1) {
+    const collator = intl.Collator();
+    rows.sort((a, b) => (a.askedAt ?? 0) - (b.askedAt ?? 0) || collator.compare(a.id, b.id));
+  }
+  return rows;
 }
 
 /** A date in the page's locale: the day, and the time when it is today. */
 export function keyDate(at: number, now: number, locale: string): string {
   const date = new Date(at);
-  const sameDay = new Date(now).toDateString() === date.toDateString();
+  const nowDate = new Date(now);
+  const sameDay =
+    date.getFullYear() === nowDate.getFullYear() &&
+    date.getMonth() === nowDate.getMonth() &&
+    date.getDate() === nowDate.getDate();
   const format = sameDay
     ? intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" })
     : intl.DateTimeFormat(locale, { month: "short", day: "numeric" });

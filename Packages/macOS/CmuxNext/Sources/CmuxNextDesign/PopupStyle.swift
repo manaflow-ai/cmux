@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 
 /// One look for every native popover and menu (hover cards, group editors,
 /// the icon picker, page info, the palette's actions menu): the web's popup
@@ -104,6 +104,7 @@ public final class PopupHostView: NSView {
     /// The layer that casts the popup shadow (behind the card).
     public let shadowLayer = CALayer()
     private let shadowCutout = CAShapeLayer()
+    private var lastShadowGeometry: (bounds: CGRect, card: CGRect, radius: CGFloat)?
     /// Clear room kept around the shadow band, so a card that moves inside its window (the hover
     /// card's slide, `HoverCardPanel`) is not clipped by the window. 0 for a popover that never
     /// moves its card.
@@ -181,21 +182,29 @@ public final class PopupHostView: NSView {
         let margin = PopupStyle.standard.shadowMargin + travelMargin
         guard bounds.width >= 2 * margin, bounds.height >= 2 * margin else { return }
         let frame = cardRect ?? restingCardRect
-        card.frame = frame
+        if card.frame != frame { card.frame = frame }
+        let radius = min(max(cornerRadius, 0), min(frame.width, frame.height) / 2)
+        let targetOpacity: Float = (card as? OverlaySurfaceView)?.castsSystemGlassShadow == true ? 0 : 1
+        let geometryChanged = lastShadowGeometry.map { $0.bounds != bounds || $0.card != frame || $0.radius != radius } ?? true
+        guard geometryChanged || shadowLayer.shadowPath == nil || shadowLayer.opacity != targetOpacity else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let radius = cornerRadius
-        let shape = CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil)
-        shadowLayer.frame = bounds
-        shadowLayer.shadowPath = shape
         // Liquid Glass casts its own shadow; a second, black one under it read as a dark ring. The layer's
         // opacity, not `isHidden`, which a popup that veils its card toggles (GroupEditorService).
-        shadowLayer.opacity = (card as? OverlaySurfaceView)?.castsSystemGlassShadow == true ? 0 : 1
-        let cutout = CGMutablePath()
-        cutout.addRect(bounds)
-        cutout.addPath(shape)
-        shadowCutout.frame = bounds
-        shadowCutout.path = cutout
+        shadowLayer.opacity = targetOpacity
+        if geometryChanged || shadowLayer.shadowPath == nil {
+            lastShadowGeometry = (bounds, frame, radius)
+            let shape = radius > 0
+                ? CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil)
+                : CGPath(rect: frame, transform: nil)
+            shadowLayer.frame = bounds
+            shadowLayer.shadowPath = shape
+            let cutout = CGMutablePath()
+            cutout.addRect(bounds)
+            cutout.addPath(shape)
+            shadowCutout.frame = bounds
+            shadowCutout.path = cutout
+        }
         CATransaction.commit()
     }
 

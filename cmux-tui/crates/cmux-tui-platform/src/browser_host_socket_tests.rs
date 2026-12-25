@@ -181,3 +181,26 @@ fn a_dangling_chief_link_beats_a_stale_pin() {
     ]));
     assert_eq!(socket, named);
 }
+
+/// A replacement daemon may have started in a different app's terminal.
+/// Its host is a real per-app socket, not a default-shaped pin.
+#[test]
+fn a_chief_keeps_its_browser_route_while_the_app_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("app-daemon.sock");
+    let target = dir.path().join("isolated.sock");
+    let unrelated = for_daemon(&dir.path().join("nightly.sock"));
+    let pairs = [
+        ("CMUX_TUI_SOCKET", link.to_str().unwrap()),
+        ("CMUX_APP_DAEMON_SOCKET", link.to_str().unwrap()),
+        ("CMUX_CHIEF_OWNER_SOCKET", "/a/optchat/owner.sock"),
+        ("CMUX_BROWSER_HOST_SOCKET", unrelated.to_str().unwrap()),
+    ];
+    let lookup = env(&pairs);
+    // A missing link must not route to the user's other build.
+    assert_eq!(resolve(&lookup), (for_daemon(&link), Source::Daemon(link.clone())));
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    assert_eq!(resolve(&lookup), (for_daemon(&target), Source::Daemon(link.clone())));
+    std::fs::write(&target, b"").unwrap();
+    assert_eq!(resolve(&lookup), (for_daemon(&target), Source::Daemon(link.clone())));
+}

@@ -74,24 +74,9 @@ pub(super) const CONNECTIONS_NOTE: &str = "_acpmux_connections";
 /// The longest `chatgpt.wait` holds a request.
 const WAIT_LIMIT: Duration = Duration::from_secs(25);
 
-/// Whether this method reads a token or runs the credential capture flow.
-/// These require a connection that proved the person
-/// (`hub/person.rs`), the Mac app's person line. An agent runs as the user and reaches the same
-/// socket, with a proven caller session, a wrong token, or nothing at all, so anything short of
-/// the person proof is refused (`requests.rs`).
-pub(super) fn reads_token(m: &str) -> bool {
-    matches!(
-        m,
-        method::MUX_CONNECTIONS_CREDENTIAL
-            | method::MUX_CONNECTIONS_SUBSCRIPTION_BEGIN
-            | method::MUX_CONNECTIONS_SUBSCRIPTION_WAIT
-            | method::MUX_CONNECTIONS_SUBSCRIPTION_CANCEL
-            | method::MUX_CONNECTIONS_CHATGPT_TOKEN
-            | method::MUX_CONNECTIONS_CHATGPT_DEVICE_BEGIN
-            | method::MUX_CONNECTIONS_CHATGPT_DEVICE_WAIT
-            | method::MUX_CONNECTIONS_CHATGPT_DEVICE_CANCEL
-    )
-}
+pub(super) use gate::check_access;
+#[cfg(all(test, acpmux_tests_server))]
+pub(super) use gate::{blocks_agent, reads_token};
 
 /// Route writes that change the connection list (announced after they succeed).
 pub(super) fn changes_connections(m: &str) -> bool {
@@ -1359,6 +1344,7 @@ fn installed_claude_cli(config: &config::Config) -> Option<Cli> {
 
 mod announce;
 mod cli_identity;
+mod gate;
 use announce::announce_if_changed_later;
 pub(crate) use announce::announce_later;
 #[cfg(test)]

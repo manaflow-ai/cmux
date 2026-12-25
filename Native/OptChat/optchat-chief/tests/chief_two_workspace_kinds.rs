@@ -16,7 +16,7 @@
 //! closes a Chief workspace on its own. A user rule ("always show agents in the sidebar", or
 //! `chief.subagentSidebar: always`) makes every subagent `user`.
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::channel;

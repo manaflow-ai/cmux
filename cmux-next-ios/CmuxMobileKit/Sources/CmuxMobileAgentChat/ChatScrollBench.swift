@@ -340,6 +340,8 @@ final class ChatScrollBench: NSObject {
         /// The `open` pass: from the open asked to its rows standing in place, frames on screen without them,
         /// and how far a row moved on screen after it first stood.
         var openMs: Double?, openBlankFrames = 0, openShift = 0.0, openShiftFrames = 0, openChat = 0
+        /// The leave before it (the pop to the list): its worst frame and frames over 100 ms.
+        var leaveWorstMs = 0.0, leaveOver100 = 0
         /// The open's largest move: which row, from where to where in the band, how long after the rows
         /// stood, and whether the list's content height or offset changed with it (a row resized, or the
         /// list scrolled) so a shift can be told from a measuring slip (verifier 001, P4).
@@ -959,6 +961,9 @@ final class ChatScrollBench: NSObject {
             NotificationCenter.default.post(name: Self.reopenNotification, object: nil, userInfo: ["leave": true])
             return
         case .leaving:
+            let leaveMs = interval * 1000
+            stats.leaveWorstMs = max(stats.leaveWorstMs, leaveMs)
+            if leaveMs > 100 { stats.leaveOver100 += 1 }
             // The list shows for a moment, as a person's back and tap take.
             guard now - openLeftAt >= 0.7 else { return }
             openPhase = .opening
@@ -970,14 +975,8 @@ final class ChatScrollBench: NSObject {
         case .opening, .watching:
             break
         }
-        guard openBound, let scrollView = port.scrollView, let list = port.list, scrollView.window != nil else {
-            if now - openAskedAt > 20 {
-                openPhase = .idle
-                return finish(error: "the chat did not open again in 20 s")
-            }
-            return
-        }
-        // A frame the chat is on screen in.
+        // Every frame from the open asked on, the push's own too: a page that shows its transcript a frame
+        // or more after the push started is measured from the push, not from its transcript.
         let ms = interval * 1000
         stats.frames += 1
         stats.seconds += interval
@@ -985,6 +984,15 @@ final class ChatScrollBench: NSObject {
         if ms > 33.4 { stats.over33 += 1 }
         if ms > 100 { stats.over100 += 1 }
         stats.worstFrameMs = max(stats.worstFrameMs, ms)
+        guard openBound, let scrollView = port.scrollView, let list = port.list, scrollView.window != nil else {
+            // A frame of the open with no transcript on screen yet shows no rows either.
+            if openPhase == .opening { stats.openBlankFrames += 1 }
+            if now - openAskedAt > 20 {
+                openPhase = .idle
+                return finish(error: "the chat did not open again in 20 s")
+            }
+            return
+        }
         scrollView.layoutIfNeeded()
         let offset = scrollView.contentOffset.y
         let bandTop = port.headerBottom() - scrollView.frame.minY
@@ -2080,6 +2088,7 @@ final class ChatScrollBench: NSObject {
             line["open"] = ["ms": stats.openMs.map { num($0, 0) } ?? NSNull(), "blankFrames": stats.openBlankFrames,
                             "shiftPt": num(stats.openShift, 1), "shiftFrames": stats.openShiftFrames, "chat": chat,
                             "memMB": num(stats.memMaxMB, 0),
+                            "leaveWorstMs": num(stats.leaveWorstMs, 1), "leaveOver100": stats.leaveOver100,
                             "shiftRow": stats.openShiftRow, "shiftFrom": num(stats.openShiftFrom, 1), "shiftTo": num(stats.openShiftTo, 1),
                             "shiftAtMs": num(stats.openShiftAtMs, 0), "shiftContentDelta": num(stats.openShiftHeight, 1),
                             "shiftOffsetDelta": num(stats.openShiftOffset, 1), "shiftRowsMoved": stats.openShiftRows] as [String: Any]
@@ -2215,6 +2224,16 @@ final class ChatScrollBench: NSObject {
                 totals["openShiftPt"] = num(most("open", "shiftPt"), 1)
                 totals["openShiftFrames"] = sum("open", "shiftFrames")
                 totals["openOpened"] = values("open", "ms").count
+                // Frames over 100 ms on the warm opens alone (a chat opened again) and on the cold ones (a
+                // workspace whose page is built on the open).
+                func over100(_ lines: [[String: Any]]) -> Int {
+                    lines.reduce(0) { $0 + ((($1["hitch"] as? [String: Any])?["over100"] as? NSNumber)?.intValue ?? 0) }
+                }
+                totals["openWarmOver100"] = over100(warm)
+                totals["openColdOver100"] = over100(cold)
+                // The leaves to the list before each open (the pop).
+                totals["leaveOver100"] = sum("open", "leaveOver100")
+                totals["leaveWorstMs"] = num(most("open", "leaveWorstMs"), 1)
             }
             if name == "jumprapid" {
                 // Each burst: whether it came to rest on the oldest turn held, how long it took, and its worst frame.

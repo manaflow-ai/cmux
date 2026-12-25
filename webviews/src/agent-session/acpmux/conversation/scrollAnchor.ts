@@ -55,6 +55,26 @@ export function scrollAnchorBase(liveTop: number, acknowledgedTop: number, reade
 }
 
 /**
+ * Clamp an anchored logical scrollTop so row collapses near `rows[0]` never drive the viewport
+ * above `olderReserve` into the blank unloaded-history spacer.
+ */
+export function clampAnchorTop({
+  top,
+  olderReserve,
+  totalHeight,
+  viewHeight,
+}: {
+  top: number;
+  olderReserve: number;
+  totalHeight: number;
+  viewHeight: number;
+}): number {
+  const maxScroll = Math.max(0, totalHeight - Math.max(0, viewHeight));
+  const floor = olderReserve > 0 ? Math.min(olderReserve, maxScroll) : 0;
+  return Math.max(floor, top);
+}
+
+/**
  * Resolve the scroll offset that keeps the first visible row at the same viewport
  * position after a transcript placement pass.
  *

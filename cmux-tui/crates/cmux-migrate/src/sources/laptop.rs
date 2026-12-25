@@ -7,16 +7,25 @@
 //! only). The two facts a file read cannot give cheaply (uncommitted files, unpushed commits) come
 //! from a [`GitFacts`]; [`GitCli`] fills them with `git`, [`NoGitFacts`] leaves them zero.
 
-use std::collections::{BTreeMap, BTreeSet};
+#[path = "laptop_history.rs"]
+mod laptop_history;
+
+#[cfg(test)]
+use crate::plan::ChatRef;
+pub(crate) use laptop_history::History;
+pub use laptop_history::claude_slug;
+#[cfg(test)]
+use laptop_history::percent_decode;
+
+use std::collections::BTreeSet;
 use std::fs;
-use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use crate::plan::{
-    Agent, Carry, CarryKind, ChatRef, MachineConfig, Plan, Project, Repo, Source, SourceKind,
-    Unsupported, machine_name, strip_login,
+    Agent, Carry, CarryKind, MachineConfig, Plan, Project, Repo, Source, SourceKind, Unsupported,
+    machine_name, strip_login,
 };
 
 /// Where people keep checkouts, home-relative. Projects agent histories mention are added to these.
@@ -43,8 +52,6 @@ const SKIP_DIRS: &[&str] = &[
 const MAX_DIRS_READ: usize = 50_000;
 /// Agent history files read for a working folder, per agent.
 const MAX_HISTORY_FILES: usize = 5_000;
-/// Bytes read from the head of one history file to find its working folder.
-const HISTORY_HEAD_BYTES: u64 = 1 << 20;
 /// Entries counted when totalling a folder's size.
 const MAX_SIZE_ENTRIES: usize = 200_000;
 
@@ -177,8 +184,8 @@ pub fn find_checkouts(
     let mut found = Found::default();
     let mut seen = BTreeSet::new();
     let mut dirs_read = 0usize;
-    let mut add = |found: &mut Found, path: &Path| {
-        let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut add = |found: &mut Found, path: PathBuf, is_canonical: bool| {
+        let real = if is_canonical { path } else { real(&path) };
         if found.checkouts.len() >= max_repos {
             found.truncated = true;
             return;
@@ -188,46 +195,69 @@ pub fn find_checkouts(
         }
     };
     for root in roots {
-        let mut stack = vec![(root.clone(), 0usize)];
+        let (start, root_canonical) = match fs::canonicalize(root) {
+            Ok(p) => (p, true),
+            Err(_) => (root.clone(), false),
+        };
+        let mut stack = vec![(start, 0usize)];
         while let Some((dir, depth)) = stack.pop() {
-            if is_checkout(&dir) {
-                add(&mut found, &dir);
-                continue;
-            }
             if depth >= max_depth {
+                if is_checkout(&dir) {
+                    add(&mut found, dir, root_canonical);
+                }
                 continue;
             }
             if dirs_read >= MAX_DIRS_READ {
+                if is_checkout(&dir) {
+                    add(&mut found, dir, root_canonical);
+                    continue;
+                }
                 found.truncated = true;
                 break;
             }
-            dirs_read = dirs_read.saturating_add(1);
             let Ok(entries) = fs::read_dir(&dir) else { continue };
-            let mut children: Vec<PathBuf> = entries
-                .filter_map(Result::ok)
-                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-                .filter(|e| {
-                    let name = e.file_name();
-                    let name = name.to_string_lossy();
-                    !name.starts_with('.') && !SKIP_DIRS.contains(&name.as_ref())
-                })
-                .map(|e| e.path())
-                .collect();
+            let mut has_git = false;
+            let mut children: Vec<PathBuf> = Vec::new();
+            for entry in entries.filter_map(Result::ok) {
+                let name = entry.file_name();
+                if name == ".git" {
+                    let ok = match entry.file_type() {
+                        Ok(t) if t.is_dir() || t.is_file() => true,
+                        _ => is_checkout(&dir),
+                    };
+                    if ok {
+                        has_git = true;
+                        break;
+                    }
+                    continue;
+                }
+                if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                    continue;
+                }
+                let lossy = name.to_string_lossy();
+                if !lossy.starts_with('.') && !SKIP_DIRS.contains(&lossy.as_ref()) {
+                    children.push(entry.path());
+                }
+            }
+            if has_git {
+                add(&mut found, dir, root_canonical);
+                continue;
+            }
+            dirs_read = dirs_read.saturating_add(1);
             children.sort();
             stack.extend(children.into_iter().rev().map(|c| (c, depth.saturating_add(1))));
         }
     }
     for folder in extra {
         if let Some(root) = checkout_of(folder) {
-            add(&mut found, &root);
+            add(&mut found, root, false);
         }
     }
     found
 }
 
 fn is_checkout(dir: &Path) -> bool {
-    let git = dir.join(".git");
-    git.is_dir() || git.is_file()
+    fs::metadata(dir.join(".git")).is_ok_and(|m| m.is_dir() || m.is_file())
 }
 
 /// The checkout holding `folder`: it or its nearest ancestor with a `.git`.
@@ -374,12 +404,61 @@ pub(crate) fn project(
 
 /// The `.cmux/machine.toml` a checkout's lockfiles and toolchain files imply, and notes for the
 /// person. A checkout that already has `.cmux/machine.toml` keeps its own: setup stays empty.
+const CHECKOUT_PROBE_NAMES: &[&str] = &[
+    ".env.example",
+    ".env.sample",
+    ".env.template",
+    ".devcontainer",
+    ".devcontainer.json",
+    ".tool-versions",
+    "mise.toml",
+    ".mise.toml",
+    ".nvmrc",
+    "bun.lock",
+    "bun.lockb",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    ".yarnrc.yml",
+    "package-lock.json",
+    "uv.lock",
+    "poetry.lock",
+    "requirements.txt",
+    "Cargo.toml",
+    "go.mod",
+    "Gemfile.lock",
+];
+
+fn checkout_entry_mask(checkout: &Path) -> Option<u32> {
+    let mut mask = 0u32;
+    for entry in fs::read_dir(checkout).ok()?.filter_map(Result::ok) {
+        if let Some(name) = entry.file_name().to_str()
+            && let Some(idx) = CHECKOUT_PROBE_NAMES.iter().position(|&n| n == name)
+        {
+            mask |= 1u32 << idx;
+        }
+    }
+    Some(mask)
+}
+
+fn mask_may_have(mask: Option<u32>, top: &str) -> bool {
+    mask.is_none_or(|bits| {
+        CHECKOUT_PROBE_NAMES
+            .iter()
+            .position(|&n| n == top)
+            .is_none_or(|i| (bits & (1u32 << i)) != 0)
+    })
+}
+
 pub fn machine_config(checkout: &Path) -> (MachineConfig, Vec<String>) {
     let mut machine = MachineConfig::default();
     let mut notes = Vec::new();
-    let has = |name: &str| checkout.join(name).exists();
+    let mask = checkout_entry_mask(checkout);
+    let has = |name: &str| {
+        let top = name.split('/').next().unwrap_or(name);
+        mask_may_have(mask, top) && checkout.join(name).exists()
+    };
 
-    machine.secret_names = secret_names(checkout);
+    machine.secret_names = secret_names_with_mask(checkout, mask);
     if has(".devcontainer/devcontainer.json") || has(".devcontainer.json") {
         notes.push("devcontainer found: see the devcontainer source".to_owned());
     }
@@ -393,7 +472,9 @@ pub fn machine_config(checkout: &Path) -> (MachineConfig, Vec<String>) {
     let setup = &mut machine.setup;
     if has(".tool-versions") || has("mise.toml") || has(".mise.toml") {
         setup.push("mise install".to_owned());
-    } else if let Ok(text) = fs::read_to_string(checkout.join(".nvmrc")) {
+    } else if mask_may_have(mask, ".nvmrc")
+        && let Ok(text) = fs::read_to_string(checkout.join(".nvmrc"))
+    {
         let version = text.trim().trim_start_matches('v');
         if !version.is_empty()
             && version.chars().all(|c| c.is_ascii_alphanumeric() || ".-_/".contains(c))
@@ -438,8 +519,15 @@ pub fn machine_config(checkout: &Path) -> (MachineConfig, Vec<String>) {
 /// The variable names an `.env.example` / `.env.sample` / `.env.template` lists. Values are never
 /// kept.
 pub fn secret_names(checkout: &Path) -> BTreeSet<String> {
+    secret_names_with_mask(checkout, None)
+}
+
+fn secret_names_with_mask(checkout: &Path, mask: Option<u32>) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     for file in [".env.example", ".env.sample", ".env.template"] {
+        if !mask_may_have(mask, file) {
+            continue;
+        }
         let Ok(text) = fs::read_to_string(checkout.join(file)) else { continue };
         for line in text.lines() {
             let line = line.trim();
@@ -456,151 +544,6 @@ pub fn secret_names(checkout: &Path) -> BTreeSet<String> {
         }
     }
     names
-}
-
-// ---- agent histories ------------------------------------------------------------------------
-
-/// The working folders agent histories record, each with the chat that ran there.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct History {
-    /// (working folder, chat).
-    chats: Vec<(PathBuf, ChatRef)>,
-    /// Claude Code project folders by name, for the slug fallback.
-    claude_folders: BTreeMap<String, PathBuf>,
-}
-
-impl History {
-    pub(crate) fn read(home: &Path) -> Self {
-        let mut history = Self::default();
-        history.read_claude(home);
-        history.read_codex(home);
-        history.read_cursor(home);
-        history
-    }
-
-    fn folders(&self) -> Vec<PathBuf> {
-        let set: BTreeSet<&PathBuf> = self.chats.iter().map(|(cwd, _)| cwd).collect();
-        set.into_iter().cloned().collect()
-    }
-
-    fn read_claude(&mut self, home: &Path) {
-        let Ok(entries) = fs::read_dir(home.join(".claude/projects")) else { return };
-        for entry in entries.filter_map(Result::ok).take(MAX_HISTORY_FILES) {
-            let folder = entry.path();
-            if !folder.is_dir() {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            self.claude_folders.insert(name, folder.clone());
-            let mut transcripts: Vec<PathBuf> = fs::read_dir(&folder)
-                .into_iter()
-                .flatten()
-                .filter_map(Result::ok)
-                .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
-                .collect();
-            transcripts.sort();
-            let cwd = transcripts.iter().take(3).find_map(|t| head_cwd(t, 50));
-            if let Some(cwd) = cwd {
-                let chat = ChatRef { agent: Agent::Claude, path: tilde(home, &folder) };
-                self.chats.push((real(&cwd), chat));
-            }
-        }
-    }
-
-    fn read_codex(&mut self, home: &Path) {
-        let mut files = Vec::new();
-        walk_files(&home.join(".codex/sessions"), 4, &mut files, MAX_HISTORY_FILES);
-        for file in files.iter().filter(|f| f.extension().is_some_and(|x| x == "jsonl")) {
-            if let Some(cwd) = head_cwd(file, 1) {
-                let chat = ChatRef { agent: Agent::Codex, path: tilde(home, file) };
-                self.chats.push((real(&cwd), chat));
-            }
-        }
-    }
-
-    fn read_cursor(&mut self, home: &Path) {
-        for user in editor_user_dirs(home, "Cursor") {
-            let Ok(entries) = fs::read_dir(user.join("workspaceStorage")) else { continue };
-            for entry in entries.filter_map(Result::ok).take(MAX_HISTORY_FILES) {
-                let Ok(text) = fs::read_to_string(entry.path().join("workspace.json")) else {
-                    continue;
-                };
-                let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
-                let Some(folder) = value.get("folder").and_then(|f| f.as_str()) else { continue };
-                let Some(path) = folder.strip_prefix("file://") else { continue };
-                let chat = ChatRef { agent: Agent::Cursor, path: tilde(home, &entry.path()) };
-                self.chats.push((real(Path::new(&percent_decode(path))), chat));
-            }
-        }
-    }
-
-    /// The chats that ran in `checkout` or a folder inside it, plus Claude Code's folder for the
-    /// checkout's own path.
-    fn chats_for(&self, home: &Path, checkout: &Path) -> Vec<ChatRef> {
-        let mut chats: Vec<ChatRef> = self
-            .chats
-            .iter()
-            .filter(|(cwd, _)| cwd.starts_with(checkout))
-            .map(|(_, chat)| chat.clone())
-            .collect();
-        if let Some(folder) = self.claude_folders.get(&claude_slug(checkout)) {
-            let chat = ChatRef { agent: Agent::Claude, path: tilde(home, folder) };
-            if !chats.contains(&chat) {
-                chats.push(chat);
-            }
-        }
-        chats.sort_by(|a, b| (a.agent, &a.path).cmp(&(b.agent, &b.path)));
-        chats.dedup();
-        chats
-    }
-}
-
-/// Claude Code's folder name for `path`: every character that is not an ASCII letter or digit
-/// becomes `-` (the rule `cmux-conductor-import` links by).
-pub fn claude_slug(path: &Path) -> String {
-    path.to_string_lossy()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect()
-}
-
-/// The first `cwd` field in the first `lines` lines of a JSONL file (top level or in `payload`),
-/// reading at most [`HISTORY_HEAD_BYTES`].
-fn head_cwd(file: &Path, lines: usize) -> Option<PathBuf> {
-    let reader = BufReader::new(fs::File::open(file).ok()?.take(HISTORY_HEAD_BYTES));
-    for line in reader.split(b'\n').take(lines) {
-        let line = line.ok()?;
-        let Ok(value) = serde_json::from_slice::<serde_json::Value>(&line) else { continue };
-        let cwd = value
-            .get("cwd")
-            .or_else(|| value.get("payload").and_then(|p| p.get("cwd")))
-            .and_then(|c| c.as_str());
-        if let Some(cwd) = cwd.filter(|c| c.starts_with('/')) {
-            return Some(PathBuf::from(cwd));
-        }
-    }
-    None
-}
-
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0usize;
-    while let Some(&byte) = bytes.get(i) {
-        if byte == b'%'
-            && let Some(hex) = bytes.get(i.saturating_add(1)..i.saturating_add(3))
-            && let Ok(hex) = std::str::from_utf8(hex)
-            && let Ok(b) = u8::from_str_radix(hex, 16)
-        {
-            out.push(b);
-            i = i.saturating_add(3);
-        } else {
-            out.push(byte);
-            i = i.saturating_add(1);
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 // ---- machine-wide carry ---------------------------------------------------------------------
@@ -644,15 +587,12 @@ const AGENT_LOGIN: &[(&str, Agent)] =
 
 fn carry(home: &Path, options: &Options, plan: &mut Plan) {
     let add = |plan: &mut Plan, kind: CarryKind, path: &Path, agent: Option<Agent>| {
-        if path.exists() {
-            plan.carry.push(Carry {
-                kind,
-                path: tilde(home, path),
-                bytes: size(path),
-                agent,
-                checked: true,
-            });
+        let Ok(meta) = fs::symlink_metadata(path) else { return };
+        if meta.file_type().is_symlink() && !path.exists() {
+            return;
         }
+        let bytes = if meta.is_dir() { size_dir(path) } else { meta.len() };
+        plan.carry.push(Carry { kind, path: tilde(home, path), bytes, agent, checked: true });
     };
     for rel in SHELL {
         add(plan, CarryKind::Shell, &home.join(rel), None);
@@ -789,30 +729,31 @@ pub fn editor_extensions(home: &Path, app: &str) -> Vec<String> {
 
 /// `~/rest` for a path under the home, else the path.
 pub(crate) fn tilde(home: &Path, path: &Path) -> String {
+    if let Ok(rest) = path.strip_prefix(home) {
+        return format_tilde_rest(rest);
+    }
     let home_real = real(home);
     let path_real = real(path);
-    for (h, p) in [(home, path), (home_real.as_path(), path_real.as_path())] {
-        if let Ok(rest) = p.strip_prefix(h) {
-            return if rest.as_os_str().is_empty() {
-                "~".to_owned()
-            } else {
-                format!("~/{}", rest.to_string_lossy())
-            };
-        }
+    if let Ok(rest) = path_real.strip_prefix(&home_real) {
+        return format_tilde_rest(rest);
     }
     path.to_string_lossy().into_owned()
+}
+
+fn format_tilde_rest(rest: &Path) -> String {
+    if rest.as_os_str().is_empty() {
+        "~".to_owned()
+    } else {
+        format!("~/{}", rest.to_string_lossy())
+    }
 }
 
 pub(crate) fn real(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// A file's size, or a folder's total (symlinks not followed, bounded).
-fn size(path: &Path) -> u64 {
-    let Ok(meta) = fs::symlink_metadata(path) else { return 0 };
-    if !meta.is_dir() {
-        return meta.len();
-    }
+/// A folder's total size (symlinks not followed, bounded).
+fn size_dir(path: &Path) -> u64 {
     let mut total = 0u64;
     let mut stack = vec![path.to_path_buf()];
     let mut seen = 0usize;
@@ -823,10 +764,16 @@ fn size(path: &Path) -> u64 {
             if seen > MAX_SIZE_ENTRIES {
                 return total;
             }
-            let Ok(meta) = entry.metadata() else { continue };
-            if entry.file_type().is_ok_and(|t| t.is_symlink()) {
-                continue;
+            if let Ok(kind) = entry.file_type() {
+                if kind.is_symlink() {
+                    continue;
+                }
+                if kind.is_dir() {
+                    stack.push(entry.path());
+                    continue;
+                }
             }
+            let Ok(meta) = entry.metadata() else { continue };
             if meta.is_dir() {
                 stack.push(entry.path());
             } else {

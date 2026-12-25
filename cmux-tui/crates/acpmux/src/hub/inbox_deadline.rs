@@ -267,7 +267,9 @@ impl Hub {
             if self.shutting_down() {
                 break;
             }
-            if session.read_meta(|m| m.status) == SessionStatus::Closed {
+            if session.read_meta(|m| m.status == SessionStatus::Closed || m.cold.is_some())
+                || self.store.is_cold(&session.id)
+            {
                 continue;
             }
             self.inbox_review(&session);

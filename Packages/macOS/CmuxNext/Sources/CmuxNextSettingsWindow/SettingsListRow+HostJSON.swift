@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesign
+import CmuxNextDesign
 public import CmuxNextSettings
 
 /// A list row as Settings' host lists send it (`cmux.settings.host.lists`).

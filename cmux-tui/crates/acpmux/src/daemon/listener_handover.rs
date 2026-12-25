@@ -15,9 +15,9 @@
 //!    then begins its stop.
 //! 3. The old daemon stops accepting at once ([`handed_to_live`]), answers the requests in
 //!    flight (`server/shutdown_drain.rs`), closes its WebSockets with 1012 (service restart: redial
-//!    now), and leaves the socket file in place, since the new daemon serves that same socket.
+//!    now), and leaves the socket file in place until the new daemon replaces it atomically.
 //! 4. A connect in between waits in the kernel's queue, which the new daemon's copy keeps open,
-//!    and is accepted once the new daemon holds the lock and serves ([`take_received`]).
+//!    and is accepted once the new daemon holds the lock and serves ([`activate`], [`drain`]).
 //! 5. The connections the old daemon had accepted that hold no state go the same way, on the
 //!    same side socket, late in its stop ([`hand_connections`],
 //!    `server/conn_handover.rs`): their clients read no end of file and redial nothing.
@@ -567,6 +567,152 @@ pub(crate) fn holds_received_unix() -> bool {
 /// The listeners this start received, once: the daemon serves them instead of binding.
 pub(crate) fn take_received() -> Received {
     RECEIVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take().unwrap_or_default()
+}
+
+/// The connections already queued when we verified the previous listener and the
+/// listener itself for connections made between verification and the atomic rename.
+pub(super) struct Backlog {
+    early: Vec<UnixStream>,
+    listener: UnixListener,
+}
+
+// More than the keeper's 4096-entry backlog, with room for interrupted accepts.
+// A retained descriptor must not be able to hold startup here indefinitely.
+const MAX_ACCEPTS: usize = 8192;
+
+/// A staged listener's bound name alone identifies only its folder. Verify that a
+/// connection to this specific path arrives at the handed descriptor. Bind the client
+/// in the new private staging directory so it can be recognized without writing a byte.
+async fn verify_path(
+    listener: &UnixListener,
+    socket: &Path,
+    probe: &Path,
+) -> anyhow::Result<Vec<UnixStream>> {
+    let mut early = Vec::new();
+    let deadline = tokio::time::Instant::now() + SIDE_WITHIN;
+    let mut connected = None;
+    let mut busy = None;
+    for _ in 0..MAX_ACCEPTS {
+        match listener.accept() {
+            Ok((stream, address))
+                if connected.is_some()
+                    && address.as_pathname() == Some(probe)
+                    && peer_pid(&stream) == Some(std::process::id()) =>
+            {
+                return Ok(early);
+            }
+            Ok((stream, _)) => {
+                early.push(stream);
+                busy = None;
+            }
+            // Drain the queue before connecting. A racing dialer can fill it again.
+            // Retry a busy probe only if this listener has since yielded another client.
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && connected.is_none() => {
+                if let Some(e) = busy {
+                    return Err(e);
+                }
+                let client = tokio::net::UnixSocket::new_stream()?;
+                client.bind(probe)?;
+                match tokio::time::timeout_at(deadline, client.connect(socket)).await? {
+                    Ok(stream) => connected = Some(stream),
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::WouldBlock | io::ErrorKind::ConnectionRefused
+                        ) =>
+                    {
+                        crate::home_fs::remove_file(probe)?;
+                        busy = Some(e.into());
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted
+                ) =>
+            {
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    anyhow::bail!("{} is no longer the handed listener", socket.display())
+}
+
+/// A same-process exec already has the right kernel peer PID. Across processes the old
+/// listener still identifies its original owner or the keeper. Calling listen on that
+/// descriptor again would give every copy the new daemon's identity. Instead, switch
+/// the path to a new listener and drain the queued connections on the old one.
+pub(super) async fn activate(
+    socket: &Path,
+    inherited: Option<tokio::net::UnixListener>,
+    received: Option<UnixListener>,
+) -> anyhow::Result<(tokio::net::UnixListener, Option<Backlog>)> {
+    if let Some(listener) = inherited {
+        return Ok((listener, None));
+    }
+    if let Some(listener) = received {
+        match usable(listener, socket) {
+            Ok(old) => {
+                if !cfg!(any(target_os = "linux", target_os = "android", target_os = "macos")) {
+                    return Ok((tokio::net::UnixListener::from_std(old)?, None));
+                }
+                if let Some(stage) = crate::server::replace_daemon_unix(socket)? {
+                    let early = verify_path(&old, socket, &stage.probe()).await?;
+                    return Ok((stage.publish()?, Some(Backlog { early, listener: old })));
+                }
+                tracing::warn!(
+                    "no room to stage {}, keeping the handed listener",
+                    socket.display()
+                );
+                return Ok((tokio::net::UnixListener::from_std(old)?, None));
+            }
+            Err(why) => {
+                tracing::warn!("the handed-over listener is not served ({why}); binding instead")
+            }
+        }
+    }
+    // Close an invalid copy before binding so it cannot answer the live socket check.
+    Ok((crate::server::bind_daemon_unix(socket, listener_is_ours_or_gone).await?, None))
+}
+
+/// The path already names our fresh socket. Take only the old, nonblocking queue, using
+/// the same peer checks as the ordinary accept loop for each connection.
+pub(super) fn drain(backlog: Backlog, mut serve: impl FnMut(tokio::net::UnixStream)) {
+    let Backlog { listener, early } = backlog;
+    let mut register = |stream: UnixStream| match stream
+        .set_nonblocking(true)
+        .and_then(|()| tokio::net::UnixStream::from_std(stream))
+    {
+        Ok(stream) => serve(stream),
+        Err(e) => tracing::warn!("registering a queued connection after handover: {e}"),
+    };
+    for stream in early {
+        register(stream);
+    }
+    for _ in 0..MAX_ACCEPTS {
+        let stream = match listener.accept() {
+            Ok((s, _)) => s,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted
+                ) =>
+            {
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!("accepting a queued connection after handover: {e}");
+                return;
+            }
+        };
+        register(stream);
+    }
+    tracing::warn!("stopped draining an unusually large handed listener queue");
 }
 
 /// The received unix listener, ready to serve `socket`; else why not.

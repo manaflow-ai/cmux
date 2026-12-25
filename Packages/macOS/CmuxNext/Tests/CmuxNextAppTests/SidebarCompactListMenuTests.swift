@@ -5,23 +5,20 @@ import CmuxNextDesign
 import CmuxNextSidebar
 import Testing
 
-/// The compact workspace list is discoverable in the sidebar view menu as a checkable,
-/// off-by-default toggle in every build (Leo 2026-10-21: "They're just toggles in the app store
-/// area"); it writes `sidebar.workspacesAsTabs`. The density choices left this menu for their cards (#50116);
-/// the palette and Settings keep every one.
+/// The palette keeps the workspace list toggle. The sidebar background menu omits it and the density choices.
 @MainActor
 @Suite(.serialized)
 struct SidebarCompactListMenuTests {
-    @Test func compactListIsASidebarViewActionInEveryBuild() throws {
+    @Test func compactListStaysInThePaletteInEveryBuild() throws {
         let descriptor = try #require(ActionCatalog.all.first { $0.id.rawValue == "sidebar.compactList.toggle" })
         #expect(!descriptor.isDebugOnly)
         #expect(descriptor.surfacePlan.cli == .exempt(.guiOnly))
-        #expect(descriptor.surfacePlan.contextMenus.contains { $0.context == .sidebarBackground && $0.folder == .options })
+        #expect(descriptor.surfacePlan.palette.isOffered)
     }
 
-    @Test func sidebarViewKeepsAllDensityChoicesAlongsideCompactList() {
+    @Test func sidebarMenuOmitsCompactListAndDensityChoices() {
         let ids = Set(ContextMenuCatalog.shared.referencedIDs(ContextMenuCatalog.shared.entries(for: .sidebarBackground)).map(\.rawValue))
-        #expect(ids.contains("sidebar.compactList.toggle"), "the sidebar menu has no compact list toggle")
+        #expect(!ids.contains("sidebar.compactList.toggle"))
         #expect(ids.isDisjoint(with: ["sidebar.density.compact", "sidebar.density.comfortable", "sidebar.density.expanded"]),
                 "the sidebar's background menu leaves the densities to their cards (#50116)")
     }

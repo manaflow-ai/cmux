@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import QuartzCore
 import Testing
 
@@ -15,7 +16,7 @@ import Testing
 /// group header's arrow ON SCREEN (`GroupChevronScreenReading`): the glyph's nose carried through every layer up to
 /// the window's root, and in two tests the ink of AppKit's own picture of the window. Closed points right and open
 /// points down, at rest, in every situation; a turn sweeps only the quarter between them.
-@MainActor @Suite(.serialized) struct GroupChevronDirectionTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct GroupChevronDirectionTests {
     static let first = GroupID("dir-first"), shut = GroupID("dir-shut"), last = GroupID("dir-last")
     static let size = NSSize(width: 260, height: 700)
 

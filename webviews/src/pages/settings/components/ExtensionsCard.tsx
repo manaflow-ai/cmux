@@ -5,6 +5,7 @@
 // the daemon answered. Reset to Default (the row's right-click menu) sends `null`, the manifest's
 // default. The card reads when it mounts and again whenever the installed extensions change
 // (`cmux.settings.extensions.changed`: an install, a removal, or a manifest saved and hot reloaded).
+import { sameJson } from "../../../sameJson";
 import { useEffect, useId, useState } from "react";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { Input } from "../../../ui/Input";
@@ -16,7 +17,7 @@ import type { ExtensionSetting, ExtensionSettings } from "../extensionSettings";
 import type { NumberRange } from "../schema";
 import { t } from "../strings";
 
-const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+const same = sameJson;
 
 /** Editable text, whose right-click keeps WebKit's Cut, Copy and Paste (as SettingRow). */
 const TEXT_FIELDS = 'input:not([type="checkbox"]):not([type="radio"]), textarea';

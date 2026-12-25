@@ -104,8 +104,21 @@ export function SetupDetails({ view, now, hasScript }: { view: SetupView; now: n
       : setupStatus(run.state);
   const log = useRef<HTMLPreElement>(null);
   const pinned = useRef(true);
+  const cancelScrollFrame = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      cancelScrollFrame.current?.();
+      cancelScrollFrame.current = null;
+    },
+    [],
+  );
   useLayoutEffect(() => {
     const element = log.current;
+    if (cancelScrollFrame.current) {
+      cancelScrollFrame.current();
+      cancelScrollFrame.current = null;
+      if (element) pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
+    }
     if (element && pinned.current) element.scrollTop = element.scrollHeight;
   }, [view.output]);
   return (
@@ -143,7 +156,27 @@ export function SetupDetails({ view, now, hasScript }: { view: SetupView; now: n
           className="acpmux-worktree-setup__output selectable"
           onScroll={(event) => {
             const element = event.currentTarget;
-            pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
+            if (cancelScrollFrame.current) return;
+            const win = element.ownerDocument.defaultView;
+            const raf =
+              win?.requestAnimationFrame ??
+              (typeof requestAnimationFrame === "function" ? requestAnimationFrame : undefined);
+            const caf =
+              win?.cancelAnimationFrame ??
+              (typeof cancelAnimationFrame === "function" ? cancelAnimationFrame : undefined);
+            const readPinned = () => {
+              if (!element.isConnected) return;
+              pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
+            };
+            if (!raf) {
+              readPinned();
+              return;
+            }
+            const id = raf(() => {
+              cancelScrollFrame.current = null;
+              readPinned();
+            });
+            cancelScrollFrame.current = () => caf?.(id);
           }}
         >
           {view.output}

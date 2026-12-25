@@ -29,6 +29,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 SUBMIT = re.compile(r'ci-client\.py"?\s+run\b')
@@ -55,7 +61,7 @@ PACKED_CONTROL_JOBS = frozenset({
 
 
 def problems(path: Path) -> list[str]:
-    document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    document = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
     if not isinstance(document, dict):
         return []
     top = document.get("permissions")

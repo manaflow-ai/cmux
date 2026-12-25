@@ -1,11 +1,13 @@
 // The Cmd+Shift+P "Upgrade to cmux Pro" React sheet page: renders the shared Studio Cards
 // component (CloudPricingCards.tsx) inside the native sheet panel (CloudPricingSheet.swift).
 // Reports its rendered height via `cmux.cloudPricing.ready` so the native panel fits tightly.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CloudPricingCards } from "../../agent-session/acpmux/CloudPricingCards";
 import type { CloudPlanId } from "../../agent-session/acpmux/cloudPlans";
 import { focusRoute } from "../../ui/focusRoute";
 import type { PageClient } from "../shared/pageClient";
+import type { Strings } from "../shared/i18n";
 import { createPricingTranslate } from "./strings";
 import { useReleaseFlag } from "../../experiments/releaseFlags";
 
@@ -16,8 +18,8 @@ const CloudPricingOps = {
   close: "cmux.cloudPricing.close",
 } as const;
 
-export function CloudPricingSheetPage({ client }: { client: PageClient | null }) {
-  const t = useMemo(() => createPricingTranslate(), []);
+export function CloudPricingSheetPage({ client, strings }: { client: PageClient | null; strings?: Strings }) {
+  const t = useMemo(() => createPricingTranslate(strings), [strings]);
   const [pendingPlan, setPendingPlan] = useState<CloudPlanId | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -36,11 +38,10 @@ export function CloudPricingSheetPage({ client }: { client: PageClient | null })
       if (height > 0) void client.call(CloudPricingOps.ready, { height }).catch(() => undefined);
     };
     const frame = requestAnimationFrame(reportSize);
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(reportSize) : null;
-    if (cardRef.current) observer?.observe(cardRef.current);
+    const stopResize = cardRef.current ? observeElementResize(cardRef.current, reportSize) : undefined;
     return () => {
       cancelAnimationFrame(frame);
-      observer?.disconnect();
+      stopResize?.();
     };
   }, [client]);
 

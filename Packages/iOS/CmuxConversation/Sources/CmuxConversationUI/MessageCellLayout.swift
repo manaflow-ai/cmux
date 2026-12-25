@@ -68,6 +68,8 @@ struct MessageCellLayout {
     var tailOverhang: CGFloat
     /// "Replay" under a message sent with an effect.
     var replayFrame: CGRect? = nil
+    /// The app's button under the message (``MessageRowModel/action``): "Try Again" under a failed reply.
+    var actionFrame: CGRect? = nil
     /// Union of everything that lifts in the long-press preview.
     var contentFrame: CGRect
     /// Audio messages: the play button, waveform and duration row inside the bubble.
@@ -109,7 +111,7 @@ struct MessageCellLayout {
     /// The row ends in a caption line ("Replay", "Edited", "Delivered", ...)
     /// rather than a bubble.
     var endsWithCaption: Bool {
-        guard let last = [footerFrame, repliesFrame, editedFrame, translationFrame, replayFrame, audioExpiryFrame].compactMap({ $0 }).map(\.maxY).max() else { return false }
+        guard let last = [footerFrame, repliesFrame, editedFrame, translationFrame, replayFrame, actionFrame, audioExpiryFrame].compactMap({ $0 }).map(\.maxY).max() else { return false }
         return last >= height - 0.5
     }
 }
@@ -718,6 +720,12 @@ extension MessageCellLayout {
             replayFrame = footerRect(y + t.footerGap)
             y += t.footerGap + footerHeight
         }
+        var actionFrame: CGRect?
+        if model.action != nil {
+            // Right under the message it acts on, spaced as a status line.
+            actionFrame = footerRect(y + t.footerGap)
+            y += t.footerGap + footerHeight
+        }
         var translationFrame: CGRect?
         if model.translation != nil {
             translationFrame = footerRect(y + 4)
@@ -819,6 +827,7 @@ extension MessageCellLayout {
             failedBadgeFrame: failedBadgeFrame,
             tailOverhang: tailOverhang,
             replayFrame: replayFrame,
+            actionFrame: actionFrame,
             contentFrame: content,
             audioFrame: audioFrame,
             audioExpiryFrame: audioExpiryFrame,

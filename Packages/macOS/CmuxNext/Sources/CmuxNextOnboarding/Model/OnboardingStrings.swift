@@ -18,6 +18,7 @@ enum OnboardingStrings {
         String(localized: "onboarding.import.fromFiles", defaultValue: "Import from Another Browser…", bundle: .localizedModule)
     }
     static var noBrowsers: String { String(localized: "onboarding.import.none", defaultValue: "No other browsers found on this Mac.", bundle: .localizedModule) }
+    static var fullDiskAccess: String { String(localized: "onboarding.import.fda.title", defaultValue: "Full Disk Access", bundle: .localizedModule) }
     static var fullDiskAccessSubtitle: String { String(localized: "onboarding.import.fda.subtitle", defaultValue: "Needs Full Disk Access", bundle: .localizedModule) }
     static var openSystemSettings: String { String(localized: "onboarding.button.openSystemSettings", defaultValue: "Open System Settings", bundle: .localizedModule) }
 

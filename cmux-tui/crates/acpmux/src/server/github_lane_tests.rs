@@ -36,6 +36,7 @@ fn only_what_never_ran_or_is_safe_twice_moves_to_the_next_owner() {
             GithubAction::Comment,
             GithubAction::DraftPr,
             GithubAction::PrCreate,
+            GithubAction::Land,
         ] {
             assert_eq!(failover(&req(once), &err(lost)), Next::Stop, "{once:?} {lost}");
         }

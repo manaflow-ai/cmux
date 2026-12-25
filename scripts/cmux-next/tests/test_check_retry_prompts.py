@@ -269,5 +269,39 @@ class RetryPrompts(unittest.TestCase):
 
 
 
+    def test_hyphen_only_xcstrings_key_and_jsx_comment_are_flagged(self) -> None:
+        self.write(
+            "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/Localizable.xcstrings",
+            json.dumps({
+                "strings": {
+                    "action-refresh": {"localizations": {"en": {"stringUnit": {"value": "Try Again"}}}},
+                    "my.key": {"localizations": {"en": {"stringUnit": {"value": "Retry"}}}},
+                }
+            }),
+        )
+        self.write("Packages/macOS/CmuxNext/Sources/Feature/Hyphen.swift", 'let label = String(localized: "action-refresh")\n')
+        self.write("webviews/src/pages/Commented.tsx", "export const C = () => <div>my.key/* ok */</div>;\n")
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("Hyphen.swift", out)
+        self.assertIn("Commented.tsx", out)
+
+    def test_jsx_key_surrounded_by_nbsp_without_retry_words_is_flagged(self) -> None:
+        self.write(
+            "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/Localizable.xcstrings",
+            json.dumps({
+                "strings": {
+                    "dialog.confirm": {"localizations": {"en": {"stringUnit": {"value": "Try again"}}}},
+                }
+            }),
+        )
+        self.write(
+            "webviews/src/pages/NbspRetry.tsx",
+            "export const C = () => <p>\u00a0dialog.confirm\u00a0</p>;\n",
+        )
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("NbspRetry.tsx", out)
+
 if __name__ == "__main__":
     unittest.main()

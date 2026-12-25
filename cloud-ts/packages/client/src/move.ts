@@ -215,7 +215,15 @@ export async function moveToCloud(client: CloudClient, target: LocalSession | st
     // client replaces one (a control plane that restarted holds none). A backend with no model route has no such call.
     if (o.credentials && o.activate !== false && chat.threadId)
       await step("login", () => client.call("PUT", `/v1/model-route/threads/${chat.threadId}/credentials`, o.credentials).catch(() => undefined));
-    const r = await step("to_cloud", () => client.call<ToCloudResponse>("POST", `/v1/move/chats/${chat.id}/to-cloud`, body));
+    const r = await step("to_cloud", () =>
+      client.call<ToCloudResponse>("POST", `/v1/move/chats/${chat.id}/to-cloud`, body).catch(async (e) => {
+        // The answer can be lost after Cloud took the chat over. Then the move is done: the caller would start the
+        // local harness again, and the chat would go on in both places (bringBack asks the same way).
+        const now = o.activate === false ? null : await getChat(client, chat.id).catch(() => null);
+        if (now?.chat.place !== "cloud" || !now.chat.threadId) throw e;
+        return { chat: now.chat, thread: await client.thread(now.chat.threadId) } satisfies ToCloudResponse;
+      }),
+    );
     // What went up is now the state both sides share: the base of the next move either way.
     if (r.thread) await markSynced(root, snap);
     return { chat: r.chat, thread: r.thread, skipped: snap.skipped, bundleBytes: bundle?.size ?? 0 };

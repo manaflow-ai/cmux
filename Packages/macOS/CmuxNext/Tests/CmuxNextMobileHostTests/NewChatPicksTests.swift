@@ -33,6 +33,19 @@ struct NewChatPicksTests {
         #expect(!NewChatPicks(picks: AgentPaneLastPicks(harnesses: [.init(harness: "agy", model: "gemini-4-pro")])).isEmpty)
     }
 
+    /// The folder of the chat last started here and This Mac's mode per agent ride along, so a phone's New
+    /// Agent Chat opens in that folder and mode; Cloud's modes stay off the phone's This Mac start.
+    @Test func paramsCarryTheLastStartedFolderAndThisMacsModes() throws {
+        var picks = AgentPaneLastPicks()
+        _ = picks.record(AgentPaneRememberedPick.NewChatMode(bucket: "local", harness: "claude", mode: "bypassPermissions"))
+        _ = picks.record(AgentPaneRememberedPick.NewChatMode(bucket: "cloud", harness: "claude", mode: "auto"))
+        let params = NewChatPicks(picks: picks, startedFolder: "/Users/me/cmuxterm-hq").params
+        #expect(params["startedFolder"] as? String == "/Users/me/cmuxterm-hq")
+        #expect(params["modes"] as? [[String: String]] == [["harness": "claude", "mode": "bypassPermissions"]])
+        #expect(!NewChatPicks(startedFolder: "/Users/me/cmuxterm-hq").isEmpty)
+        #expect(NewChatPicks().params["startedFolder"] == nil && NewChatPicks().params["modes"] == nil)
+    }
+
     @Test func nothingPickedIsEmpty() {
         #expect(NewChatPicks().isEmpty)
         #expect(NewChatPicks(picks: AgentPaneLastPicks()).isEmpty)

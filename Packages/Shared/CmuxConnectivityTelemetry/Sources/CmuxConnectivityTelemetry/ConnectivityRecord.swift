@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// What is kept of one ``ConnectivityEvent`` for an audience: one line of the device's journal
 /// and what the app's remote sinks send.

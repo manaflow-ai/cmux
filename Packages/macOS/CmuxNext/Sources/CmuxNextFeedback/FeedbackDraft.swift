@@ -25,11 +25,13 @@ public nonisolated struct FeedbackDraft: Sendable, Equatable {
         return nil
     }
 
+    private static let emailRegex = try? NSRegularExpression(pattern: #"^[A-Z0-9a-z._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$"#)
+
     /// Classic's address check: something@domain.tld, ignoring the spaces around it.
     public static func isValidEmail(_ raw: String) -> Bool {
         let email = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !email.isEmpty else { return false }
-        return email.range(of: #"^[A-Z0-9a-z._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$"#, options: .regularExpression) != nil
+        return emailRegex?.firstMatch(in: email, range: NSRange(email.startIndex..., in: email)) != nil
     }
 }
 

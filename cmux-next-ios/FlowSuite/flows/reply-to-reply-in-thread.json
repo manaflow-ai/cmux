@@ -1,0 +1,14 @@
+{
+  "id": "reply-to-reply-in-thread",
+  "title": "A message sent from an open reply thread shows in it, also when it answers a message that is itself a reply, light and dark",
+  "source": ["regression:reply-to-reply-in-thread"],
+  "kit": ["CmuxMobileChiefTests/ReplyToReplyThreadTests"],
+  "ui": ["ReplyThreadUITests"],
+  "swift": [{"package": "Packages/iOS/CmuxConversation", "filter": "ConversationReplyBlockTests"}],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationRunPlan.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Reply.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ReplyToReplyThreadTests.swift",
+    "cmux-next-ios/UITests/ReplyThreadUITests.swift"
+  ]
+}

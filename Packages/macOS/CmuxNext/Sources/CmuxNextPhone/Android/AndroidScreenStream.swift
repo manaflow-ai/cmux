@@ -55,9 +55,11 @@ final class AndroidScreenStream {
             case .retry: return
             case .end: handle.readabilityHandler = nil; try? handle.close(); return
             }
-            for sample in decoder.samples(from: data) {
-                // task-owner: one main-actor hop per frame; it ends when the frame is enqueued.
-                Task { @MainActor [weak self] in self?.onSample?(sample.buffer) }
+            let samples = decoder.samples(from: data)
+            guard !samples.isEmpty else { return }
+            MainDelivery().run { [weak self] in
+                guard let self else { return }
+                for sample in samples { self.onSample?(sample.buffer) }
             }
         }
         let reader = pipe.fileHandleForReading

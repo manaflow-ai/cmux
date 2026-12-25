@@ -5,7 +5,7 @@
 //! Chief puts on its sessions: the turn says who asks and whose children it
 //! messages, each subagent its handle and its name.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'">
+<title>cmux · Mobile parity review</title>
+<style>
+:root{color-scheme:light dark;--paper:#f8f9fb;--ink:#17212f;--quiet:#526277;--rule:#dae0e8;--panel:#fff;--focus:#0960c0;--active:#e9f2ff;--warn:#955310;--fail:#b2333e;--pass:#11794b;--mat:#edf0f4}
+@media(prefers-color-scheme:dark){
+:root{--paper:#111419;--ink:#e7edf4;--quiet:#a1adbd;--rule:#323944;--panel:#191e26;--focus:#81baff;--active:#203652;--warn:#ffc27a;--fail:#ff8d95;--pass:#6adca4;--mat:#0c0f14}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.48 system-ui,sans-serif}
+main{max-width:1500px;margin:auto;padding:20px 3vw 38px}
+header,.row,nav,.title,.metadata,.actions,.counter{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.title{justify-content:space-between}
+h1,h2,h3,p,figure{margin:0}
+h1{font-size:clamp(21px,3vw,29px);letter-spacing:-.045em}
+h2{font-size:20px;letter-spacing:-.025em}
+h3{font-size:15px;font-weight:630}
+.mark{font-weight:800;letter-spacing:-.04em}
+.mark:before{content:'❯';color:var(--focus);margin-right:3px}
+.mark:after{content:'/';font-weight:400;margin:0 12px;color:var(--quiet)}
+small,.quiet,.metadata{color:var(--quiet);font-size:12px}
+.metadata{margin-top:5px;gap:4px 18px;overflow-wrap:anywhere}
+.counter{font-size:12px;color:var(--quiet);column-gap:18px}
+.counter b{font-size:17px;color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:-.04em}
+nav{gap:22px;border-bottom:1px solid var(--rule);margin:16px 0}
+button,input,select{font:inherit;color:inherit}
+button,select{cursor:pointer}
+button{border:0;padding:0;background:none;text-align:inherit}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+nav button{border-bottom:2px solid transparent;padding:8px 0 10px;font-weight:600;color:var(--quiet)}
+nav button[aria-pressed=true]{border-color:var(--focus);color:var(--focus)}
+input,select,.action{border:1px solid var(--rule);background:var(--panel);padding:7px 10px;border-radius:8px;min-width:0}
+select,.action{font-size:13px}
+.action:not(:disabled):hover,.choice:hover{background:var(--active)}
+#review{display:grid;grid-template-columns:minmax(255px,270px) minmax(0,1fr);gap:22px}
+aside{border-right:1px solid var(--rule);padding-right:15px}
+#search{width:100%;margin-bottom:8px}
+.row select{flex:1}
+#results{margin:13px 0 6px}
+.pages{display:flex;gap:5px;align-items:center;margin:8px 0}
+#page{flex:1}
+details{overflow-wrap:anywhere}
+summary{cursor:pointer}
+#list{max-height:calc(100vh - 365px);min-height:260px;overflow-y:auto;overscroll-behavior:contain;padding:2px}
+.choice{width:100%;display:block;padding:10px;border-radius:7px;overflow-wrap:anywhere;margin-bottom:1px;text-align:left}
+.choice[aria-current=true]{background:var(--active);box-shadow:inset 3px 0 var(--focus)}
+.choice strong{display:block;font-weight:580;font-size:14px}
+.choice small{display:flex;gap:7px;justify-content:space-between;font-variant-numeric:tabular-nums}
+.status{font-size:12px;font-weight:580;color:var(--quiet)}
+.paired{color:var(--focus)}
+.flagged,.partial{color:var(--warn)}
+.failed{color:var(--fail)}
+.verified{color:var(--pass)}
+#verification{margin:12px 0;padding:9px 12px;background:var(--panel);border:1px solid var(--rule);border-radius:9px;font-size:13px}
+#verification summary{font-weight:620}
+#verification summary small{margin-left:10px;font-weight:480}
+#verification ul{margin:6px 0 0;padding:0}
+#verification li{display:grid;grid-template-columns:60px minmax(110px,20%) minmax(0,1fr);gap:2px 10px;padding:4px 0;border-top:1px solid var(--rule)}
+#verification p{white-space:pre-line}
+#stage{min-width:0}
+#compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:10px 0}
+figure{min-width:0}
+figcaption{margin-bottom:7px}
+.mat{display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);place-items:center;background:var(--mat);border:1px solid var(--rule);border-radius:14px;min-height:175px;height:clamp(320px,63vh,830px);padding:12px;color:var(--quiet);width:100%;overflow:hidden;text-align:center;font-size:13px}
+button.mat{cursor:zoom-in}
+.mat img,.mat video{height:100%;width:100%;min-width:0;min-height:0;object-fit:contain;display:block;max-height:100%}
+video{background:black;border-radius:9px}
+.file{font:11px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;color:var(--quiet);margin:7px 0}
+.notice{margin:8px 0;border-left:3px solid currentColor;padding:3px 12px;overflow-wrap:anywhere}
+#matrix{max-width:1130px;margin:0 auto}
+#matrix>p,#matrix>.row{margin:13px 0}
+#matrix input{flex:2}
+.requirement{display:grid;grid-template-columns:minmax(180px,25%) 1fr;gap:16px;padding:15px 0;border-bottom:1px solid var(--rule)}
+.requirement small{display:block;margin-top:5px;overflow-wrap:anywhere}
+.requirement button{display:inline-block;color:var(--focus);margin:4px 12px 0 0;text-decoration:underline}
+#contracts h2{margin-top:25px}
+dialog{padding:0;border:1px solid var(--rule);border-radius:14px;max-width:98vw;max-height:96vh;background:var(--panel)}
+dialog::backdrop{background:#000b}
+dialog .row{padding:10px;justify-content:space-between}
+#zoom{max-height:calc(96vh - 65px);overflow:auto;cursor:zoom-in}
+#zoom img{display:block;width:auto;max-width:96vw;max-height:calc(96vh - 70px)}
+#zoom.full{cursor:zoom-out}
+#zoom.full img{max-width:none;max-height:none}
+footer{border-top:1px solid var(--rule);padding-top:13px;margin-top:19px}
+[hidden]{display:none!important}
+@media(max-width:820px){
+#verification li{grid-template-columns:60px minmax(0,1fr)}
+#verification p{grid-column:2}
+#review{grid-template-columns:1fr;gap:14px}
+aside{padding:0;border:0}
+#list{display:flex;overflow-x:auto;overscroll-behavior:auto;max-height:none;min-height:0;gap:4px}
+.choice{min-width:180px;flex:0 0 180px}
+.mat{height:clamp(180px,93vw,63vh);padding:4px;border-radius:8px}
+nav{margin:10px 0;gap:16px}
+#compare{gap:6px}
+.requirement{grid-template-columns:1fr;gap:6px}
+.metadata{font-size:11px}
+#matrix input{flex:1 1 100%}
+.counter{gap:9px}
+.file{font-size:10px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1><span class="mark">cmux</span>Mobile parity review</h1>
+  <div id="counts" class="counter"></div>
+</header>
+<div class="metadata" id="meta"></div>
+<details id="hashes" class="file" hidden><summary>Source files and SHA-256</summary></details>
+<details id="verification" hidden open>
+  <summary>Verification and limitations<small id="verificationCounts"></small></summary>
+  <ul id="verificationList"></ul>
+</details>
+<noscript>This offline viewer requires JavaScript.</noscript>
+<p id="empty" hidden>Generate the report with scripts/android-parity-report.py to include the matrix and captures.</p>
+<nav aria-label="Review sections">
+  <button id="stills" aria-pressed="true">Screenshots</button>
+  <button id="clips" aria-pressed="false">Recordings</button>
+  <button id="checks" aria-pressed="false">Parity matrix</button>
+</nav>
+<section id="review">
+  <aside>
+    <input type="search" id="search" placeholder="Find a screen or state" aria-label="Find a screen or state">
+    <div class="row">
+      <select id="theme" aria-label="Theme">
+        <option value="">All themes</option><option value="light">Light</option>
+        <option value="dark">Dark</option><option value="system">System</option>
+      </select>
+      <select id="status" aria-label="Evidence">
+        <option value="">All evidence</option>
+        <option value="paired">Paired</option><option value="partial">One side</option>
+        <option value="missing">Missing</option><option value="flagged">Flagged</option>
+        <option value="verified">Verified</option><option value="failed">Failed</option>
+      </select>
+    </div>
+    <select id="variant" aria-label="Device or variant" style="width:100%;margin-top:8px"><option value="">All devices and variants</option><option value="!">No variant specified</option></select>
+    <p class="quiet" id="results" aria-live="polite"></p>
+    <div class="pages" id="pagination" hidden>
+      <button class="action" id="before" aria-label="Previous page">←</button>
+      <select id="page" aria-label="Page"></select>
+      <button class="action" id="after" aria-label="Next page">→</button>
+    </div>
+    <div id="list" aria-label="Scenes"></div>
+  </aside>
+  <section id="stage" aria-label="Comparison">
+    <div class="title">
+      <div><h2 id="scene"></h2><p id="caption" aria-live="polite"></p></div>
+      <div class="actions">
+        <button class="action" id="prev" aria-label="Previous scene">←</button>
+        <button class="action" id="next" aria-label="Next scene">→</button>
+      </div>
+    </div>
+    <div id="reviewActions" class="actions"></div>
+    <div id="compare"></div>
+    <div id="notes"></div>
+  </section>
+</section>
+<section id="matrix" hidden>
+  <p id="variants"></p>
+  <div class="row">
+    <input id="terms" type="search" placeholder="Find a requirement, gesture or source" aria-label="Search matrix">
+    <select id="section" aria-label="Area"><option value="">All areas</option></select>
+    <select id="progress" aria-label="Matrix status"><option value="">All statuses</option></select>
+  </div>
+  <p class="quiet" id="total" aria-live="polite"></p>
+  <div id="contracts"></div>
+</section>
+<footer class="quiet">
+  Paired files share a scene and appearance. Verification requires a recorded behavior check and review of both captures.
+  Matrix status comes from the source inventory. Select an image to enlarge it.
+</footer>
+</main>
+<dialog id="detail">
+  <div class="row"><strong id="label"></strong><button class="action" id="close">Close</button></div>
+  <div id="zoom"></div>
+</dialog>
+<script type="application/json" id="manifest">{}</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const report = JSON.parse($('manifest').textContent);
+const {pageSize = 48, pages = {}, variants = '', meta = {}, hashes = {}} = report;
+function readIndex(key) {
+  const values = [];
+  for (let page = 0; page < (pages[key] || 0); page++) {
+    const node = $(key + '-' + page);
+    values.push(...JSON.parse(node.textContent));
+    node.remove();
+  }
+  return values;
+}
+const rows = readIndex('rows'), matrix = readIndex('matrix');
+const byContract = new Map();
+for (const row of rows) {
+  for (const id of row.contracts) {
+    if (!byContract.has(id)) byContract.set(id, []);
+    byContract.get(id).push(row);
+  }
+}
+const names = {ios:'iOS', android:'Android'};
+const labels = {paired:'Paired', partial:'One side', missing:'Missing', flagged:'Review capture', failed:'Failed', verified:'Verified'};
+const titles = {pair:'Pair a Mac', chief:'Chief', sidebar:'Teams sidebar', setup:'Setup', agent:'Agent chat', 'screen-sharing':'Screen sharing'};
+let mode = 'image', scenes = [], current = '', urls = [], page = -1, generation = 0;
+const repaint = () => new Promise(resolve => requestAnimationFrame(resolve));
+function el(tag, text, cls) {
+  const item = document.createElement(tag);
+  if (text) item.textContent = text;
+  if (cls) item.className = cls;
+  return item;
+}
+function human(name) {
+  return titles[name] || (name[0].toUpperCase() + name.slice(1)).replace(/[._-]/g,' ');
+}
+function title(row) {
+  return human(row.route) + (row.variant ? ' · ' + human(row.variant) : '');
+}
+function forKind(row, kind) {
+  return Object.values(row.media).filter(side => side[kind]).length;
+}
+function status(row) {
+  const count = forKind(row,mode);
+  if (count && ['flagged','failed'].includes(row.status)) return row.status;
+  return count === 0 ? 'missing' : count === 1 ? 'partial' : row.status;
+}
+function theme(row) {
+  return row.mode ? human(row.mode) : 'Theme unspecified';
+}
+// The gallery loads before the embedded bytes. Only wait for this scene,
+// and abandon work as soon as the reviewer moves to a different scene.
+async function assetURL(file, version) {
+  let end;
+  while (!(end = $('chunks-' + file.hash))) {
+    if (document.readyState !== 'loading') throw Error('Missing capture');
+    await repaint();
+    if (version !== generation) return;
+  }
+  const parts = [];
+  for (let index = 0; index < Number(end.content); index++) {
+    if (index && index % 8 === 0) await repaint();
+    if (version !== generation) return;
+    const encoded = $('asset-' + file.hash + '-' + index).textContent;
+    if (Uint8Array.fromBase64) {
+      parts.push(Uint8Array.fromBase64(encoded));
+    } else {
+      const data = atob(encoded);
+      const bytes = new Uint8Array(data.length);
+      for (let i=0; i<data.length; i++) bytes[i] = data.charCodeAt(i);
+      parts.push(bytes);
+    }
+  }
+  const webp = $('webp-' + file.hash);
+  const url = URL.createObjectURL(new Blob(parts,{type:webp ? 'image/webp' : file.mime}));
+  urls.push(url);
+  return {url, displayHash:webp?.content};
+}
+function release() {
+  generation++;
+  for (const video of $('compare').querySelectorAll('video')) {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  }
+  $('compare').replaceChildren();
+  urls.forEach(url => URL.revokeObjectURL(url));
+  urls = [];
+}
+async function frame(row, platform, version) {
+  const box = el('figure'), caption = el('figcaption', '', 'title');
+  const file = row.media[platform]?.[mode];
+  const image = mode === 'image';
+  caption.append(el('h3', names[platform]));
+  box.append(caption);
+  $('compare').append(box);
+  if (!file) {
+    box.append(el('div', image ? 'No screenshot' : 'No recording', 'mat'));
+    return;
+  }
+  const mat = el(image ? 'button' : 'div', '', 'mat');
+  const note = el('details', '', 'file');
+  note.append(el('summary',file.file + ' · ' + file.hash.slice(0,10)),el('p','Source SHA-256 · ' + file.hash));
+  box.append(mat,note);
+  const media = el(image ? 'img' : 'video');
+  const failed = () => mat.replaceChildren(el('p','Cannot display this file. Check the capture or codec.','failed'));
+  media.onerror = failed;
+  if (image) {
+    media.alt = names[platform] + ' · ' + title(row) + ' · ' + theme(row);
+    mat.disabled = true;
+    mat.onclick = () => {
+      $('zoom').replaceChildren(media.cloneNode());
+      $('zoom').className = '';
+      $('label').textContent = media.alt;
+      $('detail').showModal();
+    };
+    caption.append(el('small', file.width + ' × ' + file.height));
+  } else {
+    media.controls = true;
+    media.playsInline = true;
+    media.preload = 'metadata';
+    const span = row.recording?.[platform];
+    if (span) {
+      const [start, end] = span;
+      caption.append(el('small',start + '–' + end + ' s'));
+      media.onloadedmetadata = () => {media.currentTime = start;};
+      media.onplay = () => {
+        if (media.currentTime < start || media.currentTime >= end) media.currentTime = start;
+      };
+      media.ontimeupdate = () => {
+        if (!media.paused && media.currentTime >= end) media.pause();
+      };
+    } else {
+      media.onloadedmetadata = () => caption.append(el('small', media.duration.toFixed(1) + ' s'));
+    }
+  }
+  mat.textContent = 'Loading…';
+  try {
+    const asset = await assetURL(file,version);
+    if (version !== generation || !asset) return;
+    if (asset.displayHash) note.append(el('p','Lossless WebP SHA-256 · ' + asset.displayHash));
+    media.src = asset.url;
+    mat.replaceChildren(media);
+    if (image) {
+      if (media.decode) await media.decode();
+      mat.disabled = false;
+    }
+  } catch {
+    if (version === generation) failed();
+  }
+}
+async function compare(row,version) {
+  // Load just the selected pair, and give the renderer time between decodes.
+  await repaint();
+  if (version !== generation) return;
+  await frame(row,'ios',version);
+  if (version === generation) await frame(row,'android',version);
+  if (version !== generation || mode !== 'video') return;
+  const players = Array.from($('compare').querySelectorAll('video'));
+  if (players.length !== 2) return;
+  const play = el('button',row.recording ? 'Replay both intervals' : 'Replay both recordings','action');
+  play.onclick = async () => {
+    try {
+      await Promise.all(players.map((player, i) => {
+        const platform = i === 0 ? 'ios' : 'android';
+        player.currentTime = row.recording?.[platform]?.[0] || 0;
+        return player.play();
+      }));
+    } catch {
+      if (version !== generation) return;
+      players.forEach(player => player.pause());
+      play.textContent = 'Use individual playback controls';
+      play.disabled = true;
+    }
+  };
+  $('reviewActions').append(play);
+}
+function showPage(index) {
+  const newPage = Math.max(0,Math.floor(index / pageSize));
+  if (page === newPage) return;
+  page = newPage;
+  $('page').value = String(page);
+  $('before').disabled = page === 0;
+  $('after').disabled = (page + 1) * pageSize >= scenes.length;
+  $('list').replaceChildren();
+  for (const row of scenes.slice(page * pageSize, (page + 1) * pageSize)) {
+    const choice = el('button','','choice');
+    choice.dataset.key = row.key;
+    const line = el('small',theme(row));
+    line.append(el('span',labels[status(row)],'status ' + status(row)));
+    choice.append(el('strong',title(row)),line);
+    choice.onclick = () => select(row.key,false);
+    $('list').append(choice);
+  }
+}
+function select(key, scroll = true) {
+  current = key;
+  release();
+  const index = scenes.findIndex(row => row.key === key);
+  const row = scenes[index];
+  showPage(index);
+  $('prev').disabled = index <= 0;
+  $('next').disabled = index < 0 || index === scenes.length-1;
+  $('reviewActions').replaceChildren();
+  $('notes').replaceChildren();
+  $('scene').textContent = row ? title(row) : (mode === 'video' && !rows.some(x => forKind(x,'video')) ? 'No recordings captured' : 'No matching scenes');
+  $('caption').textContent = '';
+  if (!row) return;
+  const verdict = status(row);
+  const review = ['paired','partial','flagged'].includes(verdict) ? ' · Unverified' : '';
+  $('caption').textContent = theme(row) + ' · ' + labels[verdict] + review;
+  $('caption').className = 'status ' + verdict;
+  for (const item of $('list').children) {
+    const chosen = item.dataset.key === row.key;
+    item.setAttribute('aria-current',String(chosen));
+    if (chosen && scroll) item.scrollIntoView({block:'nearest', inline:'nearest'});
+  }
+  const other = mode === 'image' ? 'video' : 'image';
+  if (forKind(row,other)) {
+    const link = el('button',other === 'image' ? 'View screenshots' : 'View recording','action');
+    link.onclick = () => switchTo(other,row.key);
+    $('reviewActions').append(link);
+  }
+  compare(row,generation);
+  if (row.recording) {
+    const ranges = Object.keys(names).filter(name => row.recording[name])
+      .map(name => names[name] + ' ' + row.recording[name].join('–') + ' s');
+    $('notes').append(el('p',[row.recording.key,...ranges].join(' · '),'quiet'));
+  }
+  for (const warning of row.warnings) $('notes').append(el('p',warning,'notice flagged'));
+  if (row.notes) $('notes').append(el('p',row.notes,'notice'));
+  if (row.test) $('notes').append(el('p',row.test,'notice quiet'));
+  if (row.contracts.length) $('notes').append(el('p',row.contracts.join(' · '),'quiet'));
+}
+function move(amount) {
+  const index = scenes.findIndex(row => row.key === current) + amount;
+  if (scenes[index]) select(scenes[index].key);
+}
+function gallery() {
+  const q = $('search').value.toLowerCase().trim();
+  const filter = $('status').value;
+  scenes = rows.filter(row => {
+    if (mode === 'image' && !forKind(row,'image') && forKind(row,'video')) return false;
+    if (mode === 'video' && !forKind(row,'video') && !filter) return false;
+    if (filter && filter !== status(row)) return false;
+    if ($('theme').value && row.mode !== $('theme').value) return false;
+    if ($('variant').value && (row.variant || '!') !== $('variant').value) return false;
+    return !q || [title(row),row.key,row.notes,...row.contracts].join(' ').toLowerCase().includes(q);
+  });
+  page = -1;
+  $('results').textContent = scenes.length + ' scenes · ' + scenes.filter(row => forKind(row,mode) === 2).length + ' pairs';
+  $('pagination').hidden = scenes.length <= pageSize;
+  $('page').replaceChildren();
+  const count = Math.ceil(scenes.length / pageSize);
+  for (let i = 0; i < count; i++) {
+    const option = el('option','Page ' + (i + 1) + ' of ' + count);
+    option.value = String(i);
+    $('page').append(option);
+  }
+  select(scenes.some(row => row.key === current) ? current : scenes[0]?.key || '');
+}
+function switchTo(next,key,query='') {
+  mode = next;
+  for (const [button,kind] of [['stills','image'],['clips','video'],['checks','matrix']]) {
+    $(button).setAttribute('aria-pressed',String(kind === mode));
+  }
+  $('review').hidden = mode === 'matrix';
+  $('matrix').hidden = mode !== 'matrix';
+  if (mode === 'matrix') {release(); checklist(); return;}
+  $('status').value = $('search').value = $('theme').value = $('variant').value = '';
+  $('search').value = query;
+  current = key || current;
+  gallery();
+}
+function checklist() {
+  const terms = $('terms').value.trim().toLowerCase();
+  const list = matrix.filter(item =>
+    (!$('section').value || $('section').value === item.section) &&
+    (!$('progress').value || $('progress').value === item.status) &&
+    Object.values(item).join(' ').toLowerCase().includes(terms));
+  $('total').textContent = list.length + ' of ' + matrix.length + ' requirements and gestures';
+  $('contracts').replaceChildren();
+  let section;
+  for (const item of list) {
+    if (section !== item.section) {
+      section = item.section;
+      $('contracts').append(el('h2',section));
+    }
+    const card = el('article','','requirement');
+    const summary = el('div');
+    summary.append(el('small',item.id + ' · ' + item.status),el('h3',item.title));
+    const detail = el('div');
+    detail.append(el('p',item.requirement),el('small',item.source));
+    if (item.detail) detail.append(el('small',item.detail));
+    if (item.flows?.length) {
+      const flows = el('details','','file');
+      flows.append(el('summary',item.flows.length + ' iOS flows and related Android test references'));
+      for (const line of item.flows) flows.append(el('p',line));
+      detail.append(flows);
+    }
+    const associated = byContract.get(item.id) || [];
+    const available = associated.filter(row => Object.keys(row.media).length);
+    if (!associated.length) detail.append(el('small','No evidence linked'));
+    else detail.append(el('small','Related scenes · ' + available.length + ' of ' + associated.length + ' have captures'));
+    for (const row of available.slice(0,4)) {
+      const link = el('button',row.key);
+      link.onclick = () => switchTo(forKind(row,'image') ? 'image' : 'video', row.key);
+      detail.append(link);
+    }
+    for (const kind of ['image','video']) {
+      const count = available.filter(row => forKind(row,kind)).length;
+      if (count && (kind === 'video' || available.length > 4)) {
+        const more = el('button',(kind === 'image' ? 'Screenshot scenes' : 'Recorded scenes') + ' (' + count + ')');
+        more.onclick = () => switchTo(kind,'',item.id);
+        detail.append(more);
+      }
+    }
+    card.append(summary,detail);
+    $('contracts').append(card);
+  }
+}
+$('close').onclick = () => $('detail').close();
+$('zoom').onclick = () => $('zoom').classList.toggle('full');
+$('detail').onclose = () => $('zoom').replaceChildren();
+function jump(n) {
+  const row = scenes[n * pageSize];
+  if (row) select(row.key);
+}
+$('page').onchange = () => jump(Number($('page').value));
+$('before').onclick = () => jump(page - 1);
+$('after').onclick = () => jump(page + 1);
+$('prev').onclick = () => move(-1);
+$('next').onclick = () => move(1);
+$('stills').onclick = () => switchTo('image');
+$('clips').onclick = () => switchTo('video');
+$('checks').onclick = () => switchTo('matrix');
+document.addEventListener('keydown', event => {
+  if ($('detail').open || mode === 'matrix' || /INPUT|SELECT|VIDEO/.test(event.target.tagName)) return;
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault();
+    move(event.key === 'ArrowLeft' ? -1 : 1);
+  }
+});
+for (const variant of new Set(rows.map(item => item.variant).filter(Boolean))) {
+  const option = el('option',human(variant));
+  option.value = variant;
+  $('variant').append(option);
+}
+$('variant').hidden = $('variant').options.length === 2;
+for (const key of ['theme','status','search','variant']) $(key).oninput = gallery;
+for (const key of ['terms','section','progress']) $(key).oninput = checklist;
+for (const name of new Set(matrix.map(item => item.section))) $('section').append(el('option',name));
+for (const name of new Set(matrix.map(item => item.status))) $('progress').append(el('option',name));
+$('variants').textContent = variants;
+$('empty').hidden = Boolean(pages.matrix);
+$('hashes').hidden = !Object.keys(hashes).length;
+for (const [label,digest] of Object.entries(hashes)) $('hashes').append(el('p',label + ' · ' + digest));
+if (report.verification?.length) {
+  const states = {pass:['Pass','verified'], fail:['Fail','failed'], pending:['Pending','flagged']};
+  const counts = {pass:0, fail:0, pending:0};
+  for (const entry of report.verification) {
+    const [label, color] = states[entry.status];
+    const line = el('li');
+    line.append(el('span',label,'status ' + color),el('strong',entry.title),el('p',entry.detail));
+    $('verificationList').append(line);
+    counts[entry.status]++;
+  }
+  $('verificationCounts').textContent = Object.entries(counts)
+    .filter(([,count]) => count).map(([status,count]) => count + ' ' + status).join(' · ');
+  $('verification').hidden = false;
+}
+for (const [label, value] of [['iOS',meta.ios],['Android',meta.android],['Branch',meta.branch],
+  ['Build',meta.build],['Captured',meta.captured],['Generated',meta.generated],['Media',report.encoding]]) {
+  if (value) $('meta').append(el('span',label + ' · ' + value));
+}
+for (const [label,count] of [
+  ['screenshots', rows.reduce((n,row) => n + forKind(row,'image'),0)],
+  ['recordings', new Set(rows.flatMap(row => Object.entries(row.media)
+    .filter(([,side]) => side.video)
+    .map(([name,side]) => [name,side.video.file,side.video.hash].join('/')))).size],
+  ['scenes verified',rows.filter(row => row.status === 'verified').length],
+  ['matrix green',matrix.filter(item => item.status.toLowerCase() === 'green').length + '/' + matrix.length],
+]) {
+  const metric = el('span');
+  metric.append(el('b',String(count)),document.createTextNode(' ' + label));
+  $('counts').append(metric);
+}
+gallery();
+</script>
+<!-- CAPTURE_BYTES -->
+</body>
+</html>

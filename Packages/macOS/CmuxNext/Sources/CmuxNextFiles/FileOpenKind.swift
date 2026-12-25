@@ -57,6 +57,7 @@ public enum FileOpenKind: Sendable, Equatable {
         if Self.webExtensions.contains(ext) { self = .web; return }
         if Self.previewExtensions.contains(ext) { self = .preview; return }
         if ext.isEmpty || Self.textExtensions.contains(ext) { self = .editor; return }
+        if Self.otherExtensions.contains(ext) { self = .other; return }
         guard let type = UTType(filenameExtension: ext), type.isDeclared else {
             // An extension the system does not know is most often code (`.tsx`, `.zig`).
             self = .editor
@@ -120,10 +121,19 @@ public enum FileOpenKind: Sendable, Equatable {
         "mp4", "mov", "m4v", "webm", "mp3", "m4a", "wav", "aac", "flac", "ogg", "oga", "ogv", "ogm",
     ]
 
-    /// Text the system types oddly (`.ts` is an MPEG stream to it) or not at all.
+    /// Text, source, script and config extensions handled without a CoreTypes lookup.
     static let textExtensions: Set<String> = [
-        "ts", "tsx", "jsx", "mjs", "cjs", "rs", "go", "zig", "swift", "kt", "toml", "lock", "env", "ini", "cfg",
+        "ts", "tsx", "jsx", "mjs", "cjs", "js", "css", "json", "yaml", "yml", "xml", "plist", "txt",
+        "sh", "bash", "zsh", "py", "rb", "c", "h", "cc", "cpp", "hpp", "m", "mm", "java", "php", "pl", "r",
+        "rs", "go", "zig", "swift", "kt", "toml", "lock", "env", "ini", "cfg",
         "conf", "log", "csv", "tsv", "sql", "graphql", "proto", "vue", "svelte", "lua", "nix", "gradle",
+    ]
+
+    /// Known non-text archives, disk images and binary document formats handled without a CoreTypes lookup.
+    static let otherExtensions: Set<String> = [
+        "zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "dmg", "pkg", "iso",
+        "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers", "key", "epub",
+        "exe", "dll", "dylib", "o",
     ]
 
     /// Directory names that are one item even when the disk does not say so.

@@ -38,14 +38,13 @@ public final class AccountAvatarImages {
         guard let url, !requested.contains(url) else { return }
         if let inline = Self.inlineURL(url) {
             requested.insert(url)
-            // task-owner: one decode per picture URL for the app's lifetime; the write lands after the caller's observation read
-            Task { [weak self] in
-                guard let bytes = Self.decodeInline(inline) else { return }
-                // task-owner: one thumbnail encode per inline avatar URL, awaited immediately below; off the main
-                // actor (an image encode on the main thread hung NIGHTLY 2.1 s, hang-watch 3cbda935f7)
-                let encoded = await Task.detached(priority: .utility) { Self.webDataURL(from: bytes) }.value
-                self?.data[url] = bytes
-                if let encoded { self?.dataURLs[url] = encoded }
+            let payload = String(inline)
+            // task-owner: one decode + thumbnail encode per inline avatar URL, run off the main actor
+            // (an image encode on the main thread hung NIGHTLY 2.1 s, hang-watch 3cbda935f7)
+            Task.detached(priority: .userInitiated) { [weak self] in
+                guard let bytes = Self.decodeInline(payload[...]) else { return }
+                let encoded = Self.webDataURL(from: bytes)
+                await self?.storeLoaded(url: url, bytes: bytes, encoded: encoded)
             }
             return
         }
@@ -69,7 +68,12 @@ public final class AccountAvatarImages {
         }
     }
 
-    private static func fetch(_ remote: URL) async -> Data? {
+    private func storeLoaded(url: String, bytes: Data, encoded: String?) {
+        data[url] = bytes
+        if let encoded { dataURLs[url] = encoded }
+    }
+
+    @concurrent private nonisolated static func fetch(_ remote: URL) async -> Data? {
         guard let (bytes, response) = try? await CmuxEgress.shared(site: "CmuxNextAccounts.AccountAvatarImages").data(from: remote),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return isPicture(bytes) ? bytes : nil
@@ -109,6 +113,13 @@ public final class AccountAvatarImages {
     }
 
     private nonisolated static func isPicture(_ bytes: Data) -> Bool {
-        bytes.count <= maxBytes && NSImage(data: bytes) != nil
+        guard bytes.count <= maxBytes else { return false }
+        if let source = CGImageSourceCreateWithData(bytes as CFData, nil), CGImageSourceGetCount(source) > 0,
+           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = properties[kCGImagePropertyPixelWidth] as? Int, width > 0,
+           let height = properties[kCGImagePropertyPixelHeight] as? Int, height > 0 {
+            return true
+        }
+        return NSImage(data: bytes) != nil
     }
 }

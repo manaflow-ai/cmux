@@ -167,19 +167,24 @@ export class FeedStore {
     this.starting = true;
     this.followReadRetry(alive);
     try {
-      await this.watchView(lifetime);
-      if (this.snapshot.route.view === "inbox") await this.watchReports(lifetime);
-      try {
-        const stop = await subscribePageStreams(this.client, {
+      const subscriptions: Promise<void>[] = [
+        this.watchView(lifetime),
+        subscribePageStreams(this.client, {
           onConnection: (connected) => {
             if (alive()) this.onLink(connected);
           },
-        });
-        if (alive()) this.stops.push(stop);
-        else stop();
-      } catch (error) {
-        if (alive()) this.fail(error);
-      }
+        }).then(
+          (stop) => {
+            if (alive()) this.stops.push(stop);
+            else stop();
+          },
+          (error: unknown) => {
+            if (alive()) this.fail(error);
+          },
+        ),
+      ];
+      if (this.snapshot.route.view === "inbox") subscriptions.push(this.watchReports(lifetime));
+      await Promise.all(subscriptions);
       if (!alive()) return;
       const reads = [this.reload()];
       if (this.snapshot.route.view === "inbox") reads.push(this.reloadReports());
@@ -263,7 +268,13 @@ export class FeedStore {
     const route = parseRoute(hash, this.options.attributes);
     const before = this.snapshot.route;
     const item = routeItem(hash);
-    if (JSON.stringify(route) === JSON.stringify(before)) {
+    if (
+      route.view === before.view &&
+      route.surface === before.surface &&
+      route.style === before.style &&
+      route.limit === before.limit &&
+      route.density === before.density
+    ) {
       if (item) this.reveal(item);
       return;
     }

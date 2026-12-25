@@ -43,32 +43,103 @@ unavailable() {
 }
 
 [[ -f "$PIN" ]] || unavailable "no pin file $PIN"
-field() {
-  /usr/bin/python3 - "$1" "$PIN" <<'PY'
-import json, sys
+root=""
+if [[ -n "${CMUX_NEXT_RB_HOST_CACHE_DIR:-}" ]]; then
+  root="$CMUX_NEXT_RB_HOST_CACHE_DIR"
+elif [[ -x "$SCRIPT_DIR/cef-cache-root.sh" ]]; then
+  root="$("$SCRIPT_DIR/cef-cache-root.sh")/remote-browser-host"
+fi
+
+# Parse all pin fields and check the verified (sha, size, mtime_ns) cache stamp
+# in a single Python invocation so warm builds avoid 4 Python spawns and a full
+# sha256 hash pass over the cached binary.
+pin_probe="$(
+  /usr/bin/python3 -I - "$PIN" "$root" <<'PY'
+import json, os, re, stat, sys
+pin_path, cache_root = sys.argv[1], sys.argv[2]
 try:
-    value = json.load(open(sys.argv[2], encoding="utf-8")).get(sys.argv[1])
-    if value is not None:
-        print(value)
+    with open(pin_path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    if not isinstance(data, dict):
+        data = {}
 except (OSError, ValueError):
-    pass
+    data = {}
+fields = []
+for k in ("sha256", "asset", "r2_bucket", "r2_key"):
+    val = "" if data.get(k) is None else str(data.get(k))
+    fields.append(val.replace("\r", "").replace("\n", ""))
+sha, asset = fields[0], fields[1]
+verified = "0"
+if (
+    cache_root
+    and re.fullmatch(r"[0-9a-f]{64}", sha)
+    and asset
+    and "/" not in asset
+    and asset not in (".", "..")
+):
+    dest = os.path.join(cache_root, sha, asset)
+    stamp = dest + ".verified"
+    try:
+        st = os.lstat(dest)
+        if stat.S_ISREG(st.st_mode):
+            with open(stamp, encoding="utf-8") as sfh:
+                expected = f"{sha} {st.st_size} {st.st_mtime_ns}"
+                if sfh.read().strip() == expected:
+                    verified = "1"
+    except OSError:
+        pass
+for v in (*fields, verified):
+    print(v)
+PY
+)"
+{
+  IFS= read -r sha || true
+  IFS= read -r asset || true
+  IFS= read -r r2_bucket || true
+  IFS= read -r r2_key || true
+  IFS= read -r cache_verified || true
+} < <(printf '%s\n' "$pin_probe")
+
+[[ "$sha" =~ ^[0-9a-f]{64}$ && -n "$asset" ]] || { echo "error: pin $PIN lacks a sha256 or asset" >&2; exit 1; }
+[[ -n "$root" ]] || root="$("$SCRIPT_DIR/cef-cache-root.sh")/remote-browser-host"
+
+dest="$root/$sha/$asset"
+sha_of() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    sha256sum "$1" | awk '{print $1}'
+  fi
+}
+
+write_verified_stamp() {
+  /usr/bin/python3 -I - "$dest" "$sha" <<'PY' 2>/dev/null || true
+import os, stat, sys
+dest, sha = sys.argv[1], sys.argv[2]
+st = os.lstat(dest)
+if not stat.S_ISREG(st.st_mode):
+    sys.exit(0)
+stamp = dest + ".verified"
+tmp = f"{stamp}.tmp.{os.getpid()}"
+with open(tmp, "w", encoding="utf-8") as fh:
+    fh.write(f"{sha} {st.st_size} {st.st_mtime_ns}\n")
+os.replace(tmp, stamp)
 PY
 }
-sha="$(field sha256)"; asset="$(field asset)"
-r2_bucket="$(field r2_bucket)"; r2_key="$(field r2_key)"
-[[ "$sha" =~ ^[0-9a-f]{64}$ && -n "$asset" ]] || { echo "error: pin $PIN lacks a sha256 or asset" >&2; exit 1; }
 
-root="${CMUX_NEXT_RB_HOST_CACHE_DIR:-$("$SCRIPT_DIR/cef-cache-root.sh")/remote-browser-host}"
-dest="$root/$sha/$asset"
-sha_of() { shasum -a 256 "$1" | awk '{print $1}'; }
+if [[ "$cache_verified" == "1" ]]; then
+  echo "$dest"
+  exit 0
+fi
 
-if [[ -f "$dest" ]]; then
-  if [[ "$(sha_of "$dest")" == "$sha" ]]; then
+if [[ -e "$dest" || -L "$dest" ]]; then
+  if [[ -f "$dest" && ! -L "$dest" ]] && [[ "$(sha_of "$dest")" == "$sha" ]]; then
+    write_verified_stamp
     echo "$dest"
     exit 0
   fi
   echo "warning: cached $dest is damaged; fetching it again" >&2
-  rm -f "$dest"
+  rm -f "$dest" "$dest.verified"
 fi
 
 mkdir -p "$root/$sha"
@@ -172,5 +243,6 @@ fetch_r2() {
 fetch_store || fetch_r2 || unavailable "no source had $asset sha256:$sha (tailnet controller or CMUX_CEF_R2_* read credentials)"
 chmod 755 "$out"
 mv -f "$out" "$dest"
+write_verified_stamp
 echo "==> remote browser host ready at $dest" >&2
 echo "$dest"

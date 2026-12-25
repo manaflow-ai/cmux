@@ -18,6 +18,7 @@ import type { Translate } from "../i18n";
 import { backgroundReactionLook, reactsOnCall } from "./backgroundReaction.experiment";
 import { backgroundTurnLook, backgroundTurnsInline } from "./backgroundTurnLook.experiment";
 import { isQuietThought, isThought } from "./thoughts";
+import { isVisiblyEmptyMessage } from "./visibleMessage";
 
 /// The line of one background turn (direct.ts makes it at the turn's started record). Its rows are
 /// the rows an event between its started and ended record made (`inBackground`).
@@ -100,8 +101,24 @@ export function saysNothing(reply: string): boolean {
 /// (bgDoneNotice.ts), which acpmux prompts itself and so never brackets.
 export function isQuietReply(reply: string): boolean {
   const text = reply.trim();
-  const lines = text.split("\n").filter((line) => line.trim()).length;
-  return lines <= 1 && Array.from(text).length <= QUIET_LINE && !text.includes("?") && !text.includes("://");
+  const len = text.length;
+  if (len === 0) return true;
+  if (len > QUIET_LINE * 2 || text.includes("?") || text.includes("://")) return false;
+  // `text` is trimmed, so any newline means both the first line and the last line are non-empty,
+  // hence at least 2 non-empty lines.
+  if (text.includes("\n")) return false;
+  if (len <= QUIET_LINE) return true;
+  let codePoints = 0;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+    }
+    codePoints += 1;
+    if (codePoints > QUIET_LINE) return false;
+  }
+  return true;
 }
 /// acpmux's `SHORT_LINE`: the longest reply, in characters, that still reads as one short line.
 const QUIET_LINE = 160;
@@ -227,6 +244,13 @@ const inlineWork = (row: AcpmuxRow): "thought" | "call" | undefined => {
 /// content and its quiet reply hidden (backgroundTurnInline.test.ts), and one that only replied
 /// still draws nothing but its line. `folded` itself when nothing changes (no allocation on the
 /// common path).
+const CHANGING_TOOL_KINDS = new Set(["edit", "delete", "move"]);
+
+function hasChangingTool(row: AcpmuxRow): boolean {
+  if (row.kind !== "activity" || !row.items) return false;
+  return row.items.some((item) => item.tool?.kind !== undefined && CHANGING_TOOL_KINDS.has(item.tool.kind));
+}
+
 export function foldedWithoutWork(
   rows: readonly AcpmuxRow[],
   start: number,
@@ -234,22 +258,44 @@ export function foldedWithoutWork(
   folded: ReadonlySet<string>,
 ): ReadonlySet<string> {
   if (folded.size === 0 || !backgroundTurnsInline(experimentArm(backgroundTurnLook))) return folded;
-  // Per ended turn whose line this stretch holds (a running turn's reply still waits for acpmux's
-  // word on whether it is quiet; a turn whose line is elsewhere keeps the line's disclosure): the
-  // most its rows draw inline, a call outranking a thought.
+  // Per ended turn whose line this stretch holds: the most its rows draw inline, a call outranking
+  // a thought. Per running turn whose line this stretch holds: once it has already produced
+  // anything that can never end as `quiet: true` on the server (joined reply text crossing the
+  // quiet threshold, or a file-changing tool call), reveal its replies immediately rather than
+  // hiding them behind a running bracket that may stay open for hours.
   let work: Map<string, "thought" | "call" | undefined> | undefined;
+  let running: Map<string, { text: string; loud: boolean }> | undefined;
   for (let at = start; at < end; at += 1) {
     const row = rows[at]!;
-    if (row.kind === BACKGROUND_TURN && row.background && !row.background.running && folded.has(row.background.id))
-      (work ??= new Map()).set(row.background.id, undefined);
+    if (row.kind === BACKGROUND_TURN && row.background && folded.has(row.background.id)) {
+      if (row.background.running) (running ??= new Map()).set(row.background.id, { text: "", loud: false });
+      else (work ??= new Map()).set(row.background.id, undefined);
+      continue;
+    }
     const id = row.inBackground;
-    if (id === undefined || !work?.has(id) || work.get(id) === "call") continue;
+    if (id === undefined) continue;
+    const live = running?.get(id);
+    if (live && !live.loud) {
+      if (row.kind === "assistant" && !isVisiblyEmptyMessage(row)) {
+        live.text += row.text ?? "";
+        if (!isQuietReply(live.text)) live.loud = true;
+      } else if (hasChangingTool(row)) {
+        live.loud = true;
+      }
+      continue;
+    }
+    if (!work?.has(id) || work.get(id) === "call") continue;
     const drawn = inlineWork(row);
     if (drawn) work.set(id, drawn);
   }
   let out: Set<string> | undefined;
   for (const [id, drawn] of work ?? []) {
     if (drawn !== "thought") continue;
+    out ??= new Set(folded);
+    out.delete(id);
+  }
+  for (const [id, state] of running ?? []) {
+    if (!state.loud) continue;
     out ??= new Set(folded);
     out.delete(id);
   }

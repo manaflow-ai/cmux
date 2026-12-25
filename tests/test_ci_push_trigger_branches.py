@@ -12,11 +12,18 @@ filter or a catch-all pattern fails here unless ARBITRARY_BRANCH_PUSH says why.
 
 from __future__ import annotations
 
+import functools
 import re
 import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -94,10 +101,11 @@ def push_matches(push: dict, branch: str) -> bool:
     return matched
 
 
+@functools.lru_cache(maxsize=1)
 def push_triggers() -> dict[str, dict]:
     found = {}
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        doc = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
         on = doc.get("on", doc.get(True))
         if isinstance(on, str):
             on = {on: None}

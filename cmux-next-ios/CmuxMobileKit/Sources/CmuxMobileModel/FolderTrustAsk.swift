@@ -1,8 +1,8 @@
 import Foundation
 
 /// The Mac's folder trust question for a chat start it refused (acpmux `trust.pending` or
-/// `trust.untrusted` on `session/new`: New Task, New Agent Chat With…, a new chat tab on an older
-/// Mac). The phone asks it, as the Mac's pane does, and the start goes on with Trust Folder (T45,
+/// `trust.untrusted` on `session/new`: New Task, a started chat's pick of another agent, a new chat
+/// tab on an older Mac). The phone asks it, as the Mac's pane does, and the start goes on with Trust Folder (T45,
 /// Aziz: "Everything should be allowed by default"; the person's own answer, never the phone's).
 public struct FolderTrustAsk: Hashable, Sendable {
     /// The Mac whose acpmux refused the start.

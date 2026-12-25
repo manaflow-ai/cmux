@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 import CmuxNextDesign
 
 /// The first-keystroke probe of the launch harness (scripts/measure/launch-ready.sh `type=1`, which sets

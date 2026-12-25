@@ -5,7 +5,7 @@
 //! Code harnesses take preset args", so every compactor session failed to
 //! start (cmux-lawrence-2 preflight, 2026-10-06).
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};

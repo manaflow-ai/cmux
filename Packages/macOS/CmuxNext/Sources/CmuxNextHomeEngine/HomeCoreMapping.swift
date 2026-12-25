@@ -2,6 +2,7 @@ import CmuxAgentQuestion
 public import CmuxHomeCore
 public import CmuxNextDaemon
 import Foundation
+import CmuxNextCompat
 
 /// The local conversation owner's wire types (CmuxNextDaemon) as the shared
 /// Home core's types (CmuxHomeCore, plans/cmux-next/home-mac.md). Pure; the
@@ -56,7 +57,7 @@ public nonisolated enum HomeCoreMapping {
         }
         struct Reply: Decodable { let message: HomeCoreMapping.MessageRow }
         return HomeCoreMapping.mappingRule("message", Request(message: message, identity: identity.map(HomeCoreMapping.Identity.init)),
-                                            fallback: Reply?.none)?.message.message
+                                            fallback: Reply?.none)?.message.mapped(from: message)
             ?? HomeCoreMapping.plainMessage(message, identity: identity)
     }
 
@@ -65,7 +66,7 @@ public nonisolated enum HomeCoreMapping {
         struct Request: Encodable { let summary: CmuxNextDaemon.ConversationSummary; let chiefName: String }
         struct Reply: Decodable { let summary: HomeCoreMapping.SummaryRow }
         return HomeCoreMapping.mappingRule("summary", Request(summary: summary, chiefName: HomeStrings.chiefName),
-                                            fallback: Reply?.none)?.summary.summary
+                                            fallback: Reply?.none)?.summary.mapped(from: summary)
             ?? HomeCoreMapping.plainSummary(summary, owner: summary.owner == "cloud" ? .cloud : .local)
     }
 
@@ -118,7 +119,7 @@ public nonisolated enum HomeCoreMapping {
             return (conversation.rawValue, .removeReaction(messageID: message.rawValue, partIndex: partIndex, kind: Self.reactionKind(reaction)))
         case .answerQuestion(let message, let conversation, let partIndex, let answer):
             guard let data = try? answer.conversationAnswer.data(),
-                  let value = try? JSONDecoder().decode(JSONValue.self, from: data) else { return nil }
+                  let value = try? JSONCoders.decode(JSONValue.self, from: data) else { return nil }
             return (conversation.rawValue, .answerQuestion(messageID: message.rawValue, partIndex: partIndex, answer: value))
         case .updateThread(let conversation, let root, let title, let status, let owner):
             return (conversation.rawValue, .updateThread(root: root.rawValue, title: title, status: status?.rawValue, owner: owner))

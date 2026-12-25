@@ -68,12 +68,13 @@ import Testing
     }
 }
 
-/// A started tab whose page is off screen (a warm tab other than the active
-/// one) shows the Mac's screen text once it is newer than its snapshot.
+/// A started tab whose page is off screen (a warm tab other than the active one) keeps its
+/// snapshot, the page as this phone drew it, when the Mac's screen text is newer: the text is
+/// the Mac's rows in one colour at the Mac's width, not the tab as it would open.
 @Suite struct TerminalCardFresherTextTests {
-    @Test func newerScreenTextBeatsAnOlderSnapshotOfAStartedTab() {
+    @Test func aStartedTabsSnapshotStaysOverNewerScreenText() {
         #expect(TerminalCardContent.choose(sessionStarted: true, connecting: false, hasSnapshot: true,
-                                           screenText: "$ seq 200\n200", screenTextIsNewer: true) == .screenText)
+                                           screenText: "$ seq 200\n200", screenTextIsNewer: true) == .snapshot)
         #expect(TerminalCardContent.choose(sessionStarted: true, connecting: false, hasSnapshot: true,
                                            screenText: "$ seq 200\n200", screenTextIsNewer: false) == .snapshot)
         // Connecting still wins, and blank text is not content.

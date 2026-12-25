@@ -39,7 +39,7 @@ public nonisolated struct URLSessionHangReportTransport: HangReportTransport {
     }
 
     /// Posts one body; see ``HangReportTransportResult``.
-    public func send(_ body: Data) async -> HangReportTransportResult {
+    @concurrent public func send(_ body: Data) async -> HangReportTransportResult {
         guard let endpoint else { return .refused(status: 0) }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"

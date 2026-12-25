@@ -71,8 +71,14 @@ def call_args(text: str, open_paren: int) -> str:
     return text[open_paren + 1:]
 
 
+_CALL_NEEDLES = ("cmux_egress::", "::egress::")
+_CALL_NEEDLES_B = (b"cmux_egress::", b"::egress::")
+
+
 def sites_in(text: str, rel: str) -> list[str]:
     """The site names one file's gate calls pass (test modules and comments left out)."""
+    if not any(n in text for n in _CALL_NEEDLES):
+        return []
     code = clean(text, Path(rel).suffix)
     out = []
     for m in CALL.finditer(code):
@@ -84,7 +90,8 @@ def sites_in(text: str, rel: str) -> list[str]:
 
 def scan(root: Path = ROOT) -> dict[str, list[str]]:
     """{site: [files]} for every gate site in NEXT's Rust source."""
-    p = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *SCAN["include"]], capture_output=True)
+    p = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *SCAN["include"]],
+                       capture_output=True, timeout=60)
     if p.returncode != 0:
         raise RuntimeError(p.stderr.decode(errors="replace"))
     found: dict[str, list[str]] = {}
@@ -94,7 +101,10 @@ def scan(root: Path = ROOT) -> dict[str, list[str]]:
         path = root / rel
         if path.is_symlink() or not path.is_file():
             continue
-        for site in sites_in(path.read_text(encoding="utf-8", errors="replace"), rel):
+        raw = path.read_bytes()
+        if not any(n in raw for n in _CALL_NEEDLES_B):
+            continue
+        for site in sites_in(raw.decode("utf-8", errors="replace"), rel):
             found.setdefault(site, [])
             if rel not in found[site]:
                 found[site].append(rel)

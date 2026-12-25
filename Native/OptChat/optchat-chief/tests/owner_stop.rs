@@ -2,7 +2,7 @@
 //! (and so to no bridge), however it ends. The owner pressed stop and
 //! already knows (Lawrence 2026-10-19).
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::sync::mpsc::channel;

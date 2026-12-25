@@ -201,6 +201,7 @@ pub fn call(request: &Value) -> Result<Value, String> {
         "agentWeb" => optional_link(agent_web(&url()?)),
         "agentWebSession" => optional_text(agent_web_session(&url()?)),
         "agentReference" => optional_text(agent_reference(&url()?, &scheme()?)),
+        "artifactLink" => optional_text(artifact_link(&url()?, &scheme()?)),
         "opensAgentChat" => Value::Bool(opens_agent_chat(&url()?, &scheme()?)),
         "settingsPath" => optional_text(settings_path(&url()?, &scheme()?)),
         "settingsRoute" => optional_text(settings_route(&url()?, &scheme()?)),

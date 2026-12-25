@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 public import CmuxNextAgentPane
 public import CmuxNextCloud
 import CmuxNextCompat
@@ -46,7 +46,7 @@ extension SettingsModels: PageProvider {
                             agentKeys: TeamAgentKeys, policy: TeamModelsPolicy, cloudClaudeApproval: CloudClaudeApproval,
                             openSignInPage: @escaping @MainActor (URL, String) async -> Bool,
                             openClaudeCallback: CloudClaudeMachine.CallbackOpener? = nil,
-                            closeSignInPage: @escaping @MainActor (String) -> Void) -> SettingsModels {
+                            closeSignInPage: @escaping @MainActor (String) -> Void, personOnlyMessage: @escaping @MainActor () -> String = { "Only you can start this, with a click or key in the page." }) -> SettingsModels {
         let models = SettingsModels(
             environment: environment, keys: KeychainModelKeyStore(environment: environment),
             openURL: { _ in },
@@ -59,7 +59,7 @@ extension SettingsModels: PageProvider {
             writeSpreadSetting: { on in
                 let value: JSONValue? = on == ModelsSettings.spreadUsageDefault ? nil : .bool(on)
                 try await settings.setSetting(at: ModelsSettings.spreadUsagePath, to: value, by: .user)
-            }, cloudClaudeApproval: cloudClaudeApproval)
+            }, cloudClaudeApproval: cloudClaudeApproval, personOnlyMessage: personOnlyMessage)
         models.presentSignInPage = openSignInPage
         models.presentClaudeCallback = openClaudeCallback
         models.dismissSignInPage = closeSignInPage

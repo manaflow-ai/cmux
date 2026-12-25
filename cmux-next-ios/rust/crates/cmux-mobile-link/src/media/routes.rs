@@ -409,6 +409,7 @@ mod tests {
             packets_sent: 0,
             nacks_received: 0,
             frames_refused: 0,
+            keyframes: crate::media::KeyframeStats::default(),
             feedback_wait_us: wait_us,
         }
     }

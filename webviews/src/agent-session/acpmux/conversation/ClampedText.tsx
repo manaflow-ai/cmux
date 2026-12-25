@@ -3,6 +3,7 @@
 // message (InboxNoticeCard.tsx). The cut is measured where the text wraps (lineCut.ts), never in
 // the middle of a line, a chip or a code block, and again whenever the pane's width changes it.
 // The caller owns whether it is open, so a virtualized row keeps it.
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n";
 import { ExpandRow } from "./ExpandRow";
@@ -38,11 +39,8 @@ export function ClampedText({
     measure();
     // The pane's width decides the wrap and therefore the safe cut.
     const node = ref.current;
-    if (!node || typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    observer.observe(node.firstElementChild ?? node);
-    return () => observer.disconnect();
+    if (!node) return;
+    return observeElementsResize([node, node.firstElementChild], measure);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- measure reads only the node
   }, [watch, lines]);
   const cut = !expanded && cutAt !== undefined;

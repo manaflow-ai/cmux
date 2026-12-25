@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
+import CmuxNextTestSupport
 import Testing
 
 /// `app.surfaces` faulted `blank pane` for Home's pane on every check (air-blue, DEV build of
@@ -7,7 +8,7 @@ import Testing
 /// own; its content is the dock view. Home is now judged by whether that dock view is drawn in the
 /// pane's window, so a shown Home is not blank and a Home whose dock view is missing, hidden or in
 /// another window still is. Every other pane keeps its checks, and each blank names its reason.
-@MainActor @Suite struct HomeDockBlankPaneTests {
+@MainActor @Suite(.closesItsWindows) struct HomeDockBlankPaneTests {
     /// A visible pane showing its selected tab, installed and in its window, with no terminal or page.
     func status(homeDockShown: Bool? = nil, installed: Bool = true, foreignPages: Int = 0) -> PaneSurfaceStatus {
         PaneSurfaceStatus(paneKey: "p", isVisible: true, presence: "visible", selectedTab: "t", shownTab: "t", kind: "page",

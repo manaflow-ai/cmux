@@ -320,12 +320,12 @@ impl Hub {
         }
         let (profile, defaults) = {
             let cfg = self.config.read().await;
-            match super::resolve::session_profile(&cfg, &m.harness, &m.cwd, m.remote_origin) {
+            match super::resolve::session_profile_for_meta(&cfg, &m) {
                 Ok(profile) => (profile, cfg.defaults_for(&m.harness)),
                 Err(_) => return false,
             }
         };
-        let Ok(profile) = self.spawn_profile_for(&m, &profile, &defaults.env).await else {
+        let Ok(profile) = self.read_profile_for(&m, &profile, &defaults.env).await else {
             return false;
         };
         // Claude Code alone reads `--strict-mcp-config` (`hub/tools.rs`).

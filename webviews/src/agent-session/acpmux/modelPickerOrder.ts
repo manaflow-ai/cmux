@@ -96,22 +96,35 @@ export function orderTabs<T extends { key: string; starred?: boolean }>(
   tabs: readonly T[],
   order: readonly string[],
 ): T[] {
-  if (order.length === 0) return [...tabs];
-  const rank = new Map(order.map((key, index) => [key, index]));
-  const starred = tabs.filter((tab) => tab.starred);
-  const named = tabs
-    .filter((tab) => !tab.starred && rank.has(tab.key))
-    .sort((a, b) => rank.get(a.key)! - rank.get(b.key)!);
-  const rest = tabs.filter((tab) => !tab.starred && !rank.has(tab.key));
-  return [...starred, ...named, ...rest];
+  if (order.length === 0) return tabs.slice();
+  const rank = new Map<string, number>();
+  for (let i = 0; i < order.length; i += 1) rank.set(order[i]!, i);
+  const starred: T[] = [];
+  const named: T[] = [];
+  const rest: T[] = [];
+  for (let i = 0; i < tabs.length; i += 1) {
+    const tab = tabs[i]!;
+    if (tab.starred) starred.push(tab);
+    else if (rank.has(tab.key)) named.push(tab);
+    else rest.push(tab);
+  }
+  if (named.length > 1) named.sort((a, b) => rank.get(a.key)! - rank.get(b.key)!);
+  const out = starred;
+  for (let i = 0; i < named.length; i += 1) out.push(named[i]!);
+  for (let i = 0; i < rest.length; i += 1) out.push(rest[i]!);
+  return out;
 }
 
 /** The order after a drag moved the tab `key` to `to` among the movable tabs `keys` (Starred never
  *  among them), kept whole so a tab added later lands after them. */
 export function movedOrder(keys: readonly string[], key: string, to: number): string[] {
   const from = keys.indexOf(key);
-  if (from < 0) return [...keys];
-  const next = keys.filter((item) => item !== key);
+  if (from < 0) return keys.slice();
+  const next: string[] = [];
+  for (let i = 0; i < keys.length; i += 1) {
+    const item = keys[i]!;
+    if (item !== key) next.push(item);
+  }
   next.splice(Math.max(0, Math.min(to, next.length)), 0, key);
   return next;
 }
@@ -123,7 +136,16 @@ export function movedOrder(keys: readonly string[], key: string, to: number): st
 export function droppedOrder(saved: readonly string[], shown: readonly string[], key: string, to: number): string[] {
   const visible = new Set(shown);
   const next = movedOrder(shown, key, to);
-  const base = [...saved, ...shown.filter((item) => !saved.includes(item))];
+  const savedSet = new Set(saved);
+  const out: string[] = [];
   let at = 0;
-  return base.map((item) => (visible.has(item) ? next[at++]! : item));
+  for (let i = 0; i < saved.length; i += 1) {
+    const item = saved[i]!;
+    out.push(visible.has(item) ? next[at++]! : item);
+  }
+  for (let i = 0; i < shown.length; i += 1) {
+    const item = shown[i]!;
+    if (!savedSet.has(item)) out.push(next[at++]!);
+  }
+  return out;
 }

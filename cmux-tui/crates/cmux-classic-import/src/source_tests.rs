@@ -247,6 +247,8 @@ fn classic_runs_while_its_sentinel_is_there_and_it_saved_lately() {
     )
     .unwrap();
     assert!(!probe.is_running(&source, 100_000.0));
+    // A dead pid within the quiet window is a crash too: the pid decides, not the save time.
+    assert!(!probe.is_running(&source, 1010.0));
     assert_eq!(RunningProbe::sentinel_pid("pid=55424\n"), Some(55424));
     assert_eq!(RunningProbe::sentinel_pid("pid=1"), None);
     assert_eq!(RunningProbe::sentinel_pid("{}"), None);
@@ -254,4 +256,32 @@ fn classic_runs_while_its_sentinel_is_there_and_it_saved_lately() {
     assert_eq!(RunningProbe::default_state_root(home, None), home.join(".local/state/cmux"));
     assert_eq!(RunningProbe::default_state_root(home, Some(" ~/st ")), home.join("st/cmux"));
     assert_eq!(RunningProbe::default_state_root(home, Some("/x")), PathBuf::from("/x/cmux"));
+}
+
+/// A crash or a kill during an update leaves classic's sentinel; its pid later names an unrelated process (or
+/// this app after the update relaunch). Taking that for classic skipped the migration on every launch.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_reused_pid_is_not_classic() {
+    let root = tempfile::tempdir().unwrap();
+    let probe = RunningProbe { state_root: root.path().to_path_buf() };
+    let source = Source {
+        path: "/s".into(),
+        bundle_id: "com.cmuxterm.app".into(),
+        size: 1,
+        modified_at: 1000.0,
+        created_at: None,
+    };
+    let sentinel = root.path().join("lifecycle/com.cmuxterm.app/running.sentinel");
+    std::fs::create_dir_all(sentinel.parent().unwrap()).unwrap();
+    // This live process names the pid, but the sentinel was written long before it started.
+    std::fs::write(&sentinel, format!("pid={}\n", std::process::id())).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&sentinel)
+        .unwrap()
+        .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1_000))
+        .unwrap();
+    assert!(!probe.is_running(&source, 1010.0));
+    assert!(!probe.is_running(&source, 100_000.0));
 }

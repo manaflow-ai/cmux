@@ -1,4 +1,5 @@
 @testable import CmuxNextAgentPane
+@testable import CmuxNextApp
 @testable import CmuxNextNowPlaying
 import CmuxNextSettings
 import CmuxNextSidebar
@@ -46,7 +47,7 @@ import UniformTypeIdentifiers
         #expect(player.perform(.playPause) && player.perform(.seek(3)))
         #expect(got == [.playPause, .seek(3)])
         #expect(NewTabNowPlaying.sidebarCommand(.seek(3)) == .seek(3) && NewTabNowPlaying.sidebarCommand(.next) == .next)
-        for item: AgentPaneNowPlaying.Command in [.open, .show(false), .show(true), .settings] {
+        for item: NewTabNowPlayingCommand in [.open, .show(false), .show(true), .settings] {
             #expect(NewTabNowPlaying.sidebarCommand(item) == nil, "\(item) reached the source as a transport control")
         }
     }
@@ -80,7 +81,7 @@ import UniformTypeIdentifiers
                                                       openApp: { opened.append($0) })
         let source = FakeSource()
         source.nowPlaying = Self.shown()
-        for command: AgentPaneNowPlaying.Command in [.playPause, .next, .previous, .open, .show(false), .show(true), .settings] {
+        for command: NewTabNowPlayingCommand in [.playPause, .next, .previous, .open, .show(false), .show(true), .settings] {
             NewTabNowPlaying.perform(command, on: source)
         }
         #expect(source.commands == [.playPause, .next, .previous])
@@ -102,7 +103,7 @@ import UniformTypeIdentifiers
         source.nowPlaying = Self.shown()
         let newTab = Flag(false)
         let model = SidebarModel()
-        let feed = model.followNowPlaying(source, enabled: { true }, onNewTab: { newTab.on }, player: player)
+        let feed = model.followNowPlaying(source, enabled: { true }, onNewTab: { newTab.on }, player: .agentPane(player))
         defer { feed.cancel() }
         try await Self.until { model.nowPlaying != nil }
         #expect(model.nowPlaying?.title == "Weightless", "the sidebar card lost the track")
@@ -124,7 +125,7 @@ import UniformTypeIdentifiers
         source.nowPlaying = Self.shown()
         let newTab = Flag(true)
         let model = SidebarModel()
-        let feed = model.followNowPlaying(source, enabled: { false }, onNewTab: { newTab.on }, player: player)
+        let feed = model.followNowPlaying(source, enabled: { false }, onNewTab: { newTab.on }, player: .agentPane(player))
         defer { feed.cancel() }
         try await Self.until { player.track != nil }
         #expect(player.track?.title == "Weightless")
@@ -156,7 +157,7 @@ import UniformTypeIdentifiers
                                       canPrevious: true, canNext: false, labels: labels,
                                       app: SidebarNowPlaying.App(bundleIdentifier: "com.apple.Music", name: "Music"))
         let track = NewTabNowPlaying.track(shown, artwork: "data:image/png;base64,AQID")
-        let event = AgentPageEvent.nowPlaying(track)
+        let event = AgentPageEvent.nowPlaying(NewTabNowPlayingPlayer.agentPaneTrack(track))
         #expect(event.kind == "nowPlaying")
         guard case .object(let json) = event.value else { Issue.record("not an object: \(event.value)"); return }
         #expect(json["title"] == .string("Weightless") && json["artist"] == .string("Marconi Union"))
@@ -167,7 +168,7 @@ import UniformTypeIdentifiers
         #expect(json["source"] == .string("Music"), "the page cannot name the app for Open in")
         var own = shown
         own.app = nil
-        guard case .object(let ownJSON) = AgentPageEvent.nowPlaying(NewTabNowPlaying.track(own, artwork: nil)).value else { return }
+        guard case .object(let ownJSON) = AgentPageEvent.nowPlaying(NewTabNowPlayingPlayer.agentPaneTrack(NewTabNowPlaying.track(own, artwork: nil))).value else { return }
         #expect(ownJSON["source"] == nil, "cmux's own player named an app")
         #expect(json["labels"] == .object(["play": .string("Play"), "pause": .string("Pause"),
                                            "previous": .string("Previous Track"), "next": .string("Next Track")]))

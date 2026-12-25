@@ -1,3 +1,4 @@
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { lazyChunk } from "../../../lazyChunk";
 import bundled from "./cmuxIcons.json";
 import type { IconAccent, IconLayer, IconPack, IconStyle } from "./types";
@@ -17,7 +18,7 @@ export function documentIconFamily(): string | undefined {
 }
 
 const familyListeners = new Set<() => void>();
-let familyObserver: MutationObserver | null = null;
+let stopFamilyObserver: (() => void) | null = null;
 let loadedCustom: IconPack | undefined;
 let customLoad: Promise<IconPack> | undefined;
 
@@ -52,18 +53,17 @@ export const loadCustomIconPack = lazyChunk((): Promise<IconPack> => {
 /// one observer serves every subscriber.
 export function subscribeIconFamily(listener: () => void): () => void {
   familyListeners.add(listener);
-  if (!familyObserver && typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
-    familyObserver = new MutationObserver(() => {
+  if (!stopFamilyObserver && typeof document !== "undefined") {
+    stopFamilyObserver = observeRootAttributes(document, ["data-icon-family"], () => {
       if (documentIconFamily() === "custom" && !loadedCustom) void loadCustomIconPack();
       notifyFamilyListeners();
     });
-    familyObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-icon-family"] });
   }
   return () => {
     familyListeners.delete(listener);
     if (familyListeners.size === 0) {
-      familyObserver?.disconnect();
-      familyObserver = null;
+      stopFamilyObserver?.();
+      stopFamilyObserver = null;
     }
   };
 }

@@ -45,7 +45,7 @@ pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).touch()
     def tearDownClass(cls):
         cls.scratch.cleanup()
 
-    def invocation(self, target, host, **overrides):
+    def invocation(self, target, host, *, node_feature=True, **overrides):
         with tempfile.TemporaryDirectory(dir=self.root) as tmp:
             root = Path(tmp)
             source = root / "source"
@@ -54,13 +54,15 @@ pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).touch()
             output.mkdir()
             capture = root / "capture.json"
             env = {key: value for key, value in os.environ.items()
-                   if not key.startswith(("GO", "CC", "CGO", "LIBTAILSCALE", "TARGET", "HOST"))}
+                   if not key.startswith(("GO", "CC", "CGO", "LIBTAILSCALE", "TARGET", "HOST", "CARGO_FEATURE_"))}
             env.update(PATH=f"{self.fake_bin}:{env['PATH']}", CARGO_CFG_UNIX="",
                        OUT_DIR=str(output), LIBTAILSCALE_SRC=str(source),
                        CARGO_CFG_TARGET_ARCH=target.split("-")[0],
                        CARGO_CFG_TARGET_OS="macos" if "apple" in target else "linux",
                        TARGET=target, HOST=host, CAPTURE=str(capture),
                        CARGO_MANIFEST_DIR=str(CRATE))
+            if node_feature:
+                env["CARGO_FEATURE_NODE"] = "1"
             env.update(overrides)
             result = subprocess.run([str(self.executable)], env=env,
                                     capture_output=True, text=True)
@@ -95,6 +97,13 @@ pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).touch()
                                       GOOS="darwin", GOARCH="arm64")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((env["GOOS"], env["GOARCH"]), ("linux", "amd64"))
+
+    def test_lean_build_without_node_feature_skips_go_and_c_build(self):
+        result, env = self.invocation("x86_64-unknown-linux-gnu", "x86_64-unknown-linux-gnu",
+                                      node_feature=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNone(env)
+        self.assertIn("cargo:rerun-if-changed=build.rs", result.stdout)
 
 
 class ShippingFeatureTests(unittest.TestCase):
@@ -218,7 +227,7 @@ class ShippedAcpmuxCarriesItsFeaturesTests(unittest.TestCase):
         for path in scripts:
             lines = path.read_text().splitlines()
             for n, line in enumerate(lines, 1):
-                if not re.search(r"-p acpmux --bin acpmux\b", line):
+                if not re.search(r"-p acpmux(-standalone)? --bin acpmux(-standalone)?\b", line):
                     continue
                 found.add(path.name)
                 text = line + (lines[n] if line.rstrip().endswith("\\") and n < len(lines) else "")

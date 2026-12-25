@@ -37,7 +37,7 @@ public struct NewRowsPill: View {
                     .contentShape(.capsule)
                 }
                 .buttonStyle(.cmuxPressGlass)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .cmuxMobileGlassEffect(.regular.interactive(), in: .capsule)
                 .accessibilityLabel(label(count))
                 .accessibilityIdentifier(identifier)
                 .transition(reduceMotion ? .opacity : .offset(y: -12).combined(with: .opacity))

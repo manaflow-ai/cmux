@@ -2,8 +2,10 @@
 // - Sending while already at the live edge stays pinned as the prompt and streaming reply grow > 64px.
 // - Sending while scrolled up scrolls down to latest cleanly (never leaves a stuck smooth-scroll guard)
 //   and stays pinned as the reply streams; with scrollToBottomOnSend=false it stays parked.
-// - Sending reserves a pure geometric viewport floor under the new prompt (with prior history above
-//   it) that stays rock-steady across scroll up/down, streaming growth, tool folds, and chat switches.
+// - With Settings `agentPane.display.sendScrollsToTop` on, sending reserves a pure geometric viewport floor
+//   under the new prompt (with prior history above it) that stays rock-steady across scroll up/down,
+//   streaming growth, tool folds, and chat switches. Off (the default), no floor: the sent prompt and the
+//   running turn sit at the bottom with earlier chat above them, never at the top of the pane.
 // - End / Cmd+Down on document.body jump to latest, and wheeling down at the bottom re-engages follow.
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
@@ -256,7 +258,57 @@ test("sending while scrolled up scrolls down to latest and stays pinned on strea
   }
 });
 
-test("pure last-turn floor: send reserves viewport room, survives scroll up/down and folds, and leaves unsent chats unpadded", async () => {
+test("sendScrollsToTop off (default): a send while working holds no floor, so the prompt never sits at the top", async () => {
+  const base = turnsOf(12);
+  let rows = turnView(base, new Set());
+  let sends = 0;
+  let working = false;
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+  const rowTop = (id: string) => {
+    const node = dom.window.document.querySelector<HTMLElement>(`[data-row-id="${id}"]`)!;
+    return Number.parseFloat(node.style.top) || 0;
+  };
+  const render = () =>
+    act(async () =>
+      root.render(
+        <VirtualTranscript
+          streams
+          working={working}
+          sessionId="send-top-off"
+          rows={rows}
+          sends={sends}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+  try {
+    setChatDisplay({ [SEND_SCROLLS_TO_TOP_KEY]: false });
+    await render();
+    const beforeHeight = scroller().scrollHeight;
+
+    sends += 1;
+    working = true;
+    rows = turnView([...base, row("user-13", "user", "Short question")], new Set(), { working: true });
+    await render();
+    // The prompt and the live line add their own height, never a viewport of blank room under them.
+    expect(scroller().scrollHeight).toBeLessThan(beforeHeight + 250);
+    expect(scroller().scrollTop).toBe(scrollerEnd(scroller()));
+    // The view's top is earlier chat, not the new prompt: the prompt sits well below the view's top.
+    expect(rowTop("user-13") - scroller().scrollTop).toBeGreaterThan(viewportHeight / 3);
+
+    // Turned on, the same send holds the floor (the opt-in still works).
+    setChatDisplay({ [SEND_SCROLLS_TO_TOP_KEY]: true });
+    await render();
+    expect(scroller().scrollHeight).toBeGreaterThan(beforeHeight + 250);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test("pure last-turn floor (sendScrollsToTop on): send reserves viewport room, survives scroll up/down and folds, and leaves unsent chats unpadded", async () => {
+  setChatDisplay({ [SEND_SCROLLS_TO_TOP_KEY]: true });
   const base = turnsOf(12);
   let sessionId = "send-top-room";
   let rows = turnView(base, new Set());
@@ -338,6 +390,7 @@ test("pure last-turn floor: send reserves viewport room, survives scroll up/down
 });
 
 test("sent turn keeps Thinking connected right under Working for and streaming replies with composited placement", async () => {
+  setChatDisplay({ [SEND_SCROLLS_TO_TOP_KEY]: true });
   const base = turnsOf(12);
   let rows = turnView(base, new Set());
   let sends = 0;
@@ -510,7 +563,8 @@ test("Cmd+Down / End on document.body jump to latest and wheel-down at the botto
     expect(following).toBe(true);
     expect(scroller().scrollTop).toBe(latest);
 
-    // Release follow while staying within REENGAGE_END_THRESHOLD (at bottom), then wheel down with 0 scroll delta.
+    // Release follow just above the end, come back to it, then wheel down with 0 scroll delta: following
+    // resumes only at the end itself (REACHED_END_TOLERANCE).
     await act(async () => {
       scroller().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
       scroller().scrollTop = latest - 6;
@@ -520,8 +574,127 @@ test("Cmd+Down / End on document.body jump to latest and wheel-down at the botto
     await act(async () => {
       scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 20, bubbles: true }));
     });
+    expect(following).toBe(false);
+    await act(async () => {
+      scroller().scrollTop = latest;
+      scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 20, bubbles: true }));
+    });
     expect(following).toBe(true);
   } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test("scrolled up, a scroll to the end the reader did not make never turns following back on", async () => {
+  const rows = turnView(turnsOf(16), new Set());
+  let following = true;
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+  try {
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          streams
+          sessionId="layout-moves-to-end"
+          rows={rows}
+          onFollowingChange={(value) => (following = value)}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+    const latest = scrollerEnd(scroller());
+    await act(async () => {
+      scroller().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
+      scroller().scrollTop = 100;
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+    expect(following).toBe(false);
+    // Layout changes (a row resized above the view, the browser's scroll anchoring) move the offset down
+    // with no wheel or key from the reader, the last of them to the end.
+    for (const top of [300, latest]) {
+      await act(async () => {
+        scroller().scrollTop = top;
+        scroller().dispatchEvent(new dom.window.Event("scroll"));
+      });
+    }
+    expect(following).toBe(false);
+    // The reader's own wheel down at the end does turn it back on.
+    await act(async () => {
+      scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 20, bubbles: true }));
+    });
+    expect(following).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test("scrolled up, the reader's own down input brings following back at the end; a stale one does not", async () => {
+  const rows = turnView(turnsOf(16), new Set());
+  let following = true;
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+  const realNow = performance.now.bind(performance);
+  let skew = 0;
+  performance.now = () => realNow() + skew;
+  const scrollTo = (top: number) =>
+    act(async () => {
+      scroller().scrollTop = top;
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+  const goUp = async () => {
+    await act(async () => {
+      scroller().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
+    });
+    await scrollTo(100);
+    expect(following).toBe(false);
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          streams
+          sessionId="reader-down-allows"
+          rows={rows}
+          onFollowingChange={(value) => (following = value)}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+    const latest = scrollerEnd(scroller());
+
+    // A wheel down that leaves the view above the end, then its scroll reaching the end: following.
+    await goUp();
+    await act(async () => {
+      scroller().scrollTop = latest - 200;
+      scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 120, bubbles: true }));
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+    expect(following).toBe(false);
+    await scrollTo(latest);
+    expect(following).toBe(true);
+
+    // A Space (page down) whose scroll reaches the end: following.
+    await goUp();
+    await act(async () => {
+      scroller().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    });
+    await scrollTo(latest);
+    expect(following).toBe(true);
+
+    // A wheel down, then a scroll to the end well after the reader's input (a layout change): not following.
+    await goUp();
+    await act(async () => {
+      scroller().scrollTop = 400;
+      scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 120, bubbles: true }));
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+    skew += 5_000;
+    await scrollTo(latest);
+    expect(following).toBe(false);
+  } finally {
+    performance.now = realNow;
     await act(async () => root.unmount());
   }
 });

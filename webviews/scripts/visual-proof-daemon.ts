@@ -25,7 +25,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { NO_PLAYWRIGHT_ON_MACS, playwrightRefusedHere } from "../test/support/systemChrome";
-import { defaultSocketPath, defaultStateFilePath, VisualProofDaemon } from "./visual-proof/daemon";
+import {
+  DEFAULT_GALLERY_SHOT_TIMEOUT_MS,
+  DEFAULT_SHOT_TIMEOUT_MS,
+  defaultSocketPath,
+  defaultStateFilePath,
+  VisualProofDaemon,
+} from "./visual-proof/daemon";
 import { diffPngBuffers } from "./visual-proof/invariants";
 import type {
   DaemonStatus,
@@ -781,12 +787,13 @@ export async function runVisualProofCli(
     });
   }
 
+  const defaultShotTimeoutMs = parsed.shot.gallery ? DEFAULT_GALLERY_SHOT_TIMEOUT_MS : DEFAULT_SHOT_TIMEOUT_MS;
   const res = await requestDaemon<VisualProofShotResponse & { error?: string }>(
     parsed.target,
     "POST",
     "/shot",
     parsed.shot,
-    (parsed.shot.timeoutMs ?? 15_000) + 10_000,
+    (parsed.shot.timeoutMs ?? defaultShotTimeoutMs) + 15_000,
   );
   if (res.status !== 200) {
     console.error(`visual-proof shot failed (${res.status}): ${res.data.error ?? JSON.stringify(res.data)}`);

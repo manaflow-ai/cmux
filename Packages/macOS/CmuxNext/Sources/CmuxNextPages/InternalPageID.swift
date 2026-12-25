@@ -21,6 +21,8 @@ package nonisolated struct InternalPageID: RawRepresentable, Hashable, Sendable 
     package static let debugSettings = InternalPageID(rawValue: "debug-settings")
     /// The Automations page (docs/automations-platonic-ideal.md section 8): `automations.show`, the sidebar item.
     package static let automations = InternalPageID(rawValue: "automations")
+    /// An any-content pane: a helper process's window in a pane (Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md).
+    package static let remoteLayer = InternalPageID(rawValue: "remote-layer")
 }
 
 /// Ids of internal page tabs.

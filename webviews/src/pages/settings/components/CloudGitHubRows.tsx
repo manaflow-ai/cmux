@@ -89,14 +89,15 @@ export function CloudGitHubLoginEditor({ value, disabled, labelId }: EditorProps
  */
 export function CloudGitHubLoginRowBody() {
   const store = useStore();
-  const accounts = useSettingsSelector((state) => state.accounts);
+  const hasAccountsSource = useSettingsSelector((state) =>
+    Boolean(state.accounts?.github || Array.isArray(state.accounts?.signInAccounts)),
+  );
   const loginState = useRowState(CLOUD_USE_MY_GITHUB_LOGIN_KEY);
   const signIn = useSettingsSignIn(() => void store.refreshAccounts());
   const localAccount = useLocalGitHubAccountName();
   const running = signIn.running?.family === "github" ? signIn.running : null;
   const managedOff = loginState.managed !== null && loginState.value !== true;
-  const canOfferCliSignIn =
-    !managedOff && Boolean(accounts?.github || Array.isArray(accounts?.signInAccounts)) && !localAccount;
+  const canOfferCliSignIn = !managedOff && hasAccountsSource && !localAccount;
 
   if (!canOfferCliSignIn && !running) return null;
 

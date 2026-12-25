@@ -29,7 +29,7 @@ let gatewayOutage = "(turn failed on claude: API Error: 503 no non-exhausted cla
         #expect(failure.reply.isEmpty)
         #expect(failure.detail.hasPrefix("API Error: 503"))
         #expect(failure.detail.contains("100.89.225.106:31415"))
-        for shown in [failure.displayText, failure.toastTitle, failure.modelStatus ?? ""] {
+        for shown in [failure.displayText, failure.modelStatus ?? ""] {
             #expect(!shown.contains("100.89"))
             #expect(!shown.contains("31415"))
             #expect(!shown.lowercased().contains("inference"))
@@ -244,9 +244,17 @@ final class ScriptedChiefMac: @unchecked Sendable {
         #expect(session.engineReport?.engine.model == "opus")
         // use() reads once on its own; the watch read three times.
         #expect(mac.engineReads >= 3)
-        #expect(ChiefSession.retryDelay(attempt: 0) == .seconds(2))
-        #expect(ChiefSession.retryDelay(attempt: 3) == .seconds(16))
-        #expect(ChiefSession.retryDelay(attempt: 9) == .seconds(30))
+    }
+
+    @Test func engineAndCloudShareBackoffAfterTheCloudFirstRetry() {
+        // The same wait sequence as send_outbox_tests.rs, with a 1 s head start for a socket.
+        let attempts = [Int.min, -1, 0, 1, 2, 3, 4, 5, 6, Int.max]
+        let engineSeconds = [2, 2, 2, 4, 8, 16, 30, 30, 30, 30]
+        let cloudSeconds = [1, 1, 1, 2, 4, 8, 16, 30, 30, 30]
+        for (index, attempt) in attempts.enumerated() {
+            #expect(ChiefSession.retryDelay(attempt: attempt) == .seconds(engineSeconds[index]))
+            #expect(ChiefCloudBackend.Core.retryDelay(attempt: attempt) == .seconds(cloudSeconds[index]))
+        }
     }
 
     @Test func watchingStopsOnARefusal() async throws {
@@ -268,8 +276,9 @@ final class ScriptedChiefMac: @unchecked Sendable {
         session.retryFailedTurn()
         #expect(session.store.messages.allSatisfy { $0.senderID != session.store.meID })
         #expect(mac.daemon.ops.allSatisfy { $0["kind"] as? String != "message.send" })
-        // Nothing to send again: no Try Again is offered (its toast would go and send nothing).
+        // Nothing to send again: no Try Again is offered (its button would go and send nothing).
         #expect(session.failedTurnToRetry == nil)
+        #expect(session.store.messageAction == nil)
     }
 
     @Test(arguments: ["text", "photo", "photo-only", "file", "file-only"])
@@ -292,15 +301,18 @@ final class ScriptedChiefMac: @unchecked Sendable {
         let shown = try #require(session.store.messages.last)
         #expect(!shown.text.contains("31415"))
         guard let failed = session.failedTurnToRetry else {
-            Issue.record("expected Try Again in the toast")
+            Issue.record("expected Try Again under the failed reply")
             return
         }
         #expect(failed.failure.kind == .modelBusy)
-        // A failed turn is the app's toast, never a bar over the conversation.
+        // A failed turn is Try Again under its reply in the transcript, never a bar or a toast.
         #expect(session.barItem == nil)
+        #expect(session.store.messageAction == ConversationMessageAction(messageID: failed.id, title: "Try Again"))
 
-        session.retryFailedTurn()
-        session.retryFailedTurn() // A second tap must not send another copy.
+        // The transcript's button runs Try Again.
+        session.store.performMessageAction(messageID: failed.id)
+        session.store.performMessageAction(messageID: failed.id) // A second tap must not send another copy.
+        #expect(session.store.messageAction == nil)
         try await waitUntil("Try Again to resend") { mac.daemon.ops.filter({ $0["kind"] as? String == "message.send" }).count >= 2 }
         let sends = mac.daemon.ops.filter { $0["kind"] as? String == "message.send" }
         #expect(sends.count == 2)
@@ -315,12 +327,12 @@ final class ScriptedChiefMac: @unchecked Sendable {
             if kind.hasPrefix("photo") { #expect(attachment["mime_type"] as? String == "image/png") }
             if kind.hasPrefix("file") { #expect(attachment["name"] as? String == "table.csv") }
         }
-        // Once tried again, the toast no longer offers it.
+        // Once tried again, the button no longer offers it.
         if session.failedTurnToRetry != nil { Issue.record("Try Again offered twice") }
     }
 
     /// A reader far up a long history holds a window away from the newest messages: the failed
-    /// turn is not in it. The toast still offers Try Again (it follows the newest message in
+    /// turn is not in it. The reply still offers Try Again (it follows the newest message in
     /// memory), and the tap looked the turn up in the window and sent nothing.
     @Test func tryAgainWorksWithTheWindowAwayFromTheNewestMessages() async throws {
         let mac = ScriptedChiefMac([(true, ScriptedChiefMac.report)])
@@ -336,7 +348,7 @@ final class ScriptedChiefMac: @unchecked Sendable {
         #expect(session.store.trimNewer(keepingOldest: 1))
         #expect(!session.store.isAtNewest)
         guard session.failedTurnToRetry != nil else {
-            Issue.record("expected Try Again in the toast")
+            Issue.record("expected Try Again under the failed reply")
             return
         }
         session.retryFailedTurn()
@@ -348,7 +360,7 @@ final class ScriptedChiefMac: @unchecked Sendable {
 
 /// Chief's turn can fail before the Mac acknowledges the message it answered (a model that can't be
 /// reached fails at once): the message has no seq yet, so there is nothing to send again. Once the
-/// ack gives it one, Try Again is offered (the failure toast reads this observed value).
+/// ack gives it one, Try Again is offered (the button under the failed reply follows this observed value).
 @Suite @MainActor struct ChiefFailedTurnBeforeAckTests {
     @Test(.timeLimit(.minutes(1))) func tryAgainIsOfferedOnceTheAnsweredMessageIsAcknowledged() async throws {
         let backend = AckLaterBackend()

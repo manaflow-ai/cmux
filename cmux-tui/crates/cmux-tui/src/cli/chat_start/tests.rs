@@ -274,7 +274,7 @@ fn from_folder_goes_to_the_cloud_start() {
         words(&["--prompt", "go", "--from-folder", "."])
     );
     assert!(TAKES_VALUE.contains(&"--from-folder"));
-    assert!(USAGE.contains("--from-folder DIR"));
+    assert!(USAGE.get().contains("--from-folder DIR"));
     assert!(parse(&words(&["--from-folder", "a", "--from-folder", "b", "go"]), None).is_err());
 }
 
@@ -328,7 +328,7 @@ fn a_cloud_chat_takes_an_environment_and_auto_is_none() {
     let here = start(&["--environment", "env_1", "go"]);
     assert!(in_environment(&here, Route::Here).is_err());
     assert!(parse(&words(&["--environment", " ", "go"]), None).is_err());
-    assert!(USAGE.contains("--environment ENV"));
+    assert!(USAGE.get().contains("--environment ENV"));
 }
 
 /// Before, `cmux chat --prompt X --wait` here was refused ("--wait and --timeout wait for a Cloud
@@ -359,7 +359,7 @@ fn a_chat_here_waits_for_its_reply_as_a_cloud_chat_does() {
     let mut expected = words(&["agents", "chat", "new"]);
     expected.extend(new_args(&waits).unwrap());
     assert_eq!(here_words(&[], &waits).unwrap(), expected);
-    assert!(!USAGE.contains("Wait for a Cloud chat"), "the help says --wait works here too");
+    assert!(!USAGE.get().contains("Wait for a Cloud chat"), "the help says --wait works here too");
 }
 
 #[test]
@@ -913,7 +913,7 @@ fn a_chat_here_takes_a_repository() {
     assert!(parse(&words(&["--repo", "o/n", "--repo", "o/m"]), None).is_err());
     assert!(TAKES_VALUE.contains(&"--repo"));
     // The local start matrix reads the usage block for `[--repo` (hq local_chat_probe.py takes_repo).
-    assert!(USAGE.split("\n\n").next().unwrap().contains("[--repo URL]"));
+    assert!(USAGE.get().split("\n\n").next().unwrap().contains("[--repo URL]"));
     for on in ["cloud", "vm", "vm:new", "vm:dev"] {
         assert!(names_cloud(on), "{on}");
     }
@@ -1891,7 +1891,7 @@ fn a_cloud_chat_takes_the_composers_effort_mode_and_no_folder() {
     };
     assert_eq!((request.effort.as_deref(), request.mode.as_deref()), (Some("high"), Some("plan")));
     assert!(TAKES_VALUE.contains(&"--effort") && TAKES_VALUE.contains(&"--mode"));
-    assert!(USAGE.contains("--effort EFFORT") && USAGE.contains("--no-folder"));
+    assert!(USAGE.get().contains("--effort EFFORT") && USAGE.get().contains("--no-folder"));
 }
 
 #[test]

@@ -4,6 +4,7 @@
 // An image that opens on click (`data-open-image`) adds `openImage` (`openReportedImage`).
 // A code block, command, path or link adds its `part` (menuParts.ts), even in a tool row; with a selection, only a link.
 import { Lexer, lexer, type Token, walkTokens } from "marked";
+import { fastInlinePlainText, fastPlainText, fastWebLinks, LinearLheadingTokenizer } from "./fastMarkedLex";
 import { turnRows } from "../diff";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
 import { findSession } from "../sessionIndex";
@@ -252,19 +253,38 @@ function childMenuTarget(snapshot: AcpmuxSnapshot, row: AcpmuxRow): MessageMenuT
 
 /// The http(s) links and images in a message's Markdown (bare URLs too), each once, in reading order.
 /// Other schemes and relative paths are not offered.
+const MAY_HAVE_WEB_LINK = /https?\\?:\\?\/\\?\/|www\.|&/i;
+const HTTP_HREF = /^https?:\/\//i;
+const HTML_TAG_RE = /<[^>]*>/g;
+const HTML_BR_RE = /^<br\s*\/?>$/i;
+const INLINE_PLAIN_SPECIAL = /[`*_[\]<>~\\&!"'@\r\n]|https?:\/\/|www\./i;
+const BLOCK_PLAIN_SPECIAL = /[`*_[\]<>~\\&!"'@#+=|\-\r\n]|^\s*\d+[.)](?:\s|$)|https?:\/\/|www\./i;
+const sharedMenuLexerOptions = { gfm: true, tokenizer: new LinearLheadingTokenizer() };
+
 export function webLinks(markdown: string): string[] {
+  if (!MAY_HAVE_WEB_LINK.test(markdown)) return [];
+  const fast = fastWebLinks(markdown);
+  if (fast !== null) return fast;
   const links: string[] = [];
-  void walkTokens(lexer(markdown), (token) => {
+  const seen = new Set<string>();
+  void walkTokens(lexer(markdown, sharedMenuLexerOptions), (token) => {
     if (token.type !== "link" && token.type !== "image") return;
     const href = String(token.href);
-    if (/^https?:\/\//i.test(href) && !links.includes(href)) links.push(href);
+    if (HTTP_HREF.test(href) && !seen.has(href)) {
+      seen.add(href);
+      links.push(href);
+    }
   });
   return links;
 }
 
 /// Markdown as read: words, code and link text without syntax, one block per paragraph, list items per line.
 export function plainText(markdown: string): string {
-  return blocks(lexer(markdown)).join("\n\n").trim();
+  if (!markdown) return "";
+  if (!BLOCK_PLAIN_SPECIAL.test(markdown)) return markdown.trim();
+  const fast = fastPlainText(markdown);
+  if (fast !== null) return fast;
+  return blocks(lexer(markdown, sharedMenuLexerOptions)).join("\n\n").trim();
 }
 
 function blocks(tokens: Token[]): string[] {
@@ -292,8 +312,10 @@ function blocks(tokens: Token[]): string[] {
             .map((cells: { tokens: Token[] }[]) => cells.map((cell) => inline(cell.tokens)).join("\t"))
             .join("\n"),
         ];
-      case "html":
-        return token.text.replace(/<[^>]*>/g, "").trim() ? [token.text.replace(/<[^>]*>/g, "").trim()] : [];
+      case "html": {
+        const stripped = token.text.replace(HTML_TAG_RE, "").trim();
+        return stripped ? [stripped] : [];
+      }
       default:
         return "tokens" in token && token.tokens ? [inline(token.tokens)] : "text" in token ? [String(token.text)] : [];
     }
@@ -302,6 +324,9 @@ function blocks(tokens: Token[]): string[] {
 
 /// One line of inline Markdown (a table cell) as read; `---` or `# x` stay text.
 export function inlinePlainText(markdown: string): string {
+  if (!markdown || !INLINE_PLAIN_SPECIAL.test(markdown)) return markdown;
+  const fast = fastInlinePlainText(markdown);
+  if (fast !== null) return fast;
   return inline(Lexer.lexInline(markdown));
 }
 
@@ -314,7 +339,7 @@ function inline(tokens: Token[]): string {
         case "image":
           return token.text;
         case "html":
-          return "";
+          return HTML_BR_RE.test(token.raw.trim()) ? "\n" : "";
         case "codespan":
         case "escape":
           return token.text;

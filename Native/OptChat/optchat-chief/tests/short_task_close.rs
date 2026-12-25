@@ -3,7 +3,7 @@
 //! vanish (Aziz, 2026-11-11), so no subagent's workspace closes on its own now: errands sit in the
 //! collapsed "Chief's workspaces" group instead. Only the user's close-on-finish setting closes one.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};

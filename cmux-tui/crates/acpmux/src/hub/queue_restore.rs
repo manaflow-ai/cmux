@@ -38,6 +38,26 @@ impl Hub {
         only: Option<&str>,
         from: Option<(u64, &QueueCarry)>,
     ) -> Option<QueueCarry> {
+        self.restore_queue_inner(session, only, from, true)
+    }
+
+    /// Pure read-only fold for turn-end restore-point advancement (`restore_point.rs`): computes
+    /// `QueueCarry` when the log past `from` ended quiet without mutating live session state.
+    pub(in crate::hub) fn fold_quiet_queue_carry(
+        &self,
+        session: &Arc<Session>,
+        from: Option<(u64, &QueueCarry)>,
+    ) -> Option<QueueCarry> {
+        self.restore_queue_inner(session, None, from, false)
+    }
+
+    fn restore_queue_inner(
+        &self,
+        session: &Arc<Session>,
+        only: Option<&str>,
+        from: Option<(u64, &QueueCarry)>,
+        commit: bool,
+    ) -> Option<QueueCarry> {
         if session.read_meta(|m| m.status) == SessionStatus::Closed {
             // A closed chat restores no queue, so what its point carries is none: it waits for
             // nothing and holds nothing (the point is then saved at the first load, and the
@@ -123,12 +143,16 @@ impl Hub {
                         {
                             order.prioritize_restart(id);
                         }
+                        if let Some(seq)=e.msg.get("recoveredSteerSeq").and_then(Value::as_u64)
+                            && let Some(id)=e.msg.get("promptId").and_then(Value::as_str){
+                            order.recover_steer(id,seq,&waiting);
+                        }
                         // An inbox digest holds the queue's order with it in it, as its
                         // `queue_order` record does.
                         if super::digest::inbox_digest::is_digest_record(&e.msg)
                             && let Some(ids) = e.msg.get("order").and_then(Value::as_array)
                         {
-                            order.set(ids.iter());
+                            order.set(ids.iter(),&waiting);
                             unstarted.lead(&mut order);
                         }
                         // Put back after a failed turn (`requeue_joined`): this copy replaces
@@ -250,9 +274,19 @@ impl Hub {
                             && let Some(id) = e.msg.get("promptId").and_then(Value::as_str)
                         {
                             held.remove(id);
+                            if let Some(run)=e.msg.get("updatedRun")
+                                && let Some(q)=waiting.first_of_turn(e.msg.get("promptTurnId"))
+                                && q.msg.get("promptId").and_then(Value::as_str)==Some(id){
+                                for k in ["control","trustGate",phone_sender::KEY]{
+                                    if let Some(value)=run.get(k){
+                                        crate::surge_triage::set_key(&mut q.msg,k,value.clone());
+                                    }
+                                }
+                                crate::surge_triage::set_key(&mut q.msg,EDITED_AT,json!(e.at));
+                            }
                         }
                         let ids = e.msg.get("order").and_then(Value::as_array);
-                        order.set(ids.into_iter().flatten());
+                        order.set(ids.into_iter().flatten(),&waiting);
                         unstarted.lead(&mut order);
                     }
                     _ => {}
@@ -272,7 +306,7 @@ impl Hub {
         } else {
             Vec::new()
         };
-        if only.is_none() {
+        if commit && only.is_none() {
             if scanned.is_ok() {
                 self.restore_git_branch(session, branch);
             }
@@ -288,9 +322,11 @@ impl Hub {
         if scanned.is_ok() && only.is_none() {
             let left = direct.finish();
             quiet &= left.is_empty();
-            for e in self.requeue_unstarted(session, left) {
-                order.prioritize_restart(e.msg.get("promptId").unwrap_or(&Value::Null));
-                waiting.push(e);
+            if commit {
+                for e in self.requeue_unstarted(session, left) {
+                    order.prioritize_restart(e.msg.get("promptId").unwrap_or(&Value::Null));
+                    waiting.push(e);
+                }
             }
         }
         // An inbox digest whose turn never started gives its messages back in its place.
@@ -298,7 +334,7 @@ impl Hub {
             unstarted.key(Some(&json!(id)), order).unwrap_or_else(|| order.key(Some(&json!(id))))
         });
         let mut waiting = waiting.into_records();
-        if scanned.is_err() || waiting.is_empty() {
+        if !commit || scanned.is_err() || waiting.is_empty() {
             return (quiet && waiting.is_empty()).then(|| QueueCarry {
                 git_branch: carry_branch,
                 held: held.into_iter().collect(),
@@ -322,6 +358,9 @@ impl Hub {
         let mut ledger = session.prompts.lock().unwrap_or_else(|e| e.into_inner());
         let mut restored = session.restored.lock().unwrap_or_else(|e| e.into_inner());
         let mut restored_any = false;
+        // An adoption failure can run this fold a second time with a
+        // populated queue. Track the end of the prefix already in place.
+        let mut prefix = 0;
         for e in waiting {
             let field = |k: &str| e.msg.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
             let (prompt_id, turn_id, text) = (field("promptId"), field("turnId"), field("text"));
@@ -330,8 +369,11 @@ impl Hub {
             if prompt_id.is_empty()
                 || turn_id.is_empty()
                 || only.is_some_and(|only| only != prompt_id)
-                || queue.iter().any(|q| q.prompt_id == prompt_id)
             {
+                continue;
+            }
+            if let Some(index) = queue.iter().position(|q| q.prompt_id == prompt_id) {
+                prefix = prefix.max(index + 1);
                 continue;
             }
             // A record from before the prompt was logged has its text only.
@@ -387,7 +429,7 @@ impl Hub {
             // none, as before.
             let since = e.msg.get(EDITED_AT).and_then(Value::as_u64).unwrap_or(e.at);
             let device = self.restored_phone(&e.msg, control, since);
-            queue.push(QueuedPrompt {
+            let mut recovered = QueuedPrompt {
                 prompt_id: prompt_id.clone(),
                 turn_id,
                 client: field("client"),
@@ -427,7 +469,45 @@ impl Hub {
                 sent_now: false,
                 joined: Arc::new(StdMutex::new(None)),
                 requeued: e.msg.get("requeued") == Some(&Value::Bool(true)),
-            });
+            };
+            // A Stop can land after the journal scan and before a refused
+            // agent steer rejoins the live queue. Recheck under the queue
+            // lock shared with hold_agent_messages and persist the hold.
+            if only.is_some()
+                && !recovered.held
+                && recovered.goes_in_by_itself()
+                && session.stop_hold.load(Ordering::SeqCst) != 0
+            {
+                recovered.held = true;
+                self.append(
+                    session,
+                    "mux",
+                    "queue_paused",
+                    json!({"held":[prompt_id],"reason":"stop"}),
+                );
+            }
+            if let Some(seq) = e.msg.get("recoveredSteerSeq").and_then(Value::as_u64) {
+                // The journal scans of two independent refusal handlers
+                // can overlap. Insert against the live rows while holding
+                // their lock, without a second reorder or a crash window.
+                let mut now =
+                    session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                now.recovered.retain(|turn, _| queue.iter().any(|q| &q.turn_id == turn));
+                let at = if only.is_some() {
+                    let neighbors = queue.iter().enumerate().filter_map(|(index, q)| {
+                        now.recovered.get(&q.turn_id).map(|s| (*s, index))
+                    });
+                    queue_waiting::recovery_slot(neighbors, seq)
+                        .map_or(0, |(index, after)| index + usize::from(after))
+                } else {
+                    prefix
+                };
+                now.recovered.insert(recovered.turn_id.clone(), seq);
+                queue.insert(at, recovered);
+            } else {
+                queue.push(recovered);
+            }
+            prefix += 1;
             restored_any = true;
             session.queued.fetch_add(1, Ordering::SeqCst);
             ledger.push_back((prompt_id, Arc::new(tokio::sync::watch::channel(None).0)));
@@ -456,3 +536,56 @@ mod phone_deferred_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "phone_upgrade_tests.rs"]
 mod phone_upgrade_tests;
+
+impl QueuedPrompt {
+    pub(super) fn restored_options(&self) -> PromptOptions {
+        PromptOptions {
+            prompt_id: Some(self.prompt_id.clone()),
+            message_id: self.run.message_id.clone(),
+            control: self.run.control,
+            cloud_mobile: self.run.cloud_mobile,
+            trust_gate: self.run.trust_gate,
+            // Who sent it: a queued agent message stays that agent's after a restart.
+            provenance: self.run.provenance.clone(),
+            message_sender: self.run.message_sender.clone(),
+            agent: self.run.agent.clone(),
+            class: self.run.class,
+            display_parts: self.run.display_parts.clone(),
+            ..PromptOptions::default()
+        }
+    }
+}
+
+impl Hub {
+    /// A restored agent message held by Stop must survive even when
+    /// preflight would currently reject it (e.g. a missing directory).
+    /// Resume or Send Now releases it. Removal already settles the ledger.
+    pub(in crate::hub) async fn restored_ready(&self, session: &Session, q: &QueuedPrompt) -> bool {
+        self.wait_startup().await;
+        loop {
+            let moved = session.queue_moved.notified();
+            let shutdown = self.shutdown.notified();
+            tokio::pin!(moved, shutdown);
+            moved.as_mut().enable();
+            shutdown.as_mut().enable();
+            if self.shutting_down() {
+                return false;
+            }
+            let held = session
+                .queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .find(|current| current.turn_id == q.turn_id)
+                .map(|current| current.held && !current.steer && current.goes_in_by_itself());
+            match held {
+                None => return false,
+                Some(false) => return true,
+                Some(true) => tokio::select! {
+                    ()=&mut moved=>{},
+                    ()=&mut shutdown=>return false,
+                },
+            }
+        }
+    }
+}

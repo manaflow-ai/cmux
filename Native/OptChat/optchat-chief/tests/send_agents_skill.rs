@@ -72,6 +72,25 @@ fn the_send_agents_skill_ships_with_the_whole_recipe() {
     }
 }
 
+#[test]
+fn the_worker_prompt_keeps_progress_in_the_chat_the_person_opens() {
+    let text = shipped();
+    let prompt = text
+        .split_once("## 3. The prompt")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    assert!(prompt.contains("Keep any progress in this chat."));
+    assert!(prompt.contains("Report the result to Chief once when done."));
+    assert!(prompt.contains("Contact Chief sooner only if you need help to continue."));
+    assert!(text.contains("Skip routine check-ins and requests for progress."));
+}
+
 /// One ask, one pull request. Leo's banner and composer-flash asks each got a second pull request
 /// beside an open one (cmux #76696 then #77823, #76357 then #76508 and #77990): the first stalled
 /// red, the ask came again, and a new agent opened its own. The person's repeated ask goes to the

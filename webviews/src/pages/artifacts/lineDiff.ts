@@ -46,7 +46,10 @@ type Budget = {
 const newBudget = (): Budget => ({ search: 0, searchLimit: 0, walk: 0, walkLimit: 0, cells: 0, cellLimit: 0 });
 
 export function lineHunks(before: string, after: string, context = CONTEXT): DiffHunk[] {
-  const lines = lineDiff(split(before), split(after), newBudget());
+  if (before === after) return [];
+  const pad = Math.max(0, context);
+  const lines = lineDiffStrings(before, after, newBudget(), pad);
+  if (lines.length === 0) return [];
   // The index of the next change at or after each line, read from the end once.
   const nextChanges = new Int32Array(lines.length);
   let upcoming = -1;
@@ -57,33 +60,46 @@ export function lineHunks(before: string, after: string, context = CONTEXT): Dif
   const hunks: DiffHunk[] = [];
   let hunk: DiffHunk | undefined;
   let since = Infinity;
-  lines.forEach((line, index) => {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
     if (line.type !== "context") {
       if (!hunk) {
-        hunk = lines.slice(Math.max(0, index - context), index);
+        hunk = lines.slice(Math.max(0, index - pad), index);
         hunks.push(hunk);
       }
       hunk.push(line);
       since = 0;
-      return;
+      continue;
     }
     since += 1;
-    if (!hunk) return;
+    if (!hunk) continue;
     // Context after a change, then a gap wider than two contexts closes the hunk.
     const nextChange = nextChanges[index]!;
-    if (since <= context || (nextChange !== -1 && nextChange - index <= context)) hunk.push(line);
+    if (since <= pad || (nextChange !== -1 && nextChange - index <= pad)) hunk.push(line);
     else hunk = undefined;
-  });
+  }
   return hunks;
 }
 
-/** Its lines; the last one says when no newline follows it, so adding or dropping one is a change. */
-function split(text: string): Line[] {
-  if (!text) return [];
-  const parts = text.split("\n");
-  const ends = parts.at(-1) === "";
-  if (ends) parts.pop();
-  return parts.map((part, index) => ({ text: part, noNewline: !ends && index === parts.length - 1 }));
+type SplitLines = { parts: string[]; noNewline: boolean };
+
+/** Its lines; `noNewline` marks when the last line has no trailing newline, so adding or dropping one is a change. */
+function splitRaw(text: string): SplitLines {
+  if (!text) return { parts: [], noNewline: false };
+  const ends = text.charCodeAt(text.length - 1) === 10;
+  const parts = (ends ? text.slice(0, -1) : text).split("\n");
+  return { parts, noNewline: !ends };
+}
+
+function toLine(raw: SplitLines, index: number): Line {
+  return { text: raw.parts[index]!, noNewline: raw.noNewline && index === raw.parts.length - 1 };
+}
+
+function sameAt(a: SplitLines, ai: number, b: SplitLines, bi: number): boolean {
+  return (
+    a.parts[ai] === b.parts[bi] &&
+    (a.noNewline && ai === a.parts.length - 1) === (b.noNewline && bi === b.parts.length - 1)
+  );
 }
 
 const same = (a: Line, b: Line) => a.text === b.text && a.noNewline === b.noNewline;
@@ -95,27 +111,37 @@ function makeDiffLine(type: DiffLine["type"], { text, noNewline }: Line): DiffLi
 /** Steps the snake search spent diffing `before` against `after`, for tests that pin the work bound. */
 export function lineDiffWork(before: string, after: string): { search: number; walk: number; cells: number } {
   const budget = newBudget();
-  lineDiff(split(before), split(after), budget);
+  if (before !== after) lineDiffStrings(before, after, budget, 0);
   return { search: budget.search, walk: budget.walk, cells: budget.cells };
 }
 
-function lineDiff(a: Line[], b: Line[], budget: Budget): DiffLine[] {
+function lineDiffStrings(before: string, after: string, budget: Budget, keepContext: number): DiffLine[] {
+  const aRaw = splitRaw(before);
+  const bRaw = splitRaw(after);
+  const aLen = aRaw.parts.length;
+  const bLen = bRaw.parts.length;
   let start = 0;
-  while (start < a.length && start < b.length && same(a[start]!, b[start]!)) start += 1;
+  while (start < aLen && start < bLen && sameAt(aRaw, start, bRaw, start)) start += 1;
   let end = 0;
-  while (end < a.length - start && end < b.length - start && same(a[a.length - 1 - end]!, b[b.length - 1 - end]!))
-    end += 1;
-  const out: DiffLine[] = [];
-  for (let i = 0; i < start; i += 1) out.push(makeDiffLine("context", a[i]!));
-  const a1 = a.length - end;
-  const b1 = b.length - end;
+  while (end < aLen - start && end < bLen - start && sameAt(aRaw, aLen - 1 - end, bRaw, bLen - 1 - end)) end += 1;
+  const a1 = aLen - end;
+  const b1 = bLen - end;
   const n = a1 - start;
   const m = b1 - start;
+  if (n === 0 && m === 0) return [];
+
+  const out: DiffLine[] = [];
+  const prefixFrom = Math.max(0, start - keepContext);
+  for (let i = prefixFrom; i < start; i += 1) out.push(makeDiffLine("context", toLine(aRaw, i)));
   if (n === 0) {
-    for (let j = start; j < b1; j += 1) out.push(makeDiffLine("add", b[j]!));
+    for (let j = start; j < b1; j += 1) out.push(makeDiffLine("add", toLine(bRaw, j)));
   } else if (m === 0) {
-    for (let i = start; i < a1; i += 1) out.push(makeDiffLine("del", a[i]!));
+    for (let i = start; i < a1; i += 1) out.push(makeDiffLine("del", toLine(aRaw, i)));
   } else {
+    const aMid: Line[] = [];
+    for (let i = 0; i < n; i += 1) aMid.push(toLine(aRaw, start + i));
+    const bMid: Line[] = [];
+    for (let j = 0; j < m; j += 1) bMid.push(toLine(bRaw, start + j));
     budget.cellLimit = (n + 1) * (m + 1) <= MAX_CELLS ? n * m : 0;
     const fallbackSteps =
       budget.cellLimit > 0 ? budget.cellLimit / SEARCH_CELLS_PER_STEP : (n + m) / SEARCH_LINES_PER_STEP;
@@ -125,9 +151,10 @@ function lineDiff(a: Line[], b: Line[], budget: Budget): DiffLine[] {
     const bufLen = 2 * maxStep + 3;
     const vf = new Int32Array(bufLen);
     const vb = new Int32Array(bufLen);
-    diffRange(a, start, a1, b, start, b1, vf, vb, maxStep, budget, out);
+    diffRange(aMid, 0, n, bMid, 0, m, vf, vb, maxStep, budget, out);
   }
-  for (let i = a1; i < a.length; i += 1) out.push(makeDiffLine("context", a[i]!));
+  const suffixEnd = Math.min(aLen, a1 + keepContext);
+  for (let i = a1; i < suffixEnd; i += 1) out.push(makeDiffLine("context", toLine(aRaw, i)));
   normalizeEditBlocks(out);
   return out;
 }

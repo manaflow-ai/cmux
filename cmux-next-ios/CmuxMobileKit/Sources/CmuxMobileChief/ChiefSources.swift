@@ -112,6 +112,10 @@ public final class ChiefSources {
     /// The Chief Home pins first, compose writes to and New Message names.
     public var primary: ChiefSession { showsCloudFirst ? cloud : mac }
 
+    /// The Chief tab's badge: the main Chief's unread messages (``ChiefSession/tabBadge``), the
+    /// conversation the tab shows, so opening the tab reads what the badge counts.
+    public var tabBadge: Int { primary.tabBadge }
+
     /// The Cloud Chief is the default, unless this launch's Mac Chief is the bench under pressure.
     private var showsCloudFirst: Bool { isCloudReady && !mac.holdsBenchPressure }
 

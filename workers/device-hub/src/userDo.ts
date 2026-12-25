@@ -41,9 +41,10 @@ export const ANCHOR_RELAY_TTL_MS = 24 * 3600 * 1000;
 /**
  * The platforms a device registers as. A Linux desktop hosts like a Mac (`cmux-rd linux-host`);
  * a Windows PC registers and stays online with its device key (`cmux-rd windows-host`).
+ * Android and iOS devices register as viewers.
  */
-export type DevicePlatform = "macos" | "ios" | "linux" | "windows";
-export const DEVICE_PLATFORMS: readonly DevicePlatform[] = ["macos", "ios", "linux", "windows"];
+export const DEVICE_PLATFORMS = ["macos", "ios", "android", "linux", "windows"] as const;
+export type DevicePlatform = (typeof DEVICE_PLATFORMS)[number];
 /** The platforms that host a screen: only these are anchored for device-key renewal. */
 export const HOST_PLATFORMS: readonly DevicePlatform[] = ["macos", "linux", "windows"];
 export function isDevicePlatform(value: unknown): value is DevicePlatform {
@@ -697,7 +698,7 @@ export class UserDO extends DurableObject<Env> {
     if (body.shareByJoin !== undefined && typeof body.shareByJoin !== "boolean") throw badRequest("shareByJoin must be a boolean");
     const name = str(body.name, "name", 100);
     if (!isDevicePlatform(body.platform)) {
-      throw badRequest("platform must be macos, ios, linux or windows");
+      throw badRequest(`platform must be one of ${DEVICE_PLATFORMS.join(", ")}`);
     }
     const kind = deviceKind(body.kind);
     if (!(await isValidDeviceKey(body.signingKey))) throw badRequest("signingKey must be a base64 X9.63 P-256 key");
@@ -718,6 +719,11 @@ export class UserDO extends DurableObject<Env> {
     const existing = this.device(h.id);
     if (existing?.removed_at != null) throw new ApiError(403, "device_removed", "this device was removed; register a new device id");
     if (existing && existing.signing_key !== signingKey) throw new ApiError(409, "device_key_mismatch", "device id is registered with another signing key");
+    // A registration keeps the sharing switch, sessions and anchor of this device id.
+    // A viewer must never inherit host state, or upgrade its identity into a host.
+    if (existing && HOST_PLATFORMS.includes(existing.platform) !== HOST_PLATFORMS.includes(body.platform)) {
+      throw badRequest("a change between host and viewer platforms requires a new device id");
+    }
     this.burnSignature(h.id, h.ts, h.sig, now);
     if (existing) {
       // The first machine a device named stays: a later registration cannot move it to another Mac.
@@ -1107,6 +1113,7 @@ export class UserDO extends DurableObject<Env> {
       throw new ApiError(403, "not_host", "only the device itself can change its Mac Screen sharing");
     }
     if (typeof body.shared !== "boolean") throw badRequest("shared must be a boolean");
+    if (body.shared && !HOST_PLATFORMS.includes(me.platform)) throw new ApiError(403, "not_host", "only a host can share its screen");
     const agent = agentDetail(body.agent);
     // Set on purpose: from now on a join default never changes it (joinDefault).
     if (me.mac_screen_chosen !== 1) this.sql.exec("UPDATE devices SET mac_screen_chosen = 1 WHERE id = ?", id);

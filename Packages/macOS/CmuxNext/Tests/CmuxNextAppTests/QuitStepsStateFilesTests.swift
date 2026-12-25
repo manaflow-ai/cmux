@@ -1,4 +1,6 @@
 import CmuxNextAgentPane
+import CmuxNextControl
+import CmuxNextWakeupsTestSupport
 import Foundation
 import Testing
 @testable import CmuxNextApp
@@ -9,7 +11,9 @@ import Testing
 /// (QuitStateFilesTests).
 ///
 /// No clock decides these tests: a draft waits behind a held save that only the start of a drain of
-/// the files lets go (``DrainGate``), so a step that never drains never writes the draft.
+/// the files lets go (``DrainGate``), so a step that never drains never writes the draft. The steps' own
+/// limits run on a clock that never moves: a loaded machine took longer than the step's 0.3 s to start
+/// the drain, and the quit went on past it, as it should.
 @MainActor
 @Suite(.serialized)
 struct QuitStepsStateFilesTests {
@@ -19,6 +23,7 @@ struct QuitStepsStateFilesTests {
         let gate = DrainGate()
         defer { gate.releaseHeldSave() }
         let services = QuitStateFilesTests.services(gate)
+        services.quit.steps = QuitStepLimiter(mark: { _ in }, clock: ManualClock())
         let written = QuitStateFilesTests.queueDraft(in: directory, gate: gate)
         var writtenAtClose: Bool?
         services.quit.closeEngines = { writtenAtClose = written() }
@@ -33,6 +38,7 @@ struct QuitStepsStateFilesTests {
         let gate = DrainGate()
         defer { gate.releaseHeldSave() }
         let services = QuitStateFilesTests.services(gate)
+        services.quit.steps = QuitStepLimiter(mark: { _ in }, clock: ManualClock())
         var written: (() -> Bool)?
         // A page that closes saves its draft (the composer's page-hide flush).
         services.quit.closeEngines = { written = QuitStateFilesTests.queueDraft(in: directory, gate: gate) }

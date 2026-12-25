@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 import Foundation
 
 /// `browser.page.mirror` (`cmux browser <tab_…> mirror [--pane <pane>] [--off]`):

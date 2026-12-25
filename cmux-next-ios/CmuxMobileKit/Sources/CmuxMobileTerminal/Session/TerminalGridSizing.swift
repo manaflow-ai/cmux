@@ -61,7 +61,13 @@ public struct TerminalGridSizing: Equatable, Sendable {
 /// keyboard insets in flux) and sent 53x39 then 53x42 40 ms apart: two resets
 /// and two full redraws for nothing. A size goes to the Mac only once it has
 /// held for `settle`; one that reverts before then is dropped. The first size
-/// goes at once (the attach needs it).
+/// too: the page's session starts with it (`TerminalViewController`), and a
+/// page is first laid out inside its chrome's first pass (a pushed workspace
+/// measured 33 and 36 rows, the root tab bar still up and the top bar's inset
+/// not yet the window's, before its 40, within 220 ms). Sent at once, that
+/// size rode the attach and the settled one followed: the Mac's PTY resized
+/// twice, an agent redrew twice, and the page's rows moved after they showed
+/// (Aziz, 2026-12-15: "subtle layout shifts" in a terminal's first second).
 public struct TerminalResizeSettle: Equatable, Sendable {
     public struct Size: Equatable, Sendable {
         public var columns: Int
@@ -79,8 +85,6 @@ public struct TerminalResizeSettle: Equatable, Sendable {
     public init() {}
 
     public enum Action: Equatable, Sendable {
-        /// Send now (the first size).
-        case sendNow(Size)
         /// Wait `settle`, then ask `settled()`.
         case wait
         case nothing
@@ -88,11 +92,6 @@ public struct TerminalResizeSettle: Equatable, Sendable {
 
     /// The layout measured `size`.
     public mutating func measured(_ size: Size) -> Action {
-        guard let applied else {
-            self.applied = size
-            pending = nil
-            return .sendNow(size)
-        }
         if size == applied {
             pending = nil
             return .nothing

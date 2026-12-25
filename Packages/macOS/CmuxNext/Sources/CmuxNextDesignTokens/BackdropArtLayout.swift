@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A normalized point in an artwork, measured from the top-left corner.
 public struct BackdropFocalAnchor: Equatable, Sendable {

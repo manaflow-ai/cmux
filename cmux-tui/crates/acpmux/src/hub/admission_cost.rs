@@ -39,6 +39,10 @@ const MEM_FLOOR: f64 = 0.08;
 /// Load per core at which CPU is hot (`shadow.rs` `CPU_HOT_LOAD_PER_CORE`).
 const CPU_HOT_LOAD_PER_CORE: f64 = 1.25;
 
+/// Default CPU busy percent limit when `/pressure/cpu_limit_pct` is absent
+/// (`cmux_host_budget::Formula::default().cpu_busy_pct`).
+const CPU_LIMIT_PCT: f64 = 90.0;
+
 /// The room a host measures now, from its health reading (`shadow_admission::local_health`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Room {
@@ -50,17 +54,25 @@ pub(crate) struct Room {
 
 impl Room {
     /// The room in a host's health JSON: `pressure.available_ram_fraction`, `ram.totalBytes`,
-    /// `pressure.load1` and `pressure.cores` (or `cpus`).
+    /// `pressure.cpu_busy_pct` (against `pressure.cpu_limit_pct`, else 90%) or OS load
+    /// (`load.0` / `pressure.load1`), and `pressure.cores` (or `cpus`).
     pub(crate) fn of(health: &Value) -> Self {
         let num = |p: &str| health.pointer(p).and_then(Value::as_f64).filter(|v| v.is_finite());
         let avail = num("/pressure/available_ram_fraction");
         let total = num("/ram/totalBytes");
-        let load = num("/pressure/load1");
         let cores = num("/pressure/cores").or_else(|| num("/cpus")).filter(|c| *c > 0.0);
-        Self {
-            mem_bytes: avail.zip(total).map(|(a, t)| (a - MEM_FLOOR) * t),
-            cpu_cores: load.zip(cores).map(|(l, c)| c * CPU_HOT_LOAD_PER_CORE - l),
-        }
+        let cpu_cores = cores.and_then(|c| {
+            if let Some(busy_pct) = num("/pressure/cpu_busy_pct") {
+                let limit_pct = num("/pressure/cpu_limit_pct")
+                    .filter(|p| *p > 0.0 && *p <= 100.0)
+                    .unwrap_or(CPU_LIMIT_PCT);
+                Some(c * (limit_pct - busy_pct) / 100.0)
+            } else {
+                let load = num("/load/0").or_else(|| num("/pressure/load1"))?;
+                Some(c * CPU_HOT_LOAD_PER_CORE - load)
+            }
+        });
+        Self { mem_bytes: avail.zip(total).map(|(a, t)| (a - MEM_FLOOR) * t), cpu_cores }
     }
 }
 

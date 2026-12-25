@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesign
+import CmuxNextDesign
 import CmuxNextCompat
 
 // Every build: Release shows it only for a Cloud machine's desktop over its Native link; the
@@ -188,9 +188,9 @@ public final class RemoteDesktopPane {
     /// Frames replaced before display by the latest-frame-wins presenter.
     public var discardedFrames: Int { presenter.discardedFrames }
 
-    /// Applies one event through the reducer and re-renders.
-    public func apply(_ event: RemotePaneEvent) {
-        var next = RemotePaneReducer().reduce(state, event)
+    /// Applies one event through the reducer and re-renders. `now` is when it happened (tests pass their own).
+    public func apply(_ event: RemotePaneEvent, now: ContinuousClock.Instant = .now) {
+        var next = RemotePaneReducer().reduce(state, event, now: now)
         // Not after an end the pane already shows (Stop, a host's choice): a late lost-path status
         // never reconnects against the person's Stop.
         if !state.isEnded, next.isEnded, case .ended(.connectionLost) = next.sessionState {
@@ -198,11 +198,15 @@ public final class RemoteDesktopPane {
             // and silently under the notice bound, then as "Reconnecting…" with Cancel. Reconnect
             // was a vacuous decision (Leo, 2026-11-22: "vacuous decisions like that should be just
             // done"), so no "Connection lost" card asks for it.
-            next = RemotePaneReducer().reduce(next, .reconnect)
+            next = RemotePaneReducer().reduce(next, .reconnect, now: now)
+            // Only a session that held (frames for ``heldSessionDuration``) restarts the tries: one
+            // that drops right after its first frame keeps counting and backs off, never redials forever.
+            if let since = frameShownAt, now - since >= Self.heldSessionDuration { autoReconnects = 0 }
+            frameShownAt = nil
             scheduleAutoReconnect()
         }
-        // A session that shows its first frame came back: the next drop gets its own tries.
-        if case .frameShown = event, next.hasFrame, !state.hasFrame || state.reconnecting { autoReconnects = 0 }
+        // The session shows its first frame: the time it came up, for the held check at its drop.
+        if case .frameShown = event, next.hasFrame, !state.hasFrame || state.reconnecting { frameShownAt = now }
         // A frame that arrived before the session streamed did not count: wait for the next one.
         if !next.hasFrame { firstFrame.arm() }
         guard next != state else { return }
@@ -216,8 +220,12 @@ public final class RemoteDesktopPane {
     /// Waits before each automatic reconnect of one drop: the first at once, then backing off to
     /// the last, which repeats while the pane shows (a hidden pane tries nothing; ``stop()``).
     static let autoReconnectBackoff: [Duration] = [.zero, .seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15)]
-    /// Automatic reconnects since the last frame was shown.
+    /// How long a session shows frames before its drop counts as one of a session that held.
+    static let heldSessionDuration: Duration = .seconds(10)
+    /// Automatic reconnects since the last session that held, or the person's Reconnect.
     private(set) var autoReconnects = 0
+    /// When the running session showed its first frame (nil before it, and after its drop).
+    private var frameShownAt: ContinuousClock.Instant?
     private var autoReconnectTask: Task<Void, Never>?
     /// A backoff wait is running (its reconnect has not started yet).
     private var autoReconnectWaiting = false

@@ -1,21 +1,56 @@
-//! A small shell lexer: just enough POSIX sh and bash to find every command a
-//! string would run and every file it would redirect into.
+//! Shell lexer for command classification.
 //!
-//! It resolves quoting into plain word text, records the body of every
-//! `$(...)`, backtick and `<(...)`/`>(...)` substitution so the caller can
-//! classify it too, reads redirections with their targets, and skips heredoc
-//! bodies (keeping the substitutions of an unquoted one). Anything it can't
-//! close (a quote, a paren, a substitution) is an error, and the caller treats
-//! an error as the most machine-needing class.
+//! Splits a command string into words, redirections and command separators,
+//! resolving quoting and pulling out every command and process substitution
+//! (`$(...)`, backticks, `<(...)`, `>(...)`, and unquoted heredoc bodies) so
+//! the classifier judges them too.
+//!
+//! It does not execute or expand anything; anything it cannot balance (an
+//! unclosed quote, substitution or subshell) is a [`LexError`] and the
+//! classifier fails closed.
+
+use std::borrow::Cow;
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Word {
-    /// The word with its quotes and escapes resolved. A substitution stays in
+pub(crate) struct Word<'a> {
+    /// Text of the word with quotes removed. Substitutions are left out, with
     /// the text only as a placeholder.
-    pub(crate) text: String,
+    pub(crate) text: Cow<'a, str>,
     /// The scripts of the command and process substitutions in this word.
-    pub(crate) subs: Vec<String>,
+    pub(crate) subs: Vec<Cow<'a, str>>,
     quoted: bool,
+}
+
+impl<'a> Word<'a> {
+    #[inline]
+    fn push_slice(&mut self, piece: &'a str) {
+        if piece.is_empty() {
+            return;
+        }
+        match &mut self.text {
+            Cow::Borrowed("") => self.text = Cow::Borrowed(piece),
+            Cow::Borrowed(existing) => {
+                let mut owned = String::with_capacity(existing.len().saturating_add(piece.len()));
+                owned.push_str(existing);
+                owned.push_str(piece);
+                self.text = Cow::Owned(owned);
+            }
+            Cow::Owned(owned) => owned.push_str(piece),
+        }
+    }
+
+    #[inline]
+    fn push_str(&mut self, piece: &str) {
+        if piece.is_empty() {
+            return;
+        }
+        self.text.to_mut().push_str(piece);
+    }
+
+    #[inline]
+    fn push_char(&mut self, ch: char) {
+        self.text.to_mut().push(ch);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,12 +65,12 @@ pub(crate) enum RedirectKind {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) enum Token {
-    Word(Word),
+pub(crate) enum Token<'a> {
+    Word(Word<'a>),
     Redirect {
         kind: RedirectKind,
         op: &'static str,
-        target: Word,
+        target: Word<'a>,
     },
     /// `|`, `|&`, `&&`, `||`, `;`, `;;`, a newline, `(` or `)`.
     Separator,
@@ -62,14 +97,14 @@ const REDIRECT_OPS: &[(&str, RedirectKind)] = &[
     ("<", RedirectKind::Read),
 ];
 
-struct PendingHeredoc {
+struct PendingHeredoc<'a> {
     token: usize,
-    delimiter: String,
+    delimiter: Cow<'a, str>,
     strip_tabs: bool,
     expands: bool,
 }
 
-pub(crate) fn lex(src: &str) -> Result<Vec<Token>, LexError> {
+pub(crate) fn lex(src: &str) -> Result<Vec<Token<'_>>, LexError> {
     let mut lexer = Lexer::new(src);
     lexer.run()?;
     Ok(lexer.tokens)
@@ -78,26 +113,50 @@ pub(crate) fn lex(src: &str) -> Result<Vec<Token>, LexError> {
 /// The substitutions an unquoted heredoc body or a `${...}` expansion would
 /// run. Quotes don't protect anything in a heredoc body, so this looks for
 /// `$(` and backticks anywhere; finding too many only raises the class.
-fn substitutions_in(text: &str) -> Result<Vec<String>, LexError> {
+fn substitutions_in(text: &str) -> Result<Vec<Cow<'_, str>>, LexError> {
+    if !text.as_bytes().iter().any(|&b| b == b'$' || b == b'`') {
+        return Ok(Vec::new());
+    }
     let mut lexer = Lexer::new(text);
     let mut subs = Vec::new();
-    while let Some(c) = lexer.peek() {
-        match c {
-            '\\' => lexer.advance(2),
-            '$' if lexer.peek_at(1) == Some('(') => {
-                lexer.advance(2);
-                let inner = lexer.balanced('(', ')')?;
+    while let Some(b) = lexer.peek_byte() {
+        match b {
+            b'\\' => {
+                lexer.advance_bytes(1);
+                let _ = lexer.bump_char();
+            }
+            b'$' if lexer.peek_byte_at(1) == Some(b'(') => {
+                lexer.advance_bytes(2);
+                let inner = lexer.balanced(b'(', b')')?;
                 // `$((...))` is arithmetic, which runs nothing itself.
-                match arithmetic_body(&inner) {
-                    Some(arith) => subs.extend(substitutions_in(arith)?),
-                    None => subs.push(inner),
+                match inner {
+                    Cow::Borrowed(borrowed) => match arithmetic_body(borrowed) {
+                        Some(arith) => subs.extend(substitutions_in(arith)?),
+                        None => subs.push(Cow::Borrowed(borrowed)),
+                    },
+                    Cow::Owned(owned) => match arithmetic_body(&owned) {
+                        Some(arith) => {
+                            for sub in substitutions_in(arith)? {
+                                subs.push(Cow::Owned(sub.into_owned()));
+                            }
+                        }
+                        None => subs.push(Cow::Owned(owned)),
+                    },
                 }
             }
-            '`' => {
-                lexer.advance(1);
+            b'`' => {
+                lexer.advance_bytes(1);
                 subs.push(lexer.backtick()?);
             }
-            _ => lexer.advance(1),
+            _ => {
+                lexer.advance_bytes(1);
+                while lexer
+                    .peek_byte()
+                    .is_some_and(|next| next != b'\\' && next != b'$' && next != b'`')
+                {
+                    lexer.advance_bytes(1);
+                }
+            }
         }
     }
     Ok(subs)
@@ -110,10 +169,10 @@ fn substitutions_in(text: &str) -> Result<Vec<String>, LexError> {
 fn arithmetic_body(inner: &str) -> Option<&str> {
     let body = inner.strip_prefix('(')?;
     let mut depth = 1usize;
-    for (at, c) in body.char_indices() {
-        match c {
-            '(' => depth = depth.saturating_add(1),
-            ')' => {
+    for (at, &b) in body.as_bytes().iter().enumerate() {
+        match b {
+            b'(' => depth = depth.saturating_add(1),
+            b')' => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
                     return (at.checked_add(1) == Some(body.len()))
@@ -121,128 +180,151 @@ fn arithmetic_body(inner: &str) -> Option<&str> {
                         .flatten();
                 }
             }
-            '\'' | '"' | '`' | '\\' => return None,
+            b'\'' | b'"' | b'`' | b'\\' => return None,
             _ => {}
         }
     }
     None
 }
 
-struct Lexer {
-    chars: Vec<char>,
+struct Lexer<'a> {
+    src: &'a str,
+    bytes: &'a [u8],
     pos: usize,
-    tokens: Vec<Token>,
-    pending: Vec<PendingHeredoc>,
+    tokens: Vec<Token<'a>>,
+    pending: Vec<PendingHeredoc<'a>>,
     parens: usize,
+    saw_case: bool,
 }
 
-fn is_word_end(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\r' | '\n' | ';' | '&' | '|' | '(' | ')' | '<' | '>')
+#[inline]
+fn is_word_end_byte(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b';' | b'&' | b'|' | b'(' | b')' | b'<' | b'>')
 }
 
-impl Lexer {
-    fn new(src: &str) -> Self {
+#[inline]
+fn is_word_special_byte(b: u8) -> bool {
+    is_word_end_byte(b) || matches!(b, b'\'' | b'"' | b'\\' | b'$' | b'`')
+}
+
+impl<'a> Lexer<'a> {
+    fn new(src: &'a str) -> Self {
         Self {
-            chars: src.chars().collect(),
+            src,
+            bytes: src.as_bytes(),
             pos: 0,
-            tokens: Vec::new(),
+            tokens: Vec::with_capacity((src.len() / 8).clamp(4, 32)),
             pending: Vec::new(),
             parens: 0,
+            saw_case: false,
         }
     }
 
-    fn peek(&self) -> Option<char> {
-        self.chars.get(self.pos).copied()
+    #[inline]
+    fn peek_byte(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
     }
 
-    fn peek_at(&self, offset: usize) -> Option<char> {
-        self.pos.checked_add(offset).and_then(|at| self.chars.get(at)).copied()
+    #[inline]
+    fn peek_byte_at(&self, offset: usize) -> Option<u8> {
+        self.pos.checked_add(offset).and_then(|at| self.bytes.get(at)).copied()
     }
 
-    fn bump(&mut self) -> Option<char> {
-        let c = self.peek()?;
-        self.advance(1);
-        Some(c)
-    }
-
-    /// Moves `pos` on by `n` chars. It may pass the end, where `peek` sees nothing.
-    fn advance(&mut self, n: usize) {
+    #[inline]
+    fn advance_bytes(&mut self, n: usize) {
         self.pos = self.pos.saturating_add(n);
     }
 
-    fn saw_case(&self) -> bool {
-        self.tokens
-            .iter()
-            .any(|token| matches!(token, Token::Word(word) if !word.quoted && word.text == "case"))
+    #[inline]
+    fn bump_char(&mut self) -> Option<char> {
+        let b = self.bytes.get(self.pos).copied()?;
+        if b < 0x80 {
+            self.pos = self.pos.saturating_add(1);
+            Some(char::from(b))
+        } else {
+            let ch = self.src.get(self.pos..)?.chars().next()?;
+            self.pos = self.pos.saturating_add(ch.len_utf8());
+            Some(ch)
+        }
+    }
+
+    #[inline]
+    fn slice(&self, start: usize, end: usize) -> &'a str {
+        self.src.get(start..end).unwrap_or_default()
     }
 
     fn run(&mut self) -> Result<(), LexError> {
-        while let Some(c) = self.peek() {
-            match c {
-                ' ' | '\t' | '\r' => self.advance(1),
-                '\n' => {
-                    self.advance(1);
+        while let Some(b) = self.peek_byte() {
+            match b {
+                b' ' | b'\t' | b'\r' => self.advance_bytes(1),
+                b'\n' => {
+                    self.advance_bytes(1);
                     self.tokens.push(Token::Separator);
-                    self.read_heredocs()?;
-                }
-                '#' => {
-                    while self.peek().is_some_and(|c| c != '\n') {
-                        self.advance(1);
+                    if !self.pending.is_empty() {
+                        self.read_heredocs()?;
                     }
                 }
-                ';' => {
-                    self.advance(1);
-                    if matches!(self.peek(), Some(';' | '&')) {
-                        self.advance(1);
+                b'#' => {
+                    while self.peek_byte().is_some_and(|next| next != b'\n') {
+                        self.advance_bytes(1);
+                    }
+                }
+                b';' => {
+                    self.advance_bytes(1);
+                    if matches!(self.peek_byte(), Some(b';' | b'&')) {
+                        self.advance_bytes(1);
                     }
                     self.tokens.push(Token::Separator);
                 }
-                '&' => match self.peek_at(1) {
-                    Some('&') => {
-                        self.advance(2);
+                b'&' => match self.peek_byte_at(1) {
+                    Some(b'&') => {
+                        self.advance_bytes(2);
                         self.tokens.push(Token::Separator);
                     }
-                    Some('>') => self.redirect()?,
+                    Some(b'>') => self.redirect()?,
                     _ => {
-                        self.advance(1);
+                        self.advance_bytes(1);
                         self.tokens.push(Token::Background);
                     }
                 },
-                '|' => {
-                    self.advance(1);
-                    if matches!(self.peek(), Some('|' | '&')) {
-                        self.advance(1);
+                b'|' => {
+                    self.advance_bytes(1);
+                    if matches!(self.peek_byte(), Some(b'|' | b'&')) {
+                        self.advance_bytes(1);
                     }
                     self.tokens.push(Token::Separator);
                 }
-                '(' => {
-                    self.advance(1);
+                b'(' => {
+                    self.advance_bytes(1);
                     self.parens = self.parens.saturating_add(1);
                     self.tokens.push(Token::Separator);
                 }
-                ')' => {
-                    self.advance(1);
+                b')' => {
+                    self.advance_bytes(1);
                     match self.parens.checked_sub(1) {
                         Some(open) => self.parens = open,
                         // A case pattern (`a)`) closes nothing; the caller
                         // fails closed on `case` itself.
-                        None if self.saw_case() => {}
+                        None if self.saw_case => {}
                         None => return Err(LexError),
                     }
                     self.tokens.push(Token::Separator);
                 }
-                '<' | '>' if self.peek_at(1) != Some('(') => self.redirect()?,
+                b'<' | b'>' if self.peek_byte_at(1) != Some(b'(') => self.redirect()?,
                 _ => {
                     let word = self.word()?;
                     let fd_prefix = !word.quoted
                         && word.subs.is_empty()
-                        && word.text.bytes().all(|b| b.is_ascii_digit())
-                        && matches!(self.peek(), Some('<' | '>'))
-                        && self.peek_at(1) != Some('(');
+                        && word.text.bytes().all(|digit| digit.is_ascii_digit())
+                        && matches!(self.peek_byte(), Some(b'<' | b'>'))
+                        && self.peek_byte_at(1) != Some(b'(');
                     if fd_prefix {
                         // `2>file`: the digits name the descriptor.
                         self.redirect()?;
                     } else {
+                        if !word.quoted && word.text == "case" {
+                            self.saw_case = true;
+                        }
                         self.tokens.push(Token::Word(word));
                     }
                 }
@@ -256,16 +338,17 @@ impl Lexer {
 
     /// Reads one redirection: its operator at `pos`, then its target word.
     fn redirect(&mut self) -> Result<(), LexError> {
+        let rest = self.bytes.get(self.pos..).unwrap_or_default();
         let (op, kind) = REDIRECT_OPS
             .iter()
             .copied()
-            .find(|(op, _)| op.chars().enumerate().all(|(i, c)| self.peek_at(i) == Some(c)))
+            .find(|(op, _)| rest.starts_with(op.as_bytes()))
             .ok_or(LexError)?;
-        self.advance(op.chars().count());
-        while matches!(self.peek(), Some(' ' | '\t')) {
-            self.advance(1);
+        self.advance_bytes(op.len());
+        while matches!(self.peek_byte(), Some(b' ' | b'\t')) {
+            self.advance_bytes(1);
         }
-        if self.peek().is_none_or(is_word_end) {
+        if self.peek_byte().is_none_or(is_word_end_byte) {
             return Err(LexError);
         }
         let target = self.word()?;
@@ -285,25 +368,28 @@ impl Lexer {
     /// that just ended, keeping the substitutions of each unquoted one.
     fn read_heredocs(&mut self) -> Result<(), LexError> {
         for heredoc in std::mem::take(&mut self.pending) {
-            let mut body = String::new();
-            while self.peek().is_some() {
+            let body_start = self.pos;
+            let mut body_end = body_start;
+            while self.pos < self.bytes.len() {
                 let start = self.pos;
-                while self.peek().is_some_and(|c| c != '\n') {
-                    self.advance(1);
-                }
-                let line: String =
-                    self.chars.get(start..self.pos).unwrap_or_default().iter().collect();
-                self.pos = self.pos.saturating_add(1).min(self.chars.len());
-                let check =
-                    if heredoc.strip_tabs { line.trim_start_matches('\t') } else { line.as_str() };
-                if check == heredoc.delimiter {
+                let rest = self.bytes.get(start..).unwrap_or_default();
+                let (line_end, next_pos) = match rest.iter().position(|&b| b == b'\n') {
+                    Some(rel) => {
+                        (start.saturating_add(rel), start.saturating_add(rel).saturating_add(1))
+                    }
+                    None => (self.bytes.len(), self.bytes.len()),
+                };
+                self.pos = next_pos;
+                let line = self.slice(start, line_end);
+                let check = if heredoc.strip_tabs { line.trim_start_matches('\t') } else { line };
+                if check == heredoc.delimiter.as_ref() {
                     break;
                 }
-                body.push_str(&line);
-                body.push('\n');
+                body_end = next_pos;
             }
             if heredoc.expands {
-                let subs = substitutions_in(&body)?;
+                let body = self.slice(body_start, body_end);
+                let subs = substitutions_in(body)?;
                 if let Some(Token::Redirect { target, .. }) = self.tokens.get_mut(heredoc.token) {
                     target.subs.extend(subs);
                 }
@@ -313,50 +399,54 @@ impl Lexer {
     }
 
     /// Reads one word starting at `pos`, up to an unquoted blank or operator.
-    fn word(&mut self) -> Result<Word, LexError> {
+    fn word(&mut self) -> Result<Word<'a>, LexError> {
         let mut word = Word::default();
-        while let Some(c) = self.peek() {
-            match c {
-                '<' | '>' if self.peek_at(1) == Some('(') => {
-                    self.advance(2);
-                    word.subs.push(self.balanced('(', ')')?);
-                    word.text.push_str("<(...)");
+        while let Some(b) = self.peek_byte() {
+            match b {
+                b'<' | b'>' if self.peek_byte_at(1) == Some(b'(') => {
+                    self.advance_bytes(2);
+                    word.subs.push(self.balanced(b'(', b')')?);
+                    word.push_slice("<(...)");
                 }
-                _ if is_word_end(c) => break,
-                '\'' => {
-                    self.advance(1);
+                _ if is_word_end_byte(b) => break,
+                b'\'' => {
+                    self.advance_bytes(1);
                     word.quoted = true;
-                    loop {
-                        match self.bump().ok_or(LexError)? {
-                            '\'' => break,
-                            ch => word.text.push(ch),
-                        }
-                    }
+                    let start = self.pos;
+                    let rest = self.bytes.get(start..).unwrap_or_default();
+                    let rel = rest.iter().position(|&ch| ch == b'\'').ok_or(LexError)?;
+                    let end = start.saturating_add(rel);
+                    word.push_slice(self.slice(start, end));
+                    self.pos = end.saturating_add(1);
                 }
-                '"' => {
-                    self.advance(1);
+                b'"' => {
+                    self.advance_bytes(1);
                     word.quoted = true;
                     self.double_quoted(&mut word)?;
                 }
-                '\\' => {
-                    self.advance(1);
-                    match self.bump() {
+                b'\\' => {
+                    self.advance_bytes(1);
+                    match self.bump_char() {
                         None | Some('\n') => {}
                         Some(ch) => {
                             word.quoted = true;
-                            word.text.push(ch);
+                            word.push_char(ch);
                         }
                     }
                 }
-                '$' => self.dollar(&mut word, false)?,
-                '`' => {
-                    self.advance(1);
+                b'$' => self.dollar(&mut word, false)?,
+                b'`' => {
+                    self.advance_bytes(1);
                     word.subs.push(self.backtick()?);
-                    word.text.push_str("`...`");
+                    word.push_slice("`...`");
                 }
                 _ => {
-                    self.advance(1);
-                    word.text.push(c);
+                    let start = self.pos;
+                    self.advance_bytes(1);
+                    while self.peek_byte().is_some_and(|next| !is_word_special_byte(next)) {
+                        self.advance_bytes(1);
+                    }
+                    word.push_slice(self.slice(start, self.pos));
                 }
             }
         }
@@ -364,83 +454,115 @@ impl Lexer {
     }
 
     /// Reads the inside of `"..."`; `pos` is just past the opening quote.
-    fn double_quoted(&mut self, word: &mut Word) -> Result<(), LexError> {
+    fn double_quoted(&mut self, word: &mut Word<'a>) -> Result<(), LexError> {
         loop {
-            match self.peek().ok_or(LexError)? {
-                '"' => {
-                    self.advance(1);
+            let start = self.pos;
+            while self.peek_byte().is_some_and(|b| !matches!(b, b'"' | b'\\' | b'$' | b'`')) {
+                self.advance_bytes(1);
+            }
+            if self.pos > start {
+                word.push_slice(self.slice(start, self.pos));
+            }
+            match self.peek_byte().ok_or(LexError)? {
+                b'"' => {
+                    self.advance_bytes(1);
                     return Ok(());
                 }
-                '\\' => {
-                    self.advance(1);
-                    match self.bump().ok_or(LexError)? {
+                b'\\' => {
+                    self.advance_bytes(1);
+                    match self.bump_char().ok_or(LexError)? {
                         '\n' => {}
-                        ch @ ('$' | '`' | '"' | '\\') => word.text.push(ch),
+                        ch @ ('$' | '`' | '"' | '\\') => word.push_char(ch),
                         ch => {
-                            word.text.push('\\');
-                            word.text.push(ch);
+                            word.push_char('\\');
+                            word.push_char(ch);
                         }
                     }
                 }
-                '$' => self.dollar(word, true)?,
-                '`' => {
-                    self.advance(1);
+                b'$' => self.dollar(word, true)?,
+                b'`' => {
+                    self.advance_bytes(1);
                     word.subs.push(self.backtick()?);
-                    word.text.push_str("`...`");
+                    word.push_slice("`...`");
                 }
-                ch => {
-                    self.advance(1);
-                    word.text.push(ch);
-                }
+                _ => return Err(LexError),
             }
         }
     }
 
     /// Reads an expansion starting with `$` at `pos`.
-    fn dollar(&mut self, word: &mut Word, in_double_quotes: bool) -> Result<(), LexError> {
-        match self.peek_at(1) {
-            Some('(') => {
-                self.advance(2);
-                let inner = self.balanced('(', ')')?;
-                match arithmetic_body(&inner) {
+    fn dollar(&mut self, word: &mut Word<'a>, in_double_quotes: bool) -> Result<(), LexError> {
+        match self.peek_byte_at(1) {
+            Some(b'(') => {
+                self.advance_bytes(2);
+                let inner = self.balanced(b'(', b')')?;
+                match inner {
                     // `$((...))` is arithmetic; only a substitution inside it runs.
-                    Some(arith) => word.subs.extend(substitutions_in(arith)?),
-                    None => word.subs.push(inner),
+                    Cow::Borrowed(borrowed) => match arithmetic_body(borrowed) {
+                        Some(arith) => word.subs.extend(substitutions_in(arith)?),
+                        None => word.subs.push(Cow::Borrowed(borrowed)),
+                    },
+                    Cow::Owned(owned) => match arithmetic_body(&owned) {
+                        Some(arith) => {
+                            for sub in substitutions_in(arith)? {
+                                word.subs.push(Cow::Owned(sub.into_owned()));
+                            }
+                        }
+                        None => word.subs.push(Cow::Owned(owned)),
+                    },
                 }
-                word.text.push_str("$(...)");
+                word.push_slice("$(...)");
             }
-            Some('{') => {
-                self.advance(2);
-                let inner = self.balanced('{', '}')?;
-                word.subs.extend(substitutions_in(&inner)?);
-                word.text.push_str("${");
-                word.text.push_str(&inner);
-                word.text.push('}');
+            Some(b'{') => {
+                self.advance_bytes(2);
+                let inner = self.balanced(b'{', b'}')?;
+                match &inner {
+                    Cow::Borrowed(borrowed) => word.subs.extend(substitutions_in(borrowed)?),
+                    Cow::Owned(owned) => {
+                        for sub in substitutions_in(owned)? {
+                            word.subs.push(Cow::Owned(sub.into_owned()));
+                        }
+                    }
+                }
+                word.push_str("${");
+                word.push_str(&inner);
+                word.push_char('}');
             }
-            Some('\'') if !in_double_quotes => {
+            Some(b'\'') if !in_double_quotes => {
                 // `$'...'`: a quoted string with C escapes.
-                self.advance(2);
+                self.advance_bytes(2);
                 word.quoted = true;
                 loop {
-                    match self.bump().ok_or(LexError)? {
-                        '\'' => break,
-                        '\\' => {
-                            let ch = self.bump().ok_or(LexError)?;
-                            word.text.push(ch);
+                    let start = self.pos;
+                    while self.peek_byte().is_some_and(|b| b != b'\'' && b != b'\\') {
+                        self.advance_bytes(1);
+                    }
+                    if self.pos > start {
+                        word.push_slice(self.slice(start, self.pos));
+                    }
+                    match self.peek_byte().ok_or(LexError)? {
+                        b'\'' => {
+                            self.advance_bytes(1);
+                            break;
                         }
-                        ch => word.text.push(ch),
+                        b'\\' => {
+                            self.advance_bytes(1);
+                            let ch = self.bump_char().ok_or(LexError)?;
+                            word.push_char(ch);
+                        }
+                        _ => return Err(LexError),
                     }
                 }
             }
-            Some('"') if !in_double_quotes => {
+            Some(b'"') if !in_double_quotes => {
                 // `$"..."`: a translatable double-quoted string.
-                self.advance(2);
+                self.advance_bytes(2);
                 word.quoted = true;
                 self.double_quoted(word)?;
             }
             _ => {
-                self.advance(1);
-                word.text.push('$');
+                self.advance_bytes(1);
+                word.push_slice("$");
             }
         }
         Ok(())
@@ -449,154 +571,215 @@ impl Lexer {
     /// Reads up to the `close` matching an `open` just before `pos`, and
     /// returns what's between them. Quotes inside are skipped whole, and so
     /// are heredoc bodies, whose lines may hold an unmatched `close`.
-    fn balanced(&mut self, open: char, close: char) -> Result<String, LexError> {
+    fn balanced(&mut self, open: u8, close: u8) -> Result<Cow<'a, str>, LexError> {
+        let start = self.pos;
+        let mut flushed = start;
+        let mut owned: Option<String> = None;
         let mut depth = 1usize;
-        let mut inner = String::new();
-        let mut heredocs: Vec<(String, bool)> = Vec::new();
+        let mut heredocs: Vec<(Cow<'a, str>, bool)> = Vec::new();
         loop {
-            let c = self.bump().ok_or(LexError)?;
-            match c {
-                '\\' => {
-                    inner.push(c);
-                    inner.push(self.bump().ok_or(LexError)?);
+            let b = self.peek_byte().ok_or(LexError)?;
+            match b {
+                b'\\' => {
+                    self.advance_bytes(1);
+                    self.bump_char().ok_or(LexError)?;
                 }
-                '\'' => self.copy_single_quoted(&mut inner)?,
-                '"' => self.copy_double_quoted(&mut inner)?,
-                '`' => {
-                    inner.push(c);
-                    inner.push_str(&self.backtick()?);
-                    inner.push('`');
+                b'\'' => {
+                    self.advance_bytes(1);
+                    let rest = self.bytes.get(self.pos..).unwrap_or_default();
+                    let rel = rest.iter().position(|&ch| ch == b'\'').ok_or(LexError)?;
+                    self.pos = self.pos.saturating_add(rel).saturating_add(1);
                 }
-                '<' if self.peek() == Some('<') && self.peek_at(1) != Some('<') => {
-                    self.advance(1);
-                    inner.push_str("<<");
-                    heredocs.push(self.copy_heredoc_delimiter(&mut inner)?);
+                b'"' => {
+                    self.advance_bytes(1);
+                    self.skip_double_quoted()?;
                 }
-                '\n' => {
-                    inner.push(c);
-                    for (delimiter, strip_tabs) in heredocs.drain(..) {
-                        self.copy_heredoc_body(&mut inner, &delimiter, strip_tabs)?;
+                b'`' => {
+                    let bt_open = self.pos;
+                    self.advance_bytes(1);
+                    let inner_bt = self.backtick()?;
+                    if let Cow::Owned(unescaped) = inner_bt {
+                        let buf = owned.get_or_insert_with(String::new);
+                        buf.push_str(self.slice(flushed, bt_open));
+                        buf.push('`');
+                        buf.push_str(&unescaped);
+                        buf.push('`');
+                        flushed = self.pos;
                     }
                 }
-                _ if c == close => {
+                b'<' if self.peek_byte_at(1) == Some(b'<')
+                    && self.peek_byte_at(2) != Some(b'<') =>
+                {
+                    self.advance_bytes(2);
+                    heredocs.push(self.skip_heredoc_delimiter()?);
+                }
+                b'\n' => {
+                    self.advance_bytes(1);
+                    for (delimiter, strip_tabs) in heredocs.drain(..) {
+                        self.skip_heredoc_body(&delimiter, strip_tabs)?;
+                    }
+                }
+                _ if b == close => {
+                    let close_pos = self.pos;
+                    self.advance_bytes(1);
                     depth = depth.saturating_sub(1);
                     if depth == 0 {
-                        return Ok(inner);
+                        return Ok(match owned {
+                            None => Cow::Borrowed(self.slice(start, close_pos)),
+                            Some(mut buf) => {
+                                buf.push_str(self.slice(flushed, close_pos));
+                                Cow::Owned(buf)
+                            }
+                        });
                     }
-                    inner.push(c);
                 }
-                _ if c == open => {
+                _ if b == open => {
+                    self.advance_bytes(1);
                     depth = depth.saturating_add(1);
-                    inner.push(c);
                 }
-                _ => inner.push(c),
-            }
-        }
-    }
-
-    /// Copies `'...'`; `pos` is just past the opening quote.
-    fn copy_single_quoted(&mut self, inner: &mut String) -> Result<(), LexError> {
-        inner.push('\'');
-        loop {
-            let ch = self.bump().ok_or(LexError)?;
-            inner.push(ch);
-            if ch == '\'' {
-                return Ok(());
-            }
-        }
-    }
-
-    /// Copies `"..."`; `pos` is just past the opening quote.
-    fn copy_double_quoted(&mut self, inner: &mut String) -> Result<(), LexError> {
-        inner.push('"');
-        loop {
-            let ch = self.bump().ok_or(LexError)?;
-            inner.push(ch);
-            match ch {
-                '\\' => inner.push(self.bump().ok_or(LexError)?),
-                '"' => return Ok(()),
-                _ => {}
-            }
-        }
-    }
-
-    /// Copies a heredoc's `-` and delimiter word after `<<`, and returns the
-    /// delimiter with its quotes removed and whether tabs are stripped.
-    fn copy_heredoc_delimiter(&mut self, inner: &mut String) -> Result<(String, bool), LexError> {
-        let strip_tabs = self.peek() == Some('-');
-        if strip_tabs {
-            self.advance(1);
-            inner.push('-');
-        }
-        while let Some(c @ (' ' | '\t')) = self.peek() {
-            self.advance(1);
-            inner.push(c);
-        }
-        let mut delimiter = String::new();
-        while let Some(c) = self.peek().filter(|&c| !is_word_end(c)) {
-            self.advance(1);
-            inner.push(c);
-            match c {
-                '\'' | '"' => loop {
-                    let ch = self.bump().ok_or(LexError)?;
-                    inner.push(ch);
-                    if ch == c {
-                        break;
+                _ => {
+                    self.advance_bytes(1);
+                    while self.peek_byte().is_some_and(|next| {
+                        !matches!(next, b'\\' | b'\'' | b'"' | b'`' | b'<' | b'\n')
+                            && next != open
+                            && next != close
+                    }) {
+                        self.advance_bytes(1);
                     }
-                    delimiter.push(ch);
-                },
-                '\\' => {
-                    let ch = self.bump().ok_or(LexError)?;
-                    inner.push(ch);
-                    delimiter.push(ch);
                 }
-                _ => delimiter.push(c),
             }
         }
-        Ok((delimiter, strip_tabs))
     }
 
-    /// Copies a heredoc body up to and including its delimiter line. A body
+    /// Skips `"..."`; `pos` is just past the opening quote.
+    fn skip_double_quoted(&mut self) -> Result<(), LexError> {
+        loop {
+            while self.peek_byte().is_some_and(|b| b != b'\\' && b != b'"') {
+                self.advance_bytes(1);
+            }
+            match self.peek_byte().ok_or(LexError)? {
+                b'\\' => {
+                    self.advance_bytes(1);
+                    self.bump_char().ok_or(LexError)?;
+                }
+                b'"' => {
+                    self.advance_bytes(1);
+                    return Ok(());
+                }
+                _ => return Err(LexError),
+            }
+        }
+    }
+
+    /// Skips a heredoc's `-` and delimiter word after `<<`, returning the
+    /// delimiter with its quotes removed and whether tabs are stripped.
+    fn skip_heredoc_delimiter(&mut self) -> Result<(Cow<'a, str>, bool), LexError> {
+        let strip_tabs = self.peek_byte() == Some(b'-');
+        if strip_tabs {
+            self.advance_bytes(1);
+        }
+        while matches!(self.peek_byte(), Some(b' ' | b'\t')) {
+            self.advance_bytes(1);
+        }
+        let mut delimiter = Word::default();
+        while let Some(b) = self.peek_byte().filter(|&b| !is_word_end_byte(b)) {
+            match b {
+                b'\'' | b'"' => {
+                    let quote = b;
+                    self.advance_bytes(1);
+                    let start = self.pos;
+                    let rest = self.bytes.get(start..).unwrap_or_default();
+                    let rel = rest.iter().position(|&ch| ch == quote).ok_or(LexError)?;
+                    let end = start.saturating_add(rel);
+                    delimiter.push_slice(self.slice(start, end));
+                    self.pos = end.saturating_add(1);
+                }
+                b'\\' => {
+                    self.advance_bytes(1);
+                    let ch = self.bump_char().ok_or(LexError)?;
+                    delimiter.push_char(ch);
+                }
+                _ => {
+                    let start = self.pos;
+                    self.advance_bytes(1);
+                    while self.peek_byte().is_some_and(|next| {
+                        !is_word_end_byte(next) && !matches!(next, b'\'' | b'"' | b'\\')
+                    }) {
+                        self.advance_bytes(1);
+                    }
+                    delimiter.push_slice(self.slice(start, self.pos));
+                }
+            }
+        }
+        Ok((delimiter.text, strip_tabs))
+    }
+
+    /// Skips a heredoc body up to and including its delimiter line. A body
     /// with no delimiter line can't be told apart from the rest of the
     /// substitution, so it is an error.
-    fn copy_heredoc_body(
-        &mut self,
-        inner: &mut String,
-        delimiter: &str,
-        strip_tabs: bool,
-    ) -> Result<(), LexError> {
+    fn skip_heredoc_body(&mut self, delimiter: &str, strip_tabs: bool) -> Result<(), LexError> {
         loop {
             let start = self.pos;
-            while self.peek().is_some_and(|c| c != '\n') {
-                self.advance(1);
-            }
-            let line: String = self.chars.get(start..self.pos).unwrap_or_default().iter().collect();
-            inner.push_str(&line);
-            let check = if strip_tabs { line.trim_start_matches('\t') } else { line.as_str() };
+            let rest = self.bytes.get(start..).unwrap_or_default();
+            let nl = rest.iter().position(|&b| b == b'\n');
+            let line_end = match nl {
+                Some(rel) => start.saturating_add(rel),
+                None => self.bytes.len(),
+            };
+            let line = self.slice(start, line_end);
+            let check = if strip_tabs { line.trim_start_matches('\t') } else { line };
             if check == delimiter {
+                self.pos = line_end;
                 return Ok(());
             }
-            if self.bump().is_none() {
+            if nl.is_none() {
+                self.pos = self.bytes.len();
                 return Err(LexError);
             }
-            inner.push('\n');
+            self.pos = line_end.saturating_add(1);
         }
     }
 
     /// Reads up to the closing backtick; `pos` is just past the opening one.
-    fn backtick(&mut self) -> Result<String, LexError> {
-        let mut inner = String::new();
+    fn backtick(&mut self) -> Result<Cow<'a, str>, LexError> {
+        let start = self.pos;
+        let mut owned: Option<String> = None;
         loop {
-            match self.bump().ok_or(LexError)? {
-                '`' => return Ok(inner),
-                '\\' => match self.bump().ok_or(LexError)? {
-                    ch @ ('`' | '\\' | '$') => inner.push(ch),
-                    ch => {
-                        inner.push('\\');
-                        inner.push(ch);
+            let run_start = self.pos;
+            while self.peek_byte().is_some_and(|b| b != b'`' && b != b'\\') {
+                self.advance_bytes(1);
+            }
+            if let Some(buf) = owned.as_mut() {
+                buf.push_str(self.slice(run_start, self.pos));
+            }
+            match self.peek_byte().ok_or(LexError)? {
+                b'`' => {
+                    let end = self.pos;
+                    self.advance_bytes(1);
+                    return Ok(match owned {
+                        None => Cow::Borrowed(self.slice(start, end)),
+                        Some(buf) => Cow::Owned(buf),
+                    });
+                }
+                b'\\' => {
+                    let esc_pos = self.pos;
+                    self.advance_bytes(1);
+                    let ch = self.bump_char().ok_or(LexError)?;
+                    match ch {
+                        '`' | '\\' | '$' => {
+                            let buf =
+                                owned.get_or_insert_with(|| self.slice(start, esc_pos).to_owned());
+                            buf.push(ch);
+                        }
+                        other => {
+                            if let Some(buf) = owned.as_mut() {
+                                buf.push('\\');
+                                buf.push(other);
+                            }
+                        }
                     }
-                },
-                ch => inner.push(ch),
+                }
+                _ => return Err(LexError),
             }
         }
     }

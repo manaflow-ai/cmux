@@ -4,7 +4,7 @@
 //! reaches it: the setting lives in the Chief home's settings.json, read at
 //! host start and switched at once by `settings set trace.full`.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

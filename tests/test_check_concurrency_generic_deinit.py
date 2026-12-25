@@ -177,5 +177,21 @@ class GenericDeinitRule(unittest.TestCase):
         self.assertNotIn("FixtureZone/Box.swift", result.stdout)
 
 
+    def test_a_class_header_with_trailing_comment_before_brace_is_red(self):
+        # Trailing `//` on the class header line before `{` on the next line must not be skipped by pre-filtering.
+        source = (
+            "struct Outer<T> {\n"
+            "    final class Inner // generic by context\n"
+            "    {\n"
+            "        var value: T?\n"
+            "    }\n"
+            "}\n"
+        )
+        result = run({"FixtureUI/CommentHeader.swift": source})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FixtureUI/CommentHeader.swift:2: generic main-actor class with no `nonisolated deinit`",
+                      result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -25,9 +25,43 @@ struct ChiefEngineClassifierWireTests {
         #expect(report.choice.classifierHarness == nil)
     }
 
+    @Test func savedSummaryRouteCanBeClearedWhenItsProviderDisappears() throws {
+        let older = try Self.report(#"{"engine":{"harness":"claude"}}"#)
+        #expect(!older.offered.canResetCompactor)
+        let unavailable = try Self.report("""
+        {"engine":{"harness":"claude"},"choice":{"compactor_harness":"pi"},
+         "offered":{"compactors":[],"canResetCompactor":true}}
+        """)
+        #expect(unavailable.offered.compactors.isEmpty)
+        #expect(unavailable.offered.canResetCompactor)
+    }
+
+    @Test func summariesHaveTheirOwnRouteAndOnlyWriteTheirOwnFields() throws {
+        let report = try Self.report("""
+        {"engine":{"harness":"codex","model":"chat"},"choice":{"compactor_harness":"pi","compactor_model":"morph-ultra/morph-kimik31"},
+         "offered":{"compactors":[{"harness":"pi","model":"morph-ultra/morph-kimik31","name":"Kimi K3.1","shortName":"K3.1 · Pi"}]}}
+        """)
+        #expect(report.engine.model == "chat")
+        #expect(report.choice.compactorHarness == "pi")
+        #expect(report.choice.compactorModel == "morph-ultra/morph-kimik31")
+        #expect(report.offered.compactors.first?.model == report.choice.compactorModel)
+        #expect(report.offered.compactors.first?.shortName == "K3.1 · Pi")
+        if !ChiefControlClient.supportsCompactor {
+            // This package can still be built with an older pinned FFI.
+            // The matching Rust source tests always assert the positive path.
+            #expect(ChiefControlClient.engineSetKeys.isDisjoint(with: ["compactor_harness", "compactor_model", "compactor_speed"]))
+            return
+        }
+        let params = ChiefControlClient.engineSetParams(["compactor_harness": "pi", "compactor_model": "morph-ultra/morph-kimik31",
+                                                         "compactor_speed": "default"], chief: "chief_b")
+        #expect(params == ["compactor_harness": .string("pi"), "compactor_model": .string("morph-ultra/morph-kimik31"),
+                           "compactor_speed": .string("default"), "chief": .string("chief_b")])
+    }
+
     @Test func anOlderBrainHasNone() throws {
         let report = try Self.report(#"{"engine": {"harness": "claude", "model": "claude-opus-5-5"}}"#)
         #expect(report.engine.harness == "claude")
+        #expect(report.offered.compactors.isEmpty && report.choice.compactorHarness == nil)
         #expect(report.engine.classifierModel == nil && report.engine.reactionsCanWake == nil)
     }
 

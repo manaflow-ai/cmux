@@ -2,16 +2,31 @@
 // bundle.mjs (the shipped agent pane and pages) and tests that run the compiled output.
 //
 // babel: babel-plugin-react-compiler; TypeScript and JSX are only parsed there, so esbuild
-// still strips the types. oxc: oxc-transform-react, which strips the types and keeps JSX; a
-// fatal result fails the build. Components the compiler skips or bails out on go to
-// `onDiagnostic`, and each compiled function (Babel) or file (Oxc) to `onCompiled`.
-import { transformAsync } from "@babel/core";
-import { transformSync } from "oxc-transform-react";
+// still strips the types. Non-JSX `.ts` files without hooks, React element factories, or
+// compiler directives skip Babel directly, and cache misses compile in parallel across a
+// lazy `node:worker_threads` pool (matching webviews/reactCompiler.mjs for Vite).
+// oxc: oxc-transform-react, which strips the types and keeps JSX; a fatal result fails the
+// build. Components the compiler skips or bails out on go to `onDiagnostic`, and each
+// compiled function (Babel) or file (Oxc) to `onCompiled`.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
+import { Worker } from "node:worker_threads";
 import { REACT_COMPILER_TARGET } from "../../reactCompiler.mjs";
+
+// In React Compiler's default `infer` compilation mode, a `.ts` file (which cannot contain JSX
+// syntax) can only be compiled or emit compiler diagnostics if it defines/calls a hook (`useX`
+// or `use(...)`), calls React element/wrapper factories, or contains a compiler directive.
+export const NON_JSX_REACT_FILTER =
+  /\buse[A-Z0-9]|\buse\s*\(|\b(?:createElement|jsxs?|memo|forwardRef)\b|['"]use (?:no )?(?:memo|forget)/;
+
+/** Whether a file can skip the Babel React Compiler pass without changing output or diagnostics. */
+export function shouldSkipBabelTransform(file, source) {
+  return !file.endsWith(".tsx") && !NON_JSX_REACT_FILTER.test(source);
+}
 
 function lineOf(source, offset) {
   let line = 1;
@@ -19,45 +34,281 @@ function lineOf(source, offset) {
   return line;
 }
 
-async function compileWithBabel(file, relative, source, onCompiled, onDiagnostic) {
-  const result = await transformAsync(source, {
-    filename: file,
-    babelrc: false,
-    configFile: false,
-    sourceMaps: false,
-    compact: false,
-    retainLines: false,
-    parserOpts: { plugins: ["jsx", "typescript"] },
-    plugins: [
-      [
-        "babel-plugin-react-compiler",
-        {
-          target: REACT_COMPILER_TARGET,
-          logger: {
-            logEvent(_filename, event) {
-              if (event.kind === "CompileSuccess") onCompiled(`${relative}:${event.fnName ?? "anonymous"}`);
-              if (event.kind === "CompileError" || event.kind === "CompileSkip" || event.kind === "PipelineError") {
-                const detail = event.detail ?? {};
-                onDiagnostic({
-                  file: relative,
-                  kind: event.kind,
-                  function: event.fnName ?? null,
-                  line: event.fnLoc?.start?.line ?? detail.loc?.start?.line ?? null,
-                  reason: String(detail.reason ?? detail.options?.reason ?? event.reason ?? event.data ?? "unknown"),
-                });
-              }
-            },
+// Self-contained CJS worker script: loads @babel/core and babel-plugin-react-compiler once per
+// worker and compiles files in parallel across CPU cores instead of serializing Babel on the
+// single JS event loop while esbuild dispatches concurrent onLoad callbacks.
+const WORKER_SCRIPT = String.raw`"use strict";
+const { parentPort, workerData } = require("node:worker_threads");
+const babel = require(workerData.babelPath);
+const compilerMod = require(workerData.compilerPath);
+const compilerPlugin = compilerMod.default ?? compilerMod;
+let active = null;
+const pluginItem = babel.createConfigItem(
+  [
+    compilerPlugin,
+    {
+      target: workerData.target,
+      logger: {
+        logEvent(_filename, event) {
+          if (!active) return;
+          if (event.kind === "CompileSuccess") {
+            active.compiled.push(active.relative + ":" + (event.fnName ?? "anonymous"));
+          }
+          if (
+            event.kind === "CompileError" ||
+            event.kind === "CompileSkip" ||
+            event.kind === "PipelineError"
+          ) {
+            const detail = event.detail ?? {};
+            active.diagnostics.push({
+              file: active.relative,
+              kind: event.kind,
+              function: event.fnName ?? null,
+              line: event.fnLoc?.start?.line ?? detail.loc?.start?.line ?? null,
+              reason: String(detail.reason ?? detail.options?.reason ?? event.reason ?? event.data ?? "unknown"),
+            });
+          }
+        },
+      },
+    },
+  ],
+  { type: "plugin" },
+);
+parentPort.on("message", ({ seq, file, relative, source }) => {
+  const state = { relative, compiled: [], diagnostics: [] };
+  active = state;
+  try {
+    const result = babel.transformSync(source, {
+      filename: file,
+      babelrc: false,
+      configFile: false,
+      sourceMaps: false,
+      compact: false,
+      retainLines: false,
+      parserOpts: { plugins: ["jsx", "typescript"] },
+      plugins: [pluginItem],
+    });
+    parentPort.postMessage({
+      seq,
+      code: result?.code ?? source,
+      compiled: state.compiled,
+      diagnostics: state.diagnostics,
+    });
+  } catch (err) {
+    parentPort.postMessage({
+      seq,
+      error: {
+        isBabelError: true,
+        message: err?.message ?? String(err),
+        stack: err?.stack,
+        code: err?.code,
+        reasonCode: err?.reasonCode,
+        loc: err?.loc,
+        pos: err?.pos,
+      },
+    });
+  } finally {
+    active = null;
+  }
+});
+`;
+
+function resolveWorkerCount(workersOption) {
+  if (typeof workersOption === "number" && Number.isFinite(workersOption)) {
+    return Math.max(1, Math.floor(workersOption));
+  }
+  const envRaw = process.env.CMUX_REACT_COMPILER_WORKERS;
+  if (envRaw !== undefined && envRaw !== "") {
+    const parsed = Number.parseInt(envRaw, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) return parsed;
+  }
+  const parallelism = typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
+  return Math.max(1, Math.min(parallelism, 4));
+}
+
+function createBabelWorkerPool(target, maxWorkers) {
+  if (maxWorkers <= 1) return null;
+  const req = createRequire(import.meta.url);
+  let babelPath;
+  let compilerPath;
+  try {
+    babelPath = req.resolve("@babel/core");
+    compilerPath = req.resolve("babel-plugin-react-compiler");
+  } catch {
+    return null;
+  }
+
+  /** @type {Array<{ worker: Worker, busy: boolean, task: null | { resolve: Function, reject: Function } }>} */
+  const slots = [];
+  /** @type {Array<{ file: string, relative: string, source: string, resolve: Function, reject: Function }>} */
+  const queue = [];
+  let seq = 0;
+  let closed = false;
+
+  const dispatch = (slot) => {
+    const next = queue.shift();
+    if (!next) {
+      slot.busy = false;
+      slot.task = null;
+      slot.worker.unref();
+      return;
+    }
+    slot.busy = true;
+    slot.task = { resolve: next.resolve, reject: next.reject };
+    slot.worker.ref();
+    slot.worker.postMessage({ seq: ++seq, file: next.file, relative: next.relative, source: next.source });
+  };
+
+  const failSlot = (slot, err) => {
+    const task = slot.task;
+    slot.task = null;
+    slot.busy = false;
+    const index = slots.indexOf(slot);
+    if (index !== -1) slots.splice(index, 1);
+    if (task) task.reject(err);
+    if (!closed) drain();
+  };
+
+  const spawnSlot = () => {
+    const worker = new Worker(WORKER_SCRIPT, {
+      eval: true,
+      workerData: { babelPath, compilerPath, target },
+    });
+    const slot = { worker, busy: false, task: null };
+    worker.on("message", (msg) => {
+      const task = slot.task;
+      slot.task = null;
+      if (task) {
+        if (msg.error) {
+          const err = new Error(msg.error.message);
+          if (msg.error.stack) err.stack = msg.error.stack;
+          if (msg.error.code !== undefined) err.code = msg.error.code;
+          if (msg.error.reasonCode !== undefined) err.reasonCode = msg.error.reasonCode;
+          if (msg.error.loc !== undefined) err.loc = msg.error.loc;
+          if (msg.error.pos !== undefined) err.pos = msg.error.pos;
+          err.isBabelError = Boolean(msg.error.isBabelError);
+          task.reject(err);
+        } else {
+          task.resolve(msg);
+        }
+      }
+      if (!closed) dispatch(slot);
+    });
+    worker.on("error", (err) => failSlot(slot, err));
+    worker.on("exit", (code) => {
+      if (!closed && slot.task) {
+        failSlot(slot, new Error(`react compiler worker exited with code ${code}`));
+      }
+    });
+    worker.unref();
+    slots.push(slot);
+    return slot;
+  };
+
+  const drain = () => {
+    while (queue.length > 0) {
+      const idle = slots.find((slot) => !slot.busy);
+      if (idle) {
+        dispatch(idle);
+      } else if (slots.length < maxWorkers) {
+        dispatch(spawnSlot());
+      } else {
+        break;
+      }
+    }
+  };
+
+  return {
+    transform(file, relative, source) {
+      return new Promise((resolve, reject) => {
+        queue.push({ file, relative, source, resolve, reject });
+        drain();
+      });
+    },
+    close() {
+      closed = true;
+      for (const slot of slots.splice(0)) {
+        slot.worker.terminate().catch(() => {});
+      }
+    },
+  };
+}
+
+let inProcessBabel = null;
+function getInProcessBabel() {
+  if (inProcessBabel) return inProcessBabel;
+  const req = createRequire(import.meta.url);
+  const babel = req("@babel/core");
+  const compilerMod = req("babel-plugin-react-compiler");
+  const compilerPlugin = compilerMod.default ?? compilerMod;
+  let active = null;
+  const pluginItem = babel.createConfigItem(
+    [
+      compilerPlugin,
+      {
+        target: REACT_COMPILER_TARGET,
+        logger: {
+          logEvent(_filename, event) {
+            if (!active) return;
+            if (event.kind === "CompileSuccess") {
+              active.onCompiled(`${active.relative}:${event.fnName ?? "anonymous"}`);
+            }
+            if (event.kind === "CompileError" || event.kind === "CompileSkip" || event.kind === "PipelineError") {
+              const detail = event.detail ?? {};
+              active.onDiagnostic({
+                file: active.relative,
+                kind: event.kind,
+                function: event.fnName ?? null,
+                line: event.fnLoc?.start?.line ?? detail.loc?.start?.line ?? null,
+                reason: String(detail.reason ?? detail.options?.reason ?? event.reason ?? event.data ?? "unknown"),
+              });
+            }
           },
         },
-      ],
+      },
     ],
-  });
-  return { contents: result?.code ?? source, loader: file.endsWith(".tsx") ? "tsx" : "ts" };
+    { type: "plugin" },
+  );
+  inProcessBabel = {
+    transform(file, relative, source, onCompiled, onDiagnostic) {
+      const previous = active;
+      active = { relative, onCompiled, onDiagnostic };
+      try {
+        const result = babel.transformSync(source, {
+          filename: file,
+          babelrc: false,
+          configFile: false,
+          sourceMaps: false,
+          compact: false,
+          retainLines: false,
+          parserOpts: { plugins: ["jsx", "typescript"] },
+          plugins: [pluginItem],
+        });
+        return { contents: result?.code ?? source, loader: file.endsWith(".tsx") ? "tsx" : "ts" };
+      } finally {
+        active = previous;
+      }
+    },
+  };
+  return inProcessBabel;
+}
+
+function compileWithBabelInProcess(file, relative, source, onCompiled, onDiagnostic) {
+  return getInProcessBabel().transform(file, relative, source, onCompiled, onDiagnostic);
+}
+
+let oxcTransformSync = null;
+function getOxcTransformSync() {
+  if (!oxcTransformSync) {
+    const req = createRequire(import.meta.url);
+    oxcTransformSync = req("oxc-transform-react").transformSync;
+  }
+  return oxcTransformSync;
 }
 
 // Oxc reports diagnostics per finding, not per function, and has no success event.
 function compileWithOxc(file, relative, source, onCompiled, onDiagnostic) {
-  const result = transformSync(file, source, {
+  const result = getOxcTransformSync()(file, source, {
     lang: file.endsWith(".tsx") ? "tsx" : "ts",
     sourceType: "module",
     jsx: "preserve",
@@ -82,7 +333,7 @@ function compileWithOxc(file, relative, source, onCompiled, onDiagnostic) {
 
 /**
  * @param {{ mode: "babel" | "oxc", srcRoot: string, onCompiled?: (id: string) => void,
- *   onDiagnostic?: (diagnostic: object) => void, cacheDir?: string }} options
+ *   onDiagnostic?: (diagnostic: object) => void, cacheDir?: string, workers?: number }} options
  */
 export function reactCompilerPlugin({
   mode,
@@ -90,10 +341,40 @@ export function reactCompilerPlugin({
   onCompiled = () => {},
   onDiagnostic = () => {},
   cacheDir = process.env.CMUX_VITE_TRANSFORM_CACHE,
+  workers,
 }) {
   if (mode !== "babel" && mode !== "oxc") {
     throw new Error(`reactCompilerPlugin requires CMUX_REACT_COMPILER="babel" or "oxc", got ${JSON.stringify(mode)}`);
   }
+  const maxWorkers = resolveWorkerCount(workers);
+  /** @type {ReturnType<typeof createBabelWorkerPool>} */
+  let pool = null;
+  let poolAttempted = false;
+  const closePool = () => {
+    if (pool) {
+      pool.close();
+      pool = null;
+    }
+    poolAttempted = false;
+  };
+  const compileWithBabel = async (file, relative, source, recordCompiled, recordDiagnostic) => {
+    if (!poolAttempted) {
+      poolAttempted = true;
+      pool = createBabelWorkerPool(REACT_COMPILER_TARGET, maxWorkers);
+    }
+    if (pool) {
+      try {
+        const out = await pool.transform(file, relative, source);
+        for (const id of out.compiled) recordCompiled(id);
+        for (const diagnostic of out.diagnostics) recordDiagnostic(diagnostic);
+        return { contents: out.code, loader: file.endsWith(".tsx") ? "tsx" : "ts" };
+      } catch (err) {
+        if (err && typeof err === "object" && "isBabelError" in err && err.isBabelError) throw err;
+        // Fall back to in-process transform if worker startup or IPC failed unexpectedly.
+      }
+    }
+    return compileWithBabelInProcess(file, relative, source, recordCompiled, recordDiagnostic);
+  };
   const uncached = mode === "oxc" ? compileWithOxc : compileWithBabel;
   const compile = cacheDir ? cachedCompile(uncached, mode, srcRoot, cacheDir) : uncached;
   return {
@@ -102,8 +383,16 @@ export function reactCompilerPlugin({
       context.onLoad({ filter: /\.(tsx|ts)$/ }, async (args) => {
         if (!args.path.startsWith(srcRoot + path.sep) || args.path.endsWith(".d.ts")) return undefined;
         const source = await readFile(args.path, "utf8");
+        if (mode === "babel" && shouldSkipBabelTransform(args.path, source)) {
+          return { contents: source, loader: "ts" };
+        }
         return compile(args.path, path.relative(srcRoot, args.path), source, onCompiled, onDiagnostic);
       });
+      if (typeof context.onEnd === "function") {
+        context.onEnd(() => {
+          closePool();
+        });
+      }
     },
   };
 }

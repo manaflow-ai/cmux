@@ -102,34 +102,15 @@ export function formatImmersiveCounts(counts?: BrowserImportCounts | null): stri
   return parts.join(" · ");
 }
 
-const NON_BROWSER_IMPORT_IDS = new Set(["chatgpt", "claude", "chatgptclassic"]);
-const NON_BROWSER_IMPORT_NAMES = new Set([
-  "chatgpt",
-  "chatgpt classic",
-  "claude",
-  "capy",
-  "cursor",
-  "discord",
-  "slack",
-  "visual studio code",
-  "vs code",
-  "code",
-  "notion",
-  "linear",
-  "figma",
-  "spotify",
-  "obsidian",
-  "windsurf",
-  "codex",
-  "electron",
-]);
-
-export function isActualWebBrowserRow(row: BrowserImportRow): boolean {
-  const id = (row.browser ?? row.id ?? "").toLowerCase();
-  if (id.startsWith("found.") || NON_BROWSER_IMPORT_IDS.has(id)) return false;
-  const name = row.browserName.trim().toLowerCase();
-  if (NON_BROWSER_IMPORT_NAMES.has(name)) return false;
-  return true;
+/** Show one app icon per browser, in detection order, even with several profiles. */
+export function browserHeaderIcons(rows: readonly BrowserImportRow[], darkTemplateSrcs: ReadonlySet<string>) {
+  const icons = new Map<string, string>();
+  for (const { browserName, icon } of rows) {
+    if (!icon?.src || icon.template || darkTemplateSrcs.has(icon.src) || icons.has(browserName)) continue;
+    icons.set(browserName, icon.src);
+    if (icons.size === 4) break;
+  }
+  return Array.from(icons, ([name, src]) => ({ name, src }));
 }
 
 export interface FanSlot {
@@ -160,7 +141,47 @@ export function fanSlot(index: number, count: number): FanSlot {
   ][index]!;
 }
 
+export const MAX_DARK_TEMPLATE_CACHE_ENTRIES = 256;
+export const MAX_DARK_TEMPLATE_CACHE_CHARS = 256_000;
 const darkTemplateCache = new Map<string, boolean>();
+let darkTemplateCacheChars = 0;
+
+function readDarkTemplateCache(url: string): boolean | undefined {
+  const cached = darkTemplateCache.get(url);
+  if (cached === undefined) return undefined;
+  darkTemplateCache.delete(url);
+  darkTemplateCache.set(url, cached);
+  return cached;
+}
+
+export function writeDarkTemplateCache(url: string, isDark: boolean): void {
+  if (darkTemplateCache.delete(url)) darkTemplateCacheChars -= url.length;
+  if (url.length > MAX_DARK_TEMPLATE_CACHE_CHARS) return;
+  while (
+    darkTemplateCache.size >= MAX_DARK_TEMPLATE_CACHE_ENTRIES ||
+    (darkTemplateCache.size > 0 && darkTemplateCacheChars + url.length > MAX_DARK_TEMPLATE_CACHE_CHARS)
+  ) {
+    const oldest = darkTemplateCache.keys().next().value;
+    if (oldest === undefined) break;
+    darkTemplateCache.delete(oldest);
+    darkTemplateCacheChars -= oldest.length;
+  }
+  darkTemplateCache.set(url, isDark);
+  darkTemplateCacheChars += url.length;
+}
+
+export function darkTemplateCacheStatsForTest(): { entries: number; chars: number; has: (url: string) => boolean } {
+  return {
+    entries: darkTemplateCache.size,
+    chars: darkTemplateCacheChars,
+    has: (url: string) => readDarkTemplateCache(url) !== undefined,
+  };
+}
+
+export function resetDarkTemplateCacheForTest(): void {
+  darkTemplateCache.clear();
+  darkTemplateCacheChars = 0;
+}
 
 /** Detects single-color dark template icons so they can be rendered as theme-tinted CSS masks. */
 export function useDarkTemplateIcons(rows: readonly BrowserImportRow[]): Set<string> {
@@ -180,7 +201,18 @@ export function useDarkTemplateIcons(rows: readonly BrowserImportRow[]): Set<str
     let cancelled = false;
     const urls = Array.from(new Set(srcKey.split("\0").filter(Boolean)));
     for (const url of urls) {
-      if (darkTemplateCache.has(url)) continue;
+      const cached = readDarkTemplateCache(url);
+      if (cached !== undefined) {
+        if (cached) {
+          setDarkSrcs((prev) => {
+            if (prev.has(url)) return prev;
+            const next = new Set(prev);
+            next.add(url);
+            return next;
+          });
+        }
+        continue;
+      }
       const img = new Image();
       img.onload = () => {
         if (cancelled) return;
@@ -204,7 +236,7 @@ export function useDarkTemplateIcons(rows: readonly BrowserImportRow[]): Set<str
             }
           }
           const isDark = opaqueCount > 0 && maxChan < 24;
-          darkTemplateCache.set(url, isDark);
+          writeDarkTemplateCache(url, isDark);
           if (isDark) {
             setDarkSrcs((prev) => {
               if (prev.has(url)) return prev;

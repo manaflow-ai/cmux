@@ -68,6 +68,14 @@ test("search finds Keep Mac Awake under the words people use for it", async () =
   }
 });
 
+test("search for going back to Classic lands on Updates, where Switch to cmux Classic is", async () => {
+  page = await renderPage();
+  for (const query of ["classic", "downgrade", "rollback"]) {
+    await changeValue(search(page), query);
+    expect(resultKeys(page)).toContain("updates.showWhatsNew");
+  }
+});
+
 test("search finds rows by current value", async () => {
   page = await renderPage({
     mock: { values: { "browser.newTabPage": "https://start.cmux.dev", "appearance.backgroundBlur": "glass-clear" } },

@@ -50,9 +50,9 @@ struct Send {
     other: Vec<String>,
 }
 
-const USAGE: &str = "usage: cmux chat send --to chief|CHIEF|PERSON|GROUP --text TEXT [--from \"APP › PERSONA\"] [--wait] [--timeout S] [--class C] [--json]\n       cmux chat read [--to CHIEF] [--last N] [--json]\n       cmux chat wait [--to CHIEF] [--after SEQ] [--from chief|me|ID] [--timeout S] [--json]\n       cmux chat list [--json]\n\n  Message your Chief, another Chief, a person or a group chat from any terminal or coding agent.\n  --to chief is your Chief; a Chief's name (`codex` is \"Codex Chief\") or id is that Chief;\n  any other name is a person or a group chat in Home. From a coding agent (acpmux, Claude Code,\n  Codex, OpenCode, pi) the message is that agent's, and a Chief reads it as the agent's words.\n  Say who you are with --from: the app, and the persona inside it (--from \"Grok bot › Ada\",\n  --from Muse). The chat shows it with the app's icon (a monogram for an app it does not know).\n  Without --from it is your harness and session (\"Claude Code › 3fa9c1d2@mini-7\").\n  --wait prints a Chief's reply and exits when its turn ends. read and wait read Chief chats.\n  Exit codes: 0 ok, 1 refused, 2 bad arguments, 3 connection lost, 124 timeout.";
+const USAGE: &str = "usage: cmux chat send --to chief|CHIEF|PERSON|GROUP --text TEXT [--from \"APP › PERSONA\"] [--wait] [--timeout S] [--class C] [--json]\n       cmux chat read [--to CHIEF] [--last N] [--json]\n       cmux chat wait [--to CHIEF] [--after SEQ] [--from chief|me|ID] [--timeout S] [--json]\n       cmux chat list [--json]\n\n  Message your Chief, another Chief, a person or a group chat from any terminal or coding agent.\n  --to chief is your Chief; a Chief's name (`codex` is \"Codex Chief\") or id is that Chief;\n  any other name is a person or a group chat in Home. From a coding agent (acpmux, Claude Code,\n  Codex, OpenCode, pi) the message is that agent's, and a Chief reads it as the agent's words.\n  Say who you are with --from: the app, and the persona inside it (--from \"Grok bot › Ada\",\n  --from Muse). The chat shows it with the app's icon (a monogram for an app it does not know).\n  Without --from it is your harness and session (\"Claude Code › 3fa9c1d2@mini-7\").\n  --wait prints a Chief's reply and exits when its turn ends. See `cmux chat read --help` for agent sessions.\n  Exit codes: 0 ok, 1 refused, 2 bad arguments, 3 connection lost, 124 timeout.";
 
-const USAGE_JA: &str = "使い方: cmux chat send --to chief|CHIEF|PERSON|GROUP --text TEXT [--from \"APP › PERSONA\"] [--wait] [--timeout S] [--class C] [--json]\n       cmux chat read [--to CHIEF] [--last N] [--json]\n       cmux chat wait [--to CHIEF] [--after SEQ] [--from chief|me|ID] [--timeout S] [--json]\n       cmux chat list [--json]\n\n  どの端末やコーディングエージェントからでも、あなたの Chief、別の Chief、人、グループチャットにメッセージを送ります。\n  --to chief はあなたの Chief、Chief の名前 (`codex` は \"Codex Chief\") または ID はその Chief、\n  それ以外の名前は Home の人またはグループチャットです。コーディングエージェント (acpmux、Claude Code、\n  Codex、OpenCode、pi) からのメッセージはそのエージェントのもので、Chief はエージェントの言葉として読みます。\n  --from で名乗ってください: アプリとその中のペルソナ (--from \"Grok bot › Ada\"、--from Muse)。\n  チャットにはアプリのアイコン (知らないアプリはモノグラム) と一緒に表示されます。\n  --from がなければハーネスとセッションです (\"Claude Code › 3fa9c1d2@mini-7\")。\n  --wait は Chief の返信を表示し、そのターンの終わりに終了します。read と wait は Chief のチャットを読みます。\n  終了コード: 0 成功、1 拒否、2 引数の誤り、3 接続切れ、124 タイムアウト。";
+const USAGE_JA: &str = "使い方: cmux chat send --to chief|CHIEF|PERSON|GROUP --text TEXT [--from \"APP › PERSONA\"] [--wait] [--timeout S] [--class C] [--json]\n       cmux chat read [--to CHIEF] [--last N] [--json]\n       cmux chat wait [--to CHIEF] [--after SEQ] [--from chief|me|ID] [--timeout S] [--json]\n       cmux chat list [--json]\n\n  どの端末やコーディングエージェントからでも、あなたの Chief、別の Chief、人、グループチャットにメッセージを送ります。\n  --to chief はあなたの Chief、Chief の名前 (`codex` は \"Codex Chief\") または ID はその Chief、\n  それ以外の名前は Home の人またはグループチャットです。コーディングエージェント (acpmux、Claude Code、\n  Codex、OpenCode、pi) からのメッセージはそのエージェントのもので、Chief はエージェントの言葉として読みます。\n  --from で名乗ってください: アプリとその中のペルソナ (--from \"Grok bot › Ada\"、--from Muse)。\n  チャットにはアプリのアイコン (知らないアプリはモノグラム) と一緒に表示されます。\n  --from がなければハーネスとセッションです (\"Claude Code › 3fa9c1d2@mini-7\")。\n  --wait は Chief の返信を表示し、そのターンの終わりに終了します。エージェントのセッションについては `cmux chat read --help` を参照してください。\n  終了コード: 0 成功、1 拒否、2 引数の誤り、3 接続切れ、124 タイムアウト。";
 
 const WAIT_PEOPLE: &str =
     "--wait reads a Chief's reply; a person's or a group's reply comes in Home";
@@ -231,10 +231,61 @@ fn chief_chat(global: &GlobalArgs, to: &str) -> Result<Option<String>, (i32, Str
     }
 }
 
+// Without a session id, both agent and Chief users reach this help.
+fn read_usage(verb: &str, japanese: bool) -> &'static str {
+    match (verb, japanese) {
+        ("read", false) => {
+            "usage: cmux chat read SESSION|last [--after ID] [--limit N] [--json]
+       cmux chat read [--to CHIEF] [--last N] [--json]
+
+  For a local or Cloud VM chat, SESSION is its UUID or acp:… ID.
+  Find it in the session field of `cmux agent who --workspace LINK --json`.
+  Use `last` for the last chat this terminal started or sent to.
+  Read up to 200 transcript items per page. Pass next_after as --after for the next page.
+  For the latest turn and its error, use `cmux agent history SESSION -n 1 --json`.
+  Without a session, read a Chief chat. --last counts messages."
+        }
+        ("read", true) => {
+            "使い方: cmux chat read SESSION|last [--after ID] [--limit N] [--json]
+       cmux chat read [--to CHIEF] [--last N] [--json]
+
+  ローカルまたは Cloud VM の SESSION は UUID または acp:… 形式の ID です。
+  `cmux agent who --workspace LINK --json` の session 欄で確認できます。
+  `last` はこの端末で最後に開始または送信したチャットを指します。
+  1 ページに最大 200 件を表示します。次のページは next_after を --after に指定します。
+  最新のターンとエラーを確認するには `cmux agent history SESSION -n 1 --json` を使います。
+  セッションを省略すると Chief のチャットを読みます。--last でメッセージ数を指定します。"
+        }
+        ("wait", false) => {
+            "usage: cmux chat wait SESSION|HOST/NAME|last [--timeout DURATION] [--json]
+       cmux chat wait [--to CHIEF] [--after SEQ] [--from chief|me|ID] [--timeout S] [--json]
+
+  Wait for an agent turn to end and print its reply. Use --timeout 5m to wait up to five minutes.
+  For a local or Cloud VM chat, SESSION is its UUID or acp:… ID.
+  Find it in the session field of `cmux agent who --workspace LINK --json`.
+  Use `last` for the last chat this terminal started or sent to.
+  Without a session, wait for a message in a Chief chat. Its timeout is in seconds."
+        }
+        ("wait", true) => {
+            "使い方: cmux chat wait SESSION|HOST/NAME|last [--timeout DURATION] [--json]
+       cmux chat wait [--to CHIEF] [--after SEQ] [--from chief|me|ID] [--timeout S] [--json]
+
+  エージェントのターンが終わるまで待ち、返信を表示します。--timeout 5m で最大 5 分間待ちます。
+  ローカルまたは Cloud VM の SESSION は UUID または acp:… 形式の ID です。
+  `cmux agent who --workspace LINK --json` の session 欄で確認できます。
+  `last` はこの端末で最後に開始または送信したチャットを指します。
+  セッションを省略すると Chief のチャットのメッセージを待ちます。タイムアウトは秒単位です。"
+        }
+        (_, true) => USAGE_JA,
+        (_, false) => USAGE,
+    }
+}
+
 /// `cmux chat read|wait|list` as `cmux chief read|wait|chats`, `--to` naming the chat.
 fn read(global: &GlobalArgs, verb: &str, rest: &[String]) -> i32 {
+    let help = read_usage(verb, crate::localization::catalog().is_japanese());
     if rest.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{}", usage());
+        println!("{help}");
         return 0;
     }
     let word = if verb == "list" { "chats" } else { verb };
@@ -243,7 +294,7 @@ fn read(global: &GlobalArgs, verb: &str, rest: &[String]) -> i32 {
     match script::parse(&args) {
         Ok(request) => script::execute(global, &request),
         Err(error) => {
-            eprintln!("cmux: {error}\n\n{}", usage());
+            eprintln!("cmux: {error}\n\n{help}");
             2
         }
     }

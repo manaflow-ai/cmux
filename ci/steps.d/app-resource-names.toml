@@ -9,6 +9,8 @@
 # head that adds a file under Resources/ runs it, so the landing fails, not every Mac build after it.
 [step.app-resource-names]
 job = "linux"
+# reads_diff = false: pure-tree bundle resource layout check over Resources/** and project.pbxproj; never reads git diff or HEAD^1.
+reads_diff = false
 land_gate = true
 pr_scope = false
 timeout = 120

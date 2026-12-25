@@ -1,6 +1,6 @@
 //! Close 1012 reconnect behavior, using only public APIs present on the unfixed base.
 
-use acpmux::peer::Peer;
+use acpmux::peer::{Peer, PeerNotice};
 use acpmux::peer_link::Backoff;
 use futures_util::SinkExt;
 use std::time::Duration;
@@ -8,6 +8,21 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{Message as Frame, protocol::CloseFrame};
+
+/// The reader resets presence before the first incoming frame on each link. That
+/// notification may be queued before either the restart or the handshake failure.
+async fn link_notice(notices: &mut mpsc::Receiver<(String, u64, PeerNotice)>) -> PeerNotice {
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let (_, _, notice) = notices.recv().await.expect("peer notices ended");
+            if !matches!(notice, PeerNotice::PresenceReset { .. }) {
+                return notice;
+            }
+        }
+    })
+    .await
+    .expect("peer did not report the link ending")
+}
 
 #[tokio::test]
 async fn close_1012_reports_restarting_retries_immediately_then_resumes_failure_backoff() {
@@ -30,7 +45,7 @@ async fn close_1012_reports_restarting_retries_immediately_then_resumes_failure_
         })))
         .await
         .unwrap();
-    timeout(Duration::from_secs(5), notices.recv()).await.unwrap().unwrap();
+    assert!(matches!(link_notice(&mut notices).await, PeerNotice::Restarting));
     let summary = peer.summary();
     assert_eq!(summary["state"], "restarting", "Close 1012 is a deliberate restart: {summary}");
     assert_eq!(summary["connected"], false);
@@ -55,7 +70,7 @@ async fn close_1012_reports_restarting_retries_immediately_then_resumes_failure_
     // fallback too, so the attempt ends as the ordinary failure this test measures.
     let (fallback, _) = timeout(Duration::from_secs(2), listener.accept()).await.unwrap().unwrap();
     drop(fallback);
-    timeout(Duration::from_secs(5), notices.recv()).await.unwrap().unwrap();
+    assert!(matches!(link_notice(&mut notices).await, PeerNotice::Disconnected(_)));
     let summary = peer.summary();
     assert_eq!(
         summary["state"], "reconnecting",

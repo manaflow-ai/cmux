@@ -1,8 +1,8 @@
-public import AppKit
+import AppKit
 import CmuxNextDesign
 import CmuxNextErrorJournal
 import CmuxNextSettings
-public import WebKit
+import WebKit
 
 /// Lazy WebKit materialization for Chromium-first ``PageWebView`` instances.
 /// Healthy Chromium pages never allocate a hidden `PageWKWebView` or `WKWebViewConfiguration`

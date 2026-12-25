@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One browser profile (plans/cmux-next/data-model.md section 5): a name, an
 /// optional color and icon, and its own storage in every engine. The wire id

@@ -1,0 +1,12 @@
+{
+  "id": "toast-action-centered-two-lines",
+  "title": "A top toast or wrapped connection banner whose text runs to two lines (a title and its reason) centers its button (Retry, Try Again) against the whole text block, never pinned to the first line",
+  "source": ["regression:toast-action-centered-two-lines", "aziz:2026-12-17"],
+  "kit": [],
+  "ui": ["ToastActionCenteredUITests", "NewWorkspaceFailureReasonUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift",
+    "cmux-next-ios/UITests/ToastActionCenteredUITests.swift"
+  ]
+}

@@ -11,6 +11,7 @@
 //! daemon serves the path now, the folder is another one), it stops as on any other loss.
 
 use super::home_watch::Owned;
+use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 use tokio::net::UnixListener;
@@ -49,27 +50,69 @@ impl Drop for Serving {
     }
 }
 
-/// Serve `listener`, and each listener `swap` brings in its place. Connections already accepted
-/// keep running; only the old listener is closed.
-pub(super) async fn serve(
+/// Binds any configured `AF_VSOCK` guest listener synchronously (so bind errors fail startup
+/// before `daemon::run` publishes `ready: true`) and returns the combined accept-loop future.
+pub(super) fn prepare(
     hub: Arc<crate::hub::Hub>,
     listener: UnixListener,
     mut swap: mpsc::Receiver<UnixListener>,
     v2: Option<Arc<acpmux_core::life::V2>>,
-) -> anyhow::Result<()> {
-    let mut serving =
-        Serving(tokio::spawn(crate::server::serve_unix_with_v2(hub.clone(), listener, v2.clone())));
-    loop {
-        tokio::select! {
-            served = &mut serving.0 => return served?,
-            next = swap.recv() => match next {
-                Some(listener) => {
-                    serving.0.abort();
-                    let _ = (&mut serving.0).await;
-                    serving = Serving(tokio::spawn(crate::server::serve_unix_with_v2(hub.clone(), listener, v2.clone())));
+) -> anyhow::Result<impl Future<Output = anyhow::Result<()>> + Send + 'static> {
+    let vsock = crate::vsock_listener::configured()
+        .map(crate::vsock_listener::BoundVsock::bind)
+        .transpose()?;
+    Ok(async move {
+        let vsock_fut = {
+            let hub = hub.clone();
+            async move {
+                match vsock {
+                    Some(l) => l.serve(hub).await,
+                    None => std::future::pending().await,
                 }
-                None => return (&mut serving.0).await?,
-            },
+            }
+        };
+        tokio::pin!(vsock_fut);
+        let mut serving = Serving(tokio::spawn(crate::server::serve_unix_with_v2(
+            hub.clone(),
+            listener,
+            v2.clone(),
+        )));
+        let mut swap_open = true;
+        loop {
+            tokio::select! {
+                served = &mut serving.0 => return served?,
+                res = &mut vsock_fut => return res,
+                next = swap.recv(), if swap_open => match next {
+                    Some(listener) => {
+                        serving.0.abort();
+                        let _ = (&mut serving.0).await;
+                        serving = Serving(tokio::spawn(crate::server::serve_unix_with_v2(hub.clone(), listener, v2.clone())));
+                    }
+                    None => swap_open = false,
+                },
+            }
         }
+    })
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod vsock_bind_tests {
+    use super::*;
+    #[tokio::test]
+    async fn prepare_returns_bind_error_synchronously_before_serving() {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = UnixListener::bind(dir.path().join("t.sock")).unwrap();
+        let (_tx, rx) = mpsc::channel(1);
+        let mut cfg = crate::config::Config::default();
+        cfg.store.mode = crate::config::StoreMode::Memory;
+        let store = crate::store::open(&cfg.store, Path::new("/x")).unwrap();
+        let hub = crate::hub::Hub::new(cfg, store);
+        crate::vsock_listener::configure(Some(crate::vsock_listener::VsockConfig {
+            port: 0,
+            allowed_cids: vec![crate::vsock_listener::VMADDR_CID_HOST],
+        }));
+        let res = prepare(hub, listener, rx, None);
+        crate::vsock_listener::configure(None);
+        assert!(res.is_err());
     }
 }

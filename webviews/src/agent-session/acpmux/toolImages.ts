@@ -17,11 +17,15 @@ type Tool = NonNullable<AcpmuxActivity["tool"]>;
 export { MAX_TOOL_IMAGES };
 const mediaExtensions = MEDIA_EXTENSIONS.join("|");
 const IMAGE_FILE = new RegExp(`\\.(png|jpe?g|gif|webp|svg|heic|tiff?|bmp|pdf|${mediaExtensions})$`, "i");
+/// Fast check without lookbehind or path backtracking: an output with no matching extension cannot
+/// match `IMAGE_PATH`.
+const IMAGE_EXT_HINT = new RegExp(`\\.(?:png|jpe?g|gif|webp|svg|heic|pdf|${mediaExtensions})(?![\\w-])`, "i");
 /// An absolute image or media path in output text, ended by space, a quote or a bracket.
 const IMAGE_PATH = new RegExp(
   "(?<![\\w./:~-])/[^\\s\"'`()<>[\\]]+\\.(?:png|jpe?g|gif|webp|svg|heic|pdf|" + mediaExtensions + ")(?![\\w-])",
   "gi",
 );
+const TRAILING_PUNCT_RE = /[.,;:]+$/;
 
 /// Whether the call's strip shows the images its result's envelope holds, which its text then
 /// leaves out (toolResult.ts): running and finished calls, never a shell's, whose output shows as
@@ -43,18 +47,45 @@ export function toolImages(tool: Tool): string[] {
   const add = (source: string) => {
     if (found.length < MAX_TOOL_IMAGES && !found.includes(source)) found.push(source);
   };
-  for (const image of tool.images ?? []) add(image);
+  const images = tool.images;
+  if (images) {
+    for (let i = 0; i < images.length && found.length < MAX_TOOL_IMAGES; i += 1) add(images[i]!);
+  }
   const file = (path: string) => {
     // A template in code or a command line (`/src/${variant}-320.png`) names no file.
-    if (path.startsWith("/") && IMAGE_FILE.test(path) && !isTemplatePath(path)) add(path);
+    if (path.charCodeAt(0) === 47 /* / */ && IMAGE_FILE.test(path) && !isTemplatePath(path)) add(path);
   };
   // A read that returned its image (Claude Code's Read of a PNG) already shows that file: its path
   // would draw it again, as "Image unavailable" when the chat runs on another machine.
-  const readItsImage = tool.kind === "read" && Boolean(tool.images?.length);
-  if (!readItsImage) {
-    for (const path of editedPaths(tool)) file(path);
-    for (const location of tool.locations ?? []) file(location.path);
+  const readItsImage = tool.kind === "read" && Boolean(images?.length);
+  if (!readItsImage && found.length < MAX_TOOL_IMAGES) {
+    const edited = editedPaths(tool);
+    for (let i = 0; i < edited.length && found.length < MAX_TOOL_IMAGES; i += 1) file(edited[i]!);
+    const locations = tool.locations;
+    if (locations) {
+      for (let i = 0; i < locations.length && found.length < MAX_TOOL_IMAGES; i += 1) file(locations[i]!.path);
+    }
   }
-  for (const match of tool.output?.matchAll(IMAGE_PATH) ?? []) file(match[0].replace(/[.,;:]+$/, ""));
-  return [...envelope, ...found.filter((source) => !envelope.includes(source))];
+  const output = tool.output;
+  if (found.length < MAX_TOOL_IMAGES && output && output.includes("/") && IMAGE_EXT_HINT.test(output)) {
+    IMAGE_PATH.lastIndex = 0;
+    try {
+      let match: RegExpExecArray | null;
+      while (found.length < MAX_TOOL_IMAGES && (match = IMAGE_PATH.exec(output)) !== null) {
+        const raw = match[0];
+        const last = raw.charCodeAt(raw.length - 1);
+        file(last === 46 || last === 44 || last === 59 || last === 58 ? raw.replace(TRAILING_PUNCT_RE, "") : raw);
+      }
+    } finally {
+      IMAGE_PATH.lastIndex = 0;
+    }
+  }
+  if (envelope.length === 0) return found;
+  if (found.length === 0) return envelope;
+  const merged = envelope.slice();
+  for (let i = 0; i < found.length; i += 1) {
+    const source = found[i]!;
+    if (!envelope.includes(source)) merged.push(source);
+  }
+  return merged;
 }

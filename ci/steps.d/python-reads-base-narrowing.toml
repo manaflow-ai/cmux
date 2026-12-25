@@ -2,6 +2,8 @@
 # run_python_test_lane.py's longest-recorded-first concurrent submit order.
 [step.python-reads-base-narrowing]
 job = "linux"
+# reads_diff = false: pure-tree Python unit tests for python_tests_reading_changes base narrowing; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 120
 title = "Python test narrowing and longest-first submit order"
 about = "python_tests_reading_changes.py narrows new_red_only.sh base comparisons fail-closed and run_python_test_lane.py schedules longest recorded tests first"

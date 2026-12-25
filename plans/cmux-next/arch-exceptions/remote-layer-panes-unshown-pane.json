@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-16",
+  "row": "app_lines",
+  "allow": 21,
+  "why": "Any-content panes: `cmux helper open --pane` into a pane of a workspace no window shows. The lines are the registration closure for the target pre-check, the lookup of the named pane (a window's PaneController, else the one daemon's model through uniquePane), the pre-check itself and the parked branch of open. Each calls an App-owned type (AppServices, PaneController, WindowController, InternalPageTabStore) the pane package cannot see, as MacScreenPageService's parked open does. The refusal's shape and the check's order before the approval card are in CmuxNextRemoteLayerPane.",
+  "author": "claude (remote-layer-panes lane)",
+  "owner": "remote-layer-panes lane (move with the page provider protocol when it leaves the App)",
+  "receipt": "Review (independent-reviewer-remote-layer-panes, claude subagent): SHIP at ff3d91d59618c574f81733181a2d1890d1d5fefc",
+  "expiry": "2027-01-16"
+}

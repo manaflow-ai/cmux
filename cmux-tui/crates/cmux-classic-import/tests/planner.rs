@@ -234,9 +234,10 @@ fn a_manual_run_reopens_only_what_was_closed_here() {
     assert_eq!(plan.skipped[CLOUD], Skip::CloudVm);
 }
 
-/// Classic made a workspace in the Backend group while downgraded: only it
-/// comes over, into the group the first run made; changes classic made to
-/// workspaces that already came over are not merged.
+/// Classic made a workspace in the Backend group while downgraded: the launch
+/// never imports it by itself (one migration per install); Import from cmux
+/// Classic brings only it, into the group the first run made, and changes
+/// classic made to workspaces that already came over are not merged.
 #[test]
 fn a_re_upgrade_merges_only_new_workspaces_into_the_same_group() {
     let ledger = finished(&first_plan(), &[(BACKEND, "grp_1"), (SAVED, "grp_2")]);
@@ -252,7 +253,7 @@ fn a_re_upgrade_merges_only_new_workspaces_into_the_same_group() {
     });
     assert_eq!(
         plan::decision(&Load::Ledger(ledger.clone()), Some(&source(2.0)), false),
-        Decision::Merge
+        Decision::Skip(SkipReason::AlreadyMigrated)
     );
     let plan = plan::plan(
         &later,
@@ -498,7 +499,11 @@ fn a_recorded_no_does_not_hold_the_save_back() {
     );
     ledger.state = State::Completed;
     ledger.declined_at = None;
-    assert_eq!(plan::decision(&Load::Ledger(ledger), Some(&source(2.0)), false), Decision::Merge);
+    // A finished run (no No left) is the install's one migration: later saves wait for Import from cmux Classic.
+    assert_eq!(
+        plan::decision(&Load::Ledger(ledger), Some(&source(2.0)), false),
+        Decision::Skip(SkipReason::AlreadyMigrated)
+    );
     assert_eq!(
         serde_json::to_value(Decision::Skip(SkipReason::Declined)).unwrap(),
         serde_json::json!({"decision": "skip", "reason": "declined"})
@@ -590,4 +595,34 @@ fn classic_window_dock_is_planned_deduped_and_baselined() {
     // Baseline records the dock as seen so an automatic run skips it, while manual can still import it.
     let base = plan::baseline(&snapshot, Ledger::new(State::InProgress));
     assert_eq!(base.workspaces.get("dock:classic-win-0").map(|e| e.stage), Some(Stage::Done));
+}
+
+/// One migration per install (Austin 2026-12-17): the first finished import ends the launch's own runs, whatever
+/// classic saves later; a cut-off run still resumes, and an install that never imported still imports.
+#[test]
+fn the_launch_imports_from_classic_once_per_install() {
+    assert_eq!(plan::decision(&Load::None, Some(&source(1.0)), false), Decision::FirstRun);
+    let mut ledger = Ledger::new(State::InProgress);
+    ledger.source = Some(source(1.0));
+    assert_eq!(
+        plan::decision(&Load::Ledger(ledger.clone()), Some(&source(1.0)), false),
+        Decision::Resume
+    );
+    ledger.state = State::Completed;
+    for later in [source(2.0), source(9.0)] {
+        for running in [false, true] {
+            let expected = if running {
+                Decision::Skip(SkipReason::ClassicRunning)
+            } else {
+                Decision::Skip(SkipReason::AlreadyMigrated)
+            };
+            assert_eq!(
+                plan::decision(&Load::Ledger(ledger.clone()), Some(&later), running),
+                expected
+            );
+        }
+    }
+    // A first contact that made nothing (seen beside an existing tree) still imports the first time.
+    let seen = Ledger::new(State::Completed);
+    assert_eq!(plan::decision(&Load::Ledger(seen), Some(&source(2.0)), false), Decision::Merge);
 }

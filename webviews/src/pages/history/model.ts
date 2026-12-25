@@ -57,28 +57,54 @@ export function localDayStart(ms: number): number {
  * ordered by their newest entry.
  */
 export function groupEntries(entries: readonly HistoryEntry[], grouping: HistoryGrouping): HistoryGroup[] {
-  const groups = new Map<string, HistoryGroup>();
-  for (const entry of entries) {
-    let key: string;
-    let at = entry.at_ms;
-    let name: string | undefined;
-    switch (grouping) {
-      case "day":
-        at = localDayStart(entry.at_ms);
-        key = `day:${at}`;
-        break;
-      case "workspace":
-        name = entry.workspace || undefined;
-        key = `workspace:${name ?? ""}`;
-        break;
-      case "machine":
-        name = entry.machine || undefined;
-        key = `machine:${name ?? ""}`;
-        break;
+  if (entries.length === 0) return [];
+  if (grouping === "day") {
+    const groups = new Map<number, HistoryGroup>();
+    // Cache the current local day window [dayStart, nextDayStart) — DST-safe via local midnight
+    // boundaries — so consecutive entries on the same day avoid allocating Date objects.
+    let cachedStart = Number.NaN;
+    let cachedEnd = Number.NaN;
+    let cachedGroup: HistoryGroup | undefined;
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      const ms = entry.at_ms;
+      if (ms >= cachedStart && ms < cachedEnd && cachedGroup) {
+        cachedGroup.entries.push(entry);
+        continue;
+      }
+      const date = new Date(ms);
+      const year = date.getFullYear();
+      const month = date.getMonth();
+      const day = date.getDate();
+      const start = new Date(year, month, day).getTime();
+      const end = new Date(year, month, day + 1).getTime();
+      let group = groups.get(start);
+      if (!group) {
+        group = { id: `day:${start}`, at_ms: start, name: undefined, entries: [] };
+        groups.set(start, group);
+      }
+      group.entries.push(entry);
+      if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+        cachedStart = start;
+        cachedEnd = end;
+        cachedGroup = group;
+      } else {
+        cachedStart = Number.NaN;
+        cachedEnd = Number.NaN;
+        cachedGroup = undefined;
+      }
     }
+    return [...groups.values()];
+  }
+  const groups = new Map<string, HistoryGroup>();
+  const prefix = grouping === "workspace" ? "workspace:" : "machine:";
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    const name = (grouping === "workspace" ? entry.workspace : entry.machine) || undefined;
+    const key = name ? `${prefix}${name}` : prefix;
     let group = groups.get(key);
     if (!group) {
-      group = { id: key, at_ms: at, name, entries: [] };
+      group = { id: key, at_ms: entry.at_ms, name, entries: [] };
       groups.set(key, group);
     }
     group.entries.push(entry);
@@ -91,16 +117,35 @@ export function groupEntries(entries: readonly HistoryEntry[], grouping: History
  * reply re-sends the whole list, and a memoized row draws again only for the entry that changed.
  */
 export function keepUnchanged(previous: readonly HistoryEntry[], next: readonly HistoryEntry[]): HistoryEntry[] {
-  const held = new Map(previous.map((entry) => [entry.id, entry]));
-  return next.map((entry) => {
+  if (previous.length === 0) return [...next];
+  const held = new Map<string, HistoryEntry>();
+  for (let i = 0; i < previous.length; i += 1) {
+    const entry = previous[i]!;
+    held.set(entry.id, entry);
+  }
+  const out: HistoryEntry[] = [];
+  for (let i = 0; i < next.length; i += 1) {
+    const entry = next[i]!;
     const old = held.get(entry.id);
-    return old && sameEntry(old, entry) ? old : entry;
-  });
+    out.push(old && sameEntry(old, entry) ? old : entry);
+  }
+  return out;
 }
 
 function sameEntry(a: HistoryEntry, b: HistoryEntry): boolean {
-  const keys = Object.keys(a) as (keyof HistoryEntry)[];
-  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+  const left = a as unknown as Record<string, unknown>;
+  const right = b as unknown as Record<string, unknown>;
+  let leftCount = 0;
+  for (const key in left) {
+    if (!Object.prototype.hasOwnProperty.call(left, key)) continue;
+    leftCount += 1;
+    if (!Object.prototype.hasOwnProperty.call(right, key) || left[key] !== right[key]) return false;
+  }
+  let rightCount = 0;
+  for (const key in right) {
+    if (Object.prototype.hasOwnProperty.call(right, key)) rightCount += 1;
+  }
+  return leftCount === rightCount;
 }
 
 /** One windowed item: a group's header, or an entry's row (`row` is its place among all entries). */

@@ -26,6 +26,7 @@ import { TimedLabel } from "./TurnTokens";
 import { useTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { formatDuration } from "./turns";
 import { useSubsessionInfo } from "../subagents/subsessions";
+import { AgentNamesContext } from "./agentNames";
 import { WaitingOnContext } from "./waitingOn";
 import { WaitingWords } from "./WaitingWords";
 import { LiveLinkLine } from "./LiveLinkLine";
@@ -66,12 +67,17 @@ export function WorkingFor({
   });
   const shown = row.doingGroup && groupOpen ? undefined : row.doing;
   // A send in flight names who it goes to, not its command (acpmuxSends.ts, turns.ts `sendingTo`).
-  const sendName = useSubsessionInfo(row.doingSendSession)?.name ?? row.doingSendTo;
+  const agentNames = useContext(AgentNamesContext);
+  const sendName =
+    useSubsessionInfo(row.doingSendSession)?.name ??
+    (row.doingSendSession ? agentNames.get(row.doingSendSession) : undefined) ??
+    row.doingSendTo;
   const sending = shown !== undefined && sendName !== undefined;
   const doing = sending ? t("send.sending", { target: sendName }) : shown;
   const parts = counts ? workingParts(counts) : [];
   const toggles = onToggle !== undefined && !row.below;
-  // A completed fold with no rows keeps its chevron slot unseen and its label inert.
+  // Nothing under the fold yet (turns.ts `liveFoldHidesWork`): the chevron keeps its slot unseen and
+  // the label opens nothing, so the first finished step only shows the chevron and moves nothing.
   const empty = toggles && row.foldEmpty === true;
   // The ticking "Working for 42s" the toggle holds room for: the same words at the widest time of
   // its shape across units, so a tick, "59s" into "1m 0s" too, moves nothing after the toggle.

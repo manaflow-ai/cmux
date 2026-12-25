@@ -120,7 +120,7 @@ class Window:
 def load_yaml(path: Path) -> dict:
     sys.path.insert(0, str(REPO / "scripts" / "ci" / "_vendor"))
     import yaml  # noqa: PLC0415
-    return yaml.safe_load(path.read_text())
+    return yaml.load(path.read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 
 
 def code(text: str) -> str:

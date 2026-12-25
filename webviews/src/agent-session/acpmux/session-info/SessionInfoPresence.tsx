@@ -1,3 +1,4 @@
+import { observeElementResize, observeElementsResize } from "../../../ui/sharedResizeObserver";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 import { createPortal, flushSync } from "react-dom";
@@ -96,8 +97,11 @@ function useDockHeight(shell: HTMLElement | null | undefined, on: boolean): numb
     if (!shell || !dock) return;
     const measure = () => {
       let top = Infinity;
-      for (const part of [dock, ...dock.children]) {
-        const box = part.getBoundingClientRect();
+      const dockBox = dock.getBoundingClientRect();
+      if (dockBox.height > 0) top = Math.min(top, dockBox.top);
+      const { children } = dock;
+      for (let i = 0; i < children.length; i += 1) {
+        const box = children[i]!.getBoundingClientRect();
         if (box.height > 0) top = Math.min(top, box.top);
       }
       return top === Infinity ? 0 : Math.max(0, Math.round(shell.getBoundingClientRect().bottom - top));
@@ -109,28 +113,40 @@ function useDockHeight(shell: HTMLElement | null | undefined, on: boolean): numb
       last = next;
       flushSync(() => setHeight(next));
     };
-    const resize = new ResizeObserver(read);
-    const observe = () => {
-      resize.disconnect();
-      resize.observe(dock);
-      for (const child of dock.children) resize.observe(child);
+    const stops = new Map<Element, () => void>();
+    const syncObserved = () => {
+      const current = new Set<Element>();
+      current.add(dock);
+      const { children } = dock;
+      for (let i = 0; i < children.length; i += 1) current.add(children[i]!);
+      for (const [el, stop] of stops) {
+        if (!current.has(el)) {
+          stop();
+          stops.delete(el);
+        }
+      }
+      for (const el of current) {
+        if (!stops.has(el)) stops.set(el, observeElementResize(el, read));
+      }
     };
-    observe();
+    syncObserved();
     setHeight(last);
     const children = new MutationObserver(() => {
-      observe();
+      syncObserved();
       read();
     });
     children.observe(dock, { childList: true });
     return () => {
       children.disconnect();
-      resize.disconnect();
+      for (const stop of stops.values()) stop();
+      stops.clear();
     };
   }, [shell, on]);
   return height;
 }
 
 const UNMEASURED: PaneRoom = { width: 0, side: 0, height: 0 };
+const samePaneRoom = (a: PaneRoom, b: PaneRoom) => a.width === b.width && a.side === b.side && a.height === b.height;
 /// The chat's room, followed as the pane resizes and the side panel changes (`beside`); width 0 until
 /// measured. A resize draws in the frame with the new width (observer runs after layout, before paint;
 /// `flushSync`): plain state drew later, the panel floating over the narrowed transcript ("WHY DOES IT FLICKER").
@@ -138,19 +154,15 @@ function usePaneRoom(shell: HTMLElement | null | undefined, live: boolean, besid
   const [room, setRoom] = useState<PaneRoom>(UNMEASURED);
   useLayoutEffect(() => {
     if (!shell || !live) return;
-    const measure = () => {
-      const next = paneRoom(shell);
-      setRoom((current) =>
-        current.width === next.width && current.side === next.side && current.height === next.height ? current : next,
-      );
-    };
-    measure();
-    if (typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(() => flushSync(measure));
-    observer.observe(shell);
+    let last = paneRoom(shell);
+    setRoom((current) => (samePaneRoom(current, last) ? current : last));
     const side = shell.querySelector<HTMLElement>(SIDE_PANEL);
-    if (side) observer.observe(side);
-    return () => observer.disconnect();
+    return observeElementsResize([shell, side], () => {
+      const next = paneRoom(shell);
+      if (samePaneRoom(next, last)) return;
+      last = next;
+      flushSync(() => setRoom((current) => (samePaneRoom(current, next) ? current : next)));
+    });
   }, [shell, live, beside]);
   return room;
 }
@@ -366,11 +378,12 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   const tabRowHeight = tabRow.height;
   const sessionInfoTop = sessionInfoTopOffset(tabRowHeight, tabRow.nativeRowTools === true);
   const [measuredNativeTop, setMeasuredNativeTop] = useState(() =>
-    nativeTop(shell, tabRowHeight, tabRow.nativeRowTools === true),
+    native ? nativeTop(shell, tabRowHeight, tabRow.nativeRowTools === true) : 0,
   );
   useLayoutEffect(() => {
+    if (!native) return;
     setMeasuredNativeTop(nativeTop(shell, tabRowHeight, tabRow.nativeRowTools === true));
-  }, [shell, tabRowHeight, tabRow.nativeRowTools, drawn]);
+  }, [native, shell, tabRowHeight, tabRow.nativeRowTools, drawn]);
   // The column slides only as the panel enters or leaves (sessionInfo.css data-session-info-sliding);
   // resizes or width-driven stage changes move it at once, in the new-size frame
   // (agent-pane-running-layout.test.ts).
@@ -498,23 +511,25 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
       return;
     }
     if (!shell || !reading || wide) return;
-    // The chat's drawn width, not the target: mid-slide the chat is still wider.
     const main = shell.querySelector<HTMLElement>(":scope > .acpmux-main");
-    const drawnChat = main?.getBoundingClientRect().width ?? 0;
-    // The web panel's chat keeps the pane width and its column slides (sessionInfo.css): measure where the
-    // column is now, not at the slide's end, else rows at their old place read as overflow, asking for more
-    // room until push gave way to covering the chat.
-    const shiftNow = main
-      ? Number.parseFloat(
-          main.ownerDocument.defaultView?.getComputedStyle(main).getPropertyValue("--acpmux-session-info-shift") ?? "",
-        ) || 0
-      : 0;
-    const next = chatContentOverflow(
-      shell,
-      push && !native ? paneWidth - shiftNow : drawnChat > 0 ? Math.min(paneWidth, drawnChat) : paneWidth - room,
-      column,
-      push ? paneWidth : undefined,
-    );
+    let availableWidth: number;
+    if (push && !native) {
+      // The web panel's chat keeps the pane width and its column slides (sessionInfo.css): measure where the
+      // column is now, not at the slide's end, else rows at their old place read as overflow, asking for more
+      // room until push gave way to covering the chat.
+      const shiftNow = main
+        ? Number.parseFloat(
+            main.ownerDocument.defaultView?.getComputedStyle(main).getPropertyValue("--acpmux-session-info-shift") ??
+              "",
+          ) || 0
+        : 0;
+      availableWidth = paneWidth - shiftNow;
+    } else {
+      // The chat's drawn width, not the target: mid-slide the chat is still wider.
+      const drawnChat = main?.getBoundingClientRect().width ?? 0;
+      availableWidth = drawnChat > 0 ? Math.min(paneWidth, drawnChat) : paneWidth - room;
+    }
+    const next = chatContentOverflow(shell, availableWidth, column, push ? paneWidth : undefined);
     // Only a larger reading sets it: an unchanged one still draws the panel once (React runs the component
     // before bailing out), per streamed row while pushing.
     if (next > overflow) setOverflow((current) => (next > current ? next : current));

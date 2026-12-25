@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// TextBox composer strings (table TextBox.xcstrings).
 package nonisolated struct TextBoxStrings {

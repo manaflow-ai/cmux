@@ -31,9 +31,10 @@ public struct RemoteBrowserWire: Sendable {
 
     public init() {}
 
-    public func open(tab: String, viewer: String, screen: Screen) -> Data {
+    /// `maxFPS`: the most frames a second the viewer wants (a card capture needs few).
+    public func open(tab: String, viewer: String, screen: Screen, maxFPS: Int = 60) -> Data {
         encode(["t": "rb.open", "tab": tab, "profile": "default", "viewer": viewer, "screen": screen.json,
-                "caps": ["codecs": ["h264"], "tile_codecs": [String](), "max_fps": 60]])
+                "caps": ["codecs": ["h264"], "tile_codecs": [String](), "max_fps": maxFPS]])
     }
 
     public func screen(seq: Int, _ screen: Screen) -> Data {

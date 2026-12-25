@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// One ICE candidate as signaling carries it.
 public struct ScreenICECandidate: Sendable, Equatable {

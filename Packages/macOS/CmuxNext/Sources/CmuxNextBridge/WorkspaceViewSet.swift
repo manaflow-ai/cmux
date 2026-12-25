@@ -62,6 +62,19 @@ public nonisolated indirect enum WorkspaceViewSet: Hashable, Sendable {
         }
     }
 
+    /// How far in from an edge of the shown workspace (a fraction of its size) a drop still goes beside it there.
+    public static var besideEdgeBand: CGFloat { 0.25 }
+
+    /// The edge of `rect` (screen coordinates, y up) nearest `point` when it is within `besideEdgeBand` of it: the
+    /// side of the shown workspace a dragged sidebar workspace goes beside (`WindowController.besideEdge`).
+    public static func besideEdge(at point: CGPoint, in rect: CGRect) -> TabDropEdge? {
+        guard rect.width > 0, rect.height > 0, rect.contains(point) else { return nil }
+        let x = (point.x - rect.minX) / rect.width, y = (point.y - rect.minY) / rect.height
+        let distances: [(edge: TabDropEdge, distance: CGFloat)] = [(.left, x), (.right, 1 - x), (.bottom, y), (.top, 1 - y)]
+        guard let nearest = distances.min(by: { $0.distance < $1.distance }), nearest.distance <= besideEdgeBand else { return nil }
+        return nearest.edge
+    }
+
     /// Each workspace's part of `rect` (y down: `minY` is the top), halves split by `gap` points.
     public func frames(in rect: CGRect, gap: CGFloat) -> [(id: String, frame: CGRect)] {
         switch self {

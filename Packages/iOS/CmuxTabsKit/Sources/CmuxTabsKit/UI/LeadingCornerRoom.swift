@@ -87,9 +87,17 @@ private struct LeadingCornerRoomProbe: UIViewRepresentable {
             switch axis {
             case .horizontal:
                 let plain = effectiveUserInterfaceLayoutDirection == .rightToLeft ? safeAreaInsets.right : safeAreaInsets.left
-                room = max(0, directionalEdgeInsets(for: .safeArea(cornerAdaptation: .horizontal)).leading - plain)
+                if #available(iOS 26, *) {
+                    room = max(0, directionalEdgeInsets(for: .safeArea(cornerAdaptation: .horizontal)).leading - plain)
+                } else {
+                    room = 0
+                }
             case .vertical:
-                room = max(0, directionalEdgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top - safeAreaInsets.top)
+                if #available(iOS 26, *) {
+                    room = max(0, directionalEdgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top - safeAreaInsets.top)
+                } else {
+                    room = 0
+                }
             }
             guard room != reported else { return }
             reported = room

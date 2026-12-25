@@ -304,7 +304,7 @@ const CAPABILITIES: &[Capability] = &[
         id: "ask",
         server: Some(crate::acpmux_mcp_names::SERVER_NAME),
         places: &[],
-        line: "Ask the person a question with answer buttons (wrap_up's ask) instead of stopping.",
+        line: "Show a question box with up to two answer buttons (wrap_up's ask) when a user decision is needed.",
         detail: "wrap_up with `ask` and up to two answers draws a card; the click arrives as the person's next message.",
     },
     Capability {
@@ -515,7 +515,8 @@ pub fn for_session(
 }
 
 /// Minimal two-fact session card injected into every new chat:
-/// 1. It runs in a cmux chat, with visible local panes or a headless Cloud browser if enabled.
+/// 1. It runs in a cmux chat in the cmux desktop app UI (not a plain terminal), with visible
+///    local panes or a headless Cloud browser if enabled.
 /// 2. Which machine it runs on (the person's computer or a Cloud Linux VM).
 /// Carries zero workflow directives; `cmux capabilities` and `cmux machine info` remain on demand.
 pub fn session_card(place: Place) -> String {
@@ -525,13 +526,13 @@ pub fn session_card(place: Place) -> String {
 fn session_facts(place: Place) -> &'static str {
     match place {
         Place::Local => {
-            "You're in a cmux chat on the person's computer; they see panes you open in cmux, and your edits land in their folder directly."
+            "You're in a cmux chat in the cmux desktop app UI (not a plain terminal) on the person's computer; they see panes you open in cmux, and your edits land in their folder directly."
         }
         Place::Cloud => {
-            "You're in a cmux chat on a Cloud Linux VM. This folder syncs back to the person's Mac automatically. If enabled, browser tools run headlessly on this VM."
+            "You're in a cmux chat in the cmux desktop app UI (not a plain terminal) on a Cloud Linux VM. This folder syncs back to the person's Mac automatically. If enabled, browser tools run headlessly on this VM."
         }
         Place::AutoCloud => {
-            "You're in a cmux chat on an AutoCloud Linux VM. This folder syncs back to the person's Mac automatically, and the chat moves back when their Mac returns. If enabled, browser tools run headlessly on this VM."
+            "You're in a cmux chat in the cmux desktop app UI (not a plain terminal) on an AutoCloud Linux VM. This folder syncs back to the person's Mac automatically, and the chat moves back when their Mac returns. If enabled, browser tools run headlessly on this VM."
         }
     }
 }

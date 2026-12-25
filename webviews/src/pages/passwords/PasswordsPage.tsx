@@ -6,6 +6,7 @@
 // row and the one whose username is being edited, and the rows native Tab moves to (the first, the
 // last and the focused row's neighbours). Rows are memoized on their row and offset with
 // stable handlers, so a focus, a scroll step or a reply that changes one row draws only that row.
+import { observeElementsResize } from "../../ui/sharedResizeObserver";
 import {
   memo,
   useCallback,
@@ -49,10 +50,21 @@ type SizeKind = keyof typeof ESTIMATES;
 /** About one viewport of rows above and below the visible ones. */
 const OVERSCAN = 20;
 
+const MAX_DATE_FORMATS = 32;
 const dateFormats = new Map<string, Intl.DateTimeFormat>();
 function dateFormat(language: string): Intl.DateTimeFormat {
   let format = dateFormats.get(language);
-  if (!format) dateFormats.set(language, (format = intl.DateTimeFormat(language, { dateStyle: "medium" })));
+  if (format) {
+    dateFormats.delete(language);
+    dateFormats.set(language, format);
+  } else {
+    format = intl.DateTimeFormat(language, { dateStyle: "medium" });
+    if (dateFormats.size >= MAX_DATE_FORMATS) {
+      const oldest = dateFormats.keys().next().value;
+      if (oldest !== undefined) dateFormats.delete(oldest);
+    }
+    dateFormats.set(language, format);
+  }
   return format;
 }
 
@@ -406,10 +418,7 @@ function WindowedList<T>({ scroller, list, size, kept, item }: WindowedListProps
     if (!scroller) return;
     const update = () => setMargin(space.current?.offsetTop ?? 0);
     update();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(update);
-    for (const section of scroller.children) observer.observe(section);
-    return () => observer.disconnect();
+    return observeElementsResize(Array.from(scroller.children), update);
   }, [scroller]);
   // One function per list: TanStack measures every item again when it changes.
   const itemKey = useCallback((index: number) => list.keys[index]!, [list]);

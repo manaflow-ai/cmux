@@ -260,6 +260,14 @@ public struct TaskDraft: Hashable, Sendable {
         guard macID != self.macID else { return }
         self.macID = macID
         picks = []
+        // A folder is one Mac's: the new Mac starts in its own recent folder.
+        directory = nil
+    }
+
+    /// A folder on `macID`, from its recent folders or Browse Folders…: the task runs there.
+    public mutating func chooseFolder(_ path: String, on macID: String) {
+        chooseMac(macID)
+        directory = path
     }
 
     /// The workspace title: the typed name, else the prompt's first line, shortened at a word.
@@ -337,13 +345,14 @@ extension WorkspaceCreator {
         recentDirectories(on: macID).filter { !$0.isEmpty }
     }
 
-    /// The folder a draft starts in on `macID`: its own when listed, else the most recent one that
-    /// is not the home folder or above it (a default only, as a plain tap's: the person may pick
-    /// the home folder itself), else the home folder.
+    /// The folder a draft starts in on `macID`: its own (a recent folder, or one browsed to on
+    /// that Mac: switching Macs clears it), else the most recent one that is not the home folder
+    /// or above it (a default only, as a plain tap's: the person may pick the home folder
+    /// itself), else the home folder.
     public func taskFolder(for draft: TaskDraft, on macID: String) -> String? {
         let folders = taskFolders(on: macID)
-        return draft.directory.flatMap { folders.contains($0) ? $0 : nil }
-            ?? folders.first(where: Self.isProjectFolder) ?? folders.first
+        let own = draft.directory.flatMap { $0.isEmpty || (draft.macID != nil && draft.macID != macID) ? nil : $0 }
+        return own ?? folders.first(where: Self.isProjectFolder) ?? folders.first
     }
 
     /// The Mac's agents and models for New Task.

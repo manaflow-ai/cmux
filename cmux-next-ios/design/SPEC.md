@@ -722,13 +722,17 @@ Each step is a full-screen page in a `NavigationStack` with a back circle; progr
 1. Intro, with no page title: a horizontally paged strip of real cmux screenshots (light
    and dark, from `OnboardingTourShotsUITests` on mock data; never a drawing), one per thing the
    phone does on the Mac: its terminals, its agent sessions, Chief and its browser. Each page is
-   the screenshot (radius 26 continuous, hairline `separator` stroke) over one short line in
-   `rowTitle`, `label` ("Type, scroll back, stop a process."; Aziz 2026-12-01: a title and a
-   line were excessive). The next page peeks in at the edge; dots under the strip mark the page
-   and move to it on a tap. The current page's line is the page's heading for VoiceOver, said
-   with the page's name ("Your terminals. Type, scroll back, stop a process."; Aziz 2026-11-30:
-   a title over the strip was redundant). Primary "Continue" moves to the next page (VoiceOver
-   hears its line) and leaves the strip from the last one; "Skip" in the navigation bar
+   one short line in `sheetTitle`, `label`, over the screenshot (radius 26 continuous, hairline
+   `separator` stroke): "Ghostty terminals on your phone, with smooth scrolling.", "Agent chats,
+   diff views and session artifacts in one place.", "Orchestrate your cmux experience with
+   Chief.", "Stream your browser sessions." (Aziz 2026-12-01: a title and a line were excessive;
+   2026-12-17: the line goes above the screenshot, in one size and one column, 360 pt at most,
+   on every page, its rows balanced; 2026-12-18: an inline navigation bar, so the line sits 24 pt
+   under the bar like every other gap on the page, not under an empty large-title band). The next page peeks in at the edge; dots under the strip
+   mark the page and move to it on a tap. The current page's line is the page's heading for
+   VoiceOver, said with the page's name ("Your terminals. Ghostty terminals on your phone, with
+   smooth scrolling."; Aziz 2026-11-30: a title over the strip was redundant). Primary
+   "Continue" moves to the next page (VoiceOver hears its line) and leaves the strip from the last one; "Skip" in the navigation bar
    (trailing) leaves it from any other page for the next planned step (Aziz 2026-12-01). At
    accessibility sizes the page scrolls and the screenshots keep a readable height.
 2. Team (only if the user has 2+ teams and none chosen): list of `SidebarTeamRow`s, tap to pick.

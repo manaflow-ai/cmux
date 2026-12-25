@@ -8,7 +8,7 @@
 //! [`AdminRequest::AwaitReady`] and, on a link that serves them, the port forwards
 //! ([`AdminRequest::PortForward`], [`AdminRequest::PortList`], [`AdminRequest::PortClose`])
 //! answered. It reads state, spends the link's own redial budget and opens loopback forwards
-//! through the link ([`crate::link_ports`]); it runs nothing else and reaches no other object.
+//! through the link (`crate::link_ports`); it runs nothing else and reaches no other object.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -28,7 +28,11 @@ use super::{
 };
 use crate::connection::{ClientConnection, ConnectionError};
 use crate::first_dial::{LinkCell, LinkPhase, NotConnected};
+#[cfg(feature = "workspace")]
 use crate::link_ports::LinkPorts;
+
+#[cfg(not(feature = "workspace"))]
+struct LinkPorts;
 use crate::observability::ConnectionState;
 use crate::unix_socket::{OwnedUnixListener, UnixSocketError};
 
@@ -96,6 +100,7 @@ pub async fn serve_link_cell_admin(
 
 /// [`serve_link_cell_admin`] that also serves the link's port forwards from `ports`
 /// (`port-forward`, `port-list`, `port-close`), held weakly as the cell is.
+#[cfg(feature = "workspace")]
 pub async fn serve_link_cell_admin_with_ports(
     cell: &Arc<LinkCell>,
     ports: &Arc<LinkPorts>,
@@ -261,6 +266,7 @@ async fn dispatch_cell(cell: &Weak<LinkCell>, request: AdminRequest) -> AdminRes
 }
 
 /// The port requests, on a link that serves them.
+#[cfg(feature = "workspace")]
 async fn dispatch_ports(ports: Option<&Weak<LinkPorts>>, request: AdminRequest) -> AdminResponse {
     let Some(ports) = ports else {
         return AdminResponse::failure("this link's socket does not serve port forwards");
@@ -285,6 +291,11 @@ async fn dispatch_ports(ports: Option<&Weak<LinkPorts>>, request: AdminRequest) 
         Ok(value) => AdminResponse::success(value),
         Err(error) => AdminResponse::failure(error.to_string()),
     }
+}
+
+#[cfg(not(feature = "workspace"))]
+async fn dispatch_ports(_ports: Option<&Weak<LinkPorts>>, _request: AdminRequest) -> AdminResponse {
+    AdminResponse::failure("this link's socket does not serve port forwards")
 }
 
 fn await_deadline(within_ms: u64) -> tokio::time::Instant {

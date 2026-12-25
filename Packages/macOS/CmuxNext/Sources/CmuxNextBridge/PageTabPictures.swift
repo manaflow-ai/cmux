@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import CmuxNextWakeups
 public import CoreGraphics
 

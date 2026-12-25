@@ -214,3 +214,67 @@ async fn off_starts_no_timer() {
     hub.start_auto_evacuate().await;
     assert!(!RUNNING.load(Ordering::SeqCst), "no timer runs while the setting is off");
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_timer_parks_with_zero_reads_when_idle_and_wakes_on_first_live_session() {
+    use std::sync::atomic::AtomicUsize;
+
+    struct CountingBudget {
+        reads: AtomicUsize,
+        level: Level,
+    }
+    impl BudgetSource for CountingBudget {
+        fn read(&self) -> Boxed<'_, Option<Reading>> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            let level = self.level;
+            Box::pin(async move { Some(reading_at(level)) })
+        }
+    }
+
+    let mut cfg = Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    cfg.auto_evacuate = serde_json::from_value(json!({"enabled": true, "holdSecs": 0})).unwrap();
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let clock = ManualClock::new();
+    hub.set_clock(clock.clone());
+    clock.advance(std::time::Duration::from_secs(10 * 60));
+
+    let budget = Arc::new(CountingBudget { reads: AtomicUsize::new(0), level: Level::Critical });
+    let target = Arc::new(FakeTarget::default());
+    let weak = Arc::downgrade(&hub);
+    let looped = {
+        let budget = budget.clone();
+        let target = target.clone();
+        tokio::spawn(async move {
+            auto_evacuate_loop(weak, &*budget, &*target).await;
+        })
+    };
+
+    // With 0 live sessions, 10 intervals pass with zero wakeups and zero pressure reads.
+    tokio::time::sleep(TICK * 10).await;
+    assert_eq!(budget.reads.load(Ordering::SeqCst), 0, "idle hub must not poll pressure meter");
+
+    // Adding a live session wakes the loop immediately and evacuates it.
+    let s = hub.insert_test_session(meta("idle-late"));
+    s.last_active.store(0, Ordering::SeqCst);
+    tokio::time::sleep(TICK * 2).await;
+    assert!(budget.reads.load(Ordering::SeqCst) >= 1, "live session must wake auto-evacuate");
+    assert_eq!(target.took(), ["idle-late"]);
+
+    // Once all live sessions leave, the loop parks back to zero wakeups.
+    hub.remove_live_session_index("idle-late");
+    tokio::time::sleep(TICK * 2).await;
+    let reads_after = budget.reads.load(Ordering::SeqCst);
+    tokio::time::sleep(TICK * 10).await;
+    assert_eq!(
+        budget.reads.load(Ordering::SeqCst),
+        reads_after,
+        "loop must park again once no live sessions remain"
+    );
+
+    // Turning autoEvacuate off while parked exits the loop cleanly.
+    hub.config.write().await.auto_evacuate.enabled = false;
+    hub.start_auto_evacuate().await;
+    tokio::time::timeout(TICK, looped).await.expect("off wakes and ends parked loop").unwrap();
+}

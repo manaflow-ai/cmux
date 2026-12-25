@@ -3,6 +3,10 @@
 use super::*;
 
 impl ChildAgent {
+    pub(crate) fn confirms_input(&self) -> bool {
+        self.hosted.as_ref().is_none_or(|host| host.link().write_receipts)
+    }
+
     /// Whether Claude Code's translator runs this agent: here, or in its host
     /// (only that translator answers the host's query with modes). A host that
     /// does not answer within [`HOST_KIND_BUDGET`] gives [`HostKind::Late`]: its

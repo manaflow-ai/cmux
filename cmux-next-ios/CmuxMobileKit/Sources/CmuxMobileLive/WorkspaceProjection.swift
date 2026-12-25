@@ -676,6 +676,8 @@ public actor WorkspaceProjection {
         replacement.isPinned = old.isPinned
         replacement.pinIndex = old.pinIndex
         replacement.pinItemID = old.pinItemID
+        replacement.isArchived = old.isArchived
+        replacement.isPinnedInGroup = old.isPinnedInGroup
         replacement.sidebarIndex = old.sidebarIndex
         replacement.group = old.group
     }

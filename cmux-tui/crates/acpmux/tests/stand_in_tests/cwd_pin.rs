@@ -99,6 +99,7 @@ async fn a_pinned_hosted_harness_never_execs_in_a_swapped_folder() {
         buffer_cap: agent_host::DEFAULT_BUFFER_CAP,
         cwd_pin: Some(pin),
         orphan_exit: None,
+        interrupt_servers: Vec::new(),
         prompt_suggestions_managed: None,
         holder: None,
         copilot_scratch: None,

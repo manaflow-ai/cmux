@@ -62,6 +62,12 @@ public final class MetricKitSubscriber: NSObject, MXMetricManagerSubscriber, Sen
         }
         let network = payload.networkTransferMetrics
         let exits = payload.applicationExitMetrics
+        let hitchRatio: Double? = {
+            if #available(iOS 26, *) {
+                return payload.animationMetrics?.hitchTimeRatio.value
+            }
+            return nil
+        }()
         return MetricKitSnapshot(
             source: .metrics,
             timeBegin: payload.timeStampBegin,
@@ -73,7 +79,7 @@ public final class MetricKitSubscriber: NSObject, MXMetricManagerSubscriber, Sen
             launchMs: buckets(payload.applicationLaunchMetrics?.histogrammedTimeToFirstDraw),
             hangMs: buckets(payload.applicationResponsivenessMetrics?.histogrammedApplicationHangTime),
             // The unit is the OS's own ("ms/s" in its JSON); the value is taken as it comes.
-            hitchRatioMsPerS: payload.animationMetrics?.hitchTimeRatio.value,
+            hitchRatioMsPerS: hitchRatio,
             cellularUpMB: mebibytes(network?.cumulativeCellularUpload),
             cellularDownMB: mebibytes(network?.cumulativeCellularDownload),
             wifiUpMB: mebibytes(network?.cumulativeWifiUpload),

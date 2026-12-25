@@ -1,5 +1,5 @@
-package import CmuxNextCompat
-package import CmuxNextWakeups
+import CmuxNextCompat
+import CmuxNextWakeups
 public import Foundation
 
 /// Checks whether a bare typed word is an intranet host (`wiki` at a company

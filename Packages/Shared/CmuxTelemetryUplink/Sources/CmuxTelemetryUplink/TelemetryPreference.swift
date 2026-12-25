@@ -1,10 +1,9 @@
-import Foundation
+public import Foundation
 
 /// The person's choice about sharing diagnostics (Settings → Share diagnostics).
 ///
-/// Only an App Store build honours it: the cmux team and cmux INTERNAL builds always send
-/// (docs/OBSERVABILITY.md, "Who sends"). Nil means the person has not chosen, and the build's
-/// default applies (the uplink owns that default).
+/// Every build honours it, for every account (docs/OBSERVABILITY.md, "Who sends"). Nil means the
+/// person has not chosen, and the build's default applies (the uplink owns that default).
 public struct TelemetryPreference {
     public init() {}
     /// The `UserDefaults` key the Settings switch and the uplink share.

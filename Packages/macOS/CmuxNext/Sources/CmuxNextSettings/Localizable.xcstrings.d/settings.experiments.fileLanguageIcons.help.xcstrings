@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.experiments.fileLanguageIcons.help" : {
+      "comment" : "Settings > Advanced > Experiments row description for File Language Icons.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عرض أيقونات لغات ملوّنة واضحة على روابط الملفات المضمّنة في الدردشة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikaži jasne obojene ikone programskih jezika na ugrađenim linkovima datoteka u ćaskanju."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis skarpe farvede sprogikoner på indlejrede fillinks i chatten."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt scharfe farbige Sprachsymbole an eingebetteten Dateilinks im Chat an."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show crisp brand-colored language icons on inline file links in chat."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra iconos nítidos con los colores de cada lenguaje en los enlaces de archivos del chat."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche des icônes de langage nettes et colorées sur les liens de fichiers dans le chat."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra icone nitide con i colori dei linguaggi sui link ai file nella chat."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャット内のインラインファイルリンクに鮮やかなブランドカラーの言語アイコンを表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញរូបតំណាងភាសាពណ៌ច្បាស់នៅលើតំណឯកសារក្នុងការជជែក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅의 인라인 파일 링크에 선명한 브랜드 색상의 언어 아이콘을 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis skarpe fargede språklikoner på innebygde fillenker i chatten."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wyświetlaj wyraźne kolorowe ikony języków przy wbudowanych linkach do plików na czacie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra ícones nítidos com as cores das linguagens nos links de arquivos no chat."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывать чёткие цветные значки языков у встроенных ссылок на файлы в чате."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงไอคอนภาษาสีคมชัดบนลิงก์ไฟล์ในแชต"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sohbetteki satır içi dosya bağlantılarında net renkli dil simgeleri göster."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показувати чіткі кольорові значки мов біля вбудованих посилань на файли в чаті."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiển thị biểu tượng ngôn ngữ màu sắc nét trên các liên kết tệp trong đoạn chat."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在聊天的行内文件链接上显示清晰的语言品牌色图标。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在聊天的行內檔案連結上顯示清晰的語言品牌色圖示。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

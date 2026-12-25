@@ -21,9 +21,11 @@
 //! when `worktrees.cleanBuildCaches` is on (default off).
 //! The `worktrees.autoCleanup` setting (default on) turns the automatic
 //! passes off; `_acpmux/worktree/clean` (the machine view's Clean up now)
-//! runs one regardless. Either way a worktree goes only after its quiet
-//! time, archived first, with no session in it and nothing holding it open
-//! (`procs::open_inside`, right before the removal).
+//! runs one regardless. An automatic pass acts only on worktrees cmux made
+//! (`cmux_worktree_care::made`) and keeps every clone, however full the disk;
+//! one asked for considers every worktree under the roots. Either way a worktree goes only
+//! after its quiet time, archived first, with no session in it and nothing
+//! holding it open (`procs::open_inside`, right before the removal).
 //!
 //! A session that starts again in a reclaimed worktree gets it back first
 //! (`care_restore_for`, from `cold_start`): its files, index and archived
@@ -35,7 +37,7 @@ use super::*;
 
 mod pr_archive;
 pub(in crate::hub) mod revive;
-pub(in crate::hub) mod scratch;
+pub(crate) mod scratch;
 
 /// The refusal of a prompt for session `name` whose folder `cwd` is gone: `session.folder_missing`,
 /// naming the folder in its message and data. Retryable: a folder can come back (put back
@@ -381,6 +383,8 @@ impl Hub {
                 live,
                 Some(&daemon_home),
                 crate::care_machine::Ask {
+                    // Only the worker's own pass (`care_if_due`) comes with its disk look.
+                    automatic: look.is_some(),
                     apply,
                     only,
                     // A clean of named worktrees leaves the other families alone.
@@ -489,11 +493,12 @@ impl Hub {
     /// Before a prompt for a session with no running agent is recorded (`turns.rs`): its folder
     /// (`folder_ready`), then its harness, found from the folder for a folder harness
     /// (`folder_profiles.rs`). A refusal here lets the caller send it again (handoff start).
-    pub(super) async fn cold_prompt_check(&self, session: &Arc<Session>) -> Result<(), RpcError> {
+    pub(crate) async fn cold_prompt_check(&self, session: &Arc<Session>) -> Result<(), RpcError> {
         self.folder_ready(session).await?;
         let m = session.meta();
+        self.refresh_waking_model(&m).await;
         let cfg = self.config.read().await;
-        super::resolve::session_profile_checked(&cfg, &m.harness, &m.cwd, m.remote_origin)?;
+        super::resolve::session_profile_for_meta_checked(&cfg, &m)?;
         Ok(())
     }
 
@@ -515,13 +520,14 @@ impl Hub {
     /// file or directory`.
     async fn folder_ready(&self, session: &Arc<Session>) -> Result<(), RpcError> {
         let meta = session.meta();
-        // A proven peer's scratch folder in the temp dir, gone with it (a reboot): made again,
-        // so a restart's continuation of its cut turn runs (`worktree_care/scratch.rs`).
+        // The folder acpmux made for a peer's chat that named none, gone with the temp dir (a
+        // reboot): made again, so its next turn, or a restart's continuation of a cut one, runs
+        // (`worktree_care/scratch.rs`). A chat a paired device started (`remote_origin`) too: only
+        // the exact shape acpmux made is made, empty and owner-only, so the client names nothing.
         #[cfg(unix)]
-        if meta.worktree.is_none() && !meta.remote_origin {
+        if meta.worktree.is_none() {
             let cwd = meta.cwd.clone();
-            let made =
-                tokio::task::spawn_blocking(move || scratch::revive_peer_scratch(&cwd)).await;
+            let made = tokio::task::spawn_blocking(move || scratch::revive_peer_folder(&cwd)).await;
             match made {
                 Ok(Ok(true)) => {
                     gone::forget(&meta.cwd);

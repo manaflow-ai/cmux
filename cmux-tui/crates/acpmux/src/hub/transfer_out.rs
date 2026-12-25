@@ -573,9 +573,7 @@ impl Hub {
     async fn transfer_has_local_chatgpt_plan(&self, session: &Session) -> bool {
         let meta = session.meta();
         let config = self.config.read().await;
-        let profile =
-            super::resolve::session_profile(&config, &meta.harness, &meta.cwd, meta.remote_origin)
-                .ok();
+        let profile = super::resolve::session_profile_for_meta(&config, &meta).ok();
         let family = profile
             .as_ref()
             .map(|profile| crate::config::derive_family(&meta.harness, profile))

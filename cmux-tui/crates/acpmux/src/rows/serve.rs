@@ -90,7 +90,7 @@ fn patch_bytes(p: &Patch) -> usize {
 /// The hub's row tables, by chat id.
 #[derive(Default)]
 pub struct RowsCache {
-    tables: Mutex<Vec<(String, Arc<Mutex<Folded>>)>>,
+    tables: Mutex<VecDeque<(String, Arc<Mutex<Folded>>)>>,
 }
 
 impl RowsCache {
@@ -98,14 +98,13 @@ impl RowsCache {
     fn table(&self, id: &str) -> Arc<Mutex<Folded>> {
         let mut tables = self.tables.lock_or_recover();
         let found = tables.iter().position(|(chat, _)| chat == id);
-        let entry = match found {
-            Some(at) => tables.remove(at),
-            None => (id.to_owned(), Arc::default()),
-        };
+        let entry = found
+            .and_then(|at| tables.remove(at))
+            .unwrap_or_else(|| (id.to_owned(), Arc::default()));
         let table = entry.1.clone();
-        tables.push(entry);
+        tables.push_back(entry);
         if tables.len() > TABLES_KEPT {
-            tables.remove(0);
+            tables.pop_front();
         }
         table
     }

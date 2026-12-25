@@ -302,13 +302,48 @@ export class ArtifactsStore {
 
 /** `next`, with each revision that reads the same as one in `previous` kept as that object, so a
  *  refresh draws only the history rows that changed. */
+function sameStringArray(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function sameCommit(a: ArtifactCommit, b: ArtifactCommit): boolean {
+  if (a === b) return true;
+  if (
+    a.sha !== b.sha ||
+    a.message !== b.message ||
+    a.authorName !== b.authorName ||
+    a.time !== b.time ||
+    !sameStringArray(a.parents, b.parents) ||
+    !sameStringArray(a.paths, b.paths)
+  ) {
+    return false;
+  }
+  const ta = a.trailers;
+  const tb = b.trailers;
+  if (ta === tb) return true;
+  if (!ta || !tb) return false;
+  return ta.session === tb.session && ta.machine === tb.machine && ta.harness === tb.harness;
+}
+
 function keepUnchanged(previous: readonly ArtifactCommit[], next: ArtifactCommit[]): ArtifactCommit[] {
-  if (!previous.length) return next;
-  const held = new Map(previous.map((commit) => [commit.sha, commit]));
-  return next.map((commit) => {
+  if (previous.length === 0) return next;
+  const held = new Map<string, ArtifactCommit>();
+  for (let i = 0; i < previous.length; i += 1) {
+    const commit = previous[i]!;
+    held.set(commit.sha, commit);
+  }
+  const out: ArtifactCommit[] = [];
+  for (let i = 0; i < next.length; i += 1) {
+    const commit = next[i]!;
     const old = held.get(commit.sha);
-    return old && JSON.stringify(old) === JSON.stringify(commit) ? old : commit;
-  });
+    out.push(old && sameCommit(old, commit) ? old : commit);
+  }
+  return out;
 }
 
 /** The file's text, or undefined when it has none to show (too large, or not text). */

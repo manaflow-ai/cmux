@@ -1,5 +1,5 @@
 import CryptoKit
-public import Foundation
+import Foundation
 
 extension TeamPolicyLayer {
     /// The layer for the backend read `team.device.policy` (decision E3: only

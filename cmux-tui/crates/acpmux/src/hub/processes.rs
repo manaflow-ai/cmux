@@ -1319,7 +1319,7 @@ impl Hub {
     pub(super) fn process_table<'a>(
         &self,
         session: &'a Session,
-    ) -> std::sync::MutexGuard<'a, ProcessTable> {
+    ) -> parking_lot::MutexGuard<'a, ProcessTable> {
         let table = session.processes.lock().unwrap_or_else(|e| e.into_inner());
         if table.loaded {
             return table;
@@ -1341,7 +1341,7 @@ impl Hub {
     fn whole_process_table<'a>(
         &self,
         session: &'a Session,
-    ) -> std::sync::MutexGuard<'a, ProcessTable> {
+    ) -> parking_lot::MutexGuard<'a, ProcessTable> {
         let mut table = self.process_table(session);
         if !table.dropped.is_empty() {
             self.read_whole(session, &mut table);
@@ -1355,7 +1355,7 @@ impl Hub {
         &self,
         session: &'a Session,
         id: &str,
-    ) -> std::sync::MutexGuard<'a, ProcessTable> {
+    ) -> parking_lot::MutexGuard<'a, ProcessTable> {
         let table = self.process_table(session);
         if !table.id_needs_history(id) {
             return table;

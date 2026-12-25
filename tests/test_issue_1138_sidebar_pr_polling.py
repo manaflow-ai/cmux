@@ -11,6 +11,7 @@ Validates that shell integration:
 
 from __future__ import annotations
 
+import concurrent.futures
 import os
 import shutil
 import socket
@@ -184,8 +185,17 @@ def _read_lines(path: Path) -> list[str]:
     return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def _run_case(base: Path, *, shell: str, shell_args: list[str], script: Path, scenario: str) -> tuple[int, str]:
-    bindir = base / "bin"
+def _run_case(
+    base: Path,
+    *,
+    shell: str,
+    shell_args: list[str],
+    script: Path,
+    scenario: str,
+    shared_bindir: Path | None = None,
+) -> tuple[int, str]:
+    bindir = shared_bindir if shared_bindir is not None else (base / "bin")
+    home = base / "home"
     repo = base / "repo"
     repo_git = repo / ".git"
     socket_path = base / "cmux.sock"
@@ -193,14 +203,18 @@ def _run_case(base: Path, *, shell: str, shell_args: list[str], script: Path, sc
     gh_args_log = base / f"{shell}-{scenario}-gh-args.log"
     head_file = repo_git / "HEAD"
 
-    bindir.mkdir(parents=True, exist_ok=True)
+    home.mkdir(parents=True, exist_ok=True)
     repo_git.mkdir(parents=True, exist_ok=True)
     initial_branch = "feature/old" if scenario == "head_change_clears_pr" else "feature/issue-1138"
     head_file.write_text(f"ref: refs/heads/{initial_branch}\n", encoding="utf-8")
-    _write_executable(bindir / "git", _git_stub())
-    _write_executable(bindir / "gh", _gh_stub())
+    if shared_bindir is None:
+        bindir.mkdir(parents=True, exist_ok=True)
+        _write_executable(bindir / "git", _git_stub())
+        _write_executable(bindir / "gh", _gh_stub())
 
     env = dict(os.environ)
+    env["HOME"] = str(home)
+    env["TMPDIR"] = str(base)
     env["PATH"] = f"{bindir}:{env.get('PATH', '')}"
     env["CMUX_SOCKET_PATH"] = str(socket_path)
     env["CMUX_TAB_ID"] = "00000000-0000-0000-0000-000000000001"
@@ -210,6 +224,13 @@ def _run_case(base: Path, *, shell: str, shell_args: list[str], script: Path, sc
     env["CMUX_TEST_SEND_LOG"] = str(send_log)
     env["CMUX_TEST_GH_ARGS_LOG"] = str(gh_args_log)
     env["CMUX_TEST_HEAD_FILE"] = str(head_file)
+    for key in (
+        "GHOSTTY_BIN_DIR",
+        "CMUX_SURFACE_ID",
+        "CMUX_CLAUDE_WRAPPER_SHIM_ROOT",
+        "CMUX_CLAUDE_WRAPPER_SHIM",
+    ):
+        env.pop(key, None)
 
     with BoundUnixSocket(socket_path):
         result = subprocess.run(
@@ -288,19 +309,38 @@ def main() -> int:
         shutil.rmtree(base, ignore_errors=True)
         base.mkdir(parents=True, exist_ok=True)
 
+        # Pre-create shared read-only git/gh stub dir on the main thread before spawning worker threads
+        # (avoids Linux multithreaded fork/exec ETXTBSY races).
+        shared_bindir = base / "bin"
+        shared_bindir.mkdir(parents=True, exist_ok=True)
+        _write_executable(shared_bindir / "git", _git_stub())
+        _write_executable(shared_bindir / "gh", _gh_stub())
+
         failures: list[str] = []
+        work: list[tuple[str, list[str], Path, str, Path]] = []
         for shell, shell_args, script in cases:
             if not script.exists():
                 print(f"SKIP: missing integration script at {script}")
                 continue
             for scenario in scenarios:
-                rc, detail = _run_case(
-                    base / f"{shell}-{scenario}",
-                    shell=shell,
-                    shell_args=shell_args,
-                    script=script,
-                    scenario=scenario,
+                work.append((shell, shell_args, script, scenario, base / f"{shell}-{scenario}"))
+
+        if work:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(work)) as pool:
+                outcomes = list(
+                    pool.map(
+                        lambda item: _run_case(
+                            item[4],
+                            shell=item[0],
+                            shell_args=item[1],
+                            script=item[2],
+                            scenario=item[3],
+                            shared_bindir=shared_bindir,
+                        ),
+                        work,
+                    )
                 )
+            for rc, detail in outcomes:
                 if rc != 0:
                     failures.append(detail)
 

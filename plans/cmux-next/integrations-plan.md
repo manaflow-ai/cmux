@@ -20,7 +20,7 @@ Spec: spec/integrations.md (draft 3, D14, S1, S2, S3), research/google-oauth-cas
 | Privacy policy, Limited Use statement, data deletion help page on cmux.com | web owner lands the text the lead drafts; Lawrence approves | web/ (a main merge deploys production) |
 | AWS KMS key and the Worker's IAM principal | Lawrence or the infra owner (step file), money: about 1 USD per key per month plus requests | AWS console |
 
-Nothing in this plan deploys to production. Production gets Google secrets only after verification, on Lawrence's word.
+Nothing in this plan deploys to production. Production gets Google secrets only after verification, through the release rails.
 
 ## 3. Slice order (each slice: workerd tests, typecheck, review subagent for security, OAuth and token storage)
 

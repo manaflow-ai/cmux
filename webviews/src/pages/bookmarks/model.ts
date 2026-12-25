@@ -175,73 +175,141 @@ export interface DropPlace {
 /** The dragged ids that are not under another dragged id, in tree order. A folder carries its
  * contents, so deleting or moving its descendants too would act on them twice. */
 export function topmost(tree: Tree, ids: Iterable<string>): string[] {
-  const chosen = new Set([...ids].filter((id) => tree.nodes.has(id)));
-  const roots = [...chosen].filter((id) => {
+  const chosen = new Set<string>();
+  for (const id of ids) {
+    if (tree.nodes.has(id)) chosen.add(id);
+  }
+  if (chosen.size === 0) return [];
+  const roots: string[] = [];
+  for (const id of chosen) {
+    let underChosen = false;
     for (let up = tree.nodes.get(id)?.parent; up !== undefined; up = tree.nodes.get(up)?.parent) {
-      if (chosen.has(up)) return false;
+      if (chosen.has(up)) {
+        underChosen = true;
+        break;
+      }
     }
-    return true;
-  });
+    if (!underChosen) roots.push(id);
+  }
+  if (roots.length <= 1) return roots;
   return sortInTreeOrder(tree, roots);
 }
 
 function sortInTreeOrder(tree: Tree, ids: string[]): string[] {
-  const order = new Map<string, number>();
-  let next = 0;
+  const wanted = new Set(ids);
+  const ordered: string[] = [];
   const visit = (parent: string) => {
-    for (const node of childrenOf(tree, parent)) {
-      order.set(node.id, next++);
-      if (node.kind === "folder") visit(node.id);
+    const list = childrenOf(tree, parent);
+    for (let i = 0; i < list.length; i += 1) {
+      const node = list[i]!;
+      if (wanted.delete(node.id)) {
+        ordered.push(node.id);
+        if (wanted.size === 0) return;
+      }
+      if (node.kind === "folder") {
+        visit(node.id);
+        if (wanted.size === 0) return;
+      }
     }
   };
-  for (const root of ROOTS) visit(root);
-  return [...ids].sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+  for (const root of ROOTS) {
+    visit(root);
+    if (wanted.size === 0) break;
+  }
+  // Preserve any orphan nodes absent from ROOTS traversal at the front, matching order.get(id) ?? 0.
+  if (wanted.size > 0) {
+    const orphans: string[] = [];
+    for (const id of ids) {
+      if (wanted.has(id)) orphans.push(id);
+    }
+    return [...orphans, ...ordered];
+  }
+  return ordered;
+}
+
+function isWithinAny(tree: Tree, id: string, ancestors: ReadonlySet<string>): boolean {
+  for (let current: string | undefined = id; current !== undefined; current = tree.nodes.get(current)?.parent) {
+    if (ancestors.has(current)) return true;
+  }
+  return false;
 }
 
 /** The drop of `dragged` into `folder` (a list row's folder, or a tree row): at its end. Null for
  * a drop into a dragged node or anything under one. */
 export function dropInto(tree: Tree, dragged: readonly string[], folder: string): DropPlace | null {
-  if (dragged.length === 0 || dragged.some((id) => isWithin(tree, folder, id))) return null;
+  if (dragged.length === 0) return null;
   const moving = new Set(dragged);
-  return { parent: folder, index: childrenOf(tree, folder).filter((node) => !moving.has(node.id)).length };
+  if (isWithinAny(tree, folder, moving)) return null;
+  const kids = childrenOf(tree, folder);
+  let count = 0;
+  for (let i = 0; i < kids.length; i += 1) {
+    if (!moving.has(kids[i]!.id)) count += 1;
+  }
+  return { parent: folder, index: count };
 }
 
 /** A drop on a row: into it when it is a folder (and not a dragged one or under one), else just
  * before it among its siblings. Null when it lands on itself or under a dragged node. */
 export function dropOnRow(tree: Tree, dragged: readonly string[], target: Bookmark): DropPlace | null {
-  if (dragged.length === 0 || dragged.includes(target.id)) return null;
-  if (target.kind === "folder") {
-    const into = dropInto(tree, dragged, target.id);
-    if (into) return into;
-  }
-  if (dragged.some((id) => isWithin(tree, target.parent, id))) return null;
+  if (dragged.length === 0) return null;
   const moving = new Set(dragged);
-  const siblings = childrenOf(tree, target.parent).filter((node) => !moving.has(node.id));
-  return { parent: target.parent, index: siblings.findIndex((node) => node.id === target.id) };
+  if (moving.has(target.id)) return null;
+  if (target.kind === "folder") {
+    if (!isWithinAny(tree, target.id, moving)) {
+      const kids = childrenOf(tree, target.id);
+      let count = 0;
+      for (let i = 0; i < kids.length; i += 1) {
+        if (!moving.has(kids[i]!.id)) count += 1;
+      }
+      return { parent: target.id, index: count };
+    }
+  }
+  if (isWithinAny(tree, target.parent, moving)) return null;
+  const kids = childrenOf(tree, target.parent);
+  let index = 0;
+  for (let i = 0; i < kids.length; i += 1) {
+    const id = kids[i]!.id;
+    if (moving.has(id)) continue;
+    if (id === target.id) return { parent: target.parent, index };
+    index += 1;
+  }
+  return { parent: target.parent, index: -1 };
 }
 
 /** The move ops that put `dragged` (topmost, in tree order) at `place` as one block, each `index`
  * the node's final position among the destination's children when its op runs. */
 export function moveOps(tree: Tree, dragged: readonly string[], place: DropPlace): BookmarkOp[] {
   const moving = topmost(tree, dragged);
-  const others = childrenOf(tree, place.parent)
-    .map((node) => node.id)
-    .filter((id) => !moving.includes(id));
-  // The block goes before this node (or at the end); each op runs against the order before it.
-  const anchor = others[place.index];
-  let current = childrenOf(tree, place.parent).map((node) => node.id);
+  if (moving.length === 0) return [];
+  const movingSet = new Set(moving);
+  const children = childrenOf(tree, place.parent);
+  let anchor: string | undefined;
+  let nonMovingSeen = 0;
+  const current: string[] = [];
+  for (let i = 0; i < children.length; i += 1) {
+    const id = children[i]!.id;
+    current.push(id);
+    if (!movingSet.has(id)) {
+      if (nonMovingSeen === place.index) anchor = id;
+      nonMovingSeen += 1;
+    }
+  }
   const ops: BookmarkOp[] = [];
-  let previous: string | undefined;
-  for (const id of moving) {
-    const rest = current.filter((other) => other !== id);
-    const index =
-      previous !== undefined ? rest.indexOf(previous) + 1 : anchor !== undefined ? rest.indexOf(anchor) : rest.length;
+  let prevIdx = -1;
+  for (let m = 0; m < moving.length; m += 1) {
+    const id = moving[m]!;
+    const curIdx = current.indexOf(id);
+    if (curIdx >= 0) {
+      current.splice(curIdx, 1);
+      if (prevIdx >= 0 && curIdx < prevIdx) prevIdx -= 1;
+    }
+    const index = prevIdx >= 0 ? prevIdx + 1 : anchor !== undefined ? current.indexOf(anchor) : current.length;
     const node = tree.nodes.get(id);
-    if (!(node?.parent === place.parent && current.indexOf(id) === index)) {
+    if (!(node?.parent === place.parent && curIdx === index)) {
       ops.push({ op: "move", bookmark: id, parent: place.parent, index });
     }
-    current = [...rest.slice(0, index), id, ...rest.slice(index)];
-    previous = id;
+    current.splice(index, 0, id);
+    prevIdx = index;
   }
   return ops;
 }

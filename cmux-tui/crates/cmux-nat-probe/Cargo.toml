@@ -12,5 +12,5 @@ workspace = true
 
 [dependencies]
 cmux-process.workspace = true
-serde = { workspace = true }
+serde = { version = "1", default-features = false }
 serde_json = { workspace = true }

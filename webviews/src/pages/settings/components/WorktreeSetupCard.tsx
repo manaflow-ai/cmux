@@ -5,6 +5,7 @@
 // a saved empty script turns the repository's off, saved file lines come after the repository's.
 // Each field shows what the repository says under it. The card reads when it mounts and when the
 // project changes; it does not poll.
+import { sameJson } from "../../../sameJson";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { savedRecipe, type ResolvedWorktreeRecipe, type WorktreeRecipe } from "../../../worktreeRecipe";
@@ -41,8 +42,7 @@ function firstLine(script: string): string {
   return lines.length > 1 ? `${lines[0]} …` : (lines[0] ?? "");
 }
 
-const same = (left: WorktreeRecipe | null, right: WorktreeRecipe | null) =>
-  JSON.stringify(left) === JSON.stringify(right);
+const same = (left: WorktreeRecipe | null, right: WorktreeRecipe | null) => sameJson(left, right);
 
 const MEMORY = "worktreeSetup";
 type Seen = {

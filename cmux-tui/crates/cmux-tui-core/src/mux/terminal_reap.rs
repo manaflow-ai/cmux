@@ -378,22 +378,6 @@ impl Mux {
         Ok(())
     }
 
-    /// Mark (`true`) or unmark (`false`) one hosted terminal as `keep`.
-    /// `terminal_id` is the stable host id. A kept terminal survives with
-    /// zero placements until `terminal.close` or `close-terminal`.
-    pub fn set_terminal_keep(&self, terminal_id: &str, keep: bool) -> anyhow::Result<()> {
-        self.workspace_registry.lock().unwrap().set_terminal_keep(terminal_id, keep)?;
-        if !keep {
-            self.wake_terminal_reaper();
-        }
-        Ok(())
-    }
-
-    /// Whether one hosted terminal is marked `keep`.
-    pub fn terminal_keep(&self, terminal_id: &str) -> anyhow::Result<bool> {
-        self.workspace_registry.lock().unwrap().terminal_keep(terminal_id)
-    }
-
     /// Whether a client streams terminal `public_id` (`terminal attach`).
     /// The reaper and a guarded `terminal.close` (`if_unplaced`) leave such
     /// a terminal running.
@@ -1275,5 +1259,6 @@ impl Mux {
 
 mod announce;
 mod attached;
+mod keep;
 #[cfg(test)]
 mod tests;

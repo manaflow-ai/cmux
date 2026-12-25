@@ -40,7 +40,7 @@ public struct CloudAPISocketCall {
         let parts = input.split(separator: 0x0A, maxSplits: 1, omittingEmptySubsequences: false)
         let line = parts.first ?? Data()
         let tail = parts.dropFirst().first ?? Data()
-        guard case .object(let request)? = try? JSONDecoder().decode(JSONValue.self, from: line) else { return nil }
+        guard case .object(let request)? = try? JSONCoders.decode(JSONValue.self, from: line) else { return nil }
         return (request, Data(tail))
     }
 
@@ -53,7 +53,7 @@ public struct CloudAPISocketCall {
             "local_only": request["local_only"] ?? .bool(false),
             "args": request["args"] ?? .object([:]),
         ]
-        for (name, field) in [("refresh_token", "refresh"), ("team", "team"), ("app_version", "app_version")] {
+        for (name, field) in [("refresh_token", "refresh"), ("team", "team"), ("app_version", "app_version"), ("cloud_backend", "cloud_backend")] {
             if let value = request[field], value != .null { params[name] = value }
         }
         if !key.isEmpty { params["key_base64"] = .string(key.base64EncodedString()) }
@@ -72,9 +72,7 @@ public struct CloudAPISocketCall {
     }
 
     static func line(_ answer: JSONValue) -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.withoutEscapingSlashes]
-        return ((try? encoder.encode(answer)) ?? Data(#"{"ok":false,"error":{"kind":"decoding","message":"unencodable answer"}}"#.utf8)) + Data([0x0A])
+        return ((try? JSONCoders.encodeWithoutEscapingSlashes(answer)) ?? Data(#"{"ok":false,"error":{"kind":"decoding","message":"unencodable answer"}}"#.utf8)) + Data([0x0A])
     }
 
     /// Sends the call `input` names on `connection` and answers as the child would.
@@ -91,12 +89,31 @@ public struct CloudAPISocketCall {
                 ResourceRequestEnvelope(id: id, operation: operation, params: sent, idempotencyKey: idempotencyKey)
             }, as: JSONValue.self, timeout: timeout, requiring: "cloud-api-v1")
             var body = result
-            if mutation { if case .object(let fields) = result { body = fields["value"] ?? .null } else { body = .null } }
-            return .answer(line(.object(["ok": .bool(true), "body": body])))
+            var diagnostics: JSONValue?
+            if mutation {
+                if case .object(let fields) = result {
+                    body = fields["value"] ?? .null
+                    diagnostics = fields["cloud_backend_diagnostics"]
+                } else {
+                    body = .null
+                }
+            } else if case .object(let fields) = result,
+                      fields["__cmux_cloud_api_envelope"] == .bool(true) {
+                body = fields["value"] ?? .null
+                diagnostics = fields["cloud_backend_diagnostics"]
+            }
+            var answer: [String: JSONValue] = ["ok": .bool(true), "body": body]
+            if let diagnostics, diagnostics != .null { answer["cloud_backend_diagnostics"] = diagnostics }
+            return .answer(line(.object(answer)))
         } catch DaemonError.notConnected, DaemonError.missingCapabilities {
             return .notSent
         } catch DaemonError.command(_, let message, _, let details, _) {
-            return .answer(line(.object(["ok": .bool(false), "error": failure(message: message, details: details)])))
+            var answer: [String: JSONValue] = ["ok": .bool(false), "error": failure(message: message, details: details)]
+            if case .object(let d)? = details, case .object(let extra)? = d["extra"],
+               let diagnostics = extra["cloud_backend_diagnostics"], diagnostics != .null {
+                answer["cloud_backend_diagnostics"] = diagnostics
+            }
+            return .answer(line(.object(answer)))
         } catch is CancellationError {
             throw CancellationError()
         } catch {

@@ -3,7 +3,7 @@ import CryptoKit
 #else
 import Crypto
 #endif
-import Foundation
+public import Foundation
 
 /// The on-disk store of voice notes not yet delivered to the Chief.
 ///

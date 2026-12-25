@@ -29,3 +29,46 @@ export const RAIL_SHOW_KEY = "agentPane.display.rail.show";
 /// only while the pointer is on the rail (or a filter is on), that names what the rail shows and opens
 /// the same choices as its right-click menu.
 export const RAIL_CONTROL_KEY = "agentPane.display.rail.control";
+
+const RAIL_SHOW_GROUPS: readonly (readonly RailShow[])[] = [
+  ["prompts", "mine", "received"],
+  ["replies", "everything"],
+  ["errors", "edits", "tools", "subagents"],
+];
+
+export interface RailShowMenuItem {
+  show: RailShow;
+  checked: boolean;
+  disabled: boolean;
+  separatorBefore: boolean;
+}
+
+/// Compact list of show choices for the rail's right-click menu and head control:
+/// - Omits 0-match filters (`!offered.has(each)`) unless `each === show`, so an active global filter
+///   stays visible and checked when switching to a chat with no matches.
+/// - Omits redundant `"mine"` when `"received"` is not offered (unless `show === "mine"`), since
+///   My Prompts and All Prompts are identical without incoming agent messages.
+/// - Emits `separatorBefore` only when both a prior group and the current group have visible items.
+export function railShowMenuItems(show: RailShow, offered: ReadonlySet<RailShow>): RailShowMenuItem[] {
+  const items: RailShowMenuItem[] = [];
+  let hasPriorGroup = false;
+  for (const group of RAIL_SHOW_GROUPS) {
+    let addedInGroup = false;
+    for (const each of group) {
+      const available = offered.has(each);
+      if (each !== show) {
+        if (!available) continue;
+        if (each === "mine" && !offered.has("received")) continue;
+      }
+      items.push({
+        show: each,
+        checked: each === show,
+        disabled: !available,
+        separatorBefore: hasPriorGroup && !addedInGroup,
+      });
+      addedInGroup = true;
+    }
+    if (addedInGroup) hasPriorGroup = true;
+  }
+  return items;
+}

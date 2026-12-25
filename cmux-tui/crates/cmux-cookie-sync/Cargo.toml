@@ -10,9 +10,16 @@ description = "Keeps the cmux browser's imported cookies in step with a Chromium
 [lints]
 workspace = true
 
+[features]
+# Default enables the SQLite Cookies reader, filesystem watcher, sync engine, and C FFI
+# (`full`). Callers that only need the pure fingerprint/diff/baseline/schedule rules can
+# opt out of `full` to avoid compiling `libsqlite3-sys` (C), `rusqlite`, and `notify`.
+default = ["full"]
+full = ["dep:rusqlite", "dep:notify"]
+
 [dependencies]
 # Reads a private copy of the profile's Cookies database (the app already links it through cmux-imessage).
-rusqlite.workspace = true
+rusqlite = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 
@@ -26,7 +33,23 @@ libc.workspace = true
 # backend is a feature that would move every other cmux-tui crate's
 # recursive watches off FSEvents.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-notify.workspace = true
+notify = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = "3"
+
+[[test]]
+name = "cost"
+required-features = ["full"]
+
+[[test]]
+name = "ffi"
+required-features = ["full"]
+
+[[test]]
+name = "newer"
+required-features = ["full"]
+
+[[test]]
+name = "rules"
+required-features = ["full"]

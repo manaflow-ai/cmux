@@ -62,6 +62,10 @@ public nonisolated struct ImportJob: Codable, Sendable, Equatable, Identifiable 
     public var counts = ImportCounts()
     /// The workspaces a cmux Classic or Conductor import opened (nil for other sources, and until it is done).
     public var opened: Int?
+    /// Another cmux install's import that also takes its differing values (Replace Differing…); nil otherwise.
+    public var replace: Bool?
+    /// Another cmux install's name ("cmux NIGHTLY"), for its card once no scan lists it.
+    public var sourceName: String?
     public var startedAt: Date
     public var updatedAt: Date
 
@@ -252,6 +256,14 @@ extension ImportJob {
         }
         self.init(id: finding.id, kind: finding.kind, browser: finding.browser,
                   steps: finding.kind == .browser ? steps : [], now: now)
+        if finding.kind == .cmuxInstall { sourceName = finding.name }
+    }
+
+    /// Another cmux install's import (`cmux import --from KEY --apply`), `replace` adding `--replace --yes`.
+    public init(install key: String, name: String, replace: Bool, now: Date) {
+        self.init(id: ImportFinding.installID(key), kind: .cmuxInstall, steps: [], now: now)
+        self.replace = replace ? true : nil
+        sourceName = name
     }
 
     /// A Chief request's job: that site's cookies from the browser's first profile, into the default profile.

@@ -799,7 +799,14 @@ impl LocalStore {
         let _ = crate::home_fs::remove_dir_all(dir.join(super::kind_index::DIR));
         let _ = crate::home_fs::remove_dir_all(dir.join(super::text_index::DIR));
         let _ = crate::home_fs::remove_dir_all(dir.join(super::turn_index::DIR));
+        self.kind_heads.forget(id);
+        self.kind_index_checks.forget(id);
+        self.kind_lines.forget(id);
         self.turn_index.forget(id);
+        self.segment_starts.forget(id);
+        self.segment_kinds.forget(id);
+        self.segment_table.forget(id);
+        self.forget_stamp(id);
         Ok(true)
     }
 

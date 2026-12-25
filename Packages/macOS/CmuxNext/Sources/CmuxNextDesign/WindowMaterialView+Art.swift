@@ -7,11 +7,39 @@ extension WindowMaterialView {
     /// the panes' motion switches); otherwise the new picture shows at once. Only the contents
     /// change: the art view's frame, bounds and gravity stay, so nothing moves.
     func crossfadeArt(to image: NSImage) {
-        guard let layer = artView.layer, let previous = artImage, previous !== image, !hidesArt,
-              window?.isVisible == true || crossfadesOffScreen, !Motion.reduceMotion else { return showArt(image) }
-        let from = layer.presentation()?.contents ?? layer.contents ?? previous
-        showArt(image)
-        Motion.panes.set(layer, "contents", to: artContents(for: image) ?? image, fade: .wallpaper, from: from)
+        showArt(image, crossfade: artImage !== image)
+    }
+
+    /// Keep the source of the visible picture while the next one decodes.
+    /// A material change must never resurface the canceled blur's source.
+    func cancelPendingArtBlur() -> NSImage? {
+        artBlurJob?.cancel()
+        artBlurJob = nil
+        guard let contents = artView.layer?.contents else { return nil }
+        if let copy = blurredArt, contents as AnyObject === copy.image { return copy.source }
+        return artImage
+    }
+
+    /// Start the fade only when both endpoints have their final material.
+    func displayArtContents(_ contents: Any?, crossfade: Bool) {
+        guard let layer = artView.layer else { return }
+        guard crossfade, !hidesArt, let contents, !Motion.reduceMotion else {
+            layer.removeAnimation(forKey: "contents")
+            layer.contents = contents
+            return
+        }
+        if layer.contents == nil {
+            layer.contents = contents
+            Motion.panes.set(layer, "opacity", to: artOpacity, fade: .fadeIn, from: 0)
+        } else if window?.isVisible == true || crossfadesOffScreen {
+            // Capture the old image before installing the new layer contents.
+            // AppKit can otherwise discard the fade when it updates the backing.
+            let from = layer.presentation()?.contents ?? layer.contents
+            layer.contents = contents
+            Motion.panes.set(layer, "contents", to: contents, fade: .wallpaper, from: from)
+        } else {
+            layer.contents = contents
+        }
     }
 
     /// The id of the picture the art shows (`debug.themes` `backdrop.picture`): a Light and Dark

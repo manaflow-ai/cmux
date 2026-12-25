@@ -24,6 +24,8 @@ env:
 
 jobs:
   host-tests:
+    # A pull request into feat-cmux-next runs ci/steps.d/cmux-browser-host-tests.toml in the step-table linux job instead.
+    if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next' }}
     # Browser pull requests are untrusted code and must not run on a
     # configurable self-hosted runner with private network access.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-need-gate-control' }} # ephemeral-required: browser PRs run untrusted code

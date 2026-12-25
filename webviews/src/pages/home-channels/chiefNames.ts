@@ -53,17 +53,34 @@ export function chiefBackendDisplayName(id: string, givenName?: string): string 
 
 const MODEL_PROVIDER_PREFIX =
   /^(?:claude(?:\s+code)?|anthropic|codex|openai|gemini(?:\s+cli)?|google|opencode|grok(?:\s+build)?)\s+/i;
+const HARNESS_PREFIX_CACHE_LIMIT = 64;
+const HARNESS_PREFIX_PATTERNS = new Map<string, RegExp>();
+
+function harnessPrefixPattern(harness: string): RegExp {
+  const existing = HARNESS_PREFIX_PATTERNS.get(harness);
+  if (existing !== undefined) {
+    HARNESS_PREFIX_PATTERNS.delete(harness);
+    HARNESS_PREFIX_PATTERNS.set(harness, existing);
+    return existing;
+  }
+  const escaped = harness.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`^${escaped}\\s+`, "i");
+  if (HARNESS_PREFIX_PATTERNS.size >= HARNESS_PREFIX_CACHE_LIMIT) {
+    const oldest = HARNESS_PREFIX_PATTERNS.keys().next().value;
+    if (oldest !== undefined) HARNESS_PREFIX_PATTERNS.delete(oldest);
+  }
+  HARNESS_PREFIX_PATTERNS.set(harness, pattern);
+  return pattern;
+}
 
 /** Strips redundant provider/harness prefixes from a model display name ("Claude Opus 5.5" -> "Opus 5.5"). */
 export function chiefShortModelName(name: string, harnessName?: string): string {
   const trimmed = name.trim();
   if (!trimmed) return trimmed;
-  if (harnessName) {
-    const escaped = harnessName.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (escaped) {
-      const stripped = trimmed.replace(new RegExp(`^${escaped}\\s+`, "i"), "").trim();
-      if (stripped && stripped !== trimmed) return stripped;
-    }
+  const harness = harnessName?.trim();
+  if (harness) {
+    const stripped = trimmed.replace(harnessPrefixPattern(harness), "").trim();
+    if (stripped && stripped !== trimmed) return stripped;
   }
   const stripped = trimmed.replace(MODEL_PROVIDER_PREFIX, "").trim();
   return stripped || trimmed;

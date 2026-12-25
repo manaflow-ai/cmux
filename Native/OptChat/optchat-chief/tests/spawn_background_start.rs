@@ -2,7 +2,7 @@
 //! answers once its ids are registered and starts each session on its own
 //! thread; off, it answers after the sessions start, with the start lines.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

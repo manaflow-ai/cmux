@@ -5,29 +5,38 @@
 //! IT'S THE INTERMINGLING AND BREAKING OF BARRIERS BETWEEN LOCAL AND CLOUD."
 //!
 //! A cold chat's archive (acpmux `store/cold.rs`, `<session>/cold.zst`) is encrypted on this machine with a
-//! key the server never sees and stored in the person's `/v1/sync` blob store ([`offload::upload`]). A small
-//! stub (`cold.zst.cloud`, [`stub::Stub`]) replaces it ([`offload::commit`]). The first read of the chat
-//! fetches the archive back ([`fetch::fetch_file`]) and acpmux thaws it as before.
+//! key the server never sees and stored in the person's `/v1/sync` blob store (`offload::upload`). A small
+//! stub (`cold.zst.cloud`, [`stub::Stub`]) replaces it (`offload::commit`). The first read of the chat
+//! fetches the archive back (`fetch::fetch_file`) and acpmux thaws it as before.
 //!
-//! A packed offload ([`offload::upload_pack`]) stores a session-pack tail bundle and the older
-//! chunks separately. [`fetch::open_pack`] opens the tail, and [`fetch::backfill`] adds verified
+//! A packed offload (`offload::upload_pack`) stores a session-pack tail bundle and the older
+//! chunks separately. `fetch::open_pack` opens the tail, and `fetch::backfill` adds verified
 //! chunks to the same cache as the caller requests them.
 //!
-//! Opt-in: with no config file ([`config::Config`]) [`Cloud::get_in`] answers None, nothing is offloaded and
+//! Opt-in: with no config file (`config::Config`) `Cloud::get_in` answers None, nothing is offloaded and
 //! nothing leaves the machine.
 
+#[cfg(feature = "local")]
 pub mod config;
+#[cfg(feature = "local")]
 pub mod fetch;
+#[cfg(feature = "local")]
 pub mod offload;
+#[cfg(feature = "local")]
 pub mod seal;
+#[cfg(feature = "local")]
 pub mod store;
 pub mod stub;
+#[cfg(feature = "local")]
 pub mod transcripts;
 
+#[cfg(feature = "local")]
 use sha2::{Digest, Sha256};
+#[cfg(feature = "local")]
 use std::sync::{Arc, Mutex};
 
 /// A store and the key that seals what goes in it.
+#[cfg(feature = "local")]
 pub struct Cloud {
     pub store: Box<dyn store::BlobStore>,
     pub key: seal::Key,
@@ -36,8 +45,10 @@ pub struct Cloud {
     pub root_prefix: String,
 }
 
+#[cfg(feature = "local")]
 static OVERRIDE: Mutex<Option<Arc<Cloud>>> = Mutex::new(None);
 
+#[cfg(feature = "local")]
 impl Cloud {
     /// The cloud this process uses: one set with [`Cloud::set`] (tests, benches), else the config in the
     /// caller's state folder, else None (cloud history is off).
@@ -61,13 +72,14 @@ impl Cloud {
         format!("{}csh.{}", self.root_prefix, id.get(..32).unwrap_or(&id))
     }
 
-    /// Makes `cloud` the one [`Cloud::get`] answers, for this process.
+    /// Makes `cloud` the one [`Cloud::get_in`] answers, for this process.
     pub fn set(cloud: Option<Arc<Cloud>>) {
         *OVERRIDE.lock().unwrap_or_else(|e| e.into_inner()) = cloud;
     }
 }
 
 /// Lowercase hex SHA-256 of `bytes`.
+#[cfg(feature = "local")]
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
@@ -94,4 +106,34 @@ pub fn write_durable(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()
 /// fsyncs a folder so a rename or unlink in it is durable.
 pub fn sync_dir(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::File::open(dir)?.sync_all()
+}
+
+#[cfg(test)]
+mod feature_gate_tests {
+    #[test]
+    fn local_and_http_features_gate_heavy_deps() {
+        let manifest = include_str!("../Cargo.toml");
+        let deps =
+            manifest.split_once("[dependencies]").expect("Cargo.toml missing [dependencies]").1;
+        for dep in [
+            "cmux-egress",
+            "reqwest",
+            "rustls",
+            "tokio",
+            "cmux-session-pack",
+            "chacha20poly1305",
+            "zstd",
+        ] {
+            let needle = format!("\"dep:{dep}\"");
+            assert!(manifest.contains(&needle), "Cargo.toml must gate {dep} via {needle}");
+            let line = deps
+                .lines()
+                .find(|l| l.trim().starts_with(&format!("{dep} =")))
+                .unwrap_or_else(|| panic!("Cargo.toml missing {dep}"));
+            assert!(
+                line.contains("optional = true"),
+                "Cargo.toml {dep} must be optional = true so lean callers skip it: {line}"
+            );
+        }
+    }
 }

@@ -48,36 +48,51 @@ export function markPastes(
   prompt: { text: string; attachments: ComposerAttachment[] },
   pastes: readonly string[],
 ): { text: string; attachments: ComposerAttachment[] } {
+  if (pastes.length === 0 || !prompt.text) return prompt;
   const counts = new Map<string, number>();
-  for (const paste of pastes) {
-    const needle = paste.trim();
+  for (let i = 0; i < pastes.length; i += 1) {
+    const needle = pastes[i]!.trim();
     if (needle && !needle.includes(INLINE_ATTACHMENT_MARK)) counts.set(needle, (counts.get(needle) ?? 0) + 1);
   }
+  if (counts.size === 0) return prompt;
+  const ordered = counts.size > 1 ? [...counts].sort((a, b) => b[0].length - a[0].length) : [...counts];
   // The text as runs: plain text still to search, and the tokens of chips placed so far.
   let runs: { text: string; placed: boolean }[] = [{ text: prompt.text, placed: false }];
   const added: ComposerAttachment[] = [];
-  for (const [needle, count] of [...counts].sort((a, b) => b[0].length - a[0].length)) {
+  for (let n = 0; n < ordered.length; n += 1) {
+    const [needle, count] = ordered[n]!;
     let left = count;
-    runs = runs.flatMap((run) => {
-      if (run.placed || left === 0) return [run];
-      const out: { text: string; placed: boolean }[] = [];
-      let rest = run.text;
-      let at = rest.indexOf(needle);
+    const nextRuns: { text: string; placed: boolean }[] = [];
+    for (let r = 0; r < runs.length; r += 1) {
+      const run = runs[r]!;
+      if (run.placed || left === 0) {
+        nextRuns.push(run);
+        continue;
+      }
+      const runText = run.text;
+      let at = runText.indexOf(needle);
+      if (at < 0) {
+        nextRuns.push(run);
+        continue;
+      }
+      let pos = 0;
       while (at >= 0 && left > 0) {
         const chip: ComposerAttachment = { ...pastedTextAttachment(needle), inline: true };
         added.push(chip);
-        if (at > 0) out.push({ text: rest.slice(0, at), placed: false });
-        out.push({ text: inlineToken(chip.id), placed: true });
-        rest = rest.slice(at + needle.length);
+        if (at > pos) nextRuns.push({ text: runText.slice(pos, at), placed: false });
+        nextRuns.push({ text: inlineToken(chip.id), placed: true });
+        pos = at + needle.length;
         left -= 1;
-        at = rest.indexOf(needle);
+        at = left > 0 ? runText.indexOf(needle, pos) : -1;
       }
-      if (rest) out.push({ text: rest, placed: false });
-      return out;
-    });
+      if (pos < runText.length) nextRuns.push({ text: runText.slice(pos), placed: false });
+    }
+    runs = nextRuns;
   }
   if (!added.length) return prompt;
-  return { text: runs.map((run) => run.text).join(""), attachments: [...prompt.attachments, ...added] };
+  let text = "";
+  for (let i = 0; i < runs.length; i += 1) text += runs[i]!.text;
+  return { text, attachments: [...prompt.attachments, ...added] };
 }
 
 /// A prompt coming back to the composer (refused, taken back, a steer withdrawn, edited from the
@@ -94,14 +109,22 @@ export function unmarkPastes(prompt: { text: string; attachments: ComposerAttach
   pastes: string[];
 } {
   const pastes: string[] = [];
+  const source = prompt.attachments;
   let text = prompt.text;
-  const attachments = prompt.attachments.filter((chip) => {
-    if (chip.kind !== "pasted" || chip.text === undefined || isLargePaste(chip.text)) return true;
-    const token = inlineToken(chip.id);
-    if (!text.includes(token)) return true;
-    text = text.replace(token, () => escapeTextMarks(chip.text!));
-    pastes.push(chip.text);
-    return false;
-  });
-  return pastes.length ? { text, attachments, pastes } : { ...prompt, pastes };
+  let kept: ComposerAttachment[] | undefined;
+  for (let i = 0; i < source.length; i += 1) {
+    const chip = source[i]!;
+    if (chip.kind === "pasted" && chip.text !== undefined && !isLargePaste(chip.text)) {
+      const token = inlineToken(chip.id);
+      const at = text.indexOf(token);
+      if (at >= 0) {
+        if (!kept) kept = source.slice(0, i);
+        text = text.slice(0, at) + escapeTextMarks(chip.text) + text.slice(at + token.length);
+        pastes.push(chip.text);
+        continue;
+      }
+    }
+    if (kept) kept.push(chip);
+  }
+  return kept ? { text, attachments: kept, pastes } : { ...prompt, pastes };
 }

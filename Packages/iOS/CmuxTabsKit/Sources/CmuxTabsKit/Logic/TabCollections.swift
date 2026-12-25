@@ -69,10 +69,35 @@ struct TabSelection: Equatable, Sendable {
         return order.filter { s.contains($0) }
     }
 
-    /// "2 selected" (the pill), "Close 2 Tabs" (the confirmation), and the
-    /// More menu's "Pin 2 Tabs" / "Copy 2 Links".
-    var title: String { "\(count) selected" }
+    /// The bar's title while selecting, where the system's lists put the count: "Select Tabs"
+    /// with none, then "1 Selected", "2 Selected".
+    var title: String { isEmpty ? "Select Tabs" : "\(count) Selected" }
+    /// What VoiceOver reads on a card while selecting.
+    func stateTitle(_ key: String) -> String { contains(key) ? "Selected" : "Not Selected" }
+    /// The bar's Close, its confirmation ("Close 2 Tabs"), and the More menu's "Pin 2 Tabs" /
+    /// "Copy 2 Links".
+    static let closeLabel = "Close"
     var closeTitle: String { count == 1 ? "Close 1 Tab" : "Close \(count) Tabs" }
     var pinTitle: String { count == 1 ? "Pin 1 Tab" : "Pin \(count) Tabs" }
     var copyTitle: String { count == 1 ? "Copy 1 Link" : "Copy \(count) Links" }
+
+    /// Select Tabs' More: the rows it has for this selection. The button is in the bar only for a
+    /// source that could ever fill it (`isOffered`: it pins, or some tab has a link); a menu with
+    /// no row was a button that did nothing. With rows to offer but none for this selection (an
+    /// empty one, or tabs without links on a source that does not pin) it is disabled.
+    struct More: Equatable, Sendable {
+        var pinTitle: String?
+        var copyTitle: String?
+        var isOffered: Bool
+        var isEnabled: Bool { pinTitle != nil || copyTitle != nil }
+    }
+
+    /// - Parameters:
+    ///   - pins: the source pins tabs (`TabsDataSource.supportsPinning`).
+    ///   - links: how many of the selected tabs have a link.
+    ///   - anyLinks: some tab of the grid has one.
+    func more(pins: Bool, links: Int, anyLinks: Bool) -> More {
+        More(pinTitle: pins && !isEmpty ? pinTitle : nil, copyTitle: links > 0 && !isEmpty ? copyTitle : nil,
+             isOffered: pins || anyLinks)
+    }
 }

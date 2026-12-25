@@ -32,7 +32,7 @@ const HELD_MAX: usize = 4;
 /// group resumed), held for their chat's next prompt when no turn runs to steer into
 /// (`take_held`). A turn of their own woke an idle agent for nothing to do: over 20 a day on one
 /// busy agent. In memory: a daemon restart drops them, as it drops `verify`'s.
-static HELD: std::sync::LazyLock<StdMutex<HashMap<String, Vec<String>>>> =
+static HELD: std::sync::LazyLock<StdMutex<HashMap<String, std::collections::VecDeque<String>>>> =
     std::sync::LazyLock::new(Default::default);
 
 /// Holds `text` for chat `session_id`'s next prompt.
@@ -43,15 +43,15 @@ fn hold(session_id: &str, text: String) {
     }
     let held = map.entry(session_id.to_owned()).or_default();
     if held.len() >= HELD_MAX {
-        held.remove(0);
+        held.pop_front();
     }
-    held.push(text);
+    held.push_back(text);
 }
 
 /// The held notices of chat `session_id`, for its next prompt's hidden context, once.
 pub(super) fn take_held(session_id: &str) -> Option<String> {
-    let held = HELD.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id)?;
-    Some(held.join("\n\n"))
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id)?;
+    Some(held.make_contiguous().join("\n\n"))
 }
 
 impl Hub {

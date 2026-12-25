@@ -3,6 +3,7 @@
 # depends on no cmux crate at run time (an outside author could not).
 [package]
 name = "ssh-terminal"
+autotests = false
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.91"
@@ -15,7 +16,7 @@ description = "Sample cmux app server: plain SSH over host-owned channels as a c
 [dependencies]
 # No SSH crate: the host owns the SSH transport (connection.channel.*).
 # Resume token nonces.
-rand = "0.10"
+rand = { version = "0.10", default-features = false, features = ["thread_rng"] }
 
 [dev-dependencies]
 # The one manifest validator (cmux-tui/crates/cmux-app-manifest), by path only.
@@ -30,3 +31,7 @@ unused_qualifications = "warn"
 uninlined_format_args = "warn"
 semicolon_if_nothing_returned = "warn"
 redundant_clone = "warn"
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

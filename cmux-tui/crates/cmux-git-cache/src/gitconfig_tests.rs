@@ -69,6 +69,7 @@ fn remove_only_ours() {
     assert!(theirs.exists());
 }
 
+#[cfg(feature = "server")]
 #[test]
 fn base_file_sits_where_downloads_read_it_and_goes_with_the_include() {
     assert_eq!(base_path(Path::new(RUN_INCLUDE)), Path::new(cmux_transport_rewrite::BASE_FILE));

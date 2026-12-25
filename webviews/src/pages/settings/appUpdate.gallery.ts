@@ -139,5 +139,20 @@ export default settingsPageEntry({
       steps: [card("idle"), { selector: "[data-previous-build][data-refused]", action: "wait" }],
       note: "The rollback would refuse: Go Back is off and the host's reason shows.",
     },
+    "switch-to-classic": {
+      section: "updates",
+      host: { app_update: idle },
+      options: {
+        classicSwitch: {
+          version: "0.65.2",
+          title: "Switch to cmux Classic",
+          detail: "Replaces this app with cmux Classic 0.65.2. Your Classic workspaces come back as you left them.",
+          action: "Switch to Classic",
+          refusal: null,
+        },
+      },
+      steps: [card("idle"), { selector: "[data-classic-switch]", action: "wait" }],
+      note: "Switch to cmux Classic: the app that replaced Classic puts its last release back.",
+    },
   },
 });

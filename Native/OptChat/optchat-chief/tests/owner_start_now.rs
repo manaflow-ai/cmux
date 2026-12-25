@@ -3,7 +3,7 @@
 //! workspace"). The named queued subagent starts at once, past the live cap;
 //! the others keep their places in the queue.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::sync::mpsc::channel;

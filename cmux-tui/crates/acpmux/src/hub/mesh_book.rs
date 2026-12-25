@@ -38,13 +38,13 @@ pub(crate) struct MeshBook {
     /// changed.
     left: BTreeMap<String, Bare>,
     /// Each machine listed, with its newest heartbeat (ms since the epoch).
-    hosts: BTreeMap<String, u64>,
+    pub(super) hosts: BTreeMap<String, u64>,
     /// The machines listed that the hub knows as Cloud machines (`BookDaemon::cloud`): their
     /// rows say `where: "cloud"`, every other hub machine's `where: "device"`.
     cloud_hosts: std::collections::BTreeSet<String>,
     /// The health each machine's daemon pushed on its heartbeat (RFD 0181 T1), with when the hub
     /// took it (ms): placement weighs a hub-only machine from it with no ask.
-    pushed: BTreeMap<String, (u64, Value)>,
+    pub(super) pushed: BTreeMap<String, (u64, Value)>,
     /// The book reads so far: a row no read lists now has an older one (`Bare::read`).
     reads: u64,
     /// Each machine listed, by its hub `daemonId` (its node key: what the hub carrier dials and
@@ -329,7 +329,11 @@ pub(crate) fn pushed_health(
 ) -> BTreeMap<String, (u64, Value)> {
     let mut out: BTreeMap<String, (u64, Value)> = BTreeMap::new();
     for d in &book.daemons {
-        let (Some(health), Some(at)) = (&d.health, d.health_at) else { continue };
+        let Some(health) = &d.health else { continue };
+        let Some(at) = d.health_at.or_else(|| (d.last_seen_at > 0).then_some(d.last_seen_at))
+        else {
+            continue;
+        };
         if !health.is_object() || !is_mine(d, own_user, own_daemon, skip) {
             continue;
         }
@@ -965,22 +969,7 @@ impl Hub {
         // Taken after the book's lock is let go: the two are never held together.
         let health = self.hub_health.lock().unwrap_or_else(|e| e.into_inner());
         for row in &mut rows {
-            let Some(name) = row.get("name").and_then(Value::as_str) else { continue };
-            let failed_at = health.failed_at(name);
-            let pushed_at = row.get("healthAt").and_then(Value::as_u64);
-            if let Some((at, reading)) = health.reading(name)
-                && pushed_at.is_none_or(|pushed| at > pushed)
-                && let Some(fields) = row.as_object_mut()
-            {
-                fields.insert("health".into(), reading);
-                fields.insert("healthAt".into(), json!(at));
-            }
-            // Its newest read failed: placement passes it over (`placement/reach.rs`).
-            if let Some(failed) = failed_at
-                && let Some(fields) = row.as_object_mut()
-            {
-                fields.insert("healthFailedAt".into(), json!(failed));
-            }
+            health.annotate_row(row, now);
         }
         rows
     }

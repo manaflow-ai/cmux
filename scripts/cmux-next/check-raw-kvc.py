@@ -40,34 +40,26 @@ ALLOWED = {
 }
 
 
+_STRIP_LINE = re.compile(r'"(?:\\.|[^"\\\n])*(?:(")|\\?$)|//.*', re.M)
+
+
+def _strip_repl(m: re.Match[str]) -> str:
+    if m.group(1):
+        return '""'
+    return '"' if m.group(0).startswith('"') else ""
+
+
 def strip_comments(text: str) -> str:
     """Drops `//` comments and string literals' contents, keeping line breaks (so line numbers hold)."""
-    out = []
-    for line in text.split("\n"):
-        code, in_string, i = [], False, 0
-        while i < len(line):
-            c = line[i]
-            if in_string:
-                if c == "\\":
-                    i += 2
-                    continue
-                if c == '"':
-                    in_string = False
-                    code.append(c)
-            elif c == '"':
-                in_string = True
-                code.append(c)
-            elif line.startswith("//", i):
-                break
-            else:
-                code.append(c)
-            i += 1
-        out.append("".join(code))
-    return "\n".join(out)
+    if '"' not in text and "//" not in text:
+        return text
+    return _STRIP_LINE.sub(_strip_repl, text)
 
 
 def hits(text: str) -> list[int]:
     """1-based line numbers of raw KVC calls in Swift source `text`."""
+    if "forKey" not in text or ("setValue(" not in text and "value(" not in text):
+        return []
     code = strip_comments(text)
     return [code.count("\n", 0, m.start()) + 1 for m in KVC.finditer(code)]
 
@@ -80,8 +72,14 @@ def violations(root: str, rels: list[str]) -> list[str]:
         path = os.path.join(root, rel)
         if not os.path.isfile(path):
             continue
-        with open(path, encoding="utf-8", errors="replace") as source:
-            found = hits(source.read())
+        with open(path, "rb") as source:
+            raw = source.read()
+        if b"forKey" not in raw or (b"setValue(" not in raw and b"value(" not in raw):
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        found = hits(text)
         allowed, _ = ALLOWED.get(rel, (0, ""))
         if len(found) > allowed:
             for line in found:

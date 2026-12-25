@@ -2,7 +2,7 @@ public import CmuxNextActions
 public import CmuxNextAgentPane
 public import CmuxNextBridge
 public import CmuxNextDaemon
-public import CmuxNextDaemonService
+import CmuxNextDaemonService
 public import CmuxNextLayout
 public import CmuxNextSidebar
 import Foundation

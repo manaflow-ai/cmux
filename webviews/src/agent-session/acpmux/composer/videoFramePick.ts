@@ -32,16 +32,41 @@ export function frameCount(durationMs: number): number {
 
 /// The share of cells that changed from `a` to `b` (0 for probes of different sizes).
 export function change(a: Uint8Array, b: Uint8Array): number {
-  if (!a.length || a.length !== b.length) return 0;
+  const len = a.length;
+  if (!len || len !== b.length) return 0;
   let changed = 0;
-  for (let index = 0; index < a.length; index++) if (Math.abs(a[index]! - b[index]!) > CELL_STEP) changed += 1;
-  return changed / a.length;
+  for (let index = 0; index < len; index += 1) {
+    const diff = a[index]! - b[index]!;
+    if (diff > CELL_STEP || diff < -CELL_STEP) changed += 1;
+  }
+  return changed / len;
 }
 
 /// `count` even times over `durationMs`: the middle of each of `count` equal parts.
 export function evenTimes(durationMs: number, count: number): number[] {
-  if (!(durationMs > 0) || count <= 0) return [];
-  return Array.from({ length: count }, (_, index) => Math.round((durationMs * (index + 0.5)) / count));
+  if (!(durationMs > 0) || !(count > 0)) return [];
+  const total = Math.floor(count);
+  const out: number[] = [];
+  for (let index = 0; index < total; index += 1) {
+    out.push(Math.round((durationMs * (index + 0.5)) / count));
+  }
+  return out;
+}
+
+function minDistanceToPicks(picks: readonly FramePick[], atMs: number): number {
+  let nearest = Infinity;
+  for (let i = 0; i < picks.length; i += 1) {
+    const dist = Math.abs(picks[i]!.atMs - atMs);
+    if (dist < nearest) nearest = dist;
+  }
+  return nearest;
+}
+
+function isFarFromPicks(picks: readonly FramePick[], atMs: number, minGap: number): boolean {
+  for (let i = 0; i < picks.length; i += 1) {
+    if (Math.abs(picks[i]!.atMs - atMs) < minGap) return false;
+  }
+  return true;
 }
 
 /// The times to show a video of `durationMs` at, in order, from its `probes` (any order); even
@@ -53,40 +78,84 @@ export function pickFrameTimes(
 ): FramePick[] {
   const want = Math.min(count, MAX_FRAMES);
   if (!(durationMs > 0) || want <= 0) return [];
-  const sorted = probes
-    .filter((probe) => probe.atMs >= 0 && probe.atMs <= durationMs && probe.cells.length > 0)
-    .sort((a, b) => a.atMs - b.atMs);
+  const sorted: VideoProbe[] = [];
+  let alreadySorted = true;
+  let prevAt = -Infinity;
+  for (let i = 0; i < probes.length; i += 1) {
+    const probe = probes[i]!;
+    if (probe.atMs >= 0 && probe.atMs <= durationMs && probe.cells.length > 0) {
+      if (probe.atMs < prevAt) alreadySorted = false;
+      prevAt = probe.atMs;
+      sorted.push(probe);
+    }
+  }
+  if (!alreadySorted) sorted.sort((a, b) => a.atMs - b.atMs);
   if (sorted.length < 2) return evenTimes(durationMs, want).map((atMs) => ({ atMs, scene: false }));
   const minGap = durationMs / (want * 2);
   // The opening frame, whatever the first probe's time.
   const picks: FramePick[] = [{ atMs: 0, scene: false }];
-  const far = (atMs: number) => picks.every((pick) => Math.abs(pick.atMs - atMs) >= minGap);
-  const cuts = sorted
-    .slice(1)
-    .map((probe, index) => ({ atMs: probe.atMs, score: change(sorted[index]!.cells, probe.cells) }))
-    .filter((cut) => cut.score > CUT);
+  const cuts: { atMs: number; score: number; tier: number }[] = [];
+  for (let i = 1; i < sorted.length; i += 1) {
+    const score = change(sorted[i - 1]!.cells, sorted[i]!.cells);
+    if (score > CUT) {
+      cuts.push({ atMs: sorted[i]!.atMs, score, tier: Math.round(score * 10) });
+    }
+  }
   // The largest cut next (scores within a tenth tie), of ties the farthest from what is picked, so
   // a video that flickers throughout is still seen throughout.
-  const nearest = (atMs: number) => Math.min(...picks.map((pick) => Math.abs(pick.atMs - atMs)));
-  while (picks.length < want) {
-    let best: { atMs: number; score: number } | undefined;
-    for (const cut of cuts) {
-      if (!far(cut.atMs)) continue;
-      const tier = Math.round(cut.score * 10) - Math.round((best?.score ?? -1) * 10);
-      if (!best || tier > 0 || (tier === 0 && nearest(cut.atMs) > nearest(best.atMs))) best = cut;
+  while (picks.length < want && cuts.length > 0) {
+    let best: { atMs: number; score: number; tier: number } | undefined;
+    let bestNearest = -1;
+    for (let i = 0; i < cuts.length; i += 1) {
+      const cut = cuts[i]!;
+      if (!isFarFromPicks(picks, cut.atMs, minGap)) continue;
+      if (!best) {
+        best = cut;
+        bestNearest = -1;
+      } else if (cut.tier > best.tier) {
+        best = cut;
+        bestNearest = -1;
+      } else if (cut.tier === best.tier) {
+        if (bestNearest < 0) bestNearest = minDistanceToPicks(picks, best.atMs);
+        const cutNearest = minDistanceToPicks(picks, cut.atMs);
+        if (cutNearest > bestNearest) {
+          best = cut;
+          bestNearest = cutNearest;
+        }
+      }
     }
     if (!best) break;
     picks.push({ atMs: best.atMs, scene: true });
   }
   // The largest gaps left (the video's ends included) get a frame at their middles.
-  while (picks.length < want) {
-    const times = [0, ...picks.map((pick) => pick.atMs).sort((a, b) => a - b), durationMs];
-    let widest = 0;
-    for (let index = 1; index < times.length; index++)
-      if (times[index]! - times[index - 1]! > times[widest + 1]! - times[widest]!) widest = index - 1;
-    const atMs = Math.round((times[widest]! + times[widest + 1]!) / 2);
-    if (picks.some((pick) => pick.atMs === atMs)) break;
-    picks.push({ atMs, scene: false });
+  if (picks.length < want) {
+    const pickTimes: number[] = [];
+    for (let i = 0; i < picks.length; i += 1) pickTimes.push(picks[i]!.atMs);
+    pickTimes.sort((a, b) => a - b);
+    const times: number[] = [0, ...pickTimes, durationMs];
+    const pickedSet = new Set<number>(pickTimes);
+    while (picks.length < want) {
+      let widest = 0;
+      let widestSpan = times[1]! - times[0]!;
+      for (let index = 2; index < times.length; index += 1) {
+        const span = times[index]! - times[index - 1]!;
+        if (span > widestSpan) {
+          widestSpan = span;
+          widest = index - 1;
+        }
+      }
+      const atMs = Math.round((times[widest]! + times[widest + 1]!) / 2);
+      if (pickedSet.has(atMs)) break;
+      pickedSet.add(atMs);
+      picks.push({ atMs, scene: false });
+      if (atMs >= times[widest]! && atMs <= times[widest + 1]!) {
+        times.splice(widest + 1, 0, atMs);
+      } else {
+        let pos = times.length - 1;
+        while (pos > 1 && times[pos - 1]! > atMs) pos -= 1;
+        times.splice(pos, 0, atMs);
+      }
+    }
   }
   return picks.sort((a, b) => a.atMs - b.atMs);
 }
@@ -103,11 +172,12 @@ export function fitFrames<Frame extends { atMs: number; data: string }>(
   budget = FRAME_BYTES,
 ): Frame[] {
   const kept = [...frames].sort((a, b) => a.atMs - b.atMs);
-  let total = kept.reduce((sum, frame) => sum + frame.data.length, 0);
+  let total = 0;
+  for (let i = 0; i < kept.length; i += 1) total += kept[i]!.data.length;
   while (total > budget && kept.length > 1) {
     let drop = 1;
     let tightest = Infinity;
-    for (let index = 1; index < kept.length; index++) {
+    for (let index = 1; index < kept.length; index += 1) {
       const before = kept[index]!.atMs - kept[index - 1]!.atMs;
       const after = index + 1 < kept.length ? kept[index + 1]!.atMs - kept[index]!.atMs : before;
       if (before + after < tightest) {
@@ -126,16 +196,30 @@ export function fitFrames<Frame extends { atMs: number; data: string }>(
 export function parseProbes(value: unknown): VideoProbe[] | undefined {
   const raw = (value as { probes?: unknown } | null | undefined)?.probes;
   if (!Array.isArray(raw)) return undefined;
-  const probes = raw.flatMap((probe: unknown): VideoProbe[] => {
-    const { atMs, cells } = (probe ?? {}) as { atMs?: unknown; cells?: unknown };
-    if (typeof atMs !== "number" || !Number.isFinite(atMs) || atMs < 0 || typeof cells !== "string") return [];
+  const probes: VideoProbe[] = [];
+  let expectedSize: number | undefined;
+  for (let i = 0; i < raw.length; i += 1) {
+    const probe = raw[i];
+    if (probe == null) continue;
+    const { atMs, cells } = probe as { atMs?: unknown; cells?: unknown };
+    if (typeof atMs !== "number" || !Number.isFinite(atMs) || atMs < 0 || typeof cells !== "string") continue;
+    let binary: string;
     try {
-      const bytes = Uint8Array.from(atob(cells), (char) => char.charCodeAt(0));
-      return bytes.length > 0 && bytes.length <= 4096 ? [{ atMs, cells: bytes }] : [];
+      binary = atob(cells);
     } catch {
-      return [];
+      continue;
     }
-  });
-  const size = probes[0]?.cells.length;
-  return probes.filter((probe) => probe.cells.length === size).slice(0, 256);
+    const len = binary.length;
+    if (len === 0 || len > 4096) continue;
+    if (expectedSize === undefined) {
+      expectedSize = len;
+    } else if (len !== expectedSize) {
+      continue;
+    }
+    const bytes = new Uint8Array(len);
+    for (let j = 0; j < len; j += 1) bytes[j] = binary.charCodeAt(j);
+    probes.push({ atMs, cells: bytes });
+    if (probes.length === 256) break;
+  }
+  return probes;
 }

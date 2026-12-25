@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-16",
+  "row": "blocking_allow_escapes",
+  "allow": 2,
+  "why": "firstLaunchClassicProbe (plans/cmux-next/threading-model.md, Reviewed blocking allowances): LaunchShell needs, synchronously in main before the first frame, whether cmux 2.0's walk takes over the window; a person updating from classic never sees it. One listing of classic's Application Support folder, plus session-history/ only when classic left no main save; only while onboarding.v2.finished is unset, so once per install.",
+  "author": "claude session for austin (classic-upgrade-skip-onboarding)",
+  "owner": "austin",
+  "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at 9c15b320f5eaf6fb9ebbc86285b4bed513aafb9a",
+  "expiry": "2027-03-16"
+}

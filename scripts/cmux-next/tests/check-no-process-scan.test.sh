@@ -75,4 +75,64 @@ code=0; check "$RS" '    Command::new("ps").output()' "$RS\t1\tmaybe\tcx-test\n"
 # Test files are not product code.
 check cmux-tui/crates/fixture/tests/it.rs '    Command::new("ps").output()' "" \
   || { echo "FAIL: must pass: an integration test" >&2; exit 1; }
+# Symlinked directories matching .rs/.swift/Cargo.toml must be skipped, non-UTF-8 files tolerated,
+# and factored byte/str fastsearch must cover 100% of _BYTE_NEEDLES plus clean pool termination.
+sym_root="$tmp/sym-nps"
+ext_dir="$tmp/ext-nps"
+rm -rf "$sym_root" "$ext_dir"
+mkdir -p "$sym_root/cmux-tui/crates/fixture/src" "$sym_root/Packages/macOS/App" "$sym_root/scripts/cmux-next" "$ext_dir"
+printf '    Command::new("ps").output()\n' > "$ext_dir/leak.rs"
+printf 'sysinfo = "0.30"\n' > "$ext_dir/Cargo.toml"
+ln -s "$ext_dir" "$sym_root/cmux-tui/crates/fixture/src/Fake.rs"
+ln -s "$ext_dir" "$sym_root/Packages/macOS/App/Fake.swift"
+ln -s "$ext_dir" "$sym_root/cmux-tui/crates/fixture/Cargo.toml"
+python3 -c 'import pathlib, sys; pathlib.Path(sys.argv[1]).write_bytes(b"// \xff\xfe\nlet x = 1;\n")' "$sym_root/cmux-tui/crates/fixture/src/binlike.rs"
+if ! python3 "$CHECK" "$sym_root" > "$tmp/out" 2> "$tmp/err"; then
+    echo "FAIL: symlinked dirs and clean non-UTF-8 file must pass" >&2
+    cat "$tmp/err" >&2
+    exit 1
+fi
+
+python3 - "$CHECK" <<'PY'
+import ast, importlib.util, sys
+from pathlib import Path
+from unittest import mock
+
+script = Path(sys.argv[1])
+ast.parse(script.read_text(encoding="utf-8"), str(script), feature_version=(3, 9))
+spec = importlib.util.spec_from_file_location("cnps_mod", script)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+for needle in mod._BYTE_NEEDLES:
+    assert mod._has_byte_needle(b"prefix " + needle + b" suffix"), f"missing byte needle: {needle!r}"
+    s_needle = needle.decode("ascii")
+    assert mod._has_str_needle("prefix " + s_needle + " suffix"), f"missing str needle: {s_needle!r}"
+assert not mod._has_byte_needle(b"fn hello_world() { println!(\"ok\"); }")
+assert not mod._has_str_needle('fn hello_world() { println!("ok"); }')
+
+fake_ok = mock.MagicMock()
+fake_ctx = mock.MagicMock()
+fake_ctx.Pool.return_value = fake_ok
+with mock.patch.object(mod.multiprocessing, "get_context", return_value=fake_ctx):
+    with mod._managed_fork_pool(2) as p:
+        assert p is fake_ok
+fake_ok.close.assert_called_once()
+fake_ok.terminate.assert_not_called()
+fake_ok.join.assert_called_once()
+
+fake_err = mock.MagicMock()
+fake_ctx.Pool.return_value = fake_err
+with mock.patch.object(mod.multiprocessing, "get_context", return_value=fake_ctx):
+    try:
+        with mod._managed_fork_pool(2) as p:
+            assert p is fake_err
+            raise KeyboardInterrupt("stop")
+    except KeyboardInterrupt:
+        pass
+fake_err.terminate.assert_called_once()
+fake_err.close.assert_not_called()
+fake_err.join.assert_called_once()
+PY
+
 echo "check-no-process-scan.test: ok"

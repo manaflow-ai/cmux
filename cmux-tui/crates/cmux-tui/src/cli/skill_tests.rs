@@ -103,7 +103,7 @@ fn every_recipe_command_parses_with_this_cli() {
                         panic!("{command}: {}", error.0);
                     }
                 }
-                ["events", ..] => match crate::cli::app::parse(&words) {
+                ["events" | "helper", ..] => match crate::cli::app::parse(&words) {
                     Ok(Some(_)) => {}
                     Ok(None) => panic!("{command}: not an app command"),
                     Err(error) => panic!("{command}: {}", error.0),
@@ -185,6 +185,29 @@ fn the_guide_covers_identity_targeting_waits_errors_and_cleanup() {
         assert!(guide.contains(needle), "the guide lacks {needle:?}");
     }
     assert!(guide.contains("does not run in a cmux terminal"));
+}
+
+/// An agent that never loads the cmux-native-pane skill still finds `cmux helper`: the guide
+/// names the skill, the verbs, and the two steps only the person takes (Add, Use This Build).
+#[test]
+fn the_guide_points_at_helper_apps_in_panes() {
+    let guide = render(&None);
+    for needle in [
+        "macOS app",
+        "cmux-native-pane",
+        "CmuxRemoteLayerKit",
+        "codesign --sign -",
+        "cmux helper check",
+        "cmux helper open",
+        "cmux helper reload",
+        "helper state",
+        "cmux helper shot",
+        "minimum frame larger",
+        "must not try",
+        "Use This Build",
+    ] {
+        assert!(guide.contains(needle), "the guide lacks {needle:?}");
+    }
 }
 
 /// Run in a pane, the guide starts with the caller's live ids.

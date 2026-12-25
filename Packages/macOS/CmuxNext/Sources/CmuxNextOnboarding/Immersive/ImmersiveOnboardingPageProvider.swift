@@ -196,10 +196,10 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         case "beginTourFromSplash":
             state.beginTourFromSplash()
         case "goTo":
-            if let stageName = params["stage"]?.stringValue, let stage = ImmersiveStage(name: stageName) {
+            if let stageName = params["stage"]?.stringValue, let stage = ImmersiveStage(name: stageName), state.isStageEnabled(stage) {
                 let beat = params["beat"]?.intValue.flatMap(TourBeat.init(rawValue:))
                 state.goTo(stage: stage, beat: beat)
-            } else if let idx = params["stageIndex"]?.intValue, let stage = ImmersiveStage(rawValue: idx) {
+            } else if let idx = params["stageIndex"]?.intValue, let stage = ImmersiveStage(rawValue: idx), state.isStageEnabled(stage) {
                 let beat = params["beat"]?.intValue.flatMap(TourBeat.init(rawValue:))
                 state.goTo(stage: stage, beat: beat)
             }
@@ -215,12 +215,11 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             if let b = params["beat"]?.intValue, let beat = TourBeat(rawValue: b) {
                 state.setTourBeat(beat)
             }
-        case "replay":
-            state.replayCurrentBeat()
-        case "resetDemo":
-            state.resetDemoState()
-        case "toggleMute":
-            state.toggleMute()
+        case "replay": state.replayCurrentBeat()
+        case "resetDemo": state.resetDemoState()
+        case "toggleMute": state.toggleMute()
+        case "minimizeTheater": state.onTheaterCommand?(.minimize)
+        case "armTheaterDrag": state.onTheaterCommand?(.armDrag)
         case "openLanguageMenu":
             let rectObj = params["rect"]?.objectValue
             let rect = CGRect(
@@ -275,17 +274,6 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             if importer.explainingAccess != nil {
                 importer.continueAccess()
             } else {
-                if importer.canEditSelection {
-                    let apps = Dictionary(importer.sources.map { ($0.browser, $0.appURL) }, uniquingKeysWith: { first, _ in first })
-                    for profile in importer.profiles where importer.isSelected(profile) {
-                        let installed = profile.browser.listsForBookmarks
-                            && !profile.browser.isFoundOnDisk
-                            && importImages.installedBrowserURL(profile.browser, appURL: apps[profile.browser] ?? nil) != nil
-                        if !installed {
-                            importer.toggle(profile)
-                        }
-                    }
-                }
                 if importer.canStart {
                     importer.start()
                 }
@@ -468,6 +456,6 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
     }
 
     private nonisolated static func json(_ value: ImmersivePagePayload) throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(value))
+        try JSONCoders.decode(JSONValue.self, from: JSONCoders.encode(value))
     }
 }

@@ -1,7 +1,7 @@
 import AVFoundation
-import CmuxHomeCore
-import CoreGraphics
-import Foundation
+public import CmuxHomeCore
+public import CoreGraphics
+public import Foundation
 import ImageIO
 
 /// Where attachment bytes come from. The data side (CmuxHomeCore's source

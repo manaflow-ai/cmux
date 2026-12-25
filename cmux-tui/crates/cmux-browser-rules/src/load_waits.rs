@@ -171,7 +171,7 @@ pub struct LoadWaits {
     same_documents: u64,
     /// The newest navigation that started.
     latest_started: Option<u64>,
-    started_navigations: Vec<u64>,
+    started_navigations: std::collections::VecDeque<u64>,
     loading_ends: u64,
 }
 
@@ -202,9 +202,9 @@ impl LoadWaits {
                 if self.latest_started.is_none_or(|latest| *id > latest) {
                     self.latest_started = Some(*id);
                 }
-                self.started_navigations.push(*id);
+                self.started_navigations.push_back(*id);
                 if self.started_navigations.len() > STARTED_KEPT {
-                    self.started_navigations.remove(0);
+                    self.started_navigations.pop_front();
                 }
                 for wait in self.waits.values_mut() {
                     if wait.follows_next_navigation || wait.navigation == Some(*id) {

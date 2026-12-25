@@ -120,8 +120,8 @@ const CLOUD_API_CALLS = [
   "cloud.vm.tunnel_rotate_key",
 ]
 
-/** Ops no app may call, whatever their risk (cloud.machine.link_token mints dial tokens). */
-export const NEVER_OPS = new Set(["cloud.machine.link_token", ...CLOUD_API_CALLS])
+/** Ops no app may call, whatever their risk (cloud.machine.link_token mints dial tokens; closed.lookup is the cmux app's own, for a helper's tabs). */
+export const NEVER_OPS = new Set(["cloud.machine.link_token", "closed.lookup", ...CLOUD_API_CALLS])
 
 const readJSON = (p: string) => JSON.parse(readFileSync(join(repo, p), "utf8"))
 

@@ -47,6 +47,10 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use super::cloud_client_session::secure_origin;
 use super::inference_gateway_mac::{ClaudeBorrow, Login, MacLogins, login_for, oauth_beta};
 
+#[path = "inference_gateway_watch.rs"]
+mod deadline_watch;
+use deadline_watch::{expired, next_watch_deadline};
+
 const PROTOCOL: &str = "cmux.inference-gateway/1";
 const CONNECT_PATH: &str = "/v1/cloud/inference-gateway/connect";
 /// The person's own gateway: it serves every machine they created, in any team (a shared chat spends its owner's login).
@@ -828,12 +832,12 @@ async fn session(
     let mut held = 0usize;
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<String>();
     let mut heard = tokio::time::Instant::now();
-    let mut watch = tokio::time::interval(Duration::from_secs(10));
     // Asked to stop: no new call starts, and the socket closes once the running ones end (or DRAIN_FOR runs out).
     let mut draining = false;
     let drain = tokio::time::sleep(DRAIN_FOR);
     tokio::pin!(drain);
     let ended = loop {
+        let watch_at = next_watch_deadline(heard, &pending_at, SILENT_FOR, PENDING_FOR);
         let message = tokio::select! {
             m = source.next() => m,
             Some(id) = done_rx.recv() => {
@@ -853,6 +857,7 @@ async fn session(
                     DRAIN_FOR.as_secs()
                 ));
                 // A call still arriving would outlive the drain: the caller retries it, on the next gateway.
+                pending_at.clear();
                 for (id, call) in pending.drain() {
                     held -= call.body.len();
                     send(&tx, &restarting(&id)).await;
@@ -864,8 +869,8 @@ async fn session(
                 continue
             }
             () = &mut drain, if draining => break Ended::Shutdown,
-            _ = watch.tick() => {
-                if heard.elapsed() > SILENT_FOR {
+            () = tokio::time::sleep_until(watch_at) => {
+                if heard.elapsed() >= SILENT_FOR {
                     break Ended::Closed(format!("nothing heard for {} s", SILENT_FOR.as_secs()));
                 }
                 pending_at.retain(|id, _| pending.contains_key(id));
@@ -978,6 +983,7 @@ async fn session(
                         call.body.extend(bytes);
                     }
                     _ => {
+                        pending_at.remove(&id);
                         if let Some(call) = pending.remove(&id) {
                             held -= call.body.len();
                         }
@@ -994,6 +1000,7 @@ async fn session(
                 }
             }
             Some("body_end") => {
+                pending_at.remove(&id);
                 let Some(call) = pending.remove(&id) else { continue };
                 let bytes = call.body.len();
                 let (tx, done, upstream) = (tx.clone(), done_tx.clone(), upstream.clone());
@@ -1006,6 +1013,7 @@ async fn session(
                 running.insert(id, (task.abort_handle(), bytes));
             }
             Some("cancel") => {
+                pending_at.remove(&id);
                 if let Some(call) = pending.remove(&id) {
                     held -= call.body.len();
                 }
@@ -1026,18 +1034,6 @@ async fn session(
 }
 
 /// The pending calls (by `request` frame time) older than `limit` at `now`. Pure, for the tests.
-fn expired(
-    since: &HashMap<String, tokio::time::Instant>,
-    now: tokio::time::Instant,
-    limit: Duration,
-) -> Vec<String> {
-    since
-        .iter()
-        .filter(|(_, at)| now.duration_since(**at) >= limit)
-        .map(|(id, _)| id.clone())
-        .collect()
-}
-
 /// Whether a call with `headers` (lowercase names) is taken while `in_flight` calls run: an interactive
 /// one up to [`MAX_CALLS`], any other up to [`MAX_CALLS`] less [`INTERACTIVE_RESERVE`].
 #[cfg(test)]

@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ci_workflow_no_global_safe_directory.py"
+lane = "linux-guard"

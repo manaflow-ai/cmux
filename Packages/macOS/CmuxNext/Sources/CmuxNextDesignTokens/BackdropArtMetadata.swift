@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The broad tonal value used when selecting readable chrome treatments.
 public enum BackdropArtTone: String, CaseIterable, Equatable, Sendable {

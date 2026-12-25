@@ -358,17 +358,22 @@ impl Resolver {
     }
 
     fn resolve_from(&self, seed: Option<&str>, tag_file: bool) -> Result<Selection, String> {
+        // Release, RC and NIGHTLY are production artifacts. Their launch
+        // environment may contain values left over from a developer shell or
+        // a CI runner, and their command line can be edited by the caller.
+        // Neither can select a different auth origin. Resolve production
+        // before consulting any launch or tag override so sign-in always goes
+        // to cmux.com and the production Stack project.
+        if !self.mutable() {
+            return self.selection(Environment::Prod, 0);
+        }
         // Launch overrides are authoritative for this launch only. Never
-        // overwrite a persisted picker choice. Release accepts only the same
-        // origin allowlist enforced by Environment::parse.
+        // overwrite a persisted picker choice.
         if let Some(seed) = seed.filter(|value| !value.trim().is_empty()) {
             return self.override_selection(seed, "launch");
         }
         if tag_file && let Some(backend) = self.tag_backend()? {
             return self.override_selection(&backend, "tag_file");
-        }
-        if !self.mutable() {
-            return self.selection(Environment::Prod, 0);
         }
         let path = self.state_path();
         let persisted = match fs::read_to_string(&path) {

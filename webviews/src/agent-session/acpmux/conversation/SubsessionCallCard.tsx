@@ -5,6 +5,7 @@
 // `acpmux send` draws too), which opens to all of it. Each card reads its state live from
 // the session list (subagents/subsessions.ts). The call's JSON stays behind "Raw"; the prompt or
 // reply a card shows copies from its top-right corner (CardCopy.tsx).
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import type { ReactNode } from "react";
 import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Translate, usePaneLanguage, useT } from "../i18n";
@@ -255,10 +256,7 @@ export function Cut({ text, prompt, disclosureKey }: { text: string; prompt?: bo
     if (!node || open) return;
     const measure = () => setLong(node.scrollHeight - node.clientHeight > 1);
     measure();
-    if (typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
+    return observeElementResize(node, measure);
   }, [text, open]);
   return (
     <div className="cv-subsession__cut">

@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// The page side of email verification AutoFill
 /// (plans/cmux-next/email-verification-autofill/DESIGN.md "Page signal" and "Delivery"),

@@ -32,7 +32,7 @@ extension SidebarBridge {
             if !moved { resync() }
             return
         }
-        if services.sidebarDoc.handle(intent, bridge: self) { return }
+        groupFlow.keepIfNamed(intent); if services.sidebarDoc.handle(intent, bridge: self) { return } // before either store
         // A section's collapse is window view state (sidebar snapshot), never a daemon command.
         if case .toggleCollapse(.section) = intent {
             model.apply(intent)

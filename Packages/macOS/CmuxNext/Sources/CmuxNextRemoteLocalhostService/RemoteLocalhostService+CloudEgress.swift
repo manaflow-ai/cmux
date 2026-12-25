@@ -1,6 +1,5 @@
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
 import CmuxNextDaemon
-import CmuxNextDaemonService
 public import CmuxNextRemoteLocalhost
 public import Foundation
 
@@ -34,7 +33,7 @@ extension RemoteLocalhostService {
             return (machine, proxied.name, cloudBrowserEgress(machine: machine))
         }
         guard boundTabs[key] == nil, let tab = tab(id: key) else { return nil }
-        let daemon = machines.daemon(forTab: tab)
+        let daemon = machines.remoteDaemon(forTab: tab)
         guard !daemon.isLocal,
               daemon.supports(DaemonCapability.loopbackForward.rawValue),
               daemon.supports(DaemonCapability.remoteEgress.rawValue) else { return nil }
@@ -51,7 +50,7 @@ extension RemoteLocalhostService {
     /// Browser tabs affected by an egress change on machine `id`: bound tabs plus browser tabs in a remote daemon's workspaces.
     func egressTabs(forMachine id: String) -> [String] {
         var result = Set(tabs(boundTo: id))
-        if let daemon = machines.daemon(machine: id), !daemon.isLocal {
+        if let daemon = machines.remoteDaemon(machine: id), !daemon.isLocal {
             for workspace in daemon.store.workspaces {
                 for screen in workspace.screens {
                     for pane in screen.panes {
@@ -131,7 +130,7 @@ extension RemoteLocalhostService {
             }
             return .recreate
         }
-        guard let daemon = machines.daemon(machine: id), !daemon.isLocal,
+        guard let daemon = machines.remoteDaemon(machine: id), !daemon.isLocal,
               daemon.supports(DaemonCapability.loopbackForward.rawValue),
               daemon.supports(DaemonCapability.remoteEgress.rawValue) else { return .none }
         let old = cloudBrowserEgress(machine: id)
@@ -162,7 +161,7 @@ extension RemoteLocalhostService {
     /// Cloud machine after this shows it from then on). `browser` finds a live tab's entry, to reload the machine's
     /// tabs after a change.
     /// `recreate` re-makes a tab's page at a URL with its store looked up again (`TabContentCache.reroute`).
-    public func attachEgressSwitch(to state: BrowserChromeTabState, key: String, browser: @escaping @MainActor (String) -> BrowserEntry?,
+    public func attachEgressSwitch(to state: any BrowserEgressChromeState, key: String, browser: @escaping @MainActor (String) -> (any BrowserLiveTabEntry)?,
                                    recreate: @escaping @MainActor (String, URL?) -> Void) {
         state.egressSwitch = { [weak self] url in self?.egressSwitch(ofTab: key, url: url) }
         state.onEgressChoice = { [weak self] choice in _ = self?.chooseEgress(choice, fromTab: key, browser: browser, recreate: recreate) }
@@ -180,7 +179,7 @@ extension RemoteLocalhostService {
     /// open connections ended with the old one), or re-makes their pages in the other store when localhost changed
     /// sides, and redraws their switches.
     @discardableResult
-    func chooseEgress(_ choice: BrowserEgressSwitch.Choice, fromTab key: String, browser: @escaping @MainActor (String) -> BrowserEntry?,
+    func chooseEgress(_ choice: BrowserEgressSwitch.Choice, fromTab key: String, browser: @escaping @MainActor (String) -> (any BrowserLiveTabEntry)?,
                       recreate: @escaping @MainActor (String, URL?) -> Void) -> Task<Void, Never>? {
         guard let cloud = cloudBrowser(ofTab: key), let egress = CloudBrowserEgress(rawValue: choice.rawValue), egress != cloud.egress else { return nil }
         // task-owner: one egress change; ends once the proxy took the route and the machine's tabs reloaded.
@@ -190,7 +189,7 @@ extension RemoteLocalhostService {
             guard change != .none else { return }
             for tab in egressTabs(forMachine: cloud.machine) {
                 guard let entry = browser(tab) else { continue }
-                entry.state.refreshEgressSwitch()
+                entry.egressChromeState.refreshEgressSwitch()
                 let url = entry.effectiveURL
                 if change == .recreate {
                     recreate(tab, url)
@@ -212,14 +211,14 @@ extension RemoteLocalhostService {
     func daemonEgressConfigurationIfNeeded(for tab: TabModel, route: RemoteLocalhostRoute,
                                            base: BrowserTabConfiguration) async -> BrowserTabConfiguration? {
         guard boundTabs[tab.id] == nil, case .machine(let name) = route else { return nil }
-        let daemon = machines.daemon(forTab: tab)
+        let daemon = machines.remoteDaemon(forTab: tab)
         guard !daemon.isLocal, daemon.supports(DaemonCapability.remoteEgress.rawValue) else { return nil }
         let egress = cloudBrowserEgress(machine: daemon.machineID)
         guard egress != .automatic else { return nil }
         return await daemonEgressConfiguration(base, daemon: daemon, name: name, egress: egress)
     }
 
-    func daemonEgressConfiguration(_ base: BrowserTabConfiguration, daemon: DaemonService, name: String,
+    func daemonEgressConfiguration(_ base: BrowserTabConfiguration, daemon: any RemoteLocalhostDaemon, name: String,
                                    egress: CloudBrowserEgress) async -> BrowserTabConfiguration? {
         guard let registryID = daemon.store.registryID else { return nil }
         let key = cloudStoreKey(machine: registryID, egress: egress)
@@ -247,7 +246,7 @@ extension RemoteLocalhostService {
     /// `debug.remote-localhost`'s `cloud_egress`: each Cloud or SSH browser machine known now and its choice.
     func cloudEgressReport() -> [String: String] {
         var report = Dictionary(uniqueKeysWithValues: proxyMachines.filter(\.value.everyHost).keys.map { ($0, cloudBrowserEgress(machine: $0).rawValue) })
-        for daemon in machines.daemons where !daemon.isLocal
+        for daemon in machines.allLocalhostDaemons where !daemon.isLocal
             && daemon.supports(DaemonCapability.loopbackForward.rawValue)
             && daemon.supports(DaemonCapability.remoteEgress.rawValue) {
             report[daemon.machineID] = cloudBrowserEgress(machine: daemon.machineID).rawValue

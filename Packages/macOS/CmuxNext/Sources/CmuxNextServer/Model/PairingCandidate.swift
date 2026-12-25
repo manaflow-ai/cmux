@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Facts the approving device shows before Approve (section 6.2 step 3):
 /// everything the pending pairing knows about the server, and the teams the

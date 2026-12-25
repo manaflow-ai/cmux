@@ -9,7 +9,7 @@ import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign
-import CmuxNextHistoryPages
+import CmuxNextBrowserAutomation; import CmuxNextHistoryPages; import CmuxNextStash
 import CmuxNextHomeEngine
 import CmuxNextKeys
 import CmuxNextMacScreen
@@ -33,7 +33,7 @@ struct PageFactory {
     /// The History page (react-pages.md 2): ``HistoryCookieBackupsPageProvider`` takes `cmux.history.` (the app's
     /// cookie backups, a remove or clear only on a click) and relays the rest. Nil only when the resources are missing.
     func historyWebPage() -> PageWebView? {
-        let backups = HistoryCookieBackupsPageProvider { [weak services] in services?.browserHost?.driver.cookieBackups }
+        let backups = HistoryCookieBackupsPageProvider(personOnlyMessage: { RefusalStrings.personOnlyFromPage }) { [weak services] in services?.browserHost?.driver.cookieBackups.map { b in CookieBackupStore(list: { b.pruneExpired(); return b.summaries().map { .init(restoreID: $0.restoreID, createdAt: $0.createdAt, site: $0.site) } }, remove: { (try? b.remove($0)) != nil }) } }
         backups.relay = DaemonPageRelay(services: services)
         backups.history = services.history
         services.history.pages.add(backups)
@@ -50,7 +50,7 @@ struct PageFactory {
     /// through the relay, restore and delete in the app. `route` `#/import` opens its OneTab box.
     func stashWebPage(route: String?) -> PageWebView? {
         let relay = DaemonPageRelay(services: services)
-        let stash = StashPageProvider(stash: services.historyPage.stash, relay: relay)
+        let stashService = services.historyPage.stash; let stash = StashPageProvider(restore: { try await stashService.restore($0, members: $1, inNewWorkspace: $2) }, delete: { try await stashService.delete($0, members: $1) }, importEngine: { stashService.importEngine }, relay: relay, personOnlyMessage: { RefusalStrings.personOnlyFromPage }, describeError: RefusalStrings.describe)
         let routes = [PageRoute(prefix: "cmux.stash.", provider: stash)]
         guard let page = PageWebView(descriptor: .stash, routes: routes, route: route) else { return nil }
         stash.anchor = { [weak page] in page }

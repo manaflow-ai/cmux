@@ -1,0 +1,32 @@
+# runnable-link.yml's pure-Bun unit suite: runs scripts/cmux-next/runnable-link.test.ts directly in
+# the step-table linux job and land gates without requiring staging secrets or a 75-minute workflow run.
+[step.runnable-link-unit]
+job = "linux"
+# reads_diff = false: pure-tree Bun unit tests over scripts/cmux-next/runnable-link.ts; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 300
+title = "Runnable link unit tests"
+about = "bun test scripts/cmux-next/runnable-link.test.ts (runnable-link.yml Unit tests)"
+inputs = [
+  "ci/steps.d/runnable-link-unit.toml",
+  "scripts/cmux-next/runnable-link.ts",
+  "scripts/cmux-next/runnable-link.test.ts",
+  "scripts/cmux-next/cloud-*.ts",
+  "scripts/cmux-next/claude-login-pool.ts",
+  "scripts/ci/ensure-bun.sh",
+  ".github/workflows/runnable-link.yml",
+]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+export CI_TOOLS="${CI_TOOLS:-${RUNNER_TEMP:-/tmp}/ci-tools}"
+mkdir -p "$CI_TOOLS/bin"
+if [ ! -x "$CI_TOOLS/bin/bun" ]; then
+  flock "$CI_TOOLS/bun-setup.lock" bash -c '[ -x "$1/bin/bun" ] || scripts/ci/ensure-bun.sh 1.4.4 "$1/bin"' _ "$CI_TOOLS"
+fi
+case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;; esac
+bun test scripts/cmux-next/runnable-link.test.ts
+'''

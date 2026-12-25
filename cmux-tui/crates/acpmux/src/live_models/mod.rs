@@ -587,11 +587,22 @@ pub fn overlay(models: &mut [Value], live: &[LiveModel]) {
         let Some(model) = live.iter().find(|m| names(m)) else {
             continue;
         };
+        if model.is_default {
+            entry["isDefault"] = json!(true);
+        }
         if !model.efforts.is_empty() {
             entry["efforts"] = json!(model.efforts);
         }
         if let Some(effort) = &model.default_effort {
             entry["defaultEffort"] = json!(effort);
+        }
+        // An inherited default may have disappeared from this account's menu.
+        if let Some(level) = entry["defaultEffort"].as_str()
+            && let Some(options) = entry["efforts"].as_array()
+            && !options.iter().any(|o| o == level)
+            && let Some(row) = entry.as_object_mut()
+        {
+            row.remove("defaultEffort");
         }
         if let Some(fast) = model.fast {
             entry["fast"] = json!(fast);

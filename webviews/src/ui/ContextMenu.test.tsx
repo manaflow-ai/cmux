@@ -485,3 +485,48 @@ test("a caller's own popup side is never overwritten by the flip", async () => {
   expect(popupSide("bottom", "top")).toBe("top");
   expect(popupSide("bottom", "bottom")).toBe("bottom");
 });
+
+test("onOpen receives the right-click target and its state updates reach the native menu", async () => {
+  const asked: NativeMenuRequest[] = [];
+  const ran: string[] = [];
+  let nextPick: string | null = null;
+  installNativeMenu(async (request) => {
+    asked.push(request);
+    return { picked: nextPick };
+  });
+
+  function Harness() {
+    const [subject, setSubject] = useState("initial");
+    return (
+      <ContextMenu
+        items={[{ id: subject, label: subject, onSelect: () => ran.push(subject) }]}
+        onOpen={(opening) => {
+          const el = opening?.target instanceof Element ? opening.target.closest("[data-subject]") : null;
+          setSubject(el?.getAttribute("data-subject") ?? "none");
+        }}
+      >
+        <div data-subject="alpha">alpha</div>
+        <div data-subject="beta">beta</div>
+      </ContextMenu>
+    );
+  }
+
+  installDom();
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  act(() => root!.render(<Harness />));
+
+  const alpha = host.querySelector<HTMLElement>('[data-subject="alpha"]')!;
+  const beta = host.querySelector<HTMLElement>('[data-subject="beta"]')!;
+
+  nextPick = "alpha";
+  await rightClick(alpha);
+  expect(asked[0]?.items.map((row) => row.id)).toEqual(["alpha"]);
+  expect(ran).toEqual(["alpha"]);
+
+  nextPick = "beta";
+  await rightClick(beta);
+  expect(asked[1]?.items.map((row) => row.id)).toEqual(["beta"]);
+  expect(ran).toEqual(["alpha", "beta"]);
+});

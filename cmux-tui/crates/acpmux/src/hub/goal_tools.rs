@@ -225,10 +225,8 @@ impl Hub {
     fn claude_stdio(&self, session: &Session) -> bool {
         let meta = session.meta();
         match self.config.try_read() {
-            Ok(cfg) => {
-                super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
-                    .is_ok_and(|p| p.kind == crate::config::HarnessKind::ClaudeStdio)
-            }
+            Ok(cfg) => super::resolve::session_profile_for_meta(&cfg, &meta)
+                .is_ok_and(|p| p.kind == crate::config::HarnessKind::ClaudeStdio),
             Err(_) => true,
         }
     }

@@ -1,5 +1,5 @@
 import CommonCrypto
-public import Foundation
+import Foundation
 
 // CMUX_NO_PASSWORD_IMPORT (set only by the cx-f58x notary test build,
 // nightly.yml input notary_test_without_password_import) compiles out the

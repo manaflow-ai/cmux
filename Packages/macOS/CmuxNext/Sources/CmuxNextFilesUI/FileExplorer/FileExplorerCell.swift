@@ -1,5 +1,5 @@
 package import AppKit
-package import CmuxNextDesign
+import CmuxNextDesign
 
 /// One file explorer row: a disclosure arrow for folders, the item's icon and
 /// name, indented by its depth, and its git state's letter at the end. The

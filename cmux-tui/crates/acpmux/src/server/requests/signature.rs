@@ -1,10 +1,10 @@
 //! `session/signature` (`protocol/signature.rs`): the dot glyph of each id asked, a pure function
-//! of the id (`cmux_wallpaper::signature`). It reads no session, so it is the same on every
+//! of the id (`cmux_wallpaper_signature`). It reads no session, so it is the same on every
 //! origin and is never forwarded. A client asks only while its setting is on.
 
 use std::sync::OnceLock;
 
-use cmux_wallpaper::Signer;
+use cmux_wallpaper_signature::Signer;
 use serde_json::Value;
 
 use crate::protocol::signature::{MAX_SESSION_IDS, SignatureParams, SignatureResult};

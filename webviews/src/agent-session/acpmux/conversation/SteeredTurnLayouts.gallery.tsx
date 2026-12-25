@@ -1,5 +1,5 @@
 // l10n-allow-file: gallery fixtures (sample prompts, commands and replies), not shipped UI.
-// How a turn the person steered lays out, live and finished, for Leo's pick (hq#18554 section 4; Leo,
+// How a turn the person steered lays out, live and finished, to choose from (hq#18554 section 4; Leo,
 // 2026-11-22: "these cases are maybe taste calls, but potentially we can just stick the steered
 // together. not sure tho." and "clearly there's still improper folds and stuff"). One turn with one
 // steer and one with two, each live (a call in flight after the last steer), finished and closed,

@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextApp
 import CmuxNextHome
+import CmuxNextTestSupport
 import Testing
 
 /// Two Chief conversations in one window (the docked Home and a conversation tab, or the Chief panel):
@@ -8,6 +9,7 @@ import Testing
 /// `home.stopChief` with no conversation, whose lookup took the window's first Home, so Stop in the
 /// second conversation stopped the first or nothing (Codex review of #40611, F2).
 @MainActor
+@Suite(.closesItsWindows)
 struct HomeChiefTwoConversationsStopTests {
     struct Pair {
         let window: NSWindow

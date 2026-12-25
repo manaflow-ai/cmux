@@ -1,4 +1,5 @@
 // l10n-allow-file: DEV gallery Run board comparison variant, not shipped UI.
+import { startVisibleInterval } from "../../../../../ui/visibleInterval";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useAutoRetry } from "../../../autoRetry";
 import { KeyHint } from "../../../../../ui/KeyHint";
@@ -332,10 +333,10 @@ export function CompareRunBoard({
         if (active) setApiError(error instanceof Error ? error.message : String(error));
       }
     })();
-    const timer = pollMs > 0 ? setInterval(() => void refresh(), pollMs) : undefined;
+    const stopPoll = pollMs > 0 ? startVisibleInterval(() => void refresh(), pollMs) : undefined;
     return () => {
       active = false;
-      if (timer) clearInterval(timer);
+      stopPoll?.();
     };
   }, [client, disconnected, pollMs, snapshot]);
 

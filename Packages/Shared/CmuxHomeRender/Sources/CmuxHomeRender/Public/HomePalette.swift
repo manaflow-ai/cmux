@@ -1,5 +1,5 @@
 public import CoreGraphics
-import Foundation
+public import Foundation
 
 /// An sRGB colour as plain numbers (Sendable and hashable, so it can key the
 /// bitmap cache and live in a static default).

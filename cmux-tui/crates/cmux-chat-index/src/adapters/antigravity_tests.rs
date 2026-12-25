@@ -54,7 +54,7 @@ fn a_conversation_is_listed_with_its_title_folder_and_time() {
     assert_eq!(new.title_source, Some(TitleSource::Ai));
     assert_eq!(new.message_count, Some(7));
     assert_eq!(new.cwd, None);
-    assert_eq!(new.resume, Resume::ReadOnly);
+    assert_eq!(new.resume, Resume::Adopt);
     let old = &entries[1];
     assert_eq!(old.title.as_deref(), Some("Why is the cache cold?"));
     assert_eq!(old.title_source, Some(TitleSource::Prompt));
@@ -143,7 +143,7 @@ fn index_follows_wal_updates_and_keeps_rows_on_read_failure() {
     let mut index = ChatIndex::new(vec![chat_root]);
     index.rescan_all();
     assert_eq!(index.chats().len(), 1);
-    assert_eq!(index.chats()[0].entry.resume, Resume::ReadOnly);
+    assert_eq!(index.chats()[0].entry.resume, Resume::Adopt);
     let wal = root.path().join("conversation_summaries.db-wal");
     // Repeated updates exercise the path used while the desktop app keeps its DB open.
     for round in 0..32 {

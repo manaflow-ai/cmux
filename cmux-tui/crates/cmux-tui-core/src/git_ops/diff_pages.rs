@@ -29,7 +29,7 @@ struct Entry {
 }
 
 #[derive(Default)]
-struct Captures(Vec<Entry>);
+struct Captures(std::collections::VecDeque<Entry>);
 
 impl Captures {
     fn prune(&mut self, now: Instant) {
@@ -55,7 +55,7 @@ impl Captures {
         if self.0.iter().any(|entry| entry.key == key && entry.revision == revision) {
             return;
         }
-        self.0.sort_by_key(|entry| entry.used);
+        self.0.make_contiguous().sort_by_key(|entry| entry.used);
         while !self.0.is_empty()
             && (self.0.len() >= MAX_CAPTURES
                 || self
@@ -66,9 +66,9 @@ impl Captures {
                     .saturating_add(window.total_bytes)
                     > TARGET_BYTES)
         {
-            self.0.remove(0);
+            self.0.pop_front();
         }
-        self.0.push(Entry { key, revision, window, metadata, used: now });
+        self.0.push_back(Entry { key, revision, window, metadata, used: now });
     }
 }
 

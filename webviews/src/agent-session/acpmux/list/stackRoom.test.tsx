@@ -81,6 +81,10 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+Object.defineProperty(dom.window, "ResizeObserver", {
+  configurable: true,
+  value: replacements.ResizeObserver,
+});
 // No motion plays here: the rows are read where the lists place them.
 dom.window.document.documentElement.dataset.agentMotion = "off";
 const doc = dom.window.document;

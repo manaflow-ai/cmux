@@ -1342,7 +1342,11 @@ export function defaultModel(
     rememberedModel !== undefined
       ? offeredModel(harness, catalog, rememberedModel ?? undefined)
       : lastOfferedModel(harness, catalog, folder);
+  // An explicit picker choice is the user's current intent, so it must win over a stale
+  // saved/profile default. When no choice was supplied, preserve the saved/profile precedence.
+  const remembered = rememberedModel !== undefined ? picked : undefined;
   return (
+    remembered ??
     decided ??
     picked ??
     start?.model ??

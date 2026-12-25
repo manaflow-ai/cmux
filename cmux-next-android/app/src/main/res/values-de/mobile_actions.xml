@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="icon_light">Hell</string>
+    <string name="icon_dark">Dunkel</string>
+    <string name="icon_mono">Mono</string>
+    <string name="icon_tinted">Getönt</string>
+    <string name="icon_tinted_dark">Dunkel getönt</string>
+    <string name="icon_clear">Klar</string>
+    <string name="icon_clear_dark">Klar dunkel</string>
+    <string name="icon_note">Automatisch verwendet das Systemsymbol. Der Launcher kann Form und Farben anpassen. Änderungen können kurz dauern.</string>
+    <string name="icon_failed">Das App-Symbol konnte nicht geändert werden. Versuche es erneut.</string>
+    <string name="workspace_create_failure_title">Arbeitsbereich konnte nicht erstellt werden.</string>
+    <string name="action_dismiss">Schließen</string>
+</resources>

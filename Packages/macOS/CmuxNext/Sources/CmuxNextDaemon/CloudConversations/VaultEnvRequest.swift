@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The person's vault (RFD 0222 (c)1, Settings > Environment) over the daemon's `vault-env` op.
 /// Only the verified native app supplies the platform origin and install bearer, as for

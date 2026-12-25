@@ -45,19 +45,20 @@
 //! (`tests/meta_save_kill_point.rs`).
 
 use super::*;
+use crate::fast_mutex::FastMutex;
 use crate::store::ShowAfter;
-use std::sync::Condvar;
+use parking_lot::Condvar;
 
 /// One chat's metadata writer (module text). Its lock is never held across a write.
 #[derive(Default)]
 pub(crate) struct MetaWriter {
-    state: StdMutex<WriterState>,
+    state: FastMutex<WriterState>,
     /// Signalled when a commit ends, written or failed.
     done: Condvar,
     /// Tests only: the next write holds after its copy, says so on the first channel and waits
     /// for the second (`meta_save_tests.rs`).
     #[cfg(test)]
-    pub(super) hold: StdMutex<Option<TestHold>>,
+    pub(super) hold: FastMutex<Option<TestHold>>,
 }
 
 /// A test's hold of one write: (arrived, release).
@@ -234,7 +235,7 @@ impl MetaWriter {
     /// is at work.
     fn reach<'a>(
         &'a self,
-        mut state: std::sync::MutexGuard<'a, WriterState>,
+        mut state: parking_lot::MutexGuard<'a, WriterState>,
         version: u64,
         wait: Wait,
         write: &dyn Fn(ShowAfter) -> Result<()>,
@@ -264,7 +265,7 @@ impl MetaWriter {
             }
             // The writer runs no task of this runtime: it copies, writes and wakes.
             *state.waiting.entry(version).or_default() += 1;
-            state = self.done.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.done.wait(&mut state);
             if let std::collections::btree_map::Entry::Occupied(mut n) =
                 state.waiting.entry(version)
             {

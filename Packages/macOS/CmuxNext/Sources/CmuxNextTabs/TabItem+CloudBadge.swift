@@ -1,4 +1,4 @@
-public import CmuxNextIcons
+import CmuxNextIcons
 
 /// A Cloud tab (chat or terminal) marks where it runs with a small cloud in the trailing badge slot (Austin 2026-11-22,
 /// cmux#51000: "we can show the cloud icon in the tab tho for sure (this is something we need to show)"), never the leased

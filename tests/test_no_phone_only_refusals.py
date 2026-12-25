@@ -24,10 +24,14 @@ exempted from them by its own credential, not by deleting the rule).
 from __future__ import annotations
 
 import fnmatch
+import functools
 import json
+import multiprocessing
+import os
 import re
 import subprocess
 import sys
+import threading
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
@@ -515,19 +519,68 @@ def excepted(path: str, pattern: Pattern, raw: str) -> bool:
     return any(keeps(e, path, pattern, raw) for e in EXCEPTIONS)
 
 
-def sources() -> list[str]:
+@functools.lru_cache(maxsize=1)
+def _cached_sources() -> tuple[str, ...]:
     out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--", *ROOTS],
-                         check=True, capture_output=True, text=True).stdout
-    return sorted(p for p in out.split("\0") if p.endswith((".rs", ".swift")) and not is_test_source(p))
+                         check=True, capture_output=True, text=True, timeout=60).stdout
+    return tuple(sorted(p for p in out.split("\0") if p.endswith((".rs", ".swift")) and not is_test_source(p)))
+
+
+def sources() -> list[str]:
+    return list(_cached_sources())
+
+
+_SCAN_TREE_PATHS: tuple[str, ...] | None = None
+
+
+def _scan_tree_slice(args: tuple[int, int]) -> list[tuple[int, list[Hit]]]:
+    assert _SCAN_TREE_PATHS is not None
+    start, stride = args
+    paths = _SCAN_TREE_PATHS
+    out: list[tuple[int, list[Hit]]] = []
+    for pos in range(start, len(paths), stride):
+        path = paths[pos]
+        file = ROOT / path
+        if file.is_file():
+            file_hits = scan(path, file.read_text(encoding="utf-8", errors="replace"))
+            if file_hits:
+                out.append((pos, file_hits))
+    return out
 
 
 def scan_tree() -> list[Hit]:
-    hits: list[Hit] = []
-    for path in sources():
-        file = ROOT / path
-        if file.is_file():
-            hits += scan(path, file.read_text(encoding="utf-8", errors="replace"))
-    return hits
+    paths = _cached_sources()
+    global _SCAN_TREE_PATHS
+    prev_paths = _SCAN_TREE_PATHS
+    _SCAN_TREE_PATHS = paths
+    try:
+        try:
+            cpus = len(os.sched_getaffinity(0))
+        except (AttributeError, OSError):
+            cpus = os.cpu_count() or 1
+        workers = min(cpus, 8)
+        if (
+            len(paths) >= 64
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_tree_slice", None) is _scan_tree_slice
+        ):
+            slices = [(w, workers) for w in range(workers)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_tree_slice, slices)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_tree_slice((0, 1))]
+        else:
+            parts = [_scan_tree_slice((0, 1))]
+    finally:
+        _SCAN_TREE_PATHS = prev_paths
+    ordered = [entry for part in parts for entry in part]
+    ordered.sort(key=lambda entry: entry[0])
+    return [hit for _, file_hits in ordered for hit in file_hits]
 
 
 RULE = f"""\

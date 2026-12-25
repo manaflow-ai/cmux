@@ -1,7 +1,7 @@
 // Follows schemas/surface-roles/surface-roles.json: change the JSON first, then this copy;
 // scripts/cmux-next/check-surface-roles.py fails when the two differ.
 
-public import CoreGraphics
+import CoreGraphics
 
 /// The overlay surface roles: every popover, menu, card, toast, sheet and tooltip is one of these,
 /// native and web (the webviews' `--surface-<role>-*`). Glass, never opaque: each role is glass, and
@@ -13,7 +13,7 @@ public nonisolated enum SurfaceRole: String, CaseIterable, Sendable {
     case popover
     /// Menus, context menus and dropdowns.
     case menu
-    /// The sidebar's cards (Update Ready, the Updated card, notices and tips) over the sidebar's own glass.
+    /// The sidebar's cards (Update Ready, the Updated card, Now Playing, notices and tips) over the sidebar's own glass.
     case card
     /// The sidebar's group headers and a group's pane behind its members, over the sidebar's own glass: the group's color tints the veil.
     case group
@@ -83,9 +83,10 @@ public nonisolated enum SurfaceRole: String, CaseIterable, Sendable {
 }
 
 extension FloatingGlassStyle {
-    /// The sidebar's cards (Update Ready, the Updated card, notices and tips) over the sidebar's own glass.
+    /// The sidebar's cards (Update Ready, the Updated card, Now Playing, notices and tips) over the sidebar's own glass.
     nonisolated public static let card = FloatingGlassStyle(cornerDepth: 0, darkVeilAlpha: 0.42, lightVeilAlpha: 0.45,
-                                                         darkRim: (0.22, 0.04), lightRim: (0.8, 0.08), castsShadow: false)
+                                                         darkRim: (0.22, 0.04), lightRim: (0.8, 0.08), castsShadow: false,
+                                                         veilTakesThemeTint: true)
     /// The sidebar's group headers and a group's pane behind its members, over the sidebar's own glass: the group's color tints the veil.
     nonisolated public static let group = FloatingGlassStyle(cornerDepth: 0, darkVeilAlpha: 0.06, lightVeilAlpha: 0.2,
                                                          darkRim: (0.24, 0.04), lightRim: (0.75, 0.08), castsShadow: false)

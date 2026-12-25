@@ -4,6 +4,7 @@ import CmuxNextActions
 @testable import CmuxNextDaemon
 import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Testing
 
 /// Close Workspace (`WorkspaceCloseFlow`). First Cmd-Shift-W looked like it did nothing because the
@@ -12,7 +13,7 @@ import Testing
 /// before being asked, and Cancel had to bring it back. Now a close whose store shows a terminal that
 /// may run a program keeps its row until the answer. Any other close leaves at the press and still
 /// asks its terminals behind it (the store can read a prompt while ssh runs).
-@MainActor @Suite(.serialized) struct WorkspaceCloseFlowTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct WorkspaceCloseFlowTests {
     /// What the flow did, in order.
     @MainActor private final class Log {
         var steps: [String] = []
@@ -235,6 +236,7 @@ extension WorkspaceCloseFlowTests {
         let center = CmuxToastCenter()
         let workspace = WorkspaceModel(WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: .generate(), name: "api", screens: []))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
         window.isReleasedWhenClosed = false
         let off = WorkspaceGroupClose.singleCloseUndo(workspace, ActionInvocation(origin: .user), services, toasts: center, in: window)
         #expect(off == nil, "v2 off offered an Undo")

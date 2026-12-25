@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Weak;
 
 /// The folder in a chat's own folder.
 pub(crate) const DIR: &str = "draft-attachments";
@@ -38,12 +39,22 @@ static IN_MEMORY: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<Value
     std::sync::LazyLock::new(Default::default);
 
 /// One chat's reads and writes take turns: two panes writing the same chat never interleave.
-static TURNS: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, Arc<std::sync::Mutex<()>>>>> =
+const MAX_TURN_LOCKS: usize = 256;
+
+static TURNS: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, Weak<std::sync::Mutex<()>>>>> =
     std::sync::LazyLock::new(Default::default);
 
 fn turn(folder: &Path) -> Arc<std::sync::Mutex<()>> {
     let mut turns = TURNS.lock().unwrap_or_else(|e| e.into_inner());
-    turns.entry(folder.to_owned()).or_default().clone()
+    if let Some(live) = turns.get(folder).and_then(Weak::upgrade) {
+        return live;
+    }
+    if turns.len() >= MAX_TURN_LOCKS {
+        turns.retain(|_, w| w.strong_count() > 0);
+    }
+    let lock = Arc::new(std::sync::Mutex::new(()));
+    turns.insert(folder.to_owned(), Arc::downgrade(&lock));
+    lock
 }
 
 /// The list on disk: the chips without their contents, and which contents fields each id has a
@@ -289,3 +300,27 @@ impl Hub {
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "draft_attachments_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+mod turn_lock_tests {
+    use super::*;
+
+    #[test]
+    fn turn_locks_share_while_held_and_reclaim_when_idle() {
+        let dir = PathBuf::from("/tmp/acpmux-turn-lock-shared");
+        let a = turn(&dir);
+        let b = turn(&dir);
+        assert!(Arc::ptr_eq(&a, &b), "concurrent callers on same folder must share mutex");
+        let held = PathBuf::from("/tmp/acpmux-turn-lock-held");
+        let keep = turn(&held);
+        for i in 0..(MAX_TURN_LOCKS + 32) {
+            let _ = turn(&PathBuf::from(format!("/tmp/acpmux-turn-lock-idle-{i}")));
+        }
+        let len = TURNS.lock().unwrap_or_else(|e| e.into_inner()).len();
+        assert!(len <= MAX_TURN_LOCKS, "expected TURNS <= {MAX_TURN_LOCKS}, got {len}");
+        assert!(Arc::ptr_eq(&keep, &turn(&held)), "held folder lock must not be evicted");
+        drop(a);
+        drop(b);
+        drop(keep);
+    }
+}

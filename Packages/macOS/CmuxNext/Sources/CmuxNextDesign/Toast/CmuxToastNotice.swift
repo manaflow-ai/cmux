@@ -28,7 +28,7 @@ public nonisolated struct CmuxToastNotice: Equatable, Sendable {
 
     /// The record as one JSON object on one line: `{"event":"toast","at":…,"id":…,"kind":…,"cause":…,"shown":…,"why":…,"message":…}`.
     public var jsonLine: String {
-        var object: [String: Any] = ["event": "toast", "at": ISO8601DateFormatter().string(from: at), "id": id, "kind": kind,
+        var object: [String: Any] = ["event": "toast", "at": at.formatted(.iso8601), "id": id, "kind": kind,
                                      "cause": cause.rawValue, "shown": shown, "message": message]
         if let detail { object["detail"] = detail }
         if let why { object["why"] = why }

@@ -59,6 +59,7 @@ final class TooltipPanel: NSPanel {
     private weak var adoptedScope: ThemeScope?
     /// The shared hover surface's look the glass draws (``HoverSurfaceLook``).
     private var hoverLook: HoverSurfaceLook
+    private var shadowPathCache = ShadowPathCache()
 
     init() {
         glass = Glass.makeSurface(.tooltip, cornerRadius: Self.radius, interactive: false)
@@ -152,7 +153,7 @@ final class TooltipPanel: NSPanel {
         legibility.frame = surface.bounds
         content.frame = surface.bounds
         content.layoutSubtreeIfNeeded()
-        surface.layer?.shadowPath = CGPath(roundedRect: surface.bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        if let layer = surface.layer { shadowPathCache.update(layer: layer, active: true, rect: surface.bounds, cornerRadius: radius) }
         configureSurfaceShadow()
     }
 

@@ -88,23 +88,56 @@ export function shownNoticeBody(notice: AgentNotice, body: string): string {
 /// The lines without one that only says again an item listed above it: a tool that prints a list
 /// and then each item as its own machine-read line (router-review's `Follow-ups:` list, then a
 /// `router-review: follow-up: ITEM` line each) shows each item once.
+const EMPH_RE = /[*_`]/g;
+const WS_COLLAPSE_RE = /\s+/g;
+const TITLE_SPLIT_RE = /^(.*\S)[ \t]+(\([^()\n]{1,80}\))$/;
+const HTTPS_URL_RE = /^https:\/\/\S+$/;
+const LINKS_SEP_RE = /, (?=https:\/\/)/;
+const SENTENCE_END_RE = /^(.+?)[.!?](?=\s|$)/;
+const LEAD_PUNCT_RE = /^[.!?]/;
+const LEAD_NL_RE = /^\n+/;
+const GH_PR_ISSUE_RE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/(\d+)(?:[/?#]|$)/;
+const GH_RUN_RE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/(\d+)(?:[/?#]|$)/;
+const SEVERITY_SET: ReadonlySet<string> = new Set(SEVERITIES);
+
 function withoutRestatements(lines: readonly string[]): string[] {
   const items: string[] = [];
-  return lines.filter((text) => {
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const text = lines[i]!;
     const item = LIST_ITEM.exec(text)?.[1];
     if (item) {
       items.push(plainItem(item));
-      return true;
+      out.push(text);
+      continue;
+    }
+    if (items.length === 0 || !text.includes(": ")) {
+      out.push(text);
+      continue;
     }
     const said = TOOL_LINE.exec(text)?.[1];
-    if (!said) return true;
+    if (!said) {
+      out.push(text);
+      continue;
+    }
     const plain = plainItem(said);
-    return !(plain.length >= 8 && items.some((listed) => listed.startsWith(plain) || plain.startsWith(listed)));
-  });
+    let restated = false;
+    if (plain.length >= 8) {
+      for (let j = 0; j < items.length; j += 1) {
+        const listed = items[j]!;
+        if (listed.startsWith(plain) || plain.startsWith(listed)) {
+          restated = true;
+          break;
+        }
+      }
+    }
+    if (!restated) out.push(text);
+  }
+  return out;
 }
 
 /// An item's words without Markdown's emphasis and its spacing.
-const plainItem = (text: string) => text.replace(/[*_`]/g, "").replace(/\s+/g, " ").trim();
+const plainItem = (text: string) => text.replace(EMPH_RE, "").replace(WS_COLLAPSE_RE, " ").trim();
 
 const TASK_LINE = /^Task \S+: /;
 const OUTPUT_LEAD = /^Last \d+ lines? of its output:$/;
@@ -120,6 +153,20 @@ const NO_OUTPUT = /^It wrote no output\.$/;
 /// How an orphan task end draws (`AgentNotice.orphan`): acpmux's own word (`display`), else, for
 /// a record from before it said, read from the notice and the text: one for a subagent that went
 /// well and wrote nothing draws nothing.
+function hasNoOutputLine(text: string): boolean {
+  if (!text.includes("It wrote no output.")) return false;
+  let start = 0;
+  const len = text.length;
+  while (start <= len) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    if (NO_OUTPUT.test(text.slice(start, end).trim())) return true;
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return false;
+}
+
 function orphanDisplay(
   provenance: Record<string, unknown>,
   severity: string,
@@ -127,7 +174,7 @@ function orphanDisplay(
 ): AgentNotice["orphan"] {
   if (provenance.display === "none" || provenance.display === "line") return provenance.display;
   if (!provenance.forSubagent || typeof provenance.forSubagent !== "object") return undefined;
-  const quiet = severity === "info" && text !== undefined && text.split("\n").some((l) => NO_OUTPUT.test(l.trim()));
+  const quiet = severity === "info" && text !== undefined && hasNoOutputLine(text);
   return quiet ? "none" : "line";
 }
 
@@ -151,7 +198,7 @@ const HOST = /^[A-Za-z0-9._-]{1,64}$/;
 
 const line = (value: unknown, max: number): string | undefined => {
   if (typeof value !== "string") return undefined;
-  const text = value.replace(/\s+/g, " ").trim();
+  const text = value.replace(WS_COLLAPSE_RE, " ").trim();
   return text && text.length <= max ? text : undefined;
 };
 
@@ -169,7 +216,8 @@ function noticeTitle(value: unknown): string | undefined {
 /// A title split where its line may cut it: what it is about (`lead`, cut first), and the outcome in
 /// parentheses that ends it (`(exit 2)`, `(signal 9)`), which the line always shows whole.
 export function titleParts(title: string): { lead: string; end?: string } {
-  const split = /^(.*\S)[ \t]+(\([^()\n]{1,80}\))$/.exec(title);
+  if (!title.endsWith(")")) return { lead: title };
+  const split = TITLE_SPLIT_RE.exec(title);
   return split ? { lead: split[1]!, end: split[2]! } : { lead: title };
 }
 
@@ -181,24 +229,27 @@ export function provenanceNotice(provenance: Record<string, unknown>, text?: str
   const notice = raw as Record<string, unknown>;
   const sender = line(notice.sender, 64) ?? line(provenance.fromName, 64);
   const title = noticeTitle(notice.title);
-  const severity = typeof notice.severity === "string" && SEVERITIES.includes(notice.severity) ? notice.severity : "";
+  const severity = typeof notice.severity === "string" && SEVERITY_SET.has(notice.severity) ? notice.severity : "";
   if (!sender || !title || !severity) return undefined;
   const host = typeof notice.host === "string" && HOST.test(notice.host) ? notice.host : undefined;
-  const links = Array.isArray(notice.links)
-    ? notice.links.flatMap((link): NoticeLink[] => {
-        const url = (link as { url?: unknown } | null)?.url;
-        if (typeof url !== "string" || !/^https:\/\/\S+$/.test(url)) return [];
-        const label = line((link as { label?: unknown }).label, 64);
-        return [{ url, ...(label && { label }) }];
-      })
-    : [];
-  const orphan = isSystemSender(sender) ? orphanDisplay(provenance, severity, text) : undefined;
+  const links: NoticeLink[] = [];
+  if (Array.isArray(notice.links)) {
+    for (let i = 0; i < notice.links.length && links.length < 16; i += 1) {
+      const link = notice.links[i] as { url?: unknown; label?: unknown } | null;
+      if (!link || typeof link.url !== "string" || !HTTPS_URL_RE.test(link.url)) continue;
+      const url = link.url;
+      const label = line(link.label, 64);
+      links.push({ url, ...(label && { label }) });
+    }
+  }
+  const system = isSystemSender(sender);
+  const orphan = system ? orphanDisplay(provenance, severity, text) : undefined;
   return {
-    ...signed(sender, taskOf(provenance, noticeBody(text ?? ""))),
+    ...(system ? signed(sender, taskOf(provenance, noticeBody(text ?? ""))) : { sender }),
     ...(host && { host }),
     severity: severity as NoticeSeverity,
     title,
-    links: links.slice(0, 16),
+    links,
     ...(orphan && { orphan }),
   };
 }
@@ -214,16 +265,30 @@ const LINK = /^(https:\/\/\S+?)(?: \(([^\n]{1,64})\))?$/;
 /// The body of a notice prompt: its text without the rendered head line and the Links line, which
 /// the row draws itself. Text in no such form is the body as it is.
 export function noticeBody(text: string): string {
-  const lines = text.trim().split("\n");
-  if (lines[0] && RENDERED_HEAD.test(lines[0])) lines.shift();
-  if (lines.length && LINKS_LINE.test(lines.at(-1)!.trim())) lines.pop();
-  return lines.join("\n").trim();
+  let body = text.trim();
+  if (!body) return "";
+  if (body.startsWith("[notice from ")) {
+    const nl = body.indexOf("\n");
+    const first = nl < 0 ? body : body.slice(0, nl);
+    if (RENDERED_HEAD.test(first)) {
+      if (nl < 0) return "";
+      body = body.slice(nl + 1);
+    }
+  }
+  const lastNl = body.lastIndexOf("\n");
+  const lastLine = (lastNl < 0 ? body : body.slice(lastNl + 1)).trim();
+  if (lastLine.startsWith("Links:") && LINKS_LINE.test(lastLine)) {
+    body = lastNl < 0 ? "" : body.slice(0, lastNl);
+  }
+  return body.trim();
 }
 
 /// A notice in the text alone, as the sending CLI renders it (an older acpmux kept no provenance),
 /// with its body; undefined when the text does not start with that head.
 export function renderedNotice(text: string): { notice: AgentNotice; body: string } | undefined {
-  const lines = text.trim().split("\n");
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("[notice from ")) return undefined;
+  const lines = trimmed.split("\n");
   const head = RENDERED_HEAD.exec(lines[0] ?? "");
   if (!head) return undefined;
   const [, sender, host, tag, title] = head as unknown as [
@@ -235,12 +300,14 @@ export function renderedNotice(text: string): { notice: AgentNotice; body: strin
   ];
   const last = lines.length > 1 ? LINKS_LINE.exec(lines.at(-1)!.trim()) : null;
   // Links are `, `-separated, each starting https://, so a comma or parenthesis inside a URL stays.
-  const links = last
-    ? last[1]!.split(/, (?=https:\/\/)/).flatMap((part) => {
-        const link = LINK.exec(part.trim());
-        return link ? [{ url: link[1]!, ...(link[2] && { label: link[2] }) }] : [];
-      })
-    : [];
+  const links: NoticeLink[] = [];
+  if (last) {
+    const parts = last[1]!.split(LINKS_SEP_RE);
+    for (let i = 0; i < parts.length; i += 1) {
+      const link = LINK.exec(parts[i]!.trim());
+      if (link) links.push({ url: link[1]!, ...(link[2] && { label: link[2] }) });
+    }
+  }
   return {
     notice: {
       ...signed(sender, taskOf(undefined, noticeBody(text))),
@@ -306,15 +373,13 @@ export const AUTOMATED_NOTICE_HEADS: readonly { readonly sender: string; readonl
 /// for a title is cut there, and the body keeps every word, so nothing is lost behind the chevron.
 function titled(words: string): { title: string; body: string } {
   const all = words.trim();
-  const first = all.split("\n", 1)[0]!.trim();
-  const sentence = (/^(.+?)[.!?](?=\s|$)/.exec(first)?.[1] ?? first).trim();
+  const nl = all.indexOf("\n");
+  const first = (nl < 0 ? all : all.slice(0, nl)).trim();
+  const sentence = (SENTENCE_END_RE.exec(first)?.[1] ?? first).trim();
   if (sentence.length <= 200)
     return {
       title: sentence,
-      body: all
-        .slice(sentence.length)
-        .replace(/^[.!?]/, "")
-        .trim(),
+      body: all.slice(sentence.length).replace(LEAD_PUNCT_RE, "").trim(),
     };
   if (first.length <= 200) return { title: first, body: all.slice(first.length).trim() };
   return { title: `${first.slice(0, 199).trimEnd()}…`, body: all };
@@ -325,13 +390,17 @@ function titled(words: string): { title: string; body: string } {
 /// with nothing after it.
 export function automatedNotice(text: string): { notice: AgentNotice; body: string } | undefined {
   const trimmed = text.trim();
-  for (const { sender, head } of AUTOMATED_NOTICE_HEADS) {
+  if (!trimmed) return undefined;
+  const c0 = trimmed.charCodeAt(0);
+  if (c0 !== 91 && c0 !== 83) return undefined;
+  for (let i = 0; i < AUTOMATED_NOTICE_HEADS.length; i += 1) {
+    const { sender, head } = AUTOMATED_NOTICE_HEADS[i]!;
     const lead = head.exec(trimmed);
     if (!lead) continue;
     const words = trimmed.slice(lead[0].length).trim();
     if (!words) return undefined;
-    const { title, body } = titled(words.replace(/^\n+/, ""));
-    return { notice: { sender, severity: "info", title: title.replace(/\s+/g, " "), links: [] }, body };
+    const { title, body } = titled(words.replace(LEAD_NL_RE, ""));
+    return { notice: { sender, severity: "info", title: title.replace(WS_COLLAPSE_RE, " "), links: [] }, body };
   }
   return undefined;
 }
@@ -339,10 +408,12 @@ export function automatedNotice(text: string): { notice: AgentNotice; body: stri
 /// A link's chip label: a GitHub pull request or issue reads `#32827`, an Actions run `run 1234567`
 /// (its id cut to seven digits), else its label, else its host and the path's last part.
 export function noticeLinkLabel(link: NoticeLink): string {
-  const github = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/(\d+)(?:[/?#]|$)/.exec(link.url);
-  if (github) return `#${github[1]}`;
-  const run = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/(\d+)(?:[/?#]|$)/.exec(link.url);
-  if (run) return `run ${run[1]!.length > 7 ? `${run[1]!.slice(0, 7)}…` : run[1]}`;
+  if (link.url.startsWith("https://github.com/")) {
+    const github = GH_PR_ISSUE_RE.exec(link.url);
+    if (github) return `#${github[1]}`;
+    const run = GH_RUN_RE.exec(link.url);
+    if (run) return `run ${run[1]!.length > 7 ? `${run[1]!.slice(0, 7)}…` : run[1]}`;
+  }
   if (link.label) return link.label;
   try {
     const url = new URL(link.url);

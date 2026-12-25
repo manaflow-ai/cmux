@@ -1,5 +1,5 @@
 import CmuxNextDesign
-import CmuxNextHibernation
+import CmuxNextCompat
 import CoreGraphics
 
 /// A hibernated workspace's terminals' last frames, on disk (``TerminalLastFrames/stow(_:)``). An evicted terminal's

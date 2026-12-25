@@ -24,7 +24,17 @@ extension TabModel {
         return agent.updatedAtMs >= since
     }
 
+    /// Something of the person's runs here, a command or an agent: closing the terminal unasked would lose it.
+    public var runsCommandOrAgent: Bool { runsLiveAgent || runningCommandSinceMs != nil }
+
     /// The command that runs is interactive (`in_use`: vim, htop, ssh, a REPL), not an agent: relaunching it loses its
     /// state (an unsaved buffer, a remote session), so freeing never relaunches it.
     public var runsInteractiveCommand: Bool { commandSinceMs == nil && runningCommandSinceMs != nil }
+}
+
+extension WorkspaceModel {
+    /// A command or an agent runs in one of its tabs: closing the workspace unasked would lose it.
+    public var runsCommandOrAgent: Bool {
+        screens.contains { $0.panes.contains { $0.tabs.contains(where: \.runsCommandOrAgent) } }
+    }
 }

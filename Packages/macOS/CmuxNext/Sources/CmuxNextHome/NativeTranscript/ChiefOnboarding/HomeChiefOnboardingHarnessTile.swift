@@ -31,6 +31,7 @@ final class HomeChiefOnboardingHarnessTile: NSView {
     private var ink: HomeChiefOnboardingInk?
     private var accent = NSColor.systemBlue
     private var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
+    private var tracking: NSTrackingArea?
     var onClick: () -> Void = {}
     var isOn = false {
         didSet {
@@ -257,8 +258,7 @@ final class HomeChiefOnboardingHarnessTile: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeInKeyWindow])
     }
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }

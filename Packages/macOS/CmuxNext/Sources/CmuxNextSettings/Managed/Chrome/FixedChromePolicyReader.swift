@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Fixed policies (tests, previews).
 public nonisolated struct FixedChromePolicyReader: ChromePolicyReading {

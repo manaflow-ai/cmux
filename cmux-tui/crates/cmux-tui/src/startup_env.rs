@@ -98,9 +98,10 @@ fn remember_chief_tools_socket() {
     let _ = CHIEF_TOOLS_SOCKET.set(value);
 }
 
-/// The terminal launch credential this process was started with
-/// (plans/cmux-next/identity.md section 2). It names the one terminal that
-/// started this process, so it is taken out of the environment at once: a
+/// The launch credential this process was started with
+/// (plans/cmux-next/identity.md section 2). It names the one terminal (or
+/// ACP session, or helper app) that started this process, so it is taken
+/// out of the environment at once: a
 /// daemon, owner, TUI or helper this process starts never acts as that
 /// terminal, and only the CLI sends it, to that terminal's own session.
 static LAUNCH_CREDENTIAL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
@@ -113,6 +114,14 @@ unsafe fn take_launch_credential() {
     let value = std::env::var(name).ok().filter(|value| !value.is_empty());
     // SAFETY: forwarded from this function's own contract (see # Safety).
     unsafe { std::env::remove_var(name) };
+    // A helper app's credential: every connection this process opens to its
+    // session says so first, so a legacy command (which carries no credential
+    // of its own) is the helper's too, and no other session is reached
+    // (cmux-tui-core launch_credential/helper_process.rs).
+    if let Some(credential) = value.as_deref() {
+        let own_socket = std::env::var_os("CMUX_TUI_SOCKET").map(PathBuf::from);
+        cmux_tui_core::launch_credential::set_process_credential(credential, own_socket);
+    }
     let _ = LAUNCH_CREDENTIAL.set(value);
 }
 

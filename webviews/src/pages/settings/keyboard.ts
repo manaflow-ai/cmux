@@ -39,8 +39,12 @@ export function focusSearch(doc: Document): void {
 
 export function focusControl(row: Element): boolean {
   const control = row.querySelector<HTMLElement>(`.row-control :is(${controlSelector})`);
-  control?.focus();
-  return control !== null;
+  if (!control) return false;
+  // Enter a radio group on the current choice, as Tab does.
+  const group = control.matches('input[type="radio"]') ? control.closest('[role="radiogroup"]') : null;
+  const checked = group?.querySelector<HTMLInputElement>(`input[type="radio"]:checked:is(${controlSelector})`);
+  (checked ?? control).focus();
+  return true;
 }
 
 /** Callback-ref target for the row named by `?focus=`: scroll to it and focus its control. */

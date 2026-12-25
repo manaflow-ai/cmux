@@ -1,0 +1,15 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>data-blob/index.html</title>
+<script>
+window.__expected = 0; window.__checks = []; window.__checksExpected = 0;
+</script>
+</head>
+<body>
+<img id="d" width=32 src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR42mNgqDiBHQ0tCQAQmVABOgYVxgAAAABJRU5ErkJggg==">
+<img id="b" width=32>
+<script>
+var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#0a0"/></svg>';
+document.getElementById('b').src = URL.createObjectURL(new Blob([svg], {type: 'image/svg+xml'}));
+</script>
+</body></html>

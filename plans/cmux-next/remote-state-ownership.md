@@ -483,7 +483,7 @@ ACPMUX = acpmux (Leo's lane). CATALOG and SETTINGS are not needed by any slice b
 | S8 | Cloud: run T12 and T10 against a Freestyle machine on an own-tag dev stack | none | T12 | S3, S7 |
 | S9 | Federation daemon half (cx-wb5.2, branch feat-cmux-next-federation-tui-r22): `new-remote-terminal-tab` / `update-remote-terminal-tab` / `remote-terminal-snapshot` (remote-terminal-tabs-v1), `create-terminal {detached:true}` (detached-terminals-v1), terminal.project/move tree-changed. A port of its 15 commits onto the tip, red tests first; the Swift half is already on feat-cmux-next. Uses S1's namespaced client ids for the tab and the detached terminal | CORE | its own red tests + T3 | S1 |
 
-Leo must review for acpmux: S6 (theme detection), S7 (acpmux started by the daemon: home, socket,
+The acpmux lane reviews: S6 (theme detection), S7 (acpmux started by the daemon: home, socket,
 lifetime, upgrade; new session-create path through the daemon; `draft_set` from a relayed client;
 the origin and rights of a daemon-relayed trusted client vs D10's Web rules).
 

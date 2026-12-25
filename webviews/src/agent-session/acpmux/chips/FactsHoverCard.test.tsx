@@ -71,3 +71,26 @@ test("a help sentence describes its control on any role", async () => {
   );
   expect(describedText(container.querySelector("button")!)).toBe("Reloads the app");
 });
+
+test("a lazily activated facts card closes on window blur and reopens cleanly on next focus", async () => {
+  const container = await render(
+    <WithFacts facts={[{ value: PATH, code: true }]}>
+      {(trigger) => (
+        <button type="button" className="project" {...trigger}>
+          payments-service
+        </button>
+      )}
+    </WithFacts>,
+  );
+  const project = container.querySelector(".project")!;
+  const view = container.ownerDocument.defaultView!;
+  const { act } = await import("react");
+  expect(container.ownerDocument.querySelector("[data-facts-card]")).toBeNull();
+  expect(await factsCardText(project)).toBe(PATH);
+  await act(async () => {
+    view.dispatchEvent(new view.Event("blur"));
+  });
+  expect(container.ownerDocument.querySelector("[data-facts-card]")).toBeNull();
+  expect(await factsCardText(project)).toBe(PATH);
+  expect(describedText(project)).toBe(PATH);
+});

@@ -364,7 +364,7 @@ impl App {
                         .and_then(|s| s.get("cwd").and_then(Value::as_str))
                         .unwrap_or("")
                         .to_owned();
-                    self.status = links::open(&target, &cwd);
+                    self.status = links::open(&self.scope, &target, &cwd);
                 }
             },
             MenuAction::Composer(op) => match op {

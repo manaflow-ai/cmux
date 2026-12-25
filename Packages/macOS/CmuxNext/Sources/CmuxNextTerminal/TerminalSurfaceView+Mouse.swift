@@ -21,18 +21,11 @@ extension TerminalSurfaceView {
 
     /// Installs or removes its own tracking area as its place says (in a window and in a layout screen, or not).
     func syncPointerTracking() {
-        let served = isServedByPanePointerArea
-        if served, trackingArea == nil { return }
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        trackingArea = nil
-        guard !served else { return }
-        let area = NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .mouseMoved, .inVisibleRect, .activeAlways, .cursorUpdate],
-            owner: self
+        keepVisibleRectTrackingArea(
+            &trackingArea,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .cursorUpdate],
+            enabled: !isServedByPanePointerArea
         )
-        addTrackingArea(area)
-        trackingArea = area
     }
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

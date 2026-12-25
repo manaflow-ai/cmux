@@ -35,7 +35,9 @@ import UIKit
     }
 
     static func waitUntil(_ done: () -> Bool) async throws {
-        for _ in 0..<600 where !done() { try await Task.sleep(for: .milliseconds(5)) }
+        // Ends as soon as it is done; the minute only stops a hang.
+        let end = ContinuousClock.now + .seconds(60)
+        while !done(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(5)) }
     }
 
     @Test func onlyAnotherAgentsLongMessageWaitsForItsLayout() {
@@ -88,6 +90,9 @@ import UIKit
         defer { window.isHidden = true }
         let steady = ChatSteadyHeights()
         steady.attach(to: list)
+        // The layout is made at utility priority: on a busy Mac it took longer than the half second a row waits,
+        // and the row was then measured on the main thread, as designed. Here the wait is what is tested.
+        steady.bodyWaitFrames = .max
         let rows = [Self.row(Self.report(bytes: 18_000), id: "u-a"), Self.row("Short note.", id: "u-b")]
         let context = ChatRowContext(store: AgentChatStore(source: SilentSource()), surface: AgentChatSurface())
         steady.width = { 390 }

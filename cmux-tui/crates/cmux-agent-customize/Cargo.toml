@@ -10,25 +10,50 @@ description = "Reads and edits what the person configured for Claude Code and Co
 [lints]
 workspace = true
 
+[features]
+# Full Claude Code / Codex config editor (MCP, hooks, settings, skills, subagents,
+# commands). Callers that only parse SKILL.md YAML frontmatter (`frontmatter::*`,
+# such as `acpmux`) can opt out of `full` to avoid pulling `cmux-config`,
+# `cmux-tui-hooks`, `cmux-tui-platform`, `cmux-process`, `toml_edit`, `serde`,
+# `serde_json`, `indexmap`, `sha2`, `anyhow`, and `libc`.
+default = ["full"]
+full = [
+    "dep:anyhow",
+    "dep:cmux-config",
+    "dep:cmux-process",
+    "dep:cmux-tui-hooks",
+    "dep:cmux-tui-platform",
+    "dep:indexmap",
+    "dep:libc",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:toml_edit",
+]
+
 [dependencies]
 # settings.json edits in place, byte for byte outside the edited value (cmux-config jsonc).
-cmux-config.workspace = true
+cmux-config = { path = "../cmux-config", default-features = false, optional = true }
 # Codex's app-server ends with the read that started it.
-cmux-process.workspace = true
+cmux-process = { workspace = true, optional = true }
 # The codex config.toml lock every cmux writer of it takes.
-cmux-tui-platform.workspace = true
+cmux-tui-platform = { path = "../cmux-tui-platform", default-features = false, features = ["codex-config-lock"], optional = true }
 # poll(2) on the app-server's stdout, so a silent Codex cannot hold a read past its deadline.
-libc.workspace = true
+libc = { workspace = true, optional = true }
 # Codex hook trust hash, state keys and cmux's own hook markers.
-cmux-tui-hooks.workspace = true
-anyhow.workspace = true
-indexmap.workspace = true
-sha2.workspace = true
-serde.workspace = true
-serde_json = { workspace = true, features = ["raw_value"] }
-toml_edit.workspace = true
+cmux-tui-hooks = { path = "../cmux-tui-hooks", default-features = false, optional = true }
+anyhow = { workspace = true, optional = true }
+indexmap = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, features = ["raw_value"], optional = true }
+toml_edit = { workspace = true, optional = true }
 # SKILL.md frontmatter is YAML (block scalars, quotes); the version cmux-host already builds.
 yaml-rust = "0.4.5"
 
 [dev-dependencies]
 tempfile = "3"
+
+[[test]]
+name = "fixture_home"
+required-features = ["full"]

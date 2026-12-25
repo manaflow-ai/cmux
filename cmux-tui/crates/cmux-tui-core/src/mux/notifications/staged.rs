@@ -248,22 +248,22 @@ impl Mux {
     /// `desktop` false records it as unread with no banner (a badge).
     pub(in crate::mux) fn stage_agent_hook_notification(
         &self,
-        notice: Option<(String, String, NotificationLevel)>,
+        notice: Option<agent_types::AgentHookNotification>,
         surface: SurfaceId,
         sequence: u64,
         desktop: bool,
     ) -> anyhow::Result<Option<StagedNotification>> {
-        let Some((title, body, level)) = notice else { return Ok(None) };
+        let Some(notice) = notice else { return Ok(None) };
         self.stage_durable_notification(
             &Actor::Daemon,
             &format!("agent-hook-notification-{sequence}"),
-            title,
+            notice.title,
             None,
-            body,
-            level,
+            notice.body,
+            notice.level,
             Some(surface),
             NotificationSource::Agent,
-            desktop,
+            desktop && notice.allow_banner,
         )
         .with_context(|| format!("agent hook notification for sequence {sequence}"))
     }

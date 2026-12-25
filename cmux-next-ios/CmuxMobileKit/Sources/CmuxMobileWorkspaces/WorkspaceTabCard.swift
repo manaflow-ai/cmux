@@ -99,15 +99,21 @@ struct WorkspaceTabCard: View {
                     .environment(\.workspaceTabCardInsets, insets)
                     .environment(\.workspaceTabCardPrefersFrame, frozenPreview)
             case .browser:
-                if let model = source.nativeBrowser(tab) {
-                    BrowserCard(model: model, insets: insets)
-                } else if let model = source.streamedBrowser(tab) {
-                    // Laid out as its page is: the card covers an opening page (`isContentReady`).
-                    StreamedBrowserCard(model: model, insets: insets)
-                } else {
-                    // The tab's model only if its page was shown: a card never makes a web view.
-                    BrowserCard(model: source.existingBrowser(tab.id), insets: insets)
+                // A card built in the grid takes its picture before a far one (+BrowserCards).
+                Group {
+                    if let model = source.nativeBrowser(tab) {
+                        BrowserCard(model: model, still: source.phoneCardStills[tab.id], insets: insets)
+                            .onAppear { source.watchPhoneCard(model, tabID: tab.id) }
+                    } else if let model = source.streamedBrowser(tab) {
+                        // Laid out as its page is: the card covers an opening page (`isContentReady`).
+                        StreamedBrowserCard(model: model, insets: insets)
+                    } else {
+                        // The tab's model only if its page was shown: a card never makes a web view.
+                        BrowserCard(model: source.existingBrowser(tab.id), still: source.phoneCardStills[tab.id], insets: insets)
+                    }
                 }
+                .onAppear { source.browserCardBuilt(tab.id, true) }
+                .onDisappear { source.browserCardBuilt(tab.id, false) }
             case .simulator:
                 if let model = source.simulator(tab) {
                     StreamedBrowserCard(model: model, placeholder: CmuxMobileDevice.symbol, fit: true)

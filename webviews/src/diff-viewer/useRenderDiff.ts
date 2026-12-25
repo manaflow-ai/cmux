@@ -27,7 +27,17 @@ import { getInitialFileTreeRowCount } from "./FilesSidebar";
 import { withoutImportOnlyHunks } from "./importHunks";
 import { markDiffAdopted, markDiffOpen } from "./openTiming";
 
+export const MAX_REGISTERED_CUSTOM_THEME_NAMES = 128;
 const registeredCustomThemeNames = new Set<string>();
+
+export function registeredCustomThemeNamesCountForTest(): number {
+  return registeredCustomThemeNames.size;
+}
+
+export function resetRegisteredCustomThemeNamesForTest(): void {
+  registeredCustomThemeNames.clear();
+}
+
 /** Errors of a repository on another machine (a Cloud workspace's): `message` is the host's reason. */
 export const MACHINE_ERROR_PREFIX = "cmux.diff.machine_";
 
@@ -38,10 +48,18 @@ export const MACHINE_ERROR_PREFIX = "cmux.diff.machine_";
  */
 export function registerDiffViewerThemes(appearance: ResolvedDiffViewerAppearance): void {
   for (const theme of [appearance.themes.light, appearance.themes.dark]) {
-    if (theme.name && !registeredCustomThemeNames.has(theme.name)) {
-      registerCustomTheme(theme.name, () => Promise.resolve(shikiThemeFromGhostty(theme, appearance)));
+    if (!theme.name) continue;
+    if (registeredCustomThemeNames.has(theme.name)) {
+      registeredCustomThemeNames.delete(theme.name);
       registeredCustomThemeNames.add(theme.name);
+      continue;
     }
+    if (registeredCustomThemeNames.size >= MAX_REGISTERED_CUSTOM_THEME_NAMES) {
+      const oldest = registeredCustomThemeNames.keys().next().value;
+      if (oldest !== undefined) registeredCustomThemeNames.delete(oldest);
+    }
+    registerCustomTheme(theme.name, () => Promise.resolve(shikiThemeFromGhostty(theme, appearance)));
+    registeredCustomThemeNames.add(theme.name);
   }
 }
 /// Re-detects every file's language when the host installs new user languages or overrides.

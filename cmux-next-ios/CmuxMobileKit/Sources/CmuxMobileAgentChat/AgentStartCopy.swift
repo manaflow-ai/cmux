@@ -30,8 +30,8 @@ public enum AgentStartCopy {
     /// The Mac's own question before a chat starts in the home folder itself.
     public static var homeTitle: String { String(localized: "mobile.agentChat.start.homeTitle", bundle: .module) }
     public static var homeBody: String { String(localized: "mobile.agentChat.start.homeBody", bundle: .module) }
-    /// The iPhone's own question before a chat starts in a user's home folder (New Task, New Agent
-    /// Chat With…), its path under it: "this home folder", since the phone can't tell whose it is.
+    /// The iPhone's own question before a chat starts in a user's home folder (New Task, a started
+    /// chat's pick of another agent), its path under it: "this home folder", since the phone can't tell whose it is.
     public static var homeFolderTitle: String { String(localized: "mobile.agentChat.start.homeFolderTitle", bundle: .module) }
     public static var useHome: String { String(localized: "mobile.agentChat.start.useHome", bundle: .module) }
     public static var dontStart: String { String(localized: "mobile.agentChat.start.dontStart", bundle: .module) }

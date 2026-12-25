@@ -13,11 +13,72 @@ struct QuietHandoffHoldLimitTests {
         static let command = "test-unanswered"
     }
 
-    @Test func aSettingsWriteIsNotHeldBehindARequestThatNeverEnds() async throws {
-        let connection = DaemonConnection(
+    private static func makeConnection() -> DaemonConnection {
+        DaemonConnection(
             endpoint: DaemonEndpoint(socketPath: "/tmp/cmux-quiet-hold-\(UUID().uuidString).sock",
                                      bridge: DaemonBridge.fakePython(["-c", Self.script])),
             configuration: .init(requiredCapabilities: [], terminalEnvironment: nil))
+    }
+
+    @Test func syncReadsTheSubscribedTransportWhileAnUpdateHandoffIsSuspended() async throws {
+        let connection = Self.makeConnection()
+        try await connection.start()
+        let expected = await connection.eventSequence()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let entered = HandoffRan()
+        let handoff = Task {
+            await connection.quietHandoff {
+                await entered.mark()
+                for await _ in gate { break }
+                return false
+            }
+        }
+        #expect(await Self.eventually { await entered.value })
+        let answered = HandoffRan()
+        let barrier = Task {
+            let sequence = try await connection.syncBarrierSequence()
+            await answered.mark()
+            return sequence
+        }
+        let beforeRelease = await Self.eventually { await answered.value }
+        release.finish()
+        _ = await handoff.value
+        #expect(beforeRelease, "sync queued behind the updater's unresolved handoff")
+        #expect(try await barrier.value == expected)
+        #expect(expected != nil)
+        await connection.close()
+    }
+
+    @Test func aStaleGenerationCannotHoldTheSuccessorsConnection() async throws {
+        let connection = Self.makeConnection()
+        var old = try await connection.start()
+        old.generation = "prior-boot"
+        let launcher = DaemonLauncher(configuration: .init(binary: URL(fileURLWithPath: "/unused"),
+                                                          session: old.session, binaryIsBundled: true), environment: { [:] })
+        #expect(await launcher.handOffForUpdate(identity: old, using: connection) == false)
+        #expect(launcher.handoff.exiting == nil)
+        #expect(await connection.handoffHold == nil)
+        #expect(try await connection.syncBarrierSequence() != nil)
+        await connection.close()
+    }
+
+    @Test func aSecondCopyCannotReplaceTheRunningDaemon() async throws {
+        let connection = Self.makeConnection()
+        let owner = try await connection.start()
+        var configuration = DaemonLauncher.Configuration(binary: URL(fileURLWithPath: "/unused"),
+                                                         session: owner.session, binaryIsBundled: true)
+        configuration.attachOnly = true
+        let launcher = DaemonLauncher(configuration: configuration, environment: { [:] })
+        #expect(!launcher.handoff.reserve(bundled: "other-build"))
+        #expect(await launcher.handOffForUpdate(identity: owner, using: connection) == false)
+        await #expect(throws: DaemonLauncher.ReplaceRefusal.self) { try await launcher.replaceUnresponsive() }
+        #expect(launcher.handoff.exiting == nil)
+        #expect(try await connection.syncBarrierSequence() != nil)
+        await connection.close()
+    }
+
+    @Test func aSettingsWriteIsNotHeldBehindARequestThatNeverEnds() async throws {
+        let connection = Self.makeConnection()
         try await connection.start()
         defer { Task { await connection.close() } }
 

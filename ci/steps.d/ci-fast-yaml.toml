@@ -1,8 +1,0 @@
-[step.ci-fast-yaml]
-job = "linux"
-tier = "push"
-timeout = 60
-title = "Fast YAML CSafeLoader sitecustomize"
-about = "ci/fast_yaml/sitecustomize.py upgrades yaml.safe_load to CSafeLoader, preserves SafeLoader subclasses, chains sitecustomize, and is wired by ci/run"
-inputs = ["ci/run", "ci/fast_yaml/**", "tests/test_ci_fast_yaml.py", "ci/steps.d/ci-fast-yaml.toml"]
-run = "python3 -m unittest tests/test_ci_fast_yaml.py"

@@ -358,6 +358,21 @@ impl HolderSink {
         self.state.lock().recover_poison().handed_shell_state.take()
     }
 
+    /// A new shell's seed (the old screen it replaces) followed by a CAN, so
+    /// the shell's first live byte never finishes a sequence the seed left
+    /// open: a query cut at the seed's end (`ESC [` then a live `c`) would
+    /// otherwise be completed, and answered, as live output
+    /// (https://github.com/manaflow-ai/cmux/issues/86067).
+    pub(crate) fn seed(&self, seed: &[u8]) {
+        if seed.is_empty() {
+            return;
+        }
+        let mut seeded = Vec::with_capacity(seed.len() + 1);
+        seeded.extend_from_slice(seed);
+        seeded.push(CANCEL);
+        self.prepend(&seeded);
+    }
+
     pub(crate) fn prepend(&self, seed: &[u8]) {
         if seed.is_empty() {
             return;

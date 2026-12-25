@@ -41,7 +41,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Value, json};
 
-use crate::session::{mint_session, redact, valid_machine};
+use crate::session::{mint_session_with_diagnostics, redact, valid_machine};
 use cmux_cloud_client::machine::Scope;
 use direct::{Direct, Grant};
 use session::{Cache, Entry, Use};
@@ -104,6 +104,9 @@ pub struct Request {
     /// machine's own refusal, never its own timeout.
     #[serde(default)]
     pub answer_within_ms: Option<u64>,
+    /// Debug-only Cloud VM backend cohort override (`"v1"` or `"v3"`). Unrecognized values fail closed.
+    #[serde(default)]
+    pub cloud_backend: Option<String>,
 }
 
 impl Request {
@@ -152,6 +155,8 @@ pub struct Answer {
     pub code: Option<String>,
     /// Verified bytes or a complete JSON body, kept off the heap.
     pub file: Option<Spool>,
+    /// Server-reported Cloud backend resolution header, if present on the HTTP response.
+    pub backend_diagnostics: Option<crate::CloudBackendDiagnostics>,
 }
 
 #[derive(Debug)]
@@ -295,7 +300,7 @@ fn storage_error(error: std::io::Error) -> Direct {
 
 impl Answer {
     pub fn ok(body: Value) -> Self {
-        Answer { status: 200, body, code: None, file: None }
+        Answer { status: 200, body, code: None, file: None, backend_diagnostics: None }
     }
 
     /// A refusal in the cmux API's shape: `{ok: false, error: {code, message}}` with the code in the header.
@@ -306,7 +311,7 @@ impl Answer {
 
     pub fn error(status: u16, code: &str, message: &str) -> Self {
         let body = json!({ "ok": false, "error": { "code": code, "message": message } });
-        Answer { status, body, code: Some(code.to_owned()), file: None }
+        Answer { status, body, code: Some(code.to_owned()), file: None, backend_diagnostics: None }
     }
 }
 
@@ -459,6 +464,11 @@ async fn resume(
     if let Some(team) = &request.team {
         builder = builder.header(crate::session::TEAM_HEADER, team);
     }
+    if let Some(backend) =
+        crate::effective_cloud_backend(request.cloud_backend.as_deref(), &request.api, "machine.io")
+    {
+        builder = builder.header(crate::CLOUD_BACKEND_REQUEST_HEADER, backend);
+    }
     match builder.send().await {
         Ok(r) if r.status().is_success() => Ok(()),
         Ok(r) => Err(format!("the resume was refused (HTTP {})", r.status().as_u16())),
@@ -535,27 +545,39 @@ async fn perform_once(
     if request.route == RouteChoice::Proxy || !request.direct_ready() {
         return (Route::Proxy, proxy::run(client, request).await);
     }
+    let cloud_backend = crate::effective_cloud_backend(
+        request.cloud_backend.as_deref(),
+        &request.api,
+        "machine.io",
+    );
     let cache = Cache::new(
         request.cache_dir.as_deref(),
         &request.api,
         request.team.as_deref(),
         &request.machine,
         &request.credential,
+        cloud_backend,
     );
     let mut fresh = false;
-    let grant = match session::decide(cache.load().as_ref(), now()) {
-        Use::Direct(grant) => grant,
+    let (grant, mut mint_diagnostics) = match session::decide(cache.load().as_ref(), now()) {
+        Use::Direct(grant, diag) => (grant, diag),
         Use::Proxy => return (Route::Proxy, proxy::run(client, request).await),
         Use::Mint => match mint(client, request, &cache, &now).await {
-            Some(grant) => {
+            Some((grant, diag)) => {
                 fresh = true;
-                grant
+                (grant, diag)
             }
             None => return (Route::Proxy, proxy::run(client, request).await),
         },
     };
+    let with_diag = |mut answer: Answer, diag: Option<crate::CloudBackendDiagnostics>| {
+        if answer.backend_diagnostics.is_none() {
+            answer.backend_diagnostics = diag;
+        }
+        answer
+    };
     match direct::run(client, &grant, request).await {
-        Direct::Done(answer) => return (Route::Direct, answer),
+        Direct::Done(answer) => return (Route::Direct, with_diag(answer, mint_diagnostics)),
         Direct::Fallback => {}
         Direct::Auth => {
             cache.clear();
@@ -564,11 +586,16 @@ async fn perform_once(
             // work now; take the proxy for a while.
             let retry = if fresh { None } else { mint(client, request, &cache, &now).await };
             match retry {
-                Some(grant) => match direct::run(client, &grant, request).await {
-                    Direct::Done(answer) => return (Route::Direct, answer),
-                    Direct::Fallback => {}
-                    Direct::Auth => hold(&cache, &now, 503),
-                },
+                Some((grant, diag)) => {
+                    mint_diagnostics = diag;
+                    match direct::run(client, &grant, request).await {
+                        Direct::Done(answer) => {
+                            return (Route::Direct, with_diag(answer, mint_diagnostics));
+                        }
+                        Direct::Fallback => {}
+                        Direct::Auth => hold(&cache, &now, 503),
+                    }
+                }
                 None if fresh => hold(&cache, &now, 503),
                 None => {}
             }
@@ -590,16 +617,26 @@ async fn mint(
     request: &Request,
     cache: &Cache,
     now: &impl Fn() -> u64,
-) -> Option<Grant> {
+) -> Option<(Grant, Option<crate::CloudBackendDiagnostics>)> {
     // `direct_ready` checked the origin and the machine id, so the handle is made; a request
     // that still has neither goes to the proxy like any refused mint.
     let scope = Scope::new(&request.api, request.team.as_deref()).ok()?;
     let machine = scope.machine(&request.machine).ok()?;
-    let minted =
-        mint_session(client, &scope, &request.credential, &machine, Some(session::TTL_SECONDS))
-            .await;
+    let minted = mint_session_with_diagnostics(
+        client,
+        &scope,
+        &request.credential,
+        &machine,
+        Some(session::TTL_SECONDS),
+        crate::effective_cloud_backend(
+            request.cloud_backend.as_deref(),
+            &request.api,
+            "machine.io",
+        ),
+    )
+    .await;
     match minted {
-        Ok(s) => {
+        Ok((s, diagnostics)) => {
             let grant = Grant {
                 vm_id: s.vm_id,
                 linux_user: s.linux_user,
@@ -607,8 +644,15 @@ async fn mint(
                 api_base_url: s.api_base_url,
             };
             let use_until_ms = session::use_until(s.expires_at, now());
-            cache.store(&Entry::Session { grant: grant.clone(), use_until_ms }, now());
-            Some(grant)
+            cache.store(
+                &Entry::Session {
+                    grant: grant.clone(),
+                    use_until_ms,
+                    backend_diagnostics: diagnostics.clone(),
+                },
+                now(),
+            );
+            Some((grant, diagnostics))
         }
         Err(refusal) => {
             hold(cache, now, refusal.status);

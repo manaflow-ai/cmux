@@ -25,8 +25,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
+import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 SOURCES = "Packages/macOS/CmuxNext/Sources"
@@ -51,17 +54,81 @@ def code(text: str) -> str:
     return TOKENS.sub(lambda m: m.group(0) if m.group(0).startswith('"') else "", text)
 
 
+_SKIP_DIRS = frozenset({
+    "Test", "Tests", "test", "tests", "UITests", "fixtures", "benches", "bench",
+    "gallery", "vendor", "Vendor", "third_party", "generated", "Generated",
+})
+_REQUEST_NEEDLES_B = (
+    b"URLRequest", b"webSocketTask", b"URLSessionWebSocketTask",
+    b".data", b".upload", b".download", b".bytes",
+)
+_CLOUD_NEEDLES_B = (
+    b"CloudConfiguration", b"CloudAuth", b"CloudAccessToken", b"CloudAPIClient",
+    b"CloudOwnerAPIClient", b"cloudAPIBase", b"apiBaseURL", b"cloudBaseURL",
+    b"cmux.dev", b"cloud-api",
+)
+_SOURCES_LEN = len(SOURCES)
+
+
+def _scan_swift_cloud_chunk(chunk: list[tuple[str, str]]) -> list[dict]:
+    found: list[dict] = []
+    for full, rel in chunk:
+        with open(full, "rb") as handle:
+            raw = handle.read()
+        # Only block comments (`/*...*/`) can splice two separate tokens when removed by `code()`.
+        if b"/*" not in raw:
+            if not any(tok in raw for tok in _REQUEST_NEEDLES_B):
+                continue
+            if "Cloud" not in rel[_SOURCES_LEN:] and not any(tok in raw for tok in _CLOUD_NEEDLES_B):
+                continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        cleaned = code(text)
+        sites = len(REQUEST.findall(cleaned))
+        if sites and ("Cloud" in rel[_SOURCES_LEN:] or CLOUD.search(cleaned)):
+            found.append({"path": rel, "sites": sites, "bytes": len(raw)})
+    return found
+
+
 def count(root: Path) -> dict:
-    files = []
     base = root / SOURCES
-    for path in sorted(base.rglob("*.swift")):
-        rel = path.relative_to(root).as_posix()
-        if SKIP.search(rel[len(SOURCES) + 1:]) or rel in NOT_CLOUD:
-            continue
-        text = code(path.read_text(encoding="utf-8", errors="replace"))
-        sites = len(REQUEST.findall(text))
-        if sites and ("Cloud" in rel[len(SOURCES):] or CLOUD.search(text)):
-            files.append({"path": rel, "sites": sites, "bytes": path.stat().st_size})
+    work: list[tuple[str, str]] = []
+    if base.is_dir():
+        root_str = str(root)
+        root_prefix = root_str.rstrip(os.sep) + os.sep
+        prefix_len = len(root_prefix)
+        for dirpath, dirnames, filenames in os.walk(str(base)):
+            dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
+            for name in filenames:
+                if not name.endswith(".swift") or name.endswith("+Generated.swift"):
+                    continue
+                full = os.path.join(dirpath, name)
+                rel = full[prefix_len:] if full.startswith(root_prefix) else os.path.relpath(full, root_str)
+                if os.sep != "/":
+                    rel = rel.replace(os.sep, "/")
+                if rel in NOT_CLOUD or SKIP.search(rel[_SOURCES_LEN + 1:]):
+                    continue
+                work.append((full, rel))
+    files: list[dict] = []
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(work) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_swift_cloud_chunk", None) is _scan_swift_cloud_chunk
+    ):
+        chunk_size = max(64, (len(work) + workers * 4 - 1) // (workers * 4))
+        chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+        try:
+            ctx = multiprocessing.get_context("fork")
+            with ctx.Pool(processes=workers) as pool:
+                for part in pool.map(_scan_swift_cloud_chunk, chunks):
+                    files.extend(part)
+        except (OSError, ValueError):
+            files = _scan_swift_cloud_chunk(work)
+    else:
+        files = _scan_swift_cloud_chunk(work)
     files.sort(key=lambda f: (-f["bytes"], f["path"]))
     return {"method": "swift-cloud-http", "method_version": METHOD_VERSION, "http_files": len(files),
             "http_sites": sum(f["sites"] for f in files), "http_bytes": sum(f["bytes"] for f in files),

@@ -1,3 +1,5 @@
+#![cfg_attr(not(feature = "workspace"), allow(dead_code))]
+
 use std::fmt;
 
 use base64::Engine;

@@ -4,6 +4,7 @@
 // Sign In opens the service's own sign-in page in a cmux tab and waits for the person; Remove asks
 // once more, then forgets the server and its sign-in for every agent. The list is read when the
 // page shows; nothing changes without a click.
+import { startVisibleInterval } from "../../../ui/visibleInterval";
 import { useCallback, useEffect, useId, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { useCardMemory, useStore } from "../context";
@@ -147,8 +148,7 @@ export function McpServersCard() {
   const waiting = state?.servers.some((row) => row.signingIn) ?? false;
   useEffect(() => {
     if (!waiting) return;
-    const timer = setInterval(() => void store.mcpServersState().then(setState), SIGN_IN_POLL_MS);
-    return () => clearInterval(timer);
+    return startVisibleInterval(() => void store.mcpServersState().then(setState), SIGN_IN_POLL_MS);
   }, [waiting, store, setState]);
   const run = useCallback(
     (name: string, action: "signin" | "remove") => {

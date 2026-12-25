@@ -30,14 +30,19 @@ final class TabZoomFrameTimeUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
         app.launch()
 
-        let escape = app.buttons["terminal.key.escape"]
-        XCTAssertTrue(escape.waitForExistence(timeout: 30), "the terminal's key row\n\(app.debugDescription)")
+        // Tab is in the default key row (Escape left it with Customize Keys).
+        let keyRow = app.buttons["terminal.key.tab"]
+        XCTAssertTrue(keyRow.waitForExistence(timeout: 30), "the terminal's key row\n\(app.debugDescription)")
         let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 15), "the tabs button\n\(app.debugDescription)")
         let screen = app.windows.firstMatch.frame
         func done() -> XCUIElement? {
             app.buttons.matching(NSPredicate(format: "label == 'Done'")).allElementsBoundByIndex.first { e in
-                e.exists && e.isHittable && e.frame.minY > screen.height * 0.8
+                // By its frame, not `isHittable`: asked in mid-zoom, that threw "Failed to determine
+                // hittability ... Activation point invalid" and failed the test.
+                guard e.exists else { return false }
+                let frame = e.frame
+                return !frame.isEmpty && frame.minY > screen.height * 0.8 && screen.intersects(frame)
             }
         }
         // A quiet second after launch, so the first zoom is not measured against launch work.
@@ -59,7 +64,7 @@ final class TabZoomFrameTimeUITests: XCTestCase {
             let frame = bar.frame
             app.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: frame.maxX - 24, dy: frame.midY)).tap()
-            XCTAssertTrue(tabs.waitForExistence(timeout: 10) && escape.waitForExistence(timeout: 10),
+            XCTAssertTrue(tabs.waitForExistence(timeout: 10) && keyRow.waitForExistence(timeout: 10),
                           "back on the terminal page, cycle \(cycle)\n\(app.debugDescription)")
             RunLoop.current.run(until: Date().addingTimeInterval(0.8))
         }
@@ -91,6 +96,72 @@ final class TabZoomFrameTimeUITests: XCTestCase {
             summary.lifetime = .keepAlways
             add(summary)
         }
+    }
+
+    /// A card of another tab opened from the grid (2026-12-14): the tapped tab's live page was
+    /// built, and the page before it taken down, in the tap's frame, and the zoom's first frame
+    /// came 160 to 730 ms after the tap. The card zooms as its picture now and the pages swap when
+    /// it lands: the page that lands is the live one (its own controls answer), in both directions,
+    /// and each card tap's frame times are printed (`TABZOOM_CARD`) and attached.
+    @MainActor
+    func testCardTapLandsOnTheLivePage() throws {
+        if let old = Self.logFile() { try? FileManager.default.removeItem(at: old) }
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_TABS_FRAME_LOG"] = "1"
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
+        app.launch()
+
+        // Tab is in the default key row (Escape left it with Customize Keys).
+        let keyRow = app.buttons["terminal.key.tab"]
+        XCTAssertTrue(keyRow.waitForExistence(timeout: 30), "the terminal's key row\n\(app.debugDescription)")
+        let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
+        XCTAssertTrue(tabs.waitForExistence(timeout: 15), "the tabs button\n\(app.debugDescription)")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        // The terminal's page is the one on screen when its key row is: a neighbouring page stays
+        // in the accessibility tree one page width to the side. (Not `isHittable`: the row's last
+        // key sits under the row's trailing fade and is never hittable.)
+        let screen = app.windows.firstMatch.frame
+        func terminalOnScreen() -> Bool { keyRow.exists && screen.contains(keyRow.frame) }
+
+        /// Opens the grid and taps the first card on screen that `wanted` accepts.
+        func open(_ wanted: (String) -> Bool, _ what: String) {
+            tabs.tap()
+            let cards = app.buttons.matching(NSPredicate(format: "label ENDSWITH ', tab'"))
+            XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 10), "the grid's cards\n\(app.debugDescription)")
+            RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+            guard let card = cards.allElementsBoundByIndex.first(where: { $0.isHittable && wanted($0.label) }) else {
+                return XCTFail("\(what)\n\(app.debugDescription)")
+            }
+            // The card's upper half: clear of the bottom bar.
+            card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+            RunLoop.current.run(until: Date().addingTimeInterval(1.6))
+        }
+
+        for cycle in 0 ..< 3 {
+            open({ !$0.hasPrefix("zsh") }, "a card of another tab, cycle \(cycle)")
+            XCTAssertTrue(tabs.waitForExistence(timeout: 10), "a page after the card tap, cycle \(cycle)\n\(app.debugDescription)")
+            XCTAssertFalse(terminalOnScreen(), "the terminal's page was left, cycle \(cycle)\n\(app.debugDescription)")
+            open({ $0.hasPrefix("zsh") }, "the terminal's card, cycle \(cycle)")
+            XCTAssertTrue(keyRow.waitForExistence(timeout: 10) && terminalOnScreen(),
+                          "the terminal's live page landed, cycle \(cycle)\n\(app.debugDescription)")
+        }
+
+        guard let file = Self.logFile(), let text = try? String(contentsOf: file, encoding: .utf8) else {
+            return XCTFail("the app's Documents/tabs-zoom-frames.jsonl (CMUX_TABS_FRAME_LOG=1, a DEBUG build)")
+        }
+        let rows = text.split(separator: "\n").compactMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
+        let taps = rows.filter { ($0["toOverview"] as? Bool) == false }
+        XCTAssertGreaterThanOrEqual(taps.count, 6, "one log row per card tap\n\(text)")
+        func doubles(_ key: String) -> [Double] { taps.compactMap { ($0[key] as? NSNumber)?.doubleValue } }
+        let line = String(format: "TABZOOM_CARD zooms=%d start_ms_max=%.1f start_ms_min=%.1f motion_over_16_7ms=%d motion_worst_ms=%.1f",
+                          taps.count, doubles("startMs").max() ?? 0, doubles("startMs").min() ?? 0,
+                          taps.compactMap { ($0["motionOver16ms"] as? NSNumber)?.intValue }.reduce(0, +), doubles("motionWorstMs").max() ?? 0)
+        print(line)
+        let summary = XCTAttachment(string: line + "\n" + text)
+        summary.name = "tabzoom-card-taps"
+        summary.lifetime = .keepAlways
+        add(summary)
     }
 
     /// The composer focused and the keyboard up. The page bar sits under the

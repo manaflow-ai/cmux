@@ -233,9 +233,27 @@ export function FindPill(props: FindPillProps) {
       props.onClose();
     }
   };
-  const rootClass = ["find-pill", "ui-glass", replace?.open ? "find-pill--replace" : "", props.className ?? ""]
+  const hasTerminalToggles =
+    toggles &&
+    ((labels.wholeWord !== undefined && props.onWholeWordChange !== undefined) ||
+      (labels.regex !== undefined && props.onRegexChange !== undefined));
+  const widthClass = hasTerminalToggles ? "find-pill--terminal" : toggles || replace ? "find-pill--toggles" : "";
+  const rootClass = [
+    "find-pill",
+    "ui-glass",
+    widthClass,
+    replace?.open ? "find-pill--replace" : "",
+    props.className ?? "",
+  ]
     .filter(Boolean)
     .join(" ");
+  const onRootKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      props.onClose();
+    }
+  };
   return (
     <search
       id={ids?.root}
@@ -244,6 +262,7 @@ export function FindPill(props: FindPillProps) {
       data-host-glass={props.hostGlass ? "popover" : undefined}
       data-host-glass-role={props.hostGlass ? "toast" : undefined}
       data-host-glass-cover={props.hostGlass ? "" : undefined}
+      onKeyDown={onRootKeyDown}
     >
       {replace ? (
         <>

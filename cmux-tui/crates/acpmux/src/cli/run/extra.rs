@@ -4,13 +4,7 @@ use super::*;
 use crate::placement::reach;
 use anyhow::Context;
 
-fn peer_add_params(name: &str, url: &str, token: Option<&str>) -> Value {
-    let mut params = json!({"name": name, "url": url, "wait": false});
-    if let Some(token) = token {
-        cmux_json::JsonSet::set(&mut params, "token", json!(token));
-    }
-    params
-}
+use super::super::command_host::peer_add_params;
 
 /// Whether `session resume` moves the chat `info` (`MUX_INFO`) before resuming it: this machine is
 /// one a person works at (`placement::interactive`) and the chat is stopped here (no agent runs:
@@ -1662,12 +1656,12 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::Host(cmd) => {
             let client = connect(true).await?;
             let v = match cmd {
-                PeerCmd::Add { name, url, token } => {
+                PeerCmd::Add { name, url, token, vm_boundary } => {
                     let url = url.unwrap_or_else(|| format!("ssh://{name}"));
                     let has_token = token.is_some();
                     // Save and start reconnecting without waiting for ssh's
                     // connect timeout. `host ls` reports the probe result.
-                    let p = peer_add_params(&name, &url, token.as_deref());
+                    let p = peer_add_params(&name, &url, token.as_deref(), vm_boundary);
                     let reply = client.request("_acpmux/peer_add", p).await?;
                     let connected = reply
                         .get("peers")
@@ -1939,36 +1933,34 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 print_json(&v);
                 return Ok(());
             }
+            let default_machine = v.get("defaultMachine").and_then(Value::as_str);
             let peers = v.get("peers").and_then(Value::as_array).cloned().unwrap_or_default();
             if peers.is_empty() {
                 println!("no peers (add one: acpmux machine add HOST)");
             }
             for p in peers {
+                let name = p.get("name").and_then(Value::as_str).unwrap_or("");
                 let state = crate::peer_link::state_label(&p, crate::store::now_ms());
                 let build = p.get("remoteBuild").and_then(Value::as_str).unwrap_or("");
                 println!(
-                    "{:<16} {:<10} {:>3} sessions  {}  {:<24} {}{}{}{}{}",
-                    p.get("name").and_then(Value::as_str).unwrap_or(""),
+                    "{:<16} {:<10} {:>3} sessions  {}  {:<24} {}{}{}{}{}{}",
+                    name,
                     state,
                     p.get("sessions").and_then(Value::as_u64).unwrap_or(0),
                     crate::cli::peer_status::resources(&p),
                     p.get("url").and_then(Value::as_str).unwrap_or(""),
                     if build.is_empty() { String::new() } else { format!("build {build}") },
-                    crate::cli::peer_status::outdated_hint(
-                        p.get("name").and_then(Value::as_str).unwrap_or(""),
-                        &p,
-                    )
-                    .unwrap_or_default(),
+                    crate::cli::peer_status::outdated_hint(name, &p).unwrap_or_default(),
                     p.get("error")
                         .and_then(Value::as_str)
                         .map(|e| format!("  ({e})"))
                         .unwrap_or_default(),
                     crate::fleet_elastic::suffix(&p),
-                    // A user or port: another account's or another daemon on that machine.
                     p.get("canonicalEndpoint")
                         .and_then(Value::as_str)
                         .map(|c| format!("  (not the canonical endpoint {c})"))
                         .unwrap_or_default(),
+                    crate::cli::place::default_peer_tag(default_machine, name),
                 );
                 reach::passed_over_line(&p).inspect(|l| println!("{l}"));
             }

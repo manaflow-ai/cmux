@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 import Foundation
 
 /// The sidebar's tree edits: the structural ones are the shared Rust rules

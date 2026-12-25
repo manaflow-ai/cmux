@@ -14,6 +14,7 @@
 //   to its output drawn as Markdown, never raw JSON (`outputMarkdown`).
 // An agent names its model only where it is not the workflow's. A running agent is a spinner, never
 // a pulsing dot.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { Fragment, useId, useLayoutEffect, useRef, useState } from "react";
 import { compactTokens } from "../conversation/compactionNoteModel";
 import { Spinner } from "../conversation/icons";
@@ -174,7 +175,12 @@ function WorkflowTask({
       : stateWord(t, workflow.state);
   const meta: CountPart[] = running
     ? [...countLine(t, counts), ...tokens, ...model]
-    : [...(status ? [status] : []), t("subagents.pill", { n: counts.total }), ...tokens, ...model];
+    : [
+        ...(status ? [status] : []),
+        ...(counts.total > 0 ? [t("subagents.pill", { n: counts.total })] : []),
+        ...tokens,
+        ...model,
+      ];
   const phases = workflow.phases;
   const { finished } = splitAgents(workflow.agents);
   const own = commands?.byWorkflow.get(workflow.id) ?? NO_COMMANDS;
@@ -192,6 +198,14 @@ function WorkflowTask({
         </p>
       )}
       {workflow.description && <p className="acpmux-workflow-task__description">{workflow.description}</p>}
+      {workflow.agents.length === 0 &&
+        workflow.phases.length === 0 &&
+        workflow.state !== "running" &&
+        (workflow.state === "failed" ? (workflow.error ?? workflow.lastMessage) : workflow.lastMessage) && (
+          <p className="acpmux-workflow-task__description">
+            {workflow.state === "failed" ? (workflow.error ?? workflow.lastMessage) : workflow.lastMessage}
+          </p>
+        )}
       {phases.length > 0 && (
         <ul className="acpmux-session-info-list acpmux-workflow-task__phases">
           {phases.map((phase) => (
@@ -571,11 +585,8 @@ function OutputPreview({ text }: { text: string }) {
     if (!node || open) return;
     const measure = () => setLong(node.scrollHeight - node.clientHeight > 1);
     measure();
-    if (typeof ResizeObserver !== "function") return;
-    // Stops with the effect: the cleanup disconnects it when the text changes, it opens or unmounts.
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
+    // Stops with the effect: the cleanup unsubscribes when the text changes, it opens or unmounts.
+    return observeElementResize(node, measure);
   }, [text, open]);
   return (
     <>

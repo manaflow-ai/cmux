@@ -232,6 +232,7 @@ final class DockEmptyButton: NSButton {
     var fill: NSColor = .clear { didSet { redraw() } }
     var hover: NSColor = .clear { didSet { redraw() } }
     private var hovered = false { didSet { redraw() } }
+    private var tracking: NSTrackingArea?
 
     override var intrinsicContentSize: NSSize {
         let size = super.intrinsicContentSize
@@ -240,8 +241,7 @@ final class DockEmptyButton: NSButton {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeInKeyWindow])
     }
 
     override func mouseEntered(with event: NSEvent) { hovered = true }

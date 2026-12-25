@@ -480,5 +480,60 @@ class GateLayerTests(unittest.TestCase):
         self.assertEqual(self.drift(head), [])
 
 
+class Wave10ScandirAndPoolTests(unittest.TestCase):
+    @staticmethod
+    def _load_mod():
+        import importlib.util
+
+        script = Path(__file__).resolve().parents[1] / "ffi_caller_ratchet.py"
+        spec = importlib.util.spec_from_file_location("wave10_ffi_mod", script)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod, script
+
+    def test_python39_ast_and_managed_fork_pool_lifecycle(self) -> None:
+        import ast
+        from unittest import mock
+
+        mod, script = self._load_mod()
+        ast.parse(script.read_text(encoding="utf-8"), str(script), feature_version=(3, 9))
+
+        fake_ok = mock.MagicMock()
+        fake_ctx = mock.MagicMock()
+        fake_ctx.Pool.return_value = fake_ok
+        with mock.patch.object(mod.multiprocessing, "get_context", return_value=fake_ctx):
+            with mod._managed_fork_pool(2) as pool:
+                self.assertIs(pool, fake_ok)
+        fake_ok.close.assert_called_once()
+        fake_ok.terminate.assert_not_called()
+        fake_ok.join.assert_called_once()
+
+        fake_err = mock.MagicMock()
+        fake_ctx.Pool.return_value = fake_err
+        with mock.patch.object(mod.multiprocessing, "get_context", return_value=fake_ctx):
+            with self.assertRaises(KeyboardInterrupt):
+                with mod._managed_fork_pool(2) as pool:
+                    self.assertIs(pool, fake_err)
+                    raise KeyboardInterrupt("stop")
+        fake_err.terminate.assert_called_once()
+        fake_err.close.assert_not_called()
+        fake_err.join.assert_called_once()
+
+    def test_swift_callers_skips_symlinked_dir_matching_swift_ext(self) -> None:
+        mod, _ = self._load_mod()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = root / "Packages/macOS/App/Sources/App"
+            ext = root / "ext_dir"
+            src.mkdir(parents=True)
+            ext.mkdir()
+            (ext / "Hidden.swift").write_text("let _ = cmux_hidden_fn()\n", encoding="utf-8")
+            (src / "Linked.swift").symlink_to(ext)
+            (src / "Real.swift").write_text("let _ = cmux_real_fn()\n", encoding="utf-8")
+            found = mod.swift_callers(mod.Tree(root, None), {"cmux_hidden_fn", "cmux_real_fn"})
+            self.assertEqual(found, {"cmux_real_fn"})
+
+
 if __name__ == "__main__":
     unittest.main()

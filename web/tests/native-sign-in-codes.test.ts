@@ -153,7 +153,7 @@ describe("POST /api/native/token", () => {
     expect(response.headers.get("location")).toBeNull();
     expect(await response.json()).toEqual({ refresh_token: "fresh-refresh", access_token: "fresh-access" });
     expect(getUserById).toHaveBeenCalledWith("u1");
-    expect(createSession).toHaveBeenCalledWith({ expiresInMillis: 30 * 24 * 60 * 60 * 1000 });
+    expect(createSession).toHaveBeenCalledWith({ expiresInMillis: 365 * 24 * 60 * 60 * 1000 });
     expect(store.rows.size).toBe(0);
   });
 

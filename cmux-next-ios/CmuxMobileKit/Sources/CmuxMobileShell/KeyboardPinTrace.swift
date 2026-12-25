@@ -38,6 +38,49 @@ final class KeyboardPinTrace: NSObject {
         shared.write(String(format: "t=%.4f demo=%@", CACurrentMediaTime() - shared.start, label))
     }
 
+    /// The navigation screen whose composer field last held the keyboard (`composerPageReading`).
+    private weak var composerPage: UIViewController?
+
+    /// ComposerBackSwipeUITests: the screen whose composer last held the keyboard, as drawn, while it
+    /// is in the window, even once its field lets the keyboard go: `cpx=<its x> cpw=<its width>
+    /// cpop=<0 no transition, 1 one, 2 an interactive one> cfn=<its composer fields drawn on screen>
+    /// cf=<the first one's frame>` (`cpx=-` without one). A back swipe slides the screen; its
+    /// composer moves with it, by the same x and at the same y.
+    private func composerPageReading(in window: UIWindow) -> String {
+        guard let page = composerPage, let view = page.viewIfLoaded, view.window === window else { return "cpx=-" }
+        let drawn = MobileKeyboardProbe().onScreen(view, in: window)
+        let coordinator = page.navigationController?.transitionCoordinator
+        let fields = Self.drawnComposerFields(under: view, in: window)
+        let first = fields.first.map { String(format: "%.2f,%.2f,%.2f,%.2f", $0.minX, $0.minY, $0.width, $0.height) } ?? "-"
+        return String(format: "cpx=%.2f cpw=%.1f cpop=%d cfn=%d cf=%@", drawn.minX, drawn.width,
+                      coordinator == nil ? 0 : (coordinator?.isInteractive == true ? 2 : 1), fields.count, first)
+    }
+
+    /// The navigation controller's screen `view` is on.
+    static func navigationPage(of view: UIView) -> UIViewController? {
+        var responder: UIResponder? = view
+        while let current = responder {
+            if let controller = current as? UIViewController, controller.parent is UINavigationController { return controller }
+            responder = current.next
+        }
+        return nil
+    }
+
+    /// The composer fields under `root` drawn inside `window` (not hidden or clear on the way down), as drawn.
+    static func drawnComposerFields(under root: UIView, in window: UIWindow) -> [CGRect] {
+        var found: [CGRect] = []
+        func walk(_ view: UIView) {
+            guard !view.isHidden, (view.layer.presentation() ?? view.layer).opacity > 0.01 else { return }
+            if let id = view.accessibilityIdentifier, fieldIDs.contains(id) {
+                let rect = MobileKeyboardProbe().onScreen(view, in: window)
+                if rect.width > 1, rect.height > 1, rect.intersects(window.bounds) { found.append(rect) }
+            }
+            for sub in view.subviews { walk(sub) }
+        }
+        walk(root)
+        return found
+    }
+
     /// The trace file. A UI test on the simulator reads it from the path in
     /// the probe's `file=` (KeyboardToggleInterruptUITests prints it).
     static let traceURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("kbd-pin-trace.txt")
@@ -209,6 +252,7 @@ final class KeyboardPinTrace: NSObject {
             if let pullTop = MobileComposerPull.active?.keyboardTopUnderFinger {
                 parts.append(String(format: "pull=%.2f", pullTop))
             }
+            if field.isFirstResponder, let page = Self.navigationPage(of: field) { composerPage = page }
             fieldSteps.add(time: CACurrentMediaTime() - start, frame: link.targetTimestamp - start,
                            bottom: rect.maxY, keyboardTop: placeholder ? nil : keyboardTop)
             fieldRest.add(bottom: rect.maxY, keyboardDrawn: drawnKeyboard != nil,
@@ -238,6 +282,7 @@ final class KeyboardPinTrace: NSObject {
         } else {
             parts.append("field=-")
         }
+        parts.append(composerPageReading(in: window))
         // ChatBottomPin: the composer's top edge and the content's y at it, as drawn.
         let found = Self.pinSource(in: window)
         let composerTop = found.flatMap { $0.source.chatPinComposerTop(in: window) }

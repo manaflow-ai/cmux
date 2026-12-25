@@ -32,7 +32,7 @@ impl Hub {
             self.append(session, "mux", "queue_order", json!({"promptId": id, "order": order}));
         }
         match &carried {
-            Some(id) => self.cancel_turn_for_replacement(session, running, id).await,
+            Some(id) => self.cancel_turn_for_move(session, running, id).await,
             None => self.cancel_turn(session, running).await,
         }
         carried

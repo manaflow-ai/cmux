@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_scripts_syscall_fork_wave1.py"
+lane = "manual"
+reason = "Regression and parity guards for scripts/cmux-next build/bundle/verify syscall and fork+exec wave 1."

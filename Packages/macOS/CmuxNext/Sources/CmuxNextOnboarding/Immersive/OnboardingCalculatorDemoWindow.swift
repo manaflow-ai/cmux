@@ -6,7 +6,7 @@ import QuartzCore
 /// Pixel-faithful macOS Tahoe Dark Calculator floating demo window for Beat 3 (`@computer-use`),
 /// driven by the shared `AgentCursorKite` (`CmuxAgentCursorKit`) pointer used by Browser Use and
 /// desktop Computer Use, with critically damped CoreAnimation motion, click ripples,
-/// tactile key presses, live readout updates, and synced `mouse-click.wav` SFX. Completely
+/// tactile key presses, live readout updates, and synced `mouse-click.m4a` SFX. Completely
 /// self-contained (zero real OS permissions or real Calculator.app side effects).
 @MainActor
 final class OnboardingCalculatorDemoController {
@@ -61,6 +61,7 @@ final class OnboardingCalculatorDemoController {
 
     func presentAndRun(
         anchoredTo appRect: NSRect,
+        parentWindow: ImmersiveStageWindow? = nil,
         level: NSWindow.Level,
         onClick: @escaping @MainActor () -> Void
     ) async -> Bool {
@@ -93,9 +94,8 @@ final class OnboardingCalculatorDemoController {
         overlay.autoresizingMask = [.width, .height]
         container.addSubview(overlay)
 
-        win.contentView = container
-        win.alphaValue = 1
-        win.orderFrontRegardless()
+        win.contentView = container; win.alphaValue = 1
+        orderIntoTheater(win, parent: parentWindow)
         window = win
         cardView = card
         cursorOverlay = overlay
@@ -170,19 +170,13 @@ final class OnboardingCalculatorDemoController {
         cursorOverlay = nil
         cardView = nil
         if !animated {
-            overlay?.invalidate()
-            win.orderOut(nil)
-            window = nil
-            return
+            overlay?.invalidate(); removeFromTheater(win)
+            window = nil; return
         }
         window = nil
         overlay?.setCursorOpacity(0, duration: 0.14) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
         card?.setPresentation(opacity: 0, scale: 0.94, duration: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        Task {
-            await OnboardingClock.pause(milliseconds: 190)
-            overlay?.invalidate()
-            win.orderOut(nil)
-        }
+        Task { await OnboardingClock.pause(milliseconds: 190); overlay?.invalidate(); self.removeFromTheater(win) }
     }
 }
 
@@ -225,7 +219,7 @@ private final class OnboardingCalculatorDemoCardView: NSView {
         hostLayer.shadowColor = NSColor.black.cgColor
         hostLayer.shadowOpacity = 0.62
         hostLayer.shadowRadius = 28
-        hostLayer.shadowOffset = CGSize(width: 0, height: 18)
+        hostLayer.shadowOffset = CGSize(width: 0, height: 18); let sr = min(28, min(frame.width, frame.height) / 2); hostLayer.shadowPath = frame.width > 0 && frame.height > 0 ? CGPath(roundedRect: CGRect(origin: .zero, size: frame.size), cornerWidth: sr, cornerHeight: sr, transform: nil) : nil
         layer = hostLayer
 
         // Top macOS Tahoe titlebar: red/yellow/disabled-green dots + circular glass sidebar & mode buttons

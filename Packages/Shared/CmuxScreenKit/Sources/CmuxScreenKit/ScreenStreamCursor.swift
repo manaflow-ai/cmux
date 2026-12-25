@@ -1,6 +1,6 @@
 import CCmuxScreenKit
-import CmuxVNCWebRTC
-import CoreGraphics
+public import CmuxVNCWebRTC
+public import CoreGraphics
 import Foundation
 
 /// The Mac's cursor on a screen stream, drawn exactly as macOS shows it: its

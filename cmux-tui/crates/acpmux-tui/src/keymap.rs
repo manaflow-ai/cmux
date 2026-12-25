@@ -239,13 +239,22 @@ impl Keymap {
             .collect::<Vec<_>>()
             .join(" / ")
     }
-    pub fn expire(&mut self) -> bool {
-        if self.at.map(|t| t.elapsed().as_millis() >= self.timeout_ms as u128).unwrap_or(false) {
+    /// Exact instant the pending chord prefix expires, or `None` when no chord is pending.
+    pub fn expiry_deadline(&self) -> Option<Instant> {
+        self.at.and_then(|t| t.checked_add(std::time::Duration::from_millis(self.timeout_ms)))
+    }
+    pub fn expire_at(&mut self, now: Instant) -> bool {
+        if self.at.is_some_and(|t| {
+            now.saturating_duration_since(t) >= std::time::Duration::from_millis(self.timeout_ms)
+        }) {
             self.clear();
             true
         } else {
             false
         }
+    }
+    pub fn expire(&mut self) -> bool {
+        self.expire_at(Instant::now())
     }
     pub fn clear(&mut self) {
         self.pending.clear();

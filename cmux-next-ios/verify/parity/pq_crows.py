@@ -130,15 +130,10 @@ def wait_idle(sid, timeout=240):
 
 
 def start_phone_chat(j, ws_name):
-    """+ > New Agent Chat With… > Claude Code > Start Chat, on the phone, in workspace `ws_name`."""
+    """+ > New Agent Chat (the Mac's default agent, Claude Code), on the phone, in workspace `ws_name`."""
     t.open_ws(j, ws_name)
     before = {s["sessionId"] for s in sessions()}
-    pq.plus_menu(j, "New Agent Chat With…")
-    row = j.sim.wait(prefix="Claude Code", kind="Button", timeout=15)
-    check(row, "no Claude Code row")
-    j.sim.tap_el(row)
-    time.sleep(0.8)
-    j.sim.tap_el(j.sim.wait(label="Start Chat", kind="Button", timeout=5))
+    pq.plus_menu(j, "New Agent Chat")
     pq.wait_opened(j, timeout=120)
     return before
 

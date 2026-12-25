@@ -134,6 +134,7 @@ async fn a_chat_carries_its_live_sessions_attention_and_latest_reply() {
         claude: h.0.join(".claude"),
         codex: h.0.join(".codex"),
         antigravity: h.0.join("antigravity"),
+        antigravity_desktop: h.0.join("antigravity-desktop"),
     });
     let mut sources = ChatSources {
         home: h.0.clone(),

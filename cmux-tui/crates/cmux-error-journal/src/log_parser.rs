@@ -5,6 +5,7 @@
 use crate::entry::{Event, Level};
 use crate::text::{parse_iso8601, split_lines, trim_whitespaces};
 use regex::Regex;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -37,57 +38,86 @@ fn line_date(patterns: &Patterns, line: &str) -> Option<f64> {
     parse_iso8601(patterns.timestamp.captures(line)?.get(1)?.as_str())
 }
 
+#[inline]
+fn strip_ansi<'a>(patterns: &Patterns, raw: &'a str) -> Cow<'a, str> {
+    if raw.as_bytes().contains(&0x1b) {
+        patterns.ansi.replace_all(raw, "")
+    } else {
+        Cow::Borrowed(raw)
+    }
+}
+
+#[inline]
+fn may_have_level_word(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    if bytes.len() < 4 {
+        return false;
+    }
+    bytes.windows(4).any(|w| matches!(w, b"WARN" | b"ERRO" | b"FATA" | b"CRIT"))
+}
+
 /// The events in `text` from `source`'s log `file`; a line with no leading timestamp is dated `now`.
 pub fn log_events(text: &str, source: &str, file: &str, now: f64) -> Vec<Event> {
     let Some(patterns) = patterns() else { return Vec::new() };
-    let lines: Vec<String> = split_lines(text, false)
-        .into_iter()
-        .map(|line| patterns.ansi.replace_all(line, "").into_owned())
-        .collect();
-    let context = BTreeMap::from([("file".to_owned(), file.to_owned())]);
+    let raw_lines = split_lines(text, false);
+    let mut context: Option<BTreeMap<String, String>> = None;
     let mut events = Vec::new();
     let mut index = 0;
-    while let Some(line) = lines.get(index) {
+    while let Some(&raw_line) = raw_lines.get(index) {
         index += 1;
-        let date = line_date(patterns, line).unwrap_or(now);
-        if let Some(captures) = patterns.panic.captures(line)
+        let line = strip_ansi(patterns, raw_line);
+        let line_str = line.as_ref();
+        if line_str.contains("panicked at ")
+            && let Some(captures) = patterns.panic.captures(line_str)
             && let (Some(frame), Some(rest)) = (captures.get(1), captures.get(2))
         {
+            let date = line_date(patterns, line_str).unwrap_or(now);
             let mut message = trim_whitespaces(rest.as_str()).to_owned();
             if message.is_empty()
-                && let Some(next) = lines.get(index)
+                && let Some(&raw_next) = raw_lines.get(index)
             {
-                message = trim_whitespaces(next).to_owned();
+                let next = strip_ansi(patterns, raw_next);
+                message = trim_whitespaces(next.as_ref()).to_owned();
                 index += 1;
             }
+            let ctx = context
+                .get_or_insert_with(|| BTreeMap::from([("file".to_owned(), file.to_owned())]))
+                .clone();
             events.push(Event {
                 source: source.to_owned(),
                 level: Level::Fault,
                 message: format!("panic: {message}"),
                 top_frame: Some(frame.as_str().to_owned()),
-                context: context.clone(),
+                context: ctx,
                 date,
             });
             continue;
         }
-        let Some(word) = patterns.level.captures(line).and_then(|captures| captures.get(1)) else {
+        if !may_have_level_word(line_str) {
+            continue;
+        }
+        let Some(word) = patterns.level.find(line_str) else {
             continue;
         };
+        let date = line_date(patterns, line_str).unwrap_or(now);
         let level = match word.as_str() {
             "WARN" | "WARNING" => Level::Warning,
             "ERROR" => Level::Error,
             _ => Level::Fault,
         };
-        let message = line
+        let message = line_str
             .get(word.end()..)
             .unwrap_or_default()
             .trim_matches(|c| matches!(c, ' ' | ':' | ']' | '-' | '\t'));
+        let ctx = context
+            .get_or_insert_with(|| BTreeMap::from([("file".to_owned(), file.to_owned())]))
+            .clone();
         events.push(Event {
             source: source.to_owned(),
             level,
-            message: if message.is_empty() { line.clone() } else { message.to_owned() },
+            message: if message.is_empty() { line.into_owned() } else { message.to_owned() },
             top_frame: None,
-            context: context.clone(),
+            context: ctx,
             date,
         });
     }

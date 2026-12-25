@@ -10,6 +10,7 @@
 // needs no inner element. Same clock as the tabs: after 0.6 s at rest it scrolls at 40 px/s until its
 // last glyph meets its end, holds 1.2 s, and comes back; leaving springs it back from where it is.
 // Reduce Motion or the agent motion policy `off` never starts one. A label that fits never moves.
+import { observeRootAttributes } from "./rootAttributeObserver";
 import { useEffect, type RefObject } from "react";
 import { MOTION_SPRINGS, springCurve } from "../files-panel-motion";
 import { marqueeKeyframes, marqueeTiming } from "./titleFade";
@@ -109,16 +110,15 @@ export function attachHoverMarquee(target: HTMLElement, lines: () => readonly HT
     if (!hovered) update();
   };
   // A policy change mid-scroll (`ui.animationSpeed: off`) stops it at once.
-  const policy = new MutationObserver(() => {
+  const stopPolicy = observeRootAttributes(doc, ["data-agent-motion"], () => {
     if (motionOff(doc)) stop(false);
   });
-  policy.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-agent-motion"] });
   target.addEventListener("pointerenter", onEnter);
   target.addEventListener("pointerleave", onLeave);
   target.addEventListener("focusin", onFocusIn);
   target.addEventListener("focusout", onFocusOut);
   return () => {
-    policy.disconnect();
+    stopPolicy();
     target.removeEventListener("pointerenter", onEnter);
     target.removeEventListener("pointerleave", onLeave);
     target.removeEventListener("focusin", onFocusIn);

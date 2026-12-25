@@ -183,9 +183,9 @@ pub const QUEUE_GET_FEATURE: &str = "queueGet";
 
 /// `queue.approval_unsupported`: a prompt that waits for the owner, or an answer to one, for a
 /// peer on an older build, which would run the prompt unapproved. Nothing is forwarded.
-pub fn approval_unsupported(peer: &crate::peer::Peer) -> RpcError {
-    let build = peer.remote_build().unwrap_or_else(|| "unknown".into());
-    let (name, msg) = (&peer.name, "which does not hold a prompt for the owner");
+pub fn approval_unsupported(name: &str, build: Option<String>) -> RpcError {
+    let build = build.unwrap_or_else(|| "unknown".into());
+    let msg = "which does not hold a prompt for the owner";
     let message = format!(
         "queue.approval_unsupported: peer {name} runs acpmux build {build}, {msg}; run `acpmux machine update {name}`"
     );

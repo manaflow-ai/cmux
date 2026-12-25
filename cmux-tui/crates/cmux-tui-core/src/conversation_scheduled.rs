@@ -336,7 +336,7 @@ impl ConversationStore {
             &scheduled.conversation,
             client_msg_id,
             &scheduled.author,
-            &scheduled.op,
+            (&scheduled.op, &scheduled.op),
         );
         match sent {
             Ok(outcome) => {

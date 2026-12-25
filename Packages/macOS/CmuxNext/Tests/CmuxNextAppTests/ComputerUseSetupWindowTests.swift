@@ -278,8 +278,8 @@ struct ComputerUseSetupWindowTests {
     }
 
     private func makePanel(onBack: @escaping () -> Void = {}) -> HelperDragPanel {
-        HelperDragPanel(appURL: URL(fileURLWithPath: "/Applications/cmux Computer Use.app"),
-                        pane: .screenRecording, onBack: onBack, onDrop: {})
+        let url = URL(fileURLWithPath: "/Applications/cmux Computer Use.app")
+        return HelperDragPanel(target: .computerUse(appURL: url, pane: .screenRecording), onBack: onBack)
     }
 
     private func buttons(in view: NSView?) -> [NSButton] {
@@ -395,8 +395,8 @@ struct ComputerUseSetupWindowTests {
         async -> (HelperDragPanel, FakeSettingsReader, FakeFollowPace, NSScreen?) {
         let reader = FakeSettingsReader(), pace = FakeFollowPace()
         let follower = SystemSettingsFollower(reader: reader, pace: pace, list: list, now: { time.now })
-        let panel = HelperDragPanel(appURL: URL(fileURLWithPath: "/Applications/cmux Computer Use.app"),
-                                    pane: pane, onBack: {}, onDrop: {}, onLost: onLost, follower: follower)
+        let url = URL(fileURLWithPath: "/Applications/cmux Computer Use.app")
+        let panel = HelperDragPanel(target: .computerUse(appURL: url, pane: pane), onBack: {}, onLost: onLost, follower: follower)
         reader.match = SettingsWindowMatch(id: 7, bounds: settingsBounds, pid: 42)
         reader.state = .onScreen(settingsBounds)
         let screen = NSScreen.screens.first
@@ -567,8 +567,8 @@ struct ComputerUseSetupWindowTests {
     @Test func thePanelWaitsUnseenUntilItDocks() async {
         let reader = FakeSettingsReader(), pace = FakeFollowPace()
         let follower = SystemSettingsFollower(reader: reader, pace: pace)
-        let panel = HelperDragPanel(appURL: URL(fileURLWithPath: "/Applications/cmux Computer Use.app"),
-                                    pane: .accessibility, onBack: {}, onDrop: {}, follower: follower)
+        let url = URL(fileURLWithPath: "/Applications/cmux Computer Use.app")
+        let panel = HelperDragPanel(target: .computerUse(appURL: url, pane: .accessibility), onBack: {}, follower: follower)
         defer { panel.orderOut(nil) }
         reader.holdFinds = true
         panel.show(on: NSScreen.screens.first)
@@ -636,7 +636,7 @@ struct ComputerUseSetupWindowTests {
     /// cmux#65903: a press whose drag never started (its session never began) gives the row its icon and
     /// name back, so the next press can drag again instead of finding a blank box.
     @Test func aDragThatNeverStartedLeavesNoBlankRow() throws {
-        let tile = HelperAppTile(appURL: URL(fileURLWithPath: "/Applications/cmux Computer Use.app"))
+        let tile = HelperAppTile(appURL: URL(fileURLWithPath: "/Applications/cmux Computer Use.app"), image: NSImage())
         tile.content.alphaValue = 0
         let down = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
                                                    windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))

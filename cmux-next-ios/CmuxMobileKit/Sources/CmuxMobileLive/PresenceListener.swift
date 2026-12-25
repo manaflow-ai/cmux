@@ -41,7 +41,15 @@ public final class PresenceListener {
     private var pingTimer: Task<Void, Never>?
     private var helloTimer: Task<Void, Never>?
     private var generation: UInt64 = 0
+    /// Failed sockets in a row. A `hello` only shows the server answered, not that the socket
+    /// holds: one that says hello and drops at once keeps counting, so a hello-then-drop loop
+    /// backs off instead of dialing every 2 s for ever. Cleared by a socket that held
+    /// ``heldAfter`` past its hello, and by `start` (launch, `kick` on foreground or network).
     private var failures = 0
+    /// When the current socket's `hello` came (on `clock`; nil before it and once its end was read).
+    private var helloAt: ContinuousClock.Instant?
+    /// `clock`'s now as `ContinuousClock` instants.
+    private let instants: ClockInstants
     private var active = false
     /// Between a failure and its retry: no socket, only the timer (``dialing()``).
     private var retryWaiting = false
@@ -56,6 +64,8 @@ public final class PresenceListener {
     static let pingInterval: Duration = .seconds(15)
     static let pingTimeout: Duration = .seconds(5)
     static let helloTimeout: Duration = .seconds(10)
+    /// How long a socket stays open past its hello before its end retries from the backoff's start.
+    static let heldAfter: Duration = .seconds(20)
 
     public convenience init(api: LiveAPI, teamID: String, deviceID: String, clock: any Clock<Duration> = ContinuousClock(),
                 onUpdate: @escaping @MainActor (Update) -> Void) {
@@ -75,6 +85,7 @@ public final class PresenceListener {
         self.fetchMacs = fetchMacs
         self.makeSocket = makeSocket
         self.clock = clock
+        instants = ClockInstants(clock)
         self.beat = beat
         self.onUpdate = onUpdate
     }
@@ -91,6 +102,7 @@ public final class PresenceListener {
         guard !active else { return }
         active = true
         failures = 0
+        helloAt = nil
         connect()
     }
 
@@ -183,7 +195,8 @@ public final class PresenceListener {
                     case .hello(_, let macs):
                         self.helloTimer?.cancel()
                         self.helloTimer = nil
-                        self.failures = 0
+                        // Not `failures = 0`: the socket's end reads how long it held (`failed`).
+                        if self.helloAt == nil { self.helloAt = self.instants.now() }
                         self.onUpdate(.connected(true))
                         guard self.isCurrent(generation) else { return }
                         self.onUpdate(.snapshot(macs))
@@ -240,6 +253,9 @@ public final class PresenceListener {
         let recoveryGeneration = self.generation
         onUpdate(.connected(false))
         guard isCurrent(recoveryGeneration) else { return }
+        // A socket that held past its hello proved the server: the backoff starts over.
+        if let hello = helloAt, instants.now() - hello >= Self.heldAfter { failures = 0 }
+        helloAt = nil
         failures += 1
         let delay: Duration = failures < 4 ? .seconds(1 << failures) : Self.pollInterval
         if backgrounded {

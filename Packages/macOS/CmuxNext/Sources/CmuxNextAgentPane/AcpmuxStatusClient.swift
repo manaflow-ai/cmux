@@ -39,7 +39,7 @@ nonisolated enum AcpmuxStatusClient {
     /// nothing answers there. `deadline` nil: waits for the answer, the daemon's close (it
     /// exited) or the caller's cancel, as a slow daemon is not a dead one.
     @concurrent static func status(socketPath: String, deadline: Duration? = AcpmuxEnvironment.answerDeadline) async throws -> AcpmuxStatus {
-        let result = try await call(socketPath: socketPath, method: "_acpmux/status", deadline: deadline)
+        let result = try await call(socketPath: socketPath, method: "_acpmux/status", params: ["omitPeers": true], deadline: deadline)
         return AcpmuxStatus(result)
     }
 
@@ -127,46 +127,6 @@ nonisolated enum AcpmuxStatusClient {
         ResultBox(try await call(socketPath: socketPath, method: "_acpmux/sessions", params: params,
                                  deadline: deadline, limit: params["limit"] == nil ? 1 << 20 : .max,
                                  requiredCapability: requiredCapability))
-    }
-
-    /// Pages `_acpmux/sessions` with the daemon's keyset cursor. The page size
-    /// is deliberately small so each reply stays bounded; callers receive no
-    /// single all-sessions size failure. The daemon's cursor defines the page
-    /// scope while rows may still change between requests.
-    @concurrent static func sessionPages(socketPath: String, params: [String: any Sendable] = [:],
-                                         pageSize: Int = 64, requiredCapability: String? = nil,
-                                         deadline: Duration = AcpmuxEnvironment.answerDeadline) async throws -> sending [[String: Any]] {
-        var pageParams = params
-        pageParams["limit"] = pageSize
-        var cursor: String?
-        var seenCursors: Set<String> = []
-        var seenRows: Set<String> = []
-        var rows: [[String: Any]] = []
-        let end = ContinuousClock.now + deadline
-        while true { // wakeup-allow: each pass awaits one bounded socket reply; EOF, error, cursor completion, or deadline ends it
-            if let cursor { pageParams["cursor"] = cursor } else { pageParams.removeValue(forKey: "cursor") }
-            let remaining = end - ContinuousClock.now
-            guard remaining > .zero else { throw Failure.rpc("_acpmux/sessions deadline exceeded") }
-            let result = try await sessions(socketPath: socketPath, deadline: remaining, params: pageParams,
-                                            requiredCapability: requiredCapability).value
-            guard let page = result["sessions"] as? [[String: Any]] else {
-                throw Failure.rpc("_acpmux/sessions returned no sessions page")
-            }
-            for row in page {
-                guard let id = row["sessionId"] as? String, !id.isEmpty else {
-                    throw Failure.rpc("_acpmux/sessions returned a row without sessionId")
-                }
-                let peer = row["peer"] as? String ?? ""
-                let qualified = row["qualifiedSessionId"] as? String ?? id
-                let key = "\(peer)/\(qualified)"
-                if seenRows.insert(key).inserted { rows.append(row) }
-            }
-            guard let next = (result["nextCursor"] as? String).flatMap({ $0.isEmpty ? nil : $0 }) else { return rows }
-            guard seenCursors.insert(next).inserted else {
-                throw Failure.rpc("_acpmux/sessions returned a repeated cursor")
-            }
-            cursor = next
-        }
     }
 
     /// `_acpmux/resolve` for one exact mux session id. Resolve reads the local

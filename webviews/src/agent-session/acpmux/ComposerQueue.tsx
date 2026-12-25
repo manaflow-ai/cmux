@@ -45,6 +45,8 @@
 // (composerStates.css), so the chat above moves one row at most, and scrolls freely: a scroll rests
 // where it stops, its end too. It stays open for its chat until closed (not across reloads);
 // prompts sent now always show.
+import { sameJson } from "./sameJson";
+import { observeElementResize, createSharedResizeObserver } from "../../ui/sharedResizeObserver";
 import { RESUME_NOTE_DELAY_MS, useAfterDelay } from "./afterDelay";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useEffectEvent } from "react";
 import { createPortal } from "react-dom";
@@ -312,6 +314,9 @@ export type ComposerQueueHandle = {
 };
 
 /// Memoised: the composer renders on every key; unchanged props draw and lay out nothing.
+const restoredWireText = (original: string, clean: string, skills: SkillWords) =>
+  withRequest(original, withSkillDollars(clean, skills, pickedSkillsOf(original, skills)));
+
 export const ComposerQueue = React.memo(function ComposerQueue({
   queue,
   chat,
@@ -441,7 +446,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const queueNow = useRef(queue);
   queueNow.current = queue;
   // Typed text of Saves that failed before acpmux had them while another editor was open (or a sibling's recovery was claimed): each waits per row for a free editor.
-  const recovered = useRef(new Map<string, { text: string; original: string; generation: number }>());
+  const recovered = useRef(new Map<string, { text: string; original: string; initial?: string; generation: number }>());
   // The images the open edit drops from its prompt.
   const [dropped, setDropped] = useState<ReadonlySet<string>>(new Set());
   const setEditing = (id: string | undefined) => {
@@ -605,7 +610,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       current.style.maxHeight = height;
       current.style.minHeight = height;
     };
-    const observer = new (view?.ResizeObserver ?? ResizeObserver)(shrinkToRoom);
+    const observer = createSharedResizeObserver(shrinkToRoom);
     const watch = () => {
       for (const part of above()) for (const box of [part, ...part.children]) observer.observe(box);
       for (const box of [dock, main]) if (box) observer.observe(box);
@@ -639,10 +644,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const draft = useRef<{ id: string; original: string; initial?: string; text: string }>(undefined);
   // A refreshed listing can replace a row while its editor still has focus.
   // Hold the text the editor opened on, including before the first keystroke.
+  const editableText = (prompt: string) =>
+    withoutSkillDollars(withoutAttachedFileNotes(parseAnnotatedPrompt(prompt)?.request ?? prompt), skills);
   const beginEdit = (entry: QueuedEntry) => {
     if (entry.previewOnly || entry.author !== undefined) return;
-    const request = parseAnnotatedPrompt(entry.prompt)?.request ?? entry.prompt;
-    const initial = withoutSkillDollars(withoutAttachedFileNotes(request), skills);
+    const initial = editableText(entry.prompt);
     draft.current = { id: entry.id, original: entry.prompt, initial, text: initial };
     setEditing(entry.id);
   };
@@ -655,10 +661,10 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       const row = queueNow.current.find((entry) => entry.id === id && entry.author === undefined);
       if (row && leavingNow.current.has(id)) continue;
       recovered.current.delete(id);
-      if (!row) onLost?.(waiting.text, id);
+      if (!row) onLost?.(restoredWireText(waiting.original, waiting.text, skills), id);
       else if (saveGeneration.current.get(id) === waiting.generation) {
         editingNow.current = id;
-        draft.current = { id, original: waiting.original, text: waiting.text };
+        draft.current = { id, original: waiting.original, initial: waiting.initial, text: waiting.text };
         setEditing(id);
         return;
       }
@@ -707,17 +713,22 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     if (editing && !queue.some((entry) => entry.id === editing && entry.author === undefined)) {
       const open = draft.current;
       if (open?.id === editing && open.text.trim() && open.text !== (open.initial ?? open.original))
-        onLost?.(open.text.trim(), editing);
+        onLost?.(restoredWireText(open.original, open.text.trim(), skills), editing);
       draft.current = undefined;
       setDropped(new Set());
       setEditingId(undefined);
       editingNow.current = undefined;
       reopenRecoveredRef.current();
     }
-  }, [queue, editing, onLost]);
+  }, [queue, editing, onLost, skills]);
   // Whole rows only: fit the list height after every draw, on width change, and on row height change
   // (prompt opened fully, images read).
-  const watched = useRef<{ list: HTMLElement; observer: ResizeObserver; rows: ResizeObserver }>(undefined);
+  const watched = useRef<{
+    list: HTMLElement;
+    stopList: () => void;
+    onRowResize: () => void;
+    rows: Map<Element, () => void>;
+  }>(undefined);
   const fitReadyFrame = useRef<number | undefined>(undefined);
   const wasOpen = useRef(unfolded);
   // Prompts drawn last: one arriving or leaving (send behind the turn, acpmux taking the next)
@@ -761,26 +772,33 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     }
     wasOpen.current = unfolded;
     if (watched.current?.list !== current) {
-      watched.current?.observer.disconnect();
-      watched.current?.rows.disconnect();
+      watched.current?.stopList();
+      if (watched.current) for (const stop of watched.current.rows.values()) stop();
       watched.current = undefined;
-      if (current && typeof ResizeObserver !== "undefined") {
+      if (current) {
         let width = current.clientWidth;
-        const observer = new ResizeObserver(() => {
+        const stopList = observeElementResize(current, () => {
           if (current.clientWidth === width) return;
           width = current.clientWidth;
           fit(current);
         });
-        observer.observe(current);
-        const rows = new ResizeObserver(() => fit(current));
-        watched.current = { list: current, observer, rows };
+        const onRowResize = () => fit(current);
+        watched.current = { list: current, stopList, onRowResize, rows: new Map() };
       }
     }
     // Rows drawn now; a gone row stops being watched with its element.
-    const rows = watched.current?.rows;
-    if (rows && current) {
-      rows.disconnect();
-      for (const row of current.querySelectorAll(":scope > .acpmux-queued")) rows.observe(row);
+    const watch = watched.current;
+    if (watch && current) {
+      const nextRows = new Set<Element>(current.querySelectorAll(":scope > .acpmux-queued"));
+      for (const [row, stop] of watch.rows) {
+        if (!nextRows.has(row)) {
+          stop();
+          watch.rows.delete(row);
+        }
+      }
+      for (const row of nextRows) {
+        if (!watch.rows.has(row)) watch.rows.set(row, observeElementResize(row, watch.onRowResize));
+      }
     }
   }, [
     queue,
@@ -803,8 +821,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       const document = list.current?.ownerDocument;
       if (fitReadyFrame.current !== undefined && document) cancelFitFrame(document, fitReadyFrame.current);
       fitReadyFrame.current = undefined;
-      watched.current?.observer.disconnect();
-      watched.current?.rows.disconnect();
+      watched.current?.stopList();
+      if (watched.current) {
+        for (const stop of watched.current.rows.values()) stop();
+        watched.current.rows.clear();
+      }
     },
     [],
   );
@@ -976,8 +997,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const sameRestorablePrompt = (now: QueuedEntry, entry: QueuedEntry) =>
     !now.previewOnly &&
     now.prompt === entry.prompt &&
-    (now.images === entry.images || JSON.stringify(now.images) === JSON.stringify(entry.images)) &&
-    (now.inlineParts === entry.inlineParts || JSON.stringify(now.inlineParts) === JSON.stringify(entry.inlineParts));
+    sameJson(now.images, entry.images) &&
+    sameJson(now.inlineParts, entry.inlineParts);
   const cancelEdit =
     onCancelEdit &&
     (async (entry: QueuedEntry) => {
@@ -1181,8 +1202,10 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   };
   const save = (entry: QueuedEntry, text: string) => {
     const open = draft.current;
+    const initial = open?.id === entry.id ? (open.initial ?? editableText(entry.prompt)) : editableText(entry.prompt);
     if (entry.author !== undefined || entry.previewOnly || (open?.id === entry.id && open.original !== entry.prompt)) {
-      if (open?.id === entry.id && text.trim() && text !== (open.initial ?? open.original)) onLost?.(text, entry.id);
+      if (open?.id === entry.id && text.trim() && text !== (open.initial ?? open.original))
+        onLost?.(restoredWireText(open.original, text.trim(), skills), entry.id);
       return cancel(shown.indexOf(entry));
     }
     const images = entry.images ?? [];
@@ -1197,7 +1220,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     // The editor shows a Codex skill as `/name` (withoutSkillDollars): each returns as `/$name`, a
     // skill the prompt named keeping its name where a command shares it.
     // Its response annotations block (annotationModel.ts) is kept: the editor showed the words alone.
-    const next = withRequest(entry.prompt, withSkillDollars(text.trim(), skills, pickedSkillsOf(entry.prompt, skills)));
+    const clean = text.trim();
+    const next = restoredWireText(entry.prompt, clean, skills);
     // Text alone keeps every image; a removed image sends the rest.
     const removed = kept.length < images.length;
     const keepsMedia =
@@ -1230,11 +1254,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         // Another edit is open (or a sibling recovery just claimed the editor): its draft isn't ours to
         // drop, so this text waits and the row stays queued.
         if (editingNow.current !== undefined || leavingNow.current.has(entry.id)) {
-          recovered.current.set(entry.id, { text: next, original: entry.prompt, generation });
+          recovered.current.set(entry.id, { text: clean, original: entry.prompt, initial, generation });
           return;
         }
         editingNow.current = entry.id;
-        draft.current = { id: entry.id, original: entry.prompt, text: next };
+        draft.current = { id: entry.id, original: entry.prompt, initial, text: clean };
         setEditing(entry.id);
       },
     );
@@ -1644,7 +1668,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           onRemove={editing === entry.id ? (id) => setDropped((current) => new Set(current).add(id)) : undefined}
           onLeave={
             editing === entry.id
-              ? () => save(entry, draft.current?.id === entry.id ? draft.current.text : entry.prompt)
+              ? () =>
+                  save(entry, draft.current?.id === entry.id ? draft.current.text : withoutSkillDollars(prompt, skills))
               : undefined
           }
           onCancel={editing === entry.id ? () => cancel(index) : undefined}

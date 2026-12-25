@@ -294,6 +294,40 @@ fn other_ops_are_not_this_areas() {
 }
 
 #[test]
+fn helper_sources_forced_policy_controls_the_value_and_lock_in_both_mergers() {
+    use crate::managed::{ManagedPreferences, ManagedSource, TeamPolicyLayer};
+
+    const KEY: &str = "helpers.allowedSources";
+    for (user, forced, expected, locked) in [
+        ("any", "developerID", "developerID", true),
+        ("developerID", "any", "any", true),
+        ("developerID", "unknown", "developerID", false),
+    ] {
+        let file = json!({"helpers": {"allowedSources": user}});
+        let managed = json!({
+            "forced": {"HelpersAllowedSources": forced},
+            "recommended": {"HelpersAllowedSources": "any"}
+        });
+        let app = merged(file.clone(), managed.clone(), json!({}));
+        let native = crate::EffectiveSettings::merge(
+            &file,
+            &ManagedPreferences {
+                forced: members(&managed, "forced").unwrap(),
+                recommended: members(&managed, "recommended").unwrap(),
+            },
+            &TeamPolicyLayer::default(),
+            Schema::embedded(),
+        );
+        for root in [&app["root"], &native.root] {
+            assert_eq!(root["helpers"]["allowedSources"], expected);
+        }
+        assert_eq!(app["managedKeys"][KEY].as_str(), locked.then_some("device"));
+        assert_eq!(native.managed_keys.get(KEY), locked.then_some(&ManagedSource::Device));
+        assert_eq!(native.policy.helpers_allowed_sources.as_deref(), locked.then_some(expected));
+    }
+}
+
+#[test]
 fn personal_github_login_requires_user_consent_in_both_mergers() {
     use crate::managed::{ManagedPreferences, PERSONAL_GITHUB_LOGIN as KEY, TeamPolicyLayer};
 

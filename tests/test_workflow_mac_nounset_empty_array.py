@@ -17,6 +17,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
@@ -38,7 +44,7 @@ def unguarded(run: str) -> list[str]:
 def findings() -> list[str]:
     out = []
     for wf in sorted(WORKFLOWS.glob("*.y*ml")):
-        doc = yaml.safe_load(wf.read_text(encoding="utf-8")) or {}
+        doc = _safe_load_yaml(wf.read_text(encoding="utf-8")) or {}
         for job_id, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict) or "mac" not in str(job.get("runs-on", "")).lower():
                 continue

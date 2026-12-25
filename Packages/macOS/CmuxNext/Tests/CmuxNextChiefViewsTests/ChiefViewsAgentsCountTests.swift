@@ -2,11 +2,10 @@ import CmuxNextAgentActivity
 @testable import CmuxNextChiefViews
 @testable import CmuxNextCompat
 @testable import CmuxNextDaemon
-import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextSettings
-import CmuxNextWakeups
 import Foundation
+import Observation
 import Testing
 
 /// The Chief view gallery's `agents_changed` stream and the backdrop's agent glow, in a session of 200 workspaces and
@@ -25,9 +24,9 @@ struct ChiefViewsAgentsCountTests {
     static let laneCount = 6
     static let tabsPerWorkspace = 2
 
-    /// `workspaces` workspaces of one pane of two terminals on `daemon`; the first terminal of ``agents`` workspaces,
+    /// `workspaces` workspaces of one pane of two terminals in `store`; the first terminal of ``agents`` workspaces,
     /// spread over the session, has a working hook agent.
-    private static func session(_ daemon: DaemonService, workspaces: Int) throws -> [WorkspaceModel] {
+    private static func session(_ store: DaemonStore, workspaces: Int) throws -> [WorkspaceModel] {
         let snapshots = (1...workspaces).map { workspace in
             let first = UInt64((workspace - 1) * tabsPerWorkspace)
             let tabs = (1...tabsPerWorkspace).map { TabSnapshot(surface: SurfaceID(rawValue: first + UInt64($0)), title: "zsh") }
@@ -36,7 +35,6 @@ struct ChiefViewsAgentsCountTests {
             return WorkspaceSnapshot(id: WorkspaceHandle(rawValue: UInt64(workspace)), key: WorkspaceKey(rawValue: "views-ws-\(workspace)"),
                                      name: "workspace \(workspace)", screens: [screen])
         }
-        let store = daemon.store
         let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-local","generation":"g1"}"#.utf8))
         store.noteHandshake(identity)
         store.connectionState = .connected(identity)
@@ -90,11 +88,12 @@ struct ChiefViewsAgentsCountTests {
     /// own workspace or lane, and the page gets every row as a full read gives them.
     @Test(.timeLimit(.minutes(3)), arguments: [200, 2_000])
     func oneAgentsChangeMapsItsWorkspaceOrLaneOnly(workspaces: Int) async throws {
-        let daemon = DaemonService(machineID: "local", mainWork: MainWorkScheduler(budget: MainFrameBudget()))
-        let models = try Self.session(daemon, workspaces: workspaces)
+        let store = DaemonStore()
+        let models = try Self.session(store, workspaces: workspaces)
         let lanes = Self.lanes()
-        let pairs = models.map { ($0, daemon) }
-        let feed = ChiefViewsAgentsFeed(lanes: lanes, workspaces: { pairs }, machineName: { _ in nil })
+        let local: ChiefViewsHost.Machine = (id: "local", isLocal: true, name: { nil })
+        let pairs = models.map { ($0, local) }
+        let feed = ChiefViewsAgentsFeed(lanes: lanes, workspaces: { pairs })
         let events = Events()
         let work = ObservationWork()
         ObservationWork.$current.withValue(work) { feed.start { events.replies.append($0) } }
@@ -103,7 +102,7 @@ struct ChiefViewsAgentsCountTests {
             work.byStep["ChiefViewsAgentsFeed.workspaces"] == workspaces && work.byStep["ChiefViewsAgentsFeed.lanes"] == Self.laneCount
         }, "fixture: the feed never read \(workspaces) workspaces and \(Self.laneCount) lanes: \(work.byStep)")
         #expect(events.replies.isEmpty, "the first rows are the page's own read, not an event")
-        let full = { ChiefViewsPageProvider.reply(ChiefViewsAgent.current(lanes: lanes, workspaces: pairs, machineName: { _ in nil })) }
+        let full = { ChiefViewsPageProvider.reply(ChiefViewsAgent.current(lanes: lanes, workspaces: pairs)) }
         let oldRead = workspaces * Self.tabsPerWorkspace + Self.laneCount
 
         // 1. A terminal agent in the middle of the session waits on the person.
@@ -157,10 +156,11 @@ struct ChiefViewsAgentsCountTests {
     /// the counts by its workspace, never by a pass over the session.
     @Test(.timeLimit(.minutes(3)), arguments: [200, 2_000])
     func oneTerminalAgentThatWaitsAdjustsTheGlowByItsWorkspaceOnly(workspaces: Int) async throws {
-        let daemon = DaemonService(machineID: "local", mainWork: MainWorkScheduler(budget: MainFrameBudget()))
-        let models = try Self.session(daemon, workspaces: workspaces)
-        let pairs = models.map { ($0, daemon) }
-        let terminals = AgentGlowTerminals(enabled: { true }, workspaces: { pairs }, machineName: { _ in "this-mac" })
+        let store = DaemonStore()
+        let models = try Self.session(store, workspaces: workspaces)
+        let local: ChiefViewsHost.Machine = (id: "local", isLocal: true, name: { "this-mac" })
+        let pairs = models.map { ($0, local) }
+        let terminals = AgentGlowTerminals(enabled: { true }, workspaces: { pairs })
         let work = ObservationWork()
         ObservationWork.$current.withValue(work) { terminals.start() }
         defer { terminals.stop() }
@@ -179,12 +179,38 @@ struct ChiefViewsAgentsCountTests {
         #expect(steps["ObservedItems.list"] == nil && steps["AgentGlowTerminals.items"] == nil, "\(steps)")
         #expect(steps["AgentGlowTerminals.item"] == 1, "\(steps)")
         // The same agents as a full read gives.
-        let full = Set(BackdropAgentGlow.Agent.current(workspaces: pairs, machineName: { _ in "this-mac" }, localMachine: "this-mac",
+        let full = Set(BackdropAgentGlow.Agent.current(workspaces: pairs, localMachine: "this-mac",
                                                        lanes: AgentLaneStore()))
         #expect(terminals.agents == full)
 
         // Every agent stops: the machine has no agent left.
         for index in Self.agentWorkspaces(workspaces) { Self.tab(models[index]).setAgent(Self.status(.idle)) }
         try #require(await Self.until { terminals.agents.isEmpty }, "the glow kept an agent that stopped")
+    }
+
+    @Observable @MainActor fileprivate final class MachineLabel {
+        var name: String?
+        init(_ name: String?) { self.name = name }
+    }
+
+    /// A machine rename wakes the workspace's own observation and updates the glow without re-listing workspaces.
+    @Test(.timeLimit(.minutes(1)))
+    func machineNameChangeReMapsWorkspaceWithoutReListing() async throws {
+        let store = DaemonStore()
+        let models = try Self.session(store, workspaces: 20)
+        let label = MachineLabel("dev-old")
+        let machine: ChiefViewsHost.Machine = (id: "ssh-1", isLocal: false, name: { label.name })
+        let pairs = models.map { ($0, machine) }
+        let terminals = AgentGlowTerminals(enabled: { true }, workspaces: { pairs })
+        let work = ObservationWork()
+        ObservationWork.$current.withValue(work) { terminals.start() }
+        defer { terminals.stop() }
+        try #require(await Self.until { terminals.agents == [.init(machine: "dev-old", level: .working)] })
+
+        work.reset()
+        label.name = "dev-renamed"
+        try #require(await Self.until { terminals.agents == [.init(machine: "dev-renamed", level: .working)] },
+                     "glow kept stale machine name: \(terminals.agents)")
+        #expect(work.byStep["ObservedItems.list"] == nil, "machine rename re-listed workspaces: \(work.byStep)")
     }
 }

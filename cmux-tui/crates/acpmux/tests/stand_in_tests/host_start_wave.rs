@@ -54,6 +54,7 @@ fn spec(dir: &Path, session: &str) -> SpawnSpec {
         buffer_cap: agent_host::DEFAULT_BUFFER_CAP,
         cwd_pin: None,
         orphan_exit: None,
+        interrupt_servers: Vec::new(),
         prompt_suggestions_managed: None,
         holder: None,
         copilot_scratch: None,

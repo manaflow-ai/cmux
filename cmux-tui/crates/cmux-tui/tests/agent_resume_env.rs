@@ -64,6 +64,9 @@ const CALLER_SESSION_ENV: &[(&str, &str)] = &[
     ("CODEX_SANDBOX_NETWORK_DISABLED", SENTINEL),
     ("CODEX_THREAD_ID", SENTINEL),
     ("CODEX_SESSION_ID", SENTINEL),
+    // Chief disables the adapter's predictions in its own Codex sessions only.
+    ("CODEX_PROMPT_CACHE_KEY", "optchat-12345678-turn"),
+    ("CODEX_ACP_PROMPT_SUGGESTIONS", "false"),
 ];
 
 /// A setting of the person's own that the agents keep.

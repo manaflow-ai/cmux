@@ -77,7 +77,7 @@ extension WorkspaceTabsSource {
     private func phoneCanLoad(_ url: URL?) -> Bool {
         guard let url else { return true }
         switch PhoneReach(url) {
-        case .macOnly: return BrowserPagePlacement.isMacHTMLFile(url) && native.readMacHTML != nil
+        case .macOnly: return BrowserPagePlacement.isMacPageFile(url) && native.macFiles != nil
         case .macLoopback: return native.canForward(macID: workspace?.macID)
         default: return true
         }

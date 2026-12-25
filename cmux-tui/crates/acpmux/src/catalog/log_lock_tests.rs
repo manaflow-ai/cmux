@@ -53,7 +53,11 @@ fn a_stuck_log_write_does_not_hold_the_catalog() {
         std::thread::spawn(move || {
             let logs = tracing_subscriber::fmt().with_writer(move || stuck.clone()).finish();
             tracing::subscriber::with_default(logs, || {
-                futures::executor::block_on(service.refresh(true))
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(service.refresh(true))
             })
         })
     };

@@ -8,9 +8,12 @@ import argparse
 import importlib.util
 import io
 import json
+import multiprocessing
 import os
 import signal
+import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -24,21 +27,110 @@ loop = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(loop)
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class Classify(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is Classify:
+            _ensure_fork_pool()
+
+    @_fork_case("Classify")
     def test_webviews_src_only_is_web_live(self):
         rows = [("M", "webviews/src/pages/settings/main.tsx"), ("A", "webviews/src/pages/settings/new.tsx")]
         self.assertEqual(loop.classify(rows), "web-live")
 
+    @_fork_case("Classify")
     def test_web_package_change_rebuilds(self):
         self.assertEqual(loop.classify([("M", "webviews/src/a.tsx"), ("M", "webviews/package.json")]), "rebuild")
 
+    @_fork_case("Classify")
     def test_web_and_swift_take_both_live_rungs(self):
         rows = [("M", "webviews/src/a.tsx"), ("M", "Packages/macOS/CmuxNext/Sources/CmuxNextHome/Home.swift")]
         self.assertEqual(loop.classify(rows), "swift-web-live")
 
+    @_fork_case("Classify")
     def test_docs_beside_web_stay_web_live(self):
         self.assertEqual(loop.classify([("M", "webviews/src/a.tsx"), ("M", "docs/x.md")]), "web-live")
 
+    @_fork_case("Classify")
     def test_existing_rungs_unchanged(self):
         self.assertEqual(loop.classify([("M", "Packages/macOS/CmuxNext/Sources/CmuxNextHome/Home.swift")]), "swift-live")
         self.assertEqual(loop.classify([("M", "cmux-tui/crates/x/src/lib.rs")]), "rust-swap")
@@ -46,6 +138,12 @@ class Classify(unittest.TestCase):
 
 
 class SideEnv(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is SideEnv:
+            _ensure_fork_pool()
+
+    @_fork_case("SideEnv")
     def test_one_export_line_sets_every_variable(self):
         printed = ("export CMUX_NEXT_CONFIG_FILE=/a/b\\ c/cmux-next.json CMUX_WEB_OVERLAY_DIR=/a/b\\ c/web-overlay\n"
                    "unset ACPMUX_HOME\nexport CMUX_TAG=warm-a\n")
@@ -64,17 +162,25 @@ class SideEnv(unittest.TestCase):
 
 
 class LeaseIds(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is LeaseIds:
+            _ensure_fork_pool()
+
+    @_fork_case("LeaseIds")
     def test_split(self):
         self.assertEqual(loop.split_lease("cmux35:a:1f2e3d4c"), ("cmux35", "a", "1f2e3d4c"))
         self.assertEqual(loop.split_lease("mac.tail:b:00ff"), ("mac.tail", "b", "00ff"))
         with self.assertRaises(SystemExit):
             loop.split_lease("nope")
 
+    @_fork_case("LeaseIds")
     def test_host_and_slot_flags(self):
         self.assertEqual(loop.resolve_slot(argparse.Namespace(host="cmux35", slot="b")), ("cmux35", "b"))
         self.assertEqual(loop.resolve_slot(argparse.Namespace(host=None, slot="cmux35/a")), ("cmux35", "a"))
         self.assertEqual(loop.resolve_slot(argparse.Namespace(host="cmux35", slot=None)), ("cmux35", "a"))
 
+    @_fork_case("LeaseIds")
     def test_who_may_push(self):
         lease = {"id": "h:a:1", "holder": "lane-x"}
         self.assertTrue(loop.lease_allows(None, None, None))
@@ -86,6 +192,7 @@ class LeaseIds(unittest.TestCase):
         self.assertFalse(loop.lease_allows(None, "h:a:1", None))
         self.assertFalse(loop.lease_allows(lease, "h:a:2", "lane-x"))
 
+    @_fork_case("LeaseIds")
     def test_free_for_a_new_lease(self):
         now = time.time()
         self.assertTrue(loop.lease_free({"slot": "a", "ready": True, "lease": None}, now))
@@ -98,6 +205,11 @@ class LeaseIds(unittest.TestCase):
 
 
 class BuildTools(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is BuildTools:
+            _ensure_fork_pool()
+
     def runner(self, py="3.13", xcode_rc=0):
         def run(argv, **kw):
             if argv[0] == "xcodebuild":
@@ -105,19 +217,23 @@ class BuildTools(unittest.TestCase):
             return types.SimpleNamespace(returncode=0, stdout=py + "\n", stderr="")
         return run
 
+    @_fork_case("BuildTools")
     def test_python_under_3_10_is_unmet(self):
         got = loop.build_tools_unmet(which=lambda n: "/usr/bin/python3", run=self.runner("3.9"), system="Linux")
         self.assertEqual(len(got), 1)
         self.assertIn("python3 is 3.9", got[0])
 
+    @_fork_case("BuildTools")
     def test_a_good_python_and_xcode_are_met(self):
         self.assertEqual(loop.build_tools_unmet(which=lambda n: "/p", run=self.runner("3.10"), system="Darwin"), [])
 
+    @_fork_case("BuildTools")
     def test_no_python_or_a_broken_xcode_is_unmet(self):
         self.assertIn("no python3", loop.build_tools_unmet(which=lambda n: None, run=self.runner(), system="Linux")[0])
         got = loop.build_tools_unmet(which=lambda n: "/p", run=self.runner(xcode_rc=1), system="Darwin")
         self.assertIn("xcodebuild -version exits 1", got[0])
 
+    @_fork_case("BuildTools")
     def test_a_slot_with_old_python_reads_unmet(self):
         with tempfile.TemporaryDirectory() as raw, mock.patch.dict(os.environ, {"HOME": raw}), \
                 mock.patch.object(loop, "build_tools_unmet", return_value=["python3 is 3.9"]), \
@@ -129,12 +245,18 @@ class BuildTools(unittest.TestCase):
 
 
 class StandaloneCopy(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is StandaloneCopy:
+            _ensure_fork_pool()
+
     """loop.py runs as one file on a slot Mac (~/.cache/cmux-loop/loop-HASH.py) and in warm-slot's state folder: the
     lease died on FileNotFoundError ~/.cache/measure/unattended_capture.py when it read the gate beside a checkout."""
 
     ENVS = ({}, {"CI": "true"}, {"CI": "false"}, {"CMUX_CI_JOB_ID": "j"}, {"GITHUB_ACTIONS": "true"},
             {"CI": "1", "CMUX_CAPTURE_ATTENDED": "1"}, {"CI": "0"})
 
+    @_fork_case("StandaloneCopy")
     def test_inline_rule_matches_the_gate(self):
         gate_path = SCRIPT.parents[1] / "measure/unattended_capture.py"
         spec = importlib.util.spec_from_file_location("unattended_capture_ref", gate_path)
@@ -155,6 +277,7 @@ class StandaloneCopy(unittest.TestCase):
         self.assertEqual(loop._CAPTURE_BYPASS_KEY, gate.BYPASS_KEY)
         self.assertEqual(loop._CAPTURE_MANAGED, gate.MANAGED)
 
+    @_fork_case("StandaloneCopy")
     def test_a_lone_copy_answers_and_reads_its_slot_healthy(self):
         import shutil
         import subprocess
@@ -183,6 +306,7 @@ class StandaloneCopy(unittest.TestCase):
 
     # ioreg exists only on a Mac; status reads the console user through it, so the probe is stubbed to run anywhere.
     @mock.patch.object(loop, "on_console_user", lambda: "")
+    @_fork_case("StandaloneCopy")
     def test_missing_prerequisites_read_unhealthy_and_lease_refuses(self):
         with tempfile.TemporaryDirectory() as raw:
             old_home = os.environ.get("HOME")
@@ -258,7 +382,14 @@ class FakeClock:
 
 
 class LeaseFileAndKeepWarm(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is LeaseFileAndKeepWarm:
+            _ensure_fork_pool()
+
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
         self.old_home = os.environ.get("HOME")
@@ -279,6 +410,8 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         loop.side = lambda p, *args, **kw: types.SimpleNamespace(returncode=0, stdout="not running", stderr="")
 
     def tearDown(self):
+        if not hasattr(self, "saved"):
+            return
         # A beat a test left running (its stop is set) must end before its slot's files go.
         for t in loop.threading.enumerate():
             if t.name in ("initial-lease-beat", "push-lease-beat", "test-lease-beat"):
@@ -314,6 +447,7 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
             loop.remote_keep_warm(argparse.Namespace(idle_after=600, idle_release=loop.IDLE_RELEASE_S, json=True))
         return json.loads(buf.getvalue().strip().splitlines()[-1])
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_lease_lifecycle(self):
         lease = {"id": "h:a:1", "holder": "x", "expires_at": time.time() + 60}
         loop.write_lease(self.p, lease)
@@ -325,6 +459,7 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         loop.write_lease(self.p, None)
         self.assertIsNone(loop.read_lease(self.p))
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_keep_warm_leaves_a_live_lease_alone(self):
         loop.write_lease(self.p, {"id": "h:a:1", "holder": "x", "expires_at": time.time() + 600})
         out = self.keep_warm()
@@ -332,6 +467,7 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.assertIn("leased", out["slots"][0]["skipped"])
         self.assertIsNotNone(loop.read_lease(self.p))
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_keep_warm_frees_a_lapsed_lease_and_resets_at_once(self):
         # The slot was pushed to a minute ago (not idle), but a lapsed lease resets it anyway.
         loop.write_lease(self.p, {"id": "h:a:1", "holder": "dead", "expires_at": time.time() - 5})
@@ -340,6 +476,7 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.assertEqual(self.refreshed, [loop.KEEP_WARM_OWNER])
         self.assertEqual(out["slots"][0]["expired"], "h:a:1")
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_push_to_a_leased_slot_needs_the_lease(self):
         loop.write_lease(self.p, {"id": "h:a:1", "holder": "x", "expires_at": time.time() + 600})
         buf = io.StringIO()
@@ -358,6 +495,7 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
                                                         holder="x"))
         return code, json.loads(buf.getvalue())
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_a_push_under_a_lapsed_lease_is_refused(self):
         # 2026-12-16: a push under a lease id that had lapsed minutes before rebuilt the slot unrefused.
         loop.write_lease(self.p, {"id": "h:a:1", "holder": "x", "expires_at": time.time() - 30})
@@ -366,6 +504,7 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.assertIn("lease h:a:1 is lapsed at", out["error"])
         self.assertIn("not leased", out["error"])
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_a_push_under_an_unknown_lease_is_refused(self):
         code, out = self.push_under("h:a:9")
         self.assertEqual(code, loop.EXIT_LEASED)
@@ -384,6 +523,7 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
             code = loop.remote_side(argparse.Namespace(slot="a", op="rollback", lease=lease_id, holder="x", to=None))
         return code, json.loads(buf.getvalue().strip().splitlines()[-1]), calls
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_a_rollback_under_a_lapsed_or_unknown_lease_is_refused_and_leaves_the_slot(self):
         state = loop.load_state(self.p)
         loop.write_lease(self.p, {"id": "h:a:1", "holder": "x", "expires_at": time.time() - 30})
@@ -400,6 +540,7 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(calls[0][0], "rollback")
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_a_refusal_returns_the_lease_it_named(self):
         # A push checked against x's lease; y took the slot before the refusal: words and lease field both say y.
         loop.write_lease(self.p, {"id": "h:a:2", "holder": "y", "expires_at": time.time() + 600})
@@ -411,6 +552,7 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         code, out = self.push_under("h:a:1")
         self.assertEqual((code, out["lease"]), (loop.EXIT_LEASED, None))
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_a_refusal_for_a_lease_gone_since_the_check_says_so(self):
         # The check saw y's live lease; it lapsed before the message: no "leased to None until 00:00:00Z".
         loop.write_lease(self.p, {"id": "h:a:2", "holder": "y", "expires_at": time.time() - 1})
@@ -418,6 +560,7 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         loop.write_lease(self.p, None)
         self.assertNotIn("None", loop.lease_refusal(self.p, "a", None, "roll back")[0])
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_a_refusal_names_the_holder_from_the_record_it_classified(self):
         # The id lapsed and someone else took the slot after the caller's check: the refusal says so.
         loop.write_lease(self.p, {"id": "h:a:2", "holder": "y", "expires_at": time.time() + 600})
@@ -457,14 +600,17 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
                 setattr(loop, k, v)
         return seen[0] if seen else None
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_a_lease_waits_for_its_own_holders_earlier_setup(self):
         """2026-12-16: a new lease by the same holder was refused "slot busy (lease NAME's setup)" while that
         holder's earlier lease's setup still ran."""
         self.assertEqual(self.busy_wait_for("lease x", "x", "lease x"), loop.HOLDER_WAIT_S)
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_a_lease_still_refuses_behind_another_holders_setup(self):
         self.assertEqual(self.busy_wait_for("lease x", "x", "lease other"), 0)
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_low_disk_lease_refusal_gives_back_the_claim(self):
         saved = {k: getattr(loop, k) for k in ("slot_unmet", "fetch_target", "preempt_keep_warm", "remote_apply")}
         try:
@@ -491,6 +637,7 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.assertIsNone(out["lease"])
         self.assertIsNone(loop.read_lease(self.p))
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_a_build_longer_than_the_ttl_keeps_its_own_lease(self):
         """2026-12-16: a 1320 s build under a 1200 s TTL: keep-warm lapsed the claim mid-build and the lease failed
         "initial lease lost or expired; lease again" on a build that succeeded. The claim now beats while it builds."""
@@ -549,6 +696,7 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
             for k, v in saved.items():
                 setattr(loop, k, v)
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_applied_means_the_running_app_is_the_asked_sha(self):
         """2026-12-16: a lease at 6446f6fa reported applied, rung none, while the app's --version said 5a62d4d4."""
         code, out = self.lease_with_app("5a62d4d4", "none", [("M", "Packages/x/Sources/CmuxNextA/A.swift")])
@@ -556,14 +704,17 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.assertFalse(out["ok"])
         self.assertIn("the app runs 5a62d4d4, not the asked 6446f6fa", out["error"])
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_rung_none_is_applied_when_only_unbuilt_files_differ_from_the_app(self):
         code, out = self.lease_with_app("5a62d4d4", "none", [("M", "docs/notes.md")])
         self.assertEqual((code, out["ok"]), (0, True), out)
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_a_live_patch_on_an_older_build_is_applied(self):
         code, out = self.lease_with_app("5a62d4d4", "swift-live", [("M", "Packages/x/Sources/CmuxNextA/A.swift")])
         self.assertEqual((code, out["ok"]), (0, True), out)
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_the_initial_beat_renews_only_its_own_live_claim_and_stops_at_hand_over(self):
         clock = self.fake_clock()
         mine = {"id": "h:a:1", "holder": "x", "taken_at": clock.now, "expires_at": clock.now + 0.3}
@@ -592,6 +743,7 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         beat.join(5)
         self.assertEqual(loop.read_lease(self.p)["expires_at"], other["expires_at"])  # someone else's: untouched
 
+    @_fork_case("LeaseFileAndKeepWarm")
     def test_a_holders_push_keeps_its_lease_alive_through_its_build(self):
         """2026-12-16: a 600 s lease lapsed at 17:16:42Z in its holder's rebuild that began 17:12:25Z."""
         clock = self.fake_clock()
@@ -633,10 +785,17 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
 
 
 class ProbeTimeoutIsNotUnset(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is ProbeTimeoutIsNotUnset:
+            _ensure_fork_pool()
+
     """2026-12-16: three set-up slots were refused "no slot a set up" because their busy host's 30 s status probe
     timed out; the host's own lease record now decides, and the refusal says the host was unread."""
 
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.saved = {k: getattr(loop, k) for k in ("all_slots", "remote")}
         self.calls = []
         loop.all_slots = lambda hosts: [{"host": h, "slot": None, "error": "ssh busy: no answer in 30 s"} for h in hosts]
@@ -648,6 +807,8 @@ class ProbeTimeoutIsNotUnset(unittest.TestCase):
         loop.remote = remote
 
     def tearDown(self):
+        if not hasattr(self, "saved"):
+            return
         for k, v in self.saved.items():
             setattr(loop, k, v)
 
@@ -660,11 +821,13 @@ class ProbeTimeoutIsNotUnset(unittest.TestCase):
             code = loop.cmd_lease(args)
         return code, json.loads(buf.getvalue().strip().splitlines()[-1])
 
+    @_fork_case("ProbeTimeoutIsNotUnset")
     def test_a_named_slot_on_an_unread_host_is_asked_on_the_host(self):
         code, out = self.lease()
         self.assertEqual([(h, op[:3]) for h, op in self.calls], [("busy", ["lease", "--slot", "a"])])
         self.assertEqual((code, out["error"]), (loop.EXIT_NONE_FREE, "leased to x"))  # the host's own answer
 
+    @_fork_case("ProbeTimeoutIsNotUnset")
     def test_an_unread_host_is_never_called_not_set_up(self):
         code, out = self.lease(slot=None)
         self.assertEqual(self.calls, [])
@@ -675,10 +838,17 @@ class ProbeTimeoutIsNotUnset(unittest.TestCase):
 
 
 class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is LostSshLeaseReadsTheHostRecord:
+            _ensure_fork_pool()
+
     """hosted#5527, 2026-12-16: the lease call's ssh exited 255 and the client said "no free slot" while the host had
     taken the lease and was building for it. The host's own lease record now decides."""
 
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.saved = {k: getattr(loop, k) for k in ("all_slots", "remote", "remote_json")}
         self.lease_ids = []
         loop.all_slots = lambda hosts: [{"host": h, "slot": "a", "ready": True, "state": "free"} for h in hosts]
@@ -691,6 +861,8 @@ class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
         self.sleeps.start()
 
     def tearDown(self):
+        if not hasattr(self, "saved"):
+            return
         self.sleeps.stop()
         for k, v in self.saved.items():
             setattr(loop, k, v)
@@ -707,6 +879,7 @@ class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
             code = loop.cmd_lease(args)
         return code, json.loads(buf.getvalue().strip().splitlines()[-1])
 
+    @_fork_case("LostSshLeaseReadsTheHostRecord")
     def test_a_lease_the_host_took_is_the_answer_after_its_build(self):
         def row(busy):
             return lambda lid: {"slots": [{"slot": "a", "busy": busy, "lease": {"id": lid},
@@ -727,6 +900,7 @@ class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
                                "last": {"sha": last_sha or sha, "ok": ok, "rung": "rebuild", "error": error}}]}
         return answer
 
+    @_fork_case("LostSshLeaseReadsTheHostRecord")
     def test_f1_a_sha_mismatch_or_a_running_build_exits_1(self):
         code, out = self.lease([self.row(sha="old999", built=True)])
         self.assertEqual((code, out["ok"]), (1, False))
@@ -735,6 +909,7 @@ class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
         self.assertEqual((code, out["ok"]), (1, False))
         self.assertIn("still running", out["error"])
 
+    @_fork_case("LostSshLeaseReadsTheHostRecord")
     def test_f2_under_a_branch_the_lease_is_judged_by_the_sha_the_host_resolved(self):
         code, out = self.lease([self.row(sha="old999", lease_sha="new111", built=True)], sha=None, branch="b")
         self.assertEqual((code, out["want_sha"]), (1, "new111"))
@@ -742,22 +917,26 @@ class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
         code, out = self.lease([self.row(sha="new111", lease_sha="new111")], sha=None, branch="b")
         self.assertEqual((code, out["ok"]), (0, True))
 
+    @_fork_case("LostSshLeaseReadsTheHostRecord")
     def test_f3_one_read_without_the_lease_is_not_never_taken(self):
         code, out = self.lease([{"slots": [{"slot": "a", "lease": None}]}, self.row()])
         self.assertEqual((code, out["ok"]), (0, True))
         self.assertEqual(out["lease"]["id"], self.lease_ids[-1])
 
+    @_fork_case("LostSshLeaseReadsTheHostRecord")
     def test_f4_a_failed_build_keeps_the_sha_mismatch_in_its_error(self):
         code, out = self.lease([self.row(sha="old999", ok=False, error="cargo failed", built=True)])
         self.assertEqual(code, 1)
         self.assertIn("not the lease's abc123", out["error"])
         self.assertIn("cargo failed", out["error"])
 
+    @_fork_case("LostSshLeaseReadsTheHostRecord")
     def test_a_host_that_answers_without_the_lease_is_not_taken(self):
         code, out = self.lease([{"slots": [{"slot": "a", "lease": None}]}] * loop.LOST_LEASE_ABSENT_READS)
         self.assertEqual(code, loop.EXIT_NONE_FREE)
         self.assertNotIn("maybe_lease", out)
 
+    @_fork_case("LostSshLeaseReadsTheHostRecord")
     def test_a_host_that_never_answers_names_the_lease_it_may_hold(self):
         code, out = self.lease([{"error": "no answer"}] * loop.LOST_LEASE_READS)
         self.assertEqual(code, loop.EXIT_NONE_FREE)
@@ -765,6 +944,7 @@ class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
         self.assertIn("may be held there", out["error"])
 
 
+    @_fork_case("LostSshLeaseReadsTheHostRecord")
     def test_g1_a_lease_is_adopted_only_after_its_own_build_not_the_slots_earlier_one(self):
         # cmux#85836 review F1: an idle slot whose last build was an older commit read as the lease's answer before
         # the lease's own build had even started. The host's lease.built marker (or, from an older host, the
@@ -779,6 +959,7 @@ class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
                                 self.row(sha="new1111", lease_sha="new1111")], sha=None, branch="b")
         self.assertEqual((code, out["sha"]), (0, "new1111"))  # a host from before the marker
 
+    @_fork_case("LostSshLeaseReadsTheHostRecord")
     def test_g2_a_short_asked_sha_matches_the_hosts_full_one(self):
         full = "abc1234" + "0" * 33
         code, out = self.lease([self.row(sha=full, lease_sha=full, built=True)], sha="abc1234")
@@ -786,12 +967,14 @@ class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
         self.assertTrue(loop.same_sha("ABC1234", full))
         self.assertFalse(loop.same_sha("abc12", full))  # under 7 characters is no commit name
 
+    @_fork_case("LostSshLeaseReadsTheHostRecord")
     def test_g3_an_unanswered_read_breaks_a_run_of_absent_reads(self):
         absent = {"slots": [{"slot": "a", "lease": None}]}
         code, out = self.lease([absent, {"error": "no answer"}, absent, self.row(built=True)])
         self.assertEqual((code, out["ok"]), (0, True))
         self.assertEqual(out["lease"]["id"], self.lease_ids[-1])
 
+    @_fork_case("LostSshLeaseReadsTheHostRecord")
     def test_g4_the_waits_sleep_is_read_at_the_call_so_tests_never_really_sleep(self):
         with mock.patch.object(loop.time, "sleep") as slept:
             loop.remote_json = lambda host, op, timeout=60: {"error": "no answer"}
@@ -800,12 +983,21 @@ class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
 
 
 class UnreachableHost(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is UnreachableHost:
+            _ensure_fork_pool()
+
     """One slot Mac ssh cannot reach is reported and skipped; it no longer takes `status` down for the whole pool."""
 
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.real_run = loop.subprocess.run
 
     def tearDown(self):
+        if not hasattr(self, "real_run"):
+            return
         loop.subprocess.run = self.real_run
 
     def fake(self, down):
@@ -823,6 +1015,7 @@ class UnreachableHost(unittest.TestCase):
             return loop.subprocess.CompletedProcess(argv, 0, b"", b"")
         loop.subprocess.run = run
 
+    @_fork_case("UnreachableHost")
     def test_status_keeps_the_reachable_host(self):
         self.fake({"down"})
         slots = loop.all_slots(["down", "up"])
@@ -831,6 +1024,7 @@ class UnreachableHost(unittest.TestCase):
         self.assertEqual(slots[1]["capacity"]["cpu"]["load_ratio"], 0.125)
         self.assertEqual(slots[1]["disk"]["free_gb"], 80.0)
 
+    @_fork_case("UnreachableHost")
     def test_check_still_raises(self):
         self.fake({"down"})
         with self.assertRaises(loop.subprocess.CalledProcessError):
@@ -838,6 +1032,12 @@ class UnreachableHost(unittest.TestCase):
 
 
 class RemotePrebuildPreemption(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is RemotePrebuildPreemption:
+            _ensure_fork_pool()
+
+    @_fork_case("RemotePrebuildPreemption")
     def test_only_the_matching_background_process_yields(self):
         invocation = "python3 /Users/cmux/.cache/cmux-loop/loop-0123456789abcdef.py remote prebuild --slot b --pr 80436"
         cases = (
@@ -869,6 +1069,9 @@ class RemotePrebuildPreemption(unittest.TestCase):
                     self.assertIsNone(result)
                     fake_os.kill.assert_not_called()
                     fake_os.killpg.assert_not_called()
+
+
+_FORK_CLASSES.update({"Classify": Classify, "SideEnv": SideEnv, "LeaseIds": LeaseIds, "BuildTools": BuildTools, "StandaloneCopy": StandaloneCopy, "LeaseFileAndKeepWarm": LeaseFileAndKeepWarm, "ProbeTimeoutIsNotUnset": ProbeTimeoutIsNotUnset, "LostSshLeaseReadsTheHostRecord": LostSshLeaseReadsTheHostRecord, "UnreachableHost": UnreachableHost, "RemotePrebuildPreemption": RemotePrebuildPreemption})
 
 
 if __name__ == "__main__":

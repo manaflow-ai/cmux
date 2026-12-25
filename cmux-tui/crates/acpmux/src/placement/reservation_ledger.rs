@@ -167,3 +167,16 @@ fn test_override() -> Option<Option<Ledger>> {
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "reservation_ledger_tests.rs"]
 mod tests;
+
+/// What `new --machine HOST` on a reserved HOST fails with (`refuse_reserved`): who holds it,
+/// until when, and the next host.
+pub fn reserved_refusal(host: &str, why: &str, next: Option<&str>) -> String {
+    let next = match next {
+        Some(next) => format!("the next host is {next} (`acpmux new --machine {next}`)"),
+        None => "no other host has room now (`acpmux machine pick` says why)".to_owned(),
+    };
+    format!(
+        "not started: {host} is {why}, so new work is not started there; {next}. \
+         Pass --reserved-ok only once the holder has said yes"
+    )
+}

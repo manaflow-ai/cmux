@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A tab whose extensions can take omnibar input (`chrome.omnibox`): the
 /// Chromium tab. The chrome feeds keyword sessions through this.

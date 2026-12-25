@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// A tab that can take back the session history saved before a relaunch
 /// (Chromium; plans/cmux-next/browser.md, "Session history across relaunch").

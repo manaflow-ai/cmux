@@ -17,7 +17,9 @@ use serde_json::Value;
 
 use super::{PathRole, argv, file_stem, role};
 use crate::entry::{AdapterKind, ChatEntry, Resume, TitleSource};
-use crate::lines::{contains, fold_lines, read_first_record, read_whole_json};
+use memchr::memmem;
+
+use crate::lines::{OpenedSession, read_whole_json};
 use crate::scan::FileRead;
 use crate::stamp::{FileStamp, FileState};
 use crate::text::{prompt_text, title_line};
@@ -88,7 +90,9 @@ pub(super) fn read(
     } else {
         file_stem(path)
     };
-    let start = read_first_record(path)?
+    let mut session = OpenedSession::open_prefix(path, prev.is_some())?;
+    let start = session
+        .first_record()?
         .filter(|record| record.get("type").and_then(Value::as_str) == Some("session.start"));
     let data = start.as_ref().and_then(|record| record.get("data"));
     let text = |pointer: &str| {
@@ -108,18 +112,21 @@ pub(super) fn read(
         Workspace::default()
     };
 
-    let (from, mut tally) = FileState::resume_point(prev, &stamp, path);
-    let offset = fold_lines(path, from, |line| {
-        if contains(line, br#""type":"user.message""#) {
+    let (from, mut tally) = session.resume_point(prev, &stamp);
+    let user_finder = memmem::Finder::new(br#""type":"user.message""#);
+    let assistant_finder = memmem::Finder::new(br#""type":"assistant.message""#);
+    let title_finder = memmem::Finder::new(br#""type":"session.title_changed""#);
+    let offset = session.fold_from(from, |line| {
+        if user_finder.find(line).is_some() {
             tally.messages += 1;
             if tally.first_prompt.is_none()
                 && let Ok(record) = serde_json::from_slice::<Value>(line)
             {
                 tally.first_prompt = record.pointer("/data/content").and_then(prompt_text);
             }
-        } else if contains(line, br#""type":"assistant.message""#) {
+        } else if assistant_finder.find(line).is_some() {
             tally.messages += 1;
-        } else if contains(line, br#""type":"session.title_changed""#)
+        } else if title_finder.find(line).is_some()
             && let Ok(record) = serde_json::from_slice::<Value>(line)
         {
             let title = record.pointer("/data/title").and_then(Value::as_str).and_then(title_line);
@@ -158,7 +165,8 @@ pub(super) fn read(
         },
         session_id,
     });
-    Ok(FileRead { entry, state: FileState::folded(path, stamp, offset, tally) })
+    let state = session.folded_state(stamp, offset, tally);
+    Ok(FileRead { entry, state })
 }
 
 fn timestamp_of(record: &Value) -> Option<i64> {

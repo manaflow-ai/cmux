@@ -22,15 +22,17 @@ extension SidebarListViewComponents {
         if window?.isKeyWindow == true || !showsAnotherWorkspace(event, on: clickHit(at: point)?.key) { window?.makeFirstResponder(self) }
         let hit = clickHit(at: point)
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        // A double-click on a group's name renames it in place; its first click's fold never ran, so no row moves.
+        // A double-click on a group's name renames it in place: fast double-clicks cancel the waiting fold
+        // with zero layout shift, and slower ones within the system double-click interval revert the early fold.
         if !model.isOnboardingLocked, case let .group(group)? = hit?.key, event.clickCount == 2, flags.isEmpty, isOnGroupName(group, at: point),
-           groupNameClick.take(group) {
+           groupNameClick.take(group, now: event.timestamp) != .none {
             press = nil
             SidebarGroupKeys(list: self).setFocus(group, ring: false)
             inlineRename.begin(.group(group), inPlace: true)
             return
         }
-        groupNameClick.flush()
+        groupNameClick.flush(now: event.timestamp)
+        groupNameClick.clearRecentFold()
         guard let row = hit else {
             press = nil
             // Empty space: a double-click makes a workspace there.
@@ -46,7 +48,7 @@ extension SidebarListViewComponents {
                 return
             }
         }
-        var press = Press(key: row.key, point: point)
+        var press = Press(key: row.key, point: point, downTimestamp: event.timestamp)
         // A click anywhere but a group header or a disclosure takes keyboard focus off them (and off its ring),
         // so a later Return, Space or arrow cannot act on the header or disclosure focused before.
         switch row.key {
@@ -159,9 +161,16 @@ extension SidebarListViewComponents {
                 self?.model.noteUserIntent()
                 self?.model.send(.toggleCollapse(.group(group)))
             }
-            // On the name, the fold waits for a possible second click (a rename in place, `SidebarGroupNameClick`).
+            // On the name text, wait briefly for a double-click (measured from mouse-down, capped at
+            // `SidebarGroupNameClick.fastDisambiguationCap`, and flushed at once if the pointer moves away).
             if event.clickCount == 1, isOnGroupName(group, at: press.point) {
-                groupNameClick.schedule(group, fold: fold)
+                groupNameClick.schedule(
+                    group,
+                    at: press.point,
+                    downTimestamp: press.downTimestamp,
+                    now: event.timestamp,
+                    fold: fold
+                )
             } else {
                 fold()
             }
@@ -186,10 +195,12 @@ extension SidebarListViewComponents {
         }
         reload(animated: true)
     }
-    /// Whether `point` (list coordinates) is on group `group`'s name or icon.
+    /// Whether `point` (list coordinates) is directly on group `group`'s name text (full row height).
+    /// Clicks on the leading icon, chevron, or empty bar stay outside this rect so they fold with zero delay.
     func isOnGroupName(_ group: GroupID, at point: NSPoint) -> Bool {
         guard let header = rowViews[.group(group)] as? GroupHeaderRowView else { return false }
-        return header.convert(header.nameHitFrame, to: self).contains(point)
+        let nameBand = NSRect(x: header.name.frame.minX, y: 0, width: header.name.frame.width, height: header.bounds.height)
+        return header.convert(nameBand, to: self).contains(point)
     }
     // MARK: - Middle click (MIDDLE-CLICK-CLOSES-WORKSPACE; SidebarMiddleClick)
     override func otherMouseDown(with event: NSEvent) {

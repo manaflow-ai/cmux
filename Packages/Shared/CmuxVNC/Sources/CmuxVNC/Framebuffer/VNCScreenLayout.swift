@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 #if canImport(CoreVideo) && canImport(CoreGraphics)
 import CoreVideo
 #endif

@@ -166,4 +166,5 @@ The DEV verification receipt must include:
 - a scroll test proving a visible row does not move after a transcript update;
 - the persisted insertion slot after close and reopen.
 
-This is a design proposal only. Do not merge an implementation without Leo's decision on the three variants.
+This is a design proposal only. Pick among the three variants with design-propose (cmuxterm-hq
+docs/design/design-propose.md) before an implementation merges.

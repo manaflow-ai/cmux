@@ -3,7 +3,7 @@
 //! every source and scans it on schedule ([`CookieSync`]).
 
 use crate::baseline;
-use crate::diff::{diff, domain};
+use crate::diff::{diff, domain_present};
 use crate::fingerprint::{Fingerprint, Scan, ScanError, fingerprint};
 use crate::schedule::Scheduler;
 use crate::watch::{FileWatch, Stopper, Wake, refresh, sidecar, timeout};
@@ -238,7 +238,7 @@ impl Core {
         cost: Cost,
         reason: Reason,
     ) -> Option<Report> {
-        let state_dir = self.state_dir.clone();
+        let state_dir = &self.state_dir;
         let state = self.states.get_mut(index).filter(|state| state.active)?;
         let source = state.source.id.clone();
         let scan = match outcome {
@@ -256,7 +256,7 @@ impl Core {
         let hosts = u64::try_from(scan.fingerprint.len()).unwrap_or(u64::MAX);
         let (scan_ms, cpu_ms) = (cost.scan_ms, cost.cpu_ms);
         let Some(base) = &state.baseline else {
-            if let Err(error) = baseline::save(&state_dir, &source, &scan.fingerprint) {
+            if let Err(error) = baseline::save(state_dir, &source, &scan.fingerprint) {
                 state.active = false;
                 return Some(Report::Failed { source, reason: format!("state: {}", error.kind()) });
             }
@@ -277,9 +277,16 @@ impl Core {
         }
         state.touched.extend(difference.changed);
         state.touched.extend(difference.removed);
-        let present: BTreeSet<&str> = scan.fingerprint.keys().map(|host| domain(host)).collect();
-        let (changed, removed): (Vec<String>, Vec<String>) =
-            state.touched.iter().cloned().partition(|name| present.contains(name.as_str()));
+        let mut dot_buf = String::new();
+        let mut changed = Vec::new();
+        let mut removed = Vec::new();
+        for name in &state.touched {
+            if domain_present(&scan.fingerprint, name.as_str(), &mut dot_buf) {
+                changed.push(name.clone());
+            } else {
+                removed.push(name.clone());
+            }
+        }
         self.generation = self.generation.saturating_add(1);
         let generation = self.generation;
         state.pending = Some((generation, scan.fingerprint));

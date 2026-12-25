@@ -217,7 +217,7 @@ public final class AvatarUploads {
             }
         }
         now { [weak self] in
-            guard let self, let upload = uploads.removeValue(forKey: key) else { return }
+            guard let self, let upload = uploads[key] else { return }; uploads.removeValue(forKey: key)
             images[upload.still] = nil
         }
     }

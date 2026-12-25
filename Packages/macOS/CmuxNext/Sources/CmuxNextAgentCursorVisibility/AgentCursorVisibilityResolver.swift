@@ -1,5 +1,5 @@
 import CCmuxLayoutReducerFFI
-public import CoreGraphics
+import CoreGraphics
 
 /// The visibility of an agent cursor target (a browser tab). The rules live
 /// in Rust (cmux-focus-core `agent_cursor_visibility`, shared vectors

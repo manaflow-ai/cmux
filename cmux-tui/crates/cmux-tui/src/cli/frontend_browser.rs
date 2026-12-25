@@ -130,14 +130,28 @@ fn caller_terminal(caller_route: bool) -> Option<String> {
 }
 
 /// The `caller` of the app run for a request that names another session
-/// than the caller's own (cx-91xd): only an agent session, which the app
-/// finds by its own topology. The caller's terminal belongs to the caller's
-/// session, so it is never named there; `null` sends no caller at all
-/// (`app::with_caller`).
+/// than the caller's own (cx-91xd): its agent session when it has one, plus
+/// any agent claim (`caller.agent`) so `browser.agents.openSignedOut` still
+/// applies when an agent runs `cmux tab create browser --session X` from a
+/// plain terminal. The caller's terminal belongs to the caller's own session,
+/// so it is never named there; `null` sends no caller at all (`app::with_caller`).
 fn other_session_caller() -> Value {
-    super::app::caller_from(|key| std::env::var(key).ok())
-        .filter(|caller| caller.get("agent_session").is_some())
-        .unwrap_or(Value::Null)
+    other_session_caller_from(|key| std::env::var(key).ok())
+}
+
+pub(super) fn other_session_caller_from(env: impl Fn(&str) -> Option<String>) -> Value {
+    let agent = super::app::agent_claim::agent_claim(&env);
+    if let Some(mut caller) =
+        super::app::caller_from(&env).filter(|caller| caller.get("agent_session").is_some())
+    {
+        if let Some(agent) = agent
+            && let Some(object) = caller.as_object_mut()
+        {
+            object.insert("agent".into(), json!(agent));
+        }
+        return caller;
+    }
+    agent.map_or(Value::Null, |agent| json!({ "agent": agent }))
 }
 
 /// [`run_in_app`] for a caller that reports results itself (`cmux mcp

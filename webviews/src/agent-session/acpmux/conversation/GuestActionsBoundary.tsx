@@ -26,6 +26,7 @@ import { SignInContext } from "../signIn";
 import { SubagentNavContext, SubagentPaneContext, SubagentStopContext } from "../subagents/subagentGroupModel";
 import { SessionHoverContext } from "../started/sessionHoverCardModel";
 import { NO_MENTIONS, StartedMentionsContext } from "../started/startedSessionCardModel";
+import { HelperLinksContext, NO_HELPER_LINKS } from "./helperLinks";
 import { SubsessionContext } from "../subagents/subsessions";
 import { AvatarContext } from "../../../pages/home-channels/avatars";
 
@@ -43,6 +44,7 @@ export function GuestActionsBoundary({ children }: { children: ReactNode }) {
     [SubsessionContext.Provider, null],
     [SessionHoverContext.Provider, null],
     [StartedMentionsContext.Provider, NO_MENTIONS],
+    [HelperLinksContext.Provider, NO_HELPER_LINKS],
     [ArtifactContext.Provider, undefined],
     [ImageViewerContext.Provider, undefined],
     [RenderPages.Provider, undefined],

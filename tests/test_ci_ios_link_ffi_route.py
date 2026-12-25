@@ -31,13 +31,13 @@ NAME = "ios-link-ffi-linux.yml"
 CRATE_DOC = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/mac_reachability.rs"
 BINDING = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift"
 FFI = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi"
-# cmux#65536's changed files (merged 21862b8f): only the Rust one is a crate the FFI compiles.
+# Transitive crate dependency fixture (modeled on cmux#65536 / cmux#59215; cmux-cloud-handlers left the FFI closure
+# in #73277, while cmux-braid-path remains a transitive path dependency of cmux-mobile-link-ffi).
 PR_65536 = [
     "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/CloudTunables.swift",
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/AgentPaneCloudMachines+App.swift",
     "Packages/macOS/CmuxNext/Tests/Fixtures/default-render/native.txt",
-    "cmux-tui/crates/cmux-cloud-handlers/src/wake_hint.rs",
-    "cmux-tui/crates/cmux-cloud-handlers/src/wake_hint_tests.rs",
+    "cmux-tui/crates/cmux-braid-path/src/race.rs",
     "scripts/ci/cargo_affected.py",
 ]
 

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Why a terminal view lost its stream, as its placeholder names it.
 public nonisolated enum TerminalDisconnectCause: Sendable, Equatable {

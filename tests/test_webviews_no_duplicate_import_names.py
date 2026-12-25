@@ -102,10 +102,27 @@ def quoted_spans(text):
 
 
 def duplicates(text):
+    matches = list(IMPORT.finditer(text))
+    if not matches:
+        return []
+    # Fast path: only scan template literals and block comments (quoted_spans) on files
+    # where the raw import matches actually repeat a local name (almost never).
+    seen = set()
+    maybe_dup = False
+    for match in matches:
+        for name in local_names(match.group(1)):
+            if name in seen:
+                maybe_dup = True
+                break
+            seen.add(name)
+        if maybe_dup:
+            break
+    if not maybe_dup:
+        return []
     found = []
     seen = set()
     spans = quoted_spans(text)
-    for match in IMPORT.finditer(text):
+    for match in matches:
         if any(a <= match.start() < b for a, b in spans):
             continue
         for name in local_names(match.group(1)):

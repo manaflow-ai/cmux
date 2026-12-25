@@ -177,6 +177,7 @@ final class TabCell {
     let separatorLayer = TabCell.makeSeparatorLayer()
     /// A colored tab's glass tint (`TabCell+Glass`): made on first need, removed when the tab has no color.
     var glassLayer: CAGradientLayer?
+    private var shadowPathCache = TabShadowPathCache()
     /// Fades the clipped title and runs its hover marquee (one mask layer,
     /// present only while the title is clipped).
     private(set) lazy var titleFade = TitleFade(textLayer: titleLayer, gate: Motion.tabs)
@@ -262,9 +263,8 @@ final class TabCell {
             sublayer.actions = Self.noActions
             root.addSublayer(sublayer)
         }
-        // Fills fade; geometry never implicitly animates.
         backgroundLayer.actions = ["backgroundColor": Self.fade, "shadowOpacity": Self.fade, "bounds": NSNull(), "position": NSNull(),
-                                   "borderWidth": NSNull(), "borderColor": NSNull(), "shadowRadius": NSNull(), "shadowOffset": NSNull()]
+                                   "borderWidth": NSNull(), "borderColor": NSNull(), "shadowRadius": NSNull(), "shadowOffset": NSNull(), "shadowPath": NSNull()]
     }
 
     static let noActions: [String: any CAAction] = [
@@ -290,7 +290,7 @@ final class TabCell {
         if previous?.profileBadge != item.profileBadge { updateProfileBadge() }
         if previous?.presence != item.presence { updatePresenceDot() }
         if previous?.audio != item.audio { updateAudioBadge() }
-        if previous?.agentBadgeCount != item.agentBadgeCount { updateCountPill(from: previous?.agentBadgeCount, animated: previous != nil) }
+        if previous?.agentBadgeCount != item.agentBadgeCount || previous?.contentBadgeCount != item.contentBadgeCount { updateCountPill(from: previous.flatMap { TabCountPill.count(of: $0, agentPills: metrics.agentBadges.showsPills) }, animated: previous != nil) }
         // Animated only for a tab that hibernates or wakes while it is in the strip.
         if (previous?.isDormant ?? false) != item.isDormant { updateHibernationRing(animated: previous != nil) }
         updateColors(animated: false)
@@ -355,12 +355,11 @@ final class TabCell {
 
     private func updateLift() {
         themeScope.perform { backgroundLayer.shadowColor = Palette.shadow.cgColor }
-        // The raised elevation step (PopupStyle.elevation2), not a darker drag shadow.
         let elevation = PopupStyle.elevation2
         backgroundLayer.shadowRadius = elevation.layerRadius
         backgroundLayer.shadowOffset = elevation.layerOffset(flipped: true)
         Motion.tabs.set(backgroundLayer, "shadowOpacity", to: Float(isLifted && !ConnectedSheetTabDrag.keepsConnected(self) ? elevation.alpha : 0), fade: .lift)
-        updateStacking()
+        shadowPathCache.update(layer: backgroundLayer, active: isLifted || backgroundLayer.shadowOpacity > 0, keepWhenAssigned: true, cornerRadius: backgroundLayer.cornerRadius); updateStacking()
         if isLifted { titleFade.stopMarquee(animated: false) }
         // The lifted fill reads as solid from the first frame, so nothing it
         // passes over (a group chip) shows through while it would ease in.
@@ -420,6 +419,7 @@ final class TabCell {
                 backgroundLayer.borderColor = nil
                 if !isLifted { backgroundLayer.shadowOpacity = 0 }
             }
+            shadowPathCache.update(layer: backgroundLayer, active: isLifted || backgroundLayer.shadowOpacity > 0, keepWhenAssigned: true, cornerRadius: backgroundLayer.cornerRadius)
             // The flush corner: the content's own glass (`Palette.folderTabFill`: what the content paints, with the
             // chrome's shade cut away under the tab), or the active website's chrome color in Connected Tab Sheet,
             // so the tab, its concave fillets, and the omnibar read as one continuous surface.
@@ -574,7 +574,7 @@ final class TabCell {
         backgroundLayer.maskedCorners = runsIntoCard ? [.layerMinXMinYCorner, .layerMaxXMinYCorner]
             : [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         if runsIntoCard { backgroundLayer.frame.size.height += cornerFoot }
-        layoutCornerFeet()
+        shadowPathCache.update(layer: backgroundLayer, active: isLifted || backgroundLayer.shadowOpacity > 0, keepWhenAssigned: true, cornerRadius: backgroundLayer.cornerRadius); layoutCornerFeet()
 
         let midY = bounds.height / 2
         let iconSide = m.iconSize

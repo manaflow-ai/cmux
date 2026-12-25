@@ -13,6 +13,7 @@ import type { AcpmuxSessionEntry } from "../sessionList";
 import { acpmuxSendCall } from "./acpmuxSends";
 import { IncomingMessageLine } from "./IncomingMessageCard";
 import { AcpmuxSendLine } from "./SentMessageLine";
+import { HelperLinkChip } from "./HelperLinkChip";
 
 type Look = "theme" | "accent" | "quiet" | "link-blue";
 type Props = { look: Look };
@@ -71,7 +72,20 @@ function SessionLinkChipGallery({ look }: Props) {
             text="ui-verify"
             onOpen={() => undefined}
           />{" "}
-          to check the build, and{" "}
+          to check the build, helper{" "}
+          <HelperLinkChip
+            helper={{
+              id: "call_af37618c",
+              kind: "subagent",
+              label: "Codebase Researcher",
+              harness: "antigravity",
+              ids: ["call_af37618c", "af37618c-1234-5678-9abc-def012345678"],
+              open: () => undefined,
+            }}
+          >
+            af37618c
+          </HelperLinkChip>
+          , and{" "}
           <a href="https://example.com/docs" onClick={(event) => event.preventDefault()}>
             a prose link
           </a>{" "}
@@ -92,6 +106,7 @@ export default componentEntry<Props>({
   anchors: [{ selector: "[data-session-link-chip]" }],
   covers: [
     "agent-session/acpmux/conversation/AgentTag.tsx",
+    "agent-session/acpmux/conversation/HelperLinkChip.tsx#HelperLinkChip",
     "agent-session/acpmux/started/StartedSessionCard.tsx#StartedSessionChip",
   ],
   styles: () =>

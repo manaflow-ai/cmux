@@ -108,25 +108,29 @@ public nonisolated struct TerminalCommandSuggestionStore: Sendable {
 
     /// Unknown results, leading-space entries, likely secrets, and risky
     /// destructive/network patterns never qualify.
+    private static let secretMarkers = [
+        "password=", "passwd=", "token=", "secret=", "api_key=", "apikey=",
+        "authorization:", "bearer ", "api-key", "aws_secret_access_key", "aws_session_token",
+        "client_secret", "private_key", "refresh_token", "-----begin", "_authtoken", "--with-token",
+    ]
+    private static let riskyPatterns = ["rm -rf", "rm -r ", "git reset --hard", "git push --force", "sudo "]
+    private static let whitespaceRunRegex = try? NSRegularExpression(pattern: #"\s+"#)
+    private static let pipesToShellRegex = try? NSRegularExpression(pattern: #"\|\s*(?:(?:/bin/)?(?:ba|z)?sh)\b"#)
+    private static let credentialArgumentRegexes = credentialArgumentPatterns.compactMap { try? NSRegularExpression(pattern: $0) }
+
     public static func isEligible(_ command: TerminalCommand) -> Bool {
         guard command.exitCode == 0,
               let text = command.command, !text.isEmpty,
               let cwd = command.cwd, !cwd.isEmpty,
               text.first?.isWhitespace != true else { return false }
         let lower = text.lowercased()
-        let secretMarkers = ["password=", "passwd=", "token=", "secret=", "api_key=", "apikey=",
-                             "authorization:", "bearer ", "api-key", "aws_secret_access_key", "aws_session_token",
-                             "client_secret", "private_key", "refresh_token", "-----begin", "_authtoken", "--with-token"]
-        let normalized = lower.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-        let riskyPatterns = ["rm -rf", "rm -r ", "git reset --hard", "git push --force", "sudo "]
-        let pipesToShell = normalized.range(
-            of: #"\|\s*(?:(?:/bin/)?(?:ba|z)?sh)\b"#,
-            options: .regularExpression
-        ) != nil
-        return !secretMarkers.contains(where: lower.contains)
-            && !Self.hasURLCredentials(in: lower)
-            && !Self.credentialArgumentPatterns.contains { lower.range(of: $0, options: .regularExpression) != nil }
-            && !pipesToShell
+        guard !secretMarkers.contains(where: lower.contains),
+              !Self.hasURLCredentials(in: lower) else { return false }
+        let lowerRange = NSRange(lower.startIndex..., in: lower)
+        guard !credentialArgumentRegexes.contains(where: { $0.firstMatch(in: lower, range: lowerRange) != nil }) else { return false }
+        let normalized = whitespaceRunRegex?.stringByReplacingMatches(in: lower, range: lowerRange, withTemplate: " ") ?? lower
+        let normalizedRange = NSRange(normalized.startIndex..., in: normalized)
+        return pipesToShellRegex?.firstMatch(in: normalized, range: normalizedRange) == nil
             && !riskyPatterns.contains(where: normalized.contains)
     }
 

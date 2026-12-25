@@ -14,6 +14,9 @@ timeout = 600
 title = "Computer Use (the Screen Sharing helper) compiles for macOS"
 about = "cargo check -p cmux-computer-use --target aarch64-apple-darwin: the macOS desktop code the nightly's Screen Sharing helper builds from compiles at the landing head"
 needs = ["rust"]
+# reads_diff = false: pure cargo check for aarch64-apple-darwin on the matched crate/lockfile tree, never the diff.
+reads_diff = false
+ignore = ["**/*.md"]
 inputs = [
   "ci/steps.d/computer-use-macos-check.toml",
   "cmux-tui/crates/cmux-computer-use/**",
@@ -23,9 +26,15 @@ inputs = [
   "cmux-tui/rust-toolchain.toml",
   "cmux-tui/.cargo/**",
   ".cargo/**",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
 run = '''
 set -euo pipefail
+root="$PWD"
+export CARGO_INCREMENTAL=0
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
 cd cmux-tui
 export CARGO_TERM_COLOR=never CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"

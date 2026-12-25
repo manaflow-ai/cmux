@@ -28,14 +28,31 @@ extension TerminalPasteboardContents {
     /// Reads every type a paste uses. Image bytes are read only when the
     /// pasteboard holds no text to paste, since text always wins.
     init(pasteboard: NSPasteboard) {
-        fileURLs = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        string = pasteboard.string(forType: .string)
-        urls = pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL] ?? []
+        let types = Set(pasteboard.types ?? [])
+        if types.contains(.fileURL) {
+            fileURLs = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        }
+        if types.contains(.string) {
+            string = pasteboard.string(forType: .string)
+        }
+        if fileURLs.isEmpty, string?.isEmpty ?? true {
+            urls = pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL] ?? []
+        }
         guard TerminalPasteboard.pasteText(from: self)?.isEmpty ?? true else { return }
-        png = pasteboard.data(forType: NSPasteboard.PasteboardType(UTType.png.identifier))
-        jpeg = pasteboard.data(forType: NSPasteboard.PasteboardType(UTType.jpeg.identifier))
-        if png == nil, jpeg == nil, pasteboard.canReadObject(forClasses: [NSImage.self], options: nil) {
-            tiff = NSImage(pasteboard: pasteboard)?.tiffRepresentation
+        let pngType = NSPasteboard.PasteboardType(UTType.png.identifier)
+        let jpegType = NSPasteboard.PasteboardType(UTType.jpeg.identifier)
+        if types.contains(pngType) {
+            png = pasteboard.data(forType: pngType)
+        }
+        if png == nil, types.contains(jpegType) {
+            jpeg = pasteboard.data(forType: jpegType)
+        }
+        if png == nil, jpeg == nil {
+            if types.contains(.tiff), let direct = pasteboard.data(forType: .tiff), !direct.isEmpty {
+                tiff = direct
+            } else if pasteboard.canReadObject(forClasses: [NSImage.self], options: nil) {
+                tiff = NSImage(pasteboard: pasteboard)?.tiffRepresentation
+            }
         }
     }
 }

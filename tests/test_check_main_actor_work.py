@@ -197,5 +197,76 @@ class BlockingRuleTests(unittest.TestCase):
         self.assertEqual(hits(source), [])
 
 
+class Wave9FastTriggerAndSymlinkTests(unittest.TestCase):
+    @staticmethod
+    def _load_mod():
+        import importlib.util
+
+        script = Path(__file__).resolve().parents[1] / "scripts/cmux-next/check-main-actor-work.py"
+        spec = importlib.util.spec_from_file_location("wave9_maw_mod", script)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod, script
+
+    def test_python39_ast_all_needles_covered_and_managed_pool(self) -> None:
+        import ast
+        from unittest import mock
+
+        mod, script = self._load_mod()
+        ast.parse(script.read_text(encoding="utf-8"), str(script), feature_version=(3, 9))
+        self.assertTrue(mod._USE_FAST_TRIGGER_B)
+        for needle in mod._ALL_TRIGGER_NEEDLES_B:
+            if needle == b"@MainActor":
+                self.assertTrue(mod._has_trigger_b(b"@MainActor Task { }"))
+                self.assertFalse(mod._has_trigger_b(b"@MainActor struct Clean {}"))
+            elif needle in (b"while", b"repeat"):
+                self.assertTrue(mod._has_trigger_b(needle + b" x.range(of: y)"))
+                self.assertFalse(mod._has_trigger_b(needle + b" flag { step() }"))
+            else:
+                self.assertTrue(mod._has_trigger_b(b"prefix " + needle + b" suffix"), f"missing needle: {needle!r}")
+        self.assertFalse(mod._has_trigger_b(b"struct Clean { let x = 1 }\n"))
+
+        fake_ok = mock.MagicMock()
+        fake_ctx = mock.MagicMock()
+        fake_ctx.Pool.return_value = fake_ok
+        with mock.patch.object(mod.multiprocessing, "get_context", return_value=fake_ctx):
+            with mod._managed_fork_pool(2) as pool:
+                self.assertIs(pool, fake_ok)
+        fake_ok.close.assert_called_once()
+        fake_ok.terminate.assert_not_called()
+        fake_ok.join.assert_called_once()
+
+        fake_err = mock.MagicMock()
+        fake_ctx.Pool.return_value = fake_err
+        with mock.patch.object(mod.multiprocessing, "get_context", return_value=fake_ctx):
+            with self.assertRaises(KeyboardInterrupt):
+                with mod._managed_fork_pool(2) as pool:
+                    self.assertIs(pool, fake_err)
+                    raise KeyboardInterrupt("stop")
+        fake_err.terminate.assert_called_once()
+        fake_err.close.assert_not_called()
+        fake_err.join.assert_called_once()
+
+    def test_scandir_skips_symlinked_dir_with_swift_ext(self) -> None:
+        mod, _ = self._load_mod()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pkg = root / "Packages/macOS/CmuxNext"
+            src = pkg / "Sources/App"
+            ext = root / "external_dir"
+            src.mkdir(parents=True)
+            ext.mkdir()
+            (pkg / "Package.swift").write_text(
+                '.target(name: "App", swiftSettings: [.defaultIsolation(MainActor.self)])\n',
+                encoding="utf-8",
+            )
+            (ext / "Leak.swift").write_text("func f() { _ = JSONDecoder() }\n", encoding="utf-8")
+            (src / "Linked.swift").symlink_to(ext)
+            (src / "Ok.swift").write_text("struct Ok {}\n", encoding="utf-8")
+            hits = mod.collect(str(root))
+            self.assertEqual(hits, {})
+
+
 if __name__ == "__main__":
     unittest.main()

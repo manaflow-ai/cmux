@@ -174,7 +174,7 @@ import Testing
         #expect(realView.model.shownSubagent == AgentPaneShownSubagent(subagent: "agent-1", session: session))
         let revealScript = try #require(scripts.first { $0.contains("cmuxAcpmuxBridge?.revealTurn") }, "\(scripts)")
         #expect(revealScript.contains("subagent:agent-1"))
-        #expect(revealScript.contains(", 4)"))
+        #expect(revealScript.contains(", 4, \"\(session)\")"))
     }
 
     /// Both `store.onTabCreated` (daemon echo) and `pending.result` (RPC reply) can invoke `rekey` for
@@ -222,6 +222,24 @@ import Testing
         #expect(SplitDirection(splitFirst: "left", served: true) == nil)
         #expect(SplitDirection(splitFirst: "up", served: true) == nil)
         #expect(SplitDirection(splitFirst: "right", served: false) == nil)
+    }
+
+    /// Cold-opening a Background tasks tab (no connected spare available) records `model.shownSubagent`
+    /// immediately before the handshake finishes, and closing it does not keep it under the parent
+    /// chat's session id in `retirer`.
+    @Test(.timeLimit(.minutes(1))) func coldOpenBackgroundTasksSetsShownSubagentAndIsNotKeptUnderParentSession() async throws {
+        let session = "s-cold-bg-\(UUID().uuidString.prefix(8))"
+        let tab = "tab_bg_\(UUID().uuidString.prefix(8))"
+        let tabs = SpareSessionAdoptionTests.run(records: [tab: SpareSessionAdoptionTests.chat(session)])
+        tabs.takeConnectedSpare = { nil }
+        tabs.revealTurn(AgentSubagentPanes.reveal("cmux:background-tasks"), in: tab)
+
+        let view = try #require(tabs.view(for: tab))
+        #expect(view.model.pendingRevealTurn == "subagent:cmux:background-tasks")
+        #expect(view.model.shownSubagent == AgentPaneShownSubagent(subagent: "cmux:background-tasks", session: session))
+
+        tabs.release(tab)
+        #expect(tabs.retirer.takeKept(session) == nil, "closed Background tasks pane must not be reused as a parent chat page")
     }
 
     private actor NoHost: AgentPaneHostProviding {

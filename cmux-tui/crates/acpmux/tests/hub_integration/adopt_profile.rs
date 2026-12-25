@@ -47,6 +47,7 @@ async fn connect(hub: &Arc<Hub>, config_dir: &std::path::Path) -> TestClient {
         claude: config_dir.to_owned(),
         codex: config_dir.join("no-codex"),
         antigravity: config_dir.join("antigravity"),
+        antigravity_desktop: config_dir.join("antigravity-desktop"),
     });
     let (in_tx, in_rx) = mpsc::channel(64);
     let (out_tx, out_rx) = mpsc::channel(4096);
@@ -205,6 +206,7 @@ async fn an_adopt_nobody_proved_the_person_asked_for_starts_claude_without_sugge
         claude: config_dir.clone(),
         codex: config_dir.join("no-codex"),
         antigravity: config_dir.join("antigravity"),
+        antigravity_desktop: config_dir.join("antigravity-desktop"),
     });
     let (in_tx, in_rx) = mpsc::channel(64);
     let (out_tx, out_rx) = mpsc::channel(4096);

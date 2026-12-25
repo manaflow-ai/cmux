@@ -74,10 +74,15 @@ nonisolated extension MuseumArtSearch {
     /// A 500-pixel Commons thumbnail of `url`. Commons answers the nearest standard width
     /// (".../thumb/a/ab/Name/3840px-Name") or, for a smaller file, the original
     /// (".../commons/a/ab/Name"), and serves only standard widths.
+    private static let thumbWidthRegex = try? NSRegularExpression(pattern: "/[0-9]+px-")
+    private static let htmlTagRegex = try? NSRegularExpression(pattern: "<[^>]*>")
+    private static let apostropheEntityRegex = try? NSRegularExpression(pattern: "&#0*39;")
+
     package static func commonsThumbnail(of url: URL) -> URL? {
         let text = url.absoluteString
         if text.contains("/thumb/") {
-            return URL(string: text.replacingOccurrences(of: "/[0-9]+px-", with: "/500px-", options: .regularExpression))
+            let resized = thumbWidthRegex?.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "/500px-") ?? text
+            return URL(string: resized)
         }
         let parts = url.path.split(separator: "/").map(String.init)
         guard parts.count >= 4, let name = parts.last,
@@ -96,8 +101,8 @@ nonisolated extension MuseumArtSearch {
     package static func text(_ value: Any?) -> String? {
         guard var text = value as? String else { return nil }
         if let hidden = text.range(of: "<div style=\"display: none;\">") { text = String(text[..<hidden.lowerBound]) }
-        text = text.replacingOccurrences(of: "<[^>]*>", with: " ", options: .regularExpression)
-        text = text.replacingOccurrences(of: "&#0*39;", with: "'", options: .regularExpression)
+        text = htmlTagRegex?.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ") ?? text
+        text = apostropheEntityRegex?.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "'") ?? text
         for (entity, character) in [("&amp;", "&"), ("&quot;", "\""), ("&nbsp;", " ")] {
             text = text.replacingOccurrences(of: entity, with: character)
         }

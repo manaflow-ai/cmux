@@ -1,4 +1,4 @@
-use super::lags;
+use super::{VERSION, build, lags, version_line};
 
 // 2026-11-22: cmux16 (a NIGHTLY Mac, b653865c3 2026-11-22) could move none of its idle chats with
 // `session move --host auto`: both cloud peers (bb5e29da6 2026-11-22) were passed over as
@@ -22,4 +22,13 @@ fn a_build_without_a_date_lags_when_it_differs() {
     assert!(lags("b653865c3 2026-11-22", "unstamped"));
     assert!(!lags("unstamped", "unstamped"));
     assert!(lags("bb5e29da6 not-a-date", "b653865c3 2026-11-22"));
+}
+
+#[test]
+fn version_line_formats_version_and_current_build() {
+    assert_eq!(version_line(), format!("{VERSION} ({})", build()));
+    #[cfg(not(feature = "build-id"))]
+    assert_eq!(build(), "unstamped");
+    #[cfg(feature = "build-id")]
+    assert_ne!(build(), "unstamped");
 }

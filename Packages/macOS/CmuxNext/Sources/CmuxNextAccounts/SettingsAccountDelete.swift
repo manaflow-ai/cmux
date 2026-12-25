@@ -3,7 +3,7 @@ public import CmuxNextCloud
 public import CmuxNextCodeRouter
 public import CmuxNextPages
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// Settings > Accounts > Delete Account: deletes the signed-in cmux account through cmux.com's existing
 /// `DELETE /api/account` (web/app/api/account/route.ts), then signs this Mac out.

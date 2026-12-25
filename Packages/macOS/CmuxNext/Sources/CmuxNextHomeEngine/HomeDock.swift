@@ -128,7 +128,7 @@ public final class HomeDock {
 
     private func ensureDock(_ connection: DaemonConnection, store: DaemonStore, home: ResourceID, settle: HomeDockSettle?,
                             dock: Dock) async throws -> String {
-        let workspace: @MainActor @Sendable () -> WorkspaceModel? = { store.workspaces.first { $0.resourceID == home } }
+        let workspace: @MainActor @Sendable () -> WorkspaceModel? = { store.listedWorkspace(resourceID: home) }
         guard let first = await shown(workspace) else { return "home workspace gone" }
         if Self.pageTab(in: first) == nil {
             // Always the workspace (its active pane, or a first pane of an empty home), so a

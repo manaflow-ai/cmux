@@ -357,7 +357,7 @@ public final class AgentPaneParkedSpares {
     private func startSplits(_ view: AgentPaneView) -> Bool {
         guard !prefetch.active, view.superview === parking, view.model.hasPainted, let splits = host.splits(view) else { return false }
         let appearance = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]), generation = frames.generation
-        let cached = splits.sizes.filter { frames.image(size: $0, appearance: appearance) != nil }
+        let cached = splits.sizes.filter { frames.picture(size: $0, appearance: appearance, screen: view.model.newTab) != nil }
         let attempt: [AnyHashable] = [ObjectIdentifier(view), generation, splits.full.width, splits.full.height, appearance?.rawValue ?? ""]
             + splits.identity + splits.sizes.flatMap { [AnyHashable($0.width), AnyHashable($0.height)] }
         let ended: @MainActor () -> Void = { [weak self] in

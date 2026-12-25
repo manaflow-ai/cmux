@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One conversation's whole transcript as a view draws it, in display order
 /// (plans/cmux-next/home-chat-pipeline-DESIGN.md section 2.1).

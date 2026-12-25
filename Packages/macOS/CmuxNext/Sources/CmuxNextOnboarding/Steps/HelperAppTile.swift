@@ -6,7 +6,7 @@ import CmuxNextDesign
 /// row's shape, and a drag that carries the app's file URL (what System
 /// Settings' lists accept). The panel lays its resting card under it.
 final class HelperAppTile: NSView, NSDraggingSource {
-    private let appURL: URL
+    let appURL: URL
     /// The app icon's side in points.
     static let iconSide: CGFloat = 24
     /// The row's height, as a row of System Settings' app lists.
@@ -34,11 +34,9 @@ final class HelperAppTile: NSView, NSDraggingSource {
     /// The press started a drag already: later drag events of the same press start no second one.
     private var pressDragged = false
 
-    init(appURL: URL) {
+    init(appURL: URL, image: NSImage) {
         self.appURL = appURL
-        // Computer Use's tile (Lucas's midnight cursor), never the helper bundle's own icon: a copy an older build
-        // staged names none, and macOS draws the blank app for it.
-        icon = NSImageView(image: ComputerUseAppIcon.image(forApp: appURL))
+        icon = NSImageView(image: image)
         name = OnboardingLabel.make(Self.displayName(appURL), font: Typography.system(size: TypeScale.body))
         content = NSStackView(views: [icon, name])
         super.init(frame: .zero)
@@ -100,7 +98,7 @@ final class HelperAppTile: NSView, NSDraggingSource {
         pressDragged = true
         let item = NSDraggingItem(pasteboardWriter: appURL as NSURL)
         // The whole row's content (icon and name) follows the pointer, as a row picked out of a list.
-        item.setDraggingFrame(content.frame, contents: snapshot(of: content) ?? icon.image ?? ComputerUseAppIcon.image(forApp: appURL))
+        item.setDraggingFrame(content.frame, contents: snapshot(of: content) ?? icon.image)
         let session = beginDraggingSession(with: [item], event: event, source: self)
         // A cancelled drag slides back into the row, which then shows its content again.
         session.animatesToStartingPositionsOnCancelOrFail = true

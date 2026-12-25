@@ -62,8 +62,13 @@ impl Rgb {
 
     /// WCAG 2 contrast ratio between two opaque colors (1...21).
     pub fn contrast(self, other: Rgb) -> f64 {
-        let (a, b) = (self.relative_luminance(), other.relative_luminance());
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        contrast_lums(self.relative_luminance(), other.relative_luminance())
+    }
+
+    /// WCAG 2 contrast ratio against a surface whose relative luminance is already known.
+    #[inline]
+    pub(crate) fn contrast_lum(self, other_lum: f64) -> f64 {
+        contrast_lums(self.relative_luminance(), other_lum)
     }
 
     /// Linear sRGB mix: `fraction` 0 is self, 1 is `other`. Alpha is kept.
@@ -87,4 +92,9 @@ impl Rgb {
     pub fn composited(self, base: Rgb) -> Rgb {
         base.mixed(self.with_alpha(1.0), self.a).with_alpha(1.0)
     }
+}
+
+#[inline]
+pub(crate) fn contrast_lums(a: f64, b: f64) -> f64 {
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }

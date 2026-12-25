@@ -62,6 +62,14 @@ use tokio::time::Instant;
 
 /// Queueing delay the window aims to add over the base delay.
 pub(crate) const TARGET: Duration = Duration::from_millis(5);
+/// The target on a direct LAN route ([`crate::Underlay::on_direct_lan`]).
+/// Wi-Fi delays a frame by up to tens of milliseconds while it waits for
+/// airtime or for a frame to aggregate with: under [`TARGET`] that jitter
+/// reads as a queue, and the window shrinks to a fraction of the path (a
+/// 116 MB video arrived at 3 Mbit/s over a home network). The LAN's own base
+/// is a few milliseconds, so this target still keeps a keystroke's echo
+/// within a frame or two of an idle link.
+pub(crate) const LAN_TARGET: Duration = Duration::from_millis(30);
 /// The smallest window: four full-size segments.
 const MIN_WINDOW: u32 = 4 * SEGMENT;
 /// The window before the first round is measured.
@@ -118,6 +126,8 @@ struct Round {
 pub(crate) struct DelayWindow {
     /// Bytes the connection may have on the wire.
     window: u32,
+    /// The session is on a direct LAN route: [`DelayWindow::window`] holds nothing back.
+    lan: bool,
     slow_start: bool,
     /// Sequence end and departure of fresh segments not yet acknowledged.
     departures: VecDeque<(u32, Instant)>,
@@ -150,6 +160,7 @@ impl Default for DelayWindow {
     fn default() -> Self {
         Self {
             window: INITIAL_WINDOW,
+            lan: false,
             slow_start: true,
             departures: VecDeque::new(),
             base: VecDeque::new(),
@@ -170,6 +181,12 @@ impl DelayWindow {
     /// The bytes of fresh data allowed on the wire, or `None` when off.
     pub(crate) fn window(&self) -> Option<u32> {
         enabled().then_some(self.window)
+    }
+
+    /// On a direct LAN route the window aims at [`LAN_TARGET`]
+    /// ([`crate::Underlay::on_direct_lan`]).
+    pub(crate) fn set_lan(&mut self, lan: bool) {
+        self.lan = lan;
     }
 
     /// The base delay: the smallest sample of the history.
@@ -341,9 +358,10 @@ impl DelayWindow {
     /// time at the window's rate where that is longer (on a slow path one
     /// segment alone queues past [`TARGET`], so it could never be met).
     fn target(&self) -> Duration {
-        let Some(base) = self.base() else { return TARGET };
+        let floor = if self.lan { LAN_TARGET } else { TARGET };
+        let Some(base) = self.base() else { return floor };
         let rate = f64::from(self.window.max(1)) / base.as_secs_f64().max(1e-6);
-        TARGET.max(Duration::from_secs_f64(f64::from(2 * SEGMENT) / rate))
+        floor.max(Duration::from_secs_f64(f64::from(2 * SEGMENT) / rate))
     }
 
     /// A new connection on the same 4-tuple: same path, so the base stays.

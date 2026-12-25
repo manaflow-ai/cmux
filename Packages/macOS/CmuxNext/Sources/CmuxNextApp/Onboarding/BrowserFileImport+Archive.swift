@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextBrowserImport
+import CmuxNextOnboarding
 import Foundation
 
 /// The zip and history parts of Import from Another Browser… (cx-d0d.65):
@@ -18,9 +19,9 @@ extension BrowserFileImport {
         do {
             archive = try await Task.detached { try ExportArchive(contentsOf: url) }.value
         } catch {
-            return [BrowserFileImportStrings.unreadable(url.lastPathComponent)]
+            return [Self.strings.unreadable(url.lastPathComponent)]
         }
-        guard !archive.isEmpty else { return [BrowserFileImportStrings.notAnExport(url.lastPathComponent)] }
+        guard !archive.isEmpty else { return [Self.strings.notAnExport(url.lastPathComponent)] }
         var failures: [String] = []
         let bookmarks = BookmarkFiles(services: services)
         for html in archive.bookmarksHTML {
@@ -40,14 +41,14 @@ extension BrowserFileImport {
 
     func importHistoryFile(_ url: URL, profile: String) async -> [String] {
         guard let data = await Task.detached(operation: { try? Data(contentsOf: url) }).value else {
-            return [BrowserFileImportStrings.unreadable(url.lastPathComponent)]
+            return [Self.strings.unreadable(url.lastPathComponent)]
         }
         return await importHistory(data, from: url, profile: profile)
     }
 
     private func importHistory(_ json: Data, from url: URL, profile: String) async -> [String] {
         guard let read = try? await services.browserDataReader.exportedHistory(json) else {
-            return [BrowserFileImportStrings.notAnExport(url.lastPathComponent)]
+            return [Self.strings.notAnExport(url.lastPathComponent)]
         }
         let browser = ImportBrowser(rawValue: read.format == .safari ? "safari" : "chrome")
         // One saved record per file, so a second export file adds to the first.
@@ -59,9 +60,9 @@ extension BrowserFileImport {
         do {
             try await SavingImportDestination.app(services).commit(batch)
         } catch {
-            return [BrowserFileImportStrings.unreadable(url.lastPathComponent)]
+            return [Self.strings.unreadable(url.lastPathComponent)]
         }
-        Self.toast(services, id: "browser-history-imported", BrowserFileImportStrings.historyImported(read.entries.count))
+        Self.toast(services, id: "browser-history-imported", Self.strings.historyImported(read.entries.count))
         return []
     }
 }

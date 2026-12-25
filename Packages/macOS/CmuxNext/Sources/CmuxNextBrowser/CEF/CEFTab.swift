@@ -3,7 +3,7 @@ public import CmuxNextDesign
 public import Foundation
 public import Observation
 import CmuxNextCompat
-import CmuxNextWakeups
+public import CmuxNextWakeups
 
 /// A Chromium tab (CEF fork, Chrome style). Its page is a child window that
 /// tracks `contentView` (`.childWindow` presentation). The Chromium browser
@@ -753,7 +753,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         navigation = id
         machine.apply(.started(id, url: url))
         if let browserID {
-            if placeholderThaw.waiting { placeholderThaw.url = url.absoluteString } else { runtime.shim?.loadURL(browserID, url.absoluteString) }
+            if placeholderThaw.waiting { placeholderThaw.url = url.absoluteString } else { CEFTabNavigationOrder.load(self, browser: browserID, url: url.absoluteString, navigation: id) }
         } else {
             pendingURL = url
             // Creation already read the URL: `attach` loads this one.
@@ -788,14 +788,14 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         }
         switch reloadPlan {
         case .reloadEntry:
-            if bypassingCache { runtime.shim?.reloadIgnoreCache(browserID) } else { runtime.shim?.reload(browserID) }
+            CEFTabNavigationOrder.reload(self, browser: browserID, bypassingCache: bypassingCache)
         case .load(let url):
             // The sad tab clears now, not when the new renderer's first
             // callback arrives.
             let id = makeNavigationID()
             navigation = id
             machine.apply(.started(id, url: url))
-            runtime.shim?.loadURL(browserID, url.absoluteString)
+            CEFTabNavigationOrder.load(self, browser: browserID, url: url.absoluteString, navigation: id)
         }
     }
 

@@ -33,6 +33,8 @@ export type TurnActions = {
   promptTurns?: ReadonlyMap<string, number>;
   /// Every completed turn forks (`forksAnyTurn`): acpmux forks Claude or Codex chats through any (cx-yqiv, cx-a7r).
   forkAny?: boolean;
+  /// A fork is already shown in the pane's ForkPendingLine: row fork buttons stay disabled without a second spinner.
+  forkPending?: boolean;
   /// Edit and resend (cx-ncc.60): editable prompts with the turn each edit forks through
   /// (`editableTurns`), and the send that forks there with the edited text.
   edit?: {
@@ -118,6 +120,10 @@ export type TurnActions = {
   queuedMessages?: () => QueuedMessageActionsValue | undefined;
   /// The X beside an unread steer: takes it back into the composer (PendingSteer.tsx `takeBackSteer`).
   unsteer?: (row: AcpmuxRow) => Promise<TakeBack>;
+  /// Whether the chat's agent can interrupt its running step to read a waiting steer immediately
+  /// (`_acpmux/step_now`, Claude Code only). When false (Antigravity, Codex, OpenCode), a waiting
+  /// steer is already with the agent and has no actionable step-interrupt control.
+  canStepNow?: boolean;
   /// The changes view's hunk decisions; a card's Undo requests its turn's hunks through it so the view shows them too.
   review?: HunkReview;
 };

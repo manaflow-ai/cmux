@@ -1,9 +1,9 @@
-public import CmuxNextAgentPane
+import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextWakeups
-public import Foundation
+import Foundation
 
 extension SettingsModels {
     func googleLoginState(_ agent: String) -> ClaudeLoginState {

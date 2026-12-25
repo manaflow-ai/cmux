@@ -49,6 +49,8 @@ env:
 
 jobs:
   report:
+    # Native-timer cutover switch: set repo variable CI_HEALTH_REPORT_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.CI_HEALTH_REPORT_GHA_OFF != 'true') }}
     permissions:
       actions: read
       issues: write

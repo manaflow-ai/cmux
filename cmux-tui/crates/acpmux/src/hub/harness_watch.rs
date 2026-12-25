@@ -76,6 +76,8 @@ pub(crate) struct HarnessWatchState {
     /// The connection state the last `_acpmux/connections.changed` note sent
     /// (`Hub::send_connections_note`).
     last_connections: StdMutex<Option<Value>>,
+    /// The `newChatTrio` the last `_acpmux/harnesses` reply or trio note carried (`hub/new_chat_trio.rs`).
+    pub(super) last_trio: StdMutex<Option<Vec<String>>>,
 }
 
 impl Default for HarnessWatchState {
@@ -86,6 +88,7 @@ impl Default for HarnessWatchState {
             reloader: StdMutex::new(None),
             peer_states: std::sync::OnceLock::new(),
             last_connections: StdMutex::new(None),
+            last_trio: StdMutex::new(None),
         }
     }
 }

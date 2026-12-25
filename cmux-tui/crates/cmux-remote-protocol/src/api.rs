@@ -4,19 +4,26 @@
 //! responses. A client can therefore discover the methods, strict request shapes and
 //! response shapes served by this daemon without comparing build versions.
 
+#[cfg(feature = "schema")]
 use std::sync::OnceLock;
 
+#[cfg(feature = "schema")]
 use schemars::{JsonSchema, generate::SchemaSettings};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(feature = "schema")]
+use serde_json::json;
 
-use crate::rpc::{RemoteCapability, WorkspaceRequest, WorkspaceResponse};
+use crate::rpc::RemoteCapability;
+#[cfg(feature = "schema")]
+use crate::rpc::{WorkspaceRequest, WorkspaceResponse};
 
 pub const CONTRACT: &str = "cmux-remote-workspace";
 pub const CONTRACT_VERSION: u32 = 1;
 pub const DISCOVERY_CAPABILITY: &str = "api-describe-v1";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct WorkspaceApiMethod {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -27,7 +34,8 @@ pub struct WorkspaceApiMethod {
     pub response: Value,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct WorkspaceApiManifest {
     pub contract: String,
     pub version: u32,
@@ -36,12 +44,14 @@ pub struct WorkspaceApiManifest {
     pub methods: Vec<WorkspaceApiMethod>,
 }
 
+#[cfg(feature = "schema")]
 struct MethodSpec {
     name: &'static str,
     response_tags: &'static [&'static str],
     capability: Option<&'static str>,
 }
 
+#[cfg(feature = "schema")]
 const METHODS: &[MethodSpec] = &[
     MethodSpec { name: "capabilities", response_tags: &["capabilities"], capability: None },
     MethodSpec {
@@ -207,6 +217,7 @@ const METHODS: &[MethodSpec] = &[
     },
 ];
 
+#[cfg(feature = "schema")]
 fn schema<T: JsonSchema>() -> Value {
     SchemaSettings::draft2020_12()
         .for_serialize()
@@ -215,6 +226,7 @@ fn schema<T: JsonSchema>() -> Value {
         .to_value()
 }
 
+#[cfg(feature = "schema")]
 fn variant_schema(root: &Value, tag: &str) -> Value {
     let variants = root.get("oneOf").or_else(|| root.get("anyOf")).and_then(Value::as_array);
     let Some(variant) = variants.and_then(|variants| {
@@ -235,6 +247,7 @@ fn variant_schema(root: &Value, tag: &str) -> Value {
     schema
 }
 
+#[cfg(feature = "schema")]
 fn response_schema(root: &Value, tags: &[&str]) -> Value {
     if let [tag] = tags {
         return variant_schema(root, tag);
@@ -243,6 +256,7 @@ fn response_schema(root: &Value, tags: &[&str]) -> Value {
     json!({ "oneOf": variants })
 }
 
+#[cfg(feature = "schema")]
 fn build_manifest() -> WorkspaceApiManifest {
     let request = schema::<WorkspaceRequest>();
     let response = schema::<WorkspaceResponse>();
@@ -270,11 +284,13 @@ fn build_manifest() -> WorkspaceApiManifest {
     }
 }
 
+#[cfg(feature = "schema")]
 pub fn manifest() -> &'static WorkspaceApiManifest {
     static MANIFEST: OnceLock<WorkspaceApiManifest> = OnceLock::new();
     MANIFEST.get_or_init(build_manifest)
 }
 
+#[cfg(feature = "schema")]
 pub fn describe(method: &str) -> Option<&'static WorkspaceApiMethod> {
     manifest().methods.iter().find(|entry| entry.name == method)
 }
@@ -303,6 +319,7 @@ pub fn capability(name: &str) -> Option<RemoteCapability> {
     })
 }
 
+#[cfg(feature = "schema")]
 pub fn llms_txt() -> String {
     let mut text = String::from(
         "# cmux remote workspace API\n\n\
@@ -321,6 +338,7 @@ pub fn llms_txt() -> String {
     text
 }
 
+#[cfg(feature = "schema")]
 fn fnv1a64(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf29ce484222325;
     for byte in bytes {
@@ -330,7 +348,7 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     hash
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "schema"))]
 mod tests {
     use super::*;
 

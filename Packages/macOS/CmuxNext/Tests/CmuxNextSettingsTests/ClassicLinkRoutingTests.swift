@@ -113,7 +113,6 @@ import Testing
             (["workspaces", "newPlacement"], .string("bottom")),
             (["sidebar", "workspaceRow", "ports"], .bool(true)),
             (["notifications", "attention", "flash"], .bool(false)),
-            (["app", "confirmQuit"], .bool(false)),
             (["editor", "tabSize"], .number(2)),
             (["browser", "searchEngine"], .string("custom")),
             (["browser", "customSearchEngine", "search"], .string("https://s.example/?q=%s")),
@@ -126,6 +125,8 @@ import Testing
             #expect(try await settings.file.value(at: path) == value, "\(path)")
         }
         #expect(try await settings.file.value(at: ["app", "sendAnonymousTelemetry"]) == nil)
+        // Quit confirmation is left to next's default.
+        #expect(try await settings.file.value(at: ["app", "confirmQuit"]) == nil)
         #expect(settings.snapshot.diagnostics.isEmpty)
         // Once: a later run reads nothing again.
         own.set("light", forKey: "appearanceMode")

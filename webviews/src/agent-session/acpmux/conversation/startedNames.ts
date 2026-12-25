@@ -8,6 +8,7 @@ import { keptPrefix } from "./prefixFlatMap";
 import { createContext, createElement, useContext, type ReactNode } from "react";
 import type { AcpmuxRow } from "../model";
 import { SubsessionContext, type Subsessions } from "../subagents/subsessions";
+import { HelperLinksContext, type HelperLinkIndex } from "./helperLinks";
 import { startedTasks } from "./taskLines";
 
 export type StartedNames = { rows: readonly AcpmuxRow[]; names: ReadonlyMap<string, string> };
@@ -42,15 +43,18 @@ export function useStartedName(sessionId: string): string | undefined {
 export function SubsessionNamesProvider({
   subsessions,
   started,
+  helpers,
   children,
 }: {
   subsessions: Subsessions;
   started: ReadonlyMap<string, string>;
+  helpers?: HelperLinkIndex;
   children: ReactNode;
 }) {
+  const inner = createElement(StartedNamesContext.Provider, { value: started }, children);
   return createElement(
     SubsessionContext.Provider,
     { value: subsessions },
-    createElement(StartedNamesContext.Provider, { value: started }, children),
+    helpers ? createElement(HelperLinksContext.Provider, { value: helpers }, inner) : inner,
   );
 }

@@ -133,7 +133,7 @@ struct TeamSidebar: View {
                     .frame(width: 44, height: 44)
                     .contentShape(.circle)
             }
-            .glassEffect(.regular.interactive(), in: .circle)
+            .cmuxMobileGlassEffect(.regular.interactive(), in: .circle)
             .accessibilityLabel("Add team")
         }
         .padding(.leading, cornerRoom)
@@ -144,17 +144,40 @@ struct TeamSidebar: View {
             // header's top is this reader's height less the 44 pt row.
             // A corner the side margin already clears (iPhone Duo's rounded screen corner, by
             // UIKit's corner adaptation) leaves the title where it is.
+            cornerReader
+        }
+    }
+
+    @ViewBuilder
+    private var cornerReader: some View {
+        if #available(iOS 26.0, *) {
             GeometryReader { window in
-                let corner = LeadingCornerRoom.cornerToClear(window.containerCornerInsets.topLeading, room: uikitCornerRoom,
-                                                             sideInset: theme.metrics.sideMargin)
                 Color.clear
-                    .onChange(of: corner.height > window.size.height - 44 ? corner.width : 0, initial: true) { _, room in
+                    .onChange(of: leadingCornerRoom(for: window), initial: true) { _, room in
+                        cornerRoom = room
+                    }
+                    .onLeadingCornerRoomChange { uikitCornerRoom = $0 }
+            }
+            .ignoresSafeArea()
+        } else {
+            GeometryReader { _ in
+                Color.clear
+                    .onChange(of: CGFloat.zero, initial: true) { _, room in
                         cornerRoom = room
                     }
                     .onLeadingCornerRoomChange { uikitCornerRoom = $0 }
             }
             .ignoresSafeArea()
         }
+    }
+
+    @available(iOS 26.0, *)
+    private func leadingCornerRoom(for window: GeometryProxy) -> CGFloat {
+        let corner = LeadingCornerRoom.cornerToClear(
+            window.containerCornerInsets.topLeading,
+            room: uikitCornerRoom,
+            sideInset: theme.metrics.sideMargin)
+        return corner.height > window.size.height - 44 ? corner.width : 0
     }
 
     /// A glass capsule, "Invite", 44 pt tall like the drawer's `+`; it acts on
@@ -191,7 +214,7 @@ struct TeamSidebar: View {
             .contentShape(.capsule)
         }
         .buttonStyle(.cmuxPressGlass)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .cmuxMobileGlassEffect(.regular.interactive(), in: .capsule)
         .disabled(shell.isFetchingInvite)
         .accessibilityLabel("Invite to \(team.name)")
         .accessibilityIdentifier("sidebar.invite")

@@ -2,6 +2,8 @@ name: Terminal hang diagnostics
 
 on:
   pull_request:
+    # feat-cmux-next PRs run release-gate via ci/steps.toml (terminal-hang-release-gate) and phase-attribution via ci/steps.d/terminal-hang-phase-attribution.toml.
+    branches-ignore: [feat-cmux-next]
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     # Exactly what the jobs below compile, test or read.
     paths:

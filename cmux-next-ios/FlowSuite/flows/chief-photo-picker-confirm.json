@@ -1,0 +1,16 @@
+{
+  "id": "chief-photo-picker-confirm",
+  "title": "Chief's Photos drawer dragged up to the system picker: its checkmark closes the drawer and what was picked stays on the composer, photos still loading included",
+  "source": ["regression:86293"],
+  "kit": [],
+  "ui": ["ChiefVideoUITests"],
+  "swift": [],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationPhotoSheet.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationPhotoGrid.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Apps.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Send.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationSendLater.swift",
+    "cmux-next-ios/UITests/ChiefVideoUITests.swift"
+  ]
+}

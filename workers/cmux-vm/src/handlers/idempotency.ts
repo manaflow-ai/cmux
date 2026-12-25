@@ -18,15 +18,16 @@ export const idempotent = <A extends { readonly id: string }, E, R, ER, RR>(
   principal: Principal,
   key: string | undefined,
   request: unknown,
-  run: (resumeFrom: IdempotencyProgress | null, keyed: string | null) => Effect.Effect<A, E, R>,
+  run: (resumeFrom: IdempotencyProgress | null, keyed: string | null, holder: string | null) => Effect.Effect<A, E, R>,
   replay: (vmId: string) => Effect.Effect<A, ER, RR>,
   clientFingerprint?: string,
   generated?: GeneratedCreation,
 ) => Effect.gen(function* () {
-  if (key === undefined) return yield* run(null, null);
+  if (key === undefined) return yield* run(null, null, null);
   const limits = yield* TenantLimits;
   const scoped = yield* scopedCreationKey(principal, key);
-  const claim = yield* limits.begin(principal.tenantId, scoped, yield* requestFingerprint(request), clientFingerprint, generated).pipe(Effect.mapError(unavailable));
+  const holder = crypto.randomUUID();
+  const claim = yield* limits.begin(principal.tenantId, scoped, yield* requestFingerprint(request), clientFingerprint, generated, holder).pipe(Effect.mapError(unavailable));
   if (claim.state === "resume" && (claim.progress.phase === "cancelled" || ((claim.progress.phase === "creating" || claim.progress.phase === "capturing") && claim.progress.cancelRequested === true))) {
     return yield* Effect.fail(conflict("This VM creation was cancelled; inspect its status"));
   }
@@ -39,7 +40,7 @@ export const idempotent = <A extends { readonly id: string }, E, R, ER, RR>(
         // but an active claim with no committed row never permits another provider operation.
         const status = yield* (yield* OwnershipStore).allocationStatus(principal.tenantId, claim.progress.vmId).pipe(Effect.mapError(unavailable));
         if (status === "live" || status === "deleted") {
-          yield* limits.advance(principal.tenantId, scoped, { phase: "done", vmId: claim.progress.vmId }).pipe(Effect.mapError(unavailable));
+          yield* limits.settleCreation(principal.tenantId, scoped, claim.progress.vmId).pipe(Effect.mapError(unavailable));
           return yield* replay(claim.progress.vmId);
         }
       }
@@ -53,9 +54,9 @@ export const idempotent = <A extends { readonly id: string }, E, R, ER, RR>(
   const resumeFrom = claim.state === "resume" ? claim.progress : null;
   // The claim's lease is short and renewed while this request lives: if the isolate dies
   // (deploy, eviction) the heartbeat stops and a same-key resend takes the claim over soon.
-  const heartbeat = limits.renew(principal.tenantId, scoped).pipe(Effect.delay(Duration.millis(IDEMPOTENCY_HEARTBEAT_MS)), Effect.forever);
-  return yield* Effect.acquireUseRelease(Effect.forkDaemon(heartbeat), () => run(resumeFrom, scoped), (fiber) => Fiber.interruptFork(fiber)).pipe(
-    Effect.tap((vm) => limits.advance(principal.tenantId, scoped, { phase: "done", vmId: vm.id }).pipe(Effect.mapError(unavailable))),
-    Effect.tapError(() => limits.abandon(principal.tenantId, scoped)),
+  const heartbeat = limits.renew(principal.tenantId, scoped, holder).pipe(Effect.delay(Duration.millis(IDEMPOTENCY_HEARTBEAT_MS)), Effect.forever);
+  return yield* Effect.acquireUseRelease(Effect.forkDaemon(heartbeat), () => run(resumeFrom, scoped, holder), (fiber) => Fiber.interruptFork(fiber)).pipe(
+    Effect.tap((vm) => limits.advance(principal.tenantId, scoped, { phase: "done", vmId: vm.id }, holder).pipe(Effect.mapError(unavailable))),
+    Effect.tapError(() => limits.abandon(principal.tenantId, scoped, holder)),
   );
 });

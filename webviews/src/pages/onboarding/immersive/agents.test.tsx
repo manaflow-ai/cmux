@@ -275,7 +275,7 @@ test("Language button renders in bottom-right on overlay and TourBottomHUD and s
   ).toBe(true);
 });
 
-test("Welcome card hides cursor once cmux finishes typing", async () => {
+test("The outro hides the cursor and has no setup navigation", async () => {
   const originalMatchMedia = window.matchMedia;
   window.matchMedia = (() =>
     ({
@@ -296,6 +296,8 @@ test("Welcome card hides cursor once cmux finishes typing", async () => {
     const caret = root.querySelector<HTMLElement>(".imm-prompt-caret");
     expect(caret).not.toBeNull();
     expect(caret!.dataset.phase).toBe("hidden");
+    expect(root.querySelector(".imm-back-btn, .imm-dot-btn")).toBeNull();
+    expect(root.textContent).not.toContain("You're all set");
   } finally {
     window.matchMedia = originalMatchMedia;
   }

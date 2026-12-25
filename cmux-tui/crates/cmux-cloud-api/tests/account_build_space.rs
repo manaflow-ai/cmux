@@ -20,6 +20,7 @@ async fn an_account_call_of_a_dev_build_carries_its_build_space() {
         team: Some("team_1".into()),
         app_version: Some("cmux-next".into()),
         local_only: false,
+        cloud_backend: None,
         args: json!({ "method": "GET", "path": "v1/model-route/inference" })
             .as_object()
             .cloned()

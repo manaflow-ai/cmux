@@ -7,14 +7,22 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from functools import lru_cache
+
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@lru_cache(maxsize=1)
+def _nightly_workflow() -> dict:
+    return yaml.load((ROOT / ".github/workflows/nightly.yml").read_text(), Loader=_YAML_SAFE_LOADER)
 
 
 class NightlyDirectLanSeedOrder(unittest.TestCase):
     def test_both_build_producers_seed_before_remote_upload(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+        workflow = _nightly_workflow()
         for job in ("nightly-next-prebuild", "nightly-next-build"):
             with self.subTest(job=job):
                 steps = workflow["jobs"][job]["steps"]
@@ -42,7 +50,7 @@ class NightlyDirectLanSeedOrder(unittest.TestCase):
                 self.assertTrue(release["continue-on-error"])
 
     def test_prebuild_releases_only_its_own_tree_before_upload(self):
-        jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
+        jobs = _nightly_workflow()["jobs"]
         for job in ("nightly-next-build", "nightly-next-prebuild"):
             with self.subTest(job=job), tempfile.TemporaryDirectory() as tmp:
                 steps = jobs[job]["steps"]

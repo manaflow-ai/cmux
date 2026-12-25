@@ -25,7 +25,7 @@ extension LiveCoordinator {
         let channel = try await link.openChannel(service: "folders", args: args)
         let data: Data
         do {
-            data = try await Self.readFrame(channel, macName: name)
+            data = try await Self.readFrame(channel, macName: name, path: args["path"])
         } catch {
             await channel.close(code: "eof", reason: "folders ended")
             throw error
@@ -39,7 +39,7 @@ extension LiveCoordinator {
     }
 
     /// The channel's one frame, or the Mac's refusal in the person's words; bounded in time and size.
-    nonisolated static func readFrame(_ channel: any LinkChannel, macName: String) async throws -> Data {
+    nonisolated static func readFrame(_ channel: any LinkChannel, macName: String, path: String? = nil) async throws -> Data {
         try await withThrowingTaskGroup(of: Data.self) { group in
             group.addTask {
                 var bytes = Data()
@@ -50,7 +50,7 @@ extension LiveCoordinator {
                     }
                 }
                 if let closed = channel.closedBy, closed.code != "eof" {
-                    throw MacFolderError.from(code: closed.code, reason: closed.message, macName: macName)
+                    throw MacFolderError.from(code: closed.code, reason: closed.message, macName: macName, path: path)
                 }
                 return bytes
             }

@@ -1,0 +1,21 @@
+{
+  "id": "photo-library-one-tap",
+  "title": "One tap on Photo Library in the terminal composer's attach menu (and Photos in the agent chat's + menu) closes the menu and opens the photo picker within 2 s, on a fresh launch, keyboard down and up, a held touch too, while agents work",
+  "source": [
+    "regression:photo-library-one-tap",
+    "aziz:2026-12-18"
+  ],
+  "kit": [],
+  "ui": [
+    "PhotoLibraryOneTapUITests",
+    "PhotosPickerFirstTapUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/LazyPhotosPicker.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PressFillStyle.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/SheetSlideTrace.swift",
+    "cmux-next-ios/UITests/PhotoLibraryOneTapUITests.swift"
+  ]
+}

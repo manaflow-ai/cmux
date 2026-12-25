@@ -22,6 +22,11 @@ public import AppKit
 /// ```
 public final class FileGridView: NSView {
     private let cache: ThumbnailCache
+    private let iconCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 256
+        return cache
+    }()
     private let scrollView = FileGridScrollView()
     let collectionView = FileGridCollectionView()
     private let layoutValues = NSCollectionViewFlowLayout()
@@ -165,7 +170,7 @@ public final class FileGridView: NSView {
         dataSource = NSCollectionViewDiffableDataSource<Int, String>(collectionView: collectionView) { [weak self] collectionView, indexPath, id in
             let cell = collectionView.makeItem(withIdentifier: FileGridCell.identifier, for: indexPath)
             if let self, let cell = cell as? FileGridCell, let item = self.itemsByID[id] {
-                cell.configure(item, appearance: self.appearanceValues, cache: self.cache, scale: self.window?.backingScaleFactor ?? 2)
+                cell.configure(item, appearance: self.appearanceValues, cache: self.cache, icons: self.iconCache, scale: self.window?.backingScaleFactor ?? 2)
             }
             return cell
         }
@@ -190,7 +195,7 @@ public final class FileGridView: NSView {
         layoutValues.invalidateLayout()
         for case let cell as FileGridCell in collectionView.visibleItems() {
             guard let item = cell.item else { continue }
-            cell.configure(item, appearance: appearanceValues, cache: cache, scale: window?.backingScaleFactor ?? 2)
+            cell.configure(item, appearance: appearanceValues, cache: cache, icons: iconCache, scale: window?.backingScaleFactor ?? 2)
         }
     }
 

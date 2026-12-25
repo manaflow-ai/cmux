@@ -8,6 +8,7 @@ fn req(action: GithubAction) -> GithubActionParams {
         branch: None,
         base: None,
         issue: None,
+        head: None,
         title: None,
         body: None,
         permissions: None,
@@ -39,6 +40,23 @@ fn each_action_takes_exactly_its_own_fields() {
     assert!(validate(&r).is_ok());
     r.issue = Some(1);
     assert!(validate(&r).is_err(), "a PR create has no issue");
+}
+
+#[test]
+fn land_requires_one_exact_head_and_fixed_merge_args() {
+    let mut land = req(GithubAction::Land);
+    assert!(validate(&land).is_err(), "a land needs its PR number and head");
+    land.issue = Some(42);
+    assert!(validate(&land).is_err(), "a land needs its exact head");
+    land.head = Some("not-a-sha".into());
+    assert!(validate(&land).is_err(), "a land rejects a non-SHA head");
+    let head = "0123456789abcdef0123456789abcdef01234567";
+    land.head = Some(head.into());
+    assert!(validate(&land).is_ok());
+    assert_eq!(
+        gh_args(&land),
+        ["pr", "merge", "42", "--squash", &format!("--match-head-commit={head}"), "--repo=o/r"]
+    );
 }
 
 #[test]
@@ -284,6 +302,7 @@ fn reads_never_fill_the_slots_a_push_needs() {
     assert!(is_read(&json!({"action": "merge"})));
     assert!(!is_read(&json!({"action": "draft_pr"})));
     assert!(!is_read(&json!({"action": "pr_create"})));
+    assert!(!is_read(&json!({"action": "land"})));
 }
 
 #[test]

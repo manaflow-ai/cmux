@@ -48,10 +48,10 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Attribute, BinOp, Block, Expr, ExprBinary, Member, Pat, ReturnType, Type, UnOp};
 
-use crate::nextest::{FileTests, Layout, TestId};
-use crate::source::{
-    has_ident, lenient_exprs, read_source, rel_path, rust_files, snippet, visit_macro_body,
-};
+#[cfg(test)]
+use crate::nextest::Layout;
+use crate::nextest::{FileTests, TestId};
+use crate::source::{has_ident, lenient_exprs, par_map, read_source, snippet, visit_macro_body};
 
 const NOT_WALL_CLOCK: &str = "not wall-clock:";
 const ASSERT_MACROS: [&str; 9] = [
@@ -162,31 +162,23 @@ pub fn scan_with(checkout: &Path, roots: &[PathBuf], judge: Judge) -> Result<Sca
     let checkout = checkout.canonicalize().map_err(|e| format!("{}: {e}", checkout.display()))?;
     let roots: Vec<PathBuf> =
         if roots.is_empty() { vec![checkout.join("cmux-tui/crates")] } else { roots.to_vec() };
-    let mut layout = Layout::default();
-    let mut out = Scan::default();
-    for root in &roots {
-        let Ok(root) = root.canonicalize() else {
-            return Err(format!("{}: scan root does not exist", root.display()));
-        };
-        let files = rust_files(&root).map_err(|e| e.to_string())?;
-        if files.is_empty() {
-            return Err(format!("{}: scan root holds no .rs file", root.display()));
+    let (work, profs) = crate::nextest::collect_timing_work(&checkout, &roots)?;
+    let mut out = Scan { files: work.len(), ..Scan::default() };
+    let prof_refs: Vec<&crate::nextest::Profiles> = profs.iter().map(std::rc::Rc::as_ref).collect();
+    let results = par_map(&work, |(path, rel, tests, idx)| {
+        let text = read_source(path).map_err(|e| e.to_string())?;
+        if matches!(tests, FileTests::NotRun) {
+            return Ok::<_, String>(None);
         }
-        for path in files {
-            out.files += 1;
-            let text = read_source(&path).map_err(|e| e.to_string())?;
-            let tests = layout.file_tests(&path, &checkout).map_err(|e| e.to_string())?;
-            if matches!(tests, FileTests::NotRun) {
-                continue;
-            }
-            let profiles = layout
-                .profiles(&path, &checkout)
-                .map_err(|e| format!("nextest config above {}: {e}", path.display()))?;
-            let beside = |t: &TestId| profiles.as_ref().is_none_or(|p| p.runs_beside_others(t));
-            let rel = rel_path(&checkout, &path);
-            match judge(&rel, &text, &beside, &tests) {
+        let prof = idx.and_then(|i| prof_refs.get(i).copied());
+        let beside = |t: &TestId| prof.is_none_or(|p| p.runs_beside_others(t));
+        Ok(Some(judge(rel, &text, &beside, tests).map_err(|error| format!("{rel}: {error}"))))
+    });
+    for item in results {
+        if let Some(judged) = item? {
+            match judged {
                 Ok(found) => out.found.extend(found),
-                Err(error) => out.unparsed.push(format!("{rel}: {error}")),
+                Err(unparsed) => out.unparsed.push(unparsed),
             }
         }
     }

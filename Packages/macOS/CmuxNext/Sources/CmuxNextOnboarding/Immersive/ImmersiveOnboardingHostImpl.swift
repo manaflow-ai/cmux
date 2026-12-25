@@ -429,7 +429,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         restoreSettingsTask = nil
     }
 
-    func applyTourSidebarFilter(showSplashShowcase: Bool = false) {
+    func applyTourSidebarFilter(showSplashShowcase: Bool = false, first: String? = nil) {
         let summaries = adapter.allWorkspaceSummaries()
         var demoIDs = Set<String>()
         var seenNames = Set<String>()
@@ -453,11 +453,11 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
             }
         }
         guard !demoIDs.isEmpty else { return }
-        adapter.setSidebarVisibleWorkspaceIDs(demoIDs)
+        adapter.setSidebarVisibleWorkspaceIDs(demoIDs, first: first)
     }
 
     func clearTourSidebarFilter() {
-        adapter.setSidebarVisibleWorkspaceIDs(nil)
+        adapter.setSidebarVisibleWorkspaceIDs(nil, first: nil)
     }
 
     public func setOnboardingActionLock(

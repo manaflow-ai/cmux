@@ -1,0 +1,17 @@
+{
+  "id": "workspace-title-sidebar-label",
+  "title": "Every workspace the phone names reads exactly as the Mac's sidebar row: an explicit title, a name the person gave, or the front tab's chat, page, terminal or CLI agent title while it keeps the daemon's workspace-N, following tab switches and renames live.",
+  "source": [
+    "regression:workspace-title-sidebar-label"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/SidebarLabelWorkspaceTitleTests",
+    "CmuxMobileLiveTests/ChatNamedWorkspaceTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTree.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/SidebarLabelWorkspaceTitleTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/ChatNamedWorkspaceTests.swift"
+  ]
+}

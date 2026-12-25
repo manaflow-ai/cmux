@@ -127,6 +127,29 @@ await requireBrowserLane("agent-pane-transcript-view.test.ts", async () => {
   }
 
   describe("transcript view", () => {
+    for (const [label, childRole, child] of [
+      ["Copy", "menuitem", "Copy link"],
+      ["Transcript view", "menuitemradio", "Normal"],
+    ] as const)
+      test(`hovering ${label} and its submenu keeps the More menu open`, async () => {
+        const page = await browser!.newPage({ viewport: { width: 900, height: 900 } });
+        try {
+          await page.goto(pageUrl());
+          await page.getByText(ANSWER).waitFor();
+          await page.getByRole("button", { name: "Chat actions" }).click();
+          const parent = page.getByRole("menu").first();
+          await parent.waitFor();
+          await parent.getByRole("menuitem", { name: label, exact: true }).hover();
+          await page.getByRole("menu").nth(1).waitFor();
+          await page.getByRole(childRole, { name: child, exact: true }).hover();
+          expect(await page.getByRole("menu").count()).toBe(2);
+          expect(await parent.isVisible()).toBe(true);
+          expect(await page.getByRole("menu").nth(1).isVisible()).toBe(true);
+        } finally {
+          await page.close();
+        }
+      });
+
     test("letters typed into the chat menu are its typeahead: they never rename, fork, archive nor change the view", async () => {
       const page = await browser!.newPage({ viewport: { width: 900, height: 900 } });
       await page.goto(pageUrl());

@@ -1,8 +1,6 @@
 public import AppKit
 import CCmuxLaunchImageFFI
 import CmuxNextCompat
-public import CmuxNextControl
-public import CmuxNextDesign
 public import CmuxNextWakeups
 import os
 
@@ -21,7 +19,9 @@ public final class WindowLaunchImages {
     /// True once the app is quitting: no new captures but the quit's own.
     private let isTerminating: @MainActor () -> Bool
     private let work: BackgroundWork
-    private let record: AppLaunchRecord
+    private let setRecordImage: @MainActor (_ windowID: String, _ image: LaunchImageRef?) -> Void
+    private let isLiveResizing: @MainActor (NSWindow) -> Bool
+    private let encodePNG: @Sendable (CGImage) -> Data?
     /// The window as the person sees it, Chromium's pages painted in (the app's `AppWindowImage`): the
     /// window server alone leaves a browser tab or app page blank. Nil: no image now.
     private let image: @MainActor (NSWindow) async -> CGImage?
@@ -59,14 +59,20 @@ public final class WindowLaunchImages {
     }
 
     public init(windows: @escaping @MainActor () -> [(id: String, window: NSWindow)], isTerminating: @escaping @MainActor () -> Bool,
-                work: BackgroundWork, image: @escaping @MainActor (NSWindow) async -> CGImage?, record: AppLaunchRecord, bundleID: String?) {
+                work: BackgroundWork, image: @escaping @MainActor (NSWindow) async -> CGImage?,
+                setRecordImage: @escaping @MainActor (_ windowID: String, _ image: LaunchImageRef?) -> Void,
+                isLiveResizing: @escaping @MainActor (NSWindow) -> Bool = { $0.inLiveResize },
+                encodePNG: @escaping @Sendable (CGImage) -> Data?,
+                build: String, directory: URL?) {
         liveWindows = windows
         self.image = image
         self.isTerminating = isTerminating
         self.work = work
-        self.record = record
-        build = LaunchShellPaths.build(info: Bundle.main.infoDictionary ?? [:])
-        directory = bundleID.map { LaunchShellPaths.images(in: LaunchTimesFile.supportDirectory(bundleID: $0)) }
+        self.setRecordImage = setRecordImage
+        self.isLiveResizing = isLiveResizing
+        self.encodePNG = encodePNG
+        self.build = build
+        self.directory = directory
     }
 
     private static var nowMs: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
@@ -95,7 +101,7 @@ public final class WindowLaunchImages {
         let live = windows
         for (id, window) in live {
             guard let schedule = schedule(id) else { continue }
-            let inResize = Motion.isLiveResizing(window)
+            let inResize = isLiveResizing(window)
             if inResize, resizing.insert(id).inserted { _ = cmux_launch_image_schedule_note(schedule, 4, now) }
             if !inResize, resizing.remove(id) != nil { _ = cmux_launch_image_schedule_note(schedule, 5, now) }
             _ = cmux_launch_image_schedule_note(schedule, Self.shown(window) ? 3 : 2, now)
@@ -159,7 +165,7 @@ public final class WindowLaunchImages {
         forget(id)
         resizing.remove(id)
         guard let directory else { return }
-        record.setImage(nil, forWindow: id)
+        setRecordImage(id, nil)
         queue(id) { [work] in
             _ = try? await work.run(.bestEffort, mayBlock: .files) { cmux_launch_image_remove_window(directory.path, id) }
         }
@@ -178,8 +184,9 @@ public final class WindowLaunchImages {
         let live = windows.map(\.id)
         let taken = await image(window)
         let shot = taken.flatMap { abs($0.width - expected.width) <= 1 && abs($0.height - expected.height) <= 1 ? $0 : nil }
+        let encodePNG = encodePNG
         let publish = try? await work.run(.userVisible, mayBlock: .files) { () -> Publish in
-            guard let shot, let png = shot.unfilteredPNGData() else { return .notEncoded }
+            guard let shot, let png = encodePNG(shot) else { return .notEncoded }
             try? FileManager.checked.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             var out = CmuxLaunchImage()
             let ok = png.withUnsafeBytes { bytes in
@@ -218,8 +225,8 @@ public final class WindowLaunchImages {
             return
         }
         failures[id] = nil
-        record.setImage(LaunchRecordImage(key: "\(build)/\(id)/\(published.generation)", pixelWidth: published.pixelWidth,
-                                          pixelHeight: published.pixelHeight), forWindow: id)
+        setRecordImage(id, LaunchImageRef(key: "\(build)/\(id)/\(published.generation)", pixelWidth: published.pixelWidth,
+                                          pixelHeight: published.pixelHeight))
         _ = cmux_launch_image_schedule_note(schedule, 7, Self.nowMs)
     }
 
@@ -232,27 +239,38 @@ public final class WindowLaunchImages {
         }
     }
 
-    /// The launch record's entry for `window` (`WindowRecordSaver`): its frame and display, its backdrop colour
-    /// (`background`), its last frame's image, its workspace and shown tabs, stamped for stage 0.
-    public static func snapshot(id: String, window: NSWindow, background color: ThemeRGB, image: LaunchRecordImage?,
-                                workspaceID: String, tabIDs: [String]) -> LaunchRecordWindowSnapshot {
-        let rgba = (LayoutCacheTheme.byte(color.red), LayoutCacheTheme.byte(color.green), LayoutCacheTheme.byte(color.blue), LayoutCacheTheme.byte(color.alpha))
-        let screen = WindowPlacementFallback.screen(for: window.frame, preferred: window.screen)
-        return stamped(LaunchRecordWindowSnapshot(id: id, frame: window.frame, displayID: LayoutCacheDisplay.id(of: screen),
-            backgroundRGBA: rgba, barRGBA: rgba, imageKey: image?.key ?? "", imagePixelSize: (image?.pixelWidth ?? 0, image?.pixelHeight ?? 0),
-            workspaceID: workspaceID, tabIDs: tabIDs), for: window)
+    /// Display, color and stage-0 stamp fields for `window` (`WindowRecordSaver`).
+    public static func windowStamp(for window: NSWindow, screen: NSScreen?, displayID: UInt32,
+                                   rgba: (UInt8, UInt8, UInt8, UInt8)) -> LaunchWindowStamp {
+        LaunchWindowStamp(
+            displayID: displayID,
+            rgba: rgba,
+            backingScale: Double(screen?.backingScaleFactor ?? window.backingScaleFactor),
+            screenFrame: screen?.frame ?? .zero,
+            appearance: systemIsDark ? 1 : 0,
+            appearanceFollowsSystem: true,
+            fullscreen: window.styleMask.contains(.fullScreen))
     }
+}
 
-    /// `snapshot` with what stage 0 checks before it draws the image (cmux-launch-shell `plan`): the display's
-    /// frame and scale, the system's appearance (the record's is compared with the launch's), full screen.
-    static func stamped(_ snapshot: LaunchRecordWindowSnapshot, for window: NSWindow) -> LaunchRecordWindowSnapshot {
-        var snapshot = snapshot
-        let screen = WindowPlacementFallback.screen(for: window.frame, preferred: window.screen)
-        snapshot.backingScale = Double(screen?.backingScaleFactor ?? window.backingScaleFactor)
-        snapshot.screenFrame = screen?.frame ?? .zero
-        snapshot.appearance = systemIsDark ? 1 : 0
-        snapshot.appearanceFollowsSystem = true
-        snapshot.fullscreen = window.styleMask.contains(.fullScreen)
-        return snapshot
+/// Published launch image key and dimensions reported back to `AppLaunchRecord`.
+public nonisolated struct LaunchImageRef: Hashable, Sendable {
+    public var key: String
+    public var pixelWidth: UInt32
+    public var pixelHeight: UInt32
+
+    public init(key: String, pixelWidth: UInt32, pixelHeight: UInt32) {
+        self.key = key; self.pixelWidth = pixelWidth; self.pixelHeight = pixelHeight
     }
+}
+
+/// Display and appearance stamp captured for a window in the launch record.
+public nonisolated struct LaunchWindowStamp: Sendable {
+    public var displayID: UInt32
+    public var rgba: (UInt8, UInt8, UInt8, UInt8)
+    public var backingScale: Double
+    public var screenFrame: NSRect
+    public var appearance: UInt8
+    public var appearanceFollowsSystem: Bool
+    public var fullscreen: Bool
 }

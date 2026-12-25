@@ -1,4 +1,5 @@
 import { type ReferenceScopeCache, type ReferenceScope } from "../conversation/bareReferences";
+import { keptPrefix } from "../conversation/prefixFlatMap";
 
 /// Where the transcript reads each row's bare `#N` scope (conversation/bareReferences.ts): the
 /// reading of the client's rows and the cache it keeps. A new value only when a scope changed.
@@ -30,10 +31,16 @@ function sameItem(a: unknown, b: unknown): boolean {
   return keys.length === Object.keys(before).length && keys.every((key) => Object.is(before[key], after[key]));
 }
 
-/// One identity compare per row; the field compare only where the objects differ (a few rows).
+/// One identity compare per row; O(1) for identical references, tail-only streaming changes,
+/// and `noteKeptPrefix`-annotated snapshots.
 export function sameList(a: readonly unknown[], b: readonly unknown[]): boolean {
+  if (a === b) return true;
   if (a.length !== b.length) return false;
-  for (let index = 0; index < a.length; index += 1)
+  const last = a.length - 1;
+  if (last < 0) return true;
+  if (a[last] !== b[last] && !sameItem(a[last], b[last])) return false;
+  const start = keptPrefix(a, b);
+  for (let index = start; index < last; index += 1)
     if (a[index] !== b[index] && !sameItem(a[index], b[index])) return false;
   return true;
 }

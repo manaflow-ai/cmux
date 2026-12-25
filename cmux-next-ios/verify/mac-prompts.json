@@ -1,0 +1,346 @@
+{
+ "about": "Every Mac-side prompt, panel, approval or confirmation, and how a paired iPhone gets past it without anyone clicking on the Mac (Aziz, 2026-12-19: the iOS app has the Mac app's full access; no phone action waits for a click on the Mac). tests/test_phone_answers_mac_prompts.py fails when a Mac source gains a prompt that is not listed here, when an entry goes stale, or when a phone-side symbol it names disappears. phone: mac-gesture (only a click at the Mac opens it; the phone has its own UI), path-argument (an action opens it only without its path; remote callers pass one), phone-answers (the phone receives and answers it), approved-phone-allowed (an approved phone with Full access skips it), no-prompt (the phone path never raises it), mac-by-design (the T45 exception), gap (known; follow_up names the work).",
+ "files": [
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneFilePicker.swift",
+   "phone": "mac-gesture",
+   "why": "Add Files to Project, opened only by a click in the Mac's agent pane; the phone attaches through its own picker and `upload`."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneImageCopies+Menu.swift",
+   "phone": "mac-gesture",
+   "why": "Save Image As from the Mac pane's context menu; the phone saves images with its own share sheet."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSavePanel.swift",
+   "phone": "mac-gesture",
+   "why": "The Mac inspector's save of a log or document, from a click at the Mac."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+ChooseFolder.swift",
+   "phone": "mac-gesture",
+   "why": "Choose Folder in the Mac pane after a gesture there; the phone sends the folder it picked in its own folder browser."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/InsertPhotoAction.swift",
+   "phone": "mac-gesture",
+   "why": "Insert Photo from the Mac's menu; the phone inserts photos from its own photo picker."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Bookmarks/BookmarkFiles.swift",
+   "phone": "mac-gesture",
+   "why": "Bookmark import and export panels for the Mac UI; the CLI passes plain paths."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserHits/BrowserHitHandlers+Copy.swift",
+   "phone": "mac-gesture",
+   "why": "Save As of a page element from the Mac browser's context menu."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugOpenPanelBench.swift",
+   "phone": "mac-gesture",
+   "why": "A DEBUG-only timing bench run on the Mac, never by a request from a phone."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/FileExplorer/FileExplorerOpenWithMenu.swift",
+   "phone": "mac-gesture",
+   "why": "Open With Other from the Mac's file explorer menu."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Focus/Keybindings/KeybindingsPageProvider.swift",
+   "phone": "mac-gesture",
+   "why": "Keyboard shortcut import and export from the Mac's Settings page."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/ExtensionHandlers.swift",
+   "phone": "path-argument",
+   "why": "Load Unpacked opens a panel only without its `path` argument; any remote caller passes the path."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/LiveWebHandlers.swift",
+   "phone": "path-argument",
+   "why": "Live Web start opens a folder panel only without its `path`; the phone passes a folder it picked."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/MusicHandlers.swift",
+   "phone": "path-argument",
+   "why": "Add Music opens a panel only from the Mac's own action without files."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/TextBoxHandlers.swift",
+   "phone": "path-argument",
+   "why": "TextBox Add Files opens a panel only when the Mac action runs without paths."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/VSCodeInlineHandlers.swift",
+   "phone": "path-argument",
+   "why": "VS Code inline opens a folder panel only when no folder is known; the phone passes the tab's folder."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/WorkspaceHandlers.swift",
+   "phone": "path-argument",
+   "why": "Open Folder as Workspace opens a panel from the Mac action; the phone creates workspaces with a cwd it picked."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/NewTabPage+ChooseFolder.swift",
+   "phone": "mac-gesture",
+   "why": "Choose Folder on the Mac's New Tab page after a click; the phone sends a folder from its own browser."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Passwords/NativePasswordSecretSurface.swift",
+   "phone": "mac-gesture",
+   "why": "The Mac's password reveal sheet; secrets from the Mac's Keychain are Mac chrome."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFRuntime+FileDialogs.swift",
+   "phone": "mac-gesture",
+   "why": "File choosers of Chromium tabs in the Mac window; the phone's streamed tabs run in the remote browser host (see the flows list)."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Engine/BrowserPagePrint.swift",
+   "phone": "mac-gesture",
+   "why": "File Print of a Mac browser tab, from the Mac menu."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/PageInfo/UI/PageInfoWindows.swift",
+   "phone": "mac-gesture",
+   "why": "Certificate viewer and site settings windows opened from the Mac's page info bubble."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/ChiefParticipantActions.swift",
+   "phone": "mac-gesture",
+   "why": "The person's avatar picker for Chief, from the Mac's palette row."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/NSSavePanel+Sheet.swift",
+   "phone": "mac-gesture",
+   "why": "Shared helper that shows a save panel for a Mac click; it is not a trigger itself."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/MadeAheadOpenPanel.swift",
+   "phone": "mac-gesture",
+   "why": "The Mac's prewarmed file picker for clicks on Home's plus and the composer's Attach."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/NSSavePanel+SheetEndingWithWindow.swift",
+   "phone": "mac-gesture",
+   "why": "Shared helper that ends a Mac save sheet with its window; not a trigger itself."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/OpenPanelMakeHistory.swift",
+   "phone": "mac-gesture",
+   "why": "Timing history for the Mac's file picker; it shows nothing."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextDiff/DiffFolderChooser.swift",
+   "phone": "mac-gesture",
+   "why": "The Mac's diff folder chooser, from the Mac palette."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextFeedback/SendFeedbackView+Attachments.swift",
+   "phone": "mac-gesture",
+   "why": "Attachments picked in the Mac's Send Feedback window, after a click there."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextFilesUI/FileActionsMenu.swift",
+   "phone": "mac-gesture",
+   "why": "The Mac Files pane's right-click menu, opened only by a click at the Mac."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextFilesUI/FilesPrompts.swift",
+   "phone": "mac-gesture",
+   "why": "Go to Folder, rename and name-conflict sheets of the Mac Files pane, after a gesture there."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextFloating/Avatars/AgentAvatars.swift",
+   "phone": "mac-gesture",
+   "why": "The person's own agent avatar upload, from the Mac's chat menu."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/HomeAttachmentPanel.swift",
+   "phone": "mac-gesture",
+   "why": "Home's message box file picker on the Mac; the phone's Chief composer has its own attach."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefSettingsView+Picture.swift",
+   "phone": "mac-gesture",
+   "why": "Chief's avatar picture picker in the Mac's Chief settings."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenApprovalPanel.swift",
+   "phone": "approved-phone-allowed",
+   "why": "Screen Sharing asks the person only for requesters other than an approved phone with Full access; that phone starts at once.",
+   "phone_side": [
+    "cmux-tui/crates/cmux-rd-core/src/rd_hub/phone.rs#pub fn answer",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenApprovedPhone.swift#MacScreenApprovedPhone"
+   ]
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/FirstRunImport/PasswordCSVGuidePresenting.swift",
+   "phone": "mac-gesture",
+   "why": "First-run password import on the Mac, during onboarding at the Mac."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/System/BrowserFolderAccess.swift",
+   "phone": "mac-gesture",
+   "why": "Import from Browser's folder grant during Mac onboarding."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextPages/FileTreePageProvider.swift",
+   "phone": "mac-gesture",
+   "why": "The Mac Files page's folder switcher panel, after a click there."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextPages/LinkMenu.swift",
+   "phone": "mac-gesture",
+   "why": "Save Link As from a Mac link context menu."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageOpenPanel.swift",
+   "phone": "mac-gesture",
+   "why": "A Mac WebKit page's file input, answered after a click at the Mac."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLayerPane/RemoteLayerStatusView.swift",
+   "phone": "mac-gesture",
+   "why": "The Mac any-content pane's status card buttons, clicked at the Mac."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextScreenshots/ScreenshotsCommands.swift",
+   "phone": "mac-gesture",
+   "why": "The Mac Screenshots pane's rename and move prompts, from its menu and keys."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextScreenshots/ScreenshotsView.swift",
+   "phone": "mac-gesture",
+   "why": "The Mac Screenshots pane's source folder picker, opened by a click at the Mac."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/ChatRootPicker.swift",
+   "phone": "mac-gesture",
+   "why": "The chat root picker in the Mac's Settings, user-initiated there."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/NotificationSounds/NotificationSoundImport.swift",
+   "phone": "mac-gesture",
+   "why": "Import Sound in the Mac's Settings; the CLI passes a path."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/DensityOverlay/DensityOverlayModel.swift",
+   "phone": "mac-gesture",
+   "why": "A Mac-only design playground in the Settings window."
+  },
+  {
+   "file": "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalFilePicker.swift",
+   "phone": "mac-gesture",
+   "why": "The Mac terminal's Add Files and Insert Path panel; the phone's terminal has its own attach."
+  }
+ ],
+ "flows": [
+  {
+   "name": "Agent tool approval, questions, elicitation",
+   "source": "cmux-tui/crates/acpmux/src/hub/elicitation.rs",
+   "phone": "phone-answers",
+   "why": "Every attached client gets session/request_permission; the first answer wins, and the phone answers from the chat.",
+   "phone_side": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift#PermissionRecord"
+   ]
+  },
+  {
+   "name": "Folder trust and Start in your home folder",
+   "source": "cmux-tui/crates/acpmux/src/server/remote_guard/home_rule.rs",
+   "phone": "phone-answers",
+   "why": "The phone shows the same folder trust question and answers it with acp.trust.set and homeConfirmed.",
+   "phone_side": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveFolderTrust.swift#homeConfirmed"
+   ]
+  },
+  {
+   "name": "Agent read denied by macOS privacy (externalAccess card)",
+   "source": "cmux-tui/crates/acpmux/src/hub/permissions/external.rs",
+   "phone": "phone-answers",
+   "why": "The card reaches the phone as a permission request; the phone names the macOS grant and the Mac, and its answer retries the read.",
+   "phone_side": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxRecords.swift#externalAccess"
+   ]
+  },
+  {
+   "name": "Phone folder browser, previews and uploads in folders macOS guards",
+   "source": "cmux-next-ios/rust/crates/cmux-mobile-host/src/folders.rs",
+   "phone": "no-prompt",
+   "why": "hostd opens a guarded folder only when the app holds that folder's grant or Full Disk Access, checked without a prompt; otherwise the phone shows which grant to give on the Mac, and an upload lands in hostd's own folder.",
+   "phone_side": []
+  },
+  {
+   "name": "Claude Code approval in a terminal tab",
+   "source": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/TerminalApproval.swift",
+   "phone": "phone-answers",
+   "why": "The hook ledger row reaches the phone's Feed and the phone answers with keys to that terminal.",
+   "phone_side": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/TerminalApproval.swift#TerminalApproval"
+   ]
+  },
+  {
+   "name": "JS alert, confirm, prompt in a phone browser tab",
+   "source": "cmux-tui/crates/cmux-remote-browser-host/src/shim_ui.rs",
+   "phone": "phone-answers",
+   "why": "The remote browser host sends rb.dialog.show and the phone answers it.",
+   "phone_side": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserModel.swift#rb.dialog.show"
+   ]
+  },
+  {
+   "name": "Close a workspace or tab with a running program",
+   "source": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/DestructiveConfirmation.swift",
+   "phone": "phone-answers",
+   "why": "The phone asks its own question and sends close-workspace, which does not show the Mac's confirmation.",
+   "phone_side": []
+  },
+  {
+   "name": "Page permission, file chooser, download and HTTP auth in a phone browser tab",
+   "source": "cmux-tui/crates/cmux-remote-browser-host/csrc/rb_shim.mm",
+   "phone": "gap",
+   "why": "The remote browser host handles only JS dialogs and menus; Chromium's own prompts go to its hidden window, so nobody can answer them.",
+   "follow_up": "rb.permission.request, rb.file_chooser.show and rb.download.* in the host shim and the phone's StreamedBrowserModel",
+   "phone_side": []
+  },
+  {
+   "name": "OSC 52 clipboard read from a program in a phone terminal",
+   "source": "cmux-tui/crates/cmux-tui-core/src/server/clipboard_read.rs",
+   "phone": "gap",
+   "why": "Only the verified Mac app may answer a clipboard read; a program run from the phone waits for the Mac dialog or gets an empty reply.",
+   "follow_up": "let the phone's lane answer with the phone's own clipboard",
+   "phone_side": []
+  },
+  {
+   "name": "Chief asks the person to take over its computer (request_human)",
+   "source": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+List.swift",
+   "phone": "gap",
+   "why": "The Mac posts a notification only and the phone's Computer card has no Take Over; a phone-driven Chief computer task waits for the Mac.",
+   "follow_up": "Take Over and Hand Back on the phone's Chief Computer card",
+   "phone_side": []
+  },
+  {
+   "name": "Guest share-link consent (cmux share chat)",
+   "source": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppServices+AgentShareHost.swift",
+   "phone": "gap",
+   "why": "The consent shows read-only in the phone's Feed through hostd's needs-you channel; Allow needs a proof the Feed confirm cannot carry, so it waits for the Mac and declines at the deadline.",
+   "follow_up": "an answer op on hostd's needs-you channel, a hostd-to-app message that resolves the dialog, and a phone-signed Allow checked like agent approvals"
+  },
+  {
+   "name": "Enable a folder's own agent harness",
+   "source": "cmux-tui/crates/acpmux/src/server/harness_enable.rs",
+   "phone": "gap",
+   "why": "The phone's lane may call harness_enable but has no screen for it, so a harness folder needs the Mac's sheet first.",
+   "follow_up": "harness enable sheet on the phone",
+   "phone_side": []
+  },
+  {
+   "name": "Pairing approval (Allow this iPhone to connect)",
+   "source": "cmux-next-ios/SECURITY.md",
+   "phone": "mac-by-design",
+   "why": "Approving a phone as a remote control of the Mac is the one step that stays on the Mac (Aziz, 2026-12-06, T45 exception).",
+   "phone_side": []
+  }
+ ]
+}

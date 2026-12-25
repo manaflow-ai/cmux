@@ -1,7 +1,7 @@
 /** Home attachments: multipart part claims, stale part writes and a recorded part's retry. Helpers: home-attachments-multipart-support.ts. */
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { group, runInDurableObject, sha, signIn, testEnv, urlFor } from "./home-attachments-support.ts"
+import { group, patternBytes, runInDurableObject, sha, signIn, testEnv, urlFor } from "./home-attachments-support.ts"
 import { downloaded, gatedBody, multipart, ownerWith } from "./home-attachments-multipart-support.ts"
 
 describe("Home attachments: a part keeps its claim until R2 answers, and a recorded part's retry answers its stored result", { timeout: 120_000 }, () => {
@@ -12,7 +12,7 @@ describe("Home attachments: a part keeps its claim until R2 answers, and a recor
     const { id } = await group(alice)
     const { PART_CLAIM_MS, PART_RENEW_MS } = await import("../src/home-attachment-store.ts")
     const { handleAttachmentMultipartPart } = await import("../src/home-attachments.ts")
-    const body = new Uint8Array(32 * 1024 * 1024 + 17).map((_, i) => (i * 3) % 191)
+    const body = patternBytes(32 * 1024 * 1024 + 17, 191, 3)
     const m = await multipart(alice, id, body)
     let written!: () => void
     const wrote = new Promise<void>((r) => (written = r))
@@ -57,13 +57,13 @@ describe("Home attachments: a part keeps its claim until R2 answers, and a recor
     expect((await m.putPart(2)).status).toBe(200)
     const done = await m.complete()
     expect([done.status, done.json.value?.state]).toEqual([200, "stored"])
-    expect(sha(await downloaded(alice, id, sha(body)))).toBe(sha(body))
+    expect(sha(await downloaded(alice, id, m.hash))).toBe(m.hash)
   })
 
   it("a part whose record committed but whose answer was lost is sent again: the retry answers the stored part, and the upload goes on", async () => {
     const alice = await signIn("att-part-ack-lost")
     const { id } = await group(alice)
-    const body = new Uint8Array(32 * 1024 * 1024 + 17).map((_, i) => (i * 7) % 197)
+    const body = patternBytes(32 * 1024 * 1024 + 17, 197, 7)
     const m = await multipart(alice, id, body)
     const lostAnswer = ownerWith({
       recordMultipartPart: async (stub, ...args: Array<unknown>) => {
@@ -78,7 +78,7 @@ describe("Home attachments: a part keeps its claim until R2 answers, and a recor
     expect((await m.putPart(2)).status).toBe(200)
     const done = await m.complete()
     expect([done.status, done.json.value?.state]).toEqual([200, "stored"])
-    expect(sha(await downloaded(alice, id, sha(body)))).toBe(sha(body))
+    expect(sha(await downloaded(alice, id, m.hash))).toBe(m.hash)
   })
 })
 
@@ -87,7 +87,7 @@ describe("Home attachments: a request that lost its part's claim changes nothing
     const alice = await signIn("att-stale-last-part")
     const { id } = await group(alice)
     const { handleAttachmentMultipartPart } = await import("../src/home-attachments.ts")
-    const body = new Uint8Array(32 * 1024 * 1024 + 17).map((_, i) => (i * 5) % 199)
+    const body = patternBytes(32 * 1024 * 1024 + 17, 199, 5)
     const m = await multipart(alice, id, body)
     expect((await m.putPart(1)).status).toBe(200)
     let written!: () => void
@@ -133,7 +133,7 @@ describe("Home attachments: a request that lost its part's claim changes nothing
     expect((await m.putPart(2)).status).toBe(200)
     const done = await m.complete()
     expect([done.status, done.json.value?.state]).toEqual([200, "stored"])
-    expect(sha(await downloaded(alice, id, sha(body)))).toBe(sha(body))
+    expect(sha(await downloaded(alice, id, m.hash))).toBe(m.hash)
   })
 })
 
@@ -145,7 +145,7 @@ describe("Home attachments: a stale part write that lands after a newer one neve
     const { id } = await group(alice)
     const { PART_CLAIM_MS } = await import("../src/home-attachment-store.ts")
     const { handleAttachmentMultipartPart } = await import("../src/home-attachments.ts")
-    const body = new Uint8Array(32 * 1024 * 1024 + 17).map((_, i) => (i * 9) % 211)
+    const body = patternBytes(32 * 1024 * 1024 + 17, 211, 9)
     const m = await multipart(alice, id, body)
     let reached!: () => void
     const atR2 = new Promise<void>((r) => (reached = r))
@@ -194,7 +194,7 @@ describe("Home attachments: a stale part write that lands after a newer one neve
     // longer matches and the completion is refused (the slot ends), never committed as the declared file.
     const done = await m.complete()
     expect([done.status, done.json.error?.code]).toEqual([400, "attachment.size_mismatch"])
-    expect((await urlFor(alice, id, sha(body))).json.ok).toBe(false)
+    expect((await urlFor(alice, id, m.hash)).json.ok).toBe(false)
   })
 
   it("the same stale write of the same bytes (a client's retry of its own part) is refused at completion as well: the slot ends and nothing is committed", async () => {
@@ -202,7 +202,7 @@ describe("Home attachments: a stale part write that lands after a newer one neve
     const { id } = await group(alice)
     const { PART_CLAIM_MS } = await import("../src/home-attachment-store.ts")
     const { handleAttachmentMultipartPart } = await import("../src/home-attachments.ts")
-    const body = new Uint8Array(32 * 1024 * 1024 + 17).map((_, i) => (i * 17) % 227)
+    const body = patternBytes(32 * 1024 * 1024 + 17, 227, 17)
     const m = await multipart(alice, id, body)
     let reached!: () => void
     const atR2 = new Promise<void>((r) => (reached = r))
@@ -245,13 +245,13 @@ describe("Home attachments: a stale part write that lands after a newer one neve
     // only after the owner was unreachable past a claim's lifetime, and the client starts the file again.
     const done = await m.complete()
     expect([done.status, done.json.error?.code]).toEqual([400, "attachment.size_mismatch"])
-    expect((await urlFor(alice, id, sha(body))).json.ok).toBe(false)
+    expect((await urlFor(alice, id, m.hash)).json.ok).toBe(false)
   })
 
   it("a part PUT whose upload a self-hosted bucket already closed (resuming throws NoSuchUpload at once) answers slot_invalid, not a 500", async () => {
     const alice = await signIn("att-part-fs-closed")
     const { id } = await group(alice)
-    const body = new Uint8Array(32 * 1024 * 1024 + 17).map((_, i) => (i * 19) % 229)
+    const body = patternBytes(32 * 1024 * 1024 + 17, 229, 19)
     const m = await multipart(alice, id, body)
     const bucket = testEnv.HOME_ATTACHMENTS
     const closed = new Proxy(bucket, {
@@ -276,7 +276,7 @@ describe("Home attachments: a stalled part whose claim was taken never writes, h
     const { id } = await group(alice)
     const { PART_CLAIM_MS } = await import("../src/home-attachment-store.ts")
     const { handleAttachmentMultipartPart } = await import("../src/home-attachments.ts")
-    const body = new Uint8Array(32 * 1024 * 1024 + 17).map((_, i) => (i * 31) % 241)
+    const body = patternBytes(32 * 1024 * 1024 + 17, 241, 31)
     const m = await multipart(alice, id, body)
     const vanished = gatedBody(new Uint8Array(m.size).fill(0x6b))
     const t0 = Date.now()
@@ -293,6 +293,6 @@ describe("Home attachments: a stalled part whose claim was taken never writes, h
     expect((await m.putPart(2)).status).toBe(200)
     const done = await m.complete()
     expect([done.status, done.json.value?.state]).toEqual([200, "stored"])
-    expect(sha(await downloaded(alice, id, sha(body)))).toBe(sha(body))
+    expect(sha(await downloaded(alice, id, m.hash))).toBe(m.hash)
   })
 })

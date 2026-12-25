@@ -11,6 +11,18 @@ struct PermissionStrings {
         case .camera: String(localized: "agentPermissions.title.camera", defaultValue: "Allow the camera?", bundle: .localizedModule)
         case .microphone: String(localized: "agentPermissions.title.microphone", defaultValue: "Allow the microphone?", bundle: .localizedModule)
         case .computerUse: String(localized: "agentPermissions.title.computer_use", defaultValue: "Allow computer use?", bundle: .localizedModule)
+        case .desktopFolder:
+            String(localized: "agentPermissions.title.desktop_folder", defaultValue: "Allow access to your Desktop folder?", bundle: .localizedModule)
+        case .documentsFolder:
+            String(localized: "agentPermissions.title.documents_folder", defaultValue: "Allow access to your Documents folder?", bundle: .localizedModule)
+        case .downloadsFolder:
+            String(localized: "agentPermissions.title.downloads_folder", defaultValue: "Allow access to your Downloads folder?", bundle: .localizedModule)
+        case .removableVolumes:
+            String(localized: "agentPermissions.title.removable_volumes", defaultValue: "Allow access to external drives?", bundle: .localizedModule)
+        case .networkVolumes:
+            String(localized: "agentPermissions.title.network_volumes", defaultValue: "Allow access to network drives?", bundle: .localizedModule)
+        case .iCloudDrive:
+            String(localized: "agentPermissions.title.icloud_drive", defaultValue: "Allow access to iCloud Drive?", bundle: .localizedModule)
         }
     }
 
@@ -32,7 +44,49 @@ struct PermissionStrings {
         case .computerUse:
             String(localized: "agentPermissions.summary.computer_use",
                    defaultValue: "Lets agents see and use your apps. macOS needs two permissions for it.", bundle: .localizedModule)
+        case .desktopFolder, .documentsFolder, .downloadsFolder, .iCloudDrive:
+            String(localized: "agentPermissions.summary.folder",
+                   defaultValue: "Your iPhone can browse, preview and upload to this folder only after cmux may access it.",
+                   bundle: .localizedModule)
+        case .removableVolumes, .networkVolumes:
+            String(localized: "agentPermissions.summary.volumes",
+                   defaultValue: "Your iPhone can browse, preview and upload to these drives only after cmux may access them.",
+                   bundle: .localizedModule)
         }
+    }
+
+    // MARK: Checklist (Settings > Mobile)
+
+    /// A Files & Folders row's name, as System Settings lists it.
+    func rowTitle(_ kind: PermissionKind) -> String {
+        switch kind {
+        case .desktopFolder: String(localized: "agentPermissions.row.desktop_folder", defaultValue: "Desktop Folder", bundle: .localizedModule)
+        case .documentsFolder: String(localized: "agentPermissions.row.documents_folder", defaultValue: "Documents Folder", bundle: .localizedModule)
+        case .downloadsFolder: String(localized: "agentPermissions.row.downloads_folder", defaultValue: "Downloads Folder", bundle: .localizedModule)
+        case .removableVolumes: String(localized: "agentPermissions.row.removable_volumes", defaultValue: "Removable Volumes", bundle: .localizedModule)
+        case .networkVolumes: String(localized: "agentPermissions.row.network_volumes", defaultValue: "Network Volumes", bundle: .localizedModule)
+        case .iCloudDrive: String(localized: "agentPermissions.row.icloud_drive", defaultValue: "iCloud Drive", bundle: .localizedModule)
+        case .fullDiskAccess, .accessibility, .screenRecording, .automation, .camera, .microphone, .computerUse: title(kind)
+        }
+    }
+
+    var checklistTitle: String {
+        String(localized: "agentPermissions.checklist.title", defaultValue: "Allow Everything Your iPhone Needs", bundle: .localizedModule)
+    }
+    var checklistHelp: String {
+        String(localized: "agentPermissions.checklist.help",
+               defaultValue: "macOS asks on this Mac the first time. Allow these now so your iPhone never waits on a prompt here.",
+               bundle: .localizedModule)
+    }
+    var statusAllowed: String { String(localized: "agentPermissions.status.allowed", defaultValue: "Allowed", bundle: .localizedModule) }
+    var statusDenied: String { String(localized: "agentPermissions.status.denied", defaultValue: "Not Allowed", bundle: .localizedModule) }
+    var statusNotAsked: String { String(localized: "agentPermissions.status.notAsked", defaultValue: "Not Asked Yet", bundle: .localizedModule) }
+    var statusUnknown: String {
+        String(localized: "agentPermissions.status.unknown", defaultValue: "Check in System Settings", bundle: .localizedModule)
+    }
+    var allow: String { String(localized: "agentPermissions.action.allow", defaultValue: "Allow", bundle: .localizedModule) }
+    var openSettings: String {
+        String(localized: "agentPermissions.action.openSettings", defaultValue: "Open System Settings", bundle: .localizedModule)
     }
 
     func agentLine(_ requester: PermissionRequester) -> String {

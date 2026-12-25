@@ -19,22 +19,28 @@ impl ChildAgent {
         fence: Option<&Fence>,
         on_written: F,
     ) -> Result<Value, RpcError> {
-        self.request_hook(method, params, fence, false, on_written).await
+        self.request_hook(method, params, fence, false, false, on_written).await
     }
 
-    /// Like `request_with_hook`, but the callback requires confirmation from the stdin writer
-    /// (or hosted harness receipt), not acceptance into the transport queue.
-    pub(crate) async fn request_with_confirmed_hook<F: FnOnce()>(
+    /// A replacement prompt, unlike a steering receipt, owns the agent's
+    /// next answer. For a confirmed write wait for the stdin writer
+    /// (or hosted harness receipt) before invoking the callback.
+    pub(crate) async fn request_for_prompt<F: FnOnce()>(
         &self,
         method: &str,
         params: Value,
         fence: Option<&Fence>,
+        confirmed: bool,
+        replacement: bool,
         on_written: F,
     ) -> Result<Value, RpcError> {
+        if !confirmed {
+            return self.request_hook(method, params, fence, false, replacement, on_written).await;
+        }
         let own_fence = Fence::default();
         let fence = fence.unwrap_or(&own_fence);
         let _unsent = CutOnDrop(Some(fence));
-        self.request_hook(method, params, Some(fence), true, on_written).await
+        self.request_hook(method, params, Some(fence), true, replacement, on_written).await
     }
 
     pub(super) async fn request_hook<F: FnOnce()>(
@@ -43,6 +49,7 @@ impl ChildAgent {
         params: Value,
         fence: Option<&Fence>,
         confirmed: bool,
+        replacement: bool,
         on_written: F,
     ) -> Result<Value, RpcError> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
@@ -55,7 +62,14 @@ impl ChildAgent {
             if self.is_broken() {
                 return Err(RpcError::internal(LINK_UNLOGGED));
             }
-            p.map.insert(key(&Value::from(id)), tx);
+            let wire = key(&Value::from(id));
+            if method == crate::rpc::method::SESSION_PROMPT
+                && (replacement
+                    || params.pointer("/_meta/steer").and_then(Value::as_bool) != Some(true))
+            {
+                p.prompt = Some(wire.clone());
+            }
+            p.map.insert(wire, tx);
         }
         let mut abandoned = Abandoned {
             pending: self.pending.clone(),
@@ -63,7 +77,9 @@ impl ChildAgent {
             id,
             method: method.to_owned(),
             armed: true,
-            forget_on_drop: false,
+            // A steering receipt has a bounded lifetime. If the caller
+            // times out there is no listener left for the eventual answer.
+            forget_on_drop: method == crate::protocol::SESSION_STEERING,
         };
         let msg = Message::request(id, method, params);
         let answer = async {
@@ -204,6 +220,19 @@ impl ChildAgent {
             Err(e) => Message::err(id, e),
         };
         self.write_fenced(&msg, fence).await
+    }
+
+    pub(crate) async fn prompt_pending(&self) -> bool {
+        let p = self.pending.lock().await;
+        p.prompt.as_ref().is_some_and(|wire| p.map.contains_key(wire))
+    }
+
+    pub(crate) async fn await_prompt_response(
+        &self,
+        id: Id,
+    ) -> oneshot::Receiver<Result<Value, RpcError>> {
+        self.pending.lock().await.prompt = Some(key(&id));
+        self.await_response(id).await
     }
 
     /// Register interest in the response to a request a previous controller

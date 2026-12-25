@@ -492,8 +492,14 @@
 .acpmux-host-slot>.acpmux-host-chip[data-chip="dot"]{width:20px}
 /* corner: the chip fixed in the pane's top end corner, away from the composer. */
 .acpmux-host-slot>.acpmux-host-chip[data-chip="corner"]{position:fixed;inset:8px 12px auto auto;bottom:auto;left:auto}
-/* A pending fork acpmux has not answered (ForkPendingLine.tsx): the host line's look, with its
-   spinner first and its time after the words, in the same muted tone. */
+/* A pending fork acpmux has not answered (ForkPendingLine.tsx): out of flow in HostLineSlot
+   left-aligned with the transcript column, spinner first and elapsed time after, on one subtle
+   page-color backing so appearing or clearing moves no row. */
+.acpmux-host-slot>.acpmux-fork-pending{justify-content:flex-start}
+.acpmux-fork-pending-chip{display:inline-flex;align-items:center;gap:var(--ds-space-fixed-2);min-width:0}
+/* chat-surface-allow: a backing over the transcript's last pixels so the out-of-flow fork line reads over any row, matching .acpmux-host-slot .acpmux-host-line-message */
+.acpmux-host-slot .acpmux-fork-pending-chip{background:color-mix(in srgb,var(--agent-surface,var(--ds-surface-inset)) 92%,transparent);border-radius:var(--ds-radius-control);padding:0 var(--ds-space-1)}
+.acpmux-host-slot .acpmux-fork-pending-chip>.acpmux-host-line-message{background:transparent;padding:0}
 .acpmux-fork-pending .acpmux-fork-pending-time{margin-left:var(--ds-space-1);font-variant-numeric:tabular-nums}
 /* The line and its Details text, one group: it may shrink like the line it wraps did, so a long
    reason is cut to the line and its button stays on screen. */

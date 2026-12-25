@@ -393,7 +393,7 @@ the glibc 2.31 floor. The archive holds `bin/cmux-rd`, `LICENSE` (GPL-3.0-or-lat
     flushed and renamed, so a reader never sees a partial file.
   - Loading: `--openh264-lib PATH`, else the installed copy. `load_verified` hashes the
     file again and only then loads it with `dlopen`; a file with another hash is refused.
-  - x264 carries no patent coverage; it ships to no one until Lawrence decides (D-RD1).
+  - x264 carries no patent coverage; it ships to no one until D-RD1 is settled.
 - The encoder sits behind one trait (`encoder::H264Encoder`). Hardware encoders (VA-API,
   NVENC, and VideoToolbox on macOS hosts) are later implementations of the same trait.
 - `--profile high` (default) is for the macOS pane's VideoToolbox decoder; the Linux bench

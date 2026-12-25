@@ -15,6 +15,7 @@ import type { EventRecord } from "../direct";
 export const DEFAULT_ZONE = "America/Los_Angeles";
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const NAMED_MONTH_RE = new RegExp(`\\b(${MONTHS.join("|")})[a-z]*\\.?\\s*(\\d{1,2})\\b`);
 
 /** The zone's offset from UTC at `utcMs`, in ms (positive east of UTC). */
 function zoneOffsetMs(zone: string, utcMs: number): number {
@@ -82,7 +83,7 @@ export function parseClock(text: string, context: ClockContext): number | undefi
   let year = nearLocal.getUTCFullYear();
   let month = nearLocal.getUTCMonth();
   let day = nearLocal.getUTCDate();
-  const named = lower.match(new RegExp(`\\b(${MONTHS.join("|")})[a-z]*\\.?\\s*(\\d{1,2})\\b`));
+  const named = lower.match(NAMED_MONTH_RE);
   if (named) {
     month = MONTHS.indexOf(named[1]!);
     day = Number(named[2]);

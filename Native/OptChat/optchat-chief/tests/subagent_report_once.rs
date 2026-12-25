@@ -5,7 +5,7 @@
 //! a turn an acpmux notice ("Background command finished") started after that report, under its
 //! goal, which only said again what the report said.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::sync::mpsc::channel;
@@ -383,4 +383,56 @@ fn a_session_closed_mid_run_is_resumed_once_and_reports_once() {
     let got = reports(&h);
     assert_eq!(got.len(), 1, "one report: {got:?}");
     assert!(got[0].contains("printed slept"), "{got:?}");
+}
+
+#[test]
+fn waking_report_on_reconnect_waits_for_persisted_session_cleanup() {
+    use optchat_chief::brain::Brain;
+    use optchat_chief::state::StateFile;
+    use optchat_chief::turn::Orphan;
+
+    let mut h = Harness::new(script(|| {
+        vec![
+            json!({"dir": "mux", "kind": "turn_started", "msg": {}}),
+            said("The completed task reported after reconnect."),
+            json!({"dir": "mux", "kind": "turn_end", "msg": {"stopReason":"end_turn"}}),
+        ]
+    }));
+    h.connect();
+    let sid = spawn(&mut h, false);
+    let before = chief_prompts(&h);
+    let file = StateFile::new(&h.dir.path().join("host.json")).attach(h.chat.clone());
+    let mut state = file.load();
+    state.orphans.push(Orphan {
+        session: "old".into(),
+        after: 0,
+        owner_stopped: false,
+    });
+    file.save(&state).unwrap();
+    h.agents.inner.lock().unwrap().end_error = Some("temporary end failure".into());
+    h.brain = Brain::new(
+        h.chat.clone(),
+        h.agents.clone(),
+        settings(h.dir.path()),
+        file,
+        h.tx.clone(),
+        Arc::new(|line| eprintln!("{line}")),
+    );
+    assert_eq!(h.brain.state().orphans.len(), 1);
+    h.brain
+        .step(Input::from(AgentEvent::Up(vec![session(&sid, "idle")])));
+    drain(&mut h);
+    assert_eq!(h.brain.state().orphans.len(), 1);
+    assert_eq!(
+        chief_prompts(&h),
+        before,
+        "the prior session could still be running"
+    );
+    h.agents.inner.lock().unwrap().end_error = None;
+    h.brain
+        .step(Input::from(AgentEvent::Up(vec![session(&sid, "idle")])));
+    drain(&mut h);
+    assert!(h.brain.state().orphans.is_empty());
+    assert_eq!(chief_prompts(&h), before + 1);
+    assert_eq!(reports(&h).len(), 1);
 }

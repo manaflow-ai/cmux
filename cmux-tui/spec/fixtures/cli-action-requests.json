@@ -846,6 +846,19 @@
     },
     {
       "params": {
+        "action": "app-pane open",
+        "args": {
+          "app": "/tmp/contract",
+          "device": "/tmp/contract",
+          "window": "1"
+        },
+        "cli": true,
+        "wait": true
+      },
+      "source": "cmux app-pane open --app /tmp/contract --window 1 --device /tmp/contract"
+    },
+    {
+      "params": {
         "action": "tab new-mac-screen",
         "args": {
           "autoconnect": true,

@@ -1,0 +1,24 @@
+{
+  "caption": "Choose a model for memory summaries in Chief settings and keep your current chat model.",
+  "frameInterval": 0.25,
+  "harnessFixture": {
+    "harnesses": {
+      "maple": {
+        "argv": ["/usr/bin/python3", "{repo}/cmux-tui/crates/acpmux/tests/fake_agent.py"],
+        "displayName": "Maple",
+        "description": "A summary option for the Chief settings tour"
+      }
+    }
+  },
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "A fixed window", "rpc": {"method": "debug.window_frame", "params": {"frame": [80, 80, 1200, 800]}}, "wait": 0.5},
+    {"title": "Open Home", "cmux": ["action", "run", "home.show"], "wait": 3},
+    {"title": "Open Chief settings", "cmux": ["action", "run", "home.toggleChiefSettings"], "wait": 2, "clip": true},
+    {"title": "Choose Maple for memory summaries", "rpc": {"method": "debug.home.drive", "params": {"action": "engine_set", "key": "compactor_harness", "value": "maple"}}, "wait": 2.5, "clip": true},
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0.25, 0, 0.5, 0.72],
+  "lead": 0.6,
+  "hold": 1.2
+}

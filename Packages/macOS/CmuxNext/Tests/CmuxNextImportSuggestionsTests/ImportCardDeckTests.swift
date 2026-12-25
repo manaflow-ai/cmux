@@ -87,7 +87,7 @@ struct ImportCardDeckTests {
 
     /// A page's Import asks natively first only where the start reads another app's data.
     @Test func onlyAStartThatReadsAnotherAppAsksFirst() {
-        #expect(Set(ImportSourceKind.allCases.filter(\.startReadsAnotherApp)) == [.browser, .iterm2])
+        #expect(Set(ImportSourceKind.allCases.filter(\.startReadsAnotherApp)) == [.browser, .iterm2, .cmuxInstall])
         #expect(ImportSuggestionStrings.confirmTitle("Chrome").contains("Chrome"))
         #expect(ImportSuggestionStrings.confirmButton(.resume) == ImportSuggestionStrings.resume)
     }
@@ -181,7 +181,7 @@ struct ImportCardDeckTests {
     }
 
     @Test func onlyStartResumeAndTryAgainReadAnotherAppsData() {
-        #expect(ImportCardAction.allCases.filter(\.startsWork) == [.start, .resume, .retry])
+        #expect(ImportCardAction.allCases.filter(\.startsWork) == [.start, .resume, .retry, .replace])
     }
 
     @Test func aJobCutOffByAQuitIsPausedAndResumesOnlyWhenNoPromptIsLeft() throws {
@@ -234,5 +234,46 @@ struct ImportCardDeckTests {
         defer { try? FileManager.default.removeItem(at: url) }
         try Data("{not json".utf8).write(to: url)
         #expect(ImportJobLedger.load(from: url).jobs.isEmpty)
+    }
+
+    static func install(add: Int, differs: Int, steps: Int = 0) -> ImportFinding {
+        ImportFinding(id: ImportFinding.installID("com.cmuxterm.app.nightly"), kind: .cmuxInstall, name: "cmux NIGHTLY", count: nil,
+                      install: InstallImportCounts(key: "com.cmuxterm.app.nightly", add: add, differs: differs, steps: steps),
+                      bundleID: "com.cmuxterm.app.nightly")
+    }
+
+    /// Another cmux install: Import adds only, Replace Differing… is its own button, and a row with
+    /// nothing to add offers only Replace.
+    @Test func anotherInstallOffersImportAndASeparateReplace() throws {
+        let card = try #require(Self.deck([Self.install(add: 12, differs: 3)]).cards().first)
+        #expect(card.kind == .cmuxInstall && card.app == "com.cmuxterm.app.nightly")
+        #expect(card.primary?.action == .start)
+        #expect(card.secondary.map(\.action) == [.replace, .dismiss])
+        #expect(card.facts.contains("12") && card.facts.contains("3"))
+        let onlyDiffers = try #require(Self.deck([Self.install(add: 0, differs: 2)]).cards().first)
+        #expect(onlyDiffers.primary == nil && onlyDiffers.secondary.map(\.action) == [.replace, .dismiss])
+        let onlyAdds = try #require(Self.deck([Self.install(add: 0, differs: 0, steps: 1)]).cards().first)
+        #expect(onlyAdds.primary?.action == .start && onlyAdds.secondary.map(\.action) == [.dismiss])
+    }
+
+    @Test func anInstallCardIdCarriesItsKey() {
+        #expect(ImportFinding.installKey(ImportFinding.installID("dev.cmux.tag")) == "dev.cmux.tag")
+        #expect(ImportFinding.installKey("cmux.classic") == nil && ImportFinding.installKey("cmux.install.") == nil)
+    }
+
+    /// A finished Import that kept differing values still offers Replace; a Replace job does not, and says so.
+    @Test func aFinishedInstallImportOffersReplaceOnlyWhenItKeptValues() throws {
+        let finding = Self.install(add: 0, differs: 3)
+        var kept = ImportJob(install: "com.cmuxterm.app.nightly", name: "cmux NIGHTLY", replace: false, now: Self.now)
+        kept.finishedStep(0, counts: ImportCounts(), now: Self.now)
+        let afterImport = try #require(Self.deck([finding], jobs: ImportJobLedger(jobs: [kept])).cards().first)
+        #expect(afterImport.state == .done && afterImport.secondary.map(\.action) == [.replace, .hide])
+        var replaced = ImportJob(install: "com.cmuxterm.app.nightly", name: "cmux NIGHTLY", replace: true, now: Self.now)
+        replaced.finishedStep(0, counts: ImportCounts(), now: Self.now)
+        let afterReplace = try #require(Self.deck([finding], jobs: ImportJobLedger(jobs: [replaced])).cards().first)
+        #expect(afterReplace.secondary.map(\.action) == [.hide])
+        #expect(afterReplace.status == ImportSuggestionStrings.doneInstallReplaced)
+        // Its name stays once no read lists the install.
+        #expect(Self.deck([], jobs: ImportJobLedger(jobs: [replaced])).cards().first?.title == "cmux NIGHTLY")
     }
 }

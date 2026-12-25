@@ -16,10 +16,12 @@ import { chromium, webkit } from "playwright";
 // top-level `use…()` call as one.
 import { useSystemChrome as launchSystemChrome } from "../test/support/systemChrome";
 
-/// The V8 flags of every renderer cmux's Chromium starts: CEFSwitches.youngGeneration
-/// (Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFSwitches.swift, cmux#47591), a 32 MB young generation
-/// from the start. `BENCH_SHIPPED_JS_FLAGS=0` launches without them (an A/B of the flag itself).
-export const SHIPPED_JS_FLAGS = ["--min-semi-space-size=32"];
+/// The V8 flags of every renderer cmux's Chromium starts
+/// (Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFSwitches.swift).
+/// Currently empty: global `--min-semi-space-size=32` was removed because it forced a 64 MB
+/// young generation in every idle/helper renderer. `BENCH_SHIPPED_JS_FLAGS=0` launches without
+/// shipped flags (an A/B of any future shipped flag).
+export const SHIPPED_JS_FLAGS: string[] = [];
 
 type LaunchOptions = { args?: string[] };
 

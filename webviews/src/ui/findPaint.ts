@@ -8,6 +8,7 @@
 // its own two highlights (every match, and the current one) registered for what reads them (the
 // transcript finds its current match there); their stylesheet rules are only the fallback where
 // this painter cannot run, and its groups draw over them (`priority`).
+import { observeRootAttributes } from "./rootAttributeObserver";
 import {
   fitHighlightOn,
   highlightCss,
@@ -98,10 +99,7 @@ function watchTheme(doc: Document): void {
   // A page's own look on its root (the Markdown page's paper theme, Reading Settings) changes with no
   // host event. Only the theme attributes: the root's style carries the selection fill, set on every
   // selection change (adaptiveSelection.ts).
-  new view.MutationObserver(schedule).observe(doc.documentElement, {
-    attributes: true,
-    attributeFilter: THEME_ATTRIBUTES,
-  });
+  observeRootAttributes(doc, THEME_ATTRIBUTES, schedule);
 }
 
 /** Root attributes that change a page's colors: its scheme class, the agent pane's theme and the

@@ -81,3 +81,31 @@ fn a_persons_chat_takes_the_spare_and_a_discard_names_what_differed() {
         _ => panic!("a chat on another model took or kept the spare"),
     }
 }
+
+#[test]
+fn a_chief_spare_can_only_serve_its_bound_browser_workspace() {
+    let make = |route: bool, ws: Option<&str>, person: bool| {
+        let mut e = env(person);
+        if route {
+            e.insert(crate::config::chief_builtins::APP_ROUTE.into(), "1".into());
+        }
+        if let Some(id) = ws {
+            e.insert("CMUX_WORKSPACE_ID".into(), id.into());
+        }
+        key(&format!("{:016x}", hashed(&e)))
+    };
+    let home = Some("42cfde45-b57e-4102-9451-f4028b909832");
+    let focused = Some("47a7c561-8a16-4b08-afe6-1015b05fcde6");
+    for (route, spare, can_take) in
+        [(true, None, false), (true, focused, false), (true, home, true), (false, None, true)]
+    {
+        let mut pool: Pool<&'static str> = Pool::new(Duration::from_secs(600));
+        spare_ready(&mut pool, &make(route, spare, false));
+        let claim = pool.take_or_keep(&make(route, home, true), true);
+        assert_eq!(
+            matches!(claim, Take::Ready("warm")),
+            can_take,
+            "route={route}, spare={spare:?}"
+        );
+    }
+}

@@ -30,10 +30,13 @@ blue, period", #22345); its two literals are its baseline row.
   python3 scripts/cmux-next/check-system-blue.py [--root DIR] [--baseline FILE] [--update-baseline]
 """
 import argparse
+import functools
 import math
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -98,50 +101,146 @@ def oklch(r, g, b):
     return math.hypot(a, bb), math.degrees(math.atan2(bb, a)) % 360
 
 
+@functools.lru_cache(maxsize=4096)
 def is_blue(r, g, b):
     chroma, hue = oklch(r, g, b)
     return chroma >= 0.08 and 220 <= hue <= 275
 
 
 def hits(path, text):
+    is_swift = path.endswith(".swift")
+    is_css = path.endswith(".css")
+    has_swift = is_swift and ("Color" in text or "Blue" in text or "blue" in text) and bool(SWIFT_API.search(text))
+    has_css = is_css and bool(CSS_SYSTEM.search(text))
+    has_hex = "#" in text and bool(HEX.search(text))
+    has_rgb = "rgb" in text and bool(RGB.search(text))
+    if not (has_swift or has_css or has_hex or has_rgb):
+        return 0
     count = 0
     for line in text.splitlines():
         if COMMENT.match(line):
             continue
-        if path.endswith(".swift"):
+        if has_swift:
             count += len(SWIFT_API.findall(line))
-        if path.endswith(".css"):
+        if has_css:
             count += len(CSS_SYSTEM.findall(line))
-        for match in HEX.finditer(line):
-            digits = match.group(1)
-            if len(digits) <= 4:
-                digits = "".join(c * 2 for c in digits)
-            if is_blue(*(int(digits[i : i + 2], 16) for i in (0, 2, 4))):
-                count += 1
-        for match in RGB.finditer(line):
-            channels = [int(value) for value in match.groups()]
-            if max(channels) <= 255 and is_blue(*channels):
-                count += 1
+        if has_hex and "#" in line:
+            for match in HEX.finditer(line):
+                digits = match.group(1)
+                if len(digits) <= 4:
+                    digits = "".join(c * 2 for c in digits)
+                if is_blue(*(int(digits[i : i + 2], 16) for i in (0, 2, 4))):
+                    count += 1
+        if has_rgb and "rgb" in line:
+            for match in RGB.finditer(line):
+                channels = [int(value) for value in match.groups()]
+                if max(channels) <= 255 and is_blue(*channels):
+                    count += 1
     return count
 
 
+_SKIP_DIR_NAMES = frozenset(("node_modules", "generated", ".build", "Tests"))
+_CSS_BYTES = (b"Color", b"Highlight", b"LinkText", b"SelectedItem", b"-webkit-focus-ring-color", b"-apple-system-")
+_SWIFT_API_BYTES = re.compile(SWIFT_API.pattern.encode("ascii"))
+_CSS_SYSTEM_BYTES = re.compile(CSS_SYSTEM.pattern.encode("ascii"))
+_HEX_BYTES = re.compile(HEX.pattern.encode("ascii"))
+_RGB_BYTES = re.compile(RGB.pattern.encode("ascii"))
+
+
+_SB_SCAN_WORK = None
+
+
+def _scan_system_blue_slice(args):
+    start, stride = args
+    work = _SB_SCAN_WORK
+    found = []
+    for pos in range(start, len(work), stride):
+        rel, full, name = work[pos]
+        with open(full, "rb") as handle:
+            raw = handle.read()
+        may_match = (
+            (b"#" in raw and bool(_HEX_BYTES.search(raw)))
+            or (b"rgb" in raw and bool(_RGB_BYTES.search(raw)))
+            or (
+                name.endswith(".swift")
+                and (b"Color" in raw or b"Blue" in raw or b"blue" in raw)
+                and bool(_SWIFT_API_BYTES.search(raw))
+            )
+            or (
+                name.endswith(".css")
+                and any(tok in raw for tok in _CSS_BYTES)
+                and bool(_CSS_SYSTEM_BYTES.search(raw))
+            )
+        )
+        if not may_match:
+            continue
+        count = hits(rel, raw.decode("utf-8", errors="replace"))
+        if count:
+            found.append((pos, rel, count))
+    return found
+
+
 def scan(root):
-    counts = {}
+    work = []
     for tree in TREES:
         base = os.path.join(root, tree)
-        for directory, dirs, files in os.walk(base):
-            dirs[:] = [d for d in dirs if d not in ("node_modules", "generated", ".build", "Tests")]
-            for name in files:
-                if not name.endswith(EXTENSIONS) or ".gallery." in name or ".test." in name:
-                    continue
-                full = os.path.join(directory, name)
-                rel = os.path.relpath(full, root)
-                if rel.startswith(SKIP):
-                    continue
-                with open(full, encoding="utf-8", errors="replace") as handle:
-                    count = hits(rel, handle.read())
-                if count:
-                    counts[rel] = count
+        if not os.path.isdir(base):
+            continue
+        tree_clean = tree.strip("/")
+        init_prefix = "" if not tree_clean or tree_clean == "." else f"{tree_clean}/"
+        stack = [(base, init_prefix)]
+        while stack:
+            cur, prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in _SKIP_DIR_NAMES:
+                                    sub_prefix = f"{prefix}{name}/"
+                                    if not sub_prefix.startswith(SKIP):
+                                        stack.append((entry.path, sub_prefix))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith(EXTENSIONS) or ".gallery." in name or ".test." in name:
+                            continue
+                        rel = f"{prefix}{name}"
+                        if rel.startswith(SKIP):
+                            continue
+                        work.append((rel, entry.path, name))
+            except OSError:
+                pass
+    global _SB_SCAN_WORK
+    prev_work = _SB_SCAN_WORK
+    _SB_SCAN_WORK = work
+    try:
+        workers = min(os.cpu_count() or 1, 8)
+        if (
+            len(work) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_system_blue_slice", None) is _scan_system_blue_slice
+        ):
+            slices = [(w, workers) for w in range(workers)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_system_blue_slice, slices)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_system_blue_slice((0, 1))]
+        else:
+            parts = [_scan_system_blue_slice((0, 1))]
+    finally:
+        _SB_SCAN_WORK = prev_work
+    ordered = [entry for part in parts for entry in part]
+    ordered.sort(key=lambda entry: entry[0])
+    counts = {}
+    for _, rel, count in ordered:
+        counts[rel] = count
     return counts
 
 

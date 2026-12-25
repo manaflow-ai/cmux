@@ -6,7 +6,7 @@
 //! harness "unknown" in `cmux chief usage --by harness`. The brain's durable
 //! subagent record now keeps the harness, and `subagent.answer` names both.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -123,3 +123,22 @@ fn a_failed_reveal_names_the_workspace_and_the_reason() {
     let line = reveal_failure("ws_a", &json!({"code": "app.unreachable"}));
     assert!(line.ends_with(": app.unreachable"), "{line}");
 }
+
+/// `cmux tab create browser --session X` from an agent in a plain terminal
+/// drops the caller's own session terminal_id but keeps its agent claim so
+/// `browser.agents.openSignedOut` still applies.
+#[test]
+fn other_session_caller_keeps_agent_claim_without_terminal() {
+    let env = |pairs: &'static [(&'static str, &'static str)]| {
+        move |key: &str| pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| (*v).to_owned())
+    };
+    assert_eq!(
+        other_session_caller_from(env(&[("CMUX_TUI_TERMINAL_ID", "t1"), ("CLAUDECODE", "1")])),
+        json!({"agent": "claude"})
+    );
+    assert_eq!(
+        other_session_caller_from(env(&[("CMUX_AGENT_SESSION", "s1"), ("CLAUDECODE", "1")])),
+        json!({"agent_session": "s1", "agent": "claude"})
+    );
+    assert_eq!(other_session_caller_from(env(&[("CMUX_TUI_TERMINAL_ID", "t1")])), Value::Null);
+}

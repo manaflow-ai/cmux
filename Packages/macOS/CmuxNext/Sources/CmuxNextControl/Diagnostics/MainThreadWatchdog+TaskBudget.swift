@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 import CmuxNextCompat
 public import CmuxNextWakeups
 import Darwin

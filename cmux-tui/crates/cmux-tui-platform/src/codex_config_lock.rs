@@ -23,7 +23,7 @@ const LOCK_WAIT: Duration = Duration::from_secs(15);
 
 /// Returns once this process holds `lock_path` exclusively, or `None` when it cannot: a
 /// directory that refuses the lock file, a filesystem without flock, or a holder that keeps it
-/// past [`LOCK_WAIT`]. The caller then goes ahead unlocked, as before the lock existed, instead of
+/// past `LOCK_WAIT`. The caller then goes ahead unlocked, as before the lock existed, instead of
 /// failing or hanging; its own re-read before the rename still guards that case. Released when the
 /// file drops.
 #[cfg(unix)]

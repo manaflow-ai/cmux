@@ -284,7 +284,7 @@ await requireBrowserLane("reply-footer.test.ts", async () => {
         const button = page.locator('.acpmux-composer button[aria-label="Resume"]');
         await button.waitFor({ timeout: 10_000 });
         expect(await page.locator(".cv-turn-continue").count()).toBe(0);
-        expect(await button.locator('[data-icon="media.play"]').count()).toBe(1);
+        expect(await button.locator('[data-icon="action.resume"]').count()).toBe(1);
         await still(page, `${theme.file}-stopped-after`);
       } finally {
         await page.close();

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CmuxNextDaemon
 import CmuxNextCloud
 public import Foundation
@@ -70,7 +71,7 @@ public nonisolated struct CloudApprovalAnswer: Sendable {
 
     /// Rust decides every call and the outcome (cmux-cloud-start-core `approval_answer`, op `cloud_approval_next`): the
     /// one-call `integration.approval.approve`, or the three calls on a backend without it. This only makes the calls.
-    private func checkedApprove(request: String, op: String, params: Data, team: String) async throws -> JSONValue? {
+    @concurrent private func checkedApprove(request: String, op: String, params: Data, team: String) async throws -> JSONValue? {
         if let answered, await answered(request, team) { throw Failure.answered(request: request) }
         let confirmed = try JSONSerialization.jsonObject(with: params)
         var steps: [Any] = []
@@ -85,7 +86,7 @@ public nonisolated struct CloudApprovalAnswer: Sendable {
                 continue
             }
             let outcome = next["outcome"] as? [String: Any] ?? [:]
-            let reply = (outcome["reply"]).flatMap { $0 is NSNull ? nil : (try? JSONSerialization.data(withJSONObject: $0)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) } }
+            let reply = (outcome["reply"]).flatMap { $0 is NSNull ? nil : (try? JSONSerialization.data(withJSONObject: $0)).flatMap { try? JSONCoders.decode(JSONValue.self, from: $0) } }
             switch outcome["kind"] as? String {
             case "approved": return reply
             case "answeredElsewhere": throw Failure.answered(request: request)

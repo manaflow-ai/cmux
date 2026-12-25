@@ -109,7 +109,25 @@ export interface HeatCell {
 
 /** The person's day number for a unix ms instant at their offset. */
 const localDay = (at: number, offsetMinutes: number) => Math.floor((at + offsetMinutes * 60_000) / DAY_MS);
-const isoDay = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10);
+
+function isoDay(day: number): string {
+  // Howard Hinnant's civil-from-days algorithm: exact Gregorian YYYY-MM-DD for years 0000..9999.
+  const z = day + 719468;
+  const era = Math.floor(z / 146097);
+  const doe = z - era * 146097;
+  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  const y = yoe + era * 400;
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  const mp = Math.floor((5 * doy + 2) / 153);
+  const d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  const m = mp + (mp < 10 ? 3 : -9);
+  const year = y + (m <= 2 ? 1 : 0);
+  if (year < 0 || year > 9999) return new Date(day * DAY_MS).toISOString().slice(0, 10);
+  const ys = year < 1000 ? String(year).padStart(4, "0") : String(year);
+  const ms = m < 10 ? `0${m}` : String(m);
+  const ds = d < 10 ? `0${d}` : String(d);
+  return `${ys}-${ms}-${ds}`;
+}
 
 /**
  * `rangeDays` cells ending on the person's today, column by column (a column is a week, Sunday
@@ -118,20 +136,30 @@ const isoDay = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10
 export function heatmap(days: DayStats[], until: number, offsetMinutes: number, rangeDays: number): HeatCell[] {
   const today = localDay(until, offsetMinutes);
   const first = today - rangeDays + 1;
-  const byDay = new Map(days.map((entry) => [entry.day, entry]));
+  const byDay = new Map<string, DayStats>();
+  for (let i = 0; i < days.length; i += 1) {
+    const entry = days[i]!;
+    byDay.set(entry.day, entry);
+  }
+  // 1970-01-01 was a Thursday: day 0 sits in row 4.
+  const padding = (((first + 4) % 7) + 7) % 7;
+  const cells: HeatCell[] = [];
+  for (let i = 0; i < padding; i += 1) cells.push({ workingMs: 0, turns: 0, level: 0 });
   // Only drawn days set the scale: acpmux's range starts at an instant, so it can carry the
   // partial day before the first drawn one.
   let max = 0;
-  for (let day = first; day <= today; day++) max = Math.max(max, byDay.get(isoDay(day))?.workingMs ?? 0);
-  // 1970-01-01 was a Thursday: day 0 sits in row 4.
-  const padding = (((first + 4) % 7) + 7) % 7;
-  const cells: HeatCell[] = Array.from({ length: padding }, () => ({ workingMs: 0, turns: 0, level: 0 }));
-  for (let day = first; day <= today; day++) {
+  for (let day = first; day <= today; day += 1) {
     const key = isoDay(day);
     const entry = byDay.get(key);
     const workingMs = entry?.workingMs ?? 0;
-    const level = workingMs > 0 && max > 0 ? Math.max(1, Math.ceil((4 * workingMs) / max)) : 0;
-    cells.push({ day: key, workingMs, turns: entry?.turns ?? 0, level });
+    if (workingMs > max) max = workingMs;
+    cells.push({ day: key, workingMs, turns: entry?.turns ?? 0, level: 0 });
+  }
+  if (max > 0) {
+    for (let i = padding; i < cells.length; i += 1) {
+      const cell = cells[i]!;
+      if (cell.workingMs > 0) cell.level = Math.max(1, Math.ceil((4 * cell.workingMs) / max));
+    }
   }
   return cells;
 }
@@ -168,18 +196,50 @@ export interface UsageGroup {
 /** The families with counts, each with its `limit` highest keys (ties by name). */
 export function usageGroups(counts: Record<string, Record<string, number>>, limit = 8): UsageGroup[] {
   const groups: UsageGroup[] = [];
-  for (const [family, titleKey] of USAGE_FAMILIES) {
+  let collator: Intl.Collator | undefined;
+  for (let i = 0; i < USAGE_FAMILIES.length; i += 1) {
+    const [family, titleKey] = USAGE_FAMILIES[i]!;
     const keys = counts[family];
     if (!keys) continue;
-    const entries = Object.entries(keys).filter(([, count]) => count > 0);
-    if (entries.length === 0) continue;
-    entries.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    let total = 0;
+    let distinct = 0;
+    const maxRows = family !== "machine" && limit > 0 ? Math.floor(limit) : 0;
+    const top: { key: string; count: number }[] = [];
+    for (const key in keys) {
+      if (!Object.hasOwn(keys, key)) continue;
+      const count = keys[key]!;
+      if (!(count > 0)) continue;
+      total += count;
+      distinct += 1;
+      if (maxRows === 0) continue;
+      if (top.length === maxRows) {
+        const last = top[maxRows - 1]!;
+        if (count < last.count) continue;
+        if (count === last.count) {
+          collator ??= intl.Collator();
+          if (collator.compare(key, last.key) >= 0) continue;
+        }
+      }
+      let at = top.length === maxRows ? maxRows - 1 : top.length;
+      while (at > 0) {
+        const prev = top[at - 1]!;
+        if (count < prev.count) break;
+        if (count === prev.count) {
+          collator ??= intl.Collator();
+          if (collator.compare(key, prev.key) >= 0) break;
+        }
+        top[at] = prev;
+        at -= 1;
+      }
+      top[at] = { key, count };
+    }
+    if (distinct === 0) continue;
     groups.push({
       family,
       titleKey,
-      total: entries.reduce((sum, [, count]) => sum + count, 0),
-      distinct: entries.length,
-      rows: family === "machine" ? [] : entries.slice(0, limit).map(([key, count]) => ({ key, count })),
+      total,
+      distinct,
+      rows: top,
     });
   }
   return groups;

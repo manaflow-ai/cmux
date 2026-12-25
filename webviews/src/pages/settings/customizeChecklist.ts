@@ -92,6 +92,12 @@ export function settingGroup(key: string): "experiments" | "labs" | "all" {
 export const SHORT_LINE = 60;
 
 const graphemes = intl.Segmenter(undefined, { granularity: "grapheme" });
+const CLAUSE_RE = /^(.+?)\s*(?:[:;]|\s[—–-]\s)/u;
+const SENTENCE_END_RE = /[.!?。](\s|$)/;
+const NON_ALNUM_RE = /[^A-Za-z0-9]/g;
+const TRAILING_DASH_RE = /-+$/;
+const WHITESPACE_SPLIT_RE = /\s+/;
+const TRAILING_COMMA_RE = /,(\s*[}\]])/g;
 
 /** `words` when they fit one short line, else their first sentence when that fits, else the part
  * before its first colon, semicolon or dash when that fits ("A quiet, near-black agent-editor look"
@@ -101,17 +107,33 @@ export function shortLine(words: string): string {
   if (fits(trimmed)) return trimmed;
   const sentence = firstSentence(trimmed);
   if (fits(sentence)) return sentence;
-  const clause = /^(.+?)\s*(?:[:;]|\s[—–-]\s)/u.exec(sentence)?.[1]?.trim() ?? "";
+  const clause = CLAUSE_RE.exec(sentence)?.[1]?.trim() ?? "";
   return clause && fits(clause) ? clause : "";
 }
 
 function fits(words: string): boolean {
-  return [...graphemes.segment(words)].length <= SHORT_LINE;
+  const len = words.length;
+  if (len === 0) return true;
+  let asciiPrintable = true;
+  for (let i = 0; i < len; i += 1) {
+    const c = words.charCodeAt(i);
+    if (c < 0x20 || c > 0x7e) {
+      asciiPrintable = false;
+      break;
+    }
+  }
+  if (asciiPrintable) return len <= SHORT_LINE;
+  let count = 0;
+  for (const _ of graphemes.segment(words)) {
+    count += 1;
+    if (count > SHORT_LINE) return false;
+  }
+  return true;
 }
 
 export function firstSentence(words: string): string {
   const trimmed = words.trim();
-  const end = trimmed.search(/[.!?。](\s|$)/);
+  const end = trimmed.search(SENTENCE_END_RE);
   return end < 0 ? trimmed : trimmed.slice(0, end + 1);
 }
 
@@ -129,11 +151,8 @@ export type VerifiedLook = {
 /** The library entry `cmux setup install` makes for a setup id (cmux-customize setup.rs
  * `profile_name`): `setup-` and the id, lower case, every other character a dash, at most 64. */
 export function setupEntryName(id: string): string {
-  const name = `setup-${id}`
-    .replace(/[^A-Za-z0-9]/g, "-")
-    .toLowerCase()
-    .slice(0, 64);
-  return name.replace(/-+$/, "");
+  const name = `setup-${id}`.replace(NON_ALNUM_RE, "-").toLowerCase().slice(0, 64);
+  return name.replace(TRAILING_DASH_RE, "");
 }
 
 /** The settings, library and look items as the checklist draws them. */
@@ -165,19 +184,40 @@ export function checklistGroups(input: ChecklistInput): ChecklistGroup[] {
     locked: input.locked(row.key),
   });
   const entries = input.library?.entries ?? [];
-  const byName = new Map(entries.map((entry) => [entry.name, entry] as const));
-  const lookEntries = new Set(input.looks.map((look) => setupEntryName(look.id)));
-  const said = new Map((input.standup?.lines ?? []).map((line) => [line.name, line] as const));
-  const kept = entries.filter((entry) => !lookEntries.has(entry.name));
-  const code = kept
-    .filter((entry) => entry.code)
-    .map((entry): ChecklistItem => codeItem(entry, said.get(entry.name), input.libraryLocked));
-  const library = kept
-    .filter((entry) => !entry.code)
-    .map((entry): ChecklistItem => libraryItem(entry, input.libraryLocked));
-  const looks = input.looks.map((look): ChecklistItem => {
-    const entry = byName.get(setupEntryName(look.id));
-    return {
+  const byName = new Map<string, LibraryEntry>();
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    byName.set(entry.name, entry);
+  }
+  const lookNames: string[] = [];
+  const lookEntries = new Set<string>();
+  for (let i = 0; i < input.looks.length; i += 1) {
+    const name = setupEntryName(input.looks[i]!.id);
+    lookNames.push(name);
+    lookEntries.add(name);
+  }
+  const standupLines = input.standup?.lines;
+  let said: Map<string, StandupLine> | undefined;
+  if (standupLines && standupLines.length > 0) {
+    said = new Map();
+    for (let i = 0; i < standupLines.length; i += 1) {
+      const line = standupLines[i]!;
+      said.set(line.name, line);
+    }
+  }
+  const code: ChecklistItem[] = [];
+  const library: ChecklistItem[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (lookEntries.has(entry.name)) continue;
+    if (entry.code) code.push(codeItem(entry, said?.get(entry.name), input.libraryLocked));
+    else library.push(libraryItem(entry, input.libraryLocked));
+  }
+  const looks = sidebarLookItems(input);
+  for (let i = 0; i < input.looks.length; i += 1) {
+    const look = input.looks[i]!;
+    const entry = byName.get(lookNames[i]!);
+    looks.push({
       id: `look:${look.id}`,
       group: "looks",
       title: look.name,
@@ -187,17 +227,28 @@ export function checklistGroups(input: ChecklistInput): ChecklistGroup[] {
       on: entry?.on === true,
       locked: entry ? input.libraryLocked : null,
       installs: entry === undefined,
-    };
-  });
-  const items: Record<ChecklistGroupId, ChecklistItem[]> = {
-    code,
-    experiments: input.rows.experiments.map((row) => setting("experiments", row)),
-    labs: input.rows.labs.map((row) => setting("labs", row)),
-    library,
-    looks: [...sidebarLookItems(input), ...looks],
-    all: input.rows.all.map((row) => setting("all", row)),
-  };
-  return CHECKLIST_GROUPS.map((id) => counted(id, items[id]));
+    });
+  }
+  const experiments: ChecklistItem[] = [];
+  for (let i = 0; i < input.rows.experiments.length; i += 1) {
+    experiments.push(setting("experiments", input.rows.experiments[i]!));
+  }
+  const labs: ChecklistItem[] = [];
+  for (let i = 0; i < input.rows.labs.length; i += 1) {
+    labs.push(setting("labs", input.rows.labs[i]!));
+  }
+  const all: ChecklistItem[] = [];
+  for (let i = 0; i < input.rows.all.length; i += 1) {
+    all.push(setting("all", input.rows.all[i]!));
+  }
+  return [
+    counted("code", code),
+    counted("experiments", experiments),
+    counted("labs", labs),
+    counted("library", library),
+    counted("looks", looks),
+    counted("all", all),
+  ];
 }
 
 /** The sidebar looks as switches ("Sidebar Look: Rex"), in the schema's choice order. The default
@@ -207,18 +258,26 @@ function sidebarLookItems(input: ChecklistInput): ChecklistItem[] {
   if (!row?.choices) return [];
   const current = input.value(row.key) ?? row.default;
   const locked = input.locked(row.key);
-  return row.choices
-    .filter((choice) => choice.value !== row.default)
-    .map((choice) => ({
+  const rowTitle = text(row.title);
+  const rowDetail = text(row.help);
+  const rowHelp = shortLine(text(row.summary) || rowDetail);
+  const rowKeywords = row.keywords.join(" ");
+  const out: ChecklistItem[] = [];
+  for (let i = 0; i < row.choices.length; i += 1) {
+    const choice = row.choices[i]!;
+    if (choice.value === row.default) continue;
+    out.push({
       id: sidebarLookItemId(choice.value),
       group: "looks",
-      title: `${text(row.title)}: ${text(choice.title)}`,
-      help: shortLine(text(row.summary) || text(row.help)),
-      detail: text(row.help),
-      terms: `${row.key} ${choice.value} ${row.keywords.join(" ")}`,
+      title: `${rowTitle}: ${text(choice.title)}`,
+      help: rowHelp,
+      detail: rowDetail,
+      terms: `${row.key} ${choice.value} ${rowKeywords}`,
       on: current === choice.value,
       locked,
-    }));
+    });
+  }
+  return out;
 }
 
 function libraryItem(entry: LibraryEntry, locked: string | null): ChecklistItem {
@@ -254,33 +313,71 @@ function codeItem(entry: LibraryEntry, line: StandupLine | undefined, locked: st
 }
 
 function counted(id: ChecklistGroupId, items: ChecklistItem[]): ChecklistGroup {
-  return { id, items, on: items.filter((item) => item.on).length, total: items.length };
+  let on = 0;
+  for (let i = 0; i < items.length; i += 1) {
+    if (items[i]!.on) on += 1;
+  }
+  return { id, items, on, total: items.length };
+}
+
+function queryWords(query: string): string[] {
+  const trimmed = query.trim();
+  if (trimmed === "") return [];
+  return trimmed.toLowerCase().split(WHITESPACE_SPLIT_RE);
+}
+
+function matchesWords(item: ChecklistItem, words: readonly string[]): boolean {
+  const title = item.title.toLowerCase();
+  let help: string | undefined;
+  let detail: string | undefined;
+  let terms: string | undefined;
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i]!;
+    if (title.includes(word)) continue;
+    if (help === undefined) help = item.help.toLowerCase();
+    if (help.includes(word)) continue;
+    if (detail === undefined) detail = item.detail.toLowerCase();
+    if (detail.includes(word)) continue;
+    if (terms === undefined) terms = item.terms.toLowerCase();
+    if (terms.includes(word)) continue;
+    return false;
+  }
+  return true;
 }
 
 /** The search: every word must be in the title, the line, the detail or the terms (any case). */
 export function matches(item: ChecklistItem, query: string): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return true;
-  const haystack = `${item.title} ${item.help} ${item.detail} ${item.terms}`.toLowerCase();
-  return words.every((word) => haystack.includes(word));
+  const words = queryWords(query);
+  return words.length === 0 || matchesWords(item, words);
 }
 
 /** Each group with only the items the search matches; a group left empty by a search is dropped,
  * and with no search an empty group stays (its header says 0 of 0). Counts stay the group's own. */
 export function filterGroups(groups: readonly ChecklistGroup[], query: string): ChecklistGroup[] {
-  if (!query.trim()) return [...groups];
-  return groups.flatMap((group) => {
-    const items = group.items.filter((item) => matches(item, query));
-    return items.length === 0 ? [] : [{ ...group, items }];
-  });
+  const words = queryWords(query);
+  if (words.length === 0) return groups.slice();
+  const out: ChecklistGroup[] = [];
+  for (let g = 0; g < groups.length; g += 1) {
+    const group = groups[g]!;
+    const items: ChecklistItem[] = [];
+    for (let i = 0; i < group.items.length; i += 1) {
+      const item = group.items[i]!;
+      if (matchesWords(item, words)) items.push(item);
+    }
+    if (items.length > 0) out.push({ ...group, items });
+  }
+  return out;
 }
 
 /** Every group's switches on and in all, for the App Store card's line ("3 on · 41 available"). */
 export function totals(groups: readonly ChecklistGroup[]): { on: number; total: number } {
-  return groups.reduce((sum, group) => ({ on: sum.on + group.on, total: sum.total + group.total }), {
-    on: 0,
-    total: 0,
-  });
+  let on = 0;
+  let total = 0;
+  for (let i = 0; i < groups.length; i += 1) {
+    on += groups[i]!.on;
+    total += groups[i]!.total;
+  }
+  return { on, total };
 }
 
 // The verified looks: every examples/looks/NAME and examples/recipes/NAME folder that has a
@@ -299,28 +396,49 @@ export const LOOK_FOLDERS = ["looks/", "recipes/"] as const;
 
 /** Strips line and block comments outside strings, and trailing commas (cmux-setup.json is JSONC). */
 export function stripJsonComments(source: string): string {
-  let out = "";
+  const hasSlash = source.includes("//") || source.includes("/*");
+  if (!hasSlash) return source.includes(",") ? source.replace(TRAILING_COMMA_RE, "$1") : source;
+  const len = source.length;
+  const parts: string[] = [];
+  let chunkStart = 0;
   let inString = false;
-  for (let index = 0; index < source.length; index++) {
-    const char = source[index]!;
-    const next = source[index + 1];
+  for (let index = 0; index < len; index += 1) {
+    const code = source.charCodeAt(index);
     if (inString) {
-      out += char;
-      if (char === "\\") out += source[++index] ?? "";
-      else if (char === '"') inString = false;
-    } else if (char === '"') {
+      if (code === 92 /* \ */) {
+        index += 1;
+      } else if (code === 34 /* " */) {
+        inString = false;
+      }
+    } else if (code === 34 /* " */) {
       inString = true;
-      out += char;
-    } else if (char === "/" && next === "/") {
-      while (index < source.length && source[index] !== "\n") index++;
-      out += "\n";
-    } else if (char === "/" && next === "*") {
-      index += 2;
-      while (index < source.length && !(source[index] === "*" && source[index + 1] === "/")) index++;
-      index++;
-    } else out += char;
+    } else if (code === 47 /* / */ && index + 1 < len) {
+      const next = source.charCodeAt(index + 1);
+      if (next === 47 /* / */) {
+        if (index > chunkStart) parts.push(source.slice(chunkStart, index));
+        const nl = source.indexOf("\n", index + 2);
+        parts.push("\n");
+        if (nl < 0) {
+          chunkStart = len;
+          break;
+        }
+        index = nl;
+        chunkStart = nl + 1;
+      } else if (next === 42 /* * */) {
+        if (index > chunkStart) parts.push(source.slice(chunkStart, index));
+        const close = source.indexOf("*/", index + 2);
+        if (close < 0) {
+          chunkStart = len;
+          break;
+        }
+        index = close + 1;
+        chunkStart = close + 2;
+      }
+    }
   }
-  return out.replace(/,(\s*[}\]])/g, "$1");
+  if (chunkStart < len) parts.push(source.slice(chunkStart));
+  const out = parts.length === 1 ? parts[0]! : parts.join("");
+  return out.includes(",") ? out.replace(TRAILING_COMMA_RE, "$1") : out;
 }
 
 /** The verified looks from each setup's text (by folder under the examples root, `looks/ember`),

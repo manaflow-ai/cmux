@@ -500,7 +500,11 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
         var responder: UIResponder? = other.view
         while let current = responder {
             if let navigation = current as? UINavigationController {
-                return other === navigation.interactivePopGestureRecognizer || other === navigation.interactiveContentPopGestureRecognizer
+                if other === navigation.interactivePopGestureRecognizer { return true }
+                if #available(iOS 26.0, *) {
+                    return other === navigation.interactiveContentPopGestureRecognizer
+                }
+                return false
             }
             responder = current.next
         }

@@ -135,12 +135,27 @@ impl HubCarrier {
                 tracing::debug!("hub carrier: a plain circuit for this dial: {why}");
             }
         }
-        match self.plain_service(daemon, hello, report).await? {
-            Ok(secure) => {
+        if self.capacity.remaining(daemon, lane, Instant::now()).is_some() {
+            return Err(capacity::COOLDOWN_ACTIVE_ERR.into());
+        }
+        match self.plain_service(daemon, hello, report).await {
+            Ok(Ok(secure)) => {
+                self.capacity.record_success(daemon, lane);
                 record_call(lane, false);
                 after_answer(self.carry_plain(secure)).await
             }
-            Err(refusal) => Err(refusal.to_string()),
+            Ok(Err(refusal)) => Err(refusal.to_string()),
+            Err(e) => {
+                if capacity::capacity_refusal(&e) {
+                    self.capacity.record_refusal(
+                        daemon,
+                        lane,
+                        &capacity::CAPACITY_WAITS,
+                        Instant::now(),
+                    );
+                }
+                Err(e)
+            }
         }
     }
 
@@ -223,8 +238,27 @@ impl HubCarrier {
                 }
             }
         }
+        if self.capacity.remaining(daemon, lane, Instant::now()).is_some() {
+            return Err(capacity::COOLDOWN_ACTIVE_ERR.into());
+        }
         crate::gauges::bump(&crate::gauges::links().hub_plain_dials);
-        let (secure, stages) = self.open_circuit(daemon).await?;
+        let (secure, stages) = match self.open_circuit(daemon).await {
+            Ok(opened) => {
+                self.capacity.record_success(daemon, lane);
+                opened
+            }
+            Err(e) => {
+                if capacity::capacity_refusal(&e) {
+                    self.capacity.record_refusal(
+                        daemon,
+                        lane,
+                        &capacity::CAPACITY_WAITS,
+                        Instant::now(),
+                    );
+                }
+                return Err(e);
+            }
+        };
         stages.log(daemon, "plain");
         record_call(lane, false);
         Ok(self.carry_plain(secure))

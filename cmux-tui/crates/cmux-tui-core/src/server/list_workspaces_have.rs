@@ -20,9 +20,8 @@ use crate::tree_wire::row_digest::{self, Held, ROW_DIGEST_CHARS, ROW_DIGEST_FIEL
 use crate::tree_wire::tree_json::RowShape;
 
 /// `have`: the ids of the rows a client holds and their digests, [`ROW_DIGEST_CHARS`] characters
-/// each, in the ids' order.
+/// each, in the ids' order. A field this build does not know is a newer client's, and ignored.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Have {
     pub(crate) ids: Vec<u64>,
     pub(crate) digests: String,
@@ -40,7 +39,9 @@ impl Have {
             .iter()
             .enumerate()
             .map(|(index, id)| {
-                (*id, &self.digests[index * ROW_DIGEST_CHARS..(index + 1) * ROW_DIGEST_CHARS])
+                let at = index * ROW_DIGEST_CHARS;
+                // The length is checked above; an empty digest would read as a changed row.
+                (*id, self.digests.get(at..at + ROW_DIGEST_CHARS).unwrap_or_default())
             })
             .collect())
     }
@@ -85,7 +86,7 @@ pub(crate) fn held_reply(
                 let mut numbers = vec![id];
                 numbers.extend(row_digest::slots(&row));
                 renumbered.push(json!(numbers));
-                renumbered_h.push_str(&now[STABLE_CHARS..]);
+                renumbered_h.push_str(now.get(STABLE_CHARS..).unwrap_or_default());
             }
             Held::Changed => changed.push(row),
         }

@@ -6,7 +6,7 @@
 //! (libwebrtc, capture, the cursor reader, the Secure Enclave signer).
 //!
 //! - `screen_ticket_open|receive|signing_message|outbound`: the hub ticket
-//!   and its signaling frames ([`crate::ticket`]).
+//!   and its signaling frames (`ticket` module, behind the `ticket` feature).
 //! - `screen_focus_tick|damage`: follow mode's focus producer ([`crate::focus`]).
 //! - `screen_demand_report|fit`: viewer demand ([`crate::demand`]).
 //! - `screen_cursor_caps|shape|drawable|prepare|finish`: the cursor shape
@@ -27,6 +27,7 @@ use crate::demand::{self, Quality, ViewerDemand};
 use crate::focus::{FocusGeometry, FocusProducer, FocusSample};
 use crate::geometry::{Rect, Size};
 use crate::quality;
+#[cfg(feature = "ticket")]
 use crate::ticket::{self, Signal, TicketSignaling};
 
 /// The prefix every op of [`respond`] carries.
@@ -62,6 +63,7 @@ fn read<'a, T: Deserialize<'a>>(request: &'a [u8]) -> Result<T, JsonError> {
     serde_json::from_slice(request).map_err(|e| JsonError::Invalid(e.to_string()))
 }
 
+#[cfg(feature = "ticket")]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TicketRequest {
@@ -76,6 +78,7 @@ struct TicketRequest {
 }
 
 /// `{"error": description}` for a ticket refusal, as Swift's error reads.
+#[cfg(feature = "ticket")]
 fn ticket_error(error: ticket::TicketError) -> Value {
     json!({ "error": error.to_string() })
 }
@@ -85,6 +88,14 @@ pub const STREAM_OPERATION_PREFIX: &str = "screen_stream_";
 
 /// One stream op: the request must be a JSON object, the answer is the op's.
 fn stream(operation: &str, op: &str, request: &[u8]) -> Result<Value, JsonError> {
+    if request
+        .iter()
+        .find(|&&b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+        .is_some_and(|&b| b == b'{')
+        && let Some(answer) = crate::stream::ops::call_object_bytes(op, request)
+    {
+        return Ok(answer);
+    }
     let request: Value = read(request)?;
     if !request.is_object() {
         return Err(JsonError::Invalid("the request is not a JSON object".to_owned()));
@@ -103,6 +114,7 @@ pub fn respond(operation: &str, request: &[u8]) -> Result<Value, JsonError> {
     }
     let answer = match operation {
         // The ticket, the socket URL with it, and whether the first hello says the peer is there.
+        #[cfg(feature = "ticket")]
         "screen_ticket_open" => {
             let r: TicketRequest = read(request)?;
             match TicketSignaling::new(&r.jws, &r.signal_url, r.expected_peer_key.as_deref()) {
@@ -116,6 +128,7 @@ pub fn respond(operation: &str, request: &[u8]) -> Result<Value, JsonError> {
             }
         }
         // One socket frame: the signal it carries (null: none), or the refusal that ends the session.
+        #[cfg(feature = "ticket")]
         "screen_ticket_receive" => {
             let r: TicketRequest = read(request)?;
             match TicketSignaling::new(&r.jws, &r.signal_url, None).and_then(|s| s.receive(&r.text))
@@ -125,6 +138,7 @@ pub fn respond(operation: &str, request: &[u8]) -> Result<Value, JsonError> {
             }
         }
         // The bytes this side signs for an offer or answer's fingerprint.
+        #[cfg(feature = "ticket")]
         "screen_ticket_signing_message" => {
             let r: TicketRequest = read(request)?;
             match TicketSignaling::new(&r.jws, &r.signal_url, None)
@@ -135,6 +149,7 @@ pub fn respond(operation: &str, request: &[u8]) -> Result<Value, JsonError> {
             }
         }
         // The text to send for one signal (null: nothing goes).
+        #[cfg(feature = "ticket")]
         "screen_ticket_outbound" => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]
@@ -159,8 +174,8 @@ pub fn respond(operation: &str, request: &[u8]) -> Result<Value, JsonError> {
             let r: Request = read(request)?;
             let mut producer = r.producer.unwrap_or_default();
             match producer.tick(&r.sample, r.now_us) {
-                Some(tick) => {
-                    let messages = tick.messages.clone();
+                Some(mut tick) => {
+                    let messages = std::mem::take(&mut tick.messages);
                     let mut failed = producer.clone();
                     failed.failed();
                     producer.commit(tick);

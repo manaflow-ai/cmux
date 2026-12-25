@@ -178,7 +178,7 @@ public final class AppsClient {
         do throws(AppsTransportError) {
             let record = try await transport.set(app: intent.app, change: intent.change, origin: intent.origin, idempotencyKey: intent.id)
             projection.confirm(intent.id, record: record)
-            rejections[intent.app] = nil
+            if rejections[intent.app] != nil { rejections[intent.app] = nil }
         } catch where error.connectionLost {
             // Sent, then the connection dropped: nothing queues. The intent
             // leaves; the next connection lists again and shows whatever the

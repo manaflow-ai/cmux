@@ -54,9 +54,88 @@ pub fn var(key: &str) -> Option<String> {
 fn var_in(key: &str, process: impl Fn(&str) -> Option<String>) -> Option<String> {
     match ENV.try_with(|env| env.get(key).cloned()) {
         Ok(Some(value)) => Some(value),
-        Ok(None) if crate::config::CHIEF_TOOL_SCOPE_ENV.contains(&key) => None,
+        Ok(None)
+            if crate::config::CHIEF_TOOL_SCOPE_ENV.contains(&key)
+                || matches!(key, "CMUX_CHIEF_OWNER_SOCKET" | "CMUX_CHIEF_HOME") =>
+        {
+            None
+        }
+        Ok(None)
+            if ENV.with(|env| env.contains_key("CMUX_CHIEF_OWNER_SOCKET"))
+                && (crate::config::chief_builtins::ROUTE_KEYS.contains(&key)
+                    || crate::config::chief_builtins::cloud::LAUNCHER_KEYS.contains(&key)) =>
+        {
+            None
+        }
         _ => process(key),
     }
+}
+
+/// Gateway tools run in the daemon and their CLI children inherit its
+/// environment. Remove launcher credentials before applying a request's
+/// own bindings, including the owner's current build space.
+fn child_env() -> (Vec<&'static str>, Vec<(String, String)>) {
+    use crate::config::chief_builtins::{ROUTE_KEYS, cloud};
+    let mut set = scoped();
+    let mut remove = Vec::new();
+    if var("CMUX_CHIEF_OWNER_SOCKET").is_some_and(|v| !v.trim().is_empty()) {
+        remove.extend_from_slice(cloud::LAUNCHER_KEYS);
+        set.retain(|(key, _)| !cloud::LAUNCHER_KEYS.contains(&key.as_str()));
+        if ENV.try_with(|_| ()).is_ok() {
+            remove.extend_from_slice(ROUTE_KEYS);
+        }
+        match cloud::App::from_env(var) {
+            Some(owner) => {
+                if let Some(space) = owner.child_space() {
+                    set.push((cmux_build_space::ENV.into(), space));
+                }
+            }
+            None => set.push((cmux_build_space::ENV.into(), "unavailable".into())),
+        }
+    } else if ENV.try_with(|_| ()).is_ok() {
+        remove.extend(["CMUX_CHIEF_OWNER_SOCKET", "CMUX_CHIEF_HOME"]);
+    }
+    (remove, set)
+}
+
+pub(crate) fn child(command: &mut tokio::process::Command) {
+    let (remove, set) = child_env();
+    for key in remove {
+        command.env_remove(key);
+    }
+    command.envs(set);
+}
+
+pub(crate) fn bounded_child(command: &mut cmux_process::Command) {
+    let (remove, set) = child_env();
+    for key in remove {
+        command.env_remove(key);
+    }
+    command.envs(set);
+}
+
+/// Explicit app selection is honored by older cmux CLIs as well.
+/// A Chief tool call must never pick the build that launched acpmux.
+pub(crate) fn chief_app_args() -> impl Iterator<Item = String> {
+    var("CMUX_CHIEF_OWNER_SOCKET")
+        .filter(|v| !v.is_empty())
+        .and_then(|_| var("CMUX_SOCKET_PATH").filter(|v| !v.is_empty()))
+        .map(|control| ["--app-socket".to_owned(), control])
+        .into_iter()
+        .flatten()
+}
+
+/// Before accepting a move, the CLI must know how to pin both its
+/// first mint and its later refreshes. An older bundled CLI refuses the
+/// unknown option instead of using the account of the launching app.
+pub(crate) fn chief_move_args(words: &[String]) -> Vec<String> {
+    let mut args: Vec<_> = chief_app_args().collect();
+    let pinned = !args.is_empty();
+    args.extend_from_slice(words);
+    if pinned {
+        args.push("--require-app-socket".into());
+    }
+    args
 }
 
 /// The [`scope`]'s env, empty outside one: what a child this request starts must carry, since

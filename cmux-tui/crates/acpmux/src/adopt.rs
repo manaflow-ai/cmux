@@ -138,13 +138,15 @@ pub fn parse_cwd_map(text: &str) -> Option<(PathBuf, PathBuf)> {
 /// Where the harnesses keep their sessions: `CLAUDE_CONFIG_DIR` (else
 /// `~/.claude`) and `CODEX_HOME` (else `~/.codex`), from the daemon's
 /// environment, else the imported login shell environment. Antigravity's
-/// CLI has one store per person (`~/.gemini/antigravity-cli`) and no variable
-/// that moves it.
+/// CLI uses `~/.gemini/antigravity-cli` (or `$GEMINI_HOME/antigravity-cli`
+/// when pinned by a profile's spawn env), while Antigravity Desktop stores
+/// its conversations read-only under `~/.gemini/antigravity`.
 #[derive(Debug, Clone)]
 pub struct HarnessHomes {
     pub claude: PathBuf,
     pub codex: PathBuf,
     pub antigravity: PathBuf,
+    pub antigravity_desktop: PathBuf,
 }
 
 impl HarnessHomes {
@@ -157,6 +159,7 @@ impl HarnessHomes {
             claude: dir("CLAUDE_CONFIG_DIR", ".claude"),
             codex: dir("CODEX_HOME", ".codex"),
             antigravity: home.join(ANTIGRAVITY_STORE),
+            antigravity_desktop: home.join(ANTIGRAVITY_DESKTOP_STORE),
         }
     }
 
@@ -170,9 +173,9 @@ impl HarnessHomes {
         }
     }
 
-    /// These homes with the `CLAUDE_CONFIG_DIR` / `CODEX_HOME` of spawn env
-    /// layers on top, later layers winning: the store a profile's harness
-    /// really uses. A value that is not an absolute path (a `${...}`
+    /// These homes with the `CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `GEMINI_HOME`
+    /// of spawn env layers on top, later layers winning: the store a profile's
+    /// harness really uses. A value that is not an absolute path (a `${...}`
     /// template, a relative path) is skipped.
     pub fn with_env(&self, layers: &[&std::collections::BTreeMap<String, String>]) -> Self {
         let mut out = self.clone();
@@ -189,13 +192,18 @@ impl HarnessHomes {
             if let Some(codex) = path("CODEX_HOME") {
                 out.codex = codex;
             }
+            if let Some(gemini_home) = path("GEMINI_HOME") {
+                out.antigravity = gemini_home.join("antigravity-cli");
+            }
         }
         out
     }
 }
 
-/// Antigravity's store under the person's home folder (`conversations/<id>.db`).
+/// Antigravity CLI's store under the person's home folder (`conversations/<id>.db`).
 const ANTIGRAVITY_STORE: &str = ".gemini/antigravity-cli";
+/// Antigravity Desktop's store under the person's home folder (`conversations/<id>.db`).
+const ANTIGRAVITY_DESKTOP_STORE: &str = ".gemini/antigravity";
 
 /// Whether acpmux can find `family`'s own sessions in a store, so one adopts by its id
 /// (`find`): the families whose chat an adopt may open.
@@ -240,32 +248,39 @@ pub fn find(family: &str, id: &str, homes: &HarnessHomes) -> Result<Adoptable, S
         "antigravity" => vec![homes.antigravity.clone()],
         other => return Err(format!("adopt is not supported for {other} sessions")),
     };
-    stores
-        .iter()
-        .find_map(|store| find_in(family, id, store))
-        .ok_or_else(|| format!("no {family} session {id}"))
+    for store in &stores {
+        if let Some(found) = find_in_checked(family, id, store)? {
+            return Ok(found);
+        }
+    }
+    Err(format!("no {family} session {id}"))
 }
 
-/// `id` in the one store `store` of `family`.
-fn find_in(family: &str, id: &str, store: &Path) -> Option<Adoptable> {
+/// `id` in the one store `store` of `family`, propagating safety refusals (e.g. symlinks).
+fn find_in_checked(family: &str, id: &str, store: &Path) -> Result<Option<Adoptable>, String> {
     let file = match family {
-        "claude" => find_claude(store, id)?,
-        "codex" => find_codex(store, id)?,
+        "claude" => match find_claude(store, id) {
+            Some(file) => file,
+            None => return Ok(None),
+        },
+        "codex" => match find_codex(store, id) {
+            Some(file) => file,
+            None => return Ok(None),
+        },
         "opencode" => {
             // One DB holds every OpenCode chat; it records the folder in the session row.
-            let (db, cwd) = cmux_chat_index::find_opencode_session(store, id)?;
-            return Some(Adoptable { file: db, cwd: cwd.map(PathBuf::from) });
+            return Ok(cmux_chat_index::find_opencode_session(store, id)
+                .map(|(db, cwd)| Adoptable { file: db, cwd: cwd.map(PathBuf::from) }));
         }
         "antigravity" => {
-            // One file per conversation. It records no folder acpmux reads: the chat opens in
-            // the folder the adopt names (the terminal's).
-            let db = store.join("conversations").join(format!("{id}.db"));
-            return db.is_file().then_some(Adoptable { file: db, cwd: None });
+            // One file per conversation. Refuses symlinked directories or databases.
+            return Ok(crate::adopt_antigravity::find_conversation_db(store, id)?
+                .map(|db| Adoptable { file: db, cwd: None }));
         }
-        _ => return None,
+        _ => return Ok(None),
     };
     let cwd = recorded_cwd(family, &file);
-    Some(Adoptable { file, cwd })
+    Ok(Some(Adoptable { file, cwd }))
 }
 
 /// OpenCode's data dirs, as the chat index finds them (`$XDG_DATA_HOME/opencode`, then the
@@ -284,23 +299,36 @@ fn opencode_stores() -> Vec<PathBuf> {
 }
 
 /// `find` in `homes`, else in one of `others`: the stores acpmux's own chat
-/// index holds the chat in (cx-vx54), never a path from a request. The
-/// second value names the other store the session was found in.
+/// index holds the chat in (cx-vx54), never a path from a request. For
+/// Antigravity, also checks `homes.antigravity_desktop` so Desktop conversations
+/// can be cloned into the CLI store on adopt. The second value names the other
+/// store the session was found in.
 pub fn find_any(
     family: &str,
     id: &str,
     homes: &HarnessHomes,
     others: &[PathBuf],
 ) -> Result<(Adoptable, Option<PathBuf>), String> {
-    match find(family, id, homes) {
-        Ok(found) => Ok((found, None)),
-        // `find` refused an id that is not bare before it named a file; so do the others.
-        Err(error) if !is_bare_id(id) => Err(error),
-        Err(error) => others
-            .iter()
-            .find_map(|store| find_in(family, id, store).map(|found| (found, Some(store.clone()))))
-            .ok_or(error),
+    if !is_bare_id(id) {
+        return Err(format!("agentSessionId {id:?} is not a session id"));
     }
+    let missing = format!("no {family} session {id}");
+    match find(family, id, homes) {
+        Ok(found) => return Ok((found, None)),
+        // Propagate unsupported family or safety refusals immediately.
+        Err(error) if error != missing => return Err(error),
+        Err(_) => {}
+    }
+    let mut fallbacks: Vec<&Path> = others.iter().map(PathBuf::as_path).collect();
+    if family == "antigravity" && !fallbacks.contains(&homes.antigravity_desktop.as_path()) {
+        fallbacks.push(homes.antigravity_desktop.as_path());
+    }
+    for store in fallbacks {
+        if let Some(found) = find_in_checked(family, id, store)? {
+            return Ok((found, Some(store.to_path_buf())));
+        }
+    }
+    Err(missing)
 }
 
 /// Whether the Claude store at `root` (a CLAUDE_CONFIG_DIR) has session `id`.

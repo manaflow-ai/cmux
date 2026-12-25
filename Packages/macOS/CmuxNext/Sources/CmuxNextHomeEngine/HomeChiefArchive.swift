@@ -123,7 +123,7 @@ public final class HomeChiefArchive {
     }
 
     private func set(_ id: String, hidden on: Bool) {
-        if on { hidden.insert(id) } else { hidden.remove(id) }
+        if on { if !hidden.contains(id) { hidden.insert(id) } } else if hidden.contains(id) { hidden.remove(id) }
         store.save(hidden)
     }
 

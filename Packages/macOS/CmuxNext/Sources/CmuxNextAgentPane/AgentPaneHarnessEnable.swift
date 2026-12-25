@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What the native "Enable harness" sheet shows for a folder harness profile
 /// (BRING-YOUR-OWN-HARNESS H4): acpmux's own prompt (`_acpmux/harness_enable {folder, id}` over

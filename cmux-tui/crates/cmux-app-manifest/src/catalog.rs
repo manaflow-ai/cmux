@@ -69,7 +69,7 @@ pub fn validate_catalog(manifest: &Value, catalog: &Value) -> Vec<Issue> {
                 format!("owner must be {owner}"),
             ));
         }
-        if !name.starts_with(&format!("{family}.")) {
+        if !name.strip_prefix(family).is_some_and(|rest| rest.starts_with('.')) {
             out.push(Issue::error(
                 format!("{at}/name"),
                 "catalog.family",

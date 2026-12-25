@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Who is offered the debug-only actions (`ActionDescriptor.isDebugOnly`).
 ///

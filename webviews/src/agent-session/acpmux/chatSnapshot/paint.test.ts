@@ -3,7 +3,7 @@
 // at cmux#43281: "same-appearance copies can retain stale root look attributes").
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { isHostLookAttribute, layerHostTheme, smoothingRule } from "./paint";
+import { adjustRailForHeight, isHostLookAttribute, layerHostTheme, smoothingRule } from "./paint";
 import { SNAPSHOT_HTML_TAG } from "./shared";
 
 function elements(standAttributes: Record<string, string>, rootAttributes: Record<string, string>) {
@@ -91,4 +91,74 @@ test("the copy's shadow tree draws text with the live page's font smoothing", ()
   expect(selectors.some((selector) => !selector.includes("::") && row.matches(selector))).toBe(true);
   expect(rule).toContain("{-webkit-font-smoothing:subpixel-antialiased!important}");
   expect(smoothingRule("antialiased", "antialiased")).toContain('[data-cmux-font-smoothing="antialiased"]');
+});
+
+test("adjustRailForHeight recenters a centered rail when the relaunch viewport height changes", () => {
+  const doc = new JSDOM(
+    `<!doctype html><body>
+      <div class="acpmux-scroll">
+        <div class="acpmux-minimap">
+          <span class="acpmux-minimap__strip" style="top: 146px; height: 480px;"></span>
+          <nav class="acpmux-minimap__rail" style="top: 146px; height: 480px;"></nav>
+        </div>
+      </div>
+      <div class="acpmux-dock"></div>
+    </body>`,
+  ).window.document;
+  const scroller = doc.querySelector<HTMLElement>(".acpmux-scroll")!;
+  const dock = doc.querySelector<HTMLElement>(".acpmux-dock")!;
+  const rail = doc.querySelector<HTMLElement>(".acpmux-minimap__rail")!;
+  const strip = doc.querySelector<HTMLElement>(".acpmux-minimap__strip")!;
+  // Snapshot captured at 800 px (header 28 px -> scroller 772 px, centered top = round((772 - 480) / 2) = 146 px).
+  // Relaunched 28 px shorter at 772 px (scroller 744 px -> centered top = round((744 - 480) / 2) = 132 px).
+  Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 744 });
+  dock.getBoundingClientRect = () => ({
+    top: 684,
+    bottom: 772,
+    left: 0,
+    right: 800,
+    width: 800,
+    height: 88,
+    x: 0,
+    y: 684,
+    toJSON: () => ({}),
+  });
+
+  adjustRailForHeight(doc.body, 800, 772);
+  expect(rail.style.top).toBe("132px");
+  expect(rail.style.height).toBe("480px");
+  expect(strip.style.top).toBe("132px");
+  expect(strip.style.height).toBe("480px");
+});
+
+test("adjustRailForHeight leaves non-centered rails untouched", () => {
+  const doc = new JSDOM(
+    `<!doctype html><body>
+      <div class="acpmux-scroll">
+        <div class="acpmux-minimap">
+          <nav class="acpmux-minimap__rail" style="top: 28px; height: 200px;"></nav>
+        </div>
+      </div>
+      <div class="acpmux-dock"></div>
+    </body>`,
+  ).window.document;
+  const scroller = doc.querySelector<HTMLElement>(".acpmux-scroll")!;
+  const dock = doc.querySelector<HTMLElement>(".acpmux-dock")!;
+  const rail = doc.querySelector<HTMLElement>(".acpmux-minimap__rail")!;
+  Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 744 });
+  dock.getBoundingClientRect = () => ({
+    top: 684,
+    bottom: 772,
+    left: 0,
+    right: 800,
+    width: 800,
+    height: 88,
+    x: 0,
+    y: 684,
+    toJSON: () => ({}),
+  });
+
+  adjustRailForHeight(doc.body, 800, 772);
+  expect(rail.style.top).toBe("28px");
+  expect(rail.style.height).toBe("200px");
 });

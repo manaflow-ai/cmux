@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 import Foundation
 
 /// `file.open` (`cmux open <file>...`, cx-bmie): opens each file through the

@@ -1,6 +1,7 @@
 public import AppKit
 public import CmuxNextDesign
 public import CmuxNextDesignTokens
+import QuartzCore
 
 /// The bar over a New Tab page (cx-e2aa, Lawrence 2026-10-09: "we should show the omnibar in new
 /// tab page"). The App gives the pane its omnibar row once (`view.topBar.set`): the browser's own
@@ -36,7 +37,6 @@ public import CmuxNextDesignTokens
         self.height = height
         reservedHeight = nil
         if let bar, bar.superview !== pane { pane.addSubview(bar) }
-        pane.model.onNewTabChange = { [weak self] in self?.update() }
         update()
     }
 
@@ -54,7 +54,7 @@ public import CmuxNextDesignTokens
     }
 
     /// The page draws its New Tab view: it is a New Tab page, and no start took the view for a chat that has no session yet.
-    private var drawsNewTab: Bool { pane.map { $0.model.newTab != nil && !$0.model.newTabViewLeft } ?? false }
+    var drawsNewTab: Bool { pane.map { $0.model.newTab != nil && !$0.model.newTabViewLeft } ?? false }
 
     /// Whether the bar shows now: there is one and the page draws its New Tab view.
     var shows: Bool { view != nil && drawsNewTab }
@@ -120,20 +120,49 @@ public import CmuxNextDesignTokens
         if bar.frame != frame { bar.frame = frame }
     }
 
+    /// Transitions chrome, surface theme, and pane/tab-row layout in one disabled-actions transaction
+    /// as soon as the page leaves or returns to its New Tab surface, avoiding a delayed background/theme
+    /// flash when `session/new` later clears `model.newTab`.
+    func handleNewTabChange() {
+        guard let pane else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let changedTopBar = update()
+        pane.applyTheme()
+        if changedTopBar {
+            pane.needsLayout = true
+            pane.superview?.superview?.needsLayout = true
+            if let host = pane.superview?.superview {
+                host.layoutSubtreeIfNeeded()
+            } else {
+                pane.layoutSubtreeIfNeeded()
+            }
+        }
+    }
+
     /// The page became a New Tab page or a chat: the bar shows or leaves, and a bar that leaves
     /// with the keyboard gives it to the page. The pane's tab row learns the row came or went.
-    func update() {
-        guard let pane, view != nil else { return }
+    /// Returns true when the top bar's visibility or reserved inset changed and needs layout.
+    @discardableResult
+    func update() -> Bool {
+        guard let pane else { return false }
+        guard let bar = view else {
+            guard reservedHeight != nil else { return false }
+            pane.needsLayout = true
+            pane.superview?.superview?.needsLayout = true
+            return true
+        }
+        let wasHidden = bar.isHidden
         if !shows {
-            let hadFocus = view.flatMap { bar in
-                (pane.window?.firstResponder as? NSView)?.isDescendant(of: bar)
-            } == true
-            if view?.isHidden == false || hadFocus { onHideBar?(!hadFocus) }
+            let hadFocus = (pane.window?.firstResponder as? NSView)?.isDescendant(of: bar) == true
+            if !wasHidden || hadFocus { onHideBar?(!hadFocus) }
             if hadFocus { pane.focusChat() }
         }
         place()
         pane.needsLayout = true
         pane.superview?.superview?.needsLayout = true // the pane's tab row divider follows `showsToolbarRow`
+        return wasHidden != bar.isHidden
     }
 }
 

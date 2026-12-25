@@ -163,6 +163,8 @@ export type EarlyWire = {
   inbox: EarlyEvent[];
   /// The chat the early attach is of (its `_acpmux/event` records ride the attach).
   session?: string;
+  /// Whether the early `initialize` reply advertised `settled-attach-v1`, once answered.
+  settledCapable?: boolean;
   taken?: boolean;
   /// The bundle's socket read `inbox` (earlyWire.ts `takeInbox`): later pushes are that socket's.
   inboxTaken?: boolean;
@@ -215,6 +217,7 @@ function startWire(connection: number, ready: Record<string, unknown>, now: () =
         // A failed handshake sends nothing more: the bundle's own handles it.
         if (!reply.result) return;
         const capabilities = Array.isArray(meta?.capabilities) ? meta.capabilities.map(String) : [];
+        wire.settledCapable = capabilities.includes(SETTLED_ATTACH_CAPABILITY);
         const requests: { method: string; params: Record<string, unknown> }[] = [];
         // An acpmux with the row store's hold asks the app's switch before its attach (direct.ts
         // `sendAttachAfterSwitch`), whose answer picks the hold or the plain page: neither is known

@@ -43,7 +43,11 @@ public final class BrowserFolderAccess {
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = false
         panel.identifier = nil
-        panel.setAccessibilityIdentifier("cmux.browserImport.folderAccess")
+        // macOS can keep the window's own "open-panel" identifier even after
+        // setAccessibilityIdentifier. Keep the same stable target on its content.
+        let identifier = "cmux.browserImport.folderAccess"
+        panel.setAccessibilityIdentifier(identifier)
+        panel.contentView?.setAccessibilityIdentifier(identifier)
         panel.directoryURL = URL(fileURLWithPath: folder.path, isDirectory: true)
         panel.prompt = OnboardingStrings.accessPanelPrompt
         panel.message = OnboardingStrings.accessPanelMessage(browser.displayName)

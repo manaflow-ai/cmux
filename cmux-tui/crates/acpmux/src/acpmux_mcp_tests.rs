@@ -1365,43 +1365,38 @@ fn an_allowlist_keeps_only_the_acpmux_tools_it_names() {
     assert!(names(&allowed(all, Some("render,agents_wait"))).is_empty());
 }
 
-/// Every chat's `acpmux` server lists `github_status` and tells the agent when to call it, and a
-/// Chief turn's allowlist (which does not name it) leaves it out like any other tool.
+/// Every chat's `acpmux` server lists `github_status` without injecting a behavioral steer into
+/// server instructions; a Chief turn's allowlist leaves it out like any other tool.
 #[test]
 fn github_status_is_listed_with_its_instruction() {
     let all = tools_with_artifacts(false);
     assert!(crate::mcp_hint::names(&all).any(|n| n == crate::github_status::TOOL));
-    let text = instructions(&all).unwrap();
-    assert!(text.contains("call github_status"), "{text}");
-    assert!(text.contains("bg_start"), "{text}");
-    assert!(text.contains("as one batch of independent tool calls"), "{text}");
+    assert!(instructions(&all).is_none());
     let scoped = allowed(all.clone(), Some("acpmux_github_status"));
     assert_eq!(crate::mcp_hint::names(&scoped).collect::<Vec<_>>(), ["github_status"]);
-    assert_eq!(instructions(&scoped).unwrap(), crate::github_status::STEER);
+    assert!(instructions(&scoped).is_none());
     let chief = allowed(all, Some(crate::agent_tools::CHIEF_TURN_TOOLS));
     assert!(!crate::mcp_hint::names(&chief).any(|n| n == crate::github_status::TOOL));
 }
 
-/// Every chat's `acpmux` server lists `wrap_up` and tells the agent when to end a turn with it; a Chief
-/// turn's allowlist leaves it out like any other tool.
+/// Every chat's `acpmux` server lists `wrap_up` without injecting a behavioral steer into
+/// server instructions; a Chief turn's allowlist leaves it out like any other tool.
 #[test]
 fn wrap_up_is_listed_with_its_instruction() {
     let all = tools_with_artifacts(false);
     assert!(crate::mcp_hint::names(&all).any(|n| n == "wrap_up"));
-    let text = instructions(&all).unwrap();
-    assert!(text.contains("wrap_up as your last step only when a decision waits"), "{text}");
+    assert!(instructions(&all).is_none());
     let chief = allowed(all, Some(crate::agent_tools::CHIEF_TURN_TOOLS));
     assert!(!crate::mcp_hint::names(&chief).any(|n| n == "wrap_up"));
 }
 
-/// Every chat's `acpmux` server lists `who_else` and tells the agent to call it instead of git
-/// archaeology; its params name the chat's session, and `since` reads as a duration.
+/// Every chat's `acpmux` server lists `who_else` without injecting a behavioral steer into
+/// server instructions; its params name the chat's session, and `since` reads as a duration.
 #[test]
 fn who_else_is_listed_with_its_instruction_and_names_the_chat() {
     let all = tools_with_artifacts(false);
     assert!(crate::mcp_hint::names(&all).any(|n| n == "who_else"));
-    let text = instructions(&all).unwrap();
-    assert!(text.contains("call who_else"), "{text}");
+    assert!(instructions(&all).is_none());
     let p = who_else::params("s1", &json!({"files": ["a.rs", " "], "since": "2h"})).unwrap();
     assert_eq!(p, json!({"sessionId": "s1", "files": ["a.rs"], "sinceMs": 7_200_000}));
     assert!(who_else::params("s1", &json!({"files": "a.rs"})).is_err());
@@ -1428,8 +1423,7 @@ fn goal_tools_are_listed_with_their_instruction() {
     for name in ["goal_set", "goal_update", "goal_get"] {
         assert!(crate::mcp_hint::names(&all).any(|n| n == name), "{name}");
     }
-    let text = instructions(&all).unwrap_or_default();
-    assert!(text.contains("call goal_set with the objective and a checkable done-when"), "{text}");
+    assert!(instructions(&all).is_none());
 }
 
 /// `chat_history` is listed with its bounds stated, says when to use it, and builds one request
@@ -1443,7 +1437,7 @@ fn chat_history_is_listed_with_its_bounds_and_builds_its_request() {
     for bound in ["200 turns", "32 KiB", "64 KiB", "600 bytes", "first 160 bytes"] {
         assert!(described.contains(bound), "{bound}: {described}");
     }
-    assert!(instructions(&all).unwrap_or_default().contains("call chat_history with a range"));
+    assert!(instructions(&all).is_none());
     let range = "s@3-9";
     assert_eq!(
         super::history::request("s", &json!({"range": range, "limit": null})).unwrap(),
@@ -1462,8 +1456,7 @@ fn chat_history_is_listed_with_its_bounds_and_builds_its_request() {
 #[test]
 fn watch_tools_are_listed_and_build_the_cli_requests() {
     let all = tools_with_artifacts(false);
-    let text = instructions(&all).unwrap_or_default();
-    assert!(text.contains("call watch_add once"), "{text}");
+    assert!(instructions(&all).is_none());
     assert_eq!(
         watch::request("watch_add", &json!({"sessions": ["w"], "match": "BLOCKER"})).unwrap(),
         (method::MUX_WATCH_ADD, json!({"sessions": ["w"], "once": true, "match": "BLOCKER"}))
@@ -1480,8 +1473,7 @@ fn watch_tools_are_listed_and_build_the_cli_requests() {
 /// (the tool descriptions carry the details): 2,842 bytes before the 2026-11-21 cut, 1,398 after.
 #[test]
 fn instructions_stay_short() {
-    let text = instructions(&tools_with_artifacts(false)).unwrap();
-    assert!(text.len() <= 1_600, "{} bytes: {text}", text.len());
+    assert!(instructions(&tools_with_artifacts(false)).is_none());
     assert!(crate::offer_mcp::INSTRUCTIONS.len() <= 300);
     assert!(crate::subsession_mcp::instructions().len() <= 1_100);
     assert!(crate::computer_use::tools::INSTRUCTIONS.len() <= 900);

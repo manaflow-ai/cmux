@@ -3,22 +3,25 @@ name: Swift packages on Linux
 # Every SwiftPM package that builds on Linux, in the swift.org toolchain container (the ECR Public
 # mirror of the Docker official image); the Mac jobs keep what needs Apple frameworks. Two kinds of group:
 #
-# - `listed`: the receipt behind scripts/ci/swift-linux-packages.txt. Every listed package's test
-#   targets run through the same `package-test-lane.sh suite` a fleet step sends to Linux (the fleet
-#   controller routes only the listed packages' suites there; every other package keeps the Mac path).
-#   A package joins the list only with a green run of this group, so a listed package that stops
-#   building on Linux turns it red. tests/test_swift_linux_packages.py keeps the list, the manifests
-#   and this workflow in step.
+# - `listed`: the receipt behind scripts/ci/swift-linux-packages.txt, sharded into 3 balanced matrix
+#   legs (`listed-1..3`, round-robin over the list). Every listed package's test targets run through
+#   the same `package-test-lane.sh suite` a fleet step sends to Linux (the fleet controller routes
+#   only the listed packages' suites there; every other package keeps the Mac path). A package joins
+#   the list only with a green run of this group, so a listed package that stops building on Linux
+#   turns it red. tests/test_swift_linux_packages.py keeps the list, the manifests and this workflow
+#   in step.
 # - the portable groups: whole packages the list does not carry (swift build --build-tests, then
 #   swift test), and the Stack Auth SDK fixtures with a test filter the list cannot express.
 #
-# Cache: every package's .build in the group, restored for local builds and saved only by a successful
-# push to feat-cmux-next (never a pull request or a fork). The key is the ISO week + toolchain + arch +
-# group + the manifests, Package.resolved, the list and the debug-info flags, never github.sha:
-# .build is rebuildable state, so the first push for a key seeds an immutable entry and later runs
-# build on it incrementally. The previous ISO week's exact-input seed bridges the week boundary;
-# fleet-routed listed suites use the executing worker's cache, never this container's .build.
-# See tests/test_ci_swift_packages_linux_cache.py.
+# Cache: every clean passing package's .build in the group/shard, restored for local builds and saved
+# only by a successful push to feat-cmux-next (never a pull request or a fork). Any package that fails
+# on Linux (and is handed off to the Mac fallback) has its .build purged before save so one Mac-fallback
+# package never poisons or blocks the .build cache for the clean passing packages. The key is the ISO
+# week + toolchain + arch + group (plus shard suffix for listed) + the manifests, Package.resolved,
+# the list and the debug-info flags, never github.sha: .build is rebuildable state, so the first push
+# for a key seeds an immutable entry and later runs build on it incrementally. The previous ISO week's
+# exact-input seed bridges the week boundary; fleet-routed listed suites use the executing worker's
+# cache, never this container's .build. See tests/test_ci_swift_packages_linux_cache.py.
 
 on:
   # A feat-cmux-next pull request starts this only through pr-router.yml (one router per push, RFD 0023):
@@ -127,7 +130,7 @@ jobs:
           python3 scripts/ci/swift_linux_reach.py --changed "$RUNNER_TEMP/changed" --github-output "$GITHUB_OUTPUT"
 
   swift-linux-packages:
-    name: Swift packages on Linux (${{ matrix.group }})
+    name: Swift packages on Linux (${{ matrix.group }}${{ matrix.shard && format('-{0}', matrix.shard) || '' }})
     needs: plan
     # A failed or skipped plan never skips a group: REACHED is then 1 for every group.
     if: ${{ !cancelled() }}
@@ -143,13 +146,16 @@ jobs:
     # 16 vCPU while the Blacksmith outage switch is on (tests/test_ci_blacksmith_linux_failover.py).
     # Swift 6.2 comes from scripts/ci/ensure-swift.sh (the owned-ci image's baked copy, else the pinned swift.org tarball), not a job container: plain cmux-linux, no Docker needed.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    # `listed` on a push runs every row (LISTED_ROWS `*`) from a cold .build: Save .build skips a group that
-    # handed a package to the Mac, and on feat-cmux-next it hands CmuxAgentCursor, CmuxSpinner and CmuxNext every
-    # run. 35 suites took 28 min cold (run 46163879438) and 30 min cut two later base runs off mid-suite
-    # (46170277921, 46176651336), so it gets 45; every other group keeps 30.
+    # `listed` is sharded into 3 balanced matrix legs (~12 suites each) and saves .build for every clean
+    # passing package even when another package in the shard hands off to the Mac fallback; it keeps 45 min
+    # headroom for cold Rust/Swift builds (e.g. CmuxNext + app_ffi_linux) and fleet waits; other groups keep 30.
     timeout-minutes: ${{ matrix.group == 'listed' && 45 || 30 }}
     # A group the change cannot fail starts no container and skips every step (REACHED below).
     env:
+      # Unique identifier per matrix leg (e.g. listed-1, listed-2, listed-3, shared) for summaries and artifacts.
+      GROUP_ID: ${{ matrix.group }}${{ matrix.shard && format('-{0}', matrix.shard) || '' }}
+      SHARD_INDEX: ${{ matrix.shard || 1 }}
+      SHARD_TOTAL: ${{ matrix.shard_total || 1 }}
       # Shared tests one self-contained package. Keep every manifest the existing cache key reads.
       SHARED_SPARSE_CHECKOUT: |
         /Packages/Shared/CmuxSentryTelemetry/
@@ -179,7 +185,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Sharded into 3 balanced matrix legs (round-robin over scripts/ci/swift-linux-packages.txt) so all
+          # 36 listed packages build and test in parallel; heavy packages (CmuxNext in shard 1, CmuxMobileKit
+          # in shard 3) land in separate shards.
           - group: listed
+            shard: 1
+            shard_total: 3
+          - group: listed
+            shard: 2
+            shard_total: 3
+          - group: listed
+            shard: 3
+            shard_total: 3
           - group: shared
             packages: Packages/Shared/CmuxSentryTelemetry
           - group: mobile-core
@@ -332,10 +349,10 @@ jobs:
             Packages/**/.build
             vendor/stack-auth-swift-sdk-prerelease/.build
             cmux-next-ios/CmuxMobileKit/.build
-          key: swift-linux-packages-${{ steps.key.outputs.week }}-${{ steps.key.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.group }}-${{ steps.key.outputs.inputs }}
+          key: swift-linux-packages-${{ steps.key.outputs.week }}-${{ steps.key.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.group }}${{ matrix.shard && format('-s{0}', matrix.shard) || '' }}-${{ steps.key.outputs.inputs }}
           restore-keys: |
-            swift-linux-packages-${{ steps.key.outputs.week }}-${{ steps.key.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.group }}-
-            swift-linux-packages-${{ steps.key.outputs.previous_week }}-${{ steps.key.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.group }}-${{ steps.key.outputs.inputs }}
+            swift-linux-packages-${{ steps.key.outputs.week }}-${{ steps.key.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.group }}${{ matrix.shard && format('-s{0}', matrix.shard) || '' }}-
+            swift-linux-packages-${{ steps.key.outputs.previous_week }}-${{ steps.key.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.group }}${{ matrix.shard && format('-s{0}', matrix.shard) || '' }}-${{ steps.key.outputs.inputs }}
 
       - name: Every listed suite as one fleet request (linux, then a Mac)
         id: fleet-suites
@@ -355,7 +372,9 @@ jobs:
           # in a temporary HOME, so every later git call here is refused ("dubious ownership"). The client then
           # fetched the commit anonymously from GitHub once per suite, and when that was refused ("could not read
           # Username", base run 47558305845 at f6515bdc) it sent no suite at all: the run tested nothing.
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          # Export safe.directory via GIT_CONFIG_* env vars instead of `git config --global` to avoid
+          # /home/runner/.gitconfig.lock contention across packed elastic workers.
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE"
           git cat-file -e "$HEAD_SHA^{commit}" 2>/dev/null \
             || echo "::warning title=display list::$HEAD_SHA is not in this checkout; the fleet client reads it from GitHub"
           # Every suite's wait fits what is left of the job, with 300 s kept for the logs, the
@@ -401,15 +420,26 @@ jobs:
             [ "$status" != 124 ] || echo "cut at the job's deadline after $left s (queue wait plus run)" >> "$RUNNER_TEMP/fleet-suites/$n.log"
             printf '%s\t%s\t%s\n' "$status" "$dir" "$targets" > "$RUNNER_TEMP/fleet-suites/$n.exit"
           }
+          shard_index="${SHARD_INDEX:-1}"
+          shard_total="${SHARD_TOTAL:-1}"
+          row_index=0
           n=0
           while read -r dir targets _; do
             case "$dir" in ''|'#'*) continue ;; esac
+            row_index=$((row_index + 1))
+            if [ "$shard_total" -gt 1 ] && [ $(( (row_index - 1) % shard_total + 1 )) -ne "$shard_index" ]; then
+              continue
+            fi
             [ "$LISTED_ROWS" = '*' ] || case " $LISTED_ROWS " in *" ${dir%/} "*) ;; *) continue ;; esac
             n=$((n + 1))
             while [ "$(jobs -rp | wc -l)" -ge 8 ]; do wait -n || true; done
             suite "$n" "$dir" "$targets" &
           done < scripts/ci/swift-linux-packages.txt
           wait
+          if [ "$n" -eq 0 ]; then
+            echo "No reached listed packages in shard $shard_index/$shard_total."
+            exit 0
+          fi
           status=0
           echo "| Package | Targets | Fleet result |" >> "$GITHUB_STEP_SUMMARY"
           echo "| --- | --- | --- |" >> "$GITHUB_STEP_SUMMARY"
@@ -432,17 +462,32 @@ jobs:
         if: env.REACHED == '1' && matrix.group == 'listed' && steps.fleet.outputs.client == ''
         run: |
           set -euo pipefail
+          shard_index="${SHARD_INDEX:-1}"
+          shard_total="${SHARD_TOTAL:-1}"
+          row_index=0
+          ran=0
           status=0
           while read -r dir targets _; do
             case "$dir" in ''|'#'*) continue ;; esac
+            row_index=$((row_index + 1))
+            if [ "$shard_total" -gt 1 ] && [ $(( (row_index - 1) % shard_total + 1 )) -ne "$shard_index" ]; then
+              continue
+            fi
             [ "$LISTED_ROWS" = '*' ] || case " $LISTED_ROWS " in *" ${dir%/} "*) ;; *) continue ;; esac
+            ran=$((ran + 1))
             echo "::group::$dir ($targets)"
-            if ! bash scripts/ci/package-test-lane.sh suite "$dir" "$targets"; then
+            if bash scripts/ci/package-test-lane.sh suite "$dir" "$targets"; then
+              printf '%s\n' "${dir%/}" >> "$RUNNER_TEMP/linux-passed.txt"
+            else
               echo "::error::$dir failed on Linux"; status=1
+              rm -rf -- "${dir%/}/.build"
               printf 'suite\t%s\t%s\n' "$dir" "$targets" >> "$RUNNER_TEMP/linux-failed.tsv"
             fi
             echo "::endgroup::"
           done < scripts/ci/swift-linux-packages.txt
+          if [ "$ran" -eq 0 ]; then
+            echo "No reached listed packages in shard $shard_index/$shard_total."
+          fi
           [ -n "$MAC_FALLBACK" ] || exit "$status"
 
       - name: Build and test
@@ -472,7 +517,10 @@ jobs:
             if [ "$result" != pass ]; then
               echo "::error title=$package::$result"
               failed="$failed $package"
+              rm -rf -- "${package%/}/.build"
               printf 'whole\t%s\t%s\n' "$package" "${TEST_FILTER:-}" >> "$RUNNER_TEMP/linux-failed.tsv"
+            else
+              printf '%s\n' "${package%/}" >> "$RUNNER_TEMP/linux-passed.txt"
             fi
           done
           if [ -n "$failed" ]; then
@@ -492,7 +540,7 @@ jobs:
           [[ -s "$RUNNER_TEMP/linux-failed.tsv" ]] || { echo "no Linux failures to hand over"; exit 0; }
           echo "handed=1" >> "$GITHUB_OUTPUT"
           {
-            echo "### Linux failures handed to the Mac fallback (${{ matrix.group }})"
+            echo "### Linux failures handed to the Mac fallback (${{ env.GROUP_ID }})"
             echo "| Kind | Package | Targets or filter |"
             echo "| --- | --- | --- |"
             awk -F'\t' '{ printf "| %s | `%s` | %s |\n", $1, $2, $3 }' "$RUNNER_TEMP/linux-failed.tsv"
@@ -500,25 +548,65 @@ jobs:
           while IFS=$'\t' read -r _ package _; do
             echo "::warning title=linux-fallback::$package failed on Linux; the mac-fallback job reruns it on a Mac"
           done < "$RUNNER_TEMP/linux-failed.tsv"
-          cp "$RUNNER_TEMP/linux-failed.tsv" "linux-failed-${{ matrix.group }}.tsv"
+          cp "$RUNNER_TEMP/linux-failed.tsv" "linux-failed-${{ env.GROUP_ID }}.tsv"
 
       - name: Upload the handed failures
         if: always() && steps.handoff.outputs.handed == '1'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: linux-fallback-${{ matrix.group }}
-          path: linux-failed-${{ matrix.group }}.tsv
+          name: linux-fallback-${{ env.GROUP_ID }}
+          path: linux-failed-${{ env.GROUP_ID }}.tsv
           retention-days: 1  # retention-class: handoff
 
+      # Keep only .build directories for packages that built and passed cleanly on Linux in this run,
+      # purging any failed or unverified .build before Save .build. That way a single package handed off
+      # to the Mac fallback never poisons or blocks caching the remaining passing packages in the shard.
+      - name: Prepare clean .build cache
+        id: clean_cache
+        if: success() && steps.key.outcome == 'success' && steps.fleet-suites.outcome != 'success' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.build_cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          passed_file="$RUNNER_TEMP/linux-passed.txt"
+          roots=()
+          for root in Packages vendor/stack-auth-swift-sdk-prerelease cmux-next-ios; do
+            [ -d "$root" ] && roots+=("$root")
+          done
+          if [ "${#roots[@]}" -gt 0 ]; then
+            while IFS= read -r -d '' build_dir; do
+              pkg="${build_dir#./}"
+              pkg="${pkg%/.build}"
+              if [[ ! -s "$passed_file" ]] || ! grep -qxF -- "$pkg" "$passed_file"; then
+                rm -rf -- "$build_dir"
+              fi
+            done < <(find ${roots[@]+"${roots[@]}"} -maxdepth 4 -type d -name .build -prune -print0)
+          fi
+          clean=0
+          if [[ -s "$passed_file" ]]; then
+            while IFS= read -r pkg; do
+              pkg="${pkg%/}"
+              [ -n "$pkg" ] || continue
+              if [ -d "$pkg/.build" ]; then
+                clean=$((clean + 1))
+              fi
+            done < <(sort -u "$passed_file")
+          fi
+          echo "clean_count=$clean" >> "$GITHUB_OUTPUT"
+          if [ "$clean" -gt 0 ]; then
+            echo "ready=1" >> "$GITHUB_OUTPUT"
+            echo "Clean passing packages ready to cache: $clean"
+          else
+            echo "No clean passing package .build directories to cache."
+          fi
+
       - name: Save .build
-        if: success() && steps.key.outcome == 'success' && steps.handoff.outputs.handed != '1' && steps.fleet-suites.outcome != 'success' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.build_cache.outputs.cache-hit != 'true'
+        if: success() && steps.key.outcome == 'success' && steps.clean_cache.outputs.ready == '1' && steps.fleet-suites.outcome != 'success' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.build_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         with:
           path: |
             Packages/**/.build
             vendor/stack-auth-swift-sdk-prerelease/.build
             cmux-next-ios/CmuxMobileKit/.build
-          key: swift-linux-packages-${{ steps.key.outputs.week }}-${{ steps.key.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.group }}-${{ steps.key.outputs.inputs }}
+          key: swift-linux-packages-${{ steps.key.outputs.week }}-${{ steps.key.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.group }}${{ matrix.shard && format('-s{0}', matrix.shard) || '' }}-${{ steps.key.outputs.inputs }}
 
   # The Linux target ratchet (scripts/ci/swift_linux_targets.py): every target listed in
   # scripts/ci/swift-linux-targets.txt is still in its package's Linux shape (`swift package dump-package`
@@ -526,6 +614,8 @@ jobs:
   # this red; ci-guards keeps the list's count at or above its floor, so the count only goes up.
   linux-targets:
     name: Swift targets on Linux (ratchet)
+    # A pull request into feat-cmux-next runs ci/steps.d/swift-linux-targets.toml in the step-table linux job instead.
+    if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next' }}
     # Swift 6.2 comes from scripts/ci/ensure-swift.sh (the owned-ci image's baked copy, else the pinned swift.org tarball), not a job container: plain cmux-linux, no Docker needed.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15

@@ -44,6 +44,7 @@ async fn watch_setup() -> (Arc<Hub>, TestClient, std::path::PathBuf) {
         claude: root.join("claude"),
         codex: root.join("codex"),
         antigravity: root.join("antigravity"),
+        antigravity_desktop: root.join("antigravity-desktop"),
     });
     let c = connect(&hub).await;
     (hub, c, root)

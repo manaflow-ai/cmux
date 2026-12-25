@@ -157,7 +157,7 @@ const CHAT_DEPTH_MAX: usize = 16;
 const SHELLS: &[&str] = &["sh", "bash", "dash", "zsh", "fish"];
 
 /// Timer units that are the system's: the distribution's housekeeping (the same list
-/// [`crate::config::HOUSEKEEPING_TIMERS`] stops at park, plus common others) and cmux's own.
+/// `crate::config::HOUSEKEEPING_TIMERS` stops at park, plus common others) and cmux's own.
 pub const SYSTEM_TIMERS: &[&str] = &[
     "apt-daily.timer",
     "apt-daily-upgrade.timer",

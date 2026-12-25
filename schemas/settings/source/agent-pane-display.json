@@ -314,7 +314,7 @@
         },
         {
           "key": "agentPane.display.compactShortTurns",
-          "note": "A turn with little to hide (under three tool calls and five seconds) draws flat, its work in a one-line summary such as \"4s \u00b7 Ran 2 commands\", instead of folding under \"Worked for 4s\". Off unless switched on: Leo, 2026-11-25: \"why isn't there a toggle? there should be one.\" (webviews conversation/turns.ts foldsTurn, chatDisplay.ts COMPACT_SHORT_TURNS_KEY).",
+          "note": "A turn with little to hide (under three tool calls and five seconds) draws flat, its work in a one-line summary such as \"4s · Ran 2 commands\", instead of folding under \"Worked for 4s\". Off unless switched on: Leo, 2026-11-25: \"why isn't there a toggle? there should be one.\" (webviews conversation/turns.ts foldsTurn, chatDisplay.ts COMPACT_SHORT_TURNS_KEY).",
           "title": {
             "key": "settings.agentPane.display.compactShortTurns",
             "text": "Compact Summary for Short Turns"
@@ -1095,6 +1095,37 @@
             "size",
             "monospace",
             "scale"
+          ]
+        },
+        {
+          "key": "agentPane.display.code.harmonizedColor",
+          "name": "codeHarmonizedColor",
+          "note": "Theme-accent harmonized inline code tint and two-step bold/body luminance hierarchy (conversation.css data-transcript-color=\"harmonized\", chatDisplay.ts CODE_HARMONIZED_COLOR_KEY). Off by default to try out before promoting.",
+          "title": {
+            "key": "settings.agentPane.display.codeHarmonizedColor",
+            "text": "Harmonized Code Color"
+          },
+          "help": {
+            "key": "settings.agentPane.display.codeHarmonizedColor.help",
+            "text": "Tint inline code and prose hierarchy from the active theme's accent and terminal palette."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "agent",
+            "chat",
+            "acp",
+            "display",
+            "reading",
+            "code",
+            "inline",
+            "color",
+            "colour",
+            "accent",
+            "harmonized",
+            "theme",
+            "palette",
+            "tint"
           ]
         },
         {

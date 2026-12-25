@@ -8,7 +8,7 @@
 //! typing dots, a turn) shows before it says wake; each decision is a note
 //! with its reason; a failure is no wake; `reactions_can_wake` turns it off.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

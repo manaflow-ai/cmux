@@ -181,6 +181,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     static let jumpGap: CGFloat = 8
     /// The external stack's bottom with the keyboard down, view coordinates.
     private var externalRest: CGFloat?
+    /// A back swipe that carries the page away holds the stack where it is (`MobileKeyboardPopHold`).
+    private lazy var keyboardPopHold = MobileKeyboardPopHold(view: view)
+    /// The hold took the stack off the keyboard layout guide (`popHoldsStack`).
+    private var popHolds = false
+    /// The latest keyboard frame notification, followed or held.
+    private var lastKeyboardNote: Notification?
     /// The keyboard's last notified frame is docked on screen (`keyboardWillChangeFrame`).
     private var keyboardUp = false
     /// Until then the keyboard is moving (its notified animation, a little past it): the external
@@ -419,7 +425,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         scrollView.alwaysBounceVertical = true
         scrollView.backgroundColor = .cmuxMobileBackground
         // Under TabsKit's bar (`.external`) on iOS 27, `topShelf` makes it `.automatic`.
-        scrollView.topEdgeEffect.style = .soft
+        if #available(iOS 26, *) { scrollView.topEdgeEffect.style = .soft }
         list.scrollDelegate = self
         // A finger took the scroll indicator cmux draws (`ChatIndicatorMode.app`): the reader's own
         // move, as a drag of the page is. Its fling and any chase of the newest row end, and the
@@ -448,7 +454,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
         // Under the stack, above the rows; the stack's own views (and TabsKit's) draw over it.
         // The system's bottom edge stays off, so it never stacks on the fade.
-        scrollView.bottomEdgeEffect.isHidden = true
+        if #available(iOS 26, *) { scrollView.bottomEdgeEffect.isHidden = true }
         bottomFade.isUserInteractionEnabled = false
         bottomFade.isAccessibilityElement = false
         bottomFade.alpha = 0
@@ -578,6 +584,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         }
         for host in [emptyHost] + [dockHost, jumpHost].compactMap({ $0 }) { host.didMove(toParent: self) }
 
+        // A back swipe's hold ended with no keyboard frame of its own: the last one posted.
+        keyboardPopHold.onRelease = { [weak self] in
+            guard let self else { return }
+            self.endPopHold()
+            if let note = self.lastKeyboardNote { self.followKeyboard(note) }
+        }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(keyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         center.addObserver(self, selector: #selector(keyboardDidChangeFrame(_:)), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
@@ -631,7 +643,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             lastBoundsSize = view.bounds.size
             landAtOnceForAWhile()
         }
-        if let pin = keyboardPin, !Self.layoutGuideStalls, !pullHolds, pin.isActive != keyboardPinApplies {
+        if let pin = keyboardPin, !Self.layoutGuideStalls, !pullHolds, !popHolds, pin.isActive != keyboardPinApplies {
             pin.isActive = keyboardPinApplies
             view.setNeedsLayout()
             view.layoutIfNeeded()
@@ -789,7 +801,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// the finger left it until `keyboardWillChangeFrame` eases it on (`MobileKeyboardRelease`).
     private func pullHoldsKeyboard() {
         // A hardware keyboard's guide is a short frame near the top (`keyboardPinApplies`): no hold there.
-        guard !Self.layoutGuideStalls, !pullHolds, keyboardPinApplies, let keyboardPin, let fallbackPin,
+        guard !Self.layoutGuideStalls, !pullHolds, !popHolds, keyboardPinApplies, let keyboardPin, let fallbackPin,
               let notifiedKeyboardTop else { return }
         let top = view.keyboardLayoutGuide.layoutFrame.minY
         guard top < view.bounds.maxY - 1 else { return }
@@ -815,6 +827,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// A keyboard that settled with no will-change notification after a pull (a pull called off).
     @objc private func keyboardDidChangeFrame(_ note: Notification) {
+        guard !keyboardPopHold.isHolding else { return }
         guard pullHolds, composerPull?.isPulling != true else { return }
         notifiedKeyboardTop?.constant = notifiedTop(note) - view.bounds.maxY
         endPullHold()
@@ -1734,6 +1747,39 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     // MARK: Keyboard
 
     @objc private func keyboardWillChangeFrame(_ note: Notification) {
+        // A back swipe carries the page and its keyboard away and posts the keyboard hiding: the
+        // stack and the transcript stay as they are, sliding with the page (`MobileKeyboardPopHold`).
+        lastKeyboardNote = note
+        guard !keyboardPopHold.holds(note) else { return popHoldsStack() }
+        endPopHold()
+        followKeyboard(note)
+    }
+
+    /// A back swipe carries the page away: the stack leaves UIKit's keyboard layout guide, which
+    /// drops to the bottom with the hide UIKit posts as the pop starts, and stays on the notified pin
+    /// at the keyboard it followed last, until the hold ends (`endPopHold`).
+    private func popHoldsStack() {
+        guard !popHolds, let keyboardPin, let fallbackPin, let notifiedKeyboardTop else { return }
+        popHolds = true
+        // Where the stack sits now: the guide's top, or the notified one when the guide stalls.
+        let top = Self.layoutGuideStalls || !keyboardPin.isActive
+            ? view.bounds.maxY + notifiedKeyboardTop.constant
+            : view.keyboardLayoutGuide.layoutFrame.minY
+        notifiedKeyboardTop.constant = min(top, view.bounds.maxY) - view.bounds.maxY
+        keyboardPin.isActive = false
+        fallbackPin.isActive = true
+    }
+
+    /// The hold is over: back on the guide (unless it stalls), which the keyboard has moved again.
+    private func endPopHold() {
+        guard popHolds else { return }
+        popHolds = false
+        fallbackPin?.isActive = Self.layoutGuideStalls
+        keyboardPin?.isActive = !Self.layoutGuideStalls && keyboardPinApplies
+    }
+
+    /// A keyboard frame notification followed (`keyboardWillChangeFrame`).
+    private func followKeyboard(_ note: Notification) {
         // UIKit posts this inside the keyboard's animation. Ending an
         // interactive dismissal moves the guide but lays out later, outside
         // the animation; laying out now rides the keyboard's remaining curve

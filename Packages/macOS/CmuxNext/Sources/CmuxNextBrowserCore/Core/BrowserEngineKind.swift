@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The engine that renders a tab. Fixed at tab creation; "reopen in other
 /// engine" creates a new tab with the same URL.

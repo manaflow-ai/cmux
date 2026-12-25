@@ -1,6 +1,7 @@
 import AppKit
 import CmuxHomeRender
 import CmuxNextDesign
+import MessagesLabHome
 
 /// Meet Chief's colours: the bubble and the primary pill from the Chief chat's own palette (`HomePalette`: Messages'
 /// grey and the sent blue in the iMessage style, the theme's in the theme style); the card, its rows and controls
@@ -17,18 +18,17 @@ extension HomeChiefOnboardingCard {
     }
 
     /// Colours from the chat's palette (caller runs inside `performWithTheme`); the theme's own inks are no longer
-    /// read: the card draws in the lab's set.
-    func applyColors(bubbles: HomePalette, primary: NSColor, secondary: NSColor, tertiary: NSColor, fill: NSColor, hover: NSColor,
-                     selection: NSColor, inset: NSColor, border: NSColor, lit: NSColor, danger: NSColor) { // theme-scoped
+    /// read: the card draws in the lab's set, while the bubbles reuse `HomeBubbleStyle`'s measured Messages fill.
+    func applyColors(bubbles: HomePalette, measuredAccent: Bool = true, primary: NSColor, secondary: NSColor, tertiary: NSColor,
+                     fill: NSColor, hover: NSColor, selection: NSColor, inset: NSColor, border: NSColor, lit: NSColor,
+                     danger: NSColor) { // theme-scoped
         func ns(_ color: HomeColor) -> NSColor { NSColor(cgColor: color.cgColor) ?? .clear }
-        let sent = bubbles.outgoingGradient.first?.color ?? HomeColor(red: 0, green: 0.48, blue: 1)
+        let outgoing = HomeBubbleStyle.outgoingGradient(palette: bubbles, measuredAccent: measuredAccent)
+        let accent = bubbles.outgoingGradient.first.map { ns($0.color) } ?? outgoing.colors.last ?? .clear
         let bubble = ns(bubbles.incomingBubble)
-        let gradient = bubbles.outgoingGradient.map { ns($0.color) }
         colors = Colors(ink: HomeChiefOnboardingInk.matching(bubble), bubble: bubble, bubbleText: ns(bubbles.incomingText),
-                        accent: ns(sent), onAccent: ns(bubbles.outgoingText), danger: danger,
-                        sent: gradient.count > 1 ? gradient : [ns(sent), ns(sent)],
-                        sentStops: gradient.count > 1 ? bubbles.outgoingGradient.map { NSNumber(value: Double($0.location)) } : [0, 1],
-                        sentText: ns(bubbles.outgoingText))
+                        accent: accent, onAccent: outgoing.text, danger: danger,
+                        sent: outgoing.colors, sentStops: outgoing.stops, sentText: outgoing.text)
         applyStoredColors()
     }
 

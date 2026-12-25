@@ -19,6 +19,9 @@ nonisolated public struct UpdaterStatus: Sendable, Equatable {
     public var automaticDownloads: Bool
     /// ``UpdatePhase`` of the Sparkle flow; `idle` when Sparkle is off.
     public var phase: UpdatePhase
+    /// Sparkle's `installing` also covers a download waiting for Restart to Update.
+    /// Keep that wire phase for existing scripts and report the actual install separately.
+    public var installState: UpdateInstallStatus.State?
     /// Version of an update Sparkle found in the background, if any.
     public var detectedVersion: String?
     public var probing: Bool

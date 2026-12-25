@@ -6,7 +6,7 @@ import Testing
 import UIKit
 @testable import CmuxMobileAgentChat
 
-/// The chat composer's + menu (Camera, Photos, Files, modes, commands) stays the same while the
+/// The chat composer's + menu (Photos, Camera, Files, commands) stays the same while the
 /// card redraws around it. A menu rebuilt while it is open drops the finger's highlight, so its
 /// rows could not be picked while the agent ran: each context usage update and each letter typed
 /// redrew the card, menu included.
@@ -97,9 +97,9 @@ import UIKit
         #expect(page.builds > built, "the agent's commands came and the menu was not built again")
     }
 
-    /// A mode switch (from the Mac, the agent or the pill) moves the Plan Mode toggle and the
-    /// Permission Mode check: the menu is built again.
-    @Test func aModeSwitchRebuildsTheMenu() throws {
+    /// The mode is the picker's, not the + menu's: a mode switch (from the Mac, the agent or the
+    /// picker) leaves the + menu as it is, open or not.
+    @Test func aModeSwitchLeavesTheMenu() throws {
         let page = page()
         defer { page.window.isHidden = true }
         let built = page.builds
@@ -107,7 +107,7 @@ import UIKit
         page.store.apply(.update(.currentMode("plan")))
         page.frames(3)
         try #require(page.store.currentModeID == "plan", "the mode switch reached the store")
-        #expect(page.builds > built, "the mode switched and the menu was not built again")
+        #expect(page.builds - built == 0, "the mode switched and the + menu was built \(page.builds - built) more times")
     }
 }
 #endif

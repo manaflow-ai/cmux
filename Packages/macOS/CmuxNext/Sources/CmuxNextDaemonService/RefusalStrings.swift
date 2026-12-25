@@ -102,6 +102,12 @@ public nonisolated enum RefusalStrings {
     public static var proxiedTabStaysInChromium: String {
         text("handlers.refusal.proxiedTabStaysInChromium", "This tab shows a cloud machine's localhost through its proxy, so it stays in Chromium.")
     }
+    public static func unknownLocalhostChoice(_ value: String) -> String {
+        format("handlers.refusal.unknownLocalhostChoice", "Unknown localhost '%@' (use machine, thisMac or setting)", value)
+    }
+    public static var localhostChoiceNotApproved: String {
+        text("handlers.refusal.localhostChoiceNotApproved", "Not changed: the change was not approved in cmux.")
+    }
     static var directionLeft: String { text("handlers.refusal.directionLeft", "left") }
     static var directionRight: String { text("handlers.refusal.directionRight", "right") }
     static var directionUp: String { text("handlers.refusal.directionUp", "up") }

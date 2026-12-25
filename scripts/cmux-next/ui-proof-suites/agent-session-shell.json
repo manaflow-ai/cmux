@@ -1,0 +1,190 @@
+{
+  "schema": "cmux.ui-proof-suite.v1",
+  "name": "agent-session-shell",
+  "title": "Agent Session Shell, Toasts & Sidebar Chats (120 Hz)",
+  "why": "Verifies the agent session shell, chat layout presets, chat switching, toast/notice rows, and sidebar chat lists at 120 Hz without flicker, overlap, or layout shifts.",
+  "backend": "warm-web-daemon",
+  "capture": {
+    "fps": 120,
+    "format": "mp4",
+    "filmstrip": true,
+    "before_after": true,
+    "max_duration_s": 10
+  },
+  "budgets": {
+    "p95_frame_ms": 8.33,
+    "p99_frame_ms": 11.5,
+    "max_dropped_frames": 3,
+    "max_dropped_pct": 2.0
+  },
+  "triggers": {
+    "paths": [
+      "webviews/src/agent-session/acpmux/App.tsx",
+      "webviews/src/agent-session/acpmux/direct.ts",
+      "webviews/src/agent-session/acpmux/direct/**",
+      "webviews/src/agent-session/acpmux/chatSnapshot/**",
+      "webviews/src/agent-session/acpmux/header/**",
+      "webviews/src/agent-session/acpmux/pane/**",
+      "webviews/src/agent-session/acpmux/chips/**",
+      "webviews/src/agent-session/acpmux/Toast*",
+      "webviews/src/agent-session/acpmux/EmptyState*",
+      "webviews/src/agent-session/acpmux/chatLayout*",
+      "webviews/src/agent-session/acpmux/chatSwitch*",
+      "webviews/src/agent-session/acpmux/PastChat*",
+      "webviews/src/agent-session/acpmux/SwitchNotice*",
+      "webviews/src/agent-session/acpmux/HarnessHealthNotice*",
+      "webviews/src/agent-session/acpmux/AutoResumeNotice*",
+      "webviews/src/agent-session/acpmux/RulesNotice*",
+      "webviews/src/agent-session/acpmux/PlanScopeDriftNotice*",
+      "webviews/src/agent-session/acpmux/multiplayer/**",
+      "webviews/src/agent-session/acpmux/subagents/**",
+      "webviews/src/agent-session/acpmux/permissions/**",
+      "webviews/src/agent-session/acpmux/question/**",
+      "webviews/src/agent-session/acpmux/queue/**",
+      "webviews/src/agent-session/acpmux/planBuild/**",
+      "webviews/src/agent-session/acpmux/needsYou/**",
+      "webviews/src/agent-session/acpmux/backgroundTasks/**",
+      "webviews/src/agent-session/acpmux/previewCard/**",
+      "webviews/src/agent-session/acpmux/aside/**",
+      "webviews/src/agent-session/acpmux/finish/**",
+      "webviews/src/agent-session/acpmux/handoff/**",
+      "webviews/src/agent-session/acpmux/harnesses/**",
+      "webviews/src/ui/Notice*",
+      "webviews/src/ui/notice.css",
+      "webviews/src/sidebar/**",
+      "webviews/src/pages/sidebar-chats/**"
+    ],
+    "symbols": [
+      "ToastLayer",
+      "ChatLayout",
+      "EmptyState",
+      "SidebarChats",
+      "AgentBadges",
+      "Notice",
+      "earlyOpen",
+      "earlyWire",
+      "SwitchNotice"
+    ],
+    "intent_keywords": [
+      "agent session",
+      "chat shell",
+      "toast",
+      "notice",
+      "chat layout",
+      "chat load",
+      "sidebar chats",
+      "agent badges"
+    ],
+    "routes": [
+      "agent-chat",
+      "sidebar"
+    ]
+  },
+  "fixture": {
+    "id": "agent-session-shell-toasts",
+    "description": "Deterministic agent session shell with chat presets, chat switching, stacked toasts, notice cards, and sidebar chat rows.",
+    "seed": 12016,
+    "gallery_entry": "agent-pane.chat-layout",
+    "host_world": {
+      "workspaces": 2,
+      "sessions": 6,
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    }
+  },
+  "web_shots": [
+    {
+      "name": "chat-layout-default",
+      "label": "Agent chat layout default shell",
+      "gallery": "agent-pane.chat-layout/default",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "telemetry": true,
+      "telemetry_frames": 24
+    },
+    {
+      "name": "chat-switch-first",
+      "label": "Agent chat session switch state",
+      "gallery": "agent-pane.chat-switch/first-chat",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "telemetry": true
+    },
+    {
+      "name": "toasts-stacked",
+      "label": "Stacked agent pane toast layer",
+      "gallery": "agent-pane.toasts/stacked",
+      "theme": "dark",
+      "viewport": {
+        "width": 1024,
+        "height": 720
+      },
+      "telemetry": true
+    },
+    {
+      "name": "ui-notice-card",
+      "label": "Shared UI notice card",
+      "gallery": "ui.notice/card",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 960,
+        "height": 640
+      },
+      "telemetry": true
+    },
+    {
+      "name": "sidebar-chats-rows",
+      "label": "Sidebar chats webview list",
+      "gallery": "pages.sidebar-chats/few-rows",
+      "theme": "dark",
+      "viewport": {
+        "width": 640,
+        "height": 720
+      },
+      "telemetry": true
+    }
+  ],
+  "steps": [
+    {
+      "name": "Open agent session shell",
+      "action": "ui.goto",
+      "args": {
+        "route": "agent-chat"
+      },
+      "wait_ms": 350
+    },
+    {
+      "name": "Capture chat layout shell",
+      "shot": "chat-layout-default",
+      "keyframe": true
+    },
+    {
+      "name": "Capture stacked toasts",
+      "shot": "toasts-stacked",
+      "keyframe": true
+    }
+  ],
+  "assertions": [
+    "zero_forced_sync_layout",
+    "zero_element_overlap",
+    "zero_clipped_text",
+    "zero_horizontal_overflow",
+    "frame_budget_within_target"
+  ],
+  "cleanup": []
+}

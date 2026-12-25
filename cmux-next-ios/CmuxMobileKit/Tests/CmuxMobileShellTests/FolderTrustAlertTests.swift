@@ -8,8 +8,8 @@ import Testing
 import UIKit
 @testable import CmuxMobileShell
 
-/// T45 fix-forward: the Mac's folder trust question for a start it refused (New Task, New Agent
-/// Chat With…, a new chat tab) is an alert over the shell, as the Mac's pane asks it: "Trust this
+/// T45 fix-forward: the Mac's folder trust question for a start it refused (New Task, another
+/// agent's chat, a new chat tab) is an alert over the shell, as the Mac's pane asks it: "Trust this
 /// folder?", or the Mac's receipt for a folder the person marked Don't Trust, with Trust Folder
 /// and Not Now. The answer goes back to every start waiting on it; a question never shown or
 /// dropped is Not Now, so no start waits forever.

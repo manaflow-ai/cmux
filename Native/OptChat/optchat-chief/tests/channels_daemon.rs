@@ -184,16 +184,16 @@ fn by_chief(messages: &[Value]) -> Vec<Value> {
 /// not needed, else a short answer.
 fn script() -> Script {
     Box::new(|_, blocks| {
-        let last = blocks
-            .last()
-            .and_then(|b| b["text"].as_str())
-            .unwrap_or_default()
-            .to_owned();
-        let reply = if last.contains("nothing for you") {
-            "NO_REPLY"
-        } else {
-            "On it."
-        };
+        // The last block holds the turn checks. Earlier requests can
+        // still be in view, so answer the newest matching channel line.
+        let quiet = blocks
+            .iter()
+            .rev()
+            .filter_map(|block| block["text"].as_str())
+            .flat_map(|text| text.lines().rev())
+            .find(|line| line.contains("nothing for you") || line.contains("please cut 0.43"))
+            .is_some_and(|line| line.contains("nothing for you"));
+        let reply = if quiet { "NO_REPLY" } else { "On it." };
         vec![
             json!({"dir": "mux", "kind": "turn_started", "msg": {}}),
             update(

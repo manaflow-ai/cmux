@@ -12,6 +12,7 @@ DOCTOR_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(DOCTOR_DIR) not in sys.path:
     sys.path.insert(0, str(DOCTOR_DIR))
 
+import engine  # noqa: E402
 from engine import Finding, compute_score, run_doctor  # noqa: E402
 from packs import BUILTIN_PACKS, resolve_packs  # noqa: E402
 
@@ -350,6 +351,222 @@ class CmuxDoctorRulesTests(unittest.TestCase):
             payload = json.loads(proc.stdout)
             self.assertEqual(payload["files_scanned"], 1)
             self.assertEqual([f["file"] for f in payload["findings"]], ["webviews/src/new.ts"])
+
+
+
+
+class FastPathEquivalenceTests(unittest.TestCase):
+    def test_mask_c_style_comments_and_strings_matches_reference(self) -> None:
+        import re as _re
+        import engine as _eng
+
+        ref_re = _re.compile(
+            r"//[^\n]*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"
+        )
+        non_nl = _re.compile(r"[^\n]")
+
+        def ref_mask(text: str, keep_strings: bool) -> str:
+            if keep_strings:
+                return ref_re.sub(
+                    lambda m: non_nl.sub(" ", m.group(0)) if m.group(0).startswith(("//", "/*")) else m.group(0),
+                    text,
+                )
+            return ref_re.sub(lambda m: non_nl.sub(" ", m.group(0)), text)
+
+        samples = [
+            "",
+            "const x = 1 + 2;",
+            "// line comment\nconst a = 1;",
+            "/* block */ /**/ /***/ /* multi\n * line\n */ const b = 2;",
+            "/* unclosed * comment",
+            'const s = "hello \\"world\\" \\\\ end";',
+            "const sq = 'it\\'s \\\\ ok';",
+            "const tpl = `line1\n${x}\nline2`;",
+            'const broken = "a\\\nb";',
+            'const mix = "not // comment" + /* "not str" */ `// still str` // real\n;',
+        ]
+        for s in samples:
+            for keep in (False, True):
+                with self.subTest(sample=s, keep_strings=keep):
+                    self.assertEqual(_eng.mask_c_style_comments_and_strings(s, keep_strings=keep), ref_mask(s, keep))
+
+    def test_find_matching_delimiter_and_path_filter_equivalence(self) -> None:
+        import engine as _eng
+
+        text = "fn a() { if (x) { let y = { 1 }; } } // unclosed {"
+        for i, ch in enumerate(text):
+            if ch in "{(":
+                close = "}" if ch == "{" else ")"
+                depth = 0
+                expected = -1
+                for j in range(i, len(text)):
+                    if text[j] == ch:
+                        depth += 1
+                    elif text[j] == close:
+                        depth -= 1
+                        if depth == 0:
+                            expected = j
+                            break
+                self.assertEqual(_eng.find_matching_delimiter(text, i, ch, close), expected)
+
+        paths = [
+            "webviews/src/App.tsx",
+            "webviews/src/App.test.tsx",
+            "webviews/src/App.spec.ts",
+            "webviews/src/types.d.ts",
+            "webviews/src/__tests__/a.ts",
+            "Packages/macOS/CmuxNext/Sources/App/Foo.swift",
+            "Packages/macOS/CmuxNext/Tests/AppTests/FooTests.swift",
+            "Packages/macOS/CmuxNext/Sources/App/FooTest.swift",
+            "cmux-tui/crates/foo/src/lib.rs",
+            "cmux-tui/crates/foo/src/foo_test.rs",
+            "cmux-tui/crates/foo/src/tests.rs",
+            "cmux-tui/crates/foo/tests/int.rs",
+            "test_helper.py",
+            "helper.py",
+        ]
+        for p in paths:
+            parts = p.split("/")
+            ref = any(
+                part in _eng.SKIP_DIR_NAMES or part.endswith("Tests") or part in ("tests", "benches", "examples")
+                for part in parts[:-1]
+            )
+            name = parts[-1]
+            lower = name.lower()
+            ref = ref or any(
+                tok in lower for tok in (".test.", ".spec.", ".stories.", ".bench.", ".generated.", ".d.ts")
+            )
+            ref = ref or (
+                name.endswith("Tests.swift")
+                or name.endswith("Test.swift")
+                or name.endswith("_test.rs")
+                or name.endswith("_tests.rs")
+                or name in ("tests.rs", "test.rs")
+                or lower.startswith("test_")
+            )
+            self.assertEqual(_eng.is_test_or_generated_path(p), ref, p)
+
+    def test_strip_raf_blocks_and_cfg_test_blocks_overlapping(self) -> None:
+        from packs import rust as _rust, webviews as _web
+
+        js = "a();\nrequestAnimationFrame(() => { requestAnimationFrame(() => { x(); }); });\nb();"
+        stripped_js = _web._strip_raf_blocks(js)
+        self.assertEqual(len(stripped_js), len(js))
+        self.assertEqual(stripped_js.count("\n"), js.count("\n"))
+        self.assertNotIn("x()", stripped_js)
+        self.assertIn("b()", stripped_js)
+
+        rs = "fn ok() {}\n#[cfg(test)]\nmod t { fn f() { v.remove(0); } }\nfn after() { v.remove(0); }\n"
+        stripped_rs = _rust._strip_cfg_test_blocks(rs)
+        self.assertEqual(len(stripped_rs), len(rs))
+        self.assertEqual(stripped_rs.count("\n"), rs.count("\n"))
+        self.assertEqual(stripped_rs.count("remove(0)"), 1)
+
+
+
+    def test_iter_module_map_sets_matches_reference_regex(self) -> None:
+        from packs import webviews as _web
+
+        src = (
+            "const a = new Map<string, number>();\n"
+            "export const b = new Set();\n"
+            "export\n\nconst c =\n  new Map();\n"
+            "const d: Map<string, { x: number; y: string }> =\n  new Map();\n"
+            "export\nconst\nfoo\n:\nRecord<string, { a: number; b: string }>\n=\nnew\nMap\n(\n);\n"
+            "const\nconst\n:\nconstType\n= new Map();\n"
+            "function f() {\n"
+            "  const local = new Map();\n"
+            "  return local;\n"
+            "}\n"
+            "export const e: Set<string> = new Set<string>();\n"
+        )
+        expected = [(m.start(), m.end(), m.group(1), m.group(2)) for m in _web.MODULE_MAP_SET_RE.finditer(src)]
+        actual = [(m.start(), m.end(), m.group(1), m.group(2)) for m in _web._iter_module_map_sets(src)]
+        self.assertEqual(actual, expected)
+
+    def test_iter_resize_observer_and_json_eq_match_reference_regex(self) -> None:
+        from packs import webviews as _web
+
+        ro_src = (
+            "const a = new ResizeObserver(cb);\n"
+            "const b = (new window.ResizeObserver(cb));\n"
+            "const c = new\n" + (" " * 400) + "\nglobalThis.sub$1.ResizeObserver (cb);\n"
+            "const d = mynew ResizeObserver(cb);\n"
+            "const e = new foo_ResizeObserver(cb);\n"
+            "const f = foo.new ResizeObserver(cb);\n"
+            "type T = ResizeObserver;\n"
+        )
+        self.assertEqual(
+            [(m.start(), m.end()) for m in _web._iter_resize_observer_news(ro_src)],
+            [(m.start(), m.end()) for m in _web.RESIZE_OBSERVER_NEW_RE.finditer(ro_src)],
+        )
+
+        js_src = (
+            "if (JSON.stringify(a) === JSON.stringify(b)) {}\n"
+            "if (JSON.stringify(a)\n  !==\n  JSON.stringify(b)) {}\n"
+            "if (fooJSON.stringify(a) === JSON.stringify(b)) {}\n"
+            "if (JSON.stringify(a) === JSON.stringify(b) === JSON.stringify(c)) {}\n"
+            "const s = JSON.stringify(x); const t = JSON.stringify(y);\n"
+        )
+        self.assertEqual(
+            [(m.start(), m.end()) for m in _web._iter_json_eq(js_src)],
+            [(m.start(), m.end()) for m in _web.JSON_EQ_RE.finditer(js_src)],
+        )
+
+
+class Wave9EngineParallelAndSymlinkTests(unittest.TestCase):
+    def test_python39_ast_and_managed_fork_pool_lifecycle(self) -> None:
+        import ast
+        from unittest import mock
+
+        eng_path = pathlib.Path(__file__).resolve().parents[1] / "engine.py"
+        ast.parse(eng_path.read_text(encoding="utf-8"), str(eng_path), feature_version=(3, 9))
+
+        fake_ok = mock.MagicMock()
+        fake_ctx = mock.MagicMock()
+        fake_ctx.Pool.return_value = fake_ok
+        with mock.patch.object(engine.multiprocessing, "get_context", return_value=fake_ctx):
+            with engine._managed_fork_pool(2) as pool:
+                self.assertIs(pool, fake_ok)
+        fake_ok.close.assert_called_once()
+        fake_ok.terminate.assert_not_called()
+        fake_ok.join.assert_called_once()
+
+        fake_err = mock.MagicMock()
+        fake_ctx.Pool.return_value = fake_err
+        with mock.patch.object(engine.multiprocessing, "get_context", return_value=fake_ctx):
+            with self.assertRaises(KeyboardInterrupt):
+                with engine._managed_fork_pool(2) as pool:
+                    self.assertIs(pool, fake_err)
+                    raise KeyboardInterrupt("stop")
+        fake_err.terminate.assert_called_once()
+        fake_err.close.assert_not_called()
+        fake_err.join.assert_called_once()
+
+    def test_fallback_scandir_skips_symlinked_dir_with_source_ext(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            src = root / "src"
+            ext = root / "ext"
+            src.mkdir()
+            ext.mkdir()
+            (ext / "Hidden.swift").write_text("let x = BAD_TOKEN\n", encoding="utf-8")
+            (src / "Linked.swift").symlink_to(ext)
+            (src / "Real.swift").write_text("let x = BAD_TOKEN\n", encoding="utf-8")
+            pack = engine.DoctorPack(
+                name="test-pack",
+                description="test",
+                roots=("src",),
+                extensions=(".swift",),
+                rules=(engine.RuleSpec("test.bad", "test-pack", "error", "bad", "fix"),),
+                scan_file=lambda rel, raw, masked: [
+                    engine.Finding("test.bad", "test-pack", "error", rel, 1, "bad", "fix")
+                ] if "BAD_TOKEN" in masked else [],
+                prefilter_pattern=None,
+            )
+            rep = engine.run_doctor(root, [pack])
+            files = [f.file for f in rep.findings]
+            self.assertEqual(files, ["src/Real.swift"])
 
 
 if __name__ == "__main__":

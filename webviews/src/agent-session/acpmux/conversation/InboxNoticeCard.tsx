@@ -84,18 +84,25 @@ function ThreadMessage({
   head,
   thread,
   repository,
+  allowBareFallback,
   messageAt,
 }: {
   message: InboxMessage;
   head: boolean;
   thread: InboxThread;
   repository?: string;
+  allowBareFallback?: boolean;
   messageAt?: number;
 }) {
   return (
     <section className="cv-inbox__message">
       {head && message.from && <MessageHead from={message.from} at={message.at} />}
-      <Markdown githubRepository={repository} commits="quiet" messageAt={message.at ?? messageAt}>
+      <Markdown
+        githubRepository={repository}
+        allowBareFallback={allowBareFallback}
+        commits="quiet"
+        messageAt={message.at ?? messageAt}
+      >
         {message.text}
       </Markdown>
       {message.promptId && thread.sentFrom?.[message.promptId] && (
@@ -111,6 +118,7 @@ function ThreadDrill({
   messages,
   thread,
   repository,
+  allowBareFallback,
   messageAt,
   onClose,
 }: {
@@ -118,6 +126,7 @@ function ThreadDrill({
   messages: InboxMessage[];
   thread: InboxThread;
   repository?: string;
+  allowBareFallback?: boolean;
   messageAt?: number;
   onClose(): void;
 }) {
@@ -136,7 +145,14 @@ function ThreadDrill({
         <span className="cv-inbox__drill-title">{message ? message.from : title}</span>
       </div>
       {message ? (
-        <ThreadMessage message={message} head={false} thread={thread} repository={repository} messageAt={messageAt} />
+        <ThreadMessage
+          message={message}
+          head={false}
+          thread={thread}
+          repository={repository}
+          allowBareFallback={allowBareFallback}
+          messageAt={messageAt}
+        />
       ) : (
         <ul className="cv-inbox__rows">
           {messages.map((m, index) => (
@@ -354,7 +370,12 @@ function InboxThreadLine({
               watch={newestText}
             >
               {newestText ? (
-                <Markdown githubRepository={repository} commits="quiet" messageAt={newest?.at ?? messageAt}>
+                <Markdown
+                  githubRepository={repository}
+                  allowBareFallback={Boolean(githubRepository)}
+                  commits="quiet"
+                  messageAt={newest?.at ?? messageAt}
+                >
                   {newestText}
                 </Markdown>
               ) : null}
@@ -372,6 +393,7 @@ function InboxThreadLine({
               messages={messages}
               thread={thread}
               repository={repository}
+              allowBareFallback={Boolean(githubRepository)}
               messageAt={messageAt}
               onClose={() => show(false)}
             />
@@ -395,12 +417,18 @@ function InboxThreadLine({
                       head={heads}
                       thread={thread}
                       repository={repository}
+                      allowBareFallback={Boolean(githubRepository)}
                       messageAt={messageAt}
                     />
                   ))
               ) : newestText ? (
                 <>
-                  <Markdown githubRepository={repository} commits="quiet" messageAt={messageAt}>
+                  <Markdown
+                    githubRepository={repository}
+                    allowBareFallback={Boolean(githubRepository)}
+                    commits="quiet"
+                    messageAt={messageAt}
+                  >
                     {newestText}
                   </Markdown>
                   {thread.promptIds.length === 1 && thread.sentFrom?.[thread.promptIds[0]!] && (

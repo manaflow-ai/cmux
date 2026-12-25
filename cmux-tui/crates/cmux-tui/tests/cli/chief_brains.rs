@@ -1085,3 +1085,83 @@ fn a_chiefs_engine_is_written_where_its_brain_reads_it() {
     let _ = owned.child.wait();
     let _ = fs::remove_dir_all(&files);
 }
+
+#[test]
+fn resetting_a_live_chief_returns_to_the_app_route_without_a_restart() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let files = unique_temp_dir("cme");
+    fs::create_dir_all(&files).unwrap();
+    let stub = files.join("brain.sh");
+    fs::write(&stub, STUB).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let chief_home = files.join("h");
+    fs::create_dir_all(&chief_home).unwrap();
+    let brains = json!({
+        "executable": stub,
+        "home": chief_home,
+        "app": {"harness":"claude", "bin_dir": "/opt/cmux-test/bin", "user_name": "Test Person",
+                "chief_title": "Chief", "acpmux_bin": "/usr/bin/false"},
+    })
+    .to_string();
+    let mut owned = HeadlessServer::start_with_options_and_multiple_chiefs(
+        "chief-engine-reset",
+        None,
+        None,
+        &[("CMUX_TUI_CHIEF_BRAINS", brains.as_str())],
+    );
+    let server = &owned;
+    let made = chief_cli(
+        server,
+        &[
+            "new",
+            "--name",
+            "Scout",
+            "--harness",
+            "antigravity",
+            "--model",
+            "gemini-4-neon",
+            "--effort",
+            "medium",
+            "--json",
+        ],
+        "",
+    );
+    assert_success(&made);
+    let scout =
+        serde_json::from_slice::<Value>(&made.stdout).unwrap()["id"].as_str().unwrap().to_owned();
+    let root = brain_dir(&chief_home, &scout);
+    let first = wait_file(&root.join("pid.1"));
+    let env = env_of(&root.join("env.1"));
+    let settings = || {
+        serde_json::from_slice::<Value>(&fs::read(root.join("optchat/engine.json")).unwrap())
+            .unwrap()
+    };
+    let active = |file: &Value| {
+        let choice = |field: &str, variable: &str| {
+            file[field].as_str().map(str::to_owned).or_else(|| env.get(variable).cloned())
+        };
+        json!({
+            "harness": choice("harness","OPTCHAT_CHIEF_HARNESS").or_else(|| env.get("MUX_HARNESS").cloned()),
+            "model": choice("model","OPTCHAT_CHIEF_MODEL"),
+            "effort": choice("effort","OPTCHAT_CHIEF_EFFORT")
+        })
+    };
+    let before = active(&settings());
+    assert_success(&chief_cli(server, &["edit", &scout, "--harness", "default"], ""));
+    let after = active(&settings());
+    assert_success(&chief_cli(server, &["edit", &scout, "--model", "claude-opus-5-5"], ""));
+    let edited = active(&settings());
+    let starts = wait_file(&root.join("starts"));
+    let pid = wait_file(&root.join("pid.1"));
+    let daemon = i32::try_from(owned.child.id()).unwrap();
+    // SAFETY: the test's own daemon child.
+    unsafe { libc::kill(daemon, libc::SIGTERM) };
+    let _ = owned.child.wait();
+    let _ = fs::remove_dir_all(&files);
+    assert_eq!(starts.trim(), "1");
+    assert_eq!(pid, first);
+    assert_eq!(before, json!({"harness":"antigravity","model":"gemini-4-neon","effort":"medium"}));
+    assert_eq!(after, json!({"harness":"claude","model":null,"effort":null}));
+    assert_eq!(edited, json!({"harness":"claude","model":"claude-opus-5-5","effort":null}));
+}

@@ -19910,6 +19910,8 @@ type Workspace struct {
 	Key       *string `json:"key,omitempty"`
 	// What the workspace is.
 	Kind *WorkspaceKind `json:"kind,omitempty"`
+	// workspace-label-v1: the name the workspace's sidebar row shows, as the frontend drawing it published it (set-workspace-label). In memory only.
+	Label Presence[string] `json:"-"`
 	// The person marked the workspace unread.
 	MarkedUnread *bool       `json:"marked_unread,omitempty"`
 	Name         string      `json:"name"`
@@ -19996,6 +19998,18 @@ func (value Workspace) MarshalJSON() ([]byte, error) {
 		}
 		object["icon"] = encodedField
 	}
+	if value.Label.IsAbsent() {
+		delete(object, "label")
+	} else if value.Label.IsNull() {
+		object["label"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Label.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode Workspace.Label: %w", err)
+		}
+		object["label"] = encodedField
+	}
 	if value.ResourceID.IsAbsent() {
 		delete(object, "resource_id")
 	} else if value.ResourceID.IsNull() {
@@ -20038,6 +20052,7 @@ func (value *Workspace) UnmarshalJSON(data []byte) error {
 		KeepAwake    optionalNonNullJSON[bool]             `json:"keep_awake"`
 		Key          optionalNonNullJSON[string]           `json:"key"`
 		Kind         optionalNonNullJSON[WorkspaceKind]    `json:"kind"`
+		Label        Presence[string]                      `json:"label"`
 		MarkedUnread optionalNonNullJSON[bool]             `json:"marked_unread"`
 		Name         *string                               `json:"name"`
 		NameRevision optionalNonNullJSON[string]           `json:"name_revision"`
@@ -20097,6 +20112,7 @@ func (value *Workspace) UnmarshalJSON(data []byte) error {
 			return fmt.Errorf("decode Workspace.Kind: invalid value %v", *decoded.Kind)
 		}
 	}
+	decoded.Label = fields.Label
 	if fields.MarkedUnread.null {
 		return fmt.Errorf("decode Workspace: non-nullable field marked_unread is null")
 	}

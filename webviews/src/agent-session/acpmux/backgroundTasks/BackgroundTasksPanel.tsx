@@ -62,7 +62,12 @@ import { useNow } from "../subagents/subagentGroupModel";
 import { useOwnLog, type OwnLogChat, type ReadOwnLog } from "../subagents/subagentOwnLog";
 import type { WorkflowAgent } from "../summary/workflow";
 import type { TranscriptRead } from "../summary/workflowTranscript";
-import { useWorkflowTranscript } from "../summary/useWorkflowTranscript";
+import {
+  shouldPullSubagentTranscript,
+  useSubagentTranscript,
+  useWorkflowTranscript,
+} from "../summary/useWorkflowTranscript";
+import type { Subagent } from "../subagents/subagent";
 import {
   anyRunning,
   isLive,
@@ -103,7 +108,15 @@ const ReadsOutput = createContext(true);
 /// How a subagent's own records are read (App.tsx `readSubagentLog`) when the snapshot's view of it
 /// holds none of its rows, or it finished and the view may hold only its end: the drill-in then
 /// draws them, as the subagent's pane does (subagents/subagentOwnLog.ts `needsOwnLog`).
-export type OwnLogReads = { chat: OwnLogChat; read: ReadOwnLog; connected: boolean };
+export type OwnLogReads = {
+  chat: OwnLogChat;
+  read: ReadOwnLog;
+  connected: boolean;
+  /// On-demand `_acpmux/subagent_transcript` readback for harnesses whose child steps are not
+  /// streamed into the chat log (Antigravity `invoke_subagent` children).
+  readTranscript?: TranscriptRead;
+  connection?: string;
+};
 const NO_READ: ReadOwnLog = () => Promise.resolve([]);
 
 /// `agentId` is a subagent's id, or for a workflow's agent (`workflow`) its workflow pane id.
@@ -219,7 +232,10 @@ export function BackgroundTasksPanel({
     if (stack.length > 0) setStack([]);
     setCommandDrill({ taskId: task.id, toolCallId: task.toolCallId, processId: task.processId });
   };
-  const closeCommand = () => setCommandDrill(undefined);
+  const closeCommand = () => {
+    setCommandDrill(undefined);
+    setTarget(undefined);
+  };
   const back = () => {
     if (showingCommand) return closeCommand();
     setStack((now) => now.slice(0, -1));
@@ -238,8 +254,14 @@ export function BackgroundTasksPanel({
   const drillAgent = drill && !drill.workflow ? drill.agentId : undefined;
   const viewRows = drillAgent ? views?.[drillAgent] : undefined;
   const drillRunning = drilled?.state === "running";
+  const drillPullsTranscript = shouldPullSubagentTranscript({
+    paneId: drillAgent,
+    canPullTranscript: Boolean(ownLog?.readTranscript && ownLog?.chat.session),
+    kind: drilled?.subagent?.kind,
+    agentId: drilled?.transcriptAgentId,
+  });
   const own = useOwnLog(
-    ownLog && drillAgent && (!viewRows?.length || !drillRunning) ? drillAgent : undefined,
+    ownLog && drillAgent && !drillPullsTranscript && (!viewRows?.length || !drillRunning) ? drillAgent : undefined,
     ownLog?.chat ?? {},
     ownLog?.read ?? NO_READ,
     ownLog?.connected ?? false,
@@ -379,7 +401,22 @@ export function BackgroundTasksPanel({
                 />
               </NestedAgents.Provider>
             )}
-            {drill && !drill.workflow && (
+            {drill && !drill.workflow && drillPullsTranscript && ownLog?.readTranscript && (
+              <NestedAgents.Provider value={nested}>
+                <PulledSubagentTranscript
+                  key={`${stack.length}:${drill.agentId}:${drilled!.transcriptAgentId}`}
+                  paneId={drill.agentId}
+                  sessionId={ownLog.chat.session}
+                  agentId={drilled!.transcriptAgentId!}
+                  agent={drilled!.subagent}
+                  running={drillRunning}
+                  read={ownLog.readTranscript}
+                  connection={ownLog.connection ?? ""}
+                  streamedSignal={viewRows?.length}
+                />
+              </NestedAgents.Provider>
+            )}
+            {drill && !drill.workflow && !drillPullsTranscript && (
               <NestedAgents.Provider value={nested}>
                 <SubagentTranscript
                   key={`${stack.length}:${drill.agentId}`}
@@ -569,23 +606,33 @@ function VirtualizedFinishedRows({
     return { scrollTop, viewport, offsetTop };
   }, [listRef]);
 
-  const [windowRange, setWindowRange] = useState(() => {
-    const { scrollTop, viewport, offsetTop } = readMetrics();
-    return finishedWindowRange(entries.length, scrollTop, viewport, offsetTop, focusIndex);
-  });
+  const [windowRange, setWindowRange] = useState(() =>
+    finishedWindowRange(
+      entries.length,
+      0,
+      (typeof window !== "undefined" ? window.innerHeight : 640) || 640,
+      0,
+      focusIndex,
+    ),
+  );
+
+  // Once the user scrolls, stop re-clamping the virtualized window back to `focusIndex` for this target.
+  const releasedFocusRef = useRef<typeof target>(undefined);
 
   // Keep the mounted window synced with scroll at 120Hz via rAF coalescing and passive listener.
   useEffect(() => {
     const scroller = listRef.current;
     const update = () => {
       const { scrollTop, viewport, offsetTop } = readMetrics();
-      const next = finishedWindowRange(entries.length, scrollTop, viewport, offsetTop, focusIndex);
+      const activeFocus = target !== undefined && releasedFocusRef.current === target ? undefined : focusIndex;
+      const next = finishedWindowRange(entries.length, scrollTop, viewport, offsetTop, activeFocus);
       setWindowRange((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
     };
     update();
     if (!scroller) return;
     let raf = 0;
     const onScroll = () => {
+      if (target !== undefined) releasedFocusRef.current = target;
       if (raf !== 0) return;
       raf = window.requestAnimationFrame(() => {
         raf = 0;
@@ -597,7 +644,7 @@ function VirtualizedFinishedRows({
       scroller.removeEventListener("scroll", onScroll);
       if (raf !== 0) window.cancelAnimationFrame(raf);
     };
-  }, [listRef, entries.length, focusIndex, readMetrics]);
+  }, [listRef, entries.length, focusIndex, target, readMetrics]);
 
   // Clamp window if entries shrank (e.g. Clear finished).
   const start = Math.min(windowRange.start, entries.length);
@@ -671,20 +718,72 @@ const focusedIn = (
 ) => (focus && tasks.some((task) => matchesBackgroundFocus(task, focus)) ? focus.at : undefined);
 
 /// The group a subagent is, or the one it is a task of.
-type Drilled = { name: string; state: BackgroundState; startedAt?: number; endedAt?: number; workflow?: WorkflowAgent };
+type Drilled = {
+  name: string;
+  state: BackgroundState;
+  startedAt?: number;
+  endedAt?: number;
+  workflow?: WorkflowAgent;
+  transcriptAgentId?: string;
+  subagent?: Subagent;
+};
 
 function agentOf(groups: readonly BackgroundGroup[], agentId: string): Drilled | undefined {
   for (const group of groups) {
     const span = (of: { startedAt?: number; endedAt?: number }) => ({ startedAt: of.startedAt, endedAt: of.endedAt });
-    if (group.agentId === agentId) return { name: group.name, state: group.state, ...span(group) };
+    if (group.agentId === agentId)
+      return {
+        name: group.name,
+        state: group.state,
+        ...span(group),
+        ...(group.transcriptAgentId ? { transcriptAgentId: group.transcriptAgentId, subagent: group.subagent } : {}),
+      };
     for (const task of [...group.running, ...group.finished]) {
       if (task.kind === "agent" && task.agentId === agentId)
-        return { name: task.title, state: task.state, ...span(task) };
+        return {
+          name: task.title,
+          state: task.state,
+          ...span(task),
+          ...(task.transcriptAgentId ? { transcriptAgentId: task.transcriptAgentId, subagent: task.subagent } : {}),
+        };
       if (task.workflow?.pane === agentId)
         return { name: task.title, state: task.state, workflow: task.workflow.agent, ...span(task) };
     }
   }
   return undefined;
+}
+
+/// On-demand transcript drill-in for a non-workflow subagent (Antigravity `invoke_subagent`).
+function PulledSubagentTranscript({
+  paneId,
+  sessionId,
+  agentId,
+  agent,
+  running,
+  read,
+  connection,
+  streamedSignal,
+}: {
+  paneId: string;
+  sessionId: string | undefined;
+  agentId: string;
+  agent?: Subagent;
+  running: boolean;
+  read: TranscriptRead;
+  connection: string;
+  streamedSignal?: number;
+}) {
+  const transcript = useSubagentTranscript(paneId, sessionId, agentId, agent, read, connection, streamedSignal);
+  const rows = useMemo(() => (transcript.rows ?? []).filter((row) => row.kind !== "notice"), [transcript.rows]);
+  const notice = transcript.rows?.find((row) => row.kind === "notice")?.text;
+  return (
+    <SubagentTranscript
+      rows={rows}
+      running={running}
+      notice={notice}
+      onLoadOlder={transcript.canLoadOlder ? transcript.loadOlder : undefined}
+    />
+  );
 }
 
 /// A workflow agent's transcript, read through acpmux as the app's workflow pane reads it. Its rows

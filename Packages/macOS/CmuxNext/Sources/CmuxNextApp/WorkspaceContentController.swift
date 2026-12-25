@@ -321,7 +321,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
             let focused = layoutModel.focusedPane, wasMounted = focused.map { panes[$0] != nil } ?? true
             layoutView.syncWithModel()
             if !isParked, let focused, !wasMounted, panes[focused] != nil {
-                isApplying = wasApplying; focus.send(.contentPresented(pane: focused.rawValue)); isApplying = true
+                isApplying = wasApplying; focus.send(.contentPresented(pane: focused.rawValue)); services.keyRouter.newTabInputCoordinator.flush(in: contentView.window); isApplying = true
             }
         }
         if HomeDock.revealWhenDocked(workspace, reveal: services.launchReveal) { DebugTimings.markLaunch("home.saved_page_shown") }

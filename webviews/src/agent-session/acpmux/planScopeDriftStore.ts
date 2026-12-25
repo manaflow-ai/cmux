@@ -4,10 +4,38 @@
 import { useSyncExternalStore } from "react";
 
 export type PlanScopeDrift = { sessionId: string; path: string; area: string };
+/** Most settled session scopes and pending edit sets retained in O(1) LRU order; unresolved drift banners are never evicted or rescanned. */
+export const MAX_PLAN_SCOPE_SESSIONS = 64;
+
 type ScopeState = { scope: Set<string>; reported: Set<string>; drift?: PlanScopeDrift };
 const states = new Map<string, ScopeState>();
+/// Only settled (no active drift banner) session ids in LRU order (oldest first) so eviction is O(1).
+const settledStates = new Set<string>();
 const pendingEdits = new Map<string, Set<string>>();
 const listeners = new Set<() => void>();
+
+function syncStateRetention(sessionId: string, state: ScopeState): void {
+  states.set(sessionId, state);
+  settledStates.delete(sessionId);
+  if (state.drift !== undefined) return;
+  settledStates.add(sessionId);
+  while (settledStates.size > MAX_PLAN_SCOPE_SESSIONS) {
+    const oldest = settledStates.values().next().value!;
+    settledStates.delete(oldest);
+    states.delete(oldest);
+  }
+}
+
+export function planScopeDriftStats(): { states: number; settledStates: number; pendingEdits: number } {
+  return { states: states.size, settledStates: settledStates.size, pendingEdits: pendingEdits.size };
+}
+
+export function resetPlanScopeDriftForTest(): void {
+  states.clear();
+  settledStates.clear();
+  pendingEdits.clear();
+  notify();
+}
 const notify = () => {
   for (const listener of listeners) listener();
 };
@@ -61,7 +89,7 @@ export function approvePlan(sessionId: string, markdown: string | undefined): vo
   if (!sessionId || !markdown?.trim()) return;
   const scope = planScopeFromMarkdown(markdown);
   if (!scope.length) return;
-  states.set(sessionId, { scope: new Set(scope), reported: new Set() });
+  syncStateRetention(sessionId, { scope: new Set(scope), reported: new Set() });
   const edits = pendingEdits.get(sessionId);
   if (edits) {
     pendingEdits.delete(sessionId);
@@ -73,6 +101,7 @@ export function approvePlan(sessionId: string, markdown: string | undefined): vo
 export function clearPlanScope(sessionId: string | undefined): void {
   if (!sessionId) return;
   pendingEdits.delete(sessionId);
+  settledStates.delete(sessionId);
   if (states.delete(sessionId)) notify();
 }
 
@@ -89,13 +118,20 @@ export function rememberPlanEdit(sessionId: string, paths: readonly string[]): v
     const normalized = pathOf(path);
     if (normalized && !isPlanFile(normalized)) edits.add(normalized);
   }
-  if (edits.size) pendingEdits.set(sessionId, edits);
+  if (edits.size) {
+    pendingEdits.delete(sessionId);
+    pendingEdits.set(sessionId, edits);
+    while (pendingEdits.size > MAX_PLAN_SCOPE_SESSIONS) {
+      pendingEdits.delete(pendingEdits.keys().next().value!);
+    }
+  }
 }
 
 /** Notes an edit and returns the first new out-of-scope area. */
 export function observePlanEdit(sessionId: string, paths: readonly string[]): PlanScopeDrift | undefined {
   const state = states.get(sessionId);
   if (!state) return undefined;
+  syncStateRetention(sessionId, state);
   const named = paths.map(pathOf).filter((path): path is string => !!path && !isPlanFile(path));
   // One edit names one file, often twice (relative and absolute): any spelling in scope covers it.
   if (named.some((path) => [...state.scope].some((scope) => inScope(path, scope)))) return undefined;
@@ -104,6 +140,7 @@ export function observePlanEdit(sessionId: string, paths: readonly string[]): Pl
     if (state.reported.has(area)) continue;
     state.reported.add(area);
     state.drift = { sessionId, path, area };
+    settledStates.delete(sessionId);
     notify();
     return state.drift;
   }
@@ -142,6 +179,7 @@ export function keepPlanScopeArea(sessionId: string, area: string): void {
   if (!state || !area) return;
   state.scope.add(area.endsWith("/") ? area : `${area}/`);
   state.drift = undefined;
+  syncStateRetention(sessionId, state);
   notify();
 }
 
@@ -149,6 +187,7 @@ export function dismissPlanScopeDrift(sessionId: string): void {
   const state = states.get(sessionId);
   if (state?.drift) {
     state.drift = undefined;
+    syncStateRetention(sessionId, state);
     notify();
   }
 }
@@ -174,6 +213,6 @@ export function setPlanScopeDrift(value: unknown): void {
   if (typeof sessionId !== "string" || typeof path !== "string" || typeof area !== "string") return;
   const state = states.get(sessionId) ?? { scope: new Set<string>(), reported: new Set<string>() };
   state.drift = { sessionId, path, area };
-  states.set(sessionId, state);
+  syncStateRetention(sessionId, state);
   notify();
 }

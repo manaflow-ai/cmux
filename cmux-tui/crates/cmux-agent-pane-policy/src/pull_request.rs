@@ -83,6 +83,9 @@ fn upper(text: &str) -> String {
 
 /// Swift `text.hasPrefix("https://") && !text.contains(where: \.isWhitespace)`.
 pub fn is_https_link(text: &str) -> bool {
+    if text.is_ascii() {
+        return text.starts_with("https://") && !text.bytes().any(|b| b.is_ascii_whitespace());
+    }
     let mut clusters = text.graphemes(true);
     let starts = "https://"
         .chars()

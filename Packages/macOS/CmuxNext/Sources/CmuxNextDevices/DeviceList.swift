@@ -1,4 +1,5 @@
-public import Foundation
+import Foundation
+import CmuxNextCompat
 
 /// The hub's records as physical devices, as Rust decides (`cloud_identity_device_list`,
 /// cmux-cloud-config `device_list`): each cmux build (NIGHTLY, DEV, tagged DEV) and each identity
@@ -34,8 +35,8 @@ public struct DeviceList: Sendable, Equatable {
                    macScreenShared: $0.macScreenShared, lastSeenAt: $0.lastSeenAt?.timeIntervalSince1970,
                    createdAt: $0.createdAt?.timeIntervalSince1970, machineId: $0.machineId)
         })
-        if let data = try? JSONEncoder().encode(request), let answer = AppRules.call("cloud_identity_device_list", data),
-           let reply = try? JSONDecoder().decode(Reply.self, from: answer) {
+        if let data = try? JSONCoders.encode(request), let answer = AppRules.call("cloud_identity_device_list", data),
+           let reply = try? JSONCoders.decode(Reply.self, from: answer) {
             return DeviceList(thisDevice: reply.thisDevice, others: reply.others)
         }
         return DeviceList(thisDevice: [thisID],

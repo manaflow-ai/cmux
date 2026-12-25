@@ -1,5 +1,7 @@
 [step.claude-vs-acpmux]
 job = "linux"
+# reads_diff = false: pure-tree Python unit tests for claude-vs-acpmux bench; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 120
 title = "Test agent latency measurement receipts"
 about = "Reject incomplete measurements and keep benchmark discovery and GUI receipt checks covered."

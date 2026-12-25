@@ -555,7 +555,7 @@ fn page_reply_at(
 /// The serialized result size, before the request id and JSON-RPC envelope. The one MiB margin in
 /// [`REPLY_BYTES`] is deliberately larger than those wrappers and peer annotations.
 fn result_bytes(reply: &Value) -> usize {
-    serde_json::to_string(reply).map_or(usize::MAX, |text| text.len())
+    super::page_bytes::json_bytes(reply)
 }
 
 /// Omit the largest event payloads only when one whole turn still cannot fit after page sizing.

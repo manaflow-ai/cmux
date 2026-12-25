@@ -1,0 +1,24 @@
+# Fast Python source scanners for the iPhone app (NoRawTimeoutCopyTests and RemovedChiefStatesTests).
+# Migrated off feat-cmux-next pull_request execution in .github/workflows/ios-source-scanners-linux.yml
+# so the step-table linux job and land gates run them directly in <1s without spawning a separate workflow job.
+[step.ios-source-scanners]
+job = "linux"
+land_gate = true
+pr_scope = false
+timeout = 120
+title = "iPhone source scanners (Python)"
+about = "cmux-next-ios/scripts/ios_source_scanners.py: NoRawTimeoutCopyTests and RemovedChiefStatesTests"
+inputs = [
+  "ci/steps.d/ios-source-scanners.toml",
+  "cmux-next-ios/CmuxMobileKit/Sources/**",
+  "cmux-next-ios/App/**",
+  "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/NoRawTimeoutCopyTests.swift",
+  "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/RemovedChiefStatesTests.swift",
+  "cmux-next-ios/scripts/ios_source_scanners.py",
+  ".github/workflows/ios-source-scanners-linux.yml",
+  "scripts/ci/new_red_only.sh",
+]
+run = '''
+SCANNERS="NoRawTimeoutCopyTests.swift RemovedChiefStatesTests.swift" \
+  scripts/ci/new_red_only.sh ios-source-scanners -- python3 -I cmux-next-ios/scripts/ios_source_scanners.py
+'''

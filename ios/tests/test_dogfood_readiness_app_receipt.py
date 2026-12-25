@@ -12,14 +12,18 @@ credential leaves the temporary directory. They run on Linux and macOS.
 
 from __future__ import annotations
 
+import functools
 import json
+import multiprocessing
 import os
 import plistlib
 import platform
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -260,6 +264,87 @@ def lib_call(script: str, env: dict[str, str] | None = None) -> subprocess.Compl
     )
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+_FORK_RESULTS: dict[tuple[str, str], tuple[str, str] | None] = {}
+_FORK_CLASSES: dict[str, type[unittest.TestCase]] = {}
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(*classes: type[unittest.TestCase]) -> None:
+    if sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    items = []
+    for cls in classes:
+        _FORK_CLASSES[cls.__name__] = cls
+        for name, val in vars(cls).items():
+            if getattr(val, "_is_fork_case", False) and (cls.__name__, name) not in _FORK_RESULTS:
+                items.append((cls.__name__, name))
+    if len(items) < 2:
+        return
+    workers = min(len(items), _usable_cpus())
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    try:
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        return
+    try:
+        results = pool.map(_run_fork_case, items)
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class ReadinessModeTest(unittest.TestCase):
     def test_mode_comes_from_the_app_contract(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -281,6 +366,8 @@ class ReadinessModeTest(unittest.TestCase):
 
 class ReceiptValidationTest(unittest.TestCase):
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = Path(tempfile.mkdtemp(prefix="cmux-receipt-validate-"))
         self.base = {
             "schema": 1, "nonce": "n1", "client_id": "c1", "bundle_id": "dev.cmux.ios.rdyt",
@@ -289,7 +376,8 @@ class ReceiptValidationTest(unittest.TestCase):
         }
 
     def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        if hasattr(self, "tmp"):
+            shutil.rmtree(self.tmp, ignore_errors=True)
 
     def validate(self, receipt: dict | str | None, source: str = "") -> subprocess.CompletedProcess[str]:
         path = self.tmp / "readiness.json"
@@ -302,6 +390,7 @@ class ReceiptValidationTest(unittest.TestCase):
             f'cmux_attach_validate_app_receipt "{path}" n1 c1 dev.cmux.ios.rdyt {ACCOUNT} "{source}"'
         )
 
+    @_fork_case
     def test_valid_receipt_is_sanitized(self) -> None:
         result = self.validate(dict(self.base, account_email="Person@Example.COM"))
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -309,6 +398,7 @@ class ReceiptValidationTest(unittest.TestCase):
         self.assertEqual(sanitized["account_email"], ACCOUNT)
         self.assertNotIn("nonce", sanitized)
 
+    @_fork_case
     def test_pending_or_stale_receipts_keep_waiting(self) -> None:
         for name, receipt in {
             "missing file": None,
@@ -318,6 +408,7 @@ class ReceiptValidationTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(self.validate(receipt).returncode, 1)
 
+    @_fork_case
     def test_identity_mismatches_fail_definitively(self) -> None:
         for name, receipt in {
             "wrong account": dict(self.base, account_email="other@example.com"),
@@ -331,6 +422,7 @@ class ReceiptValidationTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(self.validate(receipt).returncode, 3)
 
+    @_fork_case
     def test_restored_requirement(self) -> None:
         self.assertEqual(self.validate(self.base, "restored").returncode, 3)
         restored = dict(self.base, session_source="restored")
@@ -339,10 +431,13 @@ class ReceiptValidationTest(unittest.TestCase):
 
 class LauncherTest(unittest.TestCase):
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.box = Sandbox()
 
     def tearDown(self) -> None:
-        self.box.close()
+        if hasattr(self, "box"):
+            self.box.close()
 
     def assert_app_receipt_pass(self, result: subprocess.CompletedProcess[str]) -> None:
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -368,18 +463,22 @@ class LauncherTest(unittest.TestCase):
         path = self.box.receipts / f"rdyt-{DEVICE_ID.lower()}.json"
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
+    @_fork_case
     def test_explicit_app_receipt_passes_without_the_mac(self) -> None:
         self.assert_app_receipt_pass(self.box.launch("--readiness", "app-receipt"))
 
+    @_fork_case
     def test_app_receipt_ignores_ensure_mac(self) -> None:
         result = self.box.launch("--readiness", "app-receipt", "--ensure-mac")
         self.assert_app_receipt_pass(result)
         self.assertIn("--attach/--ensure-mac ignored", result.stdout)
 
+    @_fork_case
     def test_auto_reads_the_installed_app_contract(self) -> None:
         app = write_app(self.box.root / "cmux.app", "app-receipt-v1")
         self.assert_app_receipt_pass(self.box.launch(CMUX_INSTALLED_APP_PATH=str(app)))
 
+    @_fork_case
     def test_wrong_account_fails_with_app_receipt_retry(self) -> None:
         result = self.box.launch("--readiness", "app-receipt", scenario="wrong-account")
         self.assertEqual(result.returncode, 1)
@@ -390,6 +489,7 @@ class LauncherTest(unittest.TestCase):
         self.assertNotIn("--ensure-mac", retry)
         self.assertFalse(self.box.receipts.exists() and any(self.box.receipts.iterdir()))
 
+    @_fork_case
     def test_stale_nonce_and_missing_receipt_time_out(self) -> None:
         for scenario, reason in (("stale-nonce", "nonce mismatch"), ("missing", "no receipt published yet")):
             with self.subTest(scenario=scenario):
@@ -398,6 +498,7 @@ class LauncherTest(unittest.TestCase):
                 self.assertIn(reason, result.stderr)
                 self.assertIn("iPhone auth gate FAILED", result.stderr)
 
+    @_fork_case
     def test_reload_style_launch_ignores_ensure_mac(self) -> None:
         # ios/scripts/reload.sh passes CMUX_INSTALLED_APP_PATH and --ensure-mac.
         app = write_app(self.box.root / "cmux.app", "app-receipt-v1")
@@ -414,6 +515,7 @@ class LauncherTest(unittest.TestCase):
         self.assertNotIn("devicectl", self.box.log("xcrun-argv.log"))
         self.assertEqual(self.box.launch_env(), {})
 
+    @_fork_case
     def test_auto_without_the_app_receipt_contract_is_refused(self) -> None:
         # No CMUXDogfoodReadiness key (or no app path) used to fall back to
         # mac-rpc and wait for a Mac event. Nothing publishes it now.
@@ -426,6 +528,7 @@ class LauncherTest(unittest.TestCase):
                     self.assertIn("--readiness app-receipt", result.stderr)
                     self.assertIn("CMUX_INSTALLED_APP_PATH", result.stderr)
 
+    @_fork_case
     def test_refusal_happens_before_credentials_load(self) -> None:
         missing = self.box.root / "missing.env"
         result = subprocess.run(
@@ -435,6 +538,7 @@ class LauncherTest(unittest.TestCase):
         )
         self.assert_refused_before_work(result)
 
+    @_fork_case
     def test_explicit_mac_rpc_is_refused(self) -> None:
         result = self.box.launch("--readiness", "mac-rpc", "--ensure-mac")
         self.assert_refused_before_work(result)
@@ -448,6 +552,7 @@ class LauncherTest(unittest.TestCase):
             cwd=REPO_ROOT, text=True, capture_output=True, timeout=120,
         )
 
+    @_fork_case
     def test_simulator_auto_reads_the_installed_simulator_app(self) -> None:
         # dev-setup.sh and ios-sim-install.sh pass --ensure-mac/--attach with no
         # app path; auto reads the app installed on the simulator.
@@ -466,6 +571,7 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(receipt["readiness"], "app-receipt")
         self.assertEqual(receipt["target"], "simulator_injection")
 
+    @_fork_case
     def test_simulator_without_the_contract_is_refused_before_launch(self) -> None:
         for name, env in (("no installed app", {}),
                           ("app without the key", {"FAKE_SIM_APP": str(write_app(self.box.root / "old.app", None))})):
@@ -478,6 +584,7 @@ class LauncherTest(unittest.TestCase):
                 self.assertNotIn("simctl terminate", self.box.log("xcrun-argv.log"))
                 self.assertEqual(self.box.launch_env(), {})
 
+    @_fork_case
     def test_contract_check_ignores_an_ambient_app_path(self) -> None:
         app = write_app(self.box.root / "future.app", "app-receipt-v9")
         result = subprocess.run(
@@ -490,11 +597,13 @@ class LauncherTest(unittest.TestCase):
         self.assertIn(f"CMUX_DEV_AUTH_ACCOUNT={ACCOUNT}", result.stdout)
         self.assertNotIn(PASSWORD, result.stdout + result.stderr)
 
+    @_fork_case
     def test_invalid_mode_is_refused(self) -> None:
         result = self.box.launch("--readiness", "pairing")
         self.assertEqual(result.returncode, 2)
         self.assertIn("--readiness must be app-receipt or auto", result.stderr)
 
+    @_fork_case
     def test_release_gate_and_restore_pairing_are_refused(self) -> None:
         for args in (("--iroh-release-gate", "relayOnly"),
                      ("--iroh-release-gate", "relayOnly", "--readiness", "app-receipt"),
@@ -511,11 +620,15 @@ class LauncherTest(unittest.TestCase):
 
 class VerifierTest(unittest.TestCase):
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.box = Sandbox()
 
     def tearDown(self) -> None:
-        self.box.close()
+        if hasattr(self, "box"):
+            self.box.close()
 
+    @_fork_case
     def test_restored_session_passes_credential_free(self) -> None:
         result = self.box.verify("--readiness", "app-receipt", session_source="restored")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -529,6 +642,7 @@ class VerifierTest(unittest.TestCase):
         self.assertEqual(self.box.receipt()["session_source"], "restored")
         self.assertEqual(self.box.log("cmux.log"), "")
 
+    @_fork_case
     def test_fresh_sign_in_does_not_prove_persistence(self) -> None:
         result = self.box.verify("--readiness", "app-receipt", session_source="auto_login")
         self.assertEqual(result.returncode, 1)
@@ -536,6 +650,7 @@ class VerifierTest(unittest.TestCase):
         self.assertIn("expected restored", result.stdout)
         self.assertIn("--readiness app-receipt", result.stdout)
 
+    @_fork_case
     def test_auto_reuses_the_launchers_recorded_mode(self) -> None:
         self.box.receipts.mkdir(mode=0o700)
         path = self.box.receipts / f"rdyt-{DEVICE_ID.lower()}.json"
@@ -550,6 +665,7 @@ class VerifierTest(unittest.TestCase):
         self.assertEqual(self.box.log("xcrun-argv.log"), "", "no device may be probed")
         self.assertEqual(self.box.log("cmux.log"), "")
 
+    @_fork_case
     def test_auto_without_an_app_receipt_contract_is_refused(self) -> None:
         old = write_app(self.box.root / "old.app", None)
         self.box.receipts.mkdir(mode=0o700)
@@ -567,6 +683,7 @@ class VerifierTest(unittest.TestCase):
                 self.assert_refused_before_work(result)
                 self.assertIn("rerun with --readiness app-receipt", result.stderr)
 
+    @_fork_case
     def test_explicit_mac_rpc_is_refused_before_credentials_load(self) -> None:
         result = subprocess.run(
             ["bash", str(VERIFIER), "--tag", "rdyt", "--device-id", DEVICE_ID,
@@ -575,6 +692,11 @@ class VerifierTest(unittest.TestCase):
         )
         self.assert_refused_before_work(result)
         self.assertIn("--readiness mac-rpc has no target", result.stderr)
+
+
+
+def setUpModule() -> None:
+    _run_cases_in_fork_pool(ReceiptValidationTest, LauncherTest, VerifierTest)
 
 
 if __name__ == "__main__":

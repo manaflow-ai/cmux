@@ -1,9 +1,11 @@
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 // Long names in the changes tree and the diff tab's files tree: clipped at the right edge with a fade (no ellipsis, no middle
 // truncation that keeps the extension), the +N -M counts always whole, and on hover or keyboard
 // focus the name scrolls once to show its end (the tabs' and workspaces' marquee: ui/titleFade.ts).
 // Pierre renders the rows; TREE_TITLE_CSS lays its name out as one unclipped line inside the content
 // section, and this layer measures which names are clipped (one read pass, then one write pass,
 // after each change of rows) and runs the marquee on the hovered or focused one.
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { MOTION_SPRINGS, springCurve } from "../../../files-panel-motion";
 import { marqueeKeyframes, marqueeTiming, titleFade, titleFadeMask } from "../../../ui/titleFade";
 import { tunableValue } from "../../../experiments/tunable";
@@ -74,16 +76,18 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
   let active: { row: HTMLElement; path: string; text: HTMLElement; animation: Animation } | null = null;
   let hovered: HTMLElement | null = null;
   let focused: HTMLElement | null = null;
-  let motionObserver: MutationObserver | null = null;
 
   const measure = () => {
     frame = 0;
     const reduce = reducedMotion();
     // Reads.
-    const rows = [...shadow.querySelectorAll<HTMLElement>(ROWS)].flatMap((row) => {
+    const rowNodes = shadow.querySelectorAll<HTMLElement>(ROWS);
+    const rows: { row: HTMLElement; content: HTMLElement; fade: ReturnType<typeof titleFade> }[] = [];
+    for (let i = 0; i < rowNodes.length; i += 1) {
+      const row = rowNodes[i]!;
       const content = row.querySelector<HTMLElement>(CONTENT);
       const text = content?.firstElementChild as HTMLElement | null | undefined;
-      if (!content || !text) return [];
+      if (!content || !text) continue;
       const span = content.clientWidth - TITLE_LEAD_PX;
       const fade = titleFade({
         // The name's box, or what overflows the section (a flattened folder's segments).
@@ -95,21 +99,27 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
         trailingPadding: TITLE_TAIL_PX,
         fadeWidth: options.fadeWidth,
       });
-      return [{ row, content, fade }];
-    });
-    // Writes.
-    for (const { row, content, fade } of rows) {
+      rows.push({ row, content, fade });
+    }
+    // Writes (guarded so unchanged rows do not dirty DOM attributes or trigger style recalcs).
+    for (let i = 0; i < rows.length; i += 1) {
+      const { row, content, fade } = rows[i]!;
       if (fade.truncated) {
-        content.dataset.cmuxClipped = "";
-        content.dataset.cmuxTravel = String(fade.marqueeTravel);
+        if (!("cmuxClipped" in content.dataset)) content.dataset.cmuxClipped = "";
+        const travel = String(fade.marqueeTravel);
+        if (content.dataset.cmuxTravel !== travel) content.dataset.cmuxTravel = travel;
       } else {
-        delete content.dataset.cmuxClipped;
-        delete content.dataset.cmuxTravel;
+        if ("cmuxClipped" in content.dataset) delete content.dataset.cmuxClipped;
+        if ("cmuxTravel" in content.dataset) delete content.dataset.cmuxTravel;
       }
       // Reduce Motion: no marquee, so the whole name is in the tooltip.
-      const label = row.getAttribute("aria-label") ?? "";
-      if (reduce && fade.truncated) row.title = label;
-      else if (row.title === label) row.removeAttribute("title");
+      if (reduce && fade.truncated) {
+        const label = row.getAttribute("aria-label") ?? "";
+        if (row.title !== label) row.title = label;
+      } else if (row.hasAttribute("title")) {
+        const label = row.getAttribute("aria-label") ?? "";
+        if (row.title === label) row.removeAttribute("title");
+      }
     }
   };
   const schedule = () => {
@@ -120,10 +130,14 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
     if (!active) return;
     const { text, animation } = active;
     active = null;
+    if (!animated || isAgentMotionOff() || reducedMotion()) {
+      animation.cancel();
+      return;
+    }
     // Where the name is on screen now: a name caught mid-scroll springs back from there.
-    const shown = animated ? Number.parseFloat(getComputedStyle(text).translate) || 0 : 0;
+    const shown = Number.parseFloat(getComputedStyle(text).translate) || 0;
     animation.cancel();
-    if (isAgentMotionOff() || Math.abs(shown) <= 0.5 || reducedMotion()) return;
+    if (Math.abs(shown) <= 0.5) return;
     const { durationMs, progress } = springCurve(MOTION_SPRINGS.disappear);
     const keyframes = progress.map((value, index) => ({
       offset: index / (progress.length - 1),
@@ -135,11 +149,9 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
   // A host motion-policy change does not necessarily mutate the tree. Cancel the active marquee
   // directly so `ui.animationSpeed: off` cannot leave a Web Animation running until the next hover
   // or focus event. `stop(false)` also skips the spring-back animation under the off policy.
-  const motionRoot = container.ownerDocument.documentElement;
-  motionObserver = new MutationObserver(() => {
+  const stopMotion = observeRootAttributes(container.ownerDocument, ["data-agent-motion"], () => {
     if (isAgentMotionOff()) stop(false);
   });
-  motionObserver.observe(motionRoot, { attributes: true, attributeFilter: ["data-agent-motion"] });
 
   const start = (row: HTMLElement) => {
     if (isAgentMotionOff()) return;
@@ -198,8 +210,7 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
     attributes: true,
     attributeFilter: ["data-item-path"],
   });
-  const resize = new ResizeObserver(schedule);
-  resize.observe(host);
+  const stopResize = observeElementResize(host, schedule);
   shadow.addEventListener("pointerover", onOver);
   host.addEventListener("pointerleave", onLeave);
   shadow.addEventListener("focusin", onFocusIn);
@@ -207,8 +218,8 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
   schedule();
   return () => {
     mutations.disconnect();
-    resize.disconnect();
-    motionObserver?.disconnect();
+    stopResize();
+    stopMotion();
     shadow.removeEventListener("pointerover", onOver);
     host.removeEventListener("pointerleave", onLeave);
     shadow.removeEventListener("focusin", onFocusIn);

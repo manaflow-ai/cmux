@@ -38,7 +38,8 @@ public struct TerminalLink: Equatable, Sendable {
 ///
 /// A link is an `http(s)://` or `file://` URL, a bare loopback address with a port
 /// (`localhost:3000/api`, read as `http://`), or an absolute path (`/Users/me/a.swift:12`,
-/// a `file://` URL without its line and column): what Ghostty's Cmd-click opens on the Mac.
+/// a `file://` URL without its line and column) or one under the home folder (`~/a.html`):
+/// what Ghostty's Cmd-click opens on the Mac.
 ///
 /// ```swift
 /// let finder = TerminalLinkFinder(rows: ["see https://cmux.com/docs now"], firstRow: 40, columns: 80)
@@ -206,21 +207,26 @@ public struct TerminalLinkFinder: Sendable {
     }
 
     /// An absolute path at `start`: a `/` that starts a word (or follows `(`, `=`, a quote),
-    /// with at least two parts (`/tmp/a`; not `and/or`, not `/s`). A trailing `:line` or
-    /// `:line:column` stays in the range but not in the URL.
+    /// with at least two parts (`/tmp/a`; not `and/or`, not `/s`), or a path under the home
+    /// folder, `~/` and at least one part (`~/Development/report.html`, as agents print paths;
+    /// ``TerminalSelectionLink/homeURL(_:)``). A trailing `:line` or `:line:column` stays in
+    /// the range but not in the URL.
     private static func path(in characters: [Character], at start: Int) -> (range: Range<Int>, url: URL)? {
-        guard characters[start] == "/", start + 1 < characters.count, characters[start + 1] != "/",
+        let home = characters[start] == "~"
+        let slash = home ? start + 1 : start
+        guard slash < characters.count, characters[slash] == "/", slash + 1 < characters.count, characters[slash + 1] != "/",
               start == 0 || "([='\"".contains(characters[start - 1]) else { return nil }
         let end = linkEnd(in: characters, from: start)
-        var path = String(characters[start..<end])
+        guard end > slash else { return nil }
+        var path = String(characters[slash..<end])
         // `file.swift:12:5`: the editor's place, not part of the file's name.
         while let colon = path.lastIndex(of: ":"), path.index(after: colon) < path.endIndex,
               path[path.index(after: colon)...].allSatisfy(\.isNumber) {
             path = String(path[..<colon])
         }
         let parts = path.split(separator: "/")
-        guard parts.count >= 2, parts.allSatisfy({ $0.contains { $0.isLetter || $0.isNumber } }) else { return nil }
-        return (start..<end, URL(fileURLWithPath: path))
+        guard parts.count >= (home ? 1 : 2), parts.allSatisfy({ $0.contains { $0.isLetter || $0.isNumber } }) else { return nil }
+        return (start..<end, home ? TerminalSelectionLink.homeURL("~" + path) : URL(fileURLWithPath: path))
     }
 
     /// What may come right before a bare host and still be part of a longer name.

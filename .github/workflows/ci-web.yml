@@ -133,7 +133,24 @@ jobs:
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
           sparse-checkout: |
             /*
-            !/cmux-next-ios/verify/
+            !/cmux-next-ios/
+            !/Packages/
+            !/plans/
+            !/docs/
+            !/examples/
+            !/backend/
+            !/art/
+            !/workers/
+            !/Native/
+            !/ios/
+            !/first-party-apps/
+            !/Assets.xcassets/
+            !/design/
+            !/experiments/
+            !/web/
+            /web/tests/
+            /web/data/model-catalog/
+            /web/services/upstreamError.ts
           persist-credentials: false
 
       # The push base is not in a depth-2 clone; fetch it alone (an unknown one runs everything). `all` runs every
@@ -153,6 +170,7 @@ jobs:
         id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
+          CMUX_WEB_DIFF_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
           WEB_SUBAREAS_BASE: ${{ inputs.sha != '' && 'all' || inputs.push_base }}
         run: python3 scripts/ci/web_subareas.py route
 
@@ -255,6 +273,10 @@ jobs:
               python3 scripts/ci/webviews_test_history.py known-reds "$history" --before "$(git log -1 --format=%ct HEAD^1)" \
                 --out "$RUNNER_TEMP/webviews-durations/base-reds.json"; } ||
               { rm -f "$RUNNER_TEMP/webviews-durations/base-reds.json"; echo "the base's webview reds are unread: every red file is retried"; }
+            if [ -s "$history" ]; then
+              python3 scripts/ci/webviews_test_history.py flaky "$history" > "$RUNNER_TEMP/webviews-durations/base-flaky" ||
+                rm -f "$RUNNER_TEMP/webviews-durations/base-flaky"
+            fi
             # Files red on every base push for HELD_RED_HOURS or more are left to the batch runs (held-red-files): the
             # shards skip them, and a file the change edits still runs. Undo: the repository variable
             # CMUX_WEB_TEST_HELD_RED_HOURS=0.
@@ -389,6 +411,9 @@ jobs:
         env:
           REACT_APPS_CLASS: ${{ steps.react-shards.outputs.class }}
         run: |
+          # --source hashes worktree files, including arbitrary imports outside webviews/.
+          # Restore the usual checkout for both revisions only on this path.
+          git sparse-checkout set --no-cone '/*' '!/cmux-next-ios/verify/'
           plan="$RUNNER_TEMP/base-bundle-plan"
           mkdir -p "$plan"
           cp scripts/ci/webviews_test_history.py "$plan/"
@@ -425,6 +450,7 @@ jobs:
           path: |
             ${{ runner.temp }}/webviews-durations/manifest.json
             ${{ runner.temp }}/webviews-durations/base-reds.json
+            ${{ runner.temp }}/webviews-durations/base-flaky
             ${{ runner.temp }}/webviews-durations/held-reds
             ${{ runner.temp }}/webviews-durations/pr-shard-files
             ${{ runner.temp }}/webviews-durations/pr-shard-direct.json
@@ -451,6 +477,26 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.sha || '' }}
+          # Typecheck and relay catalog validation read web/, the shared relay
+          # catalog files, and cross-directory TS modules imported by web/tests/.
+          # Keep every lockfile in the shared Bun cache key.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/
+            /scripts/ci/
+            /web/
+            /config/iroh/managed-relay-catalog.json
+            /workers/presence/src/generated/managedRelayCatalog.ts
+            /workers/presence/src/routePrivacy.ts
+            /workers/cmux-vm/src/egress-allowlist.ts
+            /images/cmux-vm/auto-roll.ts
+            /webviews/bun.lock
+            /cmux-tui/frontends/web/bun.lock
+            /scripts/react-doctor/bun.lock
+            /agent-chat/bun.lock
+            /backend/bun.lock
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
@@ -603,6 +649,52 @@ jobs:
           # The merge commit with its parents: a red is compared with the merge parent's.
           fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}
           persist-credentials: false
+          # Typecheck runs protocol codegen, string catalog postinstall, and vp/tsc
+          # under webviews/, via fast_gate_webviews_checks.py (which imports
+          # /scripts/web_lint_prepush.py). Keep /.gitignore (so vp/oxlint skips
+          # node_modules/), all cross-directory imports, and every lockfile in the
+          # shared Bun cache key.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitignore
+            /.gitmodules
+            /.github/actions/
+            /.node-version
+            /scripts/ci/
+            /scripts/web_lint_prepush.py
+            /webviews/
+            /schemas/
+            /config/vite-plus/
+            /clients/ts/cloud/src/generated.ts
+            /Resources/markdown-viewer/
+            /web/data/model-catalog/
+            /web/services/upstreamError.ts
+            /examples/gallery/gallery.json
+            /examples/setups/
+            /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
+            /Packages/macOS/CmuxNext/Sources/CmuxNextIcons/Resources/icon-catalog.json
+            /Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/
+            /first-party-apps/widget-calendar/preview/scenes.json
+            /first-party-apps/widget-projects/preview/scenes.json
+            /first-party-apps/widget-weather/preview/scenes.json
+            /design/icons/neko-candidates/
+            /release-notes/next/highlights/
+            /cmux-tui/rust-toolchain.toml
+            /cmux-tui/spec/page-router.json
+            /cmux-tui/crates/acpmux/spec/acpmux-protocol.json
+            /cmux-tui/crates/acpmux/src/agent_text_cases.json
+            /cmux-tui/crates/acpmux/src/tool_mention_cases.json
+            /cmux-tui/crates/acpmux-book/src/translate/fixtures/
+            /cmux-tui/crates/cmux-config/tests/fixtures/backdrop-placement-cases.json
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/crates/cmux-motion/tests/cases/turn_presence.json
+            /cmux-tui/crates/cmux-tui/tests/fixtures/home-inbox-cloud-cases.json
+            /web/bun.lock
+            /cmux-tui/frontends/web/bun.lock
+            /scripts/react-doctor/bun.lock
+            /agent-chat/bun.lock
+            /backend/bun.lock
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
@@ -737,6 +829,23 @@ jobs:
         with:
           ref: ${{ inputs.sha || '' }}
           persist-credentials: false
+          # Vercel production build reads web/, CHANGELOG.md, and the shared
+          # relay catalog files. Keep every lockfile in the shared Bun cache key.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/
+            /scripts/ci/
+            /web/
+            /CHANGELOG.md
+            /config/iroh/managed-relay-catalog.json
+            /workers/presence/src/generated/managedRelayCatalog.ts
+            /webviews/bun.lock
+            /cmux-tui/frontends/web/bun.lock
+            /scripts/react-doctor/bun.lock
+            /agent-chat/bun.lock
+            /backend/bun.lock
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
@@ -836,6 +945,32 @@ jobs:
         with:
           ref: ${{ inputs.sha || '' }}
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
+          sparse-checkout: |
+            /*
+            !/cmux-next-ios/
+            !/webviews/
+            !/plans/
+            !/examples/
+            !/docs/
+            !/art/
+            !/Native/
+            !/ios/
+            !/first-party-apps/
+            !/Assets.xcassets/
+            !/design/
+            !/experiments/
+            /webviews/bun.lock
+            /webviews/src/pages/certificate/styles.css
+            /cmux-next-ios/.gitignore
+            /docs/assets/main-first-image.png
+            /docs/configuration.md
+            /docs/chief-setup-prompts.md
+            /docs/cmux-next/guide/
+            /docs/cmux-next/start.md
+            /plans/cmux-next/action-surfaces.json
+            /plans/cmux-next/docs-DESIGN.md
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
@@ -1122,6 +1257,23 @@ jobs:
         with:
           ref: ${{ inputs.sha || '' }}
           persist-credentials: false
+          # Instant navigation E2E builds and serves web/. Keep CHANGELOG.md,
+          # relay catalog inputs, and every lockfile in the shared Bun cache key.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/
+            /scripts/ci/
+            /web/
+            /CHANGELOG.md
+            /config/iroh/managed-relay-catalog.json
+            /workers/presence/src/generated/managedRelayCatalog.ts
+            /webviews/bun.lock
+            /cmux-tui/frontends/web/bun.lock
+            /scripts/react-doctor/bun.lock
+            /agent-chat/bun.lock
+            /backend/bun.lock
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
@@ -1602,6 +1754,7 @@ jobs:
         id: bundles
         if: ${{ steps.receipt.outputs.hit != 'true' }}
         continue-on-error: true
+        timeout-minutes: 10
         env:
           RESTORED: ${{ steps.non-pr-web-bundle-cache.outputs.cache-hit == 'true' && 'web-bundles-out' || '' }}
           # These bundles only feed this shard's webview tests and are never saved or shipped: a missing translation
@@ -1609,6 +1762,9 @@ jobs:
           # The strict strings verdict stays with `compile preflight / web bundle build` (pr-router, every head) and
           # the nightly and release builds.
           CMUX_STRINGS_BEST_EFFORT: "1"
+          # Webview shards never bundle the macOS app's native cmux-cloud-v2-bridge binary; skipping its `bun build --compile`
+          # avoids 12 redundant native compiles per PR and prevents stalls under memory pressure (job 156477170921).
+          CMUX_SKIP_CLOUD_V2_BRIDGE: "1"
         run: |
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             if [ -n "$RESTORED" ] && [ -d "$RESTORED" ]; then
@@ -1689,7 +1845,7 @@ jobs:
             # 335 s, 11-26); 23 of 167 merged react-apps pull requests touched the test's own files. A push still runs
             # it in full, and no changed-files list runs it too. Inputs: the test and its helpers, webviews/test, scripts
             # and dev-server, gallery files (the fixture loads every entry), webviews' manifests and this workflow.
-            if [ -f "${CMUX_PR_CHANGED_FILES:-}" ] && ! grep -qE '^(scripts/tests/test_pr_scoped_webviews_checks\.py|tests/git_fixture_env\.py|scripts/ci/(unittest_results|guards_new_reds|shard1_background)\.(py|sh)|webviews/(test|scripts|dev-server)/.*|webviews/src/gallery/.*|webviews/src/.*\.gallery\.[^/]*|webviews/(package\.json|bun\.lock|tsconfig\.json)|\.github/workflows/ci-web\.yml)$' "$CMUX_PR_CHANGED_FILES"; then
+            if [ -f "${CMUX_PR_CHANGED_FILES:-}" ] && ! grep -qE '^(scripts/tests/test_pr_scoped_webviews_checks\.py|tests/git_fixture_env\.py|scripts/ci/(unittest_results|guards_new_reds|shard1_background)\.(py|sh)|webviews/(test/(support/.*|ui-rules[^/]*|gallery-coverage[^/]*)|scripts/.*|dev-server/.*)|webviews/src/gallery/.*|webviews/src/.*\.gallery\.[^/]*|webviews/(package\.json|bun\.lock|tsconfig\.json)|\.github/workflows/ci-web\.yml)$' "$CMUX_PR_CHANGED_FILES"; then
               echo "::notice title=PR-scoped webview rules::No input of $check changed in this pull request; a push runs it."
               exit 0
             fi
@@ -1772,12 +1928,25 @@ jobs:
       # its own while these shards still build (Vite and bun transpile, they never type-check) and test the tree
       # (Leo, 2026-11-19: "the CI doesn't necessarily have to fail and like give up ... just as if it were like a
       # follow-up").
+      # Only base pushes publish. Recompute every hit there and on PR reruns.
+      - name: Restore per-file same-input receipts for web rules
+        if: ${{ matrix.shard == 1 && steps.receipt.outputs.hit != 'true' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .same-tree/web-rule-files
+          key: web-rule-files-v1-${{ runner.os }}-${{ runner.arch }}-latest
+          restore-keys: web-rule-files-v1-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Check webviews (Oxlint, Oxfmt, source rules)
         id: webviews-check
         if: ${{ matrix.shard == 1 && steps.receipt.outputs.hit != 'true' }}
         continue-on-error: true
         working-directory: webviews
         env:
+          CMUX_STABLE_REF_RECEIPT: ${{ github.workspace }}/.same-tree/web-rule-files/stable-ref.keys
+          CMUX_LIST_MAPS_RECEIPT: ${{ github.workspace }}/.same-tree/web-rule-files/list-maps.keys
+          CMUX_WEB_RULE_SHADOW: ${{ github.event_name != 'pull_request' || github.run_attempt != 1 || github.event.pull_request.base.ref != 'feat-cmux-next' }}
           CMUX_NEXT_STYLE_GUARDS: ${{ env.CMUX_NEXT_STYLE_GUARDS_LEVEL }}
           BASE_REF: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
           FIXIT_COMPILE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -1801,7 +1970,18 @@ jobs:
             bun run check:compiler-bails > "$bails_log" 2>&1 &
             bails=$!
           fi
-          python3 ../scripts/ci/fast_gate_webviews_checks.py --no-install --repo .. --base "$BASE_REF" --skip typecheck || status=1
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # react-apps-head-bundles already built all four web bundles on this exact commit (needs: above),
+            # so skip rebuilding them a second time inside check:bundle-matrix (~100 s). Still run the fast
+            # non-bundle matrix checks (~5 s); if any of them fail, fall back to base-compared check:bundle-matrix
+            # so base debt is never charged to the pull request.
+            python3 ../scripts/ci/fast_gate_webviews_checks.py --no-install --repo .. --base "$BASE_REF" --skip typecheck --skip check:bundle-matrix || status=1
+            if ! bash ../scripts/ci/web-bundle-matrix.sh --no-install --skip typecheck --skip bundle:agent-pane --skip bundle:pages --skip bundle:webviews-app --skip bundle:agent-activity; then
+              python3 ../scripts/ci/fast_gate_webviews_checks.py --no-install --repo .. --base "$BASE_REF" --only check:bundle-matrix || status=1
+            fi
+          else
+            python3 ../scripts/ci/fast_gate_webviews_checks.py --no-install --repo .. --base "$BASE_REF" --skip typecheck || status=1
+          fi
           # The warn-only checks below never fail a pull request into feat-cmux-next: they cost about 2.5 of shard 1's 19
           # minutes (1,660 shard 1 jobs a day) to print warnings. A feat-cmux-next push and the post-merge batch still
           # run them. Leo, 2026-11-24: "de facto, im asking for 99% fewer minutes of ci time, period."
@@ -1824,6 +2004,14 @@ jobs:
 
       # The browser-lane suites (test/support/requireBrowserLane.ts) fail in CI
       # without these engines; before, they skipped themselves and passed.
+      - name: Publish per-file same-input receipts for web rules
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.webviews-check.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .same-tree/web-rule-files
+          key: web-rule-files-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.same-tree/web-rule-files/*.keys') }}
+
       - name: Cache Playwright's apt packages
         id: playwright-apt
         if: ${{ steps.receipt.outputs.hit != 'true' && steps.shard-tests.outputs.none != 'true' && steps.warm-react.outputs.warm != 'true' }}
@@ -1947,8 +2135,9 @@ jobs:
           CMUX_WEB_TEST_RAW_LOG_DIR: ${{ runner.temp }}/webviews-head-results/raw-logs
           CMUX_WEB_TEST_SKIP_BASE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
           CMUX_WEB_TEST_DURATIONS: ${{ runner.temp }}/webviews-durations/manifest.json
-          # From web-subarea-scope's handoff (pull requests only): a file red on the base's push gets no alone retry.
+          # From web-subarea-scope's handoff (pull requests only): a file red or flaky on the base's pushes gets no alone retry.
           CMUX_WEB_TEST_BASE_REDS: ${{ github.event_name == 'pull_request' && format('{0}/webviews-durations/base-reds.json', runner.temp) || '' }}
+          CMUX_WEB_TEST_BASE_FLAKY: ${{ github.event_name == 'pull_request' && format('{0}/webviews-durations/base-flaky', runner.temp) || '' }}
           # Pull requests only: files red on every base push for a day or more are the batch runs' (held-red-files).
           CMUX_WEB_TEST_HELD_REDS: ${{ github.event_name == 'pull_request' && format('{0}/webviews-durations/held-reds', runner.temp) || '' }}
           # Pull requests only: once the last 5 alone retries in a row all failed again, the rest of the red files keep their
@@ -2614,24 +2803,80 @@ jobs:
     # One job joins every head shard after the parallel head and early-base work.
     name: react-apps-base-check
     steps:
-      # The base is the merge commit's first parent, the commit the head shards
-      # were merged onto (their prScope diff is HEAD^1 too). pull_request.base.sha
-      # lags it once the base moves: #27045's replay ran on a base 12 commits
-      # older, where agent-pane-no-capsules still passed, so a red the merge
-      # parent already had (#27019's capsule bars) was charged to the change.
-      - name: Checkout the merge commit
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-
       # Each head shard's artifact in a folder of its own name (no merge-multiple: every shard has the same file names).
       - name: Download head webview results
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
           pattern: react-apps-head-results-shard*
           path: ${{ runner.temp }}/head-shards
+
+      # A hint for materialization only. The join below still checks the exact
+      # matrix and the parent still decides replay. A lone artifact can unpack
+      # directly into head-shards. Avoid a second fetch on a known red.
+      - name: Plan the replay checkout
+        id: plan
+        run: |
+          python3 -I - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["RUNNER_TEMP"]) / "head-shards"
+          name = "webviews-head-results.json"
+          maps = list(root.glob("react-apps-head-results-shard*/" + name))
+          if (root / name).is_file():
+              maps.append(root / name)
+          for path in maps:
+              try:
+                  results = json.loads(path.read_bytes())
+              except (OSError, ValueError, RecursionError):
+                  break
+              if not isinstance(results, dict) or any(v is not True for v in results.values()):
+                  break
+          else:
+              if maps:
+                  print("paths<<END")
+                  print("/.github/actions/")
+                  print("/.node-version")
+                  print("/scripts/ci/")
+                  print("/webviews/package.json")
+                  print("END")
+          PY
+
+      # The base is the merge commit's first parent, the commit the head shards
+      # were merged onto (their prScope diff is HEAD^1 too). pull_request.base.sha
+      # lags it once the base moves: #27045's replay ran on a base 12 commits
+      # older, where agent-pane-no-capsules still passed, so a red the merge
+      # parent already had (#27019's capsule bars) was charged to the change.
+      # Green maps need the comparison tools only. Keep this set literal so the
+      # workflow guards can verify every local action and script it reaches.
+      - name: Checkout the sparse merge commit
+        if: ${{ steps.plan.outputs.paths != '' }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/
+            /.node-version
+            /scripts/ci/
+            /scripts/cmux-next/private-bun.sh
+            /scripts/cmux-next/web-bundle-key.py
+            /scripts/cmux-next/build-web-bundles.sh
+            /webviews/package.json
+          persist-credentials: false
+
+      # A red or unreadable map needs the complete base tree. Select it before
+      # fetching so replay never expands a sparse checkout after setup.
+      - name: Checkout the full merge commit
+        if: ${{ !(steps.plan.outputs.paths != '') }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          fetch-depth: 2
+          persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
@@ -2643,47 +2888,6 @@ jobs:
           # react-apps-check-shard's matrix: the shards this pull request ran (tests/test_webviews_test_history.py).
           HEAD_SHARDS: ${{ needs.web-subarea-scope.outputs.react_shards }}
         run: python3 scripts/ci/webviews_test_history.py heads "$RUNNER_TEMP/head-shards" --matrix "$HEAD_SHARDS" --out "$RUNNER_TEMP/head-results"
-
-      # Every early shard's verdicts (react-apps-base-early): any shard's head reds may be any early shard's files.
-      - name: Download the early base results
-        continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
-        with:
-          pattern: react-apps-base-early-shard*
-          merge-multiple: true
-          path: ${{ runner.temp }}/base-early
-
-      - name: Download the head bundles from R2
-        if: ${{ needs.react-apps-head-bundles.outputs.web_bundle_transport == 'r2' }}
-        timeout-minutes: 3
-        uses: ./.github/actions/r2-artifact/download
-        with:
-          name: ${{ needs.react-apps-head-bundles.outputs.web_bundle_artifact }}
-          path: ${{ runner.temp }}/ci-web-head-bundles
-
-      - name: Download the head bundles without OIDC
-        if: ${{ needs.react-apps-head-bundles.outputs.web_bundle_transport == 'github' }}
-        timeout-minutes: 3
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: ${{ needs.react-apps-head-bundles.outputs.web_bundle_artifact }}
-          path: ${{ runner.temp }}/ci-web-head-bundles
-
-      - name: Download the base bundles from R2
-        if: ${{ (needs.web-subarea-scope.outputs.base_bundle_same == 'true' && needs.react-apps-head-bundles.outputs.web_bundle_transport || needs.react-apps-base-bundles.outputs.web_bundle_transport) == 'r2' }}
-        timeout-minutes: 3
-        uses: ./.github/actions/r2-artifact/download
-        with:
-          name: ${{ needs.web-subarea-scope.outputs.base_bundle_same == 'true' && needs.react-apps-head-bundles.outputs.web_bundle_artifact || needs.react-apps-base-bundles.outputs.web_bundle_artifact }}
-          path: ${{ runner.temp }}/ci-web-base-bundles
-
-      - name: Download the base bundles without OIDC
-        if: ${{ (needs.web-subarea-scope.outputs.base_bundle_same == 'true' && needs.react-apps-head-bundles.outputs.web_bundle_transport || needs.react-apps-base-bundles.outputs.web_bundle_transport) == 'github' }}
-        timeout-minutes: 3
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: ${{ needs.web-subarea-scope.outputs.base_bundle_same == 'true' && needs.react-apps-head-bundles.outputs.web_bundle_artifact || needs.react-apps-base-bundles.outputs.web_bundle_artifact }}
-          path: ${{ runner.temp }}/ci-web-base-bundles
 
       # A head shard with no red has nothing to replay: the compare below then needs only python, so the
       # bun install, the base bundle build and the browsers are skipped (3 to 11 min a shard, paid by every
@@ -2705,8 +2909,57 @@ jobs:
           else
             reds=unknown
           fi
+          # Include unknown results. History keys, builds and any later head
+          # rerun all need the ordinary full working tree.
+          if [ "$reds" != 0 ]; then
+            git sparse-checkout disable
+          fi
           echo "head shard reds: $reds"
           echo "reds=$reds" >> "${GITHUB_OUTPUT:-/dev/null}"
+
+      # Every early shard's verdicts (react-apps-base-early): any shard's head reds may be any early shard's files.
+      - name: Download the early base results
+        if: ${{ steps.head.outputs.reds != '0' }}
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: react-apps-base-early-shard*
+          merge-multiple: true
+          path: ${{ runner.temp }}/base-early
+
+      - name: Download the head bundles from R2
+        if: ${{ steps.head.outputs.reds != '0' && needs.react-apps-head-bundles.outputs.web_bundle_transport == 'r2' }}
+        timeout-minutes: 3
+        uses: ./.github/actions/r2-artifact/download
+        with:
+          name: ${{ needs.react-apps-head-bundles.outputs.web_bundle_artifact }}
+          path: ${{ runner.temp }}/ci-web-head-bundles
+
+      - name: Download the head bundles without OIDC
+        if: ${{ steps.head.outputs.reds != '0' && needs.react-apps-head-bundles.outputs.web_bundle_transport == 'github' }}
+        timeout-minutes: 3
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ needs.react-apps-head-bundles.outputs.web_bundle_artifact }}
+          path: ${{ runner.temp }}/ci-web-head-bundles
+
+      # Only distinct early bases have a producer. Build base web bundles
+      # already selects the head download when the actual source keys match.
+      - name: Download the base bundles from R2
+        if: ${{ steps.head.outputs.reds != '0' && needs.react-apps-base-bundles.outputs.web_bundle_transport == 'r2' }}
+        timeout-minutes: 3
+        uses: ./.github/actions/r2-artifact/download
+        with:
+          name: ${{ needs.react-apps-base-bundles.outputs.web_bundle_artifact }}
+          path: ${{ runner.temp }}/ci-web-base-bundles
+
+      - name: Download the base bundles without OIDC
+        if: ${{ steps.head.outputs.reds != '0' && needs.react-apps-base-bundles.outputs.web_bundle_transport == 'github' }}
+        timeout-minutes: 3
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ needs.react-apps-base-bundles.outputs.web_bundle_artifact }}
+          path: ${{ runner.temp }}/ci-web-base-bundles
 
       # The base's recent push verdicts (the webviews-test-history artifact its newest push
       # uploaded). A test whose verdict flipped by itself there passed this replay by chance
@@ -2772,17 +3025,15 @@ jobs:
               --name "$name" --inputs "$key" --run-id "$GITHUB_RUN_ID" || cp "$history" "$history.shared"
           python3 "$runner/webviews_test_history.py" known "$history.shared" --inputs "$key" --names "$HEAD_RESULTS" \
             --out "$RUNNER_TEMP/base-known.json" > "$RUNNER_TEMP/base-replay-files"
-          # The merge parent's verdict (webviews-base-verdict.yml, once per feat-cmux-next commit, in parallel shards): its
-          # results join react-apps-base-early's in the same directory. A verdict run still going is waited on up to
-          # 600 s; none, or one unread, only leaves its files to replay.
+          # Apply already-downloaded react-apps-base-early results and local base-flaky exemptions before waiting up to
+          # 600 s on webviews-base-verdict.yml: when push history, early base runs, and known flakes already answer every
+          # red file, skip fetch-verdict completely (saves up to 600 s and 40 API polls when 0 files remain).
           mkdir -p "$RUNNER_TEMP/base-early"
-          timeout 660 python3 "$runner/webviews_test_history.py" fetch-verdict "$RUNNER_TEMP/base-early" --repo "$GITHUB_REPOSITORY" \
-            --sha "$(git rev-parse HEAD)" --wait 600 || echo "the base verdict is unread: its files replay"
-          # The files react-apps-base-early or the verdict already ran on this merge parent take their results
-          # (early-known leaves both files as they were on any failure, so they replay).
-          python3 "$runner/webviews_test_history.py" early-known "$RUNNER_TEMP/base-early" --sha "$(git rev-parse HEAD)" \
-            --replay "$RUNNER_TEMP/base-replay-files" --known "$RUNNER_TEMP/base-known.json" ||
-            echo "the early base results are unread: their files replay"
+          if [ -s "$RUNNER_TEMP/base-replay-files" ]; then
+            python3 "$runner/webviews_test_history.py" early-known "$RUNNER_TEMP/base-early" --sha "$(git rev-parse HEAD)" \
+              --replay "$RUNNER_TEMP/base-replay-files" --known "$RUNNER_TEMP/base-known.json" ||
+              echo "the early base results are unread: their files replay"
+          fi
           # A file whose head reds are all flaky on the base only warns, whatever its replay says (guards_new_reds.py
           # --flaky), so it is not replayed; the compare step below adds to this list, never drops from it.
           flaky="$RUNNER_TEMP/flaky-on-base"
@@ -2791,6 +3042,18 @@ jobs:
             --log-dir "$RUNNER_TEMP/head-results/raw-logs" >> "$flaky" || :
           python3 "$runner/webviews_test_history.py" flaky-only "$flaky" --replay "$RUNNER_TEMP/base-replay-files" \
             --names "$HEAD_RESULTS" || echo "the flaky list is unread: its files replay"
+          # The merge parent's verdict (webviews-base-verdict.yml, once per feat-cmux-next commit, in parallel shards): its
+          # results join react-apps-base-early's in the same directory. Only wait on it when at least one non-flaky file
+          # still needs a base verdict.
+          if [ -s "$RUNNER_TEMP/base-replay-files" ]; then
+            timeout 660 python3 "$runner/webviews_test_history.py" fetch-verdict "$RUNNER_TEMP/base-early" --repo "$GITHUB_REPOSITORY" \
+              --sha "$(git rev-parse HEAD)" --wait 600 || echo "the base verdict is unread: its files replay"
+            python3 "$runner/webviews_test_history.py" early-known "$RUNNER_TEMP/base-early" --sha "$(git rev-parse HEAD)" \
+              --replay "$RUNNER_TEMP/base-replay-files" --known "$RUNNER_TEMP/base-known.json" ||
+              echo "the early base results are unread: their files replay"
+          else
+            echo "no files left to replay: skipping base verdict wait"
+          fi
           count="$(grep -c . "$RUNNER_TEMP/base-replay-files" || true)"
           echo "the base's push history and early run answer for $(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$RUNNER_TEMP/base-known.json") red tests at inputs $key; $count files still replay"
           echo "replay=$count" >> "${GITHUB_OUTPUT:-/dev/null}"
@@ -2822,6 +3085,13 @@ jobs:
         if: ${{ steps.head.outputs.reds != '0' && steps.history.outputs.replay != '0' }}
         run: scripts/cmux-next/private-bun.sh
 
+      - name: Use the VM runner guest Bun cache
+        id: fsr-bun-cache
+        timeout-minutes: 2
+        if: ${{ steps.head.outputs.reds != '0' && startsWith(runner.name, 'fsr-') }}
+        working-directory: .
+        run: bash scripts/ci/fsr-bun-cache.sh check bun-webviews webviews/bun.lock
+
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
       - name: Is this runner's own Bun package cache warm
         id: bun-warm
@@ -2839,7 +3109,7 @@ jobs:
       - name: Cache Bun package cache
         timeout-minutes: 3
         continue-on-error: true
-        if: ${{ (steps.head.outputs.reds != '0') && github.ref == 'refs/heads/feat-cmux-next' }}
+        if: ${{ (steps.head.outputs.reds != '0') && github.ref == 'refs/heads/feat-cmux-next' && steps.fsr-bun-cache.outputs.hit != 'true' }}
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae
         with:
           path: ~/.bun/install/cache
@@ -2849,7 +3119,7 @@ jobs:
       - name: Cache Bun package cache (restore only off feat-cmux-next)
         timeout-minutes: 3
         continue-on-error: true
-        if: ${{ ((steps.head.outputs.reds != '0') && github.ref != 'refs/heads/feat-cmux-next') && steps.bun-warm.outputs.warm != 'true' }}
+        if: ${{ ((steps.head.outputs.reds != '0') && github.ref != 'refs/heads/feat-cmux-next') && steps.fsr-bun-cache.outputs.hit != 'true' && steps.bun-warm.outputs.warm != 'true' }}
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         with:
           path: ~/.bun/install/cache
@@ -2890,7 +3160,7 @@ jobs:
       - name: Build base web bundles
         if: ${{ steps.head.outputs.reds != '0' && steps.history.outputs.replay != '0' }}
         env:
-          BASE_ARTIFACT: ${{ needs.web-subarea-scope.outputs.base_bundle_same == 'true' && needs.react-apps-head-bundles.outputs.web_bundle_key || needs.react-apps-base-bundles.outputs.web_bundle_key }}
+          BASE_ARTIFACT: ${{ needs.react-apps-base-bundles.outputs.web_bundle_key }}
           HEAD_ARTIFACT: ${{ needs.react-apps-head-bundles.outputs.web_bundle_key }}
         run: |
           key="$(python3 scripts/cmux-next/web-bundle-key.py . --source)"
@@ -2969,6 +3239,12 @@ jobs:
             # It never stops before its files: they are the head's reds, so it gets one whole file's time from
             # now even when the setup ate the reserve's budget (cmux#53976, job 138896898305: the setup ran to
             # 01:24, the fixed stop was 01:25, and its one file was NOT RUN, a base red failing the change).
+            # Keep React Compiler output across attempts on this checkout only. Job 155469805261
+            # warmed 2,569 modules three times. Each attempt still gets fresh Vite state and results.
+            if base_transforms="$(mktemp -d "$RUNNER_TEMP/base-transforms.XXXXXXXX")"; then
+              export CMUX_VITE_TRANSFORM_CACHE="$base_transforms"
+              trap 'rm -rf -- "$base_transforms"' EXIT
+            fi
             first_started="$(cat "$RUNNER_TEMP/job-started" 2>/dev/null || echo 0)"
             stop_at="$(python3 "$RUNNER_TEMP/head-results/runner/webviews_test_results.py" --first-replay-stop-at \
               "$first_started" "${JOB_TIMEOUT_MINUTES:-75}" "${REPLAY_RESERVE:-0}" || true)"
@@ -3098,7 +3374,9 @@ jobs:
       # two); the base replay passed every one. A change with more than 25 is not flaking.
       - name: Check out the head again
         if: ${{ steps.base.outputs.rerun == 'true' }}
-        run: git checkout -q --detach "$GITHUB_SHA"
+        run: |
+          git sparse-checkout disable
+          git checkout -q --detach "$GITHUB_SHA"
 
       - name: Use the head's bun
         if: ${{ steps.base.outputs.rerun == 'true' }}
@@ -3639,6 +3917,22 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.sha || '' }}
+          # The DB suite discovers tests under web/. Keep every lockfile in
+          # the shared Bun cache key, even on jobs that only install web.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/
+            /scripts/ci/
+            /web/
+            /schemas/
+            /clients/ts/
+            /webviews/bun.lock
+            /cmux-tui/frontends/web/bun.lock
+            /scripts/react-doctor/bun.lock
+            /agent-chat/bun.lock
+            /backend/bun.lock
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"

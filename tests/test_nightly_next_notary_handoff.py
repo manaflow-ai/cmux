@@ -11,7 +11,7 @@ for any other reason must not be handed off.
 import json
 import os
 from pathlib import Path
-import re
+import functools
 import subprocess
 import tempfile
 import unittest
@@ -23,17 +23,29 @@ import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nightly_workflow_text import nightly_text  # noqa: E402
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 
 
-def prepare_step_and_env() -> tuple[str, dict[str, str]]:
+@functools.lru_cache(maxsize=1)
+def _prepare_step_and_env_cached() -> tuple[str, tuple[tuple[str, str], ...]]:
     # The step runs scripts/ci/nightly-steps/prepare-notarization-recovery.sh; nightly_text() puts it back inline.
-    steps = yaml.safe_load(nightly_text())["jobs"]["build-sign-notarize-nightly"]["steps"]
+    steps = _safe_load_yaml(nightly_text())["jobs"]["build-sign-notarize-nightly"]["steps"]
     step = next(s for s in steps if s.get("name") == "Prepare pending notarization recovery artifact")
-    step_env = {k: gh_expressions.EXPRESSION.sub("fixture", str(v)) for k, v in (step.get("env") or {}).items()}
+    step_env = tuple((k, gh_expressions.EXPRESSION.sub("fixture", str(v))) for k, v in (step.get("env") or {}).items())
     return gh_expressions.EXPRESSION.sub("fixture", step["run"]), step_env
+
+
+def prepare_step_and_env() -> tuple[str, dict[str, str]]:
+    script, step_env = _prepare_step_and_env_cached()
+    return script, dict(step_env)
 
 
 def run_prepare(state_extra: dict[str, str]) -> subprocess.CompletedProcess[str]:

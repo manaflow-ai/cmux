@@ -82,7 +82,9 @@ def echoes(extra: dict[str, str], prompts: list[str]) -> list[str]:
 def run_of_a_flow() -> list[str]:
     """Two turns of one flow pass: each message gets a new random id, as the daemon draws them."""
     first, second = (f"msg_{secrets.token_hex(16)}" for _ in range(2))
-    return [envelope(first, "History turn about cache hit rates."), envelope(second, "Run the failing test again.")]
+    # The fake agent unwraps the delivery envelope before echoing (#85506). Put ids in the body
+    # so these checks still exercise renaming, including repeated references across turns.
+    return [envelope(first, f"History turn {first}."), envelope(second, f"Retry {first} as {second}.")]
 
 
 class FixedIds(unittest.TestCase):
@@ -91,20 +93,16 @@ class FixedIds(unittest.TestCase):
         seeded = {"FAKE_STABLE_IDS": "look"}
         got_before, got_after = echoes(seeded, before), echoes(seeded, after)
         self.assertEqual(got_before, got_after)
-        for prompt, echoed in zip(before, got_before):
-            msg_id = prompt.split("Message id: ", 1)[1].split("\n", 1)[0]
-            self.assertNotIn(msg_id, echoed)
-            self.assertIn("--- end of message msg_", echoed)
-        # One id keeps one name within a message: its header and its closing line still agree.
-        echoed = got_before[0]
-        named = echoed.split("Message id: ", 1)[1].split("\n", 1)[0]
-        self.assertIn(f"--- end of message {named} ---", echoed)
-        # A different seed names them differently.
+        self.assertRegex(got_before[0], r"^echo: History turn msg_[0-9a-f]{32}\.$")
+        first = got_before[0].split()[-1].rstrip(".")
+        self.assertRegex(got_before[1], rf"^echo: Retry {first} as msg_[0-9a-f]{{32}}\.$")
+        self.assertNotEqual(first, got_before[1].split()[-1].rstrip("."))
         self.assertNotEqual(echoes({"FAKE_STABLE_IDS": "other"}, before), got_before)
 
     def test_without_the_switch_the_ids_are_echoed_as_sent(self) -> None:
         prompts = run_of_a_flow()
-        self.assertEqual(echoes({}, prompts), [f"echo: {p}" for p in prompts])
+        bodies = [p.split("\n---\n", 1)[1].split("\n--- end of message", 1)[0] for p in prompts]
+        self.assertEqual(echoes({}, prompts), [f"echo: {body}" for body in bodies])
 
     def test_a_look_flow_gives_its_test_agent_the_seed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

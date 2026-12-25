@@ -25,7 +25,10 @@ syn = { version = "=3.0.6", features = ["full"] }
 
 # Runtime dependencies of the generated client.
 bytes = "1"
-futures = "0.3"
+# Only `futures::StreamExt` (`alloc`) is needed in normal builds; disabling default features
+# avoids compiling `futures-macro` (proc-macro), `futures-executor`, `futures-io`, and
+# `futures-channel` in `cmux-vm` and `cmux-vm-client`.
+futures = { version = "0.3", default-features = false, features = ["alloc"] }
 regress = "0.12"
 # No TLS backend and no system proxy by default: cmux-vm-client's default-tls and system-proxy
 # features turn them on, and the cmux CLI, which links this crate in process, uses its own

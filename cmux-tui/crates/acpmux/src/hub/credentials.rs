@@ -195,12 +195,7 @@ impl Hub {
         next.credential_connection = None;
         let (profile, defaults) = {
             let cfg = self.config.read().await;
-            let profile = super::resolve::session_profile_checked(
-                &cfg,
-                &next.harness,
-                &next.cwd,
-                next.remote_origin,
-            )?;
+            let profile = super::resolve::session_profile_for_meta_checked(&cfg, &next)?;
             (profile, cfg.defaults_for(&next.harness).env)
         };
         self.spawn_profile_for(&next, &profile, &defaults).await?;
