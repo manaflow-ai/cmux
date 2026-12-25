@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51702458842",
+  "recorded_at": "2026-12-25T01:42:52Z",
+  "reason": "cmux-tui 96663582b692 changes the image's cmux-tui (pinned 18e493b9c249)",
+  "dry_run": false,
+  "cmux_tui": "96663582b692df85375b53654d7b7d8e57e52954",
+  "fixes": [
+    {
+      "sha": "96663582b692df85375b53654d7b7d8e57e52954",
+      "mergedAt": "2026-12-25T01:12:15Z",
+      "subject": "perf(cmux-shotdiff): skip-identical SSIM & stack [f64;64], 0-alloc reverse glob rules & streaming SHA-256 input_key (Wave 15) (#88619)"
+    },
+    {
+      "sha": "81ebfab7dbdace362df8b1ad8daf534eddd97d3b",
+      "mergedAt": "2026-12-25T01:08:30Z",
+      "subject": "perf(acpmux,agent-pane): add lightweight _acpmux/status modes and reuse status socket (#88584)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T01:42:52Z",
+    "snapshot_id": "sh-4a5bff5ca4244d5e9bb3ff88ffecc16f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51702458842): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "98715e6dd9c81b88f91fbc0f9a9909661e1c4cbc",
+    "image": "cloud-native-auto-96663582-51702458842-1",
+    "revision": "ci-51702458842-1",
+    "at": "2026-12-25T01:42:52Z"
+  },
+  "rolled_back": false
+}
