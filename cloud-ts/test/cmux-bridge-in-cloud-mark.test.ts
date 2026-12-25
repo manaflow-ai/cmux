@@ -289,3 +289,11 @@ test("taking back a chat Cloud never answered for says it is unclear, and --forc
     expect(d.registry.find("s1")?.asked).toBeUndefined();
   }
 });
+
+test("a chat Cloud never answered for keeps no other moved chat from its messages", () => {
+  const d = daemon([row("s1"), row("s2")]);
+  d.registry.put(askedFor());
+  d.registry.put(entry("s2"));
+  expect(d.registry.threadOf("s2")).toBe("th_s2");
+  expect(() => d.registry.threadOf("s1")).toThrow("has not said yet whether it has this chat");
+});

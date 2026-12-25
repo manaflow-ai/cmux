@@ -76,6 +76,8 @@ const DAEMON_REASON_TEXT: Record<string, StringKey> = {
   // message names the thread and a command, for its CLI.
   "chat.in_cloud": "error.inCloud",
   "chat.moving_to_cloud": "error.movingToCloud",
+  // Cloud was asked to take it and never said whether it did.
+  "chat.waiting_for_cloud": "error.waitingForCloud",
 };
 
 // What a malformed-request refusal blocked, by the method the host names (`data.method`): the

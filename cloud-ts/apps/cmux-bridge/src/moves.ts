@@ -98,13 +98,15 @@ export class MoveRegistry {
     } catch {}
     if (!chats || typeof chats !== "object") throw unreadable("the list of moved chats is damaged");
     const entries = Object.values(chats) as (Partial<MoveEntry> | null)[];
-    const whole = (e: Partial<MoveEntry> | null) => !!e && typeof e.chatId === "string" && (e.place === "local" || (e.place === "cloud" && typeof e.threadId === "string" && e.threadId !== ""));
+    const whole = (e: Partial<MoveEntry> | null) => !!e && typeof e.chatId === "string" && (e.place === "local" || (e.place === "cloud" && (!!e.asked || typeof e.threadId === "string" && e.threadId !== ""));
     const mine = entries.filter((e) => e && [e.chatId, e.local, e.session, e.shown].includes(id));
     // A damaged entry may be this chat's, whatever ids are left in it.
     if (mine.length ? !mine.every(whole) : !entries.every(whole)) throw unreadable("the entry of a moved chat is damaged");
     if (!mine.length) return id;
     if (mine.some((e) => e!.place === "local"))
       throw new OpError("chat.not_in_cloud", "nothing was sent: this chat is on this computer, not in Cloud", EXIT.failed);
+    if (mine.some((e) => e!.asked))
+      throw new OpError("chat.waiting_for_cloud", "nothing was sent: Cloud has not said yet whether it has this chat; it is asked again until it does", EXIT.failed);
     const threads = new Set(mine.map((e) => e!.threadId!));
     if (threads.size > 1) throw new OpError("chat.ambiguous", `nothing was sent: ${id} is ${threads.size} chats in Cloud; name one by its thread: ${[...threads].join(", ")}`, EXIT.usage);
     return [...threads][0]!;

@@ -223,4 +223,7 @@ test("a message to a chat that runs in Cloud says where it is, with no thread id
     "Not sent: This chat runs in Cloud now. Go on in its Cloud chat, or bring it back from there.",
   );
   expect(said("chat.moving_to_cloud")).toBe("Not sent: This chat is moving to Cloud. Try again in a moment.");
+  expect(said("chat.waiting_for_cloud")).toBe(
+    "Not sent: Cloud hasn't confirmed whether it has this chat. To continue here anyway, run `cmux chat move CHAT --on local --force`. The chat may then run in both places.",
+  );
 });
