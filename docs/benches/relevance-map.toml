@@ -2020,6 +2020,7 @@ tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextApp
 [[unit]]
 name = "swift:CmuxNextBookmarks"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextBookmarks/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextBookmarksTests"]
 
 [[unit]]
 name = "swift:CmuxNextBridge"
@@ -2114,6 +2115,7 @@ paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextComputerUse/**"]
 [[unit]]
 name = "swift:CmuxNextComputerUsePreview"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextComputerUsePreview/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextComputerUsePreviewTests"]
 
 [[unit]]
 name = "swift:CmuxNextControl"
@@ -2549,6 +2551,7 @@ paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextWakeupsTestSupport/**"]
 [[unit]]
 name = "swift:CmuxNextWebUpdates"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextWebUpdates/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextWebUpdatesTests"]
 
 [[unit]]
 name = "swift:CmuxNextWindowRules"
@@ -2621,6 +2624,11 @@ paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextAppsTests/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextAppsTests"]
 
 [[unit]]
+name = "swift:CmuxNextBookmarksTests"
+paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextBookmarksTests/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextBookmarksTests"]
+
+[[unit]]
 name = "swift:CmuxNextBridgeTests"
 paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextBridgeTests/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextBridgeTests"]
@@ -2661,6 +2669,11 @@ paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextChiefViewsTests/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextChiefViewsTests"]
 
 [[unit]]
+name = "swift:CmuxNextChromeIntegrationTests"
+paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextChromeIntegrationTests/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextChromeIntegrationTests"]
+
+[[unit]]
 name = "swift:CmuxNextChromiumRuntimeTests"
 paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextChromiumRuntimeTests/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextChromiumRuntimeTests"]
@@ -2689,6 +2702,11 @@ tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextCod
 name = "swift:CmuxNextCompatTests"
 paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextCompatTests/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextCompatTests"]
+
+[[unit]]
+name = "swift:CmuxNextComputerUsePreviewTests"
+paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextComputerUsePreviewTests/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextComputerUsePreviewTests"]
 
 [[unit]]
 name = "swift:CmuxNextControlTests"
@@ -2739,6 +2757,11 @@ tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextDif
 name = "swift:CmuxNextErrorJournalTests"
 paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextErrorJournalTests/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextErrorJournalTests"]
+
+[[unit]]
+name = "swift:CmuxNextFeatureIntegrationTests"
+paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextFeatureIntegrationTests/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextFeatureIntegrationTests"]
 
 [[unit]]
 name = "swift:CmuxNextFeedbackTests"
@@ -2866,6 +2889,11 @@ paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextPaletteTests/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextPaletteTests"]
 
 [[unit]]
+name = "swift:CmuxNextPaneIntegrationTests"
+paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextPaneIntegrationTests/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextPaneIntegrationTests"]
+
+[[unit]]
 name = "swift:CmuxNextPhoneAccessTests"
 paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextPhoneAccessTests/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextPhoneAccessTests"]
@@ -2904,6 +2932,11 @@ tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextRem
 name = "swift:CmuxNextRemoteViewTests"
 paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextRemoteViewTests/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextRemoteViewTests"]
+
+[[unit]]
+name = "swift:CmuxNextRepoGuardTests"
+paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextRepoGuardTests/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextRepoGuardTests"]
 
 [[unit]]
 name = "swift:CmuxNextScreenshotsTests"
@@ -2974,6 +3007,11 @@ tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextUpd
 name = "swift:CmuxNextVSCodeServerTests"
 paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextVSCodeServerTests/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextVSCodeServerTests"]
+
+[[unit]]
+name = "swift:CmuxNextWebUpdatesTests"
+paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextWebUpdatesTests/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextWebUpdatesTests"]
 
 [[unit]]
 name = "swift:CmuxNextWindowRulesTests"
