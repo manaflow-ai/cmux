@@ -31,14 +31,17 @@ extension MetalListView {
         return image
     }
 
-    /// A preview of `id` shown or done with: the row draws at opacity 0 while any is shown (`previewedRows`).
+    /// A preview of `id` shown or done with: the row draws at opacity 0 while any is shown (`previewedRows`), and
+    /// shows or clears in the commit that shows or takes away the preview, as the collection view hides and shows the
+    /// cell. Drawn on the next tick, the row's slot stood empty for a frame as the menu's last preview went (the pin
+    /// clip at 9a515e4d: the slot under the group header empty, the pinned row 7 ms later).
     func menuPreview(of id: String, shown: Bool) {
         let count = max(0, (menuPreviewsShown[id] ?? 0) + (shown ? 1 : -1))
         menuPreviewsShown[id] = count == 0 ? nil : count
         let rows = Set(menuPreviewsShown.keys)
         guard engine.previewedRows != rows else { return }
         engine.previewedRows = rows
-        setNeedsRedraw()
+        if !drawWithCommit() { setNeedsRedraw() }
     }
 
     /// The menu starts to show: its row is clear from now, in this commit, as the collection view hides the cell its

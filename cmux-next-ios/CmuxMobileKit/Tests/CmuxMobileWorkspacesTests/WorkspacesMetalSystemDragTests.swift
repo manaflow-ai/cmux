@@ -221,6 +221,55 @@ import UIKit
         list.finishSystemDragForTests()
     }
 
+    /// As the menu's last preview goes the row shows in that commit, as the collection view shows the cell its menu
+    /// hid. Drawn on the next tick, the slot stood empty for a frame between the preview and the row (the pin clip at
+    /// 9a515e4d, the menu's Pin Workspace).
+    @Test func theRowShowsInTheCommitItsMenusLastPreviewGoesIn() throws {
+        let controller = WorkspacesMetalController(control: WorkspacesListControl())
+        let view = controller.makeView()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let screen = UIViewController()
+        window.rootViewController = screen
+        view.frame = screen.view.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        screen.view.addSubview(view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let store = AppStore.mock()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
+        let actions = WorkspacesCollectionActions(
+            row: { model in WorkspaceListRow(model: model, host: owner).equatable() },
+            content: { _, _ in AnyView(EmptyView()) },
+            menu: { _, _ in nil },
+            swipe: { _, _ in nil },
+            refresh: nil
+        )
+        controller.update(model: WorkspacesApplyPerFrameTests.model(6, version: 1), actions: actions, animated: false,
+                          membershipKey: 0)
+        view.layoutIfNeeded()
+        for _ in 0..<5 { turn() }
+        let list = try #require(controller.list)
+        let id = WorkspacesListModel.rowID("w2")
+        func drawn() -> ListVisibleRow? {
+            list.engine.lastFrame.rows.first { $0.id == id && $0.index != nil && !$0.isLifted }
+        }
+        let menu = UIContextMenuInteraction(delegate: list)
+        let configuration = UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil, actionProvider: nil)
+        let highlight = try #require(list.contextMenuInteraction(menu, configuration: configuration,
+                                                                 highlightPreviewForItemWithIdentifier: id as NSString))
+        let container = UIView(frame: window.bounds)
+        window.addSubview(container)
+        defer { container.removeFromSuperview() }
+        container.addSubview(highlight.view)
+        list.contextMenuInteraction(menu, willDisplayMenuFor: configuration, animator: nil)
+        #expect(drawn()?.opacity == 0, "clear under its menu's preview")
+        list.contextMenuInteraction(menu, willEndFor: configuration, animator: nil)
+        #expect(drawn()?.opacity == 0, "still clear while the preview shows")
+        highlight.view.removeFromSuperview()
+        #expect(drawn()?.opacity == 1, "shown in the frame drawn as the last preview goes, not a tick later")
+    }
+
     /// The system draws the lifted row: its preview is the row as drawn, at its slot, rounded 12 pt on the system
     /// background (the UIKit list's parameters); the engine draws no lifted row; after a drop the preview flies into
     /// the row's new slot and the row there is clear until it lands. Drawn by the engine on the main thread, the lifted
