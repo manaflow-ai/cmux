@@ -3117,6 +3117,37 @@ class SideLanes(unittest.TestCase):
         self.assertNotIn("force-cancel", api.calls)
         self.assertNotIn("rerun", api.calls)
 
+    def test_an_unfinished_base_repair_is_never_cancelled(self):
+        # cmux-next base autofix, 2026-12-25 (run 51826818624): twelve jobs done, "action exports (Mac)" queued on mac-gui
+        # for 30 s and a newer push run listed: cancelled, never re-run. The newer run met the same end.
+        import shed_superseded_runs
+        self.assertEqual(rescue.BASE_RANGE_PATHS, shed_superseded_runs.BASE_RANGE_PATHS)
+        payload = side_event(path=".github/workflows/cmux-next-base-autofix.yml", event="push", pull_requests=[],
+                             head_branch="feat-cmux-next")
+        waiting = job("action exports (Mac)", labels=["mac-gui"])
+        refusal = refused_job("action exports (Mac)", labels=("mac-gui",))
+        busy = job("cargo repairs", status="in_progress", labels=["blacksmith-16vcpu-ubuntu-2404"], runner="bs")
+        for newer in ([], [RUN_ID + 7]):
+            for jobs in ([waiting], [refusal, busy]):
+                with self.subTest(newer=newer, jobs=[each["name"] for each in jobs]):
+                    clock = Clock()
+                    api = SupersedingAPI(clock, lambda seconds, jobs=jobs: jobs, newer=newer)
+                    code, summary = run_main(api, clock, payload=payload)
+                    self.assertEqual(code, 0, summary)
+                    for call in ("cancel", "force-cancel", "rerun", "rerun-failed"):
+                        self.assertNotIn(call, api.calls, summary)
+
+    def test_a_finished_base_repair_with_a_refused_job_is_still_rerun(self):
+        payload = side_event(path=".github/workflows/cmux-next-base-autofix.yml", event="push", pull_requests=[],
+                             head_branch="feat-cmux-next")
+        clock = Clock()
+        api = SupersedingAPI(clock, lambda seconds: [refused_job("action exports (Mac)", labels=("mac-gui",))],
+                             finished=lambda seconds: True)
+        code, summary = run_main(api, clock, payload=payload)
+        self.assertEqual(code, 0, summary)
+        self.assertEqual(api.calls.count("rerun-failed"), 1, summary)
+        self.assertNotIn("cancel", api.calls)
+
     def test_rosetta_smoke_rescues_a_gui_refusal_without_retrying_a_cancel(self):
         # The opt-in RC smoke runs on feat-cmux-next's GUI pool. A cancelled launch
         # (49676738793) is not evidence of a runner refusal.
