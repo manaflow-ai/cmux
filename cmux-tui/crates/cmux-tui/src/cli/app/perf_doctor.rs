@@ -453,6 +453,7 @@ pub(super) fn report(measured: &Measured) -> Value {
         "stalls": hangs,
         "layout": layout,
         "processes": processes(measured),
+        "chat_pages": chat_pages(measured),
     });
     if let Some(record) = &measured.record
         && let Some(fields) = report.as_object_mut()
@@ -651,6 +652,37 @@ pub(super) fn processes(measured: &Measured) -> Value {
     })
 }
 
+/// Why each open chat keeps its page (RFD 0242; the handover's per-chat `state` from the App's hidden-page planner):
+/// pages by state (`shown`, `agent_busy`, `not_releasable`, `warm`, ...), frozen and New Tab pages, and how many WebContent
+/// processes hold them, with the most pages one process holds. A chat with no process (released, Chromium) counts in
+/// `by_state` and not in `processes`.
+pub(super) fn chat_pages(measured: &Measured) -> Value {
+    let Ok(handover) = &measured.handover else {
+        return json!({ "unavailable": true, "error": measured.handover.as_ref().err() });
+    };
+    let mut by_state: BTreeMap<String, u64> = BTreeMap::new();
+    let mut per_process: BTreeMap<u32, u64> = BTreeMap::new();
+    let (mut total, mut frozen, mut new_tab) = (0u64, 0u64, 0u64);
+    for chat in handover["chats"].as_array().into_iter().flatten() {
+        total += 1;
+        let state = chat["state"].as_str().unwrap_or("unknown");
+        *by_state.entry(state.to_owned()).or_default() += 1;
+        frozen += u64::from(chat["frozen"] == true);
+        new_tab += u64::from(chat["new_tab"] == true);
+        if let Some(pid) = pid_of(&chat["pid"]) {
+            *per_process.entry(pid).or_default() += 1;
+        }
+    }
+    json!({
+        "total": total,
+        "by_state": by_state,
+        "frozen": frozen,
+        "new_tab": new_tab,
+        "processes": per_process.len(),
+        "max_pages_per_process": per_process.values().max().copied().unwrap_or(0),
+    })
+}
+
 fn num(value: &Value) -> String {
     match value.as_f64() {
         Some(n) if n.fract() == 0.0 => format!("{n:.0}"),
@@ -782,6 +814,26 @@ pub(super) fn human(report: &Value) -> String {
                 chats.map(|tabs| format!("  [{tabs}]")).unwrap_or_default(),
             );
         }
+    }
+    let pages = &report["chat_pages"];
+    if pages["unavailable"] != true && pages["total"].as_u64().unwrap_or(0) > 0 {
+        let states = pages["by_state"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(state, count)| format!("{state} {}", num(count)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(
+            out,
+            "  {}: {} ({states}); {} frozen, {} {}, {} pages/process max",
+            messages.chat_pages,
+            num(&pages["total"]),
+            num(&pages["frozen"]),
+            num(&pages["processes"]),
+            messages.page_processes,
+            num(&pages["max_pages_per_process"]),
+        );
     }
     interactions(&mut out, &report["interactions"], messages);
     let host = &report["host"];
