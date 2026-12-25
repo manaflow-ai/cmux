@@ -615,7 +615,7 @@ class ApplyTests(RepoCase):
         self.ocr.write_text("#!/bin/sh\nexit 4\n")
         argv = ["--repo", str(self.work), "--from", start, "--to", end, "--ocr", str(self.ocr)]
         quiet = {**GIT_ENV, "GITHUB_STEP_SUMMARY": "", "GITHUB_OUTPUT": "", "PR_MEDIA_PRIVATE_TERMS": ""}
-        with contextlib.redirect_stdout(io.StringIO()), mock.patch.dict(os.environ, quiet):
+        with expect_ocr_retries(self), contextlib.redirect_stdout(io.StringIO()), mock.patch.dict(os.environ, quiet):
             self.assertEqual(privacy.main(argv, lookup=lambda _numbers: {}), 1)
 
     def test_a_crash_exits_above_one_so_the_marker_holds(self) -> None:
@@ -863,7 +863,7 @@ class GatePreflightTests(unittest.TestCase):
         tool = self.root / "crash.sh"
         tool.write_text("#!/bin/sh\nexit 1\n")
         tool.chmod(0o755)
-        with self.assertRaises(SystemExit) as raised:
+        with expect_ocr_retries(self), self.assertRaises(SystemExit) as raised:
             self.preflight(PR_MEDIA_PRIVATE_TERMS='["glow-box"]', PR_MEDIA_PRIVACY_OCR=str(tool))
         self.assertIn("could not read the canary", str(raised.exception))
 
@@ -949,8 +949,9 @@ class TesseractToolTests(unittest.TestCase):
         shot.write_text("BROKEN")
         self.assertEqual(self.run_tool(shot).returncode, 2)
         self.assertEqual(self.run_tool(self.root / "missing.png").returncode, 2)
-        with mock.patch.dict(os.environ, {"PATH": self.env["PATH"]}), self.assertRaises(RuntimeError):
-            privacy.ocr_file(str(TESSERACT_TOOL), shot)
+        with mock.patch.dict(os.environ, {"PATH": self.env["PATH"]}):
+            with expect_ocr_retries(self), self.assertRaises(RuntimeError):
+                privacy.ocr_file(str(TESSERACT_TOOL), shot)
 
     def test_without_tesseract_the_tool_refuses(self) -> None:
         shot = self.root / "shot.png"
@@ -1430,7 +1431,7 @@ class OcrRetryTests(unittest.TestCase):
         return script
 
     def run_ocr(self, fail_first: int):
-        with tempfile.TemporaryDirectory() as raw, mock.patch.object(privacy, "OCR_RETRY_WAIT_S", (0, 0)):
+        with tempfile.TemporaryDirectory() as raw:
             directory = Path(raw)
             return privacy.ocr_file(str(self.tool(directory, fail_first)), directory / "a.png"), \
                 int((directory / "count").read_text())
