@@ -481,11 +481,24 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
         return fail(502, "ready_failed", (e as Error).message);
       }
     },
-    "POST /v1/move/chats/:id/to-cloud": async (req, rc) => {
+    // The computer goes on with the chat itself: every move asked for before this, still on its way or not, is refused.
+    "POST /v1/move/chats/:id/stay": (req, rc) => {
       const r = owned(req.params.id!, rc);
       if (!r) return fail(404, "not_found", "no such chat");
-      const { manifest, ...opts } = (await req.json().catch(() => ({}))) as ToCloudRequest;
+      if (busy.has(r.id)) return fail(409, "moving", "a move of this chat is running");
+      if (r.place === "cloud") return fail(409, "in_cloud", "the chat runs in Cloud");
+      r.epoch++;
+      save(r);
+      return json({ chat: toChat(r) });
+    },
+    "POST /v1/move/chats/:id/to-cloud": async (req, rc) => {
+      const { manifest, epoch, ...opts } = (await req.json().catch(() => ({}))) as ToCloudRequest;
+      // Read after the body, which can take long to arrive: the chat may have changed its place meanwhile.
+      const r = owned(req.params.id!, rc);
+      if (!r) return fail(404, "not_found", "no such chat");
       if (r.place === "cloud") return fail(409, "in_cloud", "the chat already runs in Cloud");
+      // An older client sends no number.
+      if (epoch !== undefined && epoch !== r.epoch) return fail(409, "outdated", "this move was asked for before the chat went on elsewhere");
       const bad = checkManifest(manifest);
       if (bad) return fail(400, "bad_manifest", bad);
       if (manifest.agentSessionId !== r.agent_session_id || manifest.agent !== r.agent) return fail(400, "bad_manifest", "the copy is of another chat");

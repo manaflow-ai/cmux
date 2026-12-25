@@ -428,3 +428,35 @@ test("a move whose answer is lost is finished when Cloud has the chat, and can b
   expect((await client.threads()).length).toBe(threads + 1);
   expect(await cloudTurn(r.thread!.id, "two")).toBe("turn 2: two");
 });
+
+test("a move request that arrives after the chat went on here is refused; one without a number moves as before", async () => {
+  const repo = makeRepo("late");
+  const local = await localSession(repo);
+  await local.say("one");
+  local.stop();
+  const chat = { cwd: repo, agent: "claude" as const, agentSessionId: local.id, title: "late", home: localHome };
+  const { chat: before } = await registerChat(client, chat);
+  // The request is held back on its way, as a slow network does.
+  let body: Record<string, unknown> | undefined;
+  const slow = new CloudClient({ baseUrl: app.url });
+  const call = slow.call.bind(slow);
+  slow.call = (async (method: string, path: string, ...rest: [unknown?, Record<string, string>?]) => {
+    if (!path.endsWith("/to-cloud")) return call(method, path, ...rest);
+    body = rest[0] as Record<string, unknown>;
+    throw new Error("the connection was cut");
+  }) as typeof slow.call;
+  await expect(moveToCloud(slow, chat)).rejects.toThrow("the connection was cut");
+  const threads = (await client.threads()).length;
+  const arrive = (epoch?: number) => client.call<{ chat: { place: string; epoch: number } }>("POST", `/v1/move/chats/${before.id}/to-cloud`, { ...body, epoch });
+
+  // The chat goes on here, then the old request arrives.
+  const { chat: here } = await client.call<{ chat: { epoch: number } }>("POST", `/v1/move/chats/${before.id}/stay`);
+  expect(here.epoch).toBe(before.epoch + 1);
+  await expect(arrive(before.epoch)).rejects.toMatchObject({ status: 409, code: "outdated" });
+  expect((await getChat(client, before.id)).chat).toMatchObject({ place: "local", epoch: here.epoch });
+  expect((await client.threads()).length).toBe(threads);
+
+  // A client that sends no number is served as before; a chat in Cloud cannot be told to stay here.
+  expect((await arrive()).chat).toMatchObject({ place: "cloud", epoch: here.epoch + 1 });
+  await expect(client.call("POST", `/v1/move/chats/${before.id}/stay`)).rejects.toMatchObject({ status: 409, code: "in_cloud" });
+});

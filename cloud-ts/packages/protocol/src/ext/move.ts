@@ -85,6 +85,8 @@ export type MoveAction = {
 export type RegisterChatRequest = { agent: AgentKind; agentSessionId: string; title?: string; policy?: MovePolicy; localCwd?: string; hostId?: string };
 export type ToCloudRequest = {
   manifest: MoveManifest;
+  /** The chat's `epoch` when the move was asked for: refused (409 `outdated`) once the chat went on elsewhere. */
+  epoch?: number;
   /** false: only store the copy (a checkpoint Cloud can take over from). Default true. */
   activate?: boolean;
   size?: MachineSize;
