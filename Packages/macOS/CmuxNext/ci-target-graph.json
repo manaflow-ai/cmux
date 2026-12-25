@@ -55,7 +55,6 @@
       "targets": [
         "CmuxNextActions",
         "CmuxNextAgentPane",
-        "CmuxNextAgentUpdates",
         "CmuxNextBrowser",
         "CmuxNextBrowserImport",
         "CmuxNextCloud",
@@ -242,7 +241,6 @@
         "CmuxNextActions",
         "CmuxNextAgentList",
         "CmuxNextAgentPanePlacement",
-        "CmuxNextApps",
         "CmuxNextCloud",
         "CmuxNextCompat",
         "CmuxNextControl",
@@ -354,8 +352,7 @@
       "targets": [
         "CmuxNextActions",
         "CmuxNextCompat",
-        "CmuxNextDaemon",
-        "CmuxNextSettings"
+        "CmuxNextDaemon"
       ],
       "packages": []
     },
@@ -395,7 +392,6 @@
         "CmuxNextChromiumRuntime",
         "CmuxNextChromiumWarmup",
         "CmuxNextCloud",
-        "CmuxNextCloudCredentials",
         "CmuxNextCloudUI",
         "CmuxNextCodeRouter",
         "CmuxNextCompat",
@@ -786,7 +782,6 @@
         "CmuxNextCompat",
         "CmuxNextDesign",
         "CmuxNextIcons",
-        "CmuxNextPages",
         "CmuxNextRemoteFetch",
         "CmuxNextRemoteLayer",
         "CmuxNextWakeups"
@@ -1034,17 +1029,6 @@
         "CMUXAuthCore",
         "CmuxAuthRuntime",
         "CmuxEgress"
-      ]
-    },
-    "CmuxNextCloudCredentials": {
-      "kind": "regular",
-      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials",
-      "targets": [
-        "CmuxNextCloud",
-        "CmuxNextDaemon"
-      ],
-      "packages": [
-        "CMUXAuthCore"
       ]
     },
     "CmuxNextCloudTests": {
@@ -1449,7 +1433,7 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextFavicons",
       "targets": [
-        "CmuxNextBrowser",
+        "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextTabs",
         "CmuxNextWakeups"
@@ -1904,7 +1888,6 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextKeys",
       "targets": [
         "CmuxNextCompat",
-        "CmuxNextDaemon",
         "CmuxNextPages",
         "CmuxNextSettings",
         "CmuxNextWakeups"
@@ -1993,7 +1976,6 @@
         "CmuxNextDesign",
         "CmuxNextDesignTokens",
         "CmuxNextDevices",
-        "CmuxNextPalette",
         "CmuxNextPhone",
         "CmuxNextRemoteView",
         "CmuxNextSettings",
@@ -2467,7 +2449,6 @@
         "CCmuxAppFFI",
         "CCmuxScreenshots",
         "CmuxNextCompat",
-        "CmuxNextDesign",
         "CmuxNextFileGrid",
         "CmuxNextFiles",
         "CmuxNextWakeups"
@@ -2951,7 +2932,6 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextWorkspaceNaming",
       "targets": [
         "CmuxNextActions",
-        "CmuxNextBridge",
         "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextDaemon",

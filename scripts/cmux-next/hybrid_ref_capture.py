@@ -158,10 +158,63 @@ def etime_seconds(text: str) -> int:
     return seconds + int(days or 0) * 86400
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_DEFAULT_RUN = run
+_CLK_TCK = float(os.sysconf("SC_CLK_TCK")) if hasattr(os, "sysconf") else 100.0
+
+
+def _linux_worker_started(now: float, pid: int, proc: str = "/proc") -> float | None:
+    try:
+        with open(f"{proc}/uptime", "r", encoding="ascii") as fh:
+            uptime = float(fh.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+    cur = pid
+    for _ in range(32):
+        try:
+            with open(f"{proc}/{cur}/stat", "rb") as fh:
+                raw = fh.read()
+        except OSError:
+            return None
+        lparen = raw.find(b"(")
+        rparen = raw.rfind(b")")
+        if lparen < 0 or rparen < 0:
+            return None
+        comm = raw[lparen + 1:rparen].decode("utf-8", "replace")
+        fields = raw[rparen + 2:].split()
+        if len(fields) < 20:
+            return None
+        if comm == "Runner.Worker":
+            try:
+                start_ticks = int(fields[19])
+                elapsed = max(0.0, uptime - (start_ticks / _CLK_TCK))
+                return now - int(elapsed)
+            except ValueError:
+                return None
+        try:
+            with open(f"{proc}/{cur}/cmdline", "rb") as fh:
+                argv0 = fh.read().split(b"\x00", 1)[0].decode("utf-8", "replace")
+            if os.path.basename(argv0) == "Runner.Worker":
+                start_ticks = int(fields[19])
+                elapsed = max(0.0, uptime - (start_ticks / _CLK_TCK))
+                return now - int(elapsed)
+        except (OSError, ValueError):
+            pass
+        try:
+            cur = int(fields[1])
+        except ValueError:
+            return None
+        if cur <= 1:
+            return None
+    return None
+
+
 def worker_started(now: float, pid: int | None = None, ps=None) -> float | None:
     """When this job's Runner.Worker (the runner starts one per job) started, from ps: no API call."""
-    ps = ps or (lambda p: run(["ps", "-o", "ppid=", "-o", "etime=", "-o", "comm=", "-p", str(p)]))
     pid = pid or os.getpid()
+    if ps is None and sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_worker_started(now, pid)
+    ps = ps or (lambda p: run(["ps", "-o", "ppid=", "-o", "etime=", "-o", "comm=", "-p", str(p)]))
     for _ in range(32):
         try:
             ppid, etime, comm = ps(pid).strip().split(None, 2)

@@ -48,6 +48,35 @@ fn launch_env_keeps_only_named_keys() {
     assert_eq!(record.cwd.as_deref(), Some("/tmp"));
 }
 
+/// A classic import's history belongs to whichever shell of the terminal
+/// prints it first; a printed one is gone, and no other file is ever named.
+#[test]
+fn an_unprinted_history_file_is_kept_for_the_next_shell() {
+    let root = std::env::temp_dir().join(format!("relaunch-replay-{}", std::process::id()));
+    let folder = root.join("cmux-next-scrollback");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (file, other) = (folder.join("history"), root.join("history"));
+    std::fs::write(&file, "$ ls").unwrap();
+    std::fs::write(&other, "$ ls").unwrap();
+    let env = |path: &Path| {
+        let env = [(REPLAY_FILE_KEY.to_string(), path.to_str().unwrap().to_string())];
+        RelaunchRecord::from_launch(None, None, "/bin/zsh", &env).env
+    };
+    let kept = env(&file);
+    assert_eq!(kept.len(), 1);
+    assert!(env(&other).is_empty(), "only a file of the app's own folder");
+    let mut registry = WorkspaceRegistry::in_memory("replay-file").unwrap();
+    let record = RelaunchRecord::from_launch(None, None, "/bin/zsh", &kept);
+    registry.record_terminal_relaunch("terminal", &record).unwrap();
+    let read = |registry: &WorkspaceRegistry| {
+        registry.terminal_relaunch_record("terminal").unwrap().unwrap().env
+    };
+    assert_eq!(read(&registry), kept);
+    std::fs::remove_file(&file).unwrap();
+    assert!(read(&registry).is_empty(), "the shell printed it");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn integration_flags_stay_a_shell_and_commands_keep_only_their_basename() {
     let shell =

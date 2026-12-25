@@ -172,9 +172,45 @@ def catalog_locales(entries: list[Member]) -> tuple[str, ...]:
     return LOCALES + tuple(sorted(present - set(LOCALES)))
 
 
+def _scandir_xcstrings(base: Path) -> list[Path]:
+    if not base.is_dir():
+        return []
+    out: list[Path] = []
+    stack = [os.fspath(base)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif name.endswith(".xcstrings"):
+                            out.append(Path(entry.path))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return out
+
+
 def discover(root: Path) -> list[Path]:
-    paths = set((root / "Resources").rglob("*.xcstrings"))
-    paths.update((root / "Packages/macOS").glob("*/Sources/**/*.xcstrings"))
+    paths = set(_scandir_xcstrings(root / "Resources"))
+    mac_pkgs = root / "Packages" / "macOS"
+    if mac_pkgs.is_dir():
+        try:
+            with os.scandir(mac_pkgs) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=True):
+                            sources = Path(entry.path) / "Sources"
+                            if sources.is_dir():
+                                paths.update(_scandir_xcstrings(sources))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return sorted(paths)
 
 

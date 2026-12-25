@@ -17,7 +17,7 @@ public import Foundation
 @MainActor
 public final class CustomizeChatPage: PageProvider {
     /// The ops' namespace on the agent page (``PageDescriptor/agent``).
-    public static let namespace = "cmux.customize."
+    public static let namespace = PagePanelsConstants.customizeNamespace
     /// The one op.
     public static let op = "cmux.customize.run"
     /// What the bar may run, and what each takes after the verb.
