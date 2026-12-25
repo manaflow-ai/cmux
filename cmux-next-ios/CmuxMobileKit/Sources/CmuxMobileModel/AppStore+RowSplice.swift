@@ -24,12 +24,21 @@ public struct RowSplice: Equatable, Sendable {
     /// is in `new` unchanged and in the same order among the others; nil otherwise (a row moved, an id twice, more
     /// than `limit` rows). One pass over both lists: a row that differs is looked for a few rows ahead.
     static func between(_ old: [Workspace], _ new: [Workspace], revision: Int) -> RowSplice? {
-        // Read in place: an element of an array read by its subscript was a copy (every string, array and box of the
-        // row retained, then released), two copies a row over every row of the list: most of the cost, about 1 ms of a
-        // Mac's tree with a workspace more or less at n5000 (`ws.store` of the list bench's insert-remove, 2026-12-25).
+        // Every row of the list is compared: `==` of two rows read from the arrays copied both first (every string,
+        // array and box of each retained, then released), the most of `RowSplice.between` in a sample of the list
+        // bench's insert-remove at n5000 (2026-12-25). Rows that are the same bytes (the rows a Mac's tree kept, copies
+        // of the ones the store holds) are equal without that: only the others are compared.
         old.withUnsafeBufferPointer { old in
             new.withUnsafeBufferPointer { new in between(old, new, revision: revision) }
         }
+    }
+
+    /// Whether two rows are the same bytes: every string, array and box the same storage, every value the same, so
+    /// equal (`==` compares them field by field). Rows that are not the same bytes (a field changed, or only padding
+    /// between fields differs) are compared with `==`.
+    @inline(__always)
+    static func sameBytes(_ a: UnsafePointer<Workspace>, _ b: UnsafePointer<Workspace>) -> Bool {
+        memcmp(a, b, MemoryLayout<Workspace>.size) == 0
     }
 
     private static func between(_ old: UnsafeBufferPointer<Workspace>, _ new: UnsafeBufferPointer<Workspace>,
@@ -40,7 +49,7 @@ public struct RowSplice: Equatable, Sendable {
         let ahead = limit
         while i < old.endIndex || j < new.endIndex {
             if i < old.endIndex, j < new.endIndex, old[i].id == new[j].id {
-                if old[i] != new[j] { splice.changed.insert(old[i].id) }
+                if !sameBytes(old.baseAddress! + i, new.baseAddress! + j), old[i] != new[j] { splice.changed.insert(old[i].id) }
                 i += 1
                 j += 1
             } else if i == old.endIndex {

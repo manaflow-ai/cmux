@@ -67,6 +67,34 @@ import UIKit
         }
     }
 
+    /// The store's splice of a Mac's tree with a row more and a row changed (`RowSplice`): rows that are the same bytes
+    /// are equal without `==`, and a row changed in place (its title, its branch) is still found changed.
+    @Test func aSpliceFindsTheRowsChangedBesideTheOneThatCame() throws {
+        let now = Date()
+        let store = AppStore.mock(now: now)
+        let base = Fold.rows(2_000, now: now)
+        store.workspaces = base
+        store.notesRowSplices = true
+        var added = Workspace(id: "w-new", macID: Self.macID, title: "new agent", directory: "~/src/new", tabs: [],
+                              lastActivityAt: now)
+        added.sidebarIndex = -1
+        var rows = [added] + base
+        rows[700].title = "renamed"
+        rows[1500].branch = "other"
+        let revision = store.workspacesRevision
+        store.replaceWorkspaces(macID: Self.macID, with: rows)
+        let splice = try #require(store.rowSplice(since: revision))
+        #expect(splice.inserted == ["w-new"])
+        #expect(splice.removed.isEmpty)
+        #expect(splice.changed == [rows[700].id, rows[1500].id])
+        // The same tree again, a row taken out: no row changed.
+        let again = store.workspacesRevision
+        store.replaceWorkspaces(macID: Self.macID, with: Array(rows.dropFirst()))
+        let back = try #require(store.rowSplice(since: again))
+        #expect(back.removed == ["w-new"])
+        #expect(back.changed.isEmpty)
+    }
+
     /// Rows the Mac adds and closes anywhere in its order (loose, into a group's run, into a folded group, needing
     /// you, several at once), among rows changing in place, folds and renumbered rows: after each the Metal list's
     /// model is the one a whole build makes, and most of them are splices.

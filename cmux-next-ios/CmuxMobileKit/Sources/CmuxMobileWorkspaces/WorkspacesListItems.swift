@@ -8,12 +8,13 @@ import Foundation
 /// the old one was freed on a later update: in the Metal list's model, which holds every page (5000 rows), the model
 /// step of a pin cost 0.54 ms against the UIKit list's 0.10 (the list bench, 2026-12-22).
 ///
-/// 64 tables were still a 64th of the items a table: a fold writes each row of its group and the group's header, so
-/// folding a group of 40 rows copied about 30 tables, 2300 row models, each a whole `Workspace` (the fold patch 0.5 to
-/// 0.8 ms a fold at n5000 against the UIKit list's whole build of a few pages at 0.15 to 0.3; the list bench,
-/// 2026-12-25). A model reserved for many items (the Metal list's whole list) takes a table for about 8 of them, so a
-/// write copies a few row models and a fold of 40 rows about 200. Each table is shared by reference until a copy
-/// writes it (`isKnownUniquelyReferenced`): a write copies its table alone, and counts what it copied (DEBUG).
+/// 64 tables were still a 64th of the items a table: a fold writes each row of its group and the group's header, and
+/// n5000's groups have about 66 rows, so a fold copied about 41 tables, 3000 row models, each a whole `Workspace`: 41715
+/// items copied over the list bench's 14 folds, `ws.model` 9.7 to 15.1 ms against the UIKit list's 2.5 to 4.4. A model
+/// reserved for many items (the Metal list's whole list) takes a table for about 8 of them (1024 at n5000), so a fold
+/// copied 304 items, and `ws.model` was 3.9 to 6.0 ms (60 Hz sim, one pass, 2026-12-25). Each table is shared by
+/// reference until a copy writes it (`isKnownUniquelyReferenced`): a write copies its table alone, and counts what it
+/// copied (DEBUG, `WorkspacesListItemsCopies`).
 struct WorkspacesListItems: Equatable, Sequence, ExpressibleByDictionaryLiteral {
     typealias Element = (key: String, value: WorkspacesListItem)
 
