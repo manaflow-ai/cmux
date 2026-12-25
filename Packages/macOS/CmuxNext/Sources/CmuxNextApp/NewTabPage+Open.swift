@@ -77,10 +77,10 @@ extension NewTabPage {
         // A pane of another machine shows the same page, never a prewarmed spare: a spare is connected
         // to this Mac's acpmux, and that pane's chat starts on its machine at the first send (cx-k21v).
         // No spare either while an idle page waits (the untouched New Tab page that this pane leaves now, when no other window of the workspace draws that tab or has it selected, or one that no window shows): the new
-        // tab takes that one when the pane shows it (`AgentTabStore.idlePage`), in this turn, so a hold of this key makes no page and uses no spare.
-        let spare = seed == nil && pane.daemon.isLocal && services.agentTabs.idlePage(leaving: pane) == nil
-            ? BenchSpans.measure("newTab.take", { services.newTabSpares.take(for: pane.view.window, size: NewTabSparePool.newTabContentSize(in: pane), still: { [weak strip = pane.view.stripView] in strip?.whenStill($0) }) })
-            : nil
+        // tab takes that one when the pane shows it (`AgentTabStore.idlePage`), in this turn, so a hold of this key makes no page and uses no spare. Except an idle page from another place that does not stand as the key's screen (another folder's: it draws
+        // first, and the pane keeps the tab before it until that frame) while a page of the pool does (`AgentPaneView.standsAs`): the key takes the pool's, which shows at once, and the idle page stays with its tab.
+        let spare = seed == nil && pane.daemon.isLocal && (services.agentTabs.idlePage(leaving: pane).map { idle in !idle.isDescendant(of: pane.view) && !idle.standsAs(page) && services.newTabSpares.spares.contains { $0.standsAs(page) } } ?? true)
+            ? BenchSpans.measure("newTab.take", { services.newTabSpares.take(for: pane.view.window, size: NewTabSparePool.newTabContentSize(in: pane), drawing: page, still: { [weak strip = pane.view.stripView] in strip?.whenStill($0) }) }) : nil
         // The tab shows at once (a store intent); the store's tab replaces it when it answers.
         let beforeKey = pane.currentTabKey
         guard BenchSpans.measure("newTab.open", { pane.openAgentTab(seed: seed, newTab: (page, handler), spare: spare?.view, then: { [weak services] key in if let services { Self.recordCloudOrigin(key, cloud: cloud, services: services) }; then?(key) }) }) else {
