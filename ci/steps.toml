@@ -4739,6 +4739,10 @@ if [ -f ../scripts/ci/lib/cmux-next-gate-cargo.sh ]; then
   cmux_next_gate_cargo
   gate_args=("${cmux_next_gate_args[@]}")
 fi
+# Drill (never merged): the CARGO_HOME the gate's saved build was made with, and cargo's own reason for each stale unit.
+echo "drill: CARGO_HOME was ${CARGO_HOME:-unset}; its config: $(tr '\n' ' ' < "${CARGO_HOME:-$HOME/.cargo}/config.toml" 2>/dev/null)"
+export CARGO_HOME=/home/runner/work/.cargo-home CARGO_LOG=cargo::core::compiler::fingerprint=info
+mkdir -p "$CARGO_HOME" && echo "drill: CARGO_HOME=$CARGO_HOME for this step"
 # The last feat-cmux-next push's build (read only; a miss builds cold): unchanged crates are not compiled again.
 ../scripts/ci/cmux-tui-test-target.sh restore
 home="$(mktemp -d /tmp/acpmux-home.XXXXXX)"

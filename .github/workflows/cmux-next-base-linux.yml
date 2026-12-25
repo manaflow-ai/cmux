@@ -167,6 +167,7 @@ jobs:
           free="$(df -Pk . | awk 'NR == 2 { printf "%d", $4 / 1048576 }')"
           echo "drill: path $GITHUB_WORKSPACE, CARGO_HOME=${CARGO_HOME:-unset}, $(nproc) cores, $free GiB free"
           [[ "$GITHUB_WORKSPACE" == /home/runner/work/* ]] || { echo "drill: wrong slot, stopped"; exit 1; }
+          [[ "$RUNNER_NAME" != *ovh-2* ]] || { echo "drill: the host left out, stopped"; exit 1; }
           ((free >= 70)) || { echo "drill: too little room, stopped"; exit 1; }
           python3 -I "$RUNNER_TEMP/drill-disk.py" 30 40 || { echo "drill: busy disk, stopped"; exit 1; }
           (for _ in $(seq 1 60); do python3 -I "$RUNNER_TEMP/drill-disk.py" 120; date -u +'drill: disk read at %T'; done > "$RUNNER_TEMP/drill-disk.log" 2>&1 &)
