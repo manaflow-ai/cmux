@@ -13,7 +13,14 @@
 //! output is encoded back to sRGB once. Pure: no globals, no allocation past
 //! the pixel copy, and no panic on any input.
 
+use std::sync::LazyLock;
+
 use crate::color::{gamma, linear};
+
+/// Precomputed sRGB byte -> linear RGB lookup table for opaque pixels (`a == 255`),
+/// avoiding 3 `powf(2.4)` calls per pixel in [`light_field`].
+static SRGB_TO_LINEAR: LazyLock<[f64; 256]> =
+    LazyLock::new(|| std::array::from_fn(|i| linear(i as f64 / 255.0)));
 
 /// How many dominant colors [`light_field`] keeps.
 pub const LIGHT_DOMINANT_COUNT: usize = 4;
@@ -85,31 +92,44 @@ pub fn light_field(
     }
 
     // Linear RGB per pixel, alpha as a weight (transparent pixels count for nothing), rows top first.
-    let samples: Vec<Sample> = pixels
-        .chunks(bytes_per_row)
-        .take(height)
-        .flat_map(|row| row.chunks_exact(4).take(width))
-        .map(|px| match *px {
-            [r, g, b, a] if a > 0 => {
-                let alpha = f64::from(a) / 255.0;
-                let straight = |v: u8| linear((f64::from(v) / 255.0 / alpha).clamp(0.0, 1.0));
-                let rgb = [straight(r), straight(g), straight(b)];
-                Sample { rgb, weight: alpha, luma: luminance(rgb) }
-            }
-            _ => Sample { rgb: [0.0; 3], weight: 0.0, luma: 0.0 },
-        })
-        .collect();
-    let total: f64 = samples.iter().map(|s| s.weight).sum();
+    let lut = &*SRGB_TO_LINEAR;
+    let mut samples: Vec<Sample> = Vec::with_capacity(count);
+    let mut total = 0.0_f64;
+    let mut mean = [0.0_f64; 3];
+    for row in pixels.chunks(bytes_per_row).take(height) {
+        for px in row.chunks_exact(4).take(width) {
+            let sample = match *px {
+                [r, g, b, 255] => {
+                    let rgb = [
+                        lut.get(usize::from(r)).copied().unwrap_or(0.0),
+                        lut.get(usize::from(g)).copied().unwrap_or(0.0),
+                        lut.get(usize::from(b)).copied().unwrap_or(0.0),
+                    ];
+                    total += 1.0;
+                    mean[0] += rgb[0];
+                    mean[1] += rgb[1];
+                    mean[2] += rgb[2];
+                    Sample { rgb, weight: 1.0, luma: luminance(rgb) }
+                }
+                [r, g, b, a] if a > 0 => {
+                    let alpha = f64::from(a) / 255.0;
+                    let straight = |v: u8| linear((f64::from(v) / 255.0 / alpha).clamp(0.0, 1.0));
+                    let rgb = [straight(r), straight(g), straight(b)];
+                    total += alpha;
+                    mean[0] += rgb[0] * alpha;
+                    mean[1] += rgb[1] * alpha;
+                    mean[2] += rgb[2] * alpha;
+                    Sample { rgb, weight: alpha, luma: luminance(rgb) }
+                }
+                _ => Sample { rgb: [0.0; 3], weight: 0.0, luma: 0.0 },
+            };
+            samples.push(sample);
+        }
+    }
     if total <= 0.0 {
         return None;
     }
 
-    let mut mean = [0.0; 3];
-    for s in &samples {
-        for (m, v) in mean.iter_mut().zip(s.rgb) {
-            *m += v * s.weight;
-        }
-    }
     let mean = mean.map(|v| v / total);
     let ambient_luminance = luminance(mean);
 
@@ -321,40 +341,60 @@ struct Sample {
 /// the dark between them.
 fn key_light(samples: &[Sample], width: usize, height: usize) -> KeyLight {
     let radius = (width.max(height) / 9).max(1);
-    let blurred = box_blur(samples, width, height, radius);
-    let (peak, peak_value) = blurred
-        .iter()
-        .enumerate()
-        .fold((0, f64::MIN), |best, (i, &v)| if v > best.1 { (i, v) } else { best });
+    let (peak, peak_value) = box_blur_peak(samples, width, height, radius);
     let (peak_x, peak_y) = (peak % width, peak / width);
 
-    let mut sorted: Vec<f64> = samples.iter().filter(|s| s.weight > 0.0).map(|s| s.luma).collect();
-    sorted.sort_by(f64::total_cmp);
-    let last = sorted.len().saturating_sub(1);
-    let quantile = |q: f64| sorted.get((last as f64 * q) as usize).copied().unwrap_or(0.0);
-    let threshold = quantile(KEY_QUANTILE);
-    let median = quantile(0.5);
+    let mut lumas: Vec<f64> = Vec::with_capacity(samples.len());
+    for s in samples {
+        if s.weight > 0.0 {
+            lumas.push(s.luma);
+        }
+    }
+    let (threshold, median) = if lumas.is_empty() {
+        (0.0, 0.0)
+    } else {
+        let last = lumas.len().saturating_sub(1);
+        let idx_q = (last as f64 * KEY_QUANTILE) as usize;
+        let idx_m = (last as f64 * 0.5) as usize;
+        let (_, threshold_ref, _) = lumas.select_nth_unstable_by(idx_q, f64::total_cmp);
+        let threshold = *threshold_ref;
+        let median = if let Some(prefix) = lumas.get_mut(..=idx_q) {
+            let (_, median_ref, _) = prefix.select_nth_unstable_by(idx_m, f64::total_cmp);
+            *median_ref
+        } else {
+            threshold
+        };
+        (threshold, median)
+    };
 
     let reach = radius.saturating_mul(2);
+    let x_start = peak_x.saturating_sub(reach);
+    let x_end = peak_x.saturating_add(reach).min(width.saturating_sub(1));
+    let y_start = peak_y.saturating_sub(reach);
+    let y_end = peak_y.saturating_add(reach).min(height.saturating_sub(1));
     // Weight, the weighted x, y, x squared and y squared (pixel centers), and the weighted color.
     let mut sum = (0.0, 0.0, 0.0, 0.0, 0.0, [0.0; 3]);
-    for (i, s) in samples.iter().enumerate() {
-        if s.weight <= 0.0 || s.luma < threshold {
+    for y in y_start..=y_end {
+        let row_start = y * width;
+        let Some(slice) = samples.get(row_start + x_start..=row_start + x_end) else {
             continue;
-        }
-        let (x, y) = (i % width, i / width);
-        if x.abs_diff(peak_x) > reach || y.abs_diff(peak_y) > reach {
-            continue;
-        }
-        let w = (s.luma - threshold + 1e-4) * s.weight;
-        let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
-        sum.0 += w;
-        sum.1 += w * px;
-        sum.2 += w * py;
-        sum.3 += w * px * px;
-        sum.4 += w * py * py;
-        for (acc, v) in sum.5.iter_mut().zip(s.rgb) {
-            *acc += w * v;
+        };
+        let py = y as f64 + 0.5;
+        let py2 = py * py;
+        for (dx, s) in slice.iter().enumerate() {
+            if s.weight <= 0.0 || s.luma < threshold {
+                continue;
+            }
+            let w = (s.luma - threshold + 1e-4) * s.weight;
+            let px = (x_start + dx) as f64 + 0.5;
+            sum.0 += w;
+            sum.1 += w * px;
+            sum.2 += w * py;
+            sum.3 += w * px * px;
+            sum.4 += w * py2;
+            sum.5[0] += w * s.rgb[0];
+            sum.5[1] += w * s.rgb[1];
+            sum.5[2] += w * s.rgb[2];
         }
     }
     let (cx, cy, color, rms) = if sum.0 > 0.0 {
@@ -381,49 +421,72 @@ fn key_light(samples: &[Sample], width: usize, height: usize) -> KeyLight {
     KeyLight { color, x: cx, y: cy, strength, spread }
 }
 
-/// The alpha-weighted mean luminance over a square of `radius` around each
-/// pixel, through summed-area tables (one row and one column of zeros first).
-fn box_blur(samples: &[Sample], width: usize, height: usize, radius: usize) -> Vec<f64> {
+/// The peak `(index, value)` of the alpha-weighted mean luminance over a square
+/// of `radius` around each pixel, through summed-area tables (one row and one
+/// column of zeros first) streamed without allocating an output image.
+fn box_blur_peak(samples: &[Sample], width: usize, height: usize, radius: usize) -> (usize, f64) {
     let stride = width + 1;
     let cells = stride * (height + 1);
     let mut sum_v: Vec<f64> = Vec::with_capacity(cells);
     let mut sum_w: Vec<f64> = Vec::with_capacity(cells);
     sum_v.resize(stride, 0.0);
     sum_w.resize(stride, 0.0);
-    // `table[at]` (0 off the table) for a table being filled: its left, upper and upper-left neighbors.
-    let get =
-        |table: &[f64], at: Option<usize>| at.and_then(|at| table.get(at)).copied().unwrap_or(0.0);
-    let next = |table: &[f64], value: f64| {
-        let at = table.len();
-        value + get(table, at.checked_sub(1)) + get(table, at.checked_sub(stride))
-            - get(table, at.checked_sub(stride + 1))
-    };
-    for row in samples.chunks(width).take(height) {
+    for (row_idx, row) in samples.chunks(width).take(height).enumerate() {
+        let prev_start = row_idx * stride;
+        let mut row_v = 0.0_f64;
+        let mut row_w = 0.0_f64;
         sum_v.push(0.0);
         sum_w.push(0.0);
-        for s in row {
-            let v = next(&sum_v, s.luma * s.weight);
-            let w = next(&sum_w, s.weight);
-            sum_v.push(v);
-            sum_w.push(w);
+        for (x, s) in row.iter().enumerate() {
+            row_v += s.luma * s.weight;
+            row_w += s.weight;
+            let up_v = sum_v.get(prev_start + x + 1).copied().unwrap_or(0.0);
+            let up_w = sum_w.get(prev_start + x + 1).copied().unwrap_or(0.0);
+            sum_v.push(up_v + row_v);
+            sum_w.push(up_w + row_w);
         }
     }
-    let area = |table: &[f64], x0: usize, y0: usize, x1: usize, y1: usize| {
-        get(table, Some(y1 * stride + x1))
-            - get(table, Some(y0 * stride + x1))
-            - get(table, Some(y1 * stride + x0))
-            + get(table, Some(y0 * stride + x0))
-    };
-    let mut out = Vec::with_capacity(width * height);
+    let mut best_idx = 0usize;
+    let mut best_val = f64::MIN;
+    let mut idx = 0usize;
     for y in 0..height {
+        let y0 = y.saturating_sub(radius);
+        let y1 = (y + radius + 1).min(height);
+        let r0 = y0 * stride;
+        let r1 = y1 * stride;
+        let (Some(v_r0), Some(v_r1), Some(w_r0), Some(w_r1)) = (
+            sum_v.get(r0..r0 + stride),
+            sum_v.get(r1..r1 + stride),
+            sum_w.get(r0..r0 + stride),
+            sum_w.get(r1..r1 + stride),
+        ) else {
+            idx = idx.saturating_add(width);
+            continue;
+        };
         for x in 0..width {
-            let (x0, y0) = (x.saturating_sub(radius), y.saturating_sub(radius));
-            let (x1, y1) = ((x + radius + 1).min(width), (y + radius + 1).min(height));
-            let w = area(&sum_w, x0, y0, x1, y1);
-            out.push(if w > 0.0 { area(&sum_v, x0, y0, x1, y1) / w } else { 0.0 });
+            let x0 = x.saturating_sub(radius);
+            let x1 = (x + radius + 1).min(width);
+            let w = w_r1.get(x1).copied().unwrap_or(0.0)
+                - w_r0.get(x1).copied().unwrap_or(0.0)
+                - w_r1.get(x0).copied().unwrap_or(0.0)
+                + w_r0.get(x0).copied().unwrap_or(0.0);
+            let val = if w > 0.0 {
+                let v = v_r1.get(x1).copied().unwrap_or(0.0)
+                    - v_r0.get(x1).copied().unwrap_or(0.0)
+                    - v_r1.get(x0).copied().unwrap_or(0.0)
+                    + v_r0.get(x0).copied().unwrap_or(0.0);
+                v / w
+            } else {
+                0.0
+            };
+            if val > best_val {
+                best_idx = idx;
+                best_val = val;
+            }
+            idx += 1;
         }
     }
-    out
+    (best_idx, best_val)
 }
 
 fn oklab(c: [f64; 3]) -> [f64; 3] {
@@ -437,8 +500,12 @@ fn oklab(c: [f64; 3]) -> [f64; 3] {
     ]
 }
 
+#[inline]
 fn distance2(a: [f64; 3], b: [f64; 3]) -> f64 {
-    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
+    let d0 = a[0] - b[0];
+    let d1 = a[1] - b[1];
+    let d2 = a[2] - b[2];
+    d0 * d0 + d1 * d1 + d2 * d2
 }
 
 type Dominant = ([[f64; 3]; LIGHT_DOMINANT_COUNT], [f64; LIGHT_DOMINANT_COUNT], usize);
@@ -458,86 +525,120 @@ struct Member {
 /// farthest from every seed so far, so one picture always gives one answer.
 /// Clusters that end empty or nearly identical are dropped; sorted by weight.
 fn dominant_colors(samples: &[Sample]) -> Dominant {
-    let mut members: Vec<Member> = samples
-        .iter()
-        .filter(|s| s.weight > 0.0)
-        .map(|s| Member { rgb: s.rgb, lab: oklab(s.rgb), weight: s.weight, center: 0 })
-        .collect();
-    let mut lab_mean = [0.0; 3];
-    for m in &members {
-        for (acc, v) in lab_mean.iter_mut().zip(m.lab) {
-            *acc += v;
+    let mut members: Vec<Member> = Vec::with_capacity(samples.len());
+    let mut lab_mean = [0.0_f64; 3];
+    for s in samples {
+        if s.weight > 0.0 {
+            let lab = oklab(s.rgb);
+            lab_mean[0] += lab[0];
+            lab_mean[1] += lab[1];
+            lab_mean[2] += lab[2];
+            members.push(Member { rgb: s.rgb, lab, weight: s.weight, center: 0 });
         }
     }
-    let lab_mean = lab_mean.map(|v| v / members.len().max(1) as f64);
-    let mut centers: Vec<[f64; 3]> = Vec::with_capacity(LIGHT_DOMINANT_COUNT);
+    if members.is_empty() {
+        return ([[0.0; 3]; LIGHT_DOMINANT_COUNT], [0.0; LIGHT_DOMINANT_COUNT], 0);
+    }
+    let inv_len = 1.0 / members.len() as f64;
+    let lab_mean = [lab_mean[0] * inv_len, lab_mean[1] * inv_len, lab_mean[2] * inv_len];
+
+    let mut centers = [[0.0_f64; 3]; LIGHT_DOMINANT_COUNT];
+    let mut center_count = 0usize;
     let mut nearest: Vec<f64> = members.iter().map(|m| distance2(m.lab, lab_mean)).collect();
-    while centers.len() < LIGHT_DOMINANT_COUNT {
-        let Some((seed, far)) = members
-            .iter()
-            .zip(&nearest)
-            .max_by(|a, b| a.1.total_cmp(b.1))
-            .map(|(m, &far)| (m.lab, far))
-        else {
-            break;
-        };
+    while center_count < LIGHT_DOMINANT_COUNT {
+        let mut best_seed = [0.0_f64; 3];
+        let mut best_far = f64::NEG_INFINITY;
+        for (m, &far) in members.iter().zip(&nearest) {
+            if far >= best_far {
+                best_far = far;
+                best_seed = m.lab;
+            }
+        }
         // Every pixel already sits on a center: fewer colors than slots.
-        if !centers.is_empty() && far < 1e-5 {
+        if center_count > 0 && best_far < 1e-5 {
             break;
         }
-        centers.push(seed);
-        for (n, m) in nearest.iter_mut().zip(&members) {
-            *n = n.min(distance2(m.lab, seed));
+        if let Some(slot) = centers.get_mut(center_count) {
+            *slot = best_seed;
+        }
+        center_count += 1;
+        if center_count < LIGHT_DOMINANT_COUNT {
+            for (n, m) in nearest.iter_mut().zip(&members) {
+                let d = distance2(m.lab, best_seed);
+                if d < *n {
+                    *n = d;
+                }
+            }
         }
     }
 
     // Each center's linear mean and weight after the last round.
-    let mut clusters: Vec<([f64; 3], f64)> = vec![([0.0; 3], 0.0); centers.len()];
+    let mut clusters = [([0.0_f64; 3], 0.0_f64); LIGHT_DOMINANT_COUNT];
+    let active_centers = centers.get_mut(..center_count).unwrap_or(&mut []);
+    let active_clusters = clusters.get_mut(..center_count).unwrap_or(&mut []);
     for _ in 0..CLUSTER_ROUNDS {
         let mut changed = false;
+        active_clusters.fill(([0.0; 3], 0.0));
         for m in &mut members {
-            let best = centers
-                .iter()
-                .enumerate()
-                .min_by(|a, b| distance2(m.lab, *a.1).total_cmp(&distance2(m.lab, *b.1)))
-                .map_or(0, |(i, _)| i);
-            changed |= m.center != best;
-            m.center = best;
-        }
-        clusters.iter_mut().for_each(|c| *c = ([0.0; 3], 0.0));
-        for m in &members {
-            if let Some((sum, weight)) = clusters.get_mut(m.center) {
-                *weight += m.weight;
-                for (acc, v) in sum.iter_mut().zip(m.rgb) {
-                    *acc += v * m.weight;
+            let mut best = 0usize;
+            let mut best_d = f64::INFINITY;
+            for (i, &c) in active_centers.iter().enumerate() {
+                let d = distance2(m.lab, c);
+                if d < best_d {
+                    best_d = d;
+                    best = i;
                 }
             }
-        }
-        for (sum, weight) in &mut clusters {
-            if *weight > 0.0 {
-                *sum = sum.map(|v| v / *weight);
+            if m.center != best {
+                changed = true;
+                m.center = best;
+            }
+            if let Some((sum, weight)) = active_clusters.get_mut(best) {
+                let w = m.weight;
+                *weight += w;
+                sum[0] += m.rgb[0] * w;
+                sum[1] += m.rgb[1] * w;
+                sum[2] += m.rgb[2] * w;
             }
         }
-        for (center, (linear, _)) in centers.iter_mut().zip(&clusters) {
-            *center = oklab(*linear);
+        for (center, (sum, weight)) in active_centers.iter_mut().zip(active_clusters.iter_mut()) {
+            if *weight > 0.0 {
+                let inv_w = 1.0 / *weight;
+                sum[0] *= inv_w;
+                sum[1] *= inv_w;
+                sum[2] *= inv_w;
+            }
+            *center = oklab(*sum);
         }
         if !changed {
             break;
         }
     }
 
-    let total: f64 = clusters.iter().map(|(_, w)| w).sum();
-    clusters.retain(|(_, w)| *w > 0.0);
-    clusters.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut total = 0.0_f64;
+    let mut kept = [([0.0_f64; 3], 0.0_f64); LIGHT_DOMINANT_COUNT];
+    let mut kept_len = 0usize;
+    for &(linear, weight) in active_clusters.iter() {
+        total += weight;
+        if weight > 0.0
+            && let Some(slot) = kept.get_mut(kept_len)
+        {
+            *slot = (linear, weight);
+            kept_len += 1;
+        }
+    }
+    if let Some(slice) = kept.get_mut(..kept_len) {
+        slice.sort_by(|a, b| b.1.total_cmp(&a.1));
+    }
     let mut colors = [[0.0; 3]; LIGHT_DOMINANT_COUNT];
     let mut shares = [0.0; LIGHT_DOMINANT_COUNT];
-    for ((color, share), (linear, weight)) in
-        colors.iter_mut().zip(shares.iter_mut()).zip(&clusters)
+    for ((color, share), &(linear, weight)) in
+        colors.iter_mut().zip(shares.iter_mut()).zip(kept.iter().take(kept_len))
     {
-        *color = *linear;
+        *color = linear;
         *share = if total > 0.0 { weight / total } else { 0.0 };
     }
-    (colors, shares, clusters.len().min(LIGHT_DOMINANT_COUNT))
+    (colors, shares, kept_len)
 }
 
 #[cfg(test)]

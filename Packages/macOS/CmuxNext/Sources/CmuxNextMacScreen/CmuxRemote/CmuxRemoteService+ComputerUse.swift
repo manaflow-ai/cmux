@@ -143,7 +143,7 @@ public struct CmuxRemoteComputerUsePolicy: Equatable, Sendable {
     /// keys it does not know; cmux Remote's worker reads it for the cursor).
     /// Decoded off the main actor.
     @concurrent nonisolated static func config(policy: Data, cursorAnimates: Bool, cursorSpeed: Double) async -> CmuxNextDaemon.JSONValue? {
-        guard let object = try? JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: policy),
+        guard let object = try? JSONCoders.decode(CmuxNextDaemon.JSONValue.self, from: policy),
               case .object(var fields) = object else { return nil }
         fields["cursorMotion"] = .object(["enabled": .bool(cursorAnimates), "speed": .number(cursorSpeed)])
         return .object(fields)
@@ -288,7 +288,7 @@ extension CmuxRemoteService {
 
     /// A daemon answer as Foundation objects, converted off the main actor.
     @concurrent nonisolated static func object(_ value: CmuxNextDaemon.JSONValue) async -> sending [String: Any]? {
-        guard let data = try? JSONEncoder().encode(value) else { return nil }
+        guard let data = try? JSONCoders.encode(value) else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 }
