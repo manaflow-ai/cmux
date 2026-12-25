@@ -130,6 +130,11 @@ impl Platform for FakePlatform {
             None => Err(format!("unscripted {method} {path}")),
         }
     }
+
+    async fn machine_state(&mut self, machine: &str) -> Option<String> {
+        let (_, body) = self.call("GET", &format!("/v1/machines/{machine}"), None).await.ok()?;
+        body.get("state").and_then(Value::as_str).map(str::to_owned)
+    }
 }
 
 #[derive(Default)]
@@ -393,7 +398,7 @@ fn expiry_reads_as_time_left() {
 }
 
 /// Seeded secrets on the wire (cmux_egress::capture): the bearer rides only in `Authorization`, the team only in
-/// the `team` query. tests/egress_seeded.json names this test for the `cmux_tui::cli::runnable_link` gate site.
+/// the `team` query, or in its own header where the generated client sends. tests/egress_seeded.json names this test for the `cmux_tui::cli::runnable_link` gate site.
 #[test]
 fn seeded_secrets_ride_only_in_authorization_and_the_team_query() {
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -404,22 +409,75 @@ fn seeded_secrets_ride_only_in_authorization_and_the_team_query() {
     rt.block_on(async {
         let mut http = Http {
             client: http_client().unwrap(),
+            cloud: cloud_client("https://cmux.dev", bearer, Some(team)).unwrap(),
             origin: "https://cmux.dev".to_owned(),
             team: Some(team.to_owned()),
             token: Zeroizing::new(bearer.to_owned()),
         };
         let _ = http.call("POST", "/v1/runnable-links", Some(json!({"machine": "m-seeded"}))).await;
         let _ = http.call("GET", "/v1/runnable-links/rl-seeded", None).await;
+        assert_eq!(http.machine_state("vm_seeded").await, None, "nobody answered");
     });
+    let asked = cmux_egress::capture::requests_to("cmux.dev");
+    assert!(asked.iter().any(|r| r.target.starts_with("/v1/machines/vm_seeded")), "{asked:?}");
     let sent: Vec<_> = cmux_egress::capture::requests_to("cmux.dev")
         .into_iter()
         .filter(|r| r.target.starts_with("/v1/runnable-links"))
         .collect();
     assert_eq!(sent.len(), 2, "{sent:?}");
     let places = cmux_egress::capture::leaks(bearer);
-    assert_eq!(places.len(), 2, "{places:?}");
+    assert!(places.len() >= 3, "{places:?}");
     assert!(places.iter().all(|p| p.ends_with(": header authorization")), "{places:?}");
-    let places = cmux_egress::capture::leaks(team);
-    assert_eq!(places.len(), 2, "{places:?}");
-    assert!(places.iter().all(|p| p.ends_with(": target")), "{places:?}");
+    let (targets, headers): (Vec<_>, Vec<_>) =
+        cmux_egress::capture::leaks(team).into_iter().partition(|p| p.ends_with(": target"));
+    assert_eq!(targets.len(), 2, "{targets:?}");
+    assert!(!headers.is_empty(), "the machine's read names the team");
+    let own = format!(": header {}", cmux_cloud_client::TEAM_HEADER);
+    assert!(headers.iter().all(|p| p.ends_with(&own)), "{headers:?}");
 }
+
+/// The state read itself, over HTTP: the machine's own route, as this caller and this team.
+#[test]
+fn a_machines_state_is_read_as_the_signed_in_caller() {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let served = std::thread::spawn(move || {
+        [(200, MACHINE), (503, "{}")].map(|(status, body)| {
+            let (mut stream, _) = listener.accept().unwrap();
+            let (mut request, mut chunk) = (Vec::new(), [0_u8; 4096]);
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut chunk).unwrap();
+                assert_ne!(n, 0, "the request was cut off");
+                request.extend_from_slice(&chunk[..n]);
+            }
+            let head = format!("HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            stream.write_all(head.as_bytes()).unwrap();
+            String::from_utf8(request).unwrap().to_ascii_lowercase()
+        })
+    });
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let mut http = Http {
+        client: http_client().unwrap(),
+        cloud: cloud_client(&origin, "tok", Some("team_1")).unwrap(),
+        origin,
+        team: Some("team_1".into()),
+        token: Zeroizing::new("tok".into()),
+    };
+    let states = run_async(async {
+        (http.machine_state("vm_copy").await, http.machine_state("vm_copy").await)
+    });
+    assert_eq!(states, (Some("starting".to_owned()), None));
+    for request in served.join().unwrap() {
+        assert!(request.starts_with("get /v1/machines/vm_copy http/1.1\r\n"), "{request}");
+        assert!(request.contains("authorization: bearer tok\r\n"), "{request}");
+        assert!(request.contains("x-cmux-team: team_1\r\n"), "{request}");
+    }
+}
+
+/// Every field the spec requires of a machine.
+const MACHINE: &str = r#"{"provider": "cloud", "id": "vm_copy", "region": "us", "shape": {"vcpu": 1, "memGiB": 1, "diskGiB": 1}, "state": "starting",
+    "capabilities": {"snapshot": true, "restore": true, "fork": true, "exec": true, "stats": true, "restart": true,
+    "ports": true, "desktop": true, "clientSession": true, "sizing": true, "persistentHome": true, "attachTransports": []},
+    "creator": "x", "visibility": "team", "createdAt": 1, "kind": "user", "present": [],
+    "cost": {"currency": "USD", "estimated": true, "hourlyUsd": 1, "idleHourlyUsd": 1, "accruedUsd": 1, "runningUsd": 1, "totalUsd": 1, "runningSince": 1}}"#;

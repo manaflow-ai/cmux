@@ -229,6 +229,9 @@ pub(super) trait Platform {
         path: &str,
         body: Option<Value>,
     ) -> impl Future<Output = Result<(u16, Value), String>>;
+
+    /// A machine's state; `None` when nobody answered or the read was refused, and the wait asks again.
+    fn machine_state(&mut self, machine: &str) -> impl Future<Output = Option<String>>;
 }
 
 /// The running cmux app, as this flow calls it: its Cloud verbs (`--json` steps).
@@ -506,11 +509,8 @@ pub(super) async fn open<P: Platform, A: App>(
             return json!({"ok": false, "error": {"code": "machine.timeout", "message": format!("the copy was still {state} after {} s", waits.running.as_secs())}, "machine": machine, "timings": timings});
         }
         tokio::time::sleep(waits.poll).await;
-        if let Ok((200..=299, body)) =
-            platform.call("GET", &format!("/v1/machines/{machine}"), None).await
-        {
-            state =
-                value_of(&body).get("state").and_then(Value::as_str).unwrap_or(&state).to_owned();
+        if let Some(now) = platform.machine_state(&machine).await {
+            state = now;
         }
     }
     phase("running", t, &mut timings);
@@ -653,18 +653,31 @@ async fn exec<P: Platform>(
     Ok((code, v.get("stdout").and_then(Value::as_str).unwrap_or_default().to_owned()))
 }
 
+const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// The platform's client: through the egress gate, no redirects (the bearer goes only to the origin).
 fn http_client() -> reqwest::Result<reqwest::Client> {
     cmux_egress::client_builder("cmux_tui::cli::runnable_link")
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(60))
+        .timeout(CALL_TIMEOUT)
         .build()
+}
+
+fn cloud_client(
+    origin: &str,
+    token: &str,
+    team: Option<&str>,
+) -> Result<cmux_cloud_client::Client, cmux_cloud_client::BuildError> {
+    let agent = concat!("cmux/", env!("CARGO_PKG_VERSION"));
+    cmux_cloud_client::client_for(origin, Some(token), team, agent, CALL_TIMEOUT)
 }
 
 /// The platform over HTTP, with the Cloud CLI's credential.
 struct Http {
     client: reqwest::Client,
+    /// The routes cmux-platform's spec describes; the links and the exec are not in it yet.
+    cloud: cmux_cloud_client::Client,
     origin: String,
     team: Option<String>,
     token: Zeroizing<String>,
@@ -700,6 +713,11 @@ impl Platform for Http {
             .await
             .map_err(|_| "the cmux platform's answer was cut off".to_owned())?;
         Ok((status, serde_json::from_slice(&bytes).unwrap_or(Value::Null)))
+    }
+
+    async fn machine_state(&mut self, machine: &str) -> Option<String> {
+        let on = machine.parse().ok()?;
+        Some(self.cloud.machines_get(&on).await.ok()?.into_inner().state.to_string())
     }
 }
 
@@ -820,8 +838,12 @@ pub(crate) fn run(words: &[String], json_flag: bool) -> i32 {
             Ok(c) => c,
             Err(e) => return error_json("cli.http_client", &e.to_string()),
         };
-        let mut http =
-            Http { client, origin, team: common.team.clone(), token: Zeroizing::new(token) };
+        let cloud = match cloud_client(&origin, &token, common.team.as_deref()) {
+            Ok(c) => c,
+            Err(e) => return error_json("cli.http_client", &e.to_string()),
+        };
+        let team = common.team.clone();
+        let mut http = Http { client, cloud, origin, team, token: Zeroizing::new(token) };
         let yes = parsed.yes;
         let mut confirm = |lines: &[String]| ask(lines, yes);
         match &parsed.verb {
