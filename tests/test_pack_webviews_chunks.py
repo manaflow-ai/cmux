@@ -84,7 +84,7 @@ class PackWebviewsChunksTests(unittest.TestCase):
         self.assertTrue((self.app / "index.html").exists())
         self.assertTrue((self.app / "chat-snapshot.js").exists())
 
-    def test_packs_assets_and_locale_dirs_while_leaving_fonts_and_page_docs_raw(self) -> None:
+    def test_packs_assets_ttf_and_locale_dirs_while_leaving_woff2_and_page_docs_raw(self) -> None:
         (self.app / "assets").mkdir()
         (self.app / "locales").mkdir()
         (self.app / "settings" / "locales").mkdir(parents=True)
@@ -95,8 +95,12 @@ class PackWebviewsChunksTests(unittest.TestCase):
         en_js = b"window.__strings={a:1};\n" * 4000
         settings_en = b"window.__settings={a:1};\n" * 4000
         pane_en = b"window.__pane={a:1};\n" * 4000
+        codicon_ttf = b"\x00" * 100_000
+        agent_session_html = b"<!doctype html><script>" + b"marked();" * 4000 + b"</script>"
         (self.app / "assets" / "view.css").write_bytes(view_css)
-        (self.app / "assets" / "codicon.ttf").write_bytes(b"\x00" * 100_000)
+        (self.app / "assets" / "codicon.ttf").write_bytes(codicon_ttf)
+        (self.app / "assets" / "inter.woff2").write_bytes(b"wOF2" + b"\x00" * 100_000)
+        (self.app / "agent-session.html").write_bytes(agent_session_html)
         (self.app / "locales" / "en.js").write_bytes(en_js)
         (self.app / "locales" / "loader.js").write_bytes(b"export {};\n")
         (self.app / "settings" / "locales" / "en.js").write_bytes(settings_en)
@@ -109,6 +113,8 @@ class PackWebviewsChunksTests(unittest.TestCase):
         self.assertEqual(
             sorted(item[0] for item in done),
             [
+                "agent-session.html",
+                "assets/codicon.ttf",
                 "assets/view.css",
                 "home-channels/pane-locales/en.js",
                 "locales/en.js",
@@ -116,6 +122,8 @@ class PackWebviewsChunksTests(unittest.TestCase):
             ],
         )
         self.assertEqual(zlib.decompress((self.app / "assets" / "view.css.deflate").read_bytes(), -15), view_css)
+        self.assertEqual(zlib.decompress((self.app / "assets" / "codicon.ttf.deflate").read_bytes(), -15), codicon_ttf)
+        self.assertEqual(zlib.decompress((self.app / "agent-session.html.deflate").read_bytes(), -15), agent_session_html)
         self.assertEqual(zlib.decompress((self.app / "locales" / "en.js.deflate").read_bytes(), -15), en_js)
         self.assertEqual(
             zlib.decompress((self.app / "settings" / "locales" / "en.js.deflate").read_bytes(), -15),
@@ -125,8 +133,10 @@ class PackWebviewsChunksTests(unittest.TestCase):
             zlib.decompress((self.app / "home-channels" / "pane-locales" / "en.js.deflate").read_bytes(), -15),
             pane_en,
         )
-        # Fonts, tiny 1-block loaders, HTML docs, and __shared/page-base.css stay raw.
-        self.assertTrue((self.app / "assets" / "codicon.ttf").exists())
+        # Already-compressed woff2 fonts, tiny 1-block loaders, page HTML docs, and __shared/page-base.css stay raw.
+        self.assertFalse((self.app / "assets" / "codicon.ttf").exists())
+        self.assertFalse((self.app / "agent-session.html").exists())
+        self.assertTrue((self.app / "assets" / "inter.woff2").exists())
         self.assertTrue((self.app / "locales" / "loader.js").exists())
         self.assertTrue((self.app / "settings" / "index.html").exists())
         self.assertTrue((self.app / "__shared" / "page-base.css").exists())

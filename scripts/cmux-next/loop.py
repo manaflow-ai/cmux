@@ -3381,7 +3381,10 @@ def preempt_keep_warm(p, wait_s: float = 60) -> str | None:
     pid, pgid = state.get("busy_pid"), state.get("busy_pgid")
     if not pid or not pgid or pgid == os.getpgid(0):
         return None
-    cmd = run(["ps", "-o", "command=", "-p", str(pid)], check=False).stdout
+    if sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        cmd = _linux_pid_command(int(pid))
+    else:
+        cmd = run(["ps", "-o", "command=", "-p", str(pid)], check=False, timeout=10).stdout
     if not ("loop" in cmd and ("keep-warm" in cmd or "--after-release" in cmd or "--owner prebuild" in cmd)):
         if not is_remote_prebuild(cmd, state["owner"]):
             return None
@@ -3419,12 +3422,74 @@ def preempt_keep_warm(p, wait_s: float = 60) -> str | None:
     return f"killed keep-warm build {pid}"
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_DEFAULT_RUN = run
+_DEFAULT_OS_LSTAT = os.lstat
+
+
+def _linux_pid_command(pid: int, proc: str = "/proc") -> str:
+    try:
+        with open(f"{proc}/{pid}/cmdline", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return ""
+    return raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+
+
+def _linux_pid_ppid(proc: str = "/proc") -> dict[int, list[int]]:
+    kids: dict[int, list[int]] = {}
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    with open(f"{proc}/{name}/stat", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                rparen = raw.rfind(b")")
+                if rparen < 0:
+                    continue
+                fields = raw[rparen + 2:].split()
+                if len(fields) >= 2 and fields[1].isdigit():
+                    kids.setdefault(int(fields[1]), []).append(int(name))
+    except OSError:
+        return kids
+    return kids
+
+
+_BUILD_TOOL_NAMES = frozenset({"cargo", "rustc", "xcodebuild", "swift-frontend", "clang"})
+
+
+def _linux_comm_running(names: frozenset[str] = _BUILD_TOOL_NAMES, proc: str = "/proc") -> bool:
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    with open(f"{proc}/{name}/comm", "r", encoding="utf-8", errors="replace") as fh:
+                        if fh.read().strip() in names:
+                            return True
+                except OSError:
+                    pass
+    except OSError:
+        return False
+    return False
+
+
 def descendants(root: int) -> list[int]:
     """root and every process under it (by parent pid), children first."""
-    rows = run(["ps", "-axo", "pid=,ppid="], check=False).stdout.split()
-    kids: dict[int, list[int]] = {}
-    for pid, ppid in zip(rows[0::2], rows[1::2]):
-        kids.setdefault(int(ppid), []).append(int(pid))
+    if sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        kids = _linux_pid_ppid()
+    else:
+        rows = run(["ps", "-axo", "pid=,ppid="], check=False, timeout=10).stdout.split()
+        kids = {}
+        for pid, ppid in zip(rows[0::2], rows[1::2]):
+            kids.setdefault(int(ppid), []).append(int(pid))
     out, todo = [], [root]
     while todo:
         cur = todo.pop()
@@ -4060,7 +4125,9 @@ def held(path: Path) -> bool:
 
 
 def builds_running() -> bool:
-    return run(["pgrep", "-x", "cargo|rustc|xcodebuild|swift-frontend|clang"], check=False).returncode == 0
+    if sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_comm_running()
+    return run(["pgrep", "-x", "cargo|rustc|xcodebuild|swift-frontend|clang"], check=False, timeout=10).returncode == 0
 
 
 def drop(path: Path, why: str, report: list) -> None:
@@ -4153,13 +4220,23 @@ def entry_bytes(path: Path, seen: set | None = None) -> int:
         return 0
     if not path.is_dir() or path.is_symlink():
         return inode_blocks(st, seen)
+    use_entry_stat = os.lstat is _DEFAULT_OS_LSTAT
     total = 0
-    for root, dirs, files in os.walk(path):
-        for name in files + dirs:
-            try:
-                total += inode_blocks(os.lstat(os.path.join(root, name)), seen)
-            except OSError:
-                pass
+    stack = [os.fspath(path)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        st = entry.stat(follow_symlinks=False) if use_entry_stat else os.lstat(entry.path)
+                        total += inode_blocks(st, seen)
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return total
 
 

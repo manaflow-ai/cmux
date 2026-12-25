@@ -386,13 +386,17 @@ test("`--on local` while AutoCloud brings the Auto chat home in another process 
     return call(method, path, body);
   };
   try {
-    // .../back/commit: the other process's bring back begins after ours, so Cloud drops our copy and ours finds
-    // none to finish (no_transfer; readback run 49257583997).
-    for (const when of [/^PUT .*\/policy$/, /^POST .*\/back\/begin$/, /^POST .*\/back\/commit$/]) {
+    // .../back/commit: the other process's bring back begins and ends after ours began. A commit for a chat that is
+    // home answers ok since cmux#82509 (before, no_transfer: readback run 49257583997), so this call says it moved it.
+    for (const [when, status] of [
+      [/^PUT .*\/policy$/, "already"],
+      [/^POST .*\/back\/begin$/, "already"],
+      [/^POST .*\/back\/commit$/, "moved"],
+    ] as const) {
       expect(await place(b.deps, chat, "cloud")).toMatchObject({ status: "moved", place: "cloud" });
       expect(await place(b.deps, chat, "auto")).toMatchObject({ status: "set", place: "cloud", policy: "auto" });
       at = when;
-      expect(await place(b.deps, chat, "local")).toMatchObject({ status: "already", place: "local", policy: "here" });
+      expect(await place(b.deps, chat, "local")).toMatchObject({ status, place: "local", policy: "here" });
       expect(at).toBeNull();
       expect((await client.call<{ chat: { place: string; policy: string } }>("GET", `/v1/move/chats/${b.deps.registry.find(chat)!.chatId}`)).chat).toMatchObject({ place: "local", policy: "here" });
       expect(await local.say(chat, "home")).toMatch(/: home$/);

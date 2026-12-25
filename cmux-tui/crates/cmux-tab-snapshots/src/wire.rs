@@ -138,8 +138,9 @@ impl std::error::Error for WireError {}
 /// Bytes in a blob frame before the blob: kind, hash, mime id.
 pub const BLOB_HEADER_LEN: usize = 1 + 32 + 1;
 
-fn json_frame<T: Serialize>(kind: u8, value: &T) -> Vec<u8> {
-    let mut out = vec![kind];
+fn json_frame<T: Serialize>(kind: u8, value: &T, capacity: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(capacity.max(1));
+    out.push(kind);
     // These types hold only strings, numbers and lists, which always
     // serialize. A failure would leave a bare kind byte, which the peer
     // reports as a JSON error rather than misreading.
@@ -170,11 +171,23 @@ impl Message {
     pub fn encode(&self) -> Vec<u8> {
         let kind = self.kind();
         match self {
-            Self::Viewport(v) => json_frame(kind, v),
-            Self::Want(hashes) | Self::Have(hashes) => json_frame(kind, hashes),
-            Self::Resume(r) => json_frame(kind, r),
-            Self::Manifest(m) => json_frame(kind, m),
-            Self::Delta(d) => json_frame(kind, d),
+            Self::Viewport(v) => json_frame(kind, v, 128),
+            Self::Want(hashes) | Self::Have(hashes) => {
+                json_frame(kind, hashes, hashes.len().saturating_mul(67).saturating_add(4))
+            }
+            Self::Resume(r) => json_frame(kind, r, 64),
+            Self::Manifest(m) => {
+                json_frame(kind, m, m.rows.len().saturating_mul(256).saturating_add(64))
+            }
+            Self::Delta(d) => json_frame(
+                kind,
+                d,
+                d.changed
+                    .len()
+                    .saturating_mul(192)
+                    .saturating_add(d.removed.len().saturating_mul(24))
+                    .saturating_add(64),
+            ),
             Self::Blob(blob) => encode_blob(blob.hash, blob.mime, &blob.bytes),
         }
     }

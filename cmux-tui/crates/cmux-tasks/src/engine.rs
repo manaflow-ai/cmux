@@ -158,8 +158,8 @@ impl Engine {
     }
 
     pub fn handle(&mut self, actor: &Principal, request: Request) -> io::Result<Outcome> {
-        let mut outcomes = self.handle_batch(vec![(actor.clone(), request)])?;
-        Ok(outcomes.remove(0))
+        let outcomes = self.handle_batch(vec![(actor.clone(), request)])?;
+        outcomes.into_iter().next().ok_or_else(|| io::Error::other("missing outcome"))
     }
 
     fn handle_one(

@@ -289,40 +289,74 @@ fn bits(a: u64, b: u64) -> u32 {
 
 // ---- triggers ---------------------------------------------------------------------------------
 
+fn contains_ascii_icase(haystack: &str, needle: &[u8]) -> bool {
+    needle.is_empty()
+        || haystack.as_bytes().windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
+}
+
+fn starts_with_ascii_icase(s: &str, prefix: &[u8]) -> bool {
+    s.as_bytes().get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
+fn ends_with_ascii_icase(s: &str, suffix: &[u8]) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() >= suffix.len()
+        && bytes
+            .get(bytes.len().saturating_sub(suffix.len())..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
+}
+
 /// A path an agent edits that can change what the page shows.
 pub(crate) fn ui_path(path: &str) -> bool {
     const EXTENSIONS: [&str; 14] = [
         "tsx", "ts", "jsx", "js", "mjs", "css", "scss", "html", "htm", "svg", "swift", "vue",
         "svelte", "json",
     ];
-    let lower = path.to_ascii_lowercase();
-    let extension = lower.rsplit_once('.').map(|(_, e)| e).unwrap_or_default();
-    EXTENSIONS.contains(&extension)
-        || lower.contains("/webviews/")
-        || lower.contains("/sources/")
-        || lower.ends_with("cmux-next.json")
+    let extension = path.rsplit_once('.').map(|(_, e)| e).unwrap_or_default();
+    EXTENSIONS.iter().any(|ext| extension.eq_ignore_ascii_case(ext))
+        || contains_ascii_icase(path, b"/webviews/")
+        || contains_ascii_icase(path, b"/sources/")
+        || ends_with_ascii_icase(path, b"cmux-next.json")
 }
 
-/// The paths a tool call record names: its locations, its diffs, its input's `file_path`.
-fn named_paths(update: &Value) -> Vec<String> {
-    let mut paths = Vec::new();
+/// Visits every path a tool call record names (locations, diffs, rawInput file paths) without
+/// allocating a `Vec<String>`, stopping early as soon as `predicate` returns `true`.
+fn any_named_path(update: &Value, mut predicate: impl FnMut(&str) -> bool) -> bool {
     if let Some(locations) = update.get("locations").and_then(Value::as_array) {
-        paths.extend(locations.iter().filter_map(|l| l.get("path")?.as_str().map(str::to_owned)));
-    }
-    if let Some(content) = update.get("content").and_then(Value::as_array) {
-        paths.extend(
-            content
-                .iter()
-                .filter(|c| c["type"] == "diff")
-                .filter_map(|c| c.get("path")?.as_str().map(str::to_owned)),
-        );
-    }
-    for key in ["/rawInput/file_path", "/rawInput/path", "/rawInput/notebook_path"] {
-        if let Some(path) = update.pointer(key).and_then(Value::as_str) {
-            paths.push(path.to_owned());
+        for loc in locations {
+            if let Some(path) = loc.get("path").and_then(Value::as_str)
+                && predicate(path)
+            {
+                return true;
+            }
         }
     }
-    paths
+    if let Some(content) = update.get("content").and_then(Value::as_array) {
+        for item in content {
+            if item["type"] == "diff"
+                && let Some(path) = item.get("path").and_then(Value::as_str)
+                && predicate(path)
+            {
+                return true;
+            }
+        }
+    }
+    for key in ["/rawInput/file_path", "/rawInput/path", "/rawInput/notebook_path"] {
+        if let Some(path) = update.pointer(key).and_then(Value::as_str)
+            && predicate(path)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn command_text(update: &Value) -> std::borrow::Cow<'_, str> {
+    match update.pointer("/rawInput/command") {
+        Some(Value::String(s)) => std::borrow::Cow::Borrowed(s.as_str()),
+        Some(other) => std::borrow::Cow::Owned(other.to_string()),
+        None => std::borrow::Cow::Borrowed(""),
+    }
 }
 
 /// What a finished tool call asks for: `edit` for a UI file, `build` for a shell call, else none.
@@ -330,7 +364,7 @@ pub(crate) fn trigger_of(kind: Option<&str>, update: &Value) -> Option<&'static 
     if update.get("status").and_then(Value::as_str) != Some("completed") {
         return None;
     }
-    if named_paths(update).iter().any(|p| ui_path(p)) && kind != Some("read") {
+    if kind != Some("read") && any_named_path(update, ui_path) {
         return Some("edit");
     }
     (kind == Some("execute")).then_some("build")
@@ -339,35 +373,33 @@ pub(crate) fn trigger_of(kind: Option<&str>, update: &Value) -> Option<&'static 
 /// A tool call that changes the app's own look: an edit of its settings file, or a `cmux customize`,
 /// `cmux live`, `cmux app try` or `cmux settings` run.
 pub(crate) fn customizes_app(update: &Value) -> bool {
-    let settings = named_paths(update).iter().any(|p| {
-        let p = p.to_ascii_lowercase();
-        p.ends_with("cmux-next.json") || p.ends_with("cmux.json")
+    let settings = any_named_path(update, |p| {
+        ends_with_ascii_icase(p, b"cmux-next.json") || ends_with_ascii_icase(p, b"cmux.json")
     });
-    let command = update
-        .pointer("/rawInput/command")
-        .and_then(|c| c.as_str().map(str::to_owned).or_else(|| Some(c.to_string())))
-        .unwrap_or_default();
-    settings
-        || ["cmux customize", "cmux live", "cmux app try", "cmux settings", "cmux theme"]
-            .iter()
-            .any(|verb| command.contains(verb))
+    if settings {
+        return true;
+    }
+    let command = command_text(update);
+    ["cmux customize", "cmux live", "cmux app try", "cmux settings", "cmux theme"]
+        .iter()
+        .any(|verb| command.contains(verb))
 }
 
 /// A tool call that drives the iOS Simulator: a `simctl` run, a build or test for it
 /// (`xcodebuild ... -sdk iphonesimulator`, `-destination 'platform=iOS Simulator,...'`), or an
 /// edit of a Swift file under an iOS folder.
 pub(crate) fn drives_simulator(update: &Value) -> bool {
-    let command = update
-        .pointer("/rawInput/command")
-        .and_then(|c| c.as_str().map(str::to_owned).or_else(|| Some(c.to_string())))
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let runs = ["simctl", "iphonesimulator", "ios simulator"].iter().any(|v| command.contains(v));
-    runs || named_paths(update).iter().any(|p| {
-        let p = p.to_ascii_lowercase();
-        p.ends_with(".swift")
-            && p.split('/')
-                .any(|seg| seg == "ios" || seg.ends_with("-ios") || seg.starts_with("ios-"))
+    let command = command_text(update);
+    let runs = [b"simctl".as_slice(), b"iphonesimulator", b"ios simulator"]
+        .iter()
+        .any(|v| contains_ascii_icase(&command, v));
+    runs || any_named_path(update, |p| {
+        ends_with_ascii_icase(p, b".swift")
+            && p.split('/').any(|seg| {
+                seg.eq_ignore_ascii_case("ios")
+                    || ends_with_ascii_icase(seg, b"-ios")
+                    || starts_with_ascii_icase(seg, b"ios-")
+            })
     })
 }
 
@@ -418,24 +450,28 @@ pub(super) fn record(session: &str, kind: &str, msg: &Value) {
         if let Some(tool) = update.get("kind").and_then(Value::as_str)
             && !id.is_empty()
             && turn.kinds.len() < 4096
+            && turn.kinds.get(id).map(String::as_str) != Some(tool)
         {
             turn.kinds.insert(id.to_owned(), tool.to_owned());
         }
         let tool =
             update.get("kind").and_then(Value::as_str).or(turn.kinds.get(id).map(String::as_str));
-        if customizes_app(update) {
+        if !turn.chrome && customizes_app(update) {
             turn.chrome = true;
         }
-        if drives_simulator(update) {
+        if !turn.simulator && drives_simulator(update) {
             turn.simulator = true;
         }
-        if tool != Some("read") && update.get("status").and_then(Value::as_str) == Some("completed")
+        if tool != Some("read")
+            && turn.touched.len() < MAX_TOUCHED
+            && update.get("status").and_then(Value::as_str) == Some("completed")
         {
-            for path in named_paths(update) {
-                if turn.touched.len() < MAX_TOUCHED && !turn.touched.contains(&path) {
-                    turn.touched.push(path);
+            any_named_path(update, |path| {
+                if !turn.touched.iter().any(|existing| existing == path) {
+                    turn.touched.push(path.to_owned());
                 }
-            }
+                turn.touched.len() >= MAX_TOUCHED
+            });
         }
         let ran = turn_frames_native::runs_mac_app(update);
         let launched = ran.is_some() && ran != turn.mac_app;

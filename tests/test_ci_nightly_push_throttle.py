@@ -478,7 +478,6 @@ def test_next_decide_checks_out_only_its_executable_dependencies() -> None:
     # nightly_version.py, fetches through net-retry.sh (git_fetch_retry.py), then checks; all stdlib only.
     # The "Read the Node pins" step reads the Node pins (.node-version*) the build jobs install.
     assert paths == ["/scripts/ci/nightly-publication-marker.py", "/scripts/ci/app_input_digest.py",
-                     "/scripts/ci/result_key.py",
                      "/scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh",
                      "/scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh",
                      "/scripts/ci/nightly-steps/net-retry.sh",
@@ -486,7 +485,9 @@ def test_next_decide_checks_out_only_its_executable_dependencies() -> None:
                      "/scripts/ci/git_fetch_retry.py",
                      "/scripts/ci/nightly_version.py", "/scripts/cmux-next/safe_storage_keys.py",
                      "/scripts/ci/timeout.sh",
-                     "/.node-version", "/.node-version-22", "/.gitmodules", "/scripts/ci/"]
+                     "/.node-version", "/.node-version-22", "/.gitmodules", "/scripts/ci/",
+                     # nightly_state_machine.py validates the RC inputs and resolves the ci-infra commit.
+                     "/.github/scripts/nightly/"]
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         for path in paths:

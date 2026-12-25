@@ -11,7 +11,7 @@ import Testing
 /// Settings and palette use the production registry binding; the owner boundary
 /// records requests and returns terminal receipts without running a package manager.
 @MainActor struct AgentCLIUpdateActionsTests {
-    typealias JSONValue = CmuxNextSettings.JSONValue
+    typealias JSONValue = CmuxNextDaemon.JSONValue
     @MainActor final class Owner {
         var starts: [(AgentCLIFamily, String)] = []
         var captures = 0
@@ -79,7 +79,7 @@ import Testing
                 }
                 var value = try JSONValue.parse(Data(result.utf8)).objectValue ?? [:]
                 value["terminal_id"] = .string(receipt.path.terminalID.rawValue)
-                return try JSONDecoder().decode(AgentCLIJobStatus.self, from: Data(JSONValue.object(value).compactText.utf8))
+                return try JSONDecoder().decode(AgentCLIJobStatus.self, from: try JSONEncoder().encode(JSONValue.object(value)))
             }, resolve: resolve)
         }
 
@@ -90,7 +90,7 @@ import Testing
                 "cli": .string(cli.rawValue), "revision": "1", "replayed": false,
                 "path": ["kind": "terminal", "workspace_id": .string("ws_" + suffix), "screen_id": .string("screen_" + suffix),
                     "pane_id": .string("pane_" + suffix), "tab_id": .string("tab_" + suffix), "terminal_id": .string("term_" + suffix)]]
-            return try JSONDecoder().decode(AgentCLIJobReceipt.self, from: Data(value.compactText.utf8))
+            return try JSONDecoder().decode(AgentCLIJobReceipt.self, from: try JSONEncoder().encode(value))
         }
     }
 

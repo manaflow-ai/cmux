@@ -295,13 +295,22 @@ def check(root: Path) -> list[str]:
     if sources.is_dir():
         sources_str = str(sources)
         swift_paths: list[tuple[str, str]] = []
-        for dirpath, dirnames, filenames in os.walk(sources_str):
-            dirnames.sort()
-            for fname in filenames:
-                if fname.endswith(".swift"):
-                    full = os.path.join(dirpath, fname)
-                    rel = os.path.relpath(full, sources_str).replace(os.sep, "/")
-                    swift_paths.append((rel, full))
+        stack = [(sources_str, "")]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        fname = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append((entry.path, f"{rel_prefix}{fname}/"))
+                            elif fname.endswith(".swift"):
+                                swift_paths.append((f"{rel_prefix}{fname}", entry.path))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
         swift_paths.sort()
         global _SM_SWIFT_PATHS
         prev_paths = _SM_SWIFT_PATHS
@@ -361,19 +370,32 @@ def check(root: Path) -> list[str]:
         web_str = str(web)
         web_paths: list[tuple[str, str]] = []
         for scope in WEB_SCOPES:
-            scope_root = os.path.join(web_str, scope.rstrip("/"))
+            scope_clean = scope.rstrip("/")
+            scope_root = os.path.join(web_str, scope_clean)
             if not os.path.isdir(scope_root):
                 continue
-            for dirpath, dirnames, filenames in os.walk(scope_root):
-                dirnames[:] = sorted(d for d in dirnames if d not in ("prototypes", "test"))
-                for fname in filenames:
-                    if not fname.endswith(".tsx") or ".gallery." in fname or ".test." in fname:
-                        continue
-                    full = os.path.join(dirpath, fname)
-                    rel = os.path.relpath(full, web_str).replace(os.sep, "/")
-                    if SKIP_WEB.search("/" + rel):
-                        continue
-                    web_paths.append((rel, full))
+            stack = [(scope_root, f"{scope_clean}/")]
+            while stack:
+                cur, rel_prefix = stack.pop()
+                try:
+                    with os.scandir(cur) as it:
+                        for entry in it:
+                            fname = entry.name
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    if fname not in ("prototypes", "test"):
+                                        stack.append((entry.path, f"{rel_prefix}{fname}/"))
+                                    continue
+                            except OSError:
+                                continue
+                            if not fname.endswith(".tsx") or ".gallery." in fname or ".test." in fname:
+                                continue
+                            rel = f"{rel_prefix}{fname}"
+                            if SKIP_WEB.search("/" + rel):
+                                continue
+                            web_paths.append((rel, entry.path))
+                except OSError:
+                    pass
         web_paths.sort()
         for rel, full in web_paths:
             with open(full, "rb") as fh:

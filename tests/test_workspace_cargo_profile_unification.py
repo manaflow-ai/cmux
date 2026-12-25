@@ -12,6 +12,7 @@ STANDALONE_WORKSPACES = (
     "cmux-next-ios/rust/Cargo.toml",
     "cmux-tui/crates/cmux-app-ffi/Cargo.toml",
     "cmux-tui/crates/cmux-rd-host/Cargo.toml",
+    "cmux-tui/crates/cmux-remote-browser-host/Cargo.toml",
     "Native/DiffSidecar/Cargo.toml",
     "first-party-apps/cloud/server/Cargo.toml",
     "cmux-tui/relays/cloudflare-do/Cargo.toml",
@@ -46,6 +47,18 @@ class StandaloneWorkspaceProfileUnificationTest(unittest.TestCase):
         script = (ROOT / "scripts/cmux-next/check-cmux-scheme-compile.sh").read_text(encoding="utf-8")
         self.assertIn("scripts/cmux-next/lib/swift-size-opt.sh", script)
         self.assertIn("swift_size_opt_xcodebuild_args", script)
+
+
+    def test_remote_browser_host_release_profile_optimizes_for_size(self):
+        data = tomllib.loads(
+            (ROOT / "cmux-tui/crates/cmux-remote-browser-host/Cargo.toml").read_text(encoding="utf-8")
+        )
+        release = data["profile"]["release"]
+        self.assertEqual(release.get("opt-level"), "z")
+        self.assertEqual(release.get("lto"), "fat")
+        self.assertEqual(release.get("codegen-units"), 1)
+        self.assertNotEqual(release.get("panic"), "abort")
+        self.assertIs(release["build-override"].get("strip"), False)
 
 
 if __name__ == "__main__":

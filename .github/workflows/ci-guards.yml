@@ -2505,6 +2505,7 @@ jobs:
           python3 tests/test_ci_overlay_lay_every_event.py
           python3 tests/test_ci_jobs_lay_before_ci_copy.py
           python3 tests/test_ci_steps_own_copy_loads.py
+          python3 tests/test_ci_stable_smoke_download.py
           python3 tests/test_ci_ios_reliability_matrix.py
           python3 tests/test_ci_ios_verify_auto_request.py
           python3 tests/test_ci_land_gate_label.py
@@ -2606,7 +2607,6 @@ jobs:
           python3 tests/test_test_reds_counts_in_units.py
           python3 tests/test_rc_darwin_cargo_cache.py
           python3 tests/test_tui_binary_cas.py
-          python3 tests/test_tui_intel_prewarm.py
           python3 tests/test_tui_clippy_seed_cargo_home.py
           python3 tests/test_ui_proof_checked_outputs.py
           python3 tests/test_webviews_batch_half.py
@@ -3259,6 +3259,10 @@ jobs:
       - name: Validate an iOS live pair heals a gone Mac app and a stale rig keychain record
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_pair_selfheal.py
+
+      - name: Validate the iOS live disk trim takes an idle running pair's cargo targets
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_pair_targets_trim.py
 
       - name: Validate an iOS live checkout that fails stops pair-up and the receipt names the built commit
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}

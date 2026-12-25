@@ -144,30 +144,87 @@ impl Producer {
     /// `capturedAtMs`.
     pub fn observe(&mut self, obs: Observation) -> bool {
         let index = self.index_of(&obs.tab_id);
-        let old = index.and_then(|i| self.rows.get(i)).cloned();
-        let old = old.as_ref();
-        let new = self.row_for(old, obs);
-        let patch = match old {
-            Some(old) => RowPatch::diff(old, &new.row),
-            None => Some(RowPatch::full(&new.row)),
+        let favicon_hash = obs.favicon.as_ref().map(|f| BlobHash::of(&f.bytes));
+        let thumb_hash = obs.thumb.as_ref().map(|t| BlobHash::of(&t.bytes));
+        let screen_hash = obs.screen.as_ref().map(|s| BlobHash::of(s.text.as_bytes()));
+        let frame_hash = obs.frame.as_ref().map(|f| BlobHash::of(&f.bytes));
+
+        let thumb_w = obs.thumb.as_ref().map_or(0, |t| t.width);
+        let thumb_h = obs.thumb.as_ref().map_or(0, |t| t.height);
+        let thumb_mime = obs.thumb.as_ref().map_or(Mime::OctetStream, |t| t.mime);
+        let screen_cols = obs.screen.as_ref().map_or(0, |s| s.cols);
+        let screen_rows = obs.screen.as_ref().map_or(0, |s| s.rows);
+
+        let new_row = Row {
+            tab_id: obs.tab_id,
+            tab_key: obs.tab_key,
+            title: obs.title,
+            kind: obs.kind,
+            favicon_hash,
+            thumb_hash,
+            thumb_w,
+            thumb_h,
+            thumb_mime,
+            screen_hash,
+            screen_cols,
+            screen_rows,
+            frame_hash,
+            captured_at_ms: obs.captured_at_ms,
         };
-        let Some(patch) = patch else {
-            // Unchanged content: give back the references `row_for` took.
-            for hash in new.taken {
-                self.store.release(hash);
-            }
-            return false;
-        };
-        let old_hashes: Vec<_> = old.map(|r| r.hashes().collect()).unwrap_or_default();
-        match index.and_then(|i| self.rows.get_mut(i)) {
-            Some(slot) => *slot = new.row,
-            None => {
-                self.by_id.insert(new.row.tab_id.clone(), self.rows.len());
-                self.rows.push(new.row);
+
+        let (patch, (old_fav, old_thumb, old_screen, old_frame)) =
+            match index.and_then(|i| self.rows.get(i)) {
+                Some(old) => {
+                    // Fast path: identical content changes nothing — skip cloning
+                    // `old` and skip redundant `store.acquire` + `store.release`.
+                    let Some(patch) = RowPatch::diff(old, &new_row) else {
+                        return false;
+                    };
+                    (patch, (old.favicon_hash, old.thumb_hash, old.screen_hash, old.frame_hash))
+                }
+                None => (RowPatch::full(&new_row), (None, None, None, None)),
+            };
+
+        // Insert newly referenced blobs before releasing old ones so a blob
+        // moving between slots stays live and registers a dedupe hit.
+        let store = &mut self.store;
+        if let Some((hash, f)) = favicon_hash.zip(obs.favicon.as_ref())
+            && old_fav != Some(hash)
+        {
+            store.insert_hashed(hash, f.mime, &f.bytes);
+        }
+        if let Some((hash, t)) = thumb_hash.zip(obs.thumb.as_ref())
+            && old_thumb != Some(hash)
+        {
+            store.insert_hashed(hash, t.mime, &t.bytes);
+        }
+        if let Some((hash, s)) = screen_hash.zip(obs.screen.as_ref())
+            && old_screen != Some(hash)
+        {
+            store.insert_hashed(hash, Mime::ScreenText, s.text.as_bytes());
+        }
+        if let Some((hash, f)) = frame_hash.zip(obs.frame.as_ref())
+            && old_frame != Some(hash)
+        {
+            store.insert_hashed(hash, f.mime, &f.bytes);
+        }
+
+        let old_slots = [old_fav, old_thumb, old_screen, old_frame];
+        let new_slots = [favicon_hash, thumb_hash, screen_hash, frame_hash];
+        for (old_h, new_h) in old_slots.into_iter().zip(new_slots) {
+            if let Some(hash) = old_h
+                && Some(hash) != new_h
+            {
+                store.release(hash);
             }
         }
-        for hash in old_hashes {
-            self.store.release(hash);
+
+        match index.and_then(|i| self.rows.get_mut(i)) {
+            Some(slot) => *slot = new_row,
+            None => {
+                self.by_id.insert(new_row.tab_id.clone(), self.rows.len());
+                self.rows.push(new_row);
+            }
         }
         self.record(vec![patch], Vec::new(), false);
         true
@@ -224,36 +281,44 @@ impl Producer {
         if base_rev < self.oldest_base || base_rev > self.rev {
             return None;
         }
+        let start = self.history.partition_point(|c| c.rev <= base_rev);
         let mut changed: Vec<RowPatch> = Vec::new();
-        let mut at: HashMap<String, usize> = HashMap::new();
-        let mut removed: Vec<String> = Vec::new();
+        let mut at: HashMap<&str, usize> = HashMap::new();
+        let mut removed_slots: Vec<Option<&str>> = Vec::new();
+        let mut removed_at: HashMap<&str, usize> = HashMap::new();
         let mut reordered = false;
-        for change in self.history.iter().filter(|c| c.rev > base_rev) {
+        for change in self.history.iter().skip(start) {
             reordered |= change.reordered;
             for id in &change.removed {
-                if let Some(i) = at.remove(id) {
-                    // Keep the slot so other indexes stay valid; it is
-                    // dropped below.
-                    if let Some(p) = changed.get_mut(i) {
-                        p.tab_id.clear();
-                    }
+                let id_str = id.as_str();
+                if let Some(i) = at.remove(id_str)
+                    && let Some(p) = changed.get_mut(i)
+                {
+                    p.tab_id.clear();
                 }
-                if !removed.contains(id) {
-                    removed.push(id.clone());
+                if !removed_at.contains_key(id_str) {
+                    removed_at.insert(id_str, removed_slots.len());
+                    removed_slots.push(Some(id_str));
                 }
             }
             for patch in &change.changed {
-                removed.retain(|id| *id != patch.tab_id);
-                match at.get(&patch.tab_id).and_then(|&i| changed.get_mut(i)) {
+                let id_str = patch.tab_id.as_str();
+                if let Some(ri) = removed_at.remove(id_str)
+                    && let Some(slot) = removed_slots.get_mut(ri)
+                {
+                    *slot = None;
+                }
+                match at.get(id_str).and_then(|&i| changed.get_mut(i)) {
                     Some(existing) => existing.merge(patch.clone()),
                     None => {
-                        at.insert(patch.tab_id.clone(), changed.len());
+                        at.insert(id_str, changed.len());
                         changed.push(patch.clone());
                     }
                 }
             }
         }
         changed.retain(|p| !p.tab_id.is_empty());
+        let removed: Vec<String> = removed_slots.into_iter().flatten().map(str::to_owned).collect();
         // The order is the current one: later appends and removals are
         // already reflected in it.
         let order = reordered.then(|| self.rows.iter().map(|r| r.tab_id.clone()).collect());
@@ -273,72 +338,6 @@ impl Producer {
             self.oldest_base = self.rev;
         }
     }
-
-    /// Builds the row for `obs`, storing any part whose bytes are new to the
-    /// row. Each stored part holds one store reference, listed in `taken`.
-    fn row_for(&mut self, old: Option<&Row>, obs: Observation) -> NewRow {
-        let mut taken = Vec::new();
-        // A part whose bytes the row already shows takes one more reference
-        // without counting as a dedupe hit; new bytes go through the store.
-        let mut put = |store: &mut BlobStore, had: Option<BlobHash>, mime: Mime, bytes: &[u8]| {
-            let hash = BlobHash::of(bytes);
-            if had == Some(hash) && store.acquire(hash) {
-                taken.push(hash);
-                return hash;
-            }
-            store.insert_hashed(hash, mime, bytes);
-            taken.push(hash);
-            hash
-        };
-        let store = &mut self.store;
-        let favicon_hash = obs
-            .favicon
-            .as_ref()
-            .map(|f| put(store, old.and_then(|o| o.favicon_hash), f.mime, &f.bytes));
-        let thumb_hash = obs
-            .thumb
-            .as_ref()
-            .map(|t| put(store, old.and_then(|o| o.thumb_hash), t.mime, &t.bytes));
-        let screen_hash = obs.screen.as_ref().map(|s| {
-            put(store, old.and_then(|o| o.screen_hash), Mime::ScreenText, s.text.as_bytes())
-        });
-        let frame_hash = obs
-            .frame
-            .as_ref()
-            .map(|f| put(store, old.and_then(|o| o.frame_hash), f.mime, &f.bytes));
-        let thumb = obs.thumb.as_ref();
-        let screen = obs.screen.as_ref();
-        let row = Row {
-            tab_id: obs.tab_id,
-            tab_key: obs.tab_key,
-            title: obs.title,
-            kind: obs.kind,
-            favicon_hash,
-            thumb_hash,
-            thumb_w: thumb.map_or(0, |t| t.width),
-            thumb_h: thumb.map_or(0, |t| t.height),
-            thumb_mime: thumb.map_or(Mime::OctetStream, |t| t.mime),
-            screen_hash,
-            screen_cols: screen.map_or(0, |s| s.cols),
-            screen_rows: screen.map_or(0, |s| s.rows),
-            frame_hash,
-            captured_at_ms: obs.captured_at_ms,
-        };
-        let row = match old {
-            // An unchanged row keeps its capture time, so the manifest and
-            // the deltas a phone applied agree.
-            Some(old) if old.same_content(&row) => {
-                Row { captured_at_ms: old.captured_at_ms, ..row }
-            }
-            _ => row,
-        };
-        NewRow { row, taken }
-    }
-}
-
-struct NewRow {
-    row: Row,
-    taken: Vec<BlobHash>,
 }
 
 #[cfg(test)]

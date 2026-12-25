@@ -1,4 +1,3 @@
-package import CmuxNextPages
 package import CmuxNextSettings
 import Foundation
 

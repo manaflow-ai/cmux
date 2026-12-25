@@ -16,7 +16,6 @@ use crate::manifest::Params;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use std::collections::HashMap;
-use std::io::Write as _;
 
 const ESC: u8 = 1;
 const ENTRY: usize = 21;
@@ -71,17 +70,17 @@ impl BlobIndex {
     }
 
     fn intern(&mut self, s: &[u8], blobs: &mut Vec<u8>, table: &mut Vec<u8>) -> Option<u64> {
-        let mut h = [0u8; 16];
-        h.copy_from_slice(&blake3::hash(s).as_bytes()[..16]);
+        let h = *blake3::hash(s).as_bytes().first_chunk::<16>()?;
         if let Some(n) = self.map.get(&h) {
             return Some(*n);
         }
-        let decoded = (s.len() >= B64_MIN && s.len().is_multiple_of(4))
+        // Reject non-base64 text blobs before allocating a decode buffer.
+        let decoded = (s.len() >= B64_MIN && s.len().is_multiple_of(4) && is_b64_candidate(s))
             .then(|| STANDARD.decode(s).ok())
             .flatten()
             .filter(|d| STANDARD.encode(d).as_bytes() == s);
         let (enc, body) = match &decoded {
-            Some(d) => (ENC_B64, &d[..]),
+            Some(d) => (ENC_B64, d.as_slice()),
             None => (ENC_RAW, s),
         };
         let len = u32::try_from(body.len()).ok()?;
@@ -104,6 +103,129 @@ struct Head<'a> {
     rest: usize,
 }
 
+/// Fast zero-allocation pre-check for standard padded base64 strings.
+fn is_b64_candidate(s: &[u8]) -> bool {
+    let n = s.len();
+    if n < 4 || !n.is_multiple_of(4) {
+        return false;
+    }
+    let data_end = if s.ends_with(b"==") {
+        n - 2
+    } else if s.ends_with(b"=") {
+        n - 1
+    } else {
+        n
+    };
+    let Some(data) = s.get(..data_end) else {
+        return false;
+    };
+    data.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+}
+
+#[inline]
+fn parse_u64_ascii(b: &[u8]) -> Option<u64> {
+    if b.is_empty() {
+        return None;
+    }
+    let mut v = 0u64;
+    for &c in b {
+        let d = c.checked_sub(b'0')?;
+        if d > 9 {
+            return None;
+        }
+        v = v.checked_mul(10)?.checked_add(u64::from(d))?;
+    }
+    Some(v)
+}
+
+#[inline]
+fn parse_i128_ascii(b: &[u8]) -> Option<i128> {
+    let (neg, digits) = match b.strip_prefix(b"-") {
+        Some(rest) => (true, rest),
+        None => (false, b.strip_prefix(b"+").unwrap_or(b)),
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    if digits.len() <= 18 {
+        let mut mag = 0u64;
+        for &c in digits {
+            let d = c.checked_sub(b'0')?;
+            if d > 9 {
+                return None;
+            }
+            mag = mag * 10 + u64::from(d);
+        }
+        return Some(if neg { -i128::from(mag) } else { i128::from(mag) });
+    }
+    let mut v = 0i128;
+    if neg {
+        for &c in digits {
+            let d = c.checked_sub(b'0')?;
+            if d > 9 {
+                return None;
+            }
+            v = v.checked_mul(10)?.checked_sub(i128::from(d))?;
+        }
+    } else {
+        for &c in digits {
+            let d = c.checked_sub(b'0')?;
+            if d > 9 {
+                return None;
+            }
+            v = v.checked_mul(10)?.checked_add(i128::from(d))?;
+        }
+    }
+    Some(v)
+}
+
+#[inline]
+fn push_u64(out: &mut Vec<u8>, mut v: u64) {
+    let mut buf = [0u8; 20];
+    let mut idx = buf.len();
+    loop {
+        idx -= 1;
+        if let Some(slot) = buf.get_mut(idx) {
+            *slot = b'0' + (v % 10) as u8;
+        }
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    if let Some(slice) = buf.get(idx..) {
+        out.extend_from_slice(slice);
+    }
+}
+
+#[inline]
+fn push_i128(out: &mut Vec<u8>, v: i128) {
+    if v < 0 {
+        out.push(b'-');
+    }
+    let mag = v.unsigned_abs();
+    if let Ok(v64) = u64::try_from(mag) {
+        push_u64(out, v64);
+        return;
+    }
+    let mut rem = mag;
+    let mut buf = [0u8; 40];
+    let mut idx = buf.len();
+    loop {
+        idx -= 1;
+        if let Some(slot) = buf.get_mut(idx) {
+            *slot = b'0' + (rem % 10) as u8;
+        }
+        rem /= 10;
+        if rem == 0 {
+            break;
+        }
+    }
+    if let Some(slice) = buf.get(idx..) {
+        out.extend_from_slice(slice);
+    }
+}
+
 fn number(b: &[u8], i: &mut usize) -> Option<u64> {
     let tail = b.get(*i..)?;
     let d = tail.get(..tail.iter().take_while(|c| c.is_ascii_digit()).count())?;
@@ -111,7 +233,7 @@ fn number(b: &[u8], i: &mut usize) -> Option<u64> {
     if d.is_empty() || d.len() > 19 || (d.len() > 1 && d.first() == Some(&b'0')) {
         return None;
     }
-    std::str::from_utf8(d).ok()?.parse().ok()
+    parse_u64_ascii(d)
 }
 
 fn token<'a>(b: &'a [u8], i: &mut usize) -> Option<&'a [u8]> {
@@ -153,15 +275,20 @@ fn push_escaped(out: &mut Vec<u8>, mut span: &[u8]) {
     out.extend_from_slice(span);
 }
 
-/// `rest` with each long string replaced by its blob's number.
-fn slim(
+/// Appends `rest` with each long string replaced by its blob's number into `out`.
+fn slim_into(
     rest: &[u8],
     min: usize,
     index: &mut BlobIndex,
     blobs: &mut Vec<u8>,
     table: &mut Vec<u8>,
-) -> Vec<u8> {
-    let mut out = Vec::with_capacity(rest.len().min(1 << 16));
+    out: &mut Vec<u8>,
+) {
+    // A quoted string of length `>= min` requires at least `min + 2` bytes.
+    if rest.len() < min.saturating_add(2) {
+        push_escaped(out, rest);
+        return;
+    }
     let (mut copied, mut i) = (0, 0);
     while let Some(q) = rest.get(i..).and_then(|r| memchr::memchr(b'"', r)) {
         let start = i + q + 1;
@@ -180,17 +307,17 @@ fn slim(
             && let Some(s) = rest.get(start..end)
             && let Some(n) = index.intern(s, blobs, table)
         {
-            push_escaped(&mut out, before);
+            push_escaped(out, before);
             out.push(ESC);
-            let _ = write!(out, "{n};");
+            push_u64(out, n);
+            out.push(b';');
             copied = end;
         }
         i = end + 1;
     }
     if let Some(tail) = rest.get(copied..) {
-        push_escaped(&mut out, tail);
+        push_escaped(out, tail);
     }
-    out
 }
 
 /// A segment's chunks before compression, and what the manifest says of it.
@@ -209,9 +336,10 @@ pub fn encode_segment(
     params: &Params,
     index: &mut BlobIndex,
 ) -> Encoded {
-    let mut head = Vec::new();
-    // Each line's kind and remainder, in line order.
-    let mut rows: Vec<(&[u8], Vec<u8>)> = Vec::with_capacity(lines.len());
+    let mut head = Vec::with_capacity(lines.len().saturating_mul(24));
+    // Each line's kind and `(start, end)` span in the single flat `scratch` buffer.
+    let mut rows: Vec<(&[u8], usize, usize)> = Vec::with_capacity(lines.len());
+    let mut scratch: Vec<u8> = Vec::with_capacity(lines.len().saturating_mul(64));
     let (mut blobs, mut table) = (Vec::new(), Vec::new());
     let (mut prev_seq, mut prev_at) = (0u64, 0u64);
     let mut seq: Option<(u64, u64)> = None;
@@ -224,7 +352,10 @@ pub fn encode_segment(
                     i128::from(h.seq) - i128::from(prev_seq),
                     i128::from(h.at) - i128::from(prev_at),
                 );
-                let _ = write!(head, "{ds} {da} ");
+                push_i128(&mut head, ds);
+                head.push(b' ');
+                push_i128(&mut head, da);
+                head.push(b' ');
                 head.extend_from_slice(h.dir);
                 head.push(b' ');
                 head.extend_from_slice(h.kind);
@@ -244,66 +375,154 @@ pub fn encode_segment(
                 (&b""[..], *line)
             }
         };
-        rows.push((kind, slim(rest, min, index, &mut blobs, &mut table)));
+        let row_start = scratch.len();
+        slim_into(rest, min, index, &mut blobs, &mut table, &mut scratch);
+        rows.push((kind, row_start, scratch.len()));
     }
-    // A stable sort: by kind, then by line.
-    rows.sort_by(|a, b| a.0.cmp(b.0));
-    let body: usize = rows.iter().map(|(_, s)| s.len() + 1).sum();
+    // O(N + K log K) stable bucket sort by kind (a segment typically has <20 distinct kinds).
+    let order = stable_kind_order(rows.len(), |i| rows.get(i).map_or(&b""[..], |r| r.0));
+    let body = scratch.len().saturating_add(rows.len());
     let mut events = Vec::with_capacity(4 + head.len() + body);
     events.extend_from_slice(&(head.len() as u32).to_le_bytes());
     events.extend_from_slice(&head);
-    for (_, s) in &rows {
-        events.extend_from_slice(s);
-        events.push(b'\n');
+    for idx in order {
+        if let Some(&(_, start, end)) = rows.get(idx) {
+            if let Some(s) = scratch.get(start..end) {
+                events.extend_from_slice(s);
+            }
+            events.push(b'\n');
+        }
     }
     Encoded { events, blobs, table, seq, marks }
+}
+
+/// Returns `0..len` stably ordered by `kind(i)` in O(N + K log K) when the
+/// number of distinct kinds is small (falling back to standard sort if >256).
+fn stable_kind_order<'a>(len: usize, kind: impl Fn(usize) -> &'a [u8]) -> Vec<usize> {
+    if len <= 1 {
+        return (0..len).collect();
+    }
+    let mut unique: Vec<&'a [u8]> = Vec::with_capacity(16);
+    let mut counts: Vec<usize> = Vec::with_capacity(16);
+    let mut ids: Vec<u8> = Vec::with_capacity(len);
+    let mut last_k: &'a [u8] = &[];
+    let mut last_id: usize = usize::MAX;
+    let mut overflow = false;
+    for i in 0..len {
+        let k = kind(i);
+        let id = if last_id != usize::MAX && k == last_k {
+            last_id
+        } else if let Some(pos) = unique.iter().position(|&u| u == k) {
+            last_k = k;
+            last_id = pos;
+            pos
+        } else if unique.len() < 256 {
+            let pos = unique.len();
+            unique.push(k);
+            counts.push(0);
+            last_k = k;
+            last_id = pos;
+            pos
+        } else {
+            overflow = true;
+            break;
+        };
+        if let Some(c) = counts.get_mut(id) {
+            *c += 1;
+        }
+        ids.push(id as u8);
+    }
+    if overflow {
+        let mut order: Vec<usize> = (0..len).collect();
+        order.sort_by_key(|&i| kind(i));
+        return order;
+    }
+    let mut rank: Vec<usize> = (0..unique.len()).collect();
+    rank.sort_by(|&a, &b| unique.get(a).cmp(&unique.get(b)));
+    let mut offsets = vec![0usize; unique.len()];
+    let mut sum = 0usize;
+    for &uid in &rank {
+        if let Some(slot) = offsets.get_mut(uid) {
+            *slot = sum;
+        }
+        sum += counts.get(uid).copied().unwrap_or(0);
+    }
+    let mut order = vec![0usize; len];
+    for (i, &id) in ids.iter().enumerate() {
+        let uid = usize::from(id);
+        if let Some(off) = offsets.get_mut(uid) {
+            let dst = *off;
+            *off += 1;
+            if let Some(slot) = order.get_mut(dst) {
+                *slot = i;
+            }
+        }
+    }
+    order
 }
 
 /// A decoded events chunk.
 pub struct Events {
     payload: Vec<u8>,
-    prefixes: Vec<Vec<u8>>,
+    prefix_buf: Vec<u8>,
+    prefix_spans: Vec<(u32, u32)>,
     rests: Vec<(usize, usize)>,
     /// Each line's `seq`, when it is an acpmux record.
     pub seqs: Vec<Option<u64>>,
 }
 
 impl Events {
-    /// Reads an events chunk's bytes.
+    /// Reads an events chunk's bytes into a single flat prefix buffer (zero per-line Vec allocs).
     pub fn decode(payload: Vec<u8>) -> Result<Self> {
         let bad = || "an events chunk is damaged";
         let head_len = u32::from_le_bytes(*payload.first_chunk::<4>().ok_or_else(bad)?) as usize;
-        let head = payload.get(4..4 + head_len).ok_or_else(bad)?;
-        let (mut prefixes, mut kinds, mut seqs) = (Vec::new(), Vec::new(), Vec::new());
+        let head_end = 4usize.checked_add(head_len).ok_or_else(bad)?;
+        let head = payload.get(4..head_end).ok_or_else(bad)?;
+        let est = (head_len / 24).max(16);
+        let mut prefix_buf: Vec<u8> = Vec::with_capacity(head_len.saturating_mul(3));
+        let mut prefix_spans: Vec<(u32, u32)> = Vec::with_capacity(est);
+        let mut kinds: Vec<&[u8]> = Vec::with_capacity(est);
+        let mut seqs: Vec<Option<u64>> = Vec::with_capacity(est);
         let (mut prev_seq, mut prev_at) = (0i128, 0i128);
         for row in head.split_inclusive(|b| *b == b'\n') {
             let row = row.strip_suffix(b"\n").ok_or_else(bad)?;
             if row == b"!" {
-                prefixes.push(Vec::new());
+                prefix_spans.push((0, 0));
                 kinds.push(&b""[..]);
                 seqs.push(None);
                 continue;
             }
-            let mut f = row.split(|b| *b == b' ');
-            let mut num =
-                || -> Result<i128> { Ok(std::str::from_utf8(f.next().ok_or_else(bad)?)?.parse()?) };
-            prev_seq += num()?;
-            prev_at += num()?;
-            let (dir, kind) = (f.next().ok_or_else(bad)?, f.next().ok_or_else(bad)?);
-            let mut p = Vec::with_capacity(48 + dir.len() + kind.len());
-            let _ = write!(p, "{{\"seq\":{prev_seq},\"at\":{prev_at},\"dir\":\"");
-            p.extend_from_slice(dir);
-            p.extend_from_slice(b"\",\"kind\":\"");
-            p.extend_from_slice(kind);
-            p.extend_from_slice(b"\",");
-            prefixes.push(p);
+            let s1 = memchr::memchr(b' ', row).ok_or_else(bad)?;
+            let after_s1 = row.get(s1 + 1..).ok_or_else(bad)?;
+            let s2 = memchr::memchr(b' ', after_s1).ok_or_else(bad)?;
+            let after_s2 = after_s1.get(s2 + 1..).ok_or_else(bad)?;
+            let s3 = memchr::memchr(b' ', after_s2).ok_or_else(bad)?;
+            let ds = parse_i128_ascii(row.get(..s1).ok_or_else(bad)?).ok_or_else(bad)?;
+            let da = parse_i128_ascii(after_s1.get(..s2).ok_or_else(bad)?).ok_or_else(bad)?;
+            prev_seq = prev_seq.checked_add(ds).ok_or_else(bad)?;
+            prev_at = prev_at.checked_add(da).ok_or_else(bad)?;
+            let dir = after_s2.get(..s3).ok_or_else(bad)?;
+            let kind_slice = after_s2.get(s3 + 1..).ok_or_else(bad)?;
+            let kind_len = memchr::memchr(b' ', kind_slice).unwrap_or(kind_slice.len());
+            let kind = kind_slice.get(..kind_len).ok_or_else(bad)?;
+            let p_start = u32::try_from(prefix_buf.len()).map_err(|_| bad())?;
+            prefix_buf.extend_from_slice(b"{\"seq\":");
+            push_i128(&mut prefix_buf, prev_seq);
+            prefix_buf.extend_from_slice(b",\"at\":");
+            push_i128(&mut prefix_buf, prev_at);
+            prefix_buf.extend_from_slice(b",\"dir\":\"");
+            prefix_buf.extend_from_slice(dir);
+            prefix_buf.extend_from_slice(b"\",\"kind\":\"");
+            prefix_buf.extend_from_slice(kind);
+            prefix_buf.extend_from_slice(b"\",");
+            let p_end = u32::try_from(prefix_buf.len()).map_err(|_| bad())?;
+            prefix_spans.push((p_start, p_end));
             kinds.push(kind);
             seqs.push(u64::try_from(prev_seq).ok());
         }
-        let mut order: Vec<usize> = (0..kinds.len()).collect();
-        order.sort_by_key(|i| kinds.get(*i));
+        let order = stable_kind_order(kinds.len(), |i| kinds.get(i).copied().unwrap_or(&b""[..]));
         let mut rests = vec![(0, 0); order.len()];
-        let mut at = 4 + head_len;
+        let mut at = head_end;
         for i in order {
             let end =
                 at + payload.get(at..).and_then(|t| memchr::memchr(b'\n', t)).ok_or_else(bad)?;
@@ -313,7 +532,7 @@ impl Events {
         if at != payload.len() {
             return Err(bad().into());
         }
-        Ok(Self { payload, prefixes, rests, seqs })
+        Ok(Self { payload, prefix_buf, prefix_spans, rests, seqs })
     }
 
     /// How many lines it holds.
@@ -333,7 +552,7 @@ impl Events {
                 span = after;
             } else if let Some(end) = memchr::memchr(b';', span)
                 && let Some((d, after)) = span.split_at_checked(end)
-                && let Some(n) = std::str::from_utf8(d).ok().and_then(|d| d.parse().ok())
+                && let Some(n) = parse_u64_ascii(d)
             {
                 out.push(n);
                 span = after.get(1..).unwrap_or_default();
@@ -355,8 +574,11 @@ impl Events {
         out: &mut Vec<u8>,
     ) -> Result<()> {
         let past = "a line number past its events chunk";
-        out.extend_from_slice(self.prefixes.get(i).ok_or(past)?);
+        let (ps, pe) = *self.prefix_spans.get(i).ok_or(past)?;
+        let prefix = self.prefix_buf.get(ps as usize..pe as usize).unwrap_or_default();
         let mut span = self.rest(i).ok_or(past)?;
+        out.reserve(prefix.len().saturating_add(span.len()));
+        out.extend_from_slice(prefix);
         let damaged = "a blob reference is damaged";
         while let Some(p) = memchr::memchr(ESC, span) {
             let (text, tail) = span.split_at_checked(p).ok_or(damaged)?;
@@ -369,7 +591,8 @@ impl Events {
             }
             let end = memchr::memchr(b';', span).ok_or(damaged)?;
             let (d, after) = span.split_at_checked(end).ok_or(damaged)?;
-            blob(std::str::from_utf8(d)?.parse()?, out)?;
+            let n = parse_u64_ascii(d).ok_or(damaged)?;
+            blob(n, out)?;
             span = after.get(1..).ok_or(damaged)?;
         }
         out.extend_from_slice(span);
@@ -413,7 +636,19 @@ impl Blobs {
             self.bytes.get(at..at + len as usize).ok_or("a blob past its blobs chunk's end")?;
         match enc {
             ENC_RAW => out.extend_from_slice(body),
-            ENC_B64 => out.extend_from_slice(STANDARD.encode(body).as_bytes()),
+            ENC_B64 => {
+                let encoded_len = body.len().div_ceil(3).saturating_mul(4);
+                out.reserve(encoded_len);
+                let mut stack = [0u8; 4096];
+                for chunk in body.chunks(3072) {
+                    let written = STANDARD
+                        .encode_slice(chunk, &mut stack)
+                        .map_err(|e| format!("base64 encode failed: {e}"))?;
+                    if let Some(encoded) = stack.get(..written) {
+                        out.extend_from_slice(encoded);
+                    }
+                }
+            }
             other => {
                 return Err(
                     format!("a blob has encoding {other}, which this build does not read").into()

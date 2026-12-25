@@ -58,11 +58,30 @@ def scan_file(rel: str, text: str) -> list[str]:
 
 def swift_files(root: str) -> list[str]:
     """Every Swift file under SOURCES, as paths from `root`, sorted."""
-    found = []
-    for directory, _, names in os.walk(os.path.join(root, SOURCES)):
-        found += [os.path.relpath(os.path.join(directory, name), root).replace(os.sep, "/")
-                  for name in names if name.endswith(".swift")]
-    return sorted(found)
+    base = os.path.join(root, SOURCES)
+    if not os.path.isdir(base):
+        return []
+    src_clean = SOURCES.strip("/")
+    init_prefix = "" if not src_clean or src_clean == "." else f"{src_clean}/"
+    found: list[str] = []
+    stack = [(base, init_prefix)]
+    while stack:
+        cur, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{rel_prefix}{name}/"))
+                        elif name.endswith(".swift"):
+                            found.append(f"{rel_prefix}{name}")
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    found.sort()
+    return found
 
 
 _PREFILTER_B = re.compile(

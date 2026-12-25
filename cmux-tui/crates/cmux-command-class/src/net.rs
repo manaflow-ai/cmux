@@ -152,11 +152,11 @@ fn remote_host(path: &str) -> Option<&str> {
 
 /// `-o` options of ssh and scp that run a local program.
 fn runs_local_program(option: &str) -> bool {
-    let key = option.split(['=', ' ']).next().unwrap_or_default().to_ascii_lowercase();
-    matches!(
-        key.as_str(),
-        "proxycommand" | "localcommand" | "permitlocalcommand" | "knownhostscommand"
-    )
+    let key = option.split(['=', ' ']).next().unwrap_or_default();
+    key.eq_ignore_ascii_case("proxycommand")
+        || key.eq_ignore_ascii_case("localcommand")
+        || key.eq_ignore_ascii_case("permitlocalcommand")
+        || key.eq_ignore_ascii_case("knownhostscommand")
 }
 
 /// `ssh host cmd` runs on the remote host: network. It needs the machine

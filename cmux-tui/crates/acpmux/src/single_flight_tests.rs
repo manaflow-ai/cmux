@@ -1,5 +1,6 @@
 use super::SingleFlight;
-use futures::{future, poll};
+use futures::future;
+use futures_util::poll;
 use tokio::sync::oneshot;
 
 #[tokio::test]

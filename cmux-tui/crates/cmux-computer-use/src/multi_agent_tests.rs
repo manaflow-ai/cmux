@@ -199,3 +199,16 @@ fn each_agent_keeps_its_own_cursor_color() {
         (0..32).map(|i| session_color(&format!("session-{i}"))).collect();
     assert!(colors.len() >= 6, "sessions spread over the palette: {}", colors.len());
 }
+
+/// The person's "revoke all" frees the windows too: an agent that waits for one, or comes to it
+/// next, is not kept out by an agent that may no longer act.
+#[test]
+fn revoking_every_session_frees_the_windows_they_held() {
+    let (_d, e) = engine();
+    assert!(!type_in(&e, "A", "1", json!({})).is_error);
+    assert_eq!(type_in(&e, "B", "1", json!({})).code.as_deref(), Some(LEASED_CODE));
+    e.revoke_sessions();
+    assert!(e.leases().of_session("A").is_empty());
+    let out = type_in(&e, "B", "1", json!({}));
+    assert!(!out.is_error, "{:?}", out.body);
+}

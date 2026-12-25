@@ -12,6 +12,7 @@
 // step aside too (SessionInfo.tsx `useSessionInfo`). Nothing polls: the header's state, the
 // document's `visibilitychange` and a ResizeObserver on the chat say when something moved.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 
 /// How much narrower the chat must get to count as a split beside it (a resize by hand is smaller).
 const NARROWED_PX = 40;
@@ -61,12 +62,11 @@ export function useStepAside(lit: readonly string[], shell: HTMLElement | null |
       if (stood.current && !stood.current.opened) cancel();
     }, STEP_ASIDE_SETTLE_MS);
     document.addEventListener("visibilitychange", check);
-    const resized = typeof ResizeObserver === "function" && shell ? new ResizeObserver(check) : undefined;
-    if (resized && shell) resized.observe(shell);
+    const stopResize = shell ? observeElementResize(shell, check) : undefined;
     return () => {
       clearTimeout(settle);
       document.removeEventListener("visibilitychange", check);
-      resized?.disconnect();
+      stopResize?.();
     };
     // `litKey`: the header's lit tools changing is one of the things that moved.
   }, [aside, shell, litKey, cancel]);

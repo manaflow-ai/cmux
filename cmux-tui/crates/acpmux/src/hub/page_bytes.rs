@@ -16,28 +16,50 @@ impl std::io::Write for ByteCounter {
     }
 }
 
+/// Borrowed serialization layout matching [`EventRecord`] with `msg: null`, avoiding cloning
+/// `dir` and `kind` while counting envelope bytes.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecordEnvelope<'a> {
+    seq: u64,
+    at: u64,
+    dir: &'a str,
+    kind: &'a str,
+    msg: (),
+    #[serde(skip_serializing_if = "Option::is_none")]
+    host_seq: Option<u64>,
+}
+
 /// About what a record adds to a page's JSON: the record as written, escapes and all, plus the
 /// `sessionId` the page adds. Its envelope goes through a zero-allocation counting writer, its
 /// `msg` through [`json_bytes`]: written out only to be counted, a page's records were most of
 /// its read after the log's own parse (2026-12-18: a long Codex chat read back whole, 578 of
 /// 3,206 samples in this count's escaping).
 pub(super) fn record_bytes(rec: &EventRecord) -> usize {
-    let envelope = EventRecord {
+    let envelope = RecordEnvelope {
         seq: rec.seq,
         at: rec.at,
-        dir: rec.dir.clone(),
-        kind: rec.kind.clone(),
-        msg: Value::Null,
+        dir: &rec.dir,
+        kind: &rec.kind,
+        msg: (),
         host_seq: rec.host_seq,
     };
-    let mut counter = ByteCounter(0);
-    let len = if serde_json::to_writer(&mut counter, &envelope).is_ok() { counter.0 } else { 0 };
+    let len = serialized_bytes(&envelope).unwrap_or(0);
     // `null` stands where the `msg` goes.
     len.saturating_sub(4).saturating_add(json_bytes(&rec.msg)).saturating_add(120)
 }
 
+/// The bytes of `value` as compact JSON, counted without allocating a serialized buffer.
+pub(crate) fn serialized_bytes<T: serde::Serialize + ?Sized>(
+    value: &T,
+) -> serde_json::Result<usize> {
+    let mut counter = ByteCounter(0);
+    serde_json::to_writer(&mut counter, value)?;
+    Ok(counter.0)
+}
+
 /// The bytes of `value` as `serde_json` writes it compactly, counted without writing it.
-fn json_bytes(value: &Value) -> usize {
+pub(crate) fn json_bytes(value: &Value) -> usize {
     match value {
         Value::Null => 4,
         Value::Bool(true) => 4,
@@ -62,7 +84,7 @@ fn json_bytes(value: &Value) -> usize {
 
 /// A JSON string's bytes as `serde_json` escapes it: `"` and `\` and the short control escapes
 /// (`\b \f \n \r \t`) take two bytes, every other control byte six (`\u00XX`), the rest one.
-fn string_bytes(s: &str) -> usize {
+pub(crate) fn string_bytes(s: &str) -> usize {
     let extra = s.as_bytes().iter().fold(0usize, |sum, &b| {
         sum.saturating_add(match b {
             b'"' | b'\\' | 0x08 | 0x0c | b'\n' | b'\r' | b'\t' => 1,
@@ -102,7 +124,10 @@ mod tests {
             assert_eq!(record_bytes(&rec), serde_json::to_string(&rec).unwrap().len() + 120);
         }
         for value in [json!(null), json!(""), json!([]), json!({}), json!(text), msg.clone()] {
-            assert_eq!(json_bytes(&value), serde_json::to_string(&value).unwrap().len(), "{value}");
+            let expected = serde_json::to_string(&value).map_or(0, |s| s.len());
+            assert_eq!(json_bytes(&value), expected, "{value}");
+            assert_eq!(serialized_bytes(&value).ok(), Some(expected), "{value}");
         }
+        assert_eq!(string_bytes(text), serde_json::to_string(text).map_or(0, |s| s.len()));
     }
 }
