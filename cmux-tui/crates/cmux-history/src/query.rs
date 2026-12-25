@@ -111,25 +111,84 @@ pub fn apply(
     local_day_start_ms: i64,
     is_directory: impl Fn(&str) -> bool,
 ) -> Vec<HistoryEntry> {
+    if query.limit == Some(0) || entries.is_empty() {
+        return Vec::new();
+    }
     let filter = query.filter(now_ms, local_day_start_ms);
     let bounds = query.range.bounds(now_ms, local_day_start_ms);
-    let mut matched: Vec<HistoryEntry> = entries
-        .iter()
-        .filter(|entry| {
-            is_displayable(entry, &is_directory)
-                && query.wants(entry.kind)
-                && filter.wants(&entry.kind)
-                && bounds.is_none_or(|(start, end)| start <= entry.at_ms && entry.at_ms <= end)
-                && filter.covers(entry.at_ms)
-                && filter.matches(&search_text(entry))
-        })
-        .cloned()
-        .collect();
-    matched.sort_by(|a, b| (b.at_ms, &b.id).cmp(&(a.at_ms, &a.id)));
-    if let Some(limit) = query.limit {
-        matched.truncate(limit);
+    let has_text = filter.has_text_terms();
+    let folded_words: Vec<String> =
+        if has_text { filter.words.iter().map(|w| fold(w)).collect() } else { Vec::new() };
+    let folded_excluded: Vec<String> =
+        if has_text { filter.excluded.iter().map(|w| fold(w)).collect() } else { Vec::new() };
+    let mut folded_buf = String::new();
+    let mut matched: Vec<&HistoryEntry> = Vec::new();
+    for entry in entries {
+        if !query.wants(entry.kind)
+            || !filter.wants(&entry.kind)
+            || !bounds.is_none_or(|(start, end)| start <= entry.at_ms && entry.at_ms <= end)
+            || !filter.covers(entry.at_ms)
+        {
+            continue;
+        }
+        if has_text {
+            folded_buf.clear();
+            fold_search_text_into(entry, &mut folded_buf);
+            if !folded_words.iter().all(|w| folded_buf.contains(w.as_str()))
+                || folded_excluded.iter().any(|w| folded_buf.contains(w.as_str()))
+            {
+                continue;
+            }
+        }
+        if !is_displayable(entry, &is_directory) {
+            continue;
+        }
+        matched.push(entry);
     }
-    matched
+    let newest_first =
+        |a: &&HistoryEntry, b: &&HistoryEntry| (b.at_ms, &b.id).cmp(&(a.at_ms, &a.id));
+    if let Some(limit) = query.limit {
+        if matched.len() > limit {
+            matched.select_nth_unstable_by(limit, newest_first);
+            matched.truncate(limit);
+        }
+        matched.sort_unstable_by(newest_first);
+    } else {
+        matched.sort_unstable_by(newest_first);
+    }
+    matched.into_iter().cloned().collect()
+}
+
+fn entry_own_fields(entry: &HistoryEntry) -> [Option<&str>; 4] {
+    match entry.kind {
+        HistoryKind::Page => [entry.url.as_deref(), None, None, None],
+        HistoryKind::Location => {
+            [entry.workspace.as_deref(), entry.url.as_deref(), entry.cwd.as_deref(), None]
+        }
+        // A closed chat's session id and harness (Swift `searchText` of `.closed`).
+        HistoryKind::Closed => [
+            entry.url.as_deref(),
+            entry.cwd.as_deref(),
+            entry.session_id.as_deref(),
+            entry.provider.as_deref(),
+        ],
+        HistoryKind::Command => [entry.command.as_deref(), entry.cwd.as_deref(), None, None],
+        HistoryKind::Agent => {
+            [entry.provider.as_deref(), entry.session_id.as_deref(), entry.cwd.as_deref(), None]
+        }
+    }
+}
+
+fn fold_search_text_into(entry: &HistoryEntry, out: &mut String) {
+    crate::fold::fold_into(&entry.title, out);
+    for field in [entry.detail.as_deref(), entry.machine.as_deref()]
+        .into_iter()
+        .chain(entry_own_fields(entry))
+        .flatten()
+    {
+        out.push(' ');
+        crate::fold::fold_into(field, out);
+    }
 }
 
 /// True when every folded token is a substring of the folded `haystack`.
@@ -146,28 +205,19 @@ pub fn matches(haystack: &str, tokens: &[String]) -> bool {
 /// own fields (Swift `HistoryEntry.searchText`; a closed chat adds its session
 /// id and harness), joined by spaces.
 pub fn search_text(entry: &HistoryEntry) -> String {
-    let mut parts: Vec<&str> = vec![entry.title.as_str()];
-    parts.extend(entry.detail.as_deref());
-    parts.extend(entry.machine.as_deref());
-    let own: [Option<&str>; 4] = match entry.kind {
-        HistoryKind::Page => [entry.url.as_deref(), None, None, None],
-        HistoryKind::Location => {
-            [entry.workspace.as_deref(), entry.url.as_deref(), entry.cwd.as_deref(), None]
-        }
-        // A closed chat's session id and harness (Swift `searchText` of `.closed`).
-        HistoryKind::Closed => [
-            entry.url.as_deref(),
-            entry.cwd.as_deref(),
-            entry.session_id.as_deref(),
-            entry.provider.as_deref(),
-        ],
-        HistoryKind::Command => [entry.command.as_deref(), entry.cwd.as_deref(), None, None],
-        HistoryKind::Agent => {
-            [entry.provider.as_deref(), entry.session_id.as_deref(), entry.cwd.as_deref(), None]
-        }
-    };
-    parts.extend(own.into_iter().flatten());
-    parts.join(" ")
+    let own = entry_own_fields(entry);
+    let extra = [entry.detail.as_deref(), entry.machine.as_deref()];
+    let mut cap = entry.title.len();
+    for field in extra.into_iter().chain(own).flatten() {
+        cap = cap.saturating_add(1).saturating_add(field.len());
+    }
+    let mut out = String::with_capacity(cap);
+    out.push_str(&entry.title);
+    for field in extra.into_iter().chain(own).flatten() {
+        out.push(' ');
+        out.push_str(field);
+    }
+    out
 }
 
 /// False for navigation machinery that is not a destination: a page that is
@@ -187,6 +237,9 @@ pub fn is_displayable(entry: &HistoryEntry, is_directory: impl Fn(&str) -> bool)
             }
         }
         HistoryKind::Location => {
+            if entry.title == "~" {
+                return false;
+            }
             if let Some(url) = entry.url.as_deref().and_then(|text| Url::parse(text).ok()) {
                 if url.scheme() == "cmux" || url.as_str().eq_ignore_ascii_case("about:blank") {
                     return false;
@@ -195,7 +248,7 @@ pub fn is_displayable(entry: &HistoryEntry, is_directory: impl Fn(&str) -> bool)
                     return false;
                 }
             }
-            entry.title != "~"
+            true
         }
         HistoryKind::Closed | HistoryKind::Command | HistoryKind::Agent => true,
     }
