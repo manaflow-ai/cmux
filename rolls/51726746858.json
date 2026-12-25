@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51726746858",
+  "recorded_at": "2026-12-25T04:57:38Z",
+  "reason": "cmux-tui 16f60ae88f8c changes the image's cmux-tui (pinned d0f87d8687ea)",
+  "dry_run": false,
+  "cmux_tui": "16f60ae88f8c40543b8c54ea8a67fbb1dfb93245",
+  "fixes": [
+    {
+      "sha": "3b1387496efa91861b5deff165642cb89506839d",
+      "mergedAt": "2026-12-25T04:18:00Z",
+      "subject": "perf(cmux-transcript-view): zero-alloc ASCII narration classifier, reused wrap buffers, ASCII Advance::text, and pointer-free event parsing (#88667)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T04:57:38Z",
+    "snapshot_id": "sh-a59d7d3e51964b2eb662818f1db5e94d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51726746858): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7574616a1f1b443167d767fb455bebd38f985d65",
+    "image": "cloud-native-auto-16f60ae8-51726746858-1",
+    "revision": "ci-51726746858-1",
+    "at": "2026-12-25T04:57:38Z"
+  },
+  "rolled_back": false
+}
