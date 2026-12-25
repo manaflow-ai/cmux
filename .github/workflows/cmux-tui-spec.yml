@@ -2234,7 +2234,7 @@ jobs:
       CMUX_GHOSTTY_VT_ZIG_CPU: baseline
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
       # The job's timeout-minutes above (the clippy autofix and the frame work contracts budget from it).
-      CLIPPY_JOB_MINUTES: ${{ github.ref == 'refs/heads/feat-cmux-next' && '70' || '40' }}
+      CLIPPY_JOB_MINUTES: ${{ github.ref == 'refs/heads/feat-cmux-next' && '70' || '10' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
