@@ -2,6 +2,7 @@ import CmuxAgentQuestion
 public import CmuxHomeCore
 public import CmuxNextDaemon
 import Foundation
+import CmuxNextCompat
 
 /// The local conversation owner's wire types (CmuxNextDaemon) as the shared
 /// Home core's types (CmuxHomeCore, plans/cmux-next/home-mac.md). Pure; the
@@ -118,7 +119,7 @@ public nonisolated enum HomeCoreMapping {
             return (conversation.rawValue, .removeReaction(messageID: message.rawValue, partIndex: partIndex, kind: Self.reactionKind(reaction)))
         case .answerQuestion(let message, let conversation, let partIndex, let answer):
             guard let data = try? answer.conversationAnswer.data(),
-                  let value = try? JSONDecoder().decode(JSONValue.self, from: data) else { return nil }
+                  let value = try? JSONCoders.decode(JSONValue.self, from: data) else { return nil }
             return (conversation.rawValue, .answerQuestion(messageID: message.rawValue, partIndex: partIndex, answer: value))
         case .updateThread(let conversation, let root, let title, let status, let owner):
             return (conversation.rawValue, .updateThread(root: root.rawValue, title: title, status: status?.rawValue, owner: owner))

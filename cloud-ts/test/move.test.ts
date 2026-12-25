@@ -8,7 +8,7 @@ import { newId } from "@cloud-ts/protocol";
 import { AcpHost } from "../apps/machine/src/agents/acp.ts";
 import { CloudClient } from "../packages/client/src/index.ts";
 import type { MoveAction, MoveStep } from "../packages/client/src/move.ts";
-import { MoveError, bringBack, checkpoint, getChat, handoff, moveToCloud, onMoveMessage, presence, registerChat, setPolicy, watchMoves } from "../packages/client/src/move.ts";
+import { MoveError, bringBack, checkpoint, getChat, handoff, moveToCloud, onMoveMessage, presence, readyForMove, registerChat, setPolicy, watchMoves } from "../packages/client/src/move.ts";
 import { claudeProjectDir, looksSecret } from "../packages/client/src/move-git.ts";
 import { moveFeature } from "../server/control/src/features/move.ts";
 import { start } from "../server/control/src/main.ts";
@@ -361,4 +361,17 @@ test("a chat is its owner's, and chunks are checked", async () => {
   expect(looksSecret("config/id_ed25519")).toBe(true);
   expect(looksSecret(".env.example")).toBe(false);
   expect(looksSecret("src/tokenizer.ts")).toBe(false);
+});
+
+test("ready uses a machine of the caller's, by the same check as to-cloud", async () => {
+  const machineId = app.control.getThread(threadId)!.machineId!;
+  const { teamId } = app.control.getMachine(machineId)!;
+  const chat = { cwd: repo, agent: "claude" as const, agentSessionId: newId("s"), title: "ready" };
+  app.control.updateMachine(machineId, { teamId: "someone-else" });
+  try {
+    await expect(readyForMove(client, chat, { machineId })).rejects.toThrow(`no machine ${machineId}`);
+  } finally {
+    app.control.updateMachine(machineId, { teamId });
+  }
+  expect((await readyForMove(client, chat, { machineId })).machineId).toBe(machineId);
 });

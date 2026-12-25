@@ -289,6 +289,8 @@ PLATFORM_MSGS = frozenset({
     "environment encryption configuration is invalid; secrets are refused",
     "environment.activity.failed",
     "error",
+    # One line per request the Worker answers (cmux-platform RequestLog.ts): its method, route shape and status.
+    "http.request",
     "extensions.crawl",
     "extensions.link_deferred",
     "grant check",
@@ -1659,6 +1661,29 @@ def cv2_event(j):
     return out
 
 
+# RequestLog.ts routeOf: the platform's own route words, any other segment ":", and "…" past its last kept segment.
+HTTP_ROUTE = re.compile(r"/|(?:/(?:[a-z0-9_.-]{1,48}|:|…)){1,13}")
+
+
+def http_request(j):
+    """http.request's typed projection: the method, status and route shape of a refused or failed request (400 and up),
+    and only `ok` for any other, so an hour's rows stay few while the total still counts every request. `ms` differs on
+    every line and would split the counts; a route off the platform's shape, or one with an id in it, reads "other"."""
+    out = {"msg": "http.request"}
+    status = j.get("status")
+    if isinstance(status, bool) or not isinstance(status, int) or not 100 <= status <= 599:
+        return {**out, "refused": "unknown"}
+    if status < 400:
+        return {**out, "refused": "no"}
+    route, method = j.get("route"), j.get("method")
+    ok = isinstance(route, str) and HTTP_ROUTE.fullmatch(route) and not any(base.ID_LIKE.search(seg) for seg in route.split("/"))
+    out.update(refused="yes", http=str(status), method=method if method in base.METHODS else "OTHER",
+               route=route if ok else "other")
+    if j.get("threw") is True:
+        out["threw"] = True
+    return out
+
+
 def public_log(j):
     """(fields, why): fields only for an allowlisted platform msg or cmux-vm event, else None and the drop reason."""
     if any(k in j for k in base.TENANT_KEYS):
@@ -1680,6 +1705,8 @@ def public_log(j):
         return None, "unlisted"
     if msg == "cloud.idle.kept":
         return idle_kept(j), None
+    if msg == "http.request":
+        return http_request(j), None
     if msg.startswith("cloud.work_machine."):
         return work_machine(j), None
     if msg == "machine.reap_stranded":

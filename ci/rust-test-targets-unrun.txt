@@ -247,7 +247,6 @@ cmux-design-core:it
 cmux-design-core:tokens
 cmux-egress:seeded_secret
 cmux-embed:packed_str
-cmux-encode:start_keyframe  # behind the feature openh264-source, which its step leaves off
 cmux-extension-sdk:customize
 cmux-extension-sdk:sdk
 cmux-feed-core:feed_churn_stress
