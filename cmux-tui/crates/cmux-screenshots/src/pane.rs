@@ -96,7 +96,11 @@ pub fn child_path(folder: &str, name: &str) -> String {
     if name.is_empty() {
         return folder.to_owned();
     }
-    format!("{folder}/{name}")
+    let mut out = String::with_capacity(folder.len() + 1 + name.len());
+    out.push_str(folder);
+    out.push('/');
+    out.push_str(name);
+    out
 }
 
 impl Pane {
@@ -254,20 +258,44 @@ impl Pane {
         let Some(names) = names.filter(|n| n.len() <= RESCAN_THRESHOLD) else {
             return ChangePlan::Rescan(source.id.clone());
         };
-        let known: HashSet<&str> = self
-            .folders
-            .get(&source.id)
-            .map(|f| f.iter().map(String::as_str).collect())
-            .unwrap_or_default();
-        let mut seen = HashSet::new();
+        if names.is_empty() {
+            return ChangePlan::Look {
+                source: source.id.clone(),
+                relist: false,
+                paths: Vec::new(),
+            };
+        }
+        let known_slice = self.folders.get(&source.id).map(Vec::as_slice).unwrap_or(&[]);
+        if let [single] = names {
+            let path = child_path(folder, single);
+            if known_slice.iter().any(|f| f == &path) {
+                return ChangePlan::Look {
+                    source: source.id.clone(),
+                    relist: true,
+                    paths: Vec::new(),
+                };
+            }
+            return ChangePlan::Look {
+                source: source.id.clone(),
+                relist: false,
+                paths: vec![path],
+            };
+        }
+        let known_set: Option<HashSet<&str>> =
+            (known_slice.len() > 8).then(|| known_slice.iter().map(String::as_str).collect());
+        let mut seen = HashSet::with_capacity(names.len());
         let mut relist = false;
-        let mut paths = Vec::new();
+        let mut paths = Vec::with_capacity(names.len());
         for name in names {
             if !seen.insert(name.as_str()) {
                 continue;
             }
             let path = child_path(folder, name);
-            if known.contains(path.as_str()) {
+            let is_known = match &known_set {
+                Some(set) => set.contains(path.as_str()),
+                None => known_slice.iter().any(|f| f == &path),
+            };
+            if is_known {
                 relist = true;
             } else {
                 paths.push(path);
@@ -283,23 +311,27 @@ impl Pane {
         let Some(rest) = path.strip_prefix(root).and_then(|r| r.strip_prefix('/')) else {
             return false;
         };
-        let parts: Vec<&str> = rest.split('/').filter(|p| !p.is_empty()).collect();
-        let Some((_, folders)) = parts.split_last() else {
+        let mut parts = rest.split('/').filter(|p| !p.is_empty());
+        let Some(mut prev) = parts.next() else {
             return false;
         };
-        if folders.len() > source.rule.depth {
-            return false;
-        }
-        folders.iter().enumerate().all(|(level, name)| {
+        for (level, next) in parts.enumerate() {
+            if level >= source.rule.depth {
+                return false;
+            }
             let entry = Entry {
                 kind: EntryKind::Folder,
                 hidden: false,
-                name,
+                name: prev,
                 system_kind: crate::rule::MediaKind::Other,
                 modified: 0.0,
             };
-            reader::enters(&entry, level, &source.rule)
-        })
+            if !reader::enters(&entry, level, &source.rule) {
+                return false;
+            }
+            prev = next;
+        }
+        true
     }
 
     /// What the looked-at `path` of a watch event of `folder` in source `id` does to the
