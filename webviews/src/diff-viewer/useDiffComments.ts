@@ -96,15 +96,21 @@ export function useDiffComments({
   // The draft save on its way, by draft and message: pressing Comment again on the same text reuses
   // its opid, so the host stores the comment once.
   const draftSave = useRef<{ draft: unknown; message: string; opid: string } | null>(null);
-  // Another repository: its Send and Post start idle.
+  // Invalidates stale in-flight comment refreshes across repo switches, bootstraps, or newer refreshes.
+  const loadGeneration = useRef(0);
+  // Another repository: its Send, Post, review target, and draft save start clean.
   useEffect(() => {
+    loadGeneration.current += 1;
+    draftSave.current = null;
     setSendState("idle");
+    setReview(undefined);
     setPostState("idle");
     setPosted(undefined);
     setPostError(undefined);
   }, [repoRoot]);
   const onLoaded = useCallback(
     (comments: DiffCommentRecord[], loadedReview?: DiffReviewTarget) => {
+      loadGeneration.current += 1;
       dispatch({ type: "replace-comments", comments });
       setReview(loadedReview);
     },
@@ -115,15 +121,17 @@ export function useDiffComments({
     if (!commentsThreads || !bridgeAvailable || repoRoot == null) {
       return;
     }
+    const generation = ++loadGeneration.current;
     try {
       const loaded = await listCommentsAndReview(repoRoot);
-      if (activeRepoRoot.current === repoRoot) {
-        onLoaded(loaded.comments, loaded.review);
+      if (activeRepoRoot.current === repoRoot && loadGeneration.current === generation) {
+        dispatch({ type: "replace-comments", comments: loaded.comments, preserveDraft: true });
+        setReview(loaded.review);
       }
     } catch (error) {
       console.warn("cmux diff comments refresh failed", error);
     }
-  }, [activeRepoRoot, bridgeAvailable, commentsThreads, onLoaded, repoRoot]);
+  }, [activeRepoRoot, bridgeAvailable, commentsThreads, dispatch, repoRoot]);
 
   const hasAwaiting =
     comments != null ? comments.some((comment) => comment.sentIn != null && comment.resolved !== true) : undefined;
@@ -208,7 +216,12 @@ export function useDiffComments({
           return;
         }
         dispatch({ type: "upsert-comment", comment: saved });
-        dispatch({ type: "set-draft", draft: null });
+        if (latestState.current.draft === draft) {
+          dispatch({ type: "set-draft", draft: null });
+        }
+        if (draftSave.current?.draft === draft && draftSave.current.opid === opid) {
+          draftSave.current = null;
+        }
       })
       .catch((error) => console.warn("cmux diff comment save failed", error));
   };

@@ -71,6 +71,7 @@ export interface SearchHit {
 
 export interface FilesSnapshot {
   loaded: boolean;
+  rootEpoch: number;
   root?: RootInfo;
   homeDir?: string;
   recentFolders: readonly RecentFolderItem[];
@@ -154,6 +155,7 @@ export class FilesStore {
   private copyAttempt = 0;
   private snapshot: FilesSnapshot = {
     loaded: false,
+    rootEpoch: 0,
     recentFolders: [],
     rows: [],
     folders: this.folders,
@@ -646,6 +648,7 @@ export class FilesStore {
   async saveActive(): Promise<void> {
     const file = this.activeFile;
     if (!file || !this.client || file.readOnly || file.saving || !file.dirty) return;
+    const epoch = this.rootEpoch;
     const targetPath = file.path;
     const textToSave = file.text;
     const baseHash = file.hash;
@@ -658,27 +661,50 @@ export class FilesStore {
         text: textToSave,
         baseHash,
       });
-      if (this.readSeq !== seq || this.activeFile?.path !== targetPath) return;
-      const stillDirty = this.activeFile.text !== textToSave;
-      if (!stillDirty) this.drafts.delete(targetPath);
-      this.notice = undefined;
-      this.activeFile = {
-        ...this.activeFile,
-        hash: saved.hash,
-        savedText: textToSave,
-        saving: false,
-        dirty: stillDirty,
-        error: undefined,
-      };
-      this.emit();
+      if (this.rootEpoch !== epoch) return;
+      const isSameRead = this.readSeq === seq && this.activeFile?.path === targetPath;
+      const isReloadedSameBase =
+        !isSameRead &&
+        this.activeFile?.path === targetPath &&
+        !this.activeFile.loading &&
+        this.activeFile.hash === baseHash;
+      if (isSameRead || isReloadedSameBase) {
+        const active = this.activeFile!;
+        const stillDirty = active.text !== textToSave;
+        if (!stillDirty) this.drafts.delete(targetPath);
+        else if (this.drafts.get(targetPath)?.baseHash === baseHash) {
+          this.drafts.set(targetPath, { text: active.text, baseHash: saved.hash });
+        }
+        this.notice = undefined;
+        this.activeFile = {
+          ...active,
+          hash: saved.hash,
+          savedText: textToSave,
+          saving: isSameRead ? false : active.saving,
+          dirty: stillDirty,
+          error: undefined,
+        };
+        this.emit();
+        void this.fetchGitStatus();
+        return;
+      }
+      // The user switched files while this save was in flight: drop the stashed draft if it
+      // matches what just saved, or rebase any post-save edits onto the new on-disk hash.
+      const stashed = this.drafts.get(targetPath);
+      if (stashed && stashed.baseHash === baseHash) {
+        if (stashed.text === textToSave) this.drafts.delete(targetPath);
+        else this.drafts.set(targetPath, { text: stashed.text, baseHash: saved.hash });
+      }
       void this.fetchGitStatus();
     } catch (error) {
-      if (this.readSeq !== seq || this.activeFile?.path !== targetPath) return;
+      if (this.rootEpoch !== epoch) return;
       this.notice = userMessage(error, SENTENCES);
-      this.activeFile = {
-        ...this.activeFile,
-        saving: false,
-      };
+      if (this.readSeq === seq && this.activeFile?.path === targetPath) {
+        this.activeFile = {
+          ...this.activeFile,
+          saving: false,
+        };
+      }
       this.emit();
     }
   }
@@ -956,6 +982,7 @@ export class FilesStore {
     this.lastGitVersion = this.gitVersion;
     this.snapshot = {
       loaded: this.loaded,
+      rootEpoch: this.rootEpoch,
       root: this.root,
       homeDir: this.homeDir,
       recentFolders: this.recentFolders,
