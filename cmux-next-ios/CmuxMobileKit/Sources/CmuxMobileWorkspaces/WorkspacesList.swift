@@ -744,7 +744,9 @@ public struct WorkspacesList: View {
     /// pages of workspaces to show (the body's are `listPages`).
     private func listModel(_ inbox: WorkspaceInbox, pages: Range<Int>) -> WorkspacesListModel {
         #if DEBUG
-        return ListApplyProbe.shared.phase("ws.model") { memoizedListModel(inbox, pages: pages) }
+        let model = ListApplyProbe.shared.phase("ws.model") { memoizedListModel(inbox, pages: pages) }
+        WorkspacesListModelProbe.note(model, by: listMemo)
+        return model
         #else
         return memoizedListModel(inbox, pages: pages)
         #endif
@@ -780,7 +782,22 @@ public struct WorkspacesList: View {
                   last.inboxBuild == input.inboxBuild - 1 else { return false }
             var same = last
             same.inboxBuild = input.inboxBuild
+            // A fold moves this phone's fold revision too (`AppStore.setGroupCollapsed`).
+            if patch.folded { same.groupFolds = input.groupFolds }
             guard same == input else { return false }
+            // A group folded or opened: the Metal list's whole model hides or shows that run's rows alone. The UIKit
+            // list's model of a few pages builds whole, as it did.
+            var folds = WorkspacesListFoldPatch.Change()
+            if patch.folded {
+                guard metalSwitch == "on" || WorkspacesMetalList.isOn, inbox.isMacOrder, !patch.moved,
+                      pages.lowerBound == 0, pages.upperBound >= WorkspacesListPages.wholeListPages else { return false }
+                let canArchive = creator.archiveTest()
+                guard let change = WorkspacesListFoldPatch.apply(to: &model, sections: inbox.recentSections, changed: patch.rows, row: { ws in
+                    rowModel(ws, inbox, input.names, rights: input.rights[ws.macID] ?? .none, pending: input.pending,
+                             tracks: input.tracks, canArchive: canArchive)
+                }) else { return false }
+                folds = change
+            }
             var moved: Set<String> = []
             if patch.moved {
                 for (section, list) in [("needs", inbox.needsYou), ("pinned", inbox.pinned), ("recent", inbox.recent)] {
@@ -793,7 +810,7 @@ public struct WorkspacesList: View {
             let canArchive = creator.archiveTest()
             for id in patch.rows.union(patch.runEnds) {
                 let key = WorkspacesListModel.rowID(id)
-                guard case .row? = model.items[key], let ws = inbox.workspace(id) else { continue }
+                guard !folds.items.contains(key), case .row? = model.items[key], let ws = inbox.workspace(id) else { continue }
                 model.items[key] = .row(rowModel(ws, inbox, input.names, rights: input.rights[ws.macID] ?? .none,
                                                  pending: input.pending, tracks: input.tracks, canArchive: canArchive))
                 items.insert(key)
@@ -802,11 +819,18 @@ public struct WorkspacesList: View {
             model.version = version
             model.derivedFrom = model.serial
             model.serial = WorkspacesListModel.nextSerial()
+            items.formUnion(folds.items)
             model.patchedItems = items
-            model.patchedMoves = moved
+            // A fold's rows came or went: the sections differ (`WorkspacesListRowReuse.structural`).
+            model.patchedMoves = patch.folded ? [WorkspacesListRowReuse.structural] : moved
             rowReuse.patched(items, from: model.patchedFrom, to: version)
             #if DEBUG
-            ListApplyProbe.shared.count("ws.model.patch")
+            ListApplyProbe.shared.count(patch.folded ? "ws.model.fold" : "ws.model.patch")
+            if patch.folded {
+                let made = folds.rowsMade + items.count - folds.items.count
+                ListApplyProbe.shared.count("ws.model.rowsMade", made)
+                ListApplyProbe.shared.count("ws.model.rowsRead", made)
+            }
             #endif
             return true
         }) {
@@ -821,6 +845,9 @@ public struct WorkspacesList: View {
                                                       tracks: input.tracks, compact: input.compact,
                                                       showsMacNames: inbox.showsMacNames, stale: inbox.stale),
                          inbox: inbox)
+            #if DEBUG
+            let read = reuse.map { $0.reused + $0.made } ?? 0
+            #endif
             var model = buildListModel(inbox, input, reuse: reuse)
             // The Metal list draws again only the items a build that reused rows changed (its sections may differ:
             // rows came or went). The UIKit list's patched path keeps its sections, so it compares the whole model.
@@ -833,6 +860,7 @@ public struct WorkspacesList: View {
             if let reuse {
                 ListApplyProbe.shared.count(reuse.isReusing ? "ws.model.reusing" : "ws.model.fresh")
                 ListApplyProbe.shared.count("ws.model.rowsMade", reuse.madeKeys.count)
+                ListApplyProbe.shared.count("ws.model.rowsRead", reuse.reused + reuse.made - read)
             }
             #endif
             reuse?.end(version: version)

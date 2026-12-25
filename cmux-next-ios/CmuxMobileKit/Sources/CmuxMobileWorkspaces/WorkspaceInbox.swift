@@ -1001,6 +1001,8 @@ extension WorkspaceInbox {
             var rows: Set<String>
             var moved: Bool
             var runEnds: Set<String>
+            /// A group folded or opened (`PatchResult.folded`): its runs' headers and the rows they show changed.
+            var folded = false
         }
         private(set) var lastPatch: Patch?
         /// Changes when rows come or go (the store's set of workspace ids), not
@@ -1110,9 +1112,10 @@ extension WorkspaceInbox {
                                            macs: input.macs, query: input.query, context: input.context) else { return nil }
             rowsEvaluated += changes.ids.count
             rowsSearched += result.searched
-            // A fold changes its run's header and hides or shows its rows: the list's model builds whole.
-            lastPatch = result.membership || result.folded || inbox.showsMacNames != before.showsMacNames ? nil
-                : Patch(rows: changes.ids, moved: result.moved, runEnds: result.runEnds)
+            // A fold changes its run's header and hides or shows its rows: the Metal list's model folds that run
+            // (`WorkspacesListFoldPatch`), the UIKit list's builds whole.
+            lastPatch = result.membership || inbox.showsMacNames != before.showsMacNames ? nil
+                : Patch(rows: changes.ids, moved: result.moved, runEnds: result.runEnds, folded: result.folded)
             // A row that moved or changed lists changes the sections: the list's model is built again.
             let sameShape = inbox.needsYou.map(\.id) == before.needsYou
                 && inbox.pinned.map(\.id) == before.pinned
