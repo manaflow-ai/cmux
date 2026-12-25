@@ -305,8 +305,8 @@ extension ListLayoutEngine {
         guard y + Double(ghost.display.height) > 0, y < viewportHeight else { return nil }
         var row = ListVisibleRow(
             id: ghost.id, index: nil, row: nil, display: ghost.display, origin: CGPoint(x: 0, y: y),
-            opacity: CGFloat(track.opacity.value(at: time)), scale: 1, overrides: [:], fadingOut: [], hidden: [],
-            isLifted: false, under: [])
+            opacity: CGFloat(track.opacity.value(at: time) * (previewedRows.contains(ghost.id) ? 0 : 1)), scale: 1,
+            overrides: [:], fadingOut: [], hidden: [], isLifted: false, under: [])
         row.clip = clip(of: track, top: y, bands: bands, at: time)
         return row
     }

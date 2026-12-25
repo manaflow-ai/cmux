@@ -137,6 +137,25 @@ import Testing
         #expect(frame.rows.first { $0.id == "a1" }?.opacity == 1)
     }
 
+    /// A previewed row's ghosts (the copy fading out where an apply took the row from) are clear too: the phone's
+    /// dropped row, under the system's drop preview, showed a faint copy in its slot above the landing card (the
+    /// within-group clip at f6e38116), where a collection view's slot is empty until the preview lands. Both motions:
+    /// the FLIP fade and the additive track.
+    @MainActor @Test func aPreviewedRowLeavesNoGhost() {
+        for additive in [false, true] {
+            var motion = ListMotion.default
+            motion.additive = additive
+            func ghostOpacity(previewed: Bool) -> CGFloat? {
+                let engine = engine(DropsWithoutAnimation(), motion: motion)
+                if previewed { engine.previewedRows = ["a1"] }
+                engine.apply(snapshot(["a0", "a2"], ["b0", "b1"]), animated: true)
+                return engine.frame(at: 1.05).rows.filter { $0.id == "a1" }.map(\.opacity).max()
+            }
+            #expect((ghostOpacity(previewed: false) ?? 0) > 0.05, "additive \(additive): an apply that drops a row leaves a ghost")
+            #expect((ghostOpacity(previewed: true) ?? 0) == 0, "additive \(additive): a previewed row's ghost is clear")
+        }
+    }
+
     @MainActor @Test func theSourceSlotShowsTheRowDimmed() {
         let delegate = DropsWithoutAnimation()
         let engine = engine(delegate, motion: .none)

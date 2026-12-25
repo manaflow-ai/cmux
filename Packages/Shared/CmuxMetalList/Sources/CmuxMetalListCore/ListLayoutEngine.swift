@@ -166,7 +166,10 @@ public final class ListLayoutEngine {
     /// bookkeeping and its frame row, drawn at opacity 0, as a UICollectionView hides a cell while its menu preview
     /// lifts it. A row drawn there as well showed through the menu's translucent platter as the menu rose
     /// (WorkspacesMetalParityUITests' rename clip, every run to f12c7d8f: a second copy of the row under the menu).
-    /// Its highlights and the host's views over it follow the row's opacity. A lifted (dragged) row is drawn.
+    /// Its highlights and the host's views over it follow the row's opacity. A lifted (dragged) row is drawn. Its
+    /// ghosts (a copy fading out where an apply took it from) are clear too: the phone's dropped row, hidden under the
+    /// system's drop preview, showed a faint copy in its slot above the landing card (the within-group clip at
+    /// f6e38116, 6 frames), where the collection view's slot is empty until the preview lands.
     public var previewedRows: Set<String> = [] {
         didSet { if previewedRows != oldValue { setNeedsDisplay() } }
     }
@@ -995,7 +998,8 @@ public final class ListLayoutEngine {
             guard y + Double(ghost.display.height) > 0, y < viewportHeight else { continue }
             frame.rows.append(ListVisibleRow(
                 id: ghost.id, index: nil, row: nil, display: ghost.display, origin: CGPoint(x: ghost.dx.value, y: y),
-                opacity: CGFloat(ghost.opacity.value), scale: CGFloat(ghost.scale.value), overrides: [:], fadingOut: [], hidden: [],
+                opacity: CGFloat(ghost.opacity.value * (previewedRows.contains(ghost.id) ? 0 : 1)),
+                scale: CGFloat(ghost.scale.value), overrides: [:], fadingOut: [], hidden: [],
                 isLifted: false, under: []))
         }
         var drawn: [String: Double] = [:]
