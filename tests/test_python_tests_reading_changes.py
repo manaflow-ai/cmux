@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """The detector for "a PR edits a file a Python test reads, and the test does not run" (python_tests_reading_changes.py)."""
+import atexit
 import contextlib
+import inspect
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -42,8 +45,24 @@ def _workflows_checking_out(name: str) -> list[str]:
     return sorted(p.name for p in (ROOT / ".github" / "workflows").glob("*.yml") if name in p.read_text())
 
 
+_TREE_DIRS: list[Path] = []
+_TREE_OWNER_PID = os.getpid()
+
+
+def _cleanup_tree_dirs() -> None:
+    if os.getpid() != _TREE_OWNER_PID:
+        return
+    for d in _TREE_DIRS:
+        shutil.rmtree(d, ignore_errors=True)
+    _TREE_DIRS.clear()
+
+
+atexit.register(_cleanup_tree_dirs)
+
+
 def tree(files: dict[str, str]) -> Path:
     root = Path(tempfile.mkdtemp())
+    _TREE_DIRS.append(root)
     for name, text in files.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text)
@@ -53,7 +72,14 @@ def tree(files: dict[str, str]) -> Path:
 
 
 def selected(root: Path, *changed: str) -> dict[str, str]:
-    return {t["path"]: t["why"] for t in focused_tests.plan(root, list(changed))["python"]}
+    kwargs: dict[str, object] = {}
+    try:
+        params = inspect.signature(focused_tests.plan).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if "python_only" in params:
+        kwargs["python_only"] = True
+    return {t["path"]: t["why"] for t in focused_tests.plan(root, list(changed), **kwargs)["python"]}
 
 
 class IndexedReadsTests(unittest.TestCase):
