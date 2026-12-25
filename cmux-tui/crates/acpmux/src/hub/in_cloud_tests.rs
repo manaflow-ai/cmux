@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::config::{Config, StoreMode};
+use std::time::Duration;
 
 fn hub() -> Arc<Hub> {
     let fake = crate::manifest_path("/tests/fake_agent.py");
