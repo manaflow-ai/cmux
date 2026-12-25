@@ -186,7 +186,9 @@ public nonisolated struct ThemeFileOverlay: Sendable, Equatable {
                     }
                 case "tokens":
                     guard case .object(let tokens) = raw else { refuse("density.tokens", raw, "expected an object"); continue }
-                    for (token, written) in tokens.sorted(by: { $0.key < $1.key }) {
+                    // `omnibarCornerRadius`: the playground listed it once and themes still set it, but the address bar
+                    // draws a tab's corner. The file loads as before, without a complaint about it.
+                    for (token, written) in tokens.sorted(by: { $0.key < $1.key }) where token != "omnibarCornerRadius" {
                         guard let entry = DensityTokenCatalog.entry(token), entry.field == .token else {
                             refuse("density.tokens.\(token)", written, "not a density token; the Density Playground lists them")
                             continue

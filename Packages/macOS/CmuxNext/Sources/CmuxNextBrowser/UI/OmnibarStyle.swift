@@ -134,17 +134,6 @@ enum OmnibarStyle {
 
     // MARK: Omnibox
 
-    /// The default bar radius: the bar is a tab pill's height, so it takes the tab's Chrome radius
-    /// (`Metrics.tabCornerRadius`; Lawrence 2026-11-11: "same roundness as chrome"). With a radius the
-    /// person set (`Metrics.cornerRadiusIsSet`) it is that radius itself (Lawrence 2026-11-05: "default
-    /// roundness should be omnibar roundness"). `browser.omnibar.cornerRadius` overrides both.
-    /// A browser density (one that sets `omnibarHeight`) keeps Helium's roundness on its own bar: 8 on 28, at every
-    /// height (Lucas 2026-11-14: "keep the same roundness throughout all densities"; never Chrome's pill).
-    static var barCornerRadius: CGFloat {
-        if Metrics.cornerRadiusIsSet { return Metrics.cornerRadius }
-        return token("omnibarCornerRadius")
-            ?? (isBrowserDensity ? (barHeight * 8 / 28).rounded() : Metrics.tabCornerRadius)
-    }
     /// The density draws a browser's location bar and card (`omnibarHeight` set): Default, Comfortable, Spacious.
     static var isBrowserDensity: Bool { token("omnibarHeight") != nil }
     /// A density's exact omnibar value (`DensityTokens.tokens[name]`, at the interface scale), or nil to derive it.
@@ -257,8 +246,7 @@ enum OmnibarStyle {
     /// The open card keeps the tab's corner, as the bar at rest (Lucas 2026-12-05: "the omnibar should also be the same
     /// roundness as the new tab"; the card drew Helium's 13 pt under a tab's 8), unless the glass look sets its own radius.
     static var cardCornerRadius: CGFloat {
-        guard OmnibarGlassLook.current.cornerRadius == nil else { return OmnibarGlassLook.current.resolvedCornerRadius(barHeight: barHeight) }
-        return tabCornerRadius(height: barHeight)
+        OmnibarGlassLook.current.resolvedCornerRadius(barHeight: barHeight) ?? tabCornerRadius(height: barHeight)
     }
     /// A tab's corner on a bar `height` tall (`TabStripMetrics.cornerRadius`): the bar at rest and its open card.
     static func tabCornerRadius(height: CGFloat) -> CGFloat {

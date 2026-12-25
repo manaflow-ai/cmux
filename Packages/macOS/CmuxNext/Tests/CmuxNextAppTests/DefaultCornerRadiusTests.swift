@@ -49,14 +49,6 @@ import Testing
         #expect(rest == Metrics.tabCornerRadius, "\(density): the bar at rest draws \(rest) pt, a tab \(Metrics.tabCornerRadius) pt")
     }
 
-    /// A set radius moves the omnibar with it.
-    @Test(arguments: [6.0, 12.0])
-    func theOmnibarFollowsTheSetRadius(radius: Double) {
-        defer { reset() }
-        load(radius: radius, padding: nil)
-        #expect(OmnibarStyle.barCornerRadius == CGFloat(radius))
-    }
-
     nonisolated static let cases: [(ChromeStyle, Double?, Double?)] =
         ChromeStyle.allCases.flatMap { style in [(nil, nil), (10, 2), (14, 4), (6, 1)].map { (style, $0.0, $0.1) } }
 

@@ -5,7 +5,6 @@ public extension OmnibarMetrics {
     nonisolated static let densityFallbacks: DensityTokenCatalog.Fallbacks = [
         "omnibarHeight": { current.barHeight },
         "omnibarFontSize": { current.fontSize },
-        "omnibarCornerRadius": { OmnibarStyle.barCornerRadius },
         "omnibarIconSize": { OmnibarStyle.iconSide },
         "omnibarTextGap": { OmnibarStyle.textLeading },
         "omnibarButtonSpacing": { OmnibarStyle.buttonSpacing },

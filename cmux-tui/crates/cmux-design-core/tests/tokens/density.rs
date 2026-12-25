@@ -293,12 +293,12 @@ fn density_ops() {
 
 #[test]
 fn catalog_table_shape() {
-    assert_eq!(catalog::ALL.len(), 67);
+    assert_eq!(catalog::ALL.len(), 66);
     assert_eq!(catalog::ALL[0].key, "sidebarRowHeight");
     let mut keys: Vec<_> = catalog::ALL.iter().map(|e| e.key).collect();
     keys.sort_unstable();
     keys.dedup();
-    assert_eq!(keys.len(), 67, "keys are unique");
+    assert_eq!(keys.len(), 66, "keys are unique");
     for e in catalog::ALL {
         assert!(e.range_lower < e.range_upper, "{}", e.key);
         assert!(e.step > 0.0, "{}", e.key);
@@ -330,7 +330,7 @@ fn catalog_table_shape() {
     assert_eq!(catalog::entry("densityScale").unwrap().fallback, Fallback::Constant(1.0));
     assert_eq!(catalog::entry("composerZoom").unwrap().fallback, Fallback::Constant(1.0));
     assert!(catalog::entry("nope").is_none());
-    assert_eq!(catalog::UNLISTED_KEYS.len(), 19);
+    assert_eq!(catalog::UNLISTED_KEYS.len(), 20);
     let titles: Vec<_> = Group::ALL.iter().map(|g| g.title()).collect();
     assert_eq!(titles, ["Vertical tabs", "Horizontal tabs", "Other"]);
 }

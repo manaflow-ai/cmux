@@ -39,8 +39,8 @@ public nonisolated struct OmnibarGlassLook: Sendable, Hashable {
     public var tint: Tint
     /// Tint opacity, 0 to 1.
     public var tintStrength: Double
-    /// Corner radius in points; nil follows the theme's bar radius. Values
-    /// past half the bar height draw a capsule.
+    /// Corner radius in points; nil follows the tab's. Values past half the
+    /// bar height draw a capsule.
     public var cornerRadius: Double?
     public var shadow: Bool
     /// How much the flat fill covers a see-through window behind it, 0 to 1
@@ -76,9 +76,10 @@ public nonisolated struct OmnibarGlassLook: Sendable, Hashable {
                            glassTints: drawsGlass ? [tintColor(), tintColor(boost: 0.15)] : [], coverage: backgroundOpacity)
     }
 
-    /// The bar's corner radius at `barHeight`.
-    @MainActor func resolvedCornerRadius(barHeight: CGFloat) -> CGFloat {
-        min(CGFloat(cornerRadius ?? Double(OmnibarStyle.barCornerRadius)), barHeight / 2)
+    /// The corner the person set (`browser.omnibar.cornerRadius`) on a bar `barHeight` tall, at most a capsule. Nil when
+    /// unset: the bar is a tab then and takes the tab's corner (`OmnibarStyle.tabCornerRadius(height:)`).
+    func resolvedCornerRadius(barHeight: CGFloat) -> CGFloat? {
+        cornerRadius.map { min(CGFloat($0), barHeight / 2) }
     }
 
     /// The glass tint in the active theme scope (read inside `performWithTheme`).

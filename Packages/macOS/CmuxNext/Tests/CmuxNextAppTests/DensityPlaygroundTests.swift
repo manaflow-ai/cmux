@@ -71,7 +71,6 @@ struct DensityPlaygroundTests {
         "fontSize": { "\(Typography.body.pointSize)" },
         "omnibarHeight": { "\(OmnibarMetrics.current.barHeight)" },
         "omnibarFontSize": { "\(OmnibarMetrics.current.fontSize)" },
-        "omnibarCornerRadius": { "\(OmnibarStyle.barCornerRadius)" },
         "omnibarIconSize": { "\(OmnibarStyle.iconSide)" },
         "omnibarTextGap": { "\(OmnibarStyle.textLeading)" },
         "omnibarButtonSpacing": { "\(OmnibarStyle.buttonSpacing)" },
