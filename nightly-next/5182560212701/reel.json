@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "build": "5182560212701",
+  "notes": "notes/5182560212701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89097,
+      "title": "docs(benches): the coverage map follows seven suites that moved out of CmuxNextAppTests",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89098,
+      "title": "fix(editor): stop Find refresh from hijacking cursor/scroll on every keystroke",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89098/hv-c387c969aad9-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89091,
+      "title": "perf(cmux-home-rules): zero-alloc ASCII fold/search/compare, O(N+P) pin/contact ops, stack SHA-256",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89056,
+      "title": "acpmux: a Cloud machine reports how its agent turns ended",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
