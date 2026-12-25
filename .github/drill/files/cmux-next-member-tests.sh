@@ -109,10 +109,12 @@ drill_probe() {
   grep -A1 'fingerprint dirty for' "$out" | grep -v '^--' | cut -c1-420 | head -n 40 | sed "s/^/drill $1 first 20: /" || true
   tail -n 3 "$out" | cut -c1-300 | sed "s/^/drill $1 end: /"
 }
+if [[ -d target/fast-test/.fingerprint ]]; then
 echo "drill: target after the restore: $(du -sm target | cut -f1) MiB"
 drill_probe before
 export CARGO_HOME="$gate_home"; mkdir -p "$CARGO_HOME"
 drill_probe after
+fi
 home="$(mktemp -d /tmp/acpmux-home.XXXXXX)"
 export ACPMUX_HOME="$home" ACPMUX_SOCKET=""
 log="$(mktemp /tmp/cmux-next-member-tests.XXXXXX.txt)"
