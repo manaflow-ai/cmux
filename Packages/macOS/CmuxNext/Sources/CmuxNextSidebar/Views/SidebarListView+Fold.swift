@@ -55,8 +55,13 @@ extension SidebarListViewComponents {
         defer { endStuckPass(from: wasStuck) }
         let realize = realizationRect()
         let range = layout.rowIndices(from: realize.minY, to: realize.maxY)
+        // The slot the fold closes or opens under the group's header: its members, nested groups' rows included.
+        let slot = foldSlot(old: old, new: layout, group: id)
+        let collapses = layout.totalHeight < old.totalHeight
+        let closing = collapses ? slot : nil, opening = collapses ? nil : slot
         // An opened group adds workspace rows: they open only with ui.animations.newWorkspace on, as in `apply` (hq-1d).
-        let opensWorkspaces = range.contains { index in
+        // A collapse adds none: a row `old` lacks was under the rows drawn, and comes up with them (below).
+        let opensWorkspaces = !collapses && range.contains { index in
             if case .workspace = layout.rows[index].key { old.row(for: layout.rows[index].key) == nil } else { false }
         }
         // Only the user's own fold moves on the spring; another client's shows in one step (calm-sidebar-movement).
@@ -64,10 +69,6 @@ extension SidebarListViewComponents {
         var targets: [(SidebarRowView, NSRect)] = []
         var appearing: [(SidebarRowView, NSRect)] = []
         var leavingRows: [(SidebarRowView, NSRect)] = []
-        // The slot the fold closes or opens under the group's header: its members, nested groups' rows included.
-        let slot = foldSlot(old: old, new: layout, group: id)
-        let collapses = layout.totalHeight < old.totalHeight
-        let closing = collapses ? slot : nil, opening = collapses ? nil : slot
         // The realized rows: kept ones move, ones the fold hid leave (first, so a new row can take a parked view).
         for (key, view) in Array(rowViews) {
             if let row = layout.row(for: key) {
@@ -97,7 +98,9 @@ extension SidebarListViewComponents {
             leavingRows.append((view, folds ? view.frame : SidebarRowTransition.removeFrame(was, current: view.frame, runTop: nil, from: old, to: layout)))
         }
         // The rows in view without a view: an opened member comes out from under its header, a row the move
-        // brought into view starts where it was.
+        // brought into view starts where it was. A collapse opens none: a row it brings into view from under the rows
+        // drawn was the closed slot's height lower (`old` lists only the rows drawn and the group's), so it starts
+        // there and rises with them; opened at its place, it faded in over the group's rows still folding.
         let now = CACurrentMediaTime()
         for index in range {
             let row = layout.rows[index]
@@ -109,7 +112,7 @@ extension SidebarListViewComponents {
             view.targetSize = target.size
             configure(view, row: row, animated: false)
             view.layer?.removeAllAnimations()
-            let opens = animate && was == nil
+            let opens = animate && was == nil && !collapses
             Motion.withoutAnimation {
                 if opens {
                     // An opened member shows at its own place as the group's slot opens down over it (`clipFold`).
@@ -119,7 +122,8 @@ extension SidebarListViewComponents {
                     view.clipsToBounds = true
                     view.opens += 1
                 } else {
-                    view.frame = animate ? was.map { frame(for: $0) } ?? target : target
+                    let rise = closing.map { target.minY >= $0.minY ? $0.height : 0 } ?? 0
+                    view.frame = animate ? was.map { frame(for: $0) } ?? target.offsetBy(dx: 0, dy: rise) : target
                     view.alphaValue = 1
                 }
             }
