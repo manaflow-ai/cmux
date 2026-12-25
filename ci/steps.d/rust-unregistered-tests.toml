@@ -14,11 +14,12 @@ inputs = [
   "ci/steps.d/rust-unregistered-tests.toml",
   "**/tests/**/*.rs",
   "**/Cargo.toml",
+  "scripts/ci/new_red_only.sh",
   "scripts/cmux-next/unregistered-rust-tests.py",
   "tests/test_unregistered_rust_tests.py",
 ]
 run = '''
 set -euo pipefail
-python3 -I scripts/cmux-next/unregistered-rust-tests.py
-python3 -I tests/test_unregistered_rust_tests.py
+scripts/ci/new_red_only.sh rust-unregistered-tests -- python3 -I scripts/cmux-next/unregistered-rust-tests.py
+scripts/ci/new_red_only.sh rust-unregistered-tests-unit -- python3 -I tests/test_unregistered_rust_tests.py
 '''
