@@ -29,8 +29,12 @@ const WINDOW: Duration = Duration::from_secs(12);
 /// Consecutive windows measured; a process is judged by its median window, so
 /// a one-off event (one window) passes and a periodic wake (every window) fails.
 const WINDOWS: u32 = 3;
-/// Time after setup for one-shot work (first render, journal flushes) to end.
-const SETTLE: Duration = Duration::from_secs(3);
+/// Time after setup for one-shot work (first render, journal flushes) to end. The last of it is the trim of the freed
+/// memory: it runs one [`QUIET`] after the last activity, or two when activity came during the first.
+///
+/// [`QUIET`]: cmux_tui_platform::malloc_quiet_trim::QUIET
+const SETTLE: Duration =
+    Duration::from_secs(2 * cmux_tui_platform::malloc_quiet_trim::QUIET.as_secs() + 1);
 /// Context switches allowed per process in its median window. Any periodic
 /// wake of 1 Hz or faster gives at least 12 in every window; a stray one-shot
 /// event (a late journal fsync, a deadline set during setup, one write below a
@@ -42,6 +46,10 @@ const MAX_CPU_PER_WINDOW: Duration = Duration::from_millis(50);
 /// a worker that ticks on its interval while nothing changed runs in every
 /// window.
 const MAINTENANCE_INTERVAL_MS: &str = "500";
+/// When these daemons start their index backfill (debug builds read it). It runs once, 30 s after a daemon's start, which
+/// is inside the windows, and arms a memory trim 5 s later. At 0 both end before the windows start. A backfill that
+/// goes on without work still runs in every window.
+const INDEX_BACKFILL_DELAY_MS: &str = "0";
 
 struct Daemon {
     child: Child,
@@ -101,6 +109,7 @@ impl Daemon {
             .env("CMUX_NEXT_CONFIG_FILE", &settings)
             .env("ACPMUX_SOCKET", &acpmux)
             .env("CMUX_TUI_TEST_JOURNAL_MAINTENANCE_INTERVAL_MS", MAINTENANCE_INTERVAL_MS)
+            .env("CMUX_TUI_TEST_INDEX_BACKFILL_DELAY_MS", INDEX_BACKFILL_DELAY_MS)
             // The settings file decides whether usage patterns are counted,
             // not the host's environment (a test turns it on through `env`).
             .env_remove("CMUX_USAGE_PATTERNS")
