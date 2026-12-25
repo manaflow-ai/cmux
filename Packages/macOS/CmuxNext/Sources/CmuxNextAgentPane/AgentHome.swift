@@ -210,6 +210,16 @@ public nonisolated struct AgentHome: Sendable, Equatable {
         privateFoldersRefusal(path, from: base) == nil
     }
 
+    /// The depth (1 for `/a`) of the first folder of `base` cmux may make: the base's parent, or
+    /// `cmux-next` when the base is a build's own `cmux-next/builds/<key>/agent-home`
+    /// (``BuildStatePaths/ownRoot``), which nothing else has made on a fresh home.
+    private static func firstMadeDepth(_ base: String) -> Int {
+        let parts = base.split(separator: "/")
+        let ownRoot = parts.count >= 4 && parts[parts.count - 3] == "builds"
+            && String(parts[parts.count - 4]) == BuildStatePaths.nextFolder
+        return parts.count - (ownRoot ? 3 : 1)
+    }
+
     /// ``makePrivateFolders(_:from:)``'s walk: nil when `path` is a private folder now, else the rule
     /// that broke and the component it broke at.
     static func privateFoldersRefusal(_ path: String, from base: String) -> String? {
@@ -217,7 +227,7 @@ public nonisolated struct AgentHome: Sendable, Equatable {
         guard path.hasPrefix(base + "/") else { return "\(path) is not inside base \(base)" }
         let parts = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
         guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { return "\(path) has an empty, . or .. component" }
-        let baseDepth = base.split(separator: "/").count
+        let firstMade = firstMadeDepth(base)
         var current = ""
         for (index, part) in parts.enumerated() {
             current += "/" + part
@@ -225,8 +235,8 @@ public nonisolated struct AgentHome: Sendable, Equatable {
             if lstat(current, &info) != 0 {
                 let missing = errno
                 guard missing == ENOENT else { return "\(current): lstat errno \(missing)" }
-                // Only the base's own folders and the workspace folder may be made here.
-                guard index + 1 >= baseDepth - 1 else { return "\(current) is missing, above the folders cmux makes" }
+                // Only cmux's own folders and the workspace folder may be made here.
+                guard index + 1 >= firstMade else { return "\(current) is missing, above the folders cmux makes" }
                 if mkdir(current, 0o700) != 0, errno != EEXIST { return "\(current): mkdir errno \(errno)" }
                 guard lstat(current, &info) == 0 else { return "\(current): lstat after mkdir errno \(errno)" }
             }
