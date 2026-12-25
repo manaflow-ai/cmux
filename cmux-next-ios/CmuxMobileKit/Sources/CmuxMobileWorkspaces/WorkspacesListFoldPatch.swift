@@ -81,7 +81,7 @@ enum WorkspacesListFoldPatch {
         var next = size
         for section in model.sections {
             for key in section.items {
-                switch key.utf8.first {
+                switch key.utf8.first ?? 0 {
                 case UInt8(ascii: "w"):
                     if place >= next {
                         breaks.append(key)
@@ -109,6 +109,11 @@ enum WorkspacesListModelProbe {
 
     static func note(_ model: WorkspacesListModel, by list: AnyObject) {
         if keeps { models[ObjectIdentifier(list)] = model }
+    }
+
+    /// A list that went: its memo's address may be the next list's.
+    static func forget(_ list: ObjectIdentifier) {
+        models[list] = nil
     }
 
     static func reset() {

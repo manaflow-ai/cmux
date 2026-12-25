@@ -28,11 +28,12 @@ import UIKit
     }
 
     /// The Workspaces list in a window, drawn by the Metal list, and the models it makes.
+    @MainActor
     final class Host {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         private var list: ObjectIdentifier?
 
-        @MainActor init(store: AppStore, creator: WorkspaceCreator) {
+        init(store: AppStore, creator: WorkspaceCreator) {
             let known = Set(WorkspacesListModelProbe.models.keys)
             let page = NavigationStack { WorkspacesList(store: store, creator: creator, open: { _ in }) }
             window.rootViewController = UIHostingController(rootView: page)
@@ -42,14 +43,16 @@ import UIKit
         }
 
         /// The last model this list made.
-        @MainActor var model: WorkspacesListModel? { list.flatMap { WorkspacesListModelProbe.models[$0] } }
+        var model: WorkspacesListModel? { list.flatMap { WorkspacesListModelProbe.models[$0] } }
 
-        @MainActor func close() {
+        func close() {
             window.isHidden = true
             window.rootViewController = nil
+            if let list { WorkspacesListModelProbe.forget(list) }
+            list = nil
         }
 
-        @MainActor static func settle() {
+        static func settle() {
             RunLoop.current.run(until: Date().addingTimeInterval(0.03))
         }
     }
