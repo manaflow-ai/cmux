@@ -230,6 +230,20 @@ enum Phase {
     Closed,
 }
 
+/// The v1 notifications skipped while an upgrade waits for its reply. A daemon that sends more and
+/// no reply is not answering the upgrade.
+const MAX_NOTIFICATIONS_BEFORE_UPGRADE: usize = 32;
+
+/// Whether `value` is a JSON-RPC notification by its form: `method` and perhaps `params`, and no
+/// `id`, `result` or `error`, nor any other member.
+fn is_notification(value: &Value) -> bool {
+    value.as_object().is_some_and(|members| {
+        members.get("jsonrpc").and_then(Value::as_str) == Some("2.0")
+            && members.get("method").is_some_and(Value::is_string)
+            && members.keys().all(|key| matches!(key.as_str(), "jsonrpc" | "method" | "params"))
+    })
+}
+
 /// A connection's protocol state. The transport owns all I/O.
 pub struct Client<T = Summary> {
     phase: Phase,
@@ -252,6 +266,8 @@ pub struct Client<T = Summary> {
     next_sid: u64,
     direct_v2: bool,
     upgrade_id: Option<Value>,
+    /// See [`Client::notifications_before_upgrade`].
+    notifications_before_upgrade: usize,
     skips: SkipCounters,
     chats: HashMap<String, chat::ChatSub>,
     blobs: VecDeque<chat::PendingBlob>,
@@ -308,6 +324,7 @@ where
             next_sid: 1,
             direct_v2: false,
             upgrade_id: None,
+            notifications_before_upgrade: 0,
             skips: SkipCounters::default(),
             chats: HashMap::new(),
             blobs: VecDeque::new(),
@@ -376,6 +393,7 @@ where
             let id = self.next_id;
             self.next_id += 1;
             self.upgrade_id = Some(Value::from(id));
+            self.notifications_before_upgrade = 0;
             let request = serde_json::json!({"jsonrpc":"2.0","id":id,"method":"_acpmux/v2","params":{"protocol":wire::PROTOCOL,"minProtocol":wire::MIN_PROTOCOL,"surfaces":self.surfaces}});
             self.send.push_back(format!("{request}\n").into_bytes());
         }
@@ -487,7 +505,68 @@ where
         !self.changes.is_empty()
     }
 
+    /// Takes `bytes` read from the daemon; returns how many were taken.
     pub fn received(&mut self, bytes: &[u8]) -> usize {
+        let mut skipped: usize = 0;
+        loop {
+            let rest = bytes.get(skipped..).unwrap_or_default();
+            match self.notification_before_upgrade(rest) {
+                Some(line) => skipped = skipped.saturating_add(line),
+                None => return skipped.saturating_add(self.received_past_notifications(rest)),
+            }
+        }
+    }
+
+    /// The bytes of `bytes` that end a v1 notification standing before the upgrade's reply. A
+    /// daemon serves a connection as v1 until it reads the upgrade, and one from before
+    /// 2026-12-25 tells every v1 connection that the model catalog changed (`catalog.changed`),
+    /// asked or not. An upgraded connection hears no v1 notification, so the caller misses nothing
+    /// it waits for. At most [`MAX_NOTIFICATIONS_BEFORE_UPGRADE`]; the next one is a wrong reply.
+    fn notification_before_upgrade(&mut self, bytes: &[u8]) -> Option<usize> {
+        if self.phase != Phase::Upgrade
+            || !self.changes.is_empty()
+            || self.notifications_before_upgrade >= MAX_NOTIFICATIONS_BEFORE_UPGRADE
+        {
+            return None;
+        }
+        let line = bytes.iter().position(|b| *b == b'\n')?.saturating_add(1);
+        let end = bytes.get(..line)?;
+        if self.line.len().saturating_add(line) > wire::MAX_FRAME_BYTES {
+            return None;
+        }
+        let whole = [self.line.as_slice(), end].concat();
+        if !is_notification(&serde_json::from_slice::<Value>(&whole).ok()?) {
+            return None;
+        }
+        self.line.clear();
+        self.notifications_before_upgrade = self.notifications_before_upgrade.saturating_add(1);
+        Some(line)
+    }
+
+    /// The notifications skipped while this connection waits for its upgrade's reply: the owner of
+    /// the transport bounds that wait from the first one.
+    pub fn notifications_before_upgrade(&self) -> usize {
+        self.notifications_before_upgrade
+    }
+
+    /// What a line that is no answer to the upgrade is, for its error: never its content.
+    fn reply_kind(&self, value: &Value) -> &'static str {
+        if is_notification(value) {
+            "too many notifications before it"
+        } else if !value.is_object() {
+            "not a JSON-RPC message"
+        } else if value.get("method").is_some() {
+            "a message with a method"
+        } else if value.get("id") != self.upgrade_id.as_ref() {
+            "an answer to another request"
+        } else if value.get("result").is_some() {
+            "a result without the upgrade"
+        } else {
+            "neither a result nor an error"
+        }
+    }
+
+    fn received_past_notifications(&mut self, bytes: &[u8]) -> usize {
         if matches!(self.phase, Phase::Fallback | Phase::Closed) || !self.changes.is_empty() {
             return 0;
         }
@@ -521,7 +600,7 @@ where
             let valid = value.get("id") == self.upgrade_id.as_ref()
                 && value.pointer("/result/upgrade").and_then(Value::as_bool) == Some(true);
             if !valid {
-                self.protocol_error("invalid upgrade reply");
+                self.protocol_error(&format!("invalid upgrade reply: {}", self.reply_kind(&value)));
                 return bytes.len();
             }
             // Decision 223: the reply names the surfaces granted; an older daemon's names none,
