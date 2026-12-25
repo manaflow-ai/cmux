@@ -96,12 +96,6 @@ jobs:
             name: base linux (2/4)
             minutes: 330
             only: cmux-next-tui
-          - job: linux
-            shard: "4/4"
-            key: linux-4of4
-            name: base linux (4/4)
-            minutes: 330
-            only: cmux-next-acpmux
     name: ${{ matrix.name }}
     needs: [coalesce]
     # The ref's serial lane moved here from the workflow: only the legs hold it, not the record job after them. One
@@ -331,9 +325,9 @@ jobs:
               { n++; b+=$4; if ($1>$2+60) {r++; rb+=$4}; if ($3>$2-600) {w++; wb+=$4} }
               END { printf "drill: target/%s: %d files %.1f GiB; read after unpacking %d (%.1f GiB); written by this leg %d (%.1f GiB)\n", d, n, b/2^30, r, rb/2^30, w, wb/2^30 }'
           done
-          du -sxh cmux-tui/target /opt/cargo 2>/dev/null || true
+          du -sxh cmux-tui/target /opt/cargo /home/runner/work/.cargo-home 2>/dev/null || true
           grep -cE '^ +Compiling ' "$RUNNER_TEMP/linux-first.log" | sed 's/^/drill: crates compiled in the first pass: /'
-          grep -E 'test result:|cmux-tui test target:|cargo-mem-jobs:|OOM-killed|Finished |cargo test took|Running .*(deps|unittests)' "$RUNNER_TEMP"/linux-*.log || true
+          grep -E '^drill |^drill:|memory peak|test result:|cmux-tui test target:|cargo-mem-jobs:|OOM-killed|Finished |cargo test took|Running .*(deps|unittests)' "$RUNNER_TEMP"/linux-*.log || true
       # The record job learns which legs passed from these markers, not from the REST jobs list: that read
       # shares the installation's hourly quota and answered HTTP 403 on all 4 tries in run 46206931100
       # (11-29 03:09-03:12Z), so the green 'base web-browser' tip went unrecorded. Artifacts ride the

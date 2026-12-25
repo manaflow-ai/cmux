@@ -94,6 +94,25 @@ if [[ "$fit" =~ ^[0-9]+$ ]] && ((fit < CARGO_BUILD_JOBS)); then
 fi
 unset CMUX_ZIG ZIG
 ../scripts/ci/cmux-tui-test-target.sh restore
+
+# Drill: cargo's own reason for each unit it finds stale, with this machine's CARGO_HOME and with the gate's.
+gate_home=/home/runner/work/.cargo-home
+drill_probe() {
+  local out="/tmp/drill-fp.$1" pid n=0
+  setsid env CARGO_BUILD_JOBS=1 CARGO_LOG=cargo::core::compiler::fingerprint=info \
+    cargo test "${cmux_next_gate_args[@]}" "${args[@]}" --locked --no-run >"$out" 2>&1 &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null && ((n < 600)) && ! grep -qE '^ +Compiling ' "$out"; do sleep 1; n=$((n + 1)); done
+  kill -TERM -- "-$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
+  echo "drill $1: CARGO_HOME=${CARGO_HOME:-unset}, stopped after $n s; units stale: $(grep -c 'fingerprint dirty for' "$out" || true), with no saved output: $(grep -c 'fingerprint error for' "$out" || true)"
+  grep -E 'dirty: [A-Z]' "$out" | sed -E 's/.* dirty: ([A-Za-z]+).*/\1/' | sort | uniq -c | sort -rn | sed "s/^/drill $1 reasons: /" || true
+  grep -A1 'fingerprint dirty for' "$out" | grep -v '^--' | cut -c1-420 | head -n 40 | sed "s/^/drill $1 first 20: /" || true
+  tail -n 3 "$out" | cut -c1-300 | sed "s/^/drill $1 end: /"
+}
+echo "drill: target after the restore: $(du -sm target | cut -f1) MiB"
+drill_probe before
+export CARGO_HOME="$gate_home"; mkdir -p "$CARGO_HOME"
+drill_probe after
 home="$(mktemp -d /tmp/acpmux-home.XXXXXX)"
 export ACPMUX_HOME="$home" ACPMUX_SOCKET=""
 log="$(mktemp /tmp/cmux-next-member-tests.XXXXXX.txt)"
@@ -102,6 +121,23 @@ start=$SECONDS
 status=1
 oom_kills() { awk '$1 == "oom_kill" { print $2; exit }' "${MEMBER_TESTS_VMSTAT:-/proc/vmstat}" 2>/dev/null || true; }
 oom_rerun_done=0
+mem_dir="${CARGO_GROUPS_CGROUP_ROOT:-/sys/fs/cgroup}$(awk -F: '$1 == "0" { print $3; exit }' "${CARGO_GROUPS_PROC_CGROUP:-/proc/self/cgroup}" 2>/dev/null || true)"
+mem_dir="${mem_dir%/}"; mem_peak=0
+mem_sample() {
+  local now
+  now="$(awk '$1 == "anon" || $1 == "shmem" { b += $2 } END { printf "%d", b / 1073741824 + 0.5 }' "$mem_dir/memory.stat" 2>/dev/null)" || return 0
+  if [[ "$now" =~ ^[0-9]+$ ]] && ((now > mem_peak)); then
+    mem_peak=$now
+    echo "cmux_next_ tests of $member: memory peak $now GiB so far, file cache not counted (CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS)"
+  fi
+}
+mem_watch=""
+if [[ -r "$mem_dir/memory.stat" ]]; then
+  mem_sample
+  (while sleep 5; do mem_sample; done) &
+  mem_watch=$!
+  trap 'kill "$mem_watch" 2>/dev/null || true' EXIT
+fi
 for attempt in 1 2 3; do
   oom_before=$(oom_kills)
   set +e
