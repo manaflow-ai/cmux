@@ -50,7 +50,7 @@ pub use fence::Fence;
 use fence::Writer;
 pub(crate) use process_end::spawn_error;
 #[cfg(unix)]
-use process_end::{KillGroupOnDrop, end_still_running, under_unreaped};
+use process_end::{KillGroupOnDrop, end_marked, end_still_running, under_unreaped};
 #[cfg(debug_assertions)]
 use process_end::{ack_fails_once, reader_stop_hold};
 
@@ -638,6 +638,10 @@ pub struct ChildAgent {
     /// That `codex app-server` started with the PreToolUse hook that holds each of its tools until
     /// the repository sync is done (`codex_repo_gate.rs`), read from the argv it started with.
     pub(crate) codex_repo_gated: bool,
+    /// What the programs of an agent that runs directly under this daemon are found by once they
+    /// left it (`AGENT_MARK`); none for a hosted one, whose host has its own.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    mark: Option<String>,
     hosted: Option<Hosted>,
     /// Its cmux MCP server lists every tool (`agent_tools::lists_all_tools`,
     /// decided at its session/new or load), for a fork through it.
@@ -700,6 +704,8 @@ struct Spawned {
     scratch: Option<tempfile::TempDir>,
     child: Option<Child>,
     pid: Option<u32>,
+    /// `ChildAgent::mark`.
+    mark: Option<String>,
     /// The exit event of `child`, opened while it is unreaped.
     exit: Option<leader_exit::LeaderExit>,
     stdin: Box<dyn tokio::io::AsyncWrite + Unpin + Send>,
@@ -767,6 +773,8 @@ impl Spawned {
         crate::cpu_class::start_at_normal(&mut cmd);
         // Never the daemon's OOM protection (`oom_rank.rs`).
         crate::oom_rank::agent_at_exec(&mut cmd);
+        let mark = uuid::Uuid::new_v4().simple().to_string();
+        cmd.env(crate::starter_session_marks::AGENT_MARK, &mark);
         let mut child = cmd.spawn().map_err(|e| spawn_error(&format!("spawn agent {name}"), e))?;
         // Not at a background class another process set on this daemon (`cpu_class.rs`, item 1):
         // the child is held and not reaped, so its pid is its own.
@@ -822,6 +830,7 @@ impl Spawned {
             scratch,
             child: Some(child),
             pid,
+            mark: Some(mark),
             exit,
             stdin: Box::new(stdin),
             stdout: Box::new(stdout),
@@ -849,6 +858,7 @@ impl Spawned {
             scratch: None,
             child: None,
             pid: None,
+            mark: None,
             exit: None,
             stdin: pipes.stdin,
             stdout: pipes.stdout,
@@ -972,6 +982,7 @@ impl ChildAgent {
             scratch,
             child,
             pid,
+            mark,
             exit,
             stdin,
             stdout,
@@ -1015,6 +1026,7 @@ impl ChildAgent {
             pid,
             translator: translator.clone(),
             codex_repo_gated: repo_gated && codex.is_some(),
+            mark,
             codex,
             hosted: None,
             all_tools: std::sync::atomic::AtomicBool::new(false),
@@ -1402,6 +1414,9 @@ impl ChildAgent {
                 }
                 let (agent, pid) = (agent_for_exit.generation, agent_for_exit.pid);
                 let _ = inbound.send(Inbound::Exited { agent, pid, code, host_seq: None }).await;
+                // It ended, by itself or not: so does what it put in the background.
+                #[cfg(unix)]
+                end_marked(&agent_for_exit.name, agent_for_exit.mark.as_deref()).await;
             });
         }
         Ok(agent)
@@ -1508,7 +1523,10 @@ impl ChildAgent {
             let _ = c.start_kill();
         }
         #[cfg(unix)]
-        end_still_running(under).await;
+        {
+            end_still_running(under).await;
+            end_marked(&self.name, self.mark.as_deref()).await;
+        }
     }
 
     /// Reconnect to the same host after the reader stopped, keeping every

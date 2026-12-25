@@ -1441,6 +1441,66 @@ async fn the_cli_shutdown_ends_a_harness_child_that_left_its_group() {
     assert!(gone, "a harness child that left its group outlived acpmux daemon shutdown");
 }
 
+/// A program an agent's shell put in the background has no parent left that leads to the agent.
+/// Closing the chat ends it, with an agent host or without one, and leaves the program of another
+/// chat running.
+#[tokio::test]
+async fn closing_a_chat_ends_what_its_agent_put_in_the_background() {
+    for (tag, hosts) in [("bgdirect", "0"), ("bghosted", "1")] {
+        let fake = json!({"argv": ["python3", FAKE]});
+        let (daemon, mut rpc) = proven_daemon(tag, fake, &[("ACPMUX_AGENT_HOSTS", hosts)]).await;
+        let mut chats = Vec::new();
+        for name in ["one", "two"] {
+            let session = new_session(&daemon).await;
+            let out = daemon.home.join(name);
+            let text = format!("leave-running: {}", out.display());
+            let prompt = json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]});
+            rpc.call("session/prompt", prompt).await;
+            let ids = std::fs::read_to_string(&out).unwrap();
+            let pid: i64 = ids.split_whitespace().next().unwrap().parse().unwrap();
+            assert!(alive(pid), "{tag}: the program of chat {name} never ran");
+            chats.push((session, pid));
+        }
+        let (closed, other) = (&chats[0], &chats[1]);
+        rpc.call("_acpmux/kill", json!({"sessionId": closed.0, "purge": false})).await;
+        let gone = gone_within(closed.1, Duration::from_secs(10));
+        let other_runs = alive(other.1);
+        rpc.call("_acpmux/kill", json!({"sessionId": other.0, "purge": false})).await;
+        let other_gone = gone_within(other.1, Duration::from_secs(10));
+        for (_, pid) in &chats {
+            // SAFETY: this test's agents started them; none outlives a failure.
+            unsafe { libc::kill(*pid as i32, libc::SIGKILL) };
+        }
+        assert!(gone, "{tag}: a closed chat's program ran on");
+        assert!(other_runs, "{tag}: closing one chat ended another chat's program");
+        assert!(other_gone, "{tag}: the second chat's program ran on");
+    }
+}
+
+/// The same for an agent that ends by itself, with no close asked.
+#[tokio::test]
+async fn an_agent_that_exits_takes_what_it_put_in_the_background_along() {
+    for (tag, hosts) in [("exdirect", "0"), ("exhosted", "1")] {
+        let fake = json!({"argv": ["python3", FAKE]});
+        let (daemon, mut rpc) = proven_daemon(tag, fake, &[("ACPMUX_AGENT_HOSTS", hosts)]).await;
+        let session = new_session(&daemon).await;
+        let out = daemon.home.join("left");
+        let text = format!("leave-running: {}", out.display());
+        let prompt = json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]});
+        rpc.call("session/prompt", prompt).await;
+        let ids = std::fs::read_to_string(&out).unwrap();
+        let ids: Vec<i64> = ids.split_whitespace().map(|id| id.parse().unwrap()).collect();
+        let (program, agent) = (ids[0], ids[1]);
+        assert!(alive(program) && alive(agent), "{tag}: the program never ran");
+        // SAFETY: this test's daemon started the agent.
+        unsafe { libc::kill(agent as i32, libc::SIGKILL) };
+        let gone = gone_within(program, Duration::from_secs(10));
+        // SAFETY: this test's agent started it; it does not outlive a failure.
+        unsafe { libc::kill(program as i32, libc::SIGKILL) };
+        assert!(gone, "{tag}: the program of an agent that exited ran on");
+    }
+}
+
 /// cx-qryd0 (hq-6d 2026-10-15): a plain `acpmux daemon shutdown` is a
 /// restart stop, as the `_acpmux/shutdown` RPC without endAgents: the hosted
 /// agent keeps running and the next daemon adopts it. (It ended every agent
