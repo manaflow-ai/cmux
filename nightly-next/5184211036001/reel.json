@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "build": "5184211036001",
+  "notes": "notes/5184211036001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88766,
+      "title": "CmuxNext tests: control limits count only the time the main thread was free",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88766/hv-8bfef825ad62-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89178,
+      "title": "cloud-ts: an answer, a setting and an unqueue arrive once on a new connection, tested",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89208,
+      "title": "build(rust): consolidate cmux-layout-reducer-ffi, cmux-agent-screen-detection, cmux-vm, and ssh-terminal integration test binaries from 31 to 4 (wave 53)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89170,
+      "title": "perf(macos): extend TLS JSONCoders across 25 modules, bound resource caches, and guard didSet invalidations (wave 17)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89185,
+      "title": "Production log reader: ask for the Cloud chat clock's pauses by name",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89186,
+      "title": "perf(acpmux): zero-clone event append, direct stream fan-out, and shared session_patch shapes",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89192,
+      "title": "bench(cmux-remote): what the mux bridge costs for short output lines and a key press",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89167,
+      "title": "RC Intel dry run publishes nothing (no_publish)",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89148,
+      "title": "cloud-ts: the clock set after a wake does not drop the wake's link",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89159,
+      "title": "A Cloud tunnel hub whose tunnel is stuck answers its clients and ends",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89184,
+      "title": "build(rust): fold 11 standalone acpmux tests into deny_tests and stand_in_tests (wave 52)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88850,
+      "title": "cloud-ts: a move the Cloud machine cannot answer is refused in plain words",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89141,
+      "title": "ci: the daemon crates step lists the SDK's tests/it folder (base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89121,
+      "title": "cmux-tui-core: the phone list's row digests are cut with checked access",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89050,
+      "title": "perf(swift): decouple AgentPane from Control/Palette and Diff/HomeEngine from Pages (wave 18)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89129,
+      "title": "cloud-api: the body-deadline test runs on a paused clock",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
