@@ -75,7 +75,7 @@ final class WorkspacesListBench: NSObject {
         }
     }
 
-    private let shell: ShellModel
+    let shell: ShellModel
     private var settings: Settings
     private let log = Logger(subsystem: "dev.cmux.mobile", category: "list-bench")
     private static var running: WorkspacesListBench?
@@ -153,6 +153,7 @@ final class WorkspacesListBench: NSObject {
             case "pin": await pin()
             case "insert-remove": await insertRemove()
             case "parts": await parts()
+            case "select": await select()
             case "drag":
                 // No drag to reorder on the iPhone list: rows move only as the Mac's order moves them.
                 mark("LISTBENCH-SKIP drag: the iPhone Workspaces list has no drag to reorder")
@@ -478,7 +479,7 @@ final class WorkspacesListBench: NSObject {
         }
     }
 
-    private func place(_ scroll: UIScrollView, fraction: CGFloat) {
+    func place(_ scroll: UIScrollView, fraction: CGFloat) {
         let inset = scroll.adjustedContentInset
         let top = -inset.top
         let bottom = max(top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
@@ -512,7 +513,7 @@ final class WorkspacesListBench: NSObject {
     private var openStart: CFTimeInterval?
     private var firstRowsAt: CFTimeInterval?
 
-    private func begin(_ phase: String) {
+    func begin(_ phase: String) {
         surface = currentSurface()
         _ = countingSurface()?.benchTakeCounters()
         _ = surface?.benchTakePresentedTimes()
@@ -525,7 +526,7 @@ final class WorkspacesListBench: NSObject {
         mark("LISTBENCH-PHASE \(phase) start \(String(format: "%.3f", CACurrentMediaTime()))")
     }
 
-    private func end(extra: [String: Double] = [:], ttff: Double? = nil) {
+    func end(extra: [String: Double] = [:], ttff: Double? = nil) {
         guard var ledger = current else { return }
         current = nil
         let surface = countingSurface()
@@ -559,7 +560,7 @@ final class WorkspacesListBench: NSObject {
         change(&current!.record)
     }
 
-    private func fail(_ phase: String, _ why: String) {
+    func fail(_ phase: String, _ why: String) {
         mark("LISTBENCH-ERROR \(phase): \(why)")
     }
 
@@ -617,7 +618,7 @@ final class WorkspacesListBench: NSObject {
     }
 
     /// The surface whose counters a phase reads: the one on screen, else (old list, not mounted yet) the probe's.
-    private func countingSurface() -> ListBenchSurface? {
+    func countingSurface() -> ListBenchSurface? {
         if let found = surface ?? currentSurface() { return found }
         guard settings.renderer == "old" else { return nil }
         let old: ListBenchSurface = OldWorkspacesBenchSurface.install()
@@ -629,7 +630,7 @@ final class WorkspacesListBench: NSObject {
         return ListBenchSurfaces.surface("workspaces", renderer: settings.renderer)
     }
 
-    private func waitForSurface() async -> ListBenchSurface? {
+    func waitForSurface() async -> ListBenchSurface? {
         for _ in 0..<50 {
             if let found = currentSurface(), found.benchScrollView?.window != nil {
                 surface = found
@@ -652,7 +653,7 @@ final class WorkspacesListBench: NSObject {
 
     /// A line for the runner: the log, stdout, and Documents/list-bench.log beside the results (a slot's app has
     /// no stdout the runner can read).
-    private func mark(_ text: String) {
+    func mark(_ text: String) {
         log.notice("\(text, privacy: .public)")
         print(text)
         Self.append(text + "\n", to: settings.out.deletingPathExtension().appendingPathExtension("log"))
