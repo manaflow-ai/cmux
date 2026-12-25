@@ -1052,7 +1052,7 @@ FLEET_GATES_MAX_LABELS = 200
 # signing. The dashboard writes a gate row for each plain label a runner carries beside its glaeda- spelling, and this
 # reader refuses the whole reading for a label it does not own, so it must take the whole vocabulary.
 PLAIN_GATE_LABEL = re.compile(
-    r"mac-(?:root-(?:std|light|xl)|gui-console|ios-sim|ios-internal-next|small"
+    r"mac-(?:root-(?:std|light|xl)|gui-console|gui-std|ios-sim|ios-internal-next|small"
     r"|nightly-only(?:-builder|-xl-builder)?|trusted(?:-nightly|-signing)?"
     r"|signing-(?:(?:root|side)-)?trusted-(?:std|light|xl))")
 
