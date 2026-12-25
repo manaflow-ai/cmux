@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51789790006",
+  "recorded_at": "2026-12-25T13:26:03Z",
+  "reason": "cmux-tui daa593ab8eb4 changes the image's cmux-tui (pinned 236ecaf039c7)",
+  "dry_run": false,
+  "cmux_tui": "daa593ab8eb44884d4daa5566ca7ee4a0fc5f3ab",
+  "fixes": [
+    {
+      "sha": "20cae42a32b8dffbf158b893ccc70bbe3ef17ae6",
+      "mergedAt": "2026-12-25T12:44:05Z",
+      "subject": "acpmux: say the three moved param types are strict on purpose, so the Cloud machine channel moves again (#88820)"
+    },
+    {
+      "sha": "607e9ef423116df12314ed1be535dd479fbb6a61",
+      "mergedAt": "2026-12-25T04:38:39-08:00",
+      "subject": "perf(cmux-terminal-prediction): SIMD/SWAR scanner, zero-alloc full-screen CSI, and reusable row/engine buffers (wave 9d) (#88872)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T13:26:03Z",
+    "snapshot_id": "sh-88f7beb467074b14afde02e723967ff3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51789790006): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "444ab14465c2cb975dbd153aeffbe07350dcbcbb",
+    "image": "cloud-native-auto-daa593ab-51789790006-1",
+    "revision": "ci-51789790006-1",
+    "at": "2026-12-25T13:26:03Z"
+  },
+  "rolled_back": false
+}
