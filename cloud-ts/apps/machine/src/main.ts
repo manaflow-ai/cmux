@@ -20,6 +20,7 @@ import { setControlIdentity } from "./identity.ts";
 import { modelDirect } from "./model-direct.ts";
 import { startModelProxy } from "./model-proxy.ts";
 import { resolveTermCwd } from "./term-cwd.ts";
+import { TypedOnce } from "./typed.ts";
 
 let bootT0 = Number(process.env.CLOUD_TS_BOOT_T0 ?? 0) || performance.timeOrigin;
 // Who this machine is: from the environment when the host starts one agent per machine, or
@@ -122,17 +123,23 @@ type TermEntry = {
   proc?: ReturnType<typeof Bun.spawn>;
   closing?: boolean;
   again?: TermOpen;
-  pendingInput?: Buffer[];
+  pendingInput?: Uint8Array[];
   pendingResize?: { cols: number; rows: number };
+  typed: TypedOnce;
 };
 const terms = new Map<string, TermEntry>();
 /** How long after a link comes up the terminals still running are named to the control plane (term.have). */
 const TERM_HAVE_MS = Number(process.env.CLOUD_TS_TERM_HAVE_MS ?? 30_000);
 /** A shell that outlives its hangup by this long is killed. */
 const TERM_KILL_MS = 3000;
+/** A viewer that numbers what it types hears how far this terminal has typed it. */
+function meetTyper(t: TermEntry, m: TermOpen) {
+  if (m.typed) send({ op: "term.typed", termId: m.termId, w: m.typed.w, at: t.typed.open(m.typed) });
+}
 function openTerm(m: TermOpen) {
-  const t: TermEntry = { pendingInput: [] };
+  const t: TermEntry = { pendingInput: [], typed: new TypedOnce() };
   terms.set(m.termId, t);
+  meetTyper(t, m);
   const candidates = [m.sessionId ? sessions.get(m.sessionId)?.cwd : undefined, m.sessionId ? index[m.sessionId]?.cwd : undefined, m.cwd];
   void resolveTermCwd(home, candidates).then((cwd) => {
     if (terms.get(m.termId) !== t) return;
@@ -402,6 +409,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
           harnesses: harnesses(),
           bootMs: Math.round(Date.now() - bootT0),
           takesOnce: true,
+          typesOnce: true,
         } satisfies FromMachine),
       );
       helloAt = performance.now();
@@ -709,13 +717,20 @@ async function handle(m: ToMachine) {
       // whose socket closed asks for its terminal again): one shell.
       const had = terms.get(m.termId);
       if (had?.closing) had.again = m;
+      else if (had) meetTyper(had, m);
       if (!had) openTerm(m);
       return;
     }
     case "term.input": {
       const t = terms.get(m.termId);
+      let d: Uint8Array = Buffer.from(m.data, "base64");
+      if (m.typed) {
+        const { type, at } = t && !t.closing ? t.typed.take(m.typed.w, m.typed.at, d) : { at: null };
+        send({ op: "term.typed", termId: m.termId, w: m.typed.w, at });
+        if (!type) return;
+        d = type;
+      }
       if (!t) return;
-      const d = Buffer.from(m.data, "base64");
       if (t.proc) t.proc.terminal?.write(d);
       else t.pendingInput?.push(d);
       return;

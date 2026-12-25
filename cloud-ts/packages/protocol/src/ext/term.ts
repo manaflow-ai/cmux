@@ -3,6 +3,8 @@
 // absolute offsets into the terminal's output, DATA frames toward the machine carry input, and
 // the viewer's ACK frames give the offset it has rendered.
 
+import type { TypedFrom } from "../index.ts";
+
 export const TERM_NS = "term";
 
 export type TermInfo = {
@@ -27,10 +29,12 @@ export type TermOpen = { termId?: string; cols?: number; rows?: number; cwd?: st
 /**
  * `attach`: start a viewer on `chan`. With `since` (the next offset the viewer expects) the
  * machine resumes exactly there when scrollback still holds it; otherwise it replays the
- * scrollback and sets `reset`. `create` opens the terminal first when it does not exist.
+ * scrollback and sets `reset`. `create` opens the terminal first when it does not exist. With `typed` the offsets of its
+ * input count (`TypedFrom`): the machine types each byte once and confirms with an ACK frame how far it has; `typed.at`
+ * of the answer is where it is. A machine that does not know this answers without it.
  */
-export type TermAttach = { termId: string; chan: number; since?: number; cols?: number; rows?: number; create?: TermOpen | boolean };
-export type TermAttached = { info: TermInfo; start: number; reset: boolean };
+export type TermAttach = { termId: string; chan: number; since?: number; cols?: number; rows?: number; create?: TermOpen | boolean; typed?: TypedFrom };
+export type TermAttached = { info: TermInfo; start: number; reset: boolean; typed?: { at: number | null } };
 
 /** From a client `wake: false`: a machine asleep is not woken for it, and has it when it links next. */
 export type TermResize = { termId: string; cols: number; rows: number; wake?: false };

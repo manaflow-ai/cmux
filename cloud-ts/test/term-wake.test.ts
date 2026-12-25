@@ -114,7 +114,8 @@ const b64 = (s: string) => Buffer.from(s).toString("base64");
 let terms = 0;
 
 /** A terminal open on a machine, its shell answering: what it printed, and what the plane sent the machine for it. */
-async function terminal(machineId: string, a: App = app) {
+/** `viewer`: the name its opener numbers under. */
+async function terminal(machineId: string, a: App = app, viewer?: string) {
   const termId = `tw-${++terms}`;
   const t = {
     termId,
@@ -136,7 +137,7 @@ async function terminal(machineId: string, a: App = app) {
       else if (m.op === "error") t.errors.push(m.message);
       else if (m.op === "term.typed") t.typed.push({ w: m.w, at: m.at });
     },
-  });
+  }, undefined, viewer ? { w: viewer, from: 0 } : undefined);
   t.type("echo ready-$((1+1))\n");
   await until(() => t.out.includes("ready-2"));
   return t;
@@ -522,7 +523,7 @@ async function asleep(id: string) {
 for (const numbered of [true, false])
   test(`typed while the machine sleeps ten minutes: ${numbered ? "numbered input is not typed after the wake" : "a client that numbers nothing gets it typed, as before"}`, async () => {
     const m = await machine();
-    const t = await terminal(m.id);
+    const t = await terminal(m.id, app, numbered ? "v" : undefined);
     const wake = await asleep(m.id);
     const from = sent.length;
     const resumes = driver.resumes;
@@ -551,7 +552,7 @@ test("input its viewer kept for 50 seconds already is too old after 20 more; wha
   // A machine each: one is not woken twice within ten seconds.
   for (const [age, arrives] of [[50_000, false], [0, true]] as const) {
     const m = await machine();
-    const t = await terminal(m.id);
+    const t = await terminal(m.id, app, "v1");
     const wake = await asleep(m.id);
     const from = sent.length;
     const resumes = driver.resumes;
