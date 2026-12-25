@@ -530,6 +530,83 @@ fn a_remote_devices_changed_rows_leave_out_an_incognito_workspace() {
     mux.shutdown();
 }
 
+/// After a batch that held an incognito workspace's row, a remote device still gets the rows of
+/// the workspaces it sees, on the same subscription.
+#[test]
+fn a_remote_device_gets_later_rows_after_an_incognito_workspaces_batch() {
+    let mux = test_mux();
+    let app = app(&mux);
+    create(&mux, &app, "first", false);
+    let mut phone = FollowingPhone::start(&mux, true);
+
+    let private = create(&mux, &app, "private-space", true);
+    settle(&mux, "private-marker");
+    let events = phone.line.events_until("private-marker");
+    assert!(
+        events.iter().all(|event| event["event"] != "sidebar-doc-changed"),
+        "rows of a change the phone may not see: {events:?}"
+    );
+    phone.take(&mux, &events);
+
+    for name in ["second", "third"] {
+        let normal = add_at_bottom(&mux, &app, name);
+        let marker = format!("{name}-marker");
+        settle(&mux, &marker);
+        let events = phone.line.events_until(&marker);
+        assert!(
+            events
+                .iter()
+                .map(Value::to_string)
+                .all(|event| { !event.contains(&private) && !event.contains("private-space") }),
+            "an incognito workspace reached the phone: {events:?}"
+        );
+        phone.take(&mux, &events);
+        assert_eq!(phone.document_rereads, 0, "the rows of {name} did not follow: {events:?}");
+        let (held, fresh) = phone.held_and_fresh_document(&mux);
+        assert!(fresh.to_string().contains(&normal), "no {name} in the phone's own read: {fresh}");
+        assert_eq!(held, fresh, "the phone misses the rows of {name}; its events: {events:?}");
+    }
+    mux.shutdown();
+}
+
+/// Rows read while an incognito workspace was open and sent after it closed still leave it out:
+/// its item's change and its item's removal.
+#[test]
+fn a_closed_incognito_workspaces_rows_are_left_out() {
+    let mux = test_mux();
+    let app = app(&mux);
+    let normal = create(&mux, &app, "normal-space", false);
+    let private = create(&mux, &app, "private-space", true);
+    let document = Line::subscribed(&mux, &[], false).resource(&mux, "sidebar.get");
+    let mut read = Mirror::new();
+    read.load(document["result"].to_string().as_bytes());
+    let items: Vec<Value> = read.confirmed().items_unordered().map(|item| json!(item)).collect();
+    let id_of = |workspace: &str| {
+        let item = items.iter().find(|item| item.to_string().contains(workspace));
+        let item = item.unwrap_or_else(|| panic!("no item of {workspace}: {document}"));
+        item["id"].as_str().unwrap().to_string()
+    };
+    let (kept, left_out) = (id_of(&normal), id_of(&private));
+    let closed = v2(&mux, &app, "workspace.close", json!({"workspace": private}), "close");
+    assert_eq!(closed["ok"], true, "{closed}");
+
+    let phone = Line::subscribed(&mux, &[], true);
+    let mut filter = crate::server::incognito_remote::EventFilter::start(&mux, phone.conn.0);
+    let upsert = |id: &str| {
+        let item = items.iter().find(|item| item["id"] == id).unwrap();
+        json!({"kind": "state_upsert", "resource": "sidebar_item", "id": id, "value": item})
+    };
+    let delete = |id: &str| json!({"kind": "state_delete", "resource": "sidebar_item", "id": id});
+    let mut batch = json!({"event": "sidebar-doc-changed", "previous_revision": "1",
+        "revision": "2", "changes": [upsert(&left_out), upsert(&kept), delete(&left_out)]});
+    assert!(!filter.hides_rows(&mux, phone.conn.0, &mut batch));
+    assert_eq!(batch["changes"], json!([upsert(&kept)]));
+    let mut hidden_only = json!({"event": "sidebar-doc-changed", "previous_revision": "2",
+        "revision": "3", "changes": [delete(&left_out)]});
+    assert!(filter.hides_rows(&mux, phone.conn.0, &mut hidden_only), "{hidden_only}");
+    mux.shutdown();
+}
+
 /// `list-personal {known}` answers `unchanged` for this registry's revision, and the whole reply
 /// for an older revision, another registry or no `known`.
 #[test]
