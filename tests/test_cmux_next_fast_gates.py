@@ -79,6 +79,7 @@ GATE_SCRIPTS = {
     "egress gate": "scripts/ci/egress_new_sites.py",
     "measure bash 3.2 arrays": "scripts/measure/tests/empty-array-bash32.test.py",
     "palette coverage": "scripts/ci/palette_coverage_gate.py",
+    "default render": "scripts/ci/default_render_guard.py",
     "verify-local": "scripts/ci/fast_gate_verify_local.py",
     "static capabilities": "tests/test_cmux_next_static_capability_runtime_only.py",
 }
