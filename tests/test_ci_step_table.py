@@ -26,6 +26,7 @@ import math
 import multiprocessing
 import os
 import platform
+import random
 import re
 import shutil
 import signal
@@ -59,6 +60,26 @@ import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketser
 ROOT = Path(__file__).resolve().parents[1]
 # pr-pipeline.yml linux job timeout: a ceiling, since ci/run bounds each step (PipelineTest).
 LINUX_JOB_CEILING_MINUTES = 4320
+
+
+def two_at_once(timeouts: list[int]) -> int:
+    """The longest a job's shared steps can take on two workers (a 2 vCPU runner), whatever their order. Two limits
+    hold, so the smaller one does: a step starts at the latest once the pairs before it ran at the longest timeout, and
+    run_job hands the next step to the first free worker, so the last step to end started when at most half of the
+    others was done. The pairs alone, as this was until 2026-12-25, are six times the linux job's shared steps: one
+    1800 s step made each pair of the 220 count for 30 minutes."""
+    longest = max(timeouts, default=0)
+    return min(-(-len(timeouts) // 2) * longest, -(-(sum(timeouts) + longest) // 2))
+
+
+def longest_run(steps: list) -> int:
+    """Setup, the tools a routed step needs, the shared steps two at once, then each `alone` step by itself. A `remote`
+    step runs beside all of them, on a thread of its own."""
+    own = two_at_once([s.timeout for s in steps if not s.alone and not s.remote])
+    own += sum(s.timeout for s in steps if s.alone)
+    return ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT + max([own] + [s.timeout for s in steps if s.remote])
+
+
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import gh_expressions  # noqa: E402
@@ -2904,11 +2925,7 @@ class PipelineTest(unittest.TestCase):
                 # A named step's first line exits 0 unless `ci/run step` named it, so a routed job spends no budget on it.
                 steps = [s for s in steps if not (s.klass == "named" and s.run.strip().splitlines()[0].startswith(
                     f'[ "${{CI_STEP_NAMED:-}}" = {s.name} ] || '))]
-                shared = [s for s in steps if not s.alone]
-                need = (ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT
-                        + -(-len(shared) // 2) * max((s.timeout for s in shared), default=0)
-                        + sum(s.timeout for s in steps if s.alone))
-                self.assertGreaterEqual(job["timeout-minutes"] * 60, need)
+                self.assertGreaterEqual(job["timeout-minutes"] * 60, longest_run(steps))
 
     def test_the_changed_paths_are_nul_separated(self) -> None:
         # Without -z git quotes a non-ASCII path, which then matches no step's inputs: green, nothing run.
@@ -3404,17 +3421,28 @@ class PipelineTest(unittest.TestCase):
             with self.subTest(script=script.name):
                 self.assertIn(f"./scripts/cmux-next/{script.name}", run)
 
-    def test_the_job_timeout_covers_setup_and_every_wave(self) -> None:
-        # Setup, the tools a routed step needs, then the linux steps two at once (a 2 vCPU runner), each wave as long as the longest step.
+    def test_two_at_once_is_never_longer_than_its_bound(self) -> None:
+        # run_job's pool, played out: the next step starts on whichever of the two workers is free first.
+        def play(order: list[int]) -> int:
+            workers = [0, 0]
+            for timeout in order:
+                workers[workers.index(min(workers))] += timeout
+            return max(workers)
+
+        rng = random.Random(1)
+        for _ in range(2000):
+            timeouts = [rng.choice((5, 60, 120, 300, 900, 1800)) for _ in range(rng.randint(1, 40))]
+            self.assertLessEqual(play(timeouts), two_at_once(timeouts), timeouts)
+        # Each of the two limits is reached: the longest step last, when both workers have just come free; and one pair.
+        self.assertEqual(play([300, 300, 900]), two_at_once([300, 300, 900]))
+        self.assertEqual(play([600, 1800]), two_at_once([600, 1800]))
+        self.assertEqual(two_at_once([]), 0)
+
+    def test_the_job_timeout_covers_setup_and_every_step(self) -> None:
         linux = [s for s in ci_steps.load().steps.values() if s.job == "linux"]
-        # An `alone` step is a wave of its own; a `remote` one runs beside every wave, on a thread of its own.
-        shared = [s for s in linux if not s.alone and not s.remote]
-        waves = (-(-len(shared) // 2) * max((s.timeout for s in shared), default=0)
-                 + sum(s.timeout for s in linux if s.alone))
         # A contended timeout runs again alone: the CONTENDED_RETRY_MAX longest shared steps, once more each.
-        waves += sum(sorted((s.timeout for s in shared), reverse=True)[:ci_steps.CONTENDED_RETRY_MAX])
-        need = ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT + max(
-            [waves] + [s.timeout for s in linux if s.remote])
+        shared = sorted((s.timeout for s in linux if not s.alone and not s.remote), reverse=True)
+        need = longest_run(linux) + sum(shared[:ci_steps.CONTENDED_RETRY_MAX])
         wf = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
         # A fixed ceiling every concurrent pull request shares (no per-step bump to conflict on); this fails only
         # once the table outgrows it.
