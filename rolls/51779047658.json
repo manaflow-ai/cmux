@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51779047658",
+  "recorded_at": "2026-12-25T12:10:18Z",
+  "reason": "cmux-tui 8337203d8c49 changes the image's cmux-tui (pinned d3aac8ac699b)",
+  "dry_run": false,
+  "cmux_tui": "8337203d8c49d6487c3599f996460c3c516ef154",
+  "fixes": [
+    {
+      "sha": "8337203d8c49d6487c3599f996460c3c516ef154",
+      "mergedAt": "2026-12-25T11:13:12Z",
+      "subject": "test: set the older daemon's name revision in the lost fold journal test (#88905)"
+    },
+    {
+      "sha": "c54d184bafa2d565c61aa85ffab8d726b03ddbc5",
+      "mergedAt": "2026-12-25T11:12:57Z",
+      "subject": "fix(computer-use): revoking every session frees the windows they held (#88893)"
+    },
+    {
+      "sha": "d1df534611b5ac9c63cdf1182e6485af01f618f0",
+      "mergedAt": "2026-12-25T11:07:13Z",
+      "subject": "perf(cmux-live-sync): zero-alloc ignored/walk, reusable hash_buf, single-stat rescan/refresh, zero-copy write_frame (#88898)"
+    },
+    {
+      "sha": "cd88bea8e56fc830e6fcdf5664335382ca4ab983",
+      "mergedAt": "2026-12-25T11:05:00Z",
+      "subject": "perf(cmux-team-messaging): indexed VoteBoard, O(log V) unlink, PreparedQuery/token_overlap fast paths, O(B log B) restore (#88889)"
+    },
+    {
+      "sha": "712c891a0c3680a9a205b8e93e32765fc04c5bb9",
+      "mergedAt": "2026-12-25T10:55:28Z",
+      "subject": "acpmux: remote chats on Linux start again (#88864)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T12:10:18Z",
+    "snapshot_id": "sh-64cf94be96044defb5b383c1e013ac56",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51779047658): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "42461aa4a715f2f9b69e8c0da51cc81bc7dff1b0",
+    "image": "cloud-native-auto-8337203d-51779047658-1",
+    "revision": "ci-51779047658-1",
+    "at": "2026-12-25T12:10:18Z"
+  },
+  "rolled_back": false
+}
