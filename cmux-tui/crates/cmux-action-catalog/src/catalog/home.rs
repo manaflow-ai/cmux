@@ -376,6 +376,35 @@ pub static ACTIONS: &[Action] = &[
         is_person_only: true,
         ..Action::DEFAULT
     },
+    // The two rows of the avatar menu in a Chief's settings. A file panel and the picture editor are the person's.
+    Action {
+        id: "home.chooseChiefPicture",
+        group: GROUP,
+        title: t("HomeActions", "action.home.chooseChiefPicture", "Choose Chief Picture…"),
+        keywords: &["home", "chief", "picture", "avatar", "photo", "image", "choose"],
+        category: "window",
+        symbol: "photo",
+        surfaces: PALETTE | KEYBOARD,
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("noTargetSurface"), ..SurfacePlan::DEFAULT },
+        cli_name: "action home-choose-chief-picture",
+        arguments: &[args::LOCAL_CHIEF],
+        is_person_only: true,
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "home.useDefaultChiefPicture",
+        group: GROUP,
+        title: t("HomeActions", "action.home.useDefaultChiefPicture", "Use Default Chief Picture"),
+        keywords: &["home", "chief", "picture", "avatar", "photo", "image", "default", "reset"],
+        category: "window",
+        symbol: "arrow.uturn.backward",
+        surfaces: PALETTE | KEYBOARD,
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("noTargetSurface"), ..SurfacePlan::DEFAULT },
+        cli_name: "action home-use-default-chief-picture",
+        arguments: &[args::LOCAL_CHIEF],
+        is_person_only: true,
+        ..Action::DEFAULT
+    },
     Action {
         id: "home.adoptChief",
         group: GROUP,
