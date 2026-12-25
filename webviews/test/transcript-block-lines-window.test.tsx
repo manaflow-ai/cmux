@@ -28,10 +28,28 @@ const LINE_SELECTOR = ".cv-line, .cv-code-plain__line";
 let dom: JSDOM;
 let root: Root;
 let restore: () => Promise<void>;
+let flushFrames: () => void;
 
 beforeEach(() => {
   dom = new JSDOM("<!doctype html><div id=root></div>", { url: "cmux-page://cmux.agent/", pretendToBeVisual: true });
   const window = dom.window;
+  let nextFrameId = 1;
+  const queued = new Map<number, FrameRequestCallback>();
+  const raf = (cb: FrameRequestCallback) => {
+    const id = nextFrameId++;
+    queued.set(id, cb);
+    return id;
+  };
+  const caf = (id: number) => {
+    queued.delete(id);
+  };
+  Object.defineProperty(window, "requestAnimationFrame", { configurable: true, value: raf });
+  Object.defineProperty(window, "cancelAnimationFrame", { configurable: true, value: caf });
+  flushFrames = () => {
+    const batch = [...queued.values()];
+    queued.clear();
+    for (const cb of batch) cb(16);
+  };
   const scope = globalThis as Record<string, unknown>;
   const keys = ["window", "document", "navigator", "HTMLElement", "Node", "getSelection", "IS_REACT_ACT_ENVIRONMENT"];
   const saved = keys.map((key) => [key, key in scope, scope[key]] as const);
@@ -46,7 +64,10 @@ beforeEach(() => {
   });
   installLayout(window);
   root = createRoot(window.document.getElementById("root")!);
-  restore = () => teardownDom(saved, { window });
+  restore = () => {
+    queued.clear();
+    return teardownDom(saved, { window });
+  };
 });
 
 afterEach(async () => {
@@ -121,6 +142,7 @@ function scrollTo(y: number) {
   act(() => {
     box().scrollTop = y;
     box().dispatchEvent(new window.Event("scroll"));
+    flushFrames();
   });
 }
 

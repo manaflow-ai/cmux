@@ -289,6 +289,8 @@ PLATFORM_MSGS = frozenset({
     "environment encryption configuration is invalid; secrets are refused",
     "environment.activity.failed",
     "error",
+    # One line per request the Worker answers (cmux-platform RequestLog.ts): its method, route shape and status.
+    "http.request",
     "extensions.crawl",
     "extensions.link_deferred",
     "grant check",
@@ -1125,6 +1127,13 @@ def edge_dns_guest(g):
     return out
 
 
+# cloud.idle.kept's `rule` (whose idle window the machine has), `made` (what made it) and the owner window's bands.
+IDLE_KEPT_RULE = frozenset("never never_no_backstop owner_window deployment".split())
+IDLE_KEPT_MADE = frozenset(
+    "platform fleet standby unclaimed_spare claimed_spare workflow lane agent person app fork cloud_v2 unsaid".split())
+WINDOW_BANDS = ((900, "lt15m"), (3_601, "le1h"), (86_401, "le24h"))
+
+
 def idle_kept(j):
     """cloud.idle.kept's typed projection: why, a timer_only flag for `workload`, the daemon version and a running
     band. The line's team and machine are ids and its process, port and timer names are the guest's own words: only
@@ -1159,6 +1168,12 @@ def idle_kept(j):
         a = j.get("active_s")
         if isinstance(a, int) and not isinstance(a, bool) and a >= 0:
             out["active"] = next((band for limit, band in ACTIVE_BANDS if a < limit), "ge1h")
+    for k, words in (("rule", IDLE_KEPT_RULE), ("made", IDLE_KEPT_MADE)):
+        if k in j:
+            out[k] = j[k] if isinstance(j[k], str) and j[k] in words else "other"
+    w = j.get("window_s")
+    if isinstance(w, int) and not isinstance(w, bool) and w > 0:
+        out["window"] = next((band for limit, band in WINDOW_BANDS if w < limit), "gt24h")
     d = j.get("daemon")
     if isinstance(d, str) and DAEMON_VERSION.match(d):
         out["daemon"] = base.tag(d) if base.ID_LIKE.search(d) else d
@@ -1659,6 +1674,29 @@ def cv2_event(j):
     return out
 
 
+# RequestLog.ts routeOf: the platform's own route words, any other segment ":", and "…" past its last kept segment.
+HTTP_ROUTE = re.compile(r"/|(?:/(?:[a-z0-9_.-]{1,48}|:|…)){1,13}")
+
+
+def http_request(j):
+    """http.request's typed projection: the method, status and route shape of a refused or failed request (400 and up),
+    and only `ok` for any other, so an hour's rows stay few while the total still counts every request. `ms` differs on
+    every line and would split the counts; a route off the platform's shape, or one with an id in it, reads "other"."""
+    out = {"msg": "http.request"}
+    status = j.get("status")
+    if isinstance(status, bool) or not isinstance(status, int) or not 100 <= status <= 599:
+        return {**out, "refused": "unknown"}
+    if status < 400:
+        return {**out, "refused": "no"}
+    route, method = j.get("route"), j.get("method")
+    ok = isinstance(route, str) and HTTP_ROUTE.fullmatch(route) and not any(base.ID_LIKE.search(seg) for seg in route.split("/"))
+    out.update(refused="yes", http=str(status), method=method if method in base.METHODS else "OTHER",
+               route=route if ok else "other")
+    if j.get("threw") is True:
+        out["threw"] = True
+    return out
+
+
 def public_log(j):
     """(fields, why): fields only for an allowlisted platform msg or cmux-vm event, else None and the drop reason."""
     if any(k in j for k in base.TENANT_KEYS):
@@ -1680,6 +1718,8 @@ def public_log(j):
         return None, "unlisted"
     if msg == "cloud.idle.kept":
         return idle_kept(j), None
+    if msg == "http.request":
+        return http_request(j), None
     if msg.startswith("cloud.work_machine."):
         return work_machine(j), None
     if msg == "machine.reap_stranded":
