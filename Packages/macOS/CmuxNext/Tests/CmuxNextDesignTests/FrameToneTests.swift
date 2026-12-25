@@ -33,6 +33,9 @@ struct FrameToneTests {
                            "--manifest-path", root.appendingPathComponent("cmux-tui/Cargo.toml").path,
                            "-p", "cmux-config", "--lib", "frame_tone::tests::writes_the_swift_fixture"]
         cargo.environment = environment
+        // rustup reads the pinned toolchain (`cmux-tui/rust-toolchain.toml`) from the working directory, not from the
+        // manifest's: a Mac with no default toolchain has no cargo anywhere else.
+        cargo.currentDirectoryURL = root.appendingPathComponent("cmux-tui", isDirectory: true)
         cargo.standardOutput = FileHandle.nullDevice
         let errors = Pipe()
         cargo.standardError = errors
