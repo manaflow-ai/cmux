@@ -30,7 +30,6 @@ _DEBUG_CMUX_TUI_TARGET_STEPS = (
     "cmux-rd-link-net",
     "cmux-startup-timings-unit",
     "cmux-view-rows-unit",
-    "session-move-tests",
     "wire-lockstep",
     "wire-lockstep-peers",
     "wire-manifest-current",
@@ -89,6 +88,22 @@ class RustStepsWarmCacheTests(unittest.TestCase):
                 self.assertIn("scripts/ci/cmux-tui-test-target.sh", body)
                 self.assertIn("restore", body)
                 self.assertIn("scripts/ci/cmux-tui-test-target.sh", step.inputs)
+
+    def test_session_move_restores_the_build_its_own_workflow_saves(self) -> None:
+        step = self.table.steps["session-move-tests"]
+        body = _strip_comments(step.run)
+        workflow = (ROOT / ".github/workflows/session-move-tests.yml").read_text(encoding="utf-8")
+        action = (ROOT / ".github/actions/cargo-build-r2/action.yml").read_text(encoding="utf-8")
+        self.assertEqual(workflow.count("name: cmux-tui-session-move\n"), 2)  # restore and save
+        # The action's key, NAME-cargo-v1-CHECKOUT-, made the same way here.
+        checkout = """checkout="$(printf '%s\\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)\""""
+        self.assertIn(checkout, action)
+        self.assertIn('prefix="$NAME-cargo-v1-$checkout-"', action)
+        self.assertIn(checkout, body)
+        self.assertIn('prefix="cmux-tui-session-move-cargo-v1-$checkout-"', body)
+        self.assertIn('r2-cache.sh" restore "$target"', body)
+        for path in ("scripts/ci/r2-cache.sh", ".github/actions/cargo-build-r2/action.yml"):
+            self.assertIn(path, step.inputs)
 
 
 if __name__ == "__main__":
