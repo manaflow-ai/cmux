@@ -1105,6 +1105,10 @@
       "method:_acpmux/fleet_hold",
       "method:_acpmux/session_hold"
     ],
+    "feature:sessionInCloud": [
+      "param:_acpmux/pause#inCloud",
+      "param:_acpmux/wake#fromCloud"
+    ],
     "feature:sessionPause": [
       "method:_acpmux/pause",
       "method:_acpmux/wake"
