@@ -2926,7 +2926,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 // the driver's rules: params, deadlines, tab place, frame tree (cmux-browser-rules)
                 "CCmuxAppFFI",
-                "CmuxNextBrowser",
+                "CmuxNextBrowserCore",
                 "CmuxNextCompat",
                 "CmuxNextWakeups",
             ],
@@ -2944,8 +2944,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextBrowserHost",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextBrowser",
                 "CmuxNextBrowserAutomation",
+                "CmuxNextBrowserCore",
                 "CmuxNextCompat",
                 "CmuxNextWakeups",
             ],
@@ -2954,8 +2954,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .testTarget(
             name: "CmuxNextBrowserHostTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextBrowser",
                 "CmuxNextBrowserAutomation",
+                "CmuxNextBrowserCore",
                 "CmuxNextBrowserHost",
                 "CmuxNextTestSupport",
                 "CmuxNextWakeups",
