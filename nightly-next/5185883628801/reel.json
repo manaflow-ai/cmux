@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "build": "5185883628801",
+  "notes": "notes/5185883628801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89177,
+      "title": "Sign-in callback tabs keep their own configuration",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89252,
+      "title": "The Cloud bridge sends to a moved chat by the id it had on this computer",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89279,
+      "title": "prod log reader: pause and wake loops per hour, and who heard each pause",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89289,
+      "title": "cmux-cloud-api: a call Cloud v3 does not serve says so when a build asks for v3",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88958,
+      "title": "TokenMemo: a density change after a scoped read is seen",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88958/hv-f172a41d3249-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89273,
+      "title": "ci: the unix-only-on-Windows check fails only on uses the change adds",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89251,
+      "title": "Display suites that did not run are named and counted, never shown as passed",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89220,
+      "title": "fix(cmux-tui): a refused command says the session is at its connection limit",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89272,
+      "title": "ci: the Swift test target check fails only on targets the change adds",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89156,
+      "title": "tests: the New Tab hold tests report for the page alone",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89285,
+      "title": "perf(cmux-theme-pack): cache canonical asset roots, zero-clone guarded/theme_text/asset, O(N+E) look edits, and single-pass generation/store",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89271,
+      "title": "perf(webviews): wave 40 cached blockWrap/chatDetailChoice storage, stackEdge/backdropLayer/gutterSelect batching, and LRU caches",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89271/hv-bcf543b31878-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89114,
+      "title": "Window tests: a check finds a test window that is released twice",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88976,
+      "title": "Popup and capture tests say \"no screen\" on a Mac without one",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88925,
+      "title": "acpmux: ForkView forwards every store method",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88925/hv-68eab81c8a3d-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89262,
+      "title": "perf(swift): accelerate NativeNewTab ranking, agent rows, and pre-folded index (wave 14a)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89286,
+      "title": "perf(webviews): incremental O(1) sessionSummary/transcriptPullRequests folds and zero-regex link scanner (Wave 14B)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
