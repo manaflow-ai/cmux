@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { baseStepPlan } from "../scripts/cmux-vm-image/bake";
 import {
   CHAT_ADAPTER_PINS_PATH,
@@ -101,7 +102,7 @@ describe("the chat adapters in the cmux VM image", () => {
   });
 
   test("the versions are cloud-ts's exact pins, Claude first, and no package code runs", () => {
-    const lock = JSON.parse(readFileSync(path.join(import.meta.dir, "../..", CHAT_ADAPTER_PINS_PATH), "utf8")) as { adapters: Record<string, string> };
+    const lock = JSON.parse(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../..", CHAT_ADAPTER_PINS_PATH), "utf8")) as { adapters: Record<string, string> };
     expect(chatAdapters().map((a) => a.pkg).sort()).toEqual(Object.entries(lock.adapters).map(([n, v]) => `${n}@${v}`).sort());
     expect(chatAdapters().map((a) => a.agent)).toEqual(["claude", "codex"]);
     for (const a of chatAdapters()) expect(chatAdapterInstallCommand(a)).toContain("--ignore-scripts");
