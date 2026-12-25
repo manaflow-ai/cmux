@@ -29,6 +29,7 @@ import "monaco-editor/features/longLinesHelper/register.js";
 import "monaco-editor/features/middleScroll/register.js";
 import "monaco-editor/features/multicursor/register.js";
 import "monaco-editor/features/placeholderText/register.js";
+import "monaco-editor/features/quickCommand/register.js";
 import "monaco-editor/features/readOnlyMessage/register.js";
 import "monaco-editor/features/sectionHeaders/register.js";
 import "monaco-editor/features/smartSelect/register.js";

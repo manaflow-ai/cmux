@@ -8,7 +8,7 @@ import { expect, test } from "bun:test";
 import * as esbuild from "esbuild";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { EXT_LANG } from "../src/pages/files/MonacoFilePane";
+import { EXT_LANG } from "../src/pages/files/monacoLanguageMap";
 
 const webviewsRoot = path.resolve(import.meta.dir, "..");
 const monacoDefsDir = path.join(webviewsRoot, "node_modules/monaco-editor/esm/vs/languages/definitions");
@@ -78,7 +78,6 @@ test("standalone Editor feature set retains every action registered by register.
         `import * as m from "monaco-editor/editor/editor.api.js";`,
         `import "./src/pages/editor/monacoSingleFileFeatures";`,
         `import "monaco-editor/features/format/register.js";`,
-        `import "monaco-editor/features/quickCommand/register.js";`,
         `import "monaco-editor/features/quickHelp/register.js";`,
         `import "monaco-editor/features/snippet/register.js";`,
         `import "monaco-editor/editor/contrib/suggest/browser/suggestController.js";`,
