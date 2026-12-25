@@ -334,7 +334,7 @@ import Testing
                 "expected details to overflow and scroll (doc=\(document.frame.height), clip=\(scrollView.contentView.bounds.height))")
         let scrollScreen = f.panel.convertToScreen(scrollView.convert(scrollView.bounds, to: nil))
         let topPoint = CGPoint(x: scrollScreen.midX, y: scrollScreen.maxY - 8)
-        let cgEvent = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -40, wheel2: 0, wheel3: 0))
+        let cgEvent = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -40, wheel2: 0, wheel3: 0)?.withoutHeldKeys())
         let wheel = try #require(NSEvent(cgEvent: cgEvent))
         #expect(f.panel.scrollCard(with: wheel, at: topPoint))
         #expect(scrollView.contentView.bounds.origin.y > 0, "details scroll view did not scroll on wheel input")

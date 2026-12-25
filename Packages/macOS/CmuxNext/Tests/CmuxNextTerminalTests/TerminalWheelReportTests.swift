@@ -68,7 +68,7 @@ import Testing
         /// One scroll as AppKit delivers it.
         @MainActor func scroll(dx: Int32 = 0, dy: Int32, units: CGScrollEventUnit, phase: CGScrollPhase? = nil,
                                momentum: CGMomentumScrollPhase = .none) {
-            let cg = CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!
+            let cg = CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!.withoutHeldKeys()
             if units == .pixel { cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1) }
             if let phase { cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue)) }
             cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))

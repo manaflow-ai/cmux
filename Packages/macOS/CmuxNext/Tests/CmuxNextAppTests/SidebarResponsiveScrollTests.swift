@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import CoreGraphics
 import Testing
 
@@ -11,7 +12,7 @@ import Testing
 @MainActor
 struct SidebarResponsiveScrollTests {
     private func event(dx: Int32, dy: Int32, phase: CGScrollPhase) -> NSEvent {
-        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!
+        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!.withoutHeldKeys()
         cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
         return NSEvent(cgEvent: cg)!

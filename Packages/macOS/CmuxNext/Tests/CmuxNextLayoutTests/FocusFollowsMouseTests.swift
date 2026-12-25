@@ -51,7 +51,7 @@ struct FocusFollowsMouseTests {
         @discardableResult
         func scroll(at point: CGPoint, dy: Int32 = -12, phase: CGScrollPhase? = nil, momentum: CGMomentumScrollPhase = .none,
                     units: CGScrollEventUnit = .pixel) -> Bool {
-            let cg = CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: dy, wheel2: 0, wheel3: 0)!
+            let cg = CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: dy, wheel2: 0, wheel3: 0)!.withoutHeldKeys()
             if let phase { cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue)) }
             cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
             let event = NSEvent(cgEvent: cg)!

@@ -60,7 +60,7 @@ struct LayoutScrollModifierTests {
     /// A synthesized scroll event (no window: the test says where it came from).
     static func event(dx: Int32 = 0, dy: Int32 = 0, phase: CGScrollPhase? = nil, momentum: CGMomentumScrollPhase = .none,
                       units: CGScrollEventUnit = .pixel, command: Bool = false) -> NSEvent {
-        let cg = CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!
+        let cg = CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!.withoutHeldKeys()
         if units == .pixel { cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1) }
         if let phase { cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue)) }
         cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
@@ -328,7 +328,7 @@ struct LayoutScrollModifierTests {
         let frame = try #require(root.frame(of: "a"))
         let point = root.convert(CGPoint(x: frame.midX, y: frame.midY), to: nil)
         func scroll(_ phase: CGScrollPhase, dx: Int32, command: Bool) -> Bool {
-            let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: dx, wheel3: 0)!
+            let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: dx, wheel3: 0)!.withoutHeldKeys()
             cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
             cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
             if command { cg.flags = .maskCommand }
@@ -542,7 +542,7 @@ struct LayoutScrollModifierTests {
         defer { w.window.closeAfterTest() }
         let gap = try w.rowGap()
         func event(_ phase: CGScrollPhase, dy: Int32 = 0, command: Bool = false) -> NSEvent {
-            let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: 0, wheel3: 0)!
+            let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: 0, wheel3: 0)!.withoutHeldKeys()
             cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
             cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
             if command { cg.flags = .maskCommand }

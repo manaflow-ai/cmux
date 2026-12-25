@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextFocusUI
+import CmuxNextTestSupport
 import Testing
 
 /// ``InputDispatchContext``: nested dispatches (a synthetic event sent from inside another dispatch, as
@@ -16,7 +17,7 @@ struct InputDispatchContextTests {
     /// One scroll event of a gesture (`phase`) or of its momentum, as AppKit gives it to `sendEvent`.
     private static func scroll(phase: CGScrollPhase? = nil, momentum: CGMomentumScrollPhase = .none) throws -> NSEvent {
         _ = NSApplication.shared
-        let cg = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -12, wheel2: 0, wheel3: 0))
+        let cg = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -12, wheel2: 0, wheel3: 0)?.withoutHeldKeys())
         if let phase { cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue)) }
         cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
         return try #require(NSEvent(cgEvent: cg))

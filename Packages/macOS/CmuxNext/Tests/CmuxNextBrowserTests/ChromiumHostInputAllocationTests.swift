@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextBrowser
 import CmuxNextCompat
+import CmuxNextTestSupport
 import Darwin
 import Foundation
 import Testing
@@ -90,7 +91,7 @@ struct ChromiumHostInputAllocationTests {
     private static func wheels() throws -> [NSEvent] {
         var events: [NSEvent] = []
         for _ in 0..<Self.events {
-            let scroll = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -3, wheel2: 1, wheel3: 0)
+            let scroll = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -3, wheel2: 1, wheel3: 0)?.withoutHeldKeys()
             events.append(try #require(scroll.flatMap { NSEvent(cgEvent: $0) }))
         }
         return events

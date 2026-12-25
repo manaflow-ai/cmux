@@ -30,7 +30,7 @@ struct SyntheticInputSendTests {
     /// A wheel notch as the verbs make it: a `CGEvent` at `base` of `window`, on screen.
     private static func wheel(at base: NSPoint, in window: NSWindow) throws -> NSEvent {
         let screen = window.convertPoint(toScreen: base)
-        let cg = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: -3, wheel2: 0, wheel3: 0))
+        let cg = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: -3, wheel2: 0, wheel3: 0)?.withoutHeldKeys())
         cg.location = CGPoint(x: screen.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - screen.y)
         cg.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
         cg.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.windowNumber))
