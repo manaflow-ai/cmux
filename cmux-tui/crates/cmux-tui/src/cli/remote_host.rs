@@ -259,9 +259,15 @@ pub(super) fn daemon_value(global: &GlobalArgs, request: &Value) -> Result<Value
         })?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(25)));
     let mut reader = BufReader::new(stream);
-    writeln!(reader.get_mut(), "{request}")
-        .and_then(|()| reader.get_mut().flush())
-        .map_err(|error| failure("transport.failed", format!("{error}")))?;
+    writeln!(reader.get_mut(), "{request}").and_then(|()| reader.get_mut().flush()).map_err(
+        |error| {
+            if super::wire::refused_at_connect(&mut reader, &error) {
+                failure("session.busy", super::resolve::REFUSED.into())
+            } else {
+                failure("transport.failed", format!("{error}"))
+            }
+        },
+    )?;
     let mut line = String::new();
     loop {
         line.clear();
@@ -273,6 +279,9 @@ pub(super) fn daemon_value(global: &GlobalArgs, request: &Value) -> Result<Value
             Err(error) => return Err(failure("transport.failed", format!("{error}"))),
         }
         let Ok(response) = serde_json::from_str::<Value>(&line) else { continue };
+        if super::resolve::is_refusal(&response) {
+            return Err(failure("session.busy", super::resolve::REFUSED.into()));
+        }
         if response.get("event").is_some() || response.get("id") != request.get("id") {
             continue;
         }

@@ -27,6 +27,25 @@ struct AgentHomeUnmadeWhyTests {
         #expect(agentHome.ensure("home") == made)
     }
 
+    /// A DEV build and a launch under a state root keep their agent-home in `cmux-next/builds/<key>`
+    /// (`BuildStatePaths.ownRoot`). On a fresh home nothing has made `builds` yet, and the first
+    /// message was refused with "That folder no longer exists".
+    @Test func aFreshBuildWithItsOwnStateMakesTheFolder() throws {
+        let home = try Self.walkHome()
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let agentHome = AgentHome(base: home + "/Library/Application Support/cmux-next/builds/some.build/agent-home")
+        #expect(try agentHome.made("home").get() == agentHome.base + "/home")
+    }
+
+    /// Only cmux's own folders are made: `builds/<key>` of anything else is still named and refused.
+    @Test func aBuildsFolderOutsideCmuxNextIsNotMade() throws {
+        let home = try Self.walkHome()
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let agentHome = AgentHome(base: home + "/Library/Gone/builds/some.build/agent-home")
+        guard case .failure(let unmade) = agentHome.made("home") else { Issue.record("made a folder above the base"); return }
+        #expect(unmade.why == home + "/Library/Gone is missing, above the folders cmux makes")
+    }
+
     @Test func aMissingFolderAboveTheBaseIsNamed() throws {
         let home = try Self.walkHome()
         defer { try? FileManager.default.removeItem(atPath: home) }

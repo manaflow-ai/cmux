@@ -304,17 +304,15 @@ impl Http {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn send_with(
+    /// The request with every header [`Http::send`] adds and no body yet: what goes to the API,
+    /// so a test can read it for an address no test may call.
+    pub(crate) fn builder(
         &self,
         method: reqwest::Method,
         url: reqwest::Url,
-        body: Option<Body>,
         named: (Option<&str>, &[(&'static str, String)]),
         timeout: Duration,
-        path: &str,
-        mode: BodyMode,
-    ) -> Result<(Reply, usize), Failure> {
+    ) -> reqwest::RequestBuilder {
         let (idempotency_key, headers) = named;
         let mut builder = self.clients.fast.request(method, url).timeout(timeout);
         // An empty credential is `owner.flags` signed out (the daemon refuses one for every other
@@ -364,6 +362,21 @@ impl Http {
         if let Some(backend) = self.cloud_backend {
             builder = builder.header(crate::CLOUD_BACKEND_REQUEST_HEADER, backend);
         }
+        builder
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn send_with(
+        &self,
+        method: reqwest::Method,
+        url: reqwest::Url,
+        body: Option<Body>,
+        named: (Option<&str>, &[(&'static str, String)]),
+        timeout: Duration,
+        path: &str,
+        mode: BodyMode,
+    ) -> Result<(Reply, usize), Failure> {
+        let mut builder = self.builder(method, url, named, timeout);
         builder = match body {
             Some(Body::Json(value)) => builder.json(&value),
             Some(Body::Bytes(bytes, content_type)) => builder

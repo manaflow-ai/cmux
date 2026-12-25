@@ -15,45 +15,62 @@ fn string(out: &mut Vec<u8>, value: &str) -> io::Result<()> {
     Ok(())
 }
 
+fn key_parts(out: &mut Vec<u8>, origin: &str, chat_id: &str) -> io::Result<()> {
+    if origin.len() > 256 || chat_id.len() > 256 {
+        RowKey::new(origin, chat_id).validate()?;
+    }
+    string(out, origin)?;
+    string(out, chat_id)
+}
+
 fn key(out: &mut Vec<u8>, value: &RowKey) -> io::Result<()> {
     value.validate()?;
     string(out, &value.origin)?;
     string(out, &value.chat_id)
 }
 
+fn finish_frame(mut bytes: Vec<u8>) -> io::Result<Vec<u8>> {
+    if bytes.len() > MAX_INDEX_RECORD_BYTES {
+        return Err(invalid("oversize index record"));
+    }
+    let body_len = bytes.len().saturating_sub(8);
+    let crc = bytes.get(8..).map(crc32fast::hash).unwrap_or(0);
+    if let Some(head) = bytes.get_mut(..4) {
+        head.copy_from_slice(&(body_len as u32).to_le_bytes());
+    }
+    if let Some(crc_slot) = bytes.get_mut(4..8) {
+        crc_slot.copy_from_slice(&crc.to_le_bytes());
+    }
+    Ok(bytes)
+}
+
 pub(super) fn encode(record: &IndexRecord) -> io::Result<Vec<u8>> {
-    let mut body = Vec::new();
-    body.extend_from_slice(&record.seq.to_le_bytes());
-    body.push(u8::from(record.gone));
-    key(&mut body, &RowKey::new(record.origin.as_str(), record.chat_id.as_str()))?;
+    let mut bytes = Vec::with_capacity(256);
+    bytes.extend_from_slice(&[0u8; 8]);
+    bytes.extend_from_slice(&record.seq.to_le_bytes());
+    bytes.push(u8::from(record.gone));
+    key_parts(&mut bytes, &record.origin, &record.chat_id)?;
     if !record.gone {
         let s = &record.summary;
         s.validate()?;
-        body.push(
+        bytes.push(
             u8::from(s.parent.is_some())
                 | (u8::from(s.fork_of.is_some()) << 1)
                 | (u8::from(s.folder.is_some()) << 2),
         );
         if let Some(parent) = &s.parent {
-            key(&mut body, parent)?;
+            key(&mut bytes, parent)?;
         }
         if let Some(fork) = &s.fork_of {
-            key(&mut body, &fork.key)?;
-            body.extend_from_slice(&fork.seq.to_le_bytes());
+            key(&mut bytes, &fork.key)?;
+            bytes.extend_from_slice(&fork.seq.to_le_bytes());
         }
         if let Some(folder) = &s.folder {
-            string(&mut body, folder)?;
+            string(&mut bytes, folder)?;
         }
-        serde_json::to_writer(&mut body, &text(s)).map_err(io::Error::other)?;
+        serde_json::to_writer(&mut bytes, &text(s)).map_err(io::Error::other)?;
     }
-    if body.len() + 8 > MAX_INDEX_RECORD_BYTES {
-        return Err(invalid("oversize index record"));
-    }
-    let mut bytes = Vec::with_capacity(body.len() + 8);
-    bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
-    bytes.extend_from_slice(&crc32fast::hash(&body).to_le_bytes());
-    bytes.extend(body);
-    Ok(bytes)
+    finish_frame(bytes)
 }
 
 fn take_string(input: &mut &[u8], limit: usize) -> io::Result<String> {
@@ -142,9 +159,10 @@ pub(super) fn decode(mut input: &[u8]) -> io::Result<LogRecord> {
         [1] => true,
         _ => return Err(invalid("record kind")),
     };
-    let row = take_key(&mut input)?;
-    let mut summary = Summary::new(row.chat_id.to_string());
-    summary.origin = row.origin.to_string();
+    let origin = take_string(&mut input, 256)?;
+    let chat_id = take_string(&mut input, 256)?;
+    let mut summary = Summary::new(chat_id.clone());
+    summary.origin = origin.clone();
     if !gone {
         input.read_exact(&mut tag)?;
         let flags = tag.first().copied().unwrap_or_default();
@@ -182,13 +200,7 @@ pub(super) fn decode(mut input: &[u8]) -> io::Result<LogRecord> {
     } else if !input.is_empty() {
         return Err(invalid("gone trailing bytes"));
     }
-    Ok(LogRecord::Row(Box::new(IndexRecord {
-        seq,
-        chat_id: row.chat_id.to_string(),
-        origin: row.origin.to_string(),
-        summary,
-        gone,
-    })))
+    Ok(LogRecord::Row(Box::new(IndexRecord { seq, chat_id, origin, summary, gone })))
 }
 
 pub(super) fn read_any(reader: &mut impl Read) -> io::Result<Option<(LogRecord, usize)>> {
@@ -231,24 +243,21 @@ pub(super) fn encode_mark(record: &MarkRecord) -> io::Result<Vec<u8>> {
     if record.origin.is_empty() || record.origin.len() > 256 {
         return Err(invalid("mark origin"));
     }
-    let mut body = Vec::with_capacity(32 + record.origin.len());
-    body.extend_from_slice(&record.seq.to_le_bytes());
-    body.push(3);
-    string(&mut body, &record.origin)?;
+    let mut bytes = Vec::with_capacity(40 + record.origin.len());
+    bytes.extend_from_slice(&[0u8; 8]);
+    bytes.extend_from_slice(&record.seq.to_le_bytes());
+    bytes.push(3);
+    string(&mut bytes, &record.origin)?;
     match record.mark {
         Some(mark) => {
-            body.push(1);
-            body.extend_from_slice(&mark.cursor.to_le_bytes());
-            body.extend_from_slice(&mark.edition.to_le_bytes());
-            body.push(u8::from(mark.whole));
+            bytes.push(1);
+            bytes.extend_from_slice(&mark.cursor.to_le_bytes());
+            bytes.extend_from_slice(&mark.edition.to_le_bytes());
+            bytes.push(u8::from(mark.whole));
         }
-        None => body.push(0),
+        None => bytes.push(0),
     }
-    let mut bytes = Vec::with_capacity(body.len() + 8);
-    bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
-    bytes.extend_from_slice(&crc32fast::hash(&body).to_le_bytes());
-    bytes.extend(body);
-    Ok(bytes)
+    finish_frame(bytes)
 }
 
 fn decode_mark(seq: u64, mut input: &[u8]) -> io::Result<MarkRecord> {
@@ -290,36 +299,34 @@ pub(super) fn encode_origin(seq: u64, record: &OriginRecord) -> io::Result<Vec<u
     if record.id.len() > 256 {
         return Err(invalid("origin id"));
     }
-    let mut body = Vec::new();
-    body.extend_from_slice(&seq.to_le_bytes());
-    body.push(2);
-    string(&mut body, &record.id)?;
-    body.push(match record.state {
+    let extra_len = record.extra.as_ref().map_or(0, |e| e.get().len() + 2);
+    let mut bytes = Vec::with_capacity(32 + record.id.len() + extra_len);
+    bytes.extend_from_slice(&[0u8; 8]);
+    bytes.extend_from_slice(&seq.to_le_bytes());
+    bytes.push(2);
+    string(&mut bytes, &record.id)?;
+    bytes.push(match record.state {
         OriginState::Connected => 0,
         OriginState::Down => 1,
         OriginState::Stale => 2,
         OriginState::Removed => 3,
     });
-    body.extend_from_slice(&record.since.to_le_bytes());
+    bytes.extend_from_slice(&record.since.to_le_bytes());
     if let Some(extra) = &record.extra {
-        let bytes = extra.get().as_bytes();
-        if bytes.len() > 512 || std::str::from_utf8(bytes).is_err() {
+        let raw = extra.get().as_bytes();
+        if raw.len() > 512 || std::str::from_utf8(raw).is_err() {
             return Err(invalid("origin extra"));
         }
-        body.push(1);
-        body.extend_from_slice(&(bytes.len() as u16).to_le_bytes());
-        body.extend_from_slice(bytes);
+        bytes.push(1);
+        bytes.extend_from_slice(&(raw.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(raw);
     } else {
-        body.push(0);
+        bytes.push(0);
     }
-    if body.len() + 8 > MAX_INDEX_RECORD_BYTES {
+    if bytes.len() > MAX_INDEX_RECORD_BYTES {
         return Err(invalid("oversize origin record"));
     }
-    let mut bytes = Vec::with_capacity(body.len() + 8);
-    bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
-    bytes.extend_from_slice(&crc32fast::hash(&body).to_le_bytes());
-    bytes.extend(body);
-    Ok(bytes)
+    finish_frame(bytes)
 }
 
 pub(super) fn invalid(message: &str) -> io::Error {
