@@ -61,6 +61,10 @@ ALWAYS |= OWN_PROCESS
 # a transparent corner (aPaneIsCroppedFromItsWindow, WindowScreenshotTests.swift:199) on every #26809 run, and in a
 # shard its first capture threw .blank: its settledImage now waits for the whole frame.
 SHARED = {("CmuxNextDesignTests", "WindowScreenshotTests")}
+# A suite that reads a clock or CPU counter measures time, so it runs with nothing beside it (`alone`). The others only
+# need a process of their own, and several of those run at once (swift-test-shards.py heavy).
+READS_TIME = re.compile(r"ContinuousClock|SuspendingClock|CACurrentMediaTime|DispatchTime\.now|mach_absolute_time|uptimeNanoseconds"
+                        r"|systemUptime|getrusage|clock_gettime|proc_pid_rusage|timeIntervalSince|\.now\(\)")
 # The heavy step's watchdog limits for one suite's process (swift-test-with-hang-sampler.sh): the whole run, and
 # how long no test may finish. A suite that declares its own `.timeLimit(.minutes(N))` gets limits above it, so
 # Swift Testing's own limit reports a slow test first and the watchdog only ends a process that outlives it.
@@ -105,6 +109,32 @@ def heavy_suites(tests_root: Path, targets: str = "all") -> list[tuple[str, str]
                 if "@Test" in body:
                     found.add((directory.name, name))
     return sorted(found - SHARED)
+
+
+def alone(tests_root: Path, suites: list[tuple[str, str]]) -> set[tuple[str, str]]:
+    """The heavy suites that must run with nothing beside them: ALWAYS' own list, a bench, a suite that reads a clock,
+    and a suite that uses a frame-driving helper type whose own body does."""
+    wanted: dict[str, set[str]] = {}
+    for target, name in suites:
+        wanted.setdefault(target, set()).add(name)
+    support = [text for path in tests_root.iterdir() if path.is_dir() and not path.name.endswith("Tests")
+               for text in driving_files(read_sources(path))]
+    timed_support = timed_helpers(support)
+    found = {suite for suite in suites if suite in ALWAYS or "Bench" in suite[1]}
+    for target, names in wanted.items():
+        files = read_sources(tests_root / target) if (tests_root / target).is_dir() else []
+        helpers = timed_support | timed_helpers(driving_files(files))
+        uses = re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, helpers))) + r")\s*[(.]") if helpers else None
+        for text in files:
+            for name, body in top_level_blocks(text):
+                if name in names and (READS_TIME.search(body) or uses and uses.search(body)):
+                    found.add((target, name))
+    return found
+
+
+def timed_helpers(driving) -> set[str]:
+    return {name for text in driving for name, body in top_level_blocks(text)
+            if "@Test" not in body and READS_TIME.search(body)}
 
 
 def read_sources(directory: Path) -> list[str]:
@@ -166,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list", action="store_true", help="one Target.Suite per line instead of the regex")
     parser.add_argument("--runs", action="store_true",
                         help="one 'Target.Suite HANG_SECONDS STUCK_SECONDS' per line: the heavy step's watchdog limits")
+    parser.add_argument("--alone", action="store_true", help="one 'Target.Suite' per line: those that run with nothing beside them")
     parser.add_argument("--targets", default="all", help="'all' or the selected test targets, space-separated")
     args = parser.parse_args(argv)
     suites = heavy_suites(args.tests_root, args.targets)
@@ -175,6 +206,8 @@ def main(argv: list[str] | None = None) -> int:
         declared = suite_time_limits(args.tests_root, suites)
         print("\n".join(f"{t}.{n} {' '.join(map(str, watchdog_limits(declared.get((t, n), 0))))}"
                         for t, n in suites))
+    elif args.alone:
+        print("\n".join(f"{t}.{n}" for t, n in sorted(alone(args.tests_root, suites))))
     elif args.list:
         print("\n".join(f"{t}.{n}" for t, n in suites))
     else:

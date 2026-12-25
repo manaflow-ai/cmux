@@ -21,6 +21,7 @@ instead, and `spilled` runs those in the next step, with a deadline of their own
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -586,6 +587,92 @@ def _run(pending: list[dict], spilled: list[dict], running: list, failed: list[s
     return 1 if failed else 0
 
 
+def heavy_module():
+    """main-thread-heavy-suites.py, which names the heavy suites, as a module."""
+    path = Path(__file__).resolve().with_name("main-thread-heavy-suites.py")
+    spec = importlib.util.spec_from_file_location("main_thread_heavy_suites", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def heavy_plan(tests_root: Path, targets: str) -> tuple[list[dict], list[dict]]:
+    """The main-thread-heavy suites as (side by side, alone), longest measured first: each with its watchdog limits."""
+    heavy = heavy_module()
+    suites = heavy.heavy_suites(tests_root, targets)
+    declared, timed, measured = heavy.suite_time_limits(tests_root, suites), heavy.alone(tests_root, suites), suite_seconds()
+    rows = []
+    for target, name in suites:
+        hang, stuck = heavy.watchdog_limits(declared.get((target, name), 0))
+        rows.append({"suite": f"{target}.{name}", "hang": hang, "stuck": stuck, "alone": (target, name) in timed})
+    rows.sort(key=lambda row: -measured.get(row["suite"], 0))
+    return [row for row in rows if not row["alone"]], [row for row in rows if row["alone"]]
+
+
+def run_heavy(groups: list[tuple[list[dict], int]], wrapper: str, end: float | None, leave: float) -> int:
+    """Runs every heavy suite in a process of its own: each group's suites at most its width at a time, the groups one
+    after the other. A suite starts only while its run limit still fits before END (epoch seconds) less LEAVE; the ones
+    that do not are named in one red, and the step ends with its results. One `swift test` starts at a time, as in _run.
+    A TERM or INT ends every running suite."""
+    red: list[str] = []
+    skipped: list[str] = []
+    running: list[tuple[dict, subprocess.Popen, Path, float]] = []
+
+    def ended(signum, _frame):
+        raise Ended(signum)
+
+    previous = {sig: signal.signal(sig, ended) for sig in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        with tempfile.TemporaryDirectory(prefix="swift-test-heavy-", dir=os.environ.get("RUNNER_TEMP")) as tmp:
+            for rows, at_once in groups:
+                pending, retried = list(rows), set()
+                print(f"{len(pending)} main-thread-heavy suites, {at_once} at once", flush=True)
+                while pending or running:
+                    while pending and len(running) < at_once and not (running and starting(running[-1])):
+                        row = pending.pop(0)
+                        if end is not None and time.time() + row["hang"] + leave > end:
+                            skipped.append(row["suite"])
+                            continue
+                        log = Path(tmp) / f"{row['suite']}.log"
+                        env = dict(os.environ, CMUX_NEXT_TEST_HANG_SECONDS=str(row["hang"]),
+                                   CMUX_NEXT_TEST_STUCK_SECONDS=str(row["stuck"]))
+                        args = [wrapper, "--skip-build", "--ignore-lock", "--no-parallel", "--filter",
+                                re.escape(row["suite"]) + r"\b"]
+                        with log.open("w") as out:
+                            proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                                    env=env, start_new_session=True)
+                        running.append((row, proc, log, time.time()))
+                    for item in [r for r in running if r[1].poll() is not None]:
+                        row, proc, log, began = item
+                        running.remove(item)
+                        text = log.read_text(encoding="utf-8", errors="replace")
+                        if proc.returncode != 0 and row["suite"] not in retried and LOCKED in text and not RAN.search(text):
+                            retried.add(row["suite"])
+                            pending.insert(0, row)
+                            continue
+                        print(f"::group::{row['suite']} (run limit {row['hang']} s, stuck limit {row['stuck']} s, "
+                              f"took {time.time() - began:.0f} s)", flush=True)
+                        sys.stdout.write(text)
+                        if proc.returncode != 0:
+                            red.append(row["suite"])
+                            print(f"::error title=main-thread-heavy suite red::{row['suite']}", flush=True)
+                        print("::endgroup::", flush=True)
+                    time.sleep(0.2)
+    except Ended as signum:
+        print(f"the step was signalled ({signum}): ending {len(running)} running suites", flush=True)
+        for _, proc, _, _ in running:
+            end_group(proc)
+        return 143
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    if skipped:
+        print(f"::error title=main-thread-heavy suites not run::{len(skipped)} suites did not fit before the job's deadline "
+              f"at {time.strftime('%H:%M', time.gmtime(end))}Z (JOB_END_EPOCH): {' '.join(skipped)}", flush=True)
+    return 1 if red or skipped else 0
+
+
 def run_spilled(spill: Path, wrapper: str, deadline: float) -> int:
     """Runs the shards SPILL lists with the broad pass's skips and same-tree path, no floor and no further spill. A
     missing or unreadable file fails: the broad pass writes one whenever it ends, so its shards' verdicts are lost."""
@@ -622,6 +709,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.choices["run"].add_argument("--spill", type=Path, help="write shards with under SHARD_FLOOR_SECONDS left here")
     sub.choices["run"].add_argument("extra", nargs=argparse.REMAINDER, help="-- then arguments every shard gets")
     sub.add_parser("width")
+    heavy = sub.add_parser("heavy", help="run the main-thread-heavy suites, each in a process of its own")
+    heavy.add_argument("--tests-root", type=Path, default=Path("Tests"))
+    heavy.add_argument("--targets", default="all")
+    heavy.add_argument("--wrapper", required=True)
+    heavy.add_argument("--end", default="", help="epoch seconds the job ends at; empty: no limit")
+    heavy.add_argument("--leave", type=float, default=90, help="seconds kept free before --end")
     seconds = sub.add_parser("seconds", help="write swift-test-suite-seconds.json from a full pass's log")
     seconds.add_argument("log", type=Path)
     seconds.add_argument("--package", type=Path, default=Path("Package.swift"))
@@ -637,6 +730,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "spilled":
         return run_spilled(args.spill, args.wrapper, args.deadline)
+    if args.command == "heavy":
+        beside, by_themselves = heavy_plan(args.tests_root, args.targets)
+        return run_heavy([(beside, runner_width()), (by_themselves, 1)], args.wrapper,
+                         float(args.end) if args.end.strip() else None, args.leave)
     at_once = runner_width()
     # The shard count stays at least SHARDS whatever the width: a process's windows pile up over its run, so a
     # bigger shard slows down (one process of ~6,300 tests fell from ~2,000 to ~100 tests a minute).

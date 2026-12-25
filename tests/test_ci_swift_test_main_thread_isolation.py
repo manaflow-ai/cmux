@@ -10,11 +10,14 @@ names them from the test sources; the broad pass skips them and a serial step ru
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -34,6 +37,11 @@ spec = importlib.util.spec_from_file_location("heavy", SCRIPT)
 heavy = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = heavy  # a @dataclass reads its module from sys.modules
 spec.loader.exec_module(heavy)
+
+shards_spec = importlib.util.spec_from_file_location("heavy_shards", SCRIPT.with_name("swift-test-shards.py"))
+shards = importlib.util.module_from_spec(shards_spec)
+sys.modules[shards_spec.name] = shards
+shards_spec.loader.exec_module(shards)
 
 
 class HeavySuites(unittest.TestCase):
@@ -193,6 +201,82 @@ class Limits(unittest.TestCase):
         self.assertTrue(all(len(line.split()) == 3 for line in out))
 
 
+# Stands in for swift-test-with-hang-sampler.sh: notes when each suite started and ended. A suite named Hung never ends
+# by itself, and its own limit ends it, as the sampler does.
+WRAPPER = r"""#!/usr/bin/env python3
+import os, pathlib, sys, time
+name = sys.argv[sys.argv.index("--filter") + 1].replace("\\b", "").replace("\\", "")
+notes = pathlib.Path(os.environ["HEAVY_NOTES"])
+began = time.time()
+print("\u25c7 Test run started.", flush=True)
+time.sleep(float(os.environ["CMUX_NEXT_TEST_HANG_SECONDS"]) if "Hung" in name else 0.6)
+(notes / name).write_text(f"{began} {time.time()}")
+sys.exit(1 if "Hung" in name else 0)
+"""
+
+
+class SideBySide(unittest.TestCase):
+    def run_groups(self, groups, end=None, leave=0.0):
+        with tempfile.TemporaryDirectory() as tmp:
+            wrapper, notes = Path(tmp) / "wrapper.py", Path(tmp) / "notes"
+            wrapper.write_text(WRAPPER)
+            wrapper.chmod(0o755)
+            notes.mkdir()
+            out = io.StringIO()
+            with mock.patch.dict("os.environ", {"HEAVY_NOTES": str(notes)}), contextlib.redirect_stdout(out):
+                code = shards.run_heavy(groups, str(wrapper), end, leave)
+            return code, out.getvalue(), {f.name: tuple(map(float, f.read_text().split())) for f in notes.iterdir()}
+
+    @staticmethod
+    def row(name: str, hang: float = 30) -> dict:
+        return {"suite": f"SomeTests.{name}", "hang": hang, "stuck": hang, "alone": False}
+
+    def test_a_hung_suite_ends_alone_and_the_others_run(self) -> None:
+        code, out, ran = self.run_groups([([self.row("HungTests", 2), self.row("GoodTests"), self.row("LaterTests")], 1)])
+        self.assertEqual(code, 1)
+        self.assertEqual(set(ran), {"SomeTests.HungTests", "SomeTests.GoodTests", "SomeTests.LaterTests"})
+        self.assertEqual(re.findall(r"suite red::(\S+)", out), ["SomeTests.HungTests"])
+
+    def test_the_timed_suites_run_with_nothing_beside_them(self) -> None:
+        beside = [self.row(f"Plain{i}Tests") for i in range(3)]
+        timed = [self.row(f"Timed{i}Tests") for i in range(2)]
+        code, _, ran = self.run_groups([(beside, 3), (timed, 1)])
+        self.assertEqual(code, 0)
+        spans = sorted((began, ended, name) for name, (began, ended) in ran.items())
+        plain = [s for s in spans if "Plain" in s[2]]
+        self.assertTrue(any(b[0] < a[1] for a, b in zip(plain, plain[1:])), "no two plain suites ran at once")
+        for began, ended, name in spans:
+            if "Timed" in name:
+                self.assertFalse([n for b, e, n in spans if n != name and b < ended and began < e], name)
+
+    def test_a_suite_that_no_longer_fits_is_named_and_red(self) -> None:
+        code, out, ran = self.run_groups([([self.row("LongTests", 900), self.row("GoodTests", 5)], 2)], time.time() + 60)
+        self.assertEqual((code, set(ran)), (1, {"SomeTests.GoodTests"}))
+        self.assertIn("1 suites did not fit", out)
+        self.assertIn("SomeTests.LongTests", out)
+
+    def test_a_suite_that_reads_a_clock_or_uses_a_timed_helper_runs_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "SomeTests"
+            target.mkdir()
+            (target / "Stage.swift").write_text(
+                "final class FrameStage {\n    func drawFrame() { CATransaction.flush(); _ = CACurrentMediaTime() }\n}\n")
+            (target / "A.swift").write_text(
+                "struct ClockTests {\n    @Test func a() { CATransaction.flush(); _ = ContinuousClock.now }\n}\n"
+                "struct HelperTests {\n    @Test func a() { FrameStage().drawFrame() }\n}\n"
+                "struct PlainTests {\n    @Test func a() { CATransaction.flush() }\n}\n")
+            beside, alone = shards.heavy_plan(Path(tmp), "all")
+        names = lambda rows: {r["suite"] for r in rows if r["suite"].startswith("SomeTests.")}
+        self.assertEqual(names(alone), {"SomeTests.ClockTests", "SomeTests.HelperTests"})
+        self.assertEqual(names(beside), {"SomeTests.PlainTests"})
+
+    def test_every_heavy_suite_is_in_one_group(self) -> None:
+        beside, alone = shards.heavy_plan(TESTS, "all")
+        self.assertEqual(sorted(r["suite"] for r in beside + alone), sorted(f"{t}.{n}" for t, n in heavy.heavy_suites(TESTS)))
+        self.assertTrue({f"{t}.{n}" for t, n in heavy.OWN_PROCESS} <= {r["suite"] for r in alone})
+        self.assertGreater(len(beside), len(alone))
+
+
 class Workflow(unittest.TestCase):
     def setUp(self) -> None:
         self.steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["swift-test"]["steps"]
@@ -237,16 +321,20 @@ class Workflow(unittest.TestCase):
     def test_a_serial_step_of_their_own_runs_them(self) -> None:
         own = self.step("Run main-thread-heavy suites in their own process")
         # One fresh process per suite: windows one suite leaves open slow every later one.
-        self.assertIn('main-thread-heavy-suites.py Tests --targets "$SWIFT_TARGETS" --runs', own["run"])
-        self.assertIn("while read -r suite hang stuck; do", own["run"])
-        self.assertIn('CMUX_NEXT_TEST_HANG_SECONDS="$hang" CMUX_NEXT_TEST_STUCK_SECONDS="$stuck"', own["run"])
-        # The loop reads the list on stdin: no test process may read (and so eat) the rest of it.
-        self.assertIn('--filter "${suite//./\\\\.}\\\\b" < /dev/null', own["run"])
-        self.assertIn('exit "$status"', own["run"])
+        if "swift-test-shards.py heavy" in own["run"]:
+            self.assertIn('--targets "$SWIFT_TARGETS"', own["run"])
+            self.assertIn("job_deadline_epoch", own["run"])
+        else:  # the step script from before the runner could start them side by side: one after the other
+            self.assertIn('main-thread-heavy-suites.py Tests --targets "$SWIFT_TARGETS" --runs', own["run"])
+            self.assertIn("while read -r suite hang stuck; do", own["run"])
+            self.assertIn('CMUX_NEXT_TEST_HANG_SECONDS="$hang" CMUX_NEXT_TEST_STUCK_SECONDS="$stuck"', own["run"])
+            # The loop reads the list on stdin: no test process may read (and so eat) the rest of it.
+            self.assertIn('--filter "${suite//./\\\\.}\\\\b" < /dev/null', own["run"])
+            self.assertIn('exit "$status"', own["run"])
+            self.assertIn("--no-parallel", own["run"])
         derive = self.step("Find the main-thread-heavy suites")
         self.assertIn(f"{VAR}_SUITES=", derive["run"])
         self.assertIn("swift-test-with-hang-sampler.sh", own["run"])
-        self.assertIn("--no-parallel", own["run"])
         self.assertIn("timeout-minutes", own)
         self.assertIn("!cancelled()", own["if"])
 
