@@ -1,10 +1,9 @@
 import AVFoundation
-public import CmuxNextSidebar
+public import CmuxNextCompat
 import CmuxNextWakeups
 public import Foundation
 public import Observation
 import UniformTypeIdentifiers
-import CmuxNextCompat
 
 /// cmux's own music player (cx-imt2i, a preview feature): the person's songs, folders and stream
 /// URLs played with AVFoundation, which ships with macOS, so cmux carries no codec. It is a

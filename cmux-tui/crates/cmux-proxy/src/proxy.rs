@@ -211,23 +211,35 @@ fn has_port(url: &str) -> bool {
 /// machine (`localhost`, a loopback address), a link-local address, or a
 /// tailnet address (Tailscale's `100.64.0.0/10` and `fd7a:115c:a1e0::/48`,
 /// which the WireGuard or tailnet interface carries, never a proxy).
+#[inline]
+fn ends_with_ascii_ci(haystack: &str, suffix: &str) -> bool {
+    haystack
+        .len()
+        .checked_sub(suffix.len())
+        .and_then(|start| haystack.as_bytes().get(start..))
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix.as_bytes()))
+}
+
+#[inline]
+fn v4_never_proxied(v4: std::net::Ipv4Addr) -> bool {
+    v4.is_loopback()
+        || v4.is_link_local()
+        || in_network(IpAddr::V4(v4), IpAddr::V4([100, 64, 0, 0].into()), 10)
+}
+
 pub fn never_proxied(host: &str) -> bool {
-    if host.eq_ignore_ascii_case("localhost") || host.to_ascii_lowercase().ends_with(".localhost") {
+    if host.eq_ignore_ascii_case("localhost") || ends_with_ascii_ci(host, ".localhost") {
         return true;
     }
     let Ok(ip) = host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>() else {
         return false;
     };
     match ip {
-        IpAddr::V4(v4) => {
-            v4.is_loopback()
-                || v4.is_link_local()
-                || in_network(ip, IpAddr::V4([100, 64, 0, 0].into()), 10)
-        }
+        IpAddr::V4(v4) => v4_never_proxied(v4),
         IpAddr::V6(v6) => {
             v6.is_loopback()
-                || v6.to_ipv4_mapped().is_some_and(|v4| never_proxied(&v4.to_string()))
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || v6.to_ipv4_mapped().is_some_and(v4_never_proxied)
+                || (v6.segments().first().copied().unwrap_or(0) & 0xffc0) == 0xfe80
                 || in_network(ip, IpAddr::V6([0xfd7a, 0x115c, 0xa1e0, 0, 0, 0, 0, 0].into()), 48)
         }
     }
@@ -236,10 +248,9 @@ pub fn never_proxied(host: &str) -> bool {
 /// Whether a `no_proxy` list (`*`, `example.com`, `.example.com`,
 /// `10.0.0.0/8`, `::1`) names `host`.
 pub fn no_proxy_matches(list: &str, host: &str) -> bool {
-    let host = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    let host = host.trim_start_matches('[').trim_end_matches(']');
     let ip = host.parse::<IpAddr>().ok();
     list.split([',', ' ']).map(str::trim).filter(|entry| !entry.is_empty()).any(|entry| {
-        let entry = entry.to_ascii_lowercase();
         if entry == "*" {
             return true;
         }
@@ -249,7 +260,14 @@ pub fn no_proxy_matches(list: &str, host: &str) -> bool {
             return in_network(ip, net, bits);
         }
         let entry = entry.trim_start_matches("*.").trim_start_matches('.');
-        host == entry || host.ends_with(&format!(".{entry}"))
+        host.eq_ignore_ascii_case(entry)
+            || host.len().checked_sub(entry.len() + 1).is_some_and(|dot| {
+                host.as_bytes().get(dot) == Some(&b'.')
+                    && host
+                        .as_bytes()
+                        .get(dot + 1..)
+                        .is_some_and(|tail| tail.eq_ignore_ascii_case(entry.as_bytes()))
+            })
     })
 }
 
@@ -361,17 +379,29 @@ mod net_lookup {
     /// How long the system's answer for a destination is kept: a PAC file is
     /// fetched and run once per destination in this time, not per connection.
     const CACHE_FOR: Duration = Duration::from_secs(30);
+    /// Cap on distinct cached hosts and per-host port entries so bursty traffic stays bounded.
+    const MAX_CACHE_HOSTS: usize = 512;
+    const MAX_ENTRIES_PER_HOST: usize = 16;
     /// Bound on asking the system (PAC fetch and run included): past it, direct.
     const SYSTEM_WAIT: Duration = Duration::from_secs(5);
 
     /// A destination: host, port and whether TLS runs on it.
     type CacheKey = (String, u16, bool);
-    /// Each destination's hops and when the system gave them.
-    type Cache = Mutex<HashMap<CacheKey, (Instant, Vec<Hop>)>>;
+    /// Each destination's cached entries keyed by lowercased host so cache lookups borrow `&str`.
+    type HostEntries = Vec<(u16, bool, Instant, Vec<Hop>)>;
+    type Cache = Mutex<HashMap<String, HostEntries>>;
 
     fn cache() -> &'static Cache {
         static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
         CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    fn lower_host(host: &str) -> std::borrow::Cow<'_, str> {
+        if host.bytes().any(|b| b.is_ascii_uppercase()) {
+            std::borrow::Cow::Owned(host.to_ascii_lowercase())
+        } else {
+            std::borrow::Cow::Borrowed(host)
+        }
     }
 
     /// Forget every destination's answer: the network changed, and its proxy
@@ -380,21 +410,50 @@ mod net_lookup {
         cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
     }
 
-    fn cached(key: &CacheKey) -> Option<Vec<Hop>> {
+    fn cached_for(host: &str, port: u16, secure: bool) -> Option<Vec<Hop>> {
+        let host = lower_host(host);
         let cache = cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        cache.get(key).filter(|(at, _)| at.elapsed() < CACHE_FOR).map(|(_, hops)| hops.clone())
+        cache.get(host.as_ref())?.iter().find_map(|(p, s, at, hops)| {
+            (*p == port && *s == secure && at.elapsed() < CACHE_FOR).then(|| hops.clone())
+        })
     }
 
     pub(super) fn remember(key: CacheKey, hops: &[Hop]) {
+        let (host, port, secure) = key;
+        let now = Instant::now();
         let mut cache = cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        cache.retain(|_, (at, _)| at.elapsed() < CACHE_FOR);
-        cache.insert(key, (Instant::now(), hops.to_vec()));
+        cache.retain(|_, entries| {
+            entries.retain(|(_, _, at, _)| at.elapsed() < CACHE_FOR);
+            !entries.is_empty()
+        });
+        if !cache.contains_key(&host)
+            && cache.len() >= MAX_CACHE_HOSTS
+            && let Some(oldest) = cache
+                .iter()
+                .min_by_key(|(_, entries)| entries.iter().map(|(_, _, at, _)| *at).max())
+                .map(|(k, _)| k.clone())
+        {
+            cache.remove(&oldest);
+        }
+        let entries = cache.entry(host).or_default();
+        if let Some(slot) = entries.iter_mut().find(|(p, s, _, _)| *p == port && *s == secure) {
+            slot.2 = now;
+            slot.3 = hops.to_vec();
+        } else {
+            if entries.len() >= MAX_ENTRIES_PER_HOST
+                && let Some((idx, _)) =
+                    entries.iter().enumerate().min_by_key(|(_, (_, _, at, _))| *at)
+            {
+                entries.swap_remove(idx);
+            }
+            entries.push((port, secure, now, hops.to_vec()));
+        }
     }
 
     /// The cached answer for `host:port` (`secure`: TLS), if one is still fresh:
     /// what a caller that must not wait checks before it races the lookup.
     pub fn cached_hops(host: &str, port: u16, secure: bool) -> Option<Vec<Hop>> {
-        cached(&(host.to_ascii_lowercase(), port, secure))
+        cached_for(host, port, secure)
     }
 
     /// The environment's override of the system settings (`CMUX_MOBILE_DEV_PROXY`).
@@ -436,10 +495,10 @@ mod net_lookup {
             ProxyConfig::Fixed(hops) if hops.is_empty() => vec![Hop::Direct],
             ProxyConfig::Fixed(hops) => hops.clone(),
             ProxyConfig::System => {
-                let key = (host.to_ascii_lowercase(), port, secure);
-                if let Some(hops) = cached(&key) {
+                if let Some(hops) = cached_for(host, port, secure) {
                     return hops;
                 }
+                let key = (host.to_ascii_lowercase(), port, secure);
                 let owned = host.to_owned();
                 let asked =
                     tokio::task::spawn_blocking(move || system_hops_blocking(&owned, port, secure));
@@ -469,10 +528,10 @@ mod net_lookup {
     pub fn hops_now(host: &str, port: u16, secure: bool, config: &ProxyConfig) -> Vec<Hop> {
         match config {
             ProxyConfig::System => {
-                let key = (host.to_ascii_lowercase(), port, secure);
-                if let Some(hops) = cached(&key) {
+                if let Some(hops) = cached_for(host, port, secure) {
                     return hops;
                 }
+                let key = (host.to_ascii_lowercase(), port, secure);
                 let hops = system_hops_blocking(host, port, secure);
                 remember(key, &hops);
                 hops

@@ -18,7 +18,12 @@ pub const MAC_BUNDLE_PREFIX: &str = "com.cmuxterm.app.debug.";
 /// The tag of a tagged dev build: its kind is `dev`, its bundle id has the dev prefix and its tag is not empty.
 pub fn dev_tag(kind: &str, bundle_id: Option<&str>, tag: Option<&str>) -> Option<String> {
     let bundle_id = bundle_id?;
-    if kind != "dev" || !bundle_id.to_lowercase().starts_with(MAC_BUNDLE_PREFIX) {
+    if kind != "dev"
+        || !bundle_id
+            .as_bytes()
+            .get(..MAC_BUNDLE_PREFIX.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(MAC_BUNDLE_PREFIX.as_bytes()))
+    {
         return None;
     }
     tag.filter(|tag| !tag.is_empty()).map(str::to_owned)

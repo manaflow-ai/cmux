@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxRemoteLayerKit
+import CmuxRemoteLayerWire
 import Testing
 
 /// Covering cmux's window, switching tabs, minimizing and hiding cmux all hide the pane, and a person who comes back
@@ -13,7 +14,7 @@ struct RemoteLayerHiddenFocusTests {
     }
 
     @Test func aHiddenPaneKeepsTheFieldAndItsSelection() throws {
-        _ = NSApplication.shared
+        RemoteLayerApplication.adopt(.shared)
         let content = NSView(), field = NSTextField(string: "hello world"), other = NSTextField(string: "other")
         content.addSubview(field)
         content.addSubview(other)
@@ -42,7 +43,7 @@ struct RemoteLayerHiddenFocusTests {
     }
 
     @Test func aHiddenPaneKeepsATextViewsCaret() {
-        _ = NSApplication.shared
+        RemoteLayerApplication.adopt(.shared)
         let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
         text.string = "hello world"
         let surface = RemoteLayerSurface(view: text)
@@ -53,5 +54,49 @@ struct RemoteLayerHiddenFocusTests {
         surface.pause(true)
         surface.pause(false)
         #expect(surface.window.firstResponder === text && text.selectedRange().location == 5)
+    }
+
+    private final class Typed: NSObject, NSTextFieldDelegate {
+        var texts: [String] = []
+        var presses = 0
+        func controlTextDidChange(_ notification: Notification) { texts.append((notification.object as? NSTextField)?.stringValue ?? "") }
+        @objc func press() { presses += 1 }
+    }
+
+    /// cmux's copy of the elements stays readable while its window is minimized or covered. A text set there was
+    /// dropped, and the client told that it worked (2026-12-22): AppKit leaves a hidden view's elements out of the tree
+    /// the action's element is looked up in.
+    @Test func anActionOnTheCopyOfAHiddenPaneIsDoneAndShown() async throws {
+        RemoteLayerApplication.adopt(.shared)
+        let content = NSView(), field = NSTextField(string: "old"), typed = Typed()
+        let button = NSButton(title: "go", target: typed, action: #selector(Typed.press))
+        field.delegate = typed
+        content.addSubview(field)
+        content.addSubview(button)
+        let surface = RemoteLayerSurface(view: content)
+        defer { surface.close() }
+        var trees: [[RemoteLayerMessage.AccessibilityNode]] = []
+        surface.bind { if case .accessibilityTree(let tree) = $0 { trees.append(tree.nodes) } }
+        func wait(_ done: () -> Bool) async throws {
+            for _ in 0..<150 where !done() { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        surface.contentChanged()
+        try await wait { !trees.isEmpty }
+        let shown = try #require(trees.last), text = try #require(shown.first { $0.value == "old" })
+        let go = try #require(shown.first { $0.role == "AXButton" })
+
+        surface.pause(true)
+        surface.handle(.accessibilityAction(.init(seq: 1, id: text.id, verb: .setValue, value: "new")))
+        #expect(field.stringValue == "new" && typed.texts == ["new"])
+        surface.handle(.accessibilityAction(.init(seq: 2, id: go.id, verb: .press)))
+        try await wait { typed.presses > 0 && trees.last?.contains { $0.value == "new" } == true }
+        #expect(typed.presses == 1)
+        #expect(trees.last?.first { $0.id == text.id }?.value == "new", "the client reads what it set")
+        #expect(surface.drawingPaused)
+
+        // Seen and hidden again: nothing goes to cmux until the next action.
+        surface.pause(false)
+        surface.pause(true)
+        #expect(surface.stage.isHidden)
     }
 }

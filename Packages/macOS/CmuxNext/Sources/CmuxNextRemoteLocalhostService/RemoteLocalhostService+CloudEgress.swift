@@ -1,4 +1,4 @@
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
 import CmuxNextDaemon
 public import CmuxNextRemoteLocalhost
 public import Foundation
@@ -161,7 +161,7 @@ extension RemoteLocalhostService {
     /// Cloud machine after this shows it from then on). `browser` finds a live tab's entry, to reload the machine's
     /// tabs after a change.
     /// `recreate` re-makes a tab's page at a URL with its store looked up again (`TabContentCache.reroute`).
-    public func attachEgressSwitch(to state: BrowserChromeTabState, key: String, browser: @escaping @MainActor (String) -> BrowserEntry?,
+    public func attachEgressSwitch(to state: any BrowserEgressChromeState, key: String, browser: @escaping @MainActor (String) -> (any BrowserLiveTabEntry)?,
                                    recreate: @escaping @MainActor (String, URL?) -> Void) {
         state.egressSwitch = { [weak self] url in self?.egressSwitch(ofTab: key, url: url) }
         state.onEgressChoice = { [weak self] choice in _ = self?.chooseEgress(choice, fromTab: key, browser: browser, recreate: recreate) }
@@ -179,7 +179,7 @@ extension RemoteLocalhostService {
     /// open connections ended with the old one), or re-makes their pages in the other store when localhost changed
     /// sides, and redraws their switches.
     @discardableResult
-    func chooseEgress(_ choice: BrowserEgressSwitch.Choice, fromTab key: String, browser: @escaping @MainActor (String) -> BrowserEntry?,
+    func chooseEgress(_ choice: BrowserEgressSwitch.Choice, fromTab key: String, browser: @escaping @MainActor (String) -> (any BrowserLiveTabEntry)?,
                       recreate: @escaping @MainActor (String, URL?) -> Void) -> Task<Void, Never>? {
         guard let cloud = cloudBrowser(ofTab: key), let egress = CloudBrowserEgress(rawValue: choice.rawValue), egress != cloud.egress else { return nil }
         // task-owner: one egress change; ends once the proxy took the route and the machine's tabs reloaded.
@@ -189,7 +189,7 @@ extension RemoteLocalhostService {
             guard change != .none else { return }
             for tab in egressTabs(forMachine: cloud.machine) {
                 guard let entry = browser(tab) else { continue }
-                entry.state.refreshEgressSwitch()
+                entry.egressChromeState.refreshEgressSwitch()
                 let url = entry.effectiveURL
                 if change == .recreate {
                     recreate(tab, url)

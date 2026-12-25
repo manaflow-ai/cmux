@@ -157,5 +157,15 @@ class ScreenSharingHelperInputs(unittest.TestCase):
         self.assertEqual(key(), before)
 
 
+    def test_size_profile_optimizes_for_size_without_disabling_unwind(self):
+        match = re.search(r"^size_profile=\(([^)]*)\)", SCRIPT.read_text(encoding="utf-8"), re.M)
+        self.assertIsNotNone(match, "build-screen-sharing-helper.sh has no size_profile=( ... ) line")
+        tokens = set(match.group(1).split())
+        self.assertIn("CARGO_PROFILE_RELEASE_OPT_LEVEL=z", tokens)
+        self.assertIn("CARGO_PROFILE_RELEASE_LTO=fat", tokens)
+        self.assertIn("CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1", tokens)
+        self.assertNotIn("CARGO_PROFILE_RELEASE_PANIC=abort", tokens)
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())
