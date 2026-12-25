@@ -112,19 +112,41 @@ export function installUiPointer(doc: Document, options: Options): UiPointerCont
     return ours(element) ? null : element;
   };
 
-  const onMove = (event: MouseEvent) => {
-    pointer = { x: event.clientX, y: event.clientY };
+  let moveFrame = 0;
+  let pendingMove: { x: number; y: number } | null = null;
+  const cancelPendingMove = () => {
+    if (moveFrame) {
+      view?.cancelAnimationFrame?.(moveFrame);
+      moveFrame = 0;
+    }
+    pendingMove = null;
+  };
+  const flushMove = () => {
+    moveFrame = 0;
+    const next = pendingMove;
+    pendingMove = null;
+    if (!next || !listening) return;
+    pointer = next;
     if (held && grace) {
-      grace = graceAfterMove(grace, now(), event.clientX, event.clientY);
+      grace = graceAfterMove(grace, now(), next.x, next.y);
       if (grace) {
         overlay?.show(current, pointer);
         return;
       }
       held = null;
     }
-    const element = elementAt(event.clientX, event.clientY);
+    const element = elementAt(next.x, next.y);
     if (element !== current) trail = [];
     outlineOn(element);
+  };
+  const onMove = (event: MouseEvent) => {
+    pendingMove = { x: event.clientX, y: event.clientY };
+    if (moveFrame) return;
+    if (view?.requestAnimationFrame) {
+      moveFrame = view.requestAnimationFrame(flushMove);
+    } else {
+      flushMove();
+    }
   };
 
   const onKey = (event: KeyboardEvent) => {
@@ -134,6 +156,7 @@ export function installUiPointer(doc: Document, options: Options): UiPointerCont
     // The picker's key: no composer caret move, no send, no other page handler.
     event.preventDefault();
     event.stopImmediatePropagation();
+    cancelPendingMove();
     if (event.key === "Escape") {
       control.stop();
       options.cancel?.();
@@ -156,10 +179,11 @@ export function installUiPointer(doc: Document, options: Options): UiPointerCont
       ensure();
       if (listening) return;
       listening = true;
-      doc.addEventListener("mousemove", onMove, true);
+      doc.addEventListener("mousemove", onMove, { capture: true, passive: true });
       (view ?? doc).addEventListener("keydown", onKey as EventListener, true);
     },
     stop() {
+      cancelPendingMove();
       if (listening) {
         doc.removeEventListener("mousemove", onMove, true);
         (view ?? doc).removeEventListener("keydown", onKey as EventListener, true);
@@ -174,10 +198,12 @@ export function installUiPointer(doc: Document, options: Options): UiPointerCont
       trail = [];
     },
     highlight(x, y) {
+      cancelPendingMove();
       control.start();
       outlineOn(elementAt(Number(x), Number(y)));
     },
     pick(x, y) {
+      cancelPendingMove();
       control.start();
       // The click's own point is a pointer position too: a deliberate move made inside the grace
       // time and clicked after it, with no mousemove since, releases the hold here.
@@ -190,9 +216,11 @@ export function installUiPointer(doc: Document, options: Options): UiPointerCont
       if (element) options.post(reportOf(element));
     },
     hide() {
+      cancelPendingMove();
       overlay?.hide();
     },
     inspectMenuTarget(x, y) {
+      cancelPendingMove();
       control.start();
       const recorded = menuTarget;
       const matches =
