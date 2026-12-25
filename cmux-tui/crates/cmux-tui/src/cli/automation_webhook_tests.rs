@@ -245,16 +245,8 @@ fn the_client_key_is_the_same_for_the_same_automation() {
 }
 
 #[test]
-fn the_three_requests_are_exact() {
+fn the_trigger_request_is_exact() {
     let p = base_plan();
-    let key = p.client_key();
-    assert_eq!(fork_path(&p), "/v1/machines/vm_src/fork");
-    assert_eq!(fork_body(&p), json!({"clientKey": key}));
-    assert_eq!(bind_path(&p), "/v1/workspaces/auto-ci-fix/machine/import");
-    assert_eq!(
-        bind_body(&p, "vm_fork"),
-        json!({"carrierMachine": "vm_fork", "expectedGeneration": 0, "clientKey": key})
-    );
     assert_eq!(TRIGGERS_PATH, "/v1/triggers");
     assert_eq!(
         trigger_body(&p, "vm_fork"),
@@ -512,6 +504,11 @@ fn a_stop_after_the_fork_names_the_step_and_keeps_the_machine() {
     assert_eq!(error["code"], "automation.webhook.workspace_taken");
 }
 
+/// A machine as the platform describes one, with every field its spec requires.
+const FORK: &str = r#"{"provider":"cloud","id":"vm_fork","region":"us","shape":{"vcpu":1,"memGiB":1,"diskGiB":1},"state":"running","capabilities":{"snapshot":true,"restore":true,"fork":true,"exec":true,"stats":true,"restart":true,"ports":true,"desktop":true,"clientSession":true,"sizing":true,"persistentHome":true,"attachTransports":[]},
+    "creator":"x","visibility":"team",
+    "createdAt":1,"kind":"user","present":[],"cost":{"currency":"USD","estimated":true,"hourlyUsd":1,"idleHourlyUsd":1,"accruedUsd":1,"runningUsd":1,"totalUsd":1,"runningSince":1}}"#;
+
 /// A fake platform that answers the requests in order with `replies` and keeps what it saw.
 fn platform(replies: Vec<(u16, &'static str)>) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -563,7 +560,7 @@ fn body_of(request: &str) -> Value {
 #[test]
 fn create_forks_binds_and_registers_in_that_order() {
     let (origin, seen) = platform(vec![
-        (200, r#"{"id":"vm_fork","provider":"cloud","state":"running"}"#),
+        (200, FORK),
         (
             200,
             r#"{"machineId":"vm_fork","generation":1,"provider":"cloud","connectionMachine":"vm_fork","reconnectRequired":true}"#,
@@ -585,8 +582,11 @@ fn create_forks_binds_and_registers_in_that_order() {
     assert!(seen[0].starts_with("POST /v1/machines/vm_src/fork "), "{}", seen[0]);
     assert!(seen[1].starts_with("POST /v1/workspaces/auto-ci-fix/machine/import "), "{}", seen[1]);
     assert!(seen[2].starts_with("POST /v1/triggers "), "{}", seen[2]);
-    assert_eq!(body_of(&seen[0]), fork_body(&p));
-    assert_eq!(body_of(&seen[1]), bind_body(&p, "vm_fork"));
+    assert_eq!(body_of(&seen[0]), json!({"clientKey": p.client_key()}));
+    assert_eq!(
+        body_of(&seen[1]),
+        json!({"carrierMachine": "vm_fork", "expectedGeneration": 0, "clientKey": p.client_key()})
+    );
     assert_eq!(body_of(&seen[2]), trigger_body(&p, "vm_fork"));
     for request in seen.iter() {
         let lower = request.to_ascii_lowercase();
@@ -599,7 +599,7 @@ fn create_forks_binds_and_registers_in_that_order() {
 #[test]
 fn a_refused_bind_stops_before_the_trigger() {
     let (origin, seen) = platform(vec![
-        (200, r#"{"id":"vm_fork"}"#),
+        (200, FORK),
         (400, r#"{"code":"machine.turn_machine_conflict","message":"x"}"#),
     ]);
     let p = base_plan();
@@ -619,4 +619,20 @@ fn rm_takes_a_trigger_id() {
     );
     assert!(trigger_id("../machines").is_err());
     assert!(trigger_id("trg_1").is_err());
+}
+
+/// A refusal keeps the platform's code and its numbers, whichever way the call was sent.
+#[test]
+fn a_refused_fork_reads_the_same_as_any_refused_call() {
+    let refusal = r#"{"_tag":"MachineForbidden","code":"cloud.quota.vm_limit","message":"x","limit":3,"used":3,"retryable":false}"#;
+    let (origin, seen) = platform(vec![(403, refusal), (403, refusal)]);
+    let platform = Platform::new(origin, "tok".into(), Duration::from_secs(5))
+        .unwrap_or_else(|_| panic!("no platform"));
+    let generated = fork(&platform, &base_plan()).unwrap_err();
+    assert_eq!(generated, platform.post("/v1/other", json!({})).unwrap_err());
+    let CallError::Status { status: 403, code, facts: Some(_) } = generated else {
+        panic!("{generated:?}")
+    };
+    assert_eq!(code, "cloud.quota.vm_limit");
+    assert_eq!(seen.lock().unwrap().len(), 2);
 }
