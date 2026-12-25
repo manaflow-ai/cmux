@@ -13,11 +13,13 @@ extension SidebarModel {
     /// Made once per change of what it reads (`SidebarItemOrderInputs`), so
     /// a Cmd-1…9 or Cmd-Ctrl-[ / ] press costs a key compare, not a layout
     /// of every row. The selected hidden agent session is part of the drawn order.
+    /// A space shown again takes the order it had when its rows are where they were (`keptItemOrder`).
     public var itemOrder: SidebarItemOrder {
         let inputs = SidebarItemOrderInputs(self)
         if let cached = itemOrderCache, cached.inputs == inputs { return cached.order }
-        let order = makeItemOrder()
+        let order = keptItemOrder(inputs) ?? makeItemOrder()
         itemOrderCache = (inputs, order)
+        keepItemOrder(order, inputs)
         return order
     }
 
