@@ -1,3 +1,4 @@
+import CmuxNextActions
 import CmuxNextCompat
 @testable import CmuxNextControl
 import CmuxNextSettings
@@ -62,6 +63,22 @@ import Testing
         let result = await router.handle(ControlRequest(id: "1", method: "probe.holds", params: [:]))
         answered.withLock { $0 = true }
         #expect(code(result) == "timeout", "\(result)")
+    }
+
+    /// The wait for an action's work after its handler ran has a limit of its own, on the same clock.
+    @Test func anActionThatSettlesWhileTheMainThreadServesOthersAnswers() async {
+        let time = MainThreadEngineStart(credit: .seconds(60))
+        let router = router(limit: .seconds(1), counting: time)
+        let work = Task<ActionWorkFailure?, Never> { try? await Task.sleep(for: .milliseconds(500)); return nil }
+        let (busy, free) = AsyncStream.makeStream(of: Void.self)
+        async let others: Void = time.counting { for await _ in busy {} }
+        while !time.isRunning { await Task.yield() }
+        let settled = await router.settle(ControlActionRun(outcome: .ran, work: [work]), scope: ControlCommandScope(idempotencyKey: nil),
+                                          action: "probe", method: "action.run", deadline: .now + .milliseconds(100),
+                                          uncounted: time, replyBy: { .now })
+        free.finish()
+        await others
+        if case .failure(let error) = settled { Issue.record("\(error)") }
     }
 
     @Test func theAppsRouterCountsEverythingButChromiumsStart() {
