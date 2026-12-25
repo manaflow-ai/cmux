@@ -524,22 +524,17 @@ fn a_command_on_the_refused_list_is_not_taken_from_the_owner_link() {
 /// `every_app_command_is_decided_for_the_owner_link` fails (2026-11-05: new-tab and
 /// set-default-colors were simply missing, and `cmux cloud ssh` met remote_denied).
 const NOT_OVER_NATIVE_OWNER: &[&str] = &[
+    // `agent-session-share-create`, `-list`, `-revoke`, `-kick`, `-room`, `-invite`, `-invite-chat` and
+    // `-uninvite` stood here too: #40159 lets the owner share a chat on their own machine, so they
+    // are in `native_owner::COMMANDS` alone.
     "ack-tab-notifications",
     "add-screens-to-screen-group",
     "add-tabs-to-tab-group",
     "agent-cli-update-job",
-    "agent-session-share-create",
-    "agent-session-share-invite",
     // `cmux device setup|start` for this Mac's own app only: it reaches the person's other Macs
     // over ssh, never for a device on the owner link.
     "device-setup",
-    "agent-session-share-invite-chat",
-    "agent-session-share-kick",
-    "agent-session-share-list",
     "agent-session-share-open-link",
-    "agent-session-share-revoke",
-    "agent-session-share-room",
-    "agent-session-share-uninvite",
     "apps-agent-inventory-changed",
     "apps-chat-action",
     "apps-dispatch",
@@ -689,9 +684,9 @@ const NOT_OVER_NATIVE_OWNER: &[&str] = &[
     "wait-for",
     "ws-listen",
     // The requests the build generates (2026-12-25). Stay refused: these read or change chats,
-    // tokens, files and Cloud sessions. An entry that
-    // admits chats answers `conversation-list`, `-snapshot`, `-history`, `-op` and `-typing` for
-    // the owner's own chats by its own path (`remote_relay::intercept`).
+    // tokens, files and Cloud sessions. An entry that admits chats answers `conversation-list`,
+    // `-snapshot`, `-history`, `-op` and `-typing` for the owner's own chats by its own path
+    // (`remote_relay::intercept`).
     "chief-inspect",
     "cloud-conversation-history",
     "cloud-conversation-live",
@@ -733,16 +728,38 @@ const NOT_OVER_NATIVE_OWNER: &[&str] = &[
     "offer-link-to-phone",
     "record-notification-delivery",
     "set-personal-terminal",
+    // On neither list until 2026-12-25 (this contract read only the app's Requests folder, and all
+    // but `apps-machine-state-watch` are declared outside it). None is taken from the owner link
+    // today; each stays refused until it is decided.
+    "agent-cli-intents-attach",
+    "agent-cli-intents-list",
+    "agent-cli-intents-record",
+    "agent-cli-intents-settle",
+    "agent-cli-update-job-resolve",
+    "apps-machine-state-watch",
+    "bind-conversation-tab-session",
+    "browser-runtime-start",
+    "browser-runtime-status",
+    "browser-runtime-stop",
+    "cloud-attachment-read",
+    "cloud-attachment-upload",
+    "cloud-environment",
+    "cloud-inbox-op",
+    "conversation-import",
+    "conversation-inbox-op",
+    "home-inbox",
+    "loopback-open",
+    "vault-env",
 ];
 
 /// Contract: every command the app's daemon client declares (`static let command = "..."` under
-/// CmuxNextDaemon/Requests, or a request the build generates from
+/// CmuxNextDaemon, or a request the build generates from
 /// `bindings/codegen/swift_app/bindings.json`) is either taken by the owner carrier or listed
 /// above.
 #[test]
 fn every_app_command_is_decided_for_the_owner_link() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests");
+        .join("../../../Packages/macOS/CmuxNext/Sources/CmuxNextDaemon");
     if !root.is_dir() {
         eprintln!("skipped: {} is not in this checkout", root.display());
         return;
