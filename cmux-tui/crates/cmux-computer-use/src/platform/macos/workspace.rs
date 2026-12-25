@@ -812,8 +812,9 @@ pub(super) fn add_prefixed_running(
 ) {
     for (id, name) in running {
         // Bundle ids compare in any case, as the deny list's matcher does.
-        let lower = id.to_ascii_lowercase();
-        if !prefixes.iter().any(|p| lower.starts_with(&p.to_ascii_lowercase())) {
+        if !prefixes.iter().any(|p| {
+            id.as_bytes().get(..p.len()).is_some_and(|h| h.eq_ignore_ascii_case(p.as_bytes()))
+        }) {
             continue;
         }
         let key = name.trim().to_lowercase();
