@@ -325,7 +325,13 @@ _ORIG_SUBPROCESS_RUN = subprocess.run
 
 
 def _proc_match_cmdline(pattern: str, uid: int | None = None, exclude_self: bool = True) -> list[tuple[int, str]] | None:
-    if sys.platform != "linux" or subprocess.run is not _ORIG_SUBPROCESS_RUN:
+    fn = subprocess.run
+    if (
+        sys.platform != "linux"
+        or fn is not _ORIG_SUBPROCESS_RUN
+        or getattr(fn, "__module__", None) != "subprocess"
+        or getattr(fn, "__qualname__", None) != "run"
+    ):
         return None
     try:
         rx = re.compile(pattern)
