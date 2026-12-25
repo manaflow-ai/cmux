@@ -33,7 +33,21 @@ mod identify;
     not(feature = "dhat-heap")
 ))]
 #[global_allocator]
-static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static ALLOC: acpmux::heap_sample::Sampled<mimalloc::MiMalloc> =
+    acpmux::heap_sample::Sampled(mimalloc::MiMalloc);
+
+// Every other build keeps the system's allocator, wrapped in the sampled heap profile
+// (`acpmux daemon heap-dump`), off until started: one relaxed load per call. The macOS app ships
+// this executable as `acpmux` (a symlink), so without the wrapper the heap-dump of Leo's daemon
+// read 0 B after 20 minutes: the profile was compiled in but nothing fed it.
+#[cfg(all(
+    not(feature = "dhat-heap"),
+    not(all(target_os = "linux", target_env = "musl")),
+    not(all(windows, feature = "windows-thin-exe"))
+))]
+#[global_allocator]
+static ALLOC: acpmux::heap_sample::Sampled<std::alloc::System> =
+    acpmux::heap_sample::Sampled(std::alloc::System);
 
 /// mimalloc's options for a long-lived daemon, acpmux-standalone's (RFD 0156, measured there):
 /// freed pages go back at once (`purge_delay` 0), arenas commit only what they touch, a thread heap
@@ -68,6 +82,9 @@ fn tune_allocator() {
 
 #[cfg(not(all(windows, feature = "windows-thin-exe")))]
 fn main() -> std::process::ExitCode {
+    // ACPMUX_HEAP_SAMPLE_BYTES at start, before any thread (acpmux's heap_profile::start).
+    // SAFETY: first in `main`, no other thread runs.
+    unsafe { acpmux::heap_sample::start_from_env() };
     // Before any thread starts, so every thread heap reads `page_full_retain`.
     #[cfg(all(
         any(
