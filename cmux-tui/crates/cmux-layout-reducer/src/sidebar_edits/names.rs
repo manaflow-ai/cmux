@@ -18,9 +18,7 @@ pub fn valid_group_name(name: &str) -> bool {
         return false;
     }
     if ["grp_", "ws_", "tab_", "pane_", "win_", "workspace_group:"].iter().any(|prefix| {
-        label.len() >= prefix.len()
-            && label.is_char_boundary(prefix.len())
-            && label[..prefix.len()].eq_ignore_ascii_case(prefix)
+        label.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
     }) {
         return false;
     }
