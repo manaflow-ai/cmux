@@ -1309,6 +1309,23 @@ class CloudMachineRevoke(unittest.TestCase):
         self.assert_ok(self.point(self.build("e" * 40, COMMITTED_AT + 900, "5" * 64), run_id="8"))
         self.assertEqual(self.now()["commit"], "e" * 40)
 
+    def test_an_urgent_build_goes_ahead_with_its_reason(self):
+        self.two_builds()
+        at_ten = self.build(self.NEXT, COMMITTED_AT + 120, "4" * 64, pct=10)
+        self.assert_ok(self.point(at_ten, run_id="3"))
+        fix = "e" * 40
+        self.assert_ok(self.point(self.build(fix, COMMITTED_AT + 180, "5" * 64, purpose="cmux-linux-release"), run_id="4"))
+        self.assert_ok(self.point(self.build(fix, COMMITTED_AT + 180, "5" * 64), run_id="5"))
+        self.assertEqual(self.now()["commit"], self.NEXT)
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.run_tool("ahead", "--to", fix, "--reason", " ", "--work", str(self.tmp / "work"))
+        self.assertIn("say why", err.getvalue())
+        out = self.run_tool("ahead", "--to", fix, "--reason", "chats fail", "--work", str(self.tmp / "work"))
+        self.assert_ok(self.point(out, run_id="6"))
+        value = self.now()
+        self.assertEqual((value["commit"], value["committed_at"], value["urgent"]), (fix, COMMITTED_AT + 180, "chats fail"))
+        self.assertEqual(value["rollout"], {"pct": 0, "rings": {"internal": {"pct": 10}}})
+
     def test_it_names_itself_to_the_file_server(self):
         """files.cmux.com answers Python's default User-Agent with a 403, for a published file too."""
         class Server(http.server.BaseHTTPRequestHandler):
@@ -1340,6 +1357,134 @@ class CloudMachineRevoke(unittest.TestCase):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as err:
             self.run_tool("lift")
         self.assertIn("is not held", err.getvalue())
+
+
+class CloudMachineFinishFirst(unittest.TestCase):
+    """A build keeps the channel until it is at every customer (web-ota-pointer.py waits_for). The day runs on a
+    virtual clock through the real first-pct, newer and step; signatures are left out."""
+
+    DAY, MERGE, TICK = 24 * 3600, 600, 900  # a merge every 10 minutes; the ring gate every 15
+    T0 = 1_800_000_000
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.now, self.on_channel, self.summary = self.T0, self.tmp / "channel.json", self.tmp / "summary.md"
+        self.failed = set()
+
+        def plain(path, *_args, return_pq_status=False, **_kwargs):
+            value = json.loads(pathlib.Path(path).read_text())
+            return (value, True) if return_pq_status else value
+
+        def verify(argv, **_kwargs):
+            path = argv[argv.index("--pointer") + 1]
+            return subprocess.CompletedProcess(argv, 0, pathlib.Path(path).read_text(), "")
+        for patch in (mock.patch.object(pointer, "verified_payload", plain), mock.patch.object(pointer, "load_keys"),
+                      mock.patch.object(pointer.time, "time", lambda: self.now),
+                      mock.patch.object(channel.subprocess, "run", verify),
+                      mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(self.summary)})):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_channel(self, *argv):
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()) as out:
+            code = channel.main(["cmux-machine-channel.py", *map(str, argv)])
+        return code, out.getvalue().strip()
+
+    def inventory(self):
+        """Every machine a share covers took the build at once, and none failed but on self.failed."""
+        commit = self.current()["commit"] if self.on_channel.exists() else None
+        rings = {ring: {"updated": 3, "update_failed": 0} for ring in ("internal", "customer")}
+        path = self.tmp / "inventory.json"
+        path.write_text(json.dumps({"commit": commit, "updated": 6, "update_failed": int(commit in self.failed),
+                                    "rings": rings}))
+        return path
+
+    def current(self):
+        return json.loads(self.on_channel.read_text())
+
+    def offer(self, value):
+        """The point script's last step: `newer`, then the upload. Whether it moved the channel."""
+        path = self.tmp / "new.json"
+        path.write_text(json.dumps(value))
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = pointer.main(["web-ota-pointer.py", "newer", "--pointer", str(path), "--keys", "-",
+                                 "--current", str(self.on_channel)])
+        if not code:
+            shutil.copyfile(path, self.on_channel)
+        return not code
+
+    def build(self, number, **extra):
+        commit = f"{number:040x}"
+        shares = [int(self.run_channel("first-pct", "--first", first, "--current", self.on_channel, "--keys", "-", "--commit",
+                                       commit, "--inventory", self.inventory(), "--ring", ring, *flag)[1])
+                  for ring, first, flag in (("customer", 0, ["--internal-ring"]), ("internal", 10, []))]
+        return {"purpose": "cmux-cloud-machine-update", "channel": "cloud-machine", "commit": commit, "key": f"{number:064x}",
+                "committed_at": self.now, "published_at": self.now, "expires_at": self.now + 30 * 86400, "targets": {},
+                "rollout": {"pct": shares[0], "rings": {"internal": {"pct": shares[1]}}}} | extra
+
+    def step(self):
+        out = self.tmp / "step.json"
+        code, _ = self.run_channel("step", "--current", self.on_channel, "--keys", "-", "--inventory", self.inventory(),
+                                   "--now", self.now, "--out", out)
+        if code == 0:
+            self.assertTrue(self.offer(json.loads(out.read_text())))
+
+    def day(self):
+        """{build: minutes from its merge until it is at every customer}, over one day."""
+        full, started = {}, {}
+        for second in range(0, self.DAY, 300):
+            self.now = self.T0 + second
+            if second % self.MERGE == 0:
+                value = self.build(second // self.MERGE + 1)
+                started[value["commit"]] = self.now
+                self.offer(value)
+            if second % self.TICK == 0:
+                self.step()
+            value = self.current()
+            if value["rollout"]["pct"] == 100:
+                full.setdefault(value["commit"], (self.now - started[value["commit"]]) // 60)
+        return full
+
+    def test_a_day_of_merges_every_ten_minutes(self):
+        with mock.patch.object(pointer, "waits_for", lambda *_args: None):
+            before = self.day()
+        self.on_channel.unlink()
+        after = self.day()
+        self.assertEqual(before, {})  # no build ever stood long enough for one step
+        minutes = list(after.values())
+        print(f"\nbuilds at every customer in a day: before {len(before)}, after {len(after)}; minutes: {minutes}")
+        self.assertGreaterEqual(len(after), 9)
+        self.assertLessEqual(max(minutes), 240)
+
+    def test_a_build_that_stands_still_makes_room_after_three_hours(self):
+        first = self.build(1)
+        self.offer(first)
+        self.failed.add(first["commit"])  # the ring gate holds it
+        for minutes in range(10, 180, 10):
+            self.now = self.T0 + minutes * 60
+            self.step()
+            self.assertFalse(self.offer(self.build(1 + minutes)), minutes)
+        self.assertIn("waits: 000000000000 is at 0% of customers", self.summary.read_text())
+        self.assertEqual(len(self.summary.read_text().splitlines()), 17)  # one line for every run that waited
+        self.now = self.T0 + 180 * 60
+        self.assertTrue(self.offer(self.build(500)))
+
+    def test_what_never_waits(self):
+        self.offer(self.build(1))
+        old = self.current()
+        self.now += 600
+        for name, value in (("urgent", self.build(2, urgent="a fix")),
+                            ("rollback", self.build(3, committed_at=old["committed_at"] + 1)),
+                            ("take-back", self.build(4, held=True, revoked=[old["commit"]]))):
+            with self.subTest(name):
+                self.on_channel.write_text(json.dumps(old))
+                self.assertTrue(self.offer(value))
+        # Held after the take-back, also for an urgent build; after the lift the next build comes at once.
+        self.now += 600
+        self.assertFalse(self.offer(self.build(5, urgent="a fix")))
+        self.assertTrue(self.offer(self.current() | {"held": False, "committed_at": self.current()["committed_at"] + 1}))
+        self.assertTrue(self.offer(self.build(6)))
 
 
 class CloudMachineRolloutStep(unittest.TestCase):
