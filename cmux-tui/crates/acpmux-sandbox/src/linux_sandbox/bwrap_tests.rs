@@ -623,15 +623,12 @@ async fn regression_real_bwrap_hides_protected_files_that_appear_before_the_star
     assert!(out.status.success(), "new: {out:?}");
     assert_eq!(out.stdout, b"ran\n");
 
+    // A save under a longer name, then the rename: hidden before it and after it.
     fs::remove_file(&login).unwrap();
-    let part = p.home.join(".claude/half-written");
+    let part = p.home.join(".claude/.credentials.json.tmp.1");
     fs::write(&part, "late-secret").unwrap();
     let out = run_after(&p, look, || fs::rename(&part, &login).unwrap()).await;
-    assert!(!out.status.success(), "a renamed source was mounted: {out:?}");
-    assert_eq!(out.stdout, b"", "the program ran: {out:?}");
-    // What the keeper does then: it plans again from the HOME as it is.
-    let out = run_after(&p, look, || {}).await;
-    assert!(out.status.success(), "planned again: {out:?}");
+    assert!(out.status.success(), "renamed: {out:?}");
     assert_eq!(out.stdout, b"ran\n");
 }
 
