@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "build": "5172254597301",
+  "notes": "notes/5172254597301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88676,
+      "title": "fix(ci): deepen shallow clones before merge checks in fresh-merge and gh-merge-green",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88681,
+      "title": "test: the member tests OOM rerun test copies scripts/ci/lib beside the script",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88672,
+      "title": "perf(cmux-theme-tokens): 256-entry luminance LUT, hoisted OKLCH trig, stack constraints, O(1) spec lookup, and in-place median cut",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88670,
+      "title": "fix(webviews): save flushed drag order on drop before queued rAF commits (follow-up to #88664)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88670/hv-2bd12abc1253-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88673,
+      "title": "perf(scripts): non-Rust syscall wave 9 (0-fork /proc, file_digest, scandir)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88636,
+      "title": "perf(macos): mark Chief engine, launch, cloud, remote, and import async helpers @concurrent",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88636/hv-2a6307d84580-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88666,
+      "title": "perf(cmux-home-rules): zero-alloc ASCII fast paths for fold/prefix/contains/case_equal/standard_order",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
