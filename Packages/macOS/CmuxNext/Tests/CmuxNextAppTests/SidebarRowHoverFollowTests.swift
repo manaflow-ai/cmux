@@ -40,8 +40,10 @@ import Testing
         let above = rows[1], below = rows[2]
         let frameAbove = list.frame(for: above), frameBelow = list.frame(for: below)
         #expect(Self.hover(list, x: frameBelow.midX, y: frameBelow.midY) == below.key)
-        for (x, y) in [(frameAbove.maxX - 1, frameAbove.maxY - 1), (frameAbove.midX, frameAbove.maxY - 1),
-                       (frameAbove.maxX - 1, frameAbove.midY)] as [(CGFloat, CGFloat)] {
+        // The hover ends before the fill's right edge (#78894), and starts at its left one.
+        let right = frameAbove.maxX - SidebarStyle.horizontalInset - 1, left = frameAbove.minX + 1
+        for (x, y) in [(right, frameAbove.maxY - 1), (frameAbove.midX, frameAbove.maxY - 1), (right, frameAbove.midY),
+                       (left, frameAbove.maxY - 1), (left, frameAbove.midY)] as [(CGFloat, CGFloat)] {
             list.setHovered(below.key)
             #expect(Self.hover(list, x: x, y: y) == above.key, "(\(x), \(y)) on the row above kept \(String(describing: list.hoveredKey))")
             let lit = rows.compactMap { list.rowViews[$0.key] }.filter(\.isHovered).map(\.key)
