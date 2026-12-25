@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "build": "5175181497101",
+  "notes": "notes/5175181497101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88774,
+      "title": "acpmux: checked JSON reads in the stop and stuck-turn paths",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88765,
+      "title": "perf(cmux-upstream-error,acpmux,cmux-tui): zero-alloc error classification, priority matching, and device lookup",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88744,
+      "title": "perf(swift): move BrowserTab core to CmuxNextBrowserCore and decouple 4 targets (-392k transitive LOC, layer_hard -2)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88744/hv-ac2a98c42f59-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
