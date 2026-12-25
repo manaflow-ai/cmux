@@ -34,6 +34,8 @@ import QuartzCore
     var sparePage: SpacePageView?
     /// The old space's rows as they were drawn, while a switch that did not come from the fingers slides; nil at rest.
     var slideOut: SpacePageView?
+    /// Runs its closure when a switch's slide has ended: Core Animation's word, or a test's.
+    var slideEnd: @MainActor (@escaping @MainActor () -> Void) -> Void = { CommitCompletion.set($0) }
     /// The "+" past the last space, while a pull shows it.
     var createCue: SpaceCreateCue?
     /// The rows every space shows (`SpaceStillBand`), held still while the pages move: their picture over the pages,

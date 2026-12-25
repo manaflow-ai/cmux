@@ -44,7 +44,7 @@ extension SidebarSpacePaging {
         holdStill()
         if let still { Self.clip(container, below: still.cut) }
         CATransaction.begin()
-        CommitCompletion.set { [weak self, weak container] in
+        slideEnd { [weak self, weak container] in
             guard let self, self.liveHost != nil, let container, self.slideOut === container else { return }
             self.endSwitchSlide()
         }

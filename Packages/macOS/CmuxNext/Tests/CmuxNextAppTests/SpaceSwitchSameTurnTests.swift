@@ -10,8 +10,9 @@ import Testing
 /// spaces in sidebar also feels kinda slow". A space switch changed only the window's state
 /// (`WindowManager.switchProfile`) and left the rest to observers: the content swap to one main-actor turn, the
 /// sidebar's rows to a second, the list's draw to a third, and then the old rows slid out. Every entrypoint now
-/// shows the space in the turn of its input: the sidebar lists the space's rows at rest and the content area
-/// shows its workspace before the input's handler returns. Each test reads the window with no await and no run
+/// shows the space in the turn of its input: the sidebar lists the space's rows in their place and the content area
+/// shows its workspace before the input's handler returns. Since #75714 the new rows also push a picture of the old
+/// ones out; that slide delays nothing and has its own tests (`SpaceSwitchSlideTests`). Each test reads the window with no await and no run
 /// loop turn after the input, in a window the app's `WindowManager` holds.
 @MainActor @Suite(.serialized)
 struct SpaceSwitchSameTurnTests {
@@ -37,7 +38,11 @@ struct SpaceSwitchSameTurnTests {
         #expect(bench.state.profileID == room, "\(input): the window's space is \(bench.state.profileID.rawValue)")
         #expect(shown.sidebar, "\(input): the sidebar does not list the space's rows in the input's turn")
         #expect(shown.content, "\(input): the content area shows \(bench.shownWorkspace ?? "nothing"), not a workspace of the space")
-        #expect(shown.atRest, "\(input): a page of the old space is beside the list")
+        // The rows are in place at once; what may still slide out is one picture of the old ones (`SpaceSwitchSlideTests`).
+        let sidebar = bench.controller.sidebar.container.sidebarView, paging = sidebar.spacePaging
+        #expect(paging.neighbor == nil && paging.pager == nil && paging.pendingTarget == nil, "\(input): a second list is beside the list")
+        #expect(SpaceSwitchBench.pages(in: sidebar) == [paging.slideOut].compactMap { $0 }, "\(input): a page besides the slide's picture is over the list")
+        #expect((paging.page.layer?.transform.m41 ?? 0) == 0, "\(input): the list is not in its place")
     }
 
     /// The one path every entrypoint ends in (the keys, the palette, the CLI and the socket through the

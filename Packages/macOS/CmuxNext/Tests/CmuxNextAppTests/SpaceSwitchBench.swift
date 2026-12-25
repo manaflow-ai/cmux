@@ -201,7 +201,7 @@ final class SpaceSwitchBench {
         return (shows(room), content, Self.pages(in: controller.sidebar.container.sidebarView).isEmpty)
     }
 
-    private static func pages(in view: NSView) -> [SpacePageView] {
+    static func pages(in view: NSView) -> [SpacePageView] {
         view.subviews.flatMap { ($0 as? SpacePageView).map { [$0] } ?? pages(in: $0) }
     }
 
