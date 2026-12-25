@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51758253058",
+  "recorded_at": "2026-12-25T09:14:37Z",
+  "reason": "cmux-tui 89ef78bf94ae changes the image's cmux-tui (pinned 5bd5509def40)",
+  "dry_run": false,
+  "cmux_tui": "89ef78bf94ae33be224325400978ad74f13152c0",
+  "fixes": [
+    {
+      "sha": "89ef78bf94ae33be224325400978ad74f13152c0",
+      "mergedAt": "2026-12-25T03:28:53-05:00",
+      "subject": "build(rust): drop ratatui-macros, fs2, plist/serde, syntect, and time/macros bloat (wave 47) (#88794)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T09:14:37Z",
+    "snapshot_id": "sh-f6b057a1aa80465aba8d25520e43f9b5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51758253058): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1304694d56fd2822b4a55cd2e93e23d41a82c0bd",
+    "image": "cloud-native-auto-89ef78bf-51758253058-1",
+    "revision": "ci-51758253058-1",
+    "at": "2026-12-25T09:14:37Z"
+  },
+  "rolled_back": false
+}
