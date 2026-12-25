@@ -8,15 +8,65 @@ a build. Installing the kept app needs a simulator, so that half (_carry) is not
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
-HOST = (Path(__file__).resolve().parents[1] / "scripts" / "ios-live" / "host.sh").read_text()
+ROOT = Path(__file__).resolve().parents[1]
+HOST = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+OUTSIDE = re.search(r"^ffi_outside=\((.*)\)$", HOST, re.M).group(1).split()
+# The fixed paths warm_same compares, as host.sh writes them (globs left out).
+NAMED = [p for p in re.search(r'"\$\{ffi_outside\[@\]\}" (.*?) >/dev/null', HOST, re.S).group(1).replace("\\\n", " ").split() if "'" not in p]
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+
+
+def manifest(crate: str) -> dict:
+    return tomllib.loads((ROOT / crate / "Cargo.toml").read_text())
+
+
+def ffi_crates() -> set[str]:
+    """The phone library's crates: cmux-next-ios/rust's own and every path crate they build with (not dev-dependencies)."""
+    todo = [str(p.parent.relative_to(ROOT)) for p in (ROOT / "cmux-next-ios/rust/crates").glob("*/Cargo.toml")]
+    seen: set[str] = set()
+    while todo:
+        crate = todo.pop()
+        if crate in seen:
+            continue
+        seen.add(crate)
+        data = manifest(crate)
+        tables = [data, *data.get("target", {}).values()]
+        for name, spec in ((n, s) for t in tables for k in ("dependencies", "build-dependencies") for n, s in t.get(k, {}).items()):
+            base = crate
+            if isinstance(spec, dict) and spec.get("workspace"):
+                base = next(str(p) for p in Path(crate).parents if (ROOT / p / "Cargo.toml").exists() and "workspace" in manifest(str(p)))
+                spec = manifest(base)["workspace"]["dependencies"][name]
+            if isinstance(spec, dict) and "path" in spec:
+                todo.append(os.path.normpath(os.path.join(base, spec["path"])))
+    return seen
+
+
+def outside_files(crates: set[str]) -> set[str]:
+    """Repository files outside every crate and the folders warm_same compares anyway (NAMED) that the crates' sources include or their build scripts name."""
+    found = set()
+    for crate in crates:
+        for source in [*(ROOT / crate / "src").rglob("*.rs"), ROOT / crate / "build.rs"]:
+            name = str(source.relative_to(ROOT))
+            if not source.exists() or re.search(r"(^|/|_)tests?(\.rs$|/)", name):
+                continue
+            text = re.sub(r"(?m)^\s*//.*$", "", source.read_text())
+            hits = [os.path.join(os.path.dirname(name), m) for m in re.findall(r'include(?:_str|_bytes)?!\(\s*"([^"]+)"', text)]
+            hits += [crate + "/" + m.lstrip("/") for m in re.findall(r'CARGO_MANIFEST_DIR"\)\s*,\s*"([^"]+)"', text)]
+            if source.name == "build.rs":
+                hits += [crate + "/" + m for m in re.findall(r'"((?:\.\./)+[^"]+)"', text)]
+            for path in map(os.path.normpath, hits):
+                if not any(path == c or path.startswith(c + "/") for c in [*crates, *NAMED]):
+                    found.add(path)
+    return found
 
 
 class WarmSameApp(unittest.TestCase):
@@ -47,7 +97,7 @@ class WarmSameApp(unittest.TestCase):
         (self.slot / "state.json").write_text(json.dumps(values))
 
     def same(self, tip: str, mirror: str = "", cache: str = "1") -> str:
-        body = re.search(r"^warm_same\(\) \{\n.*?^\}\n", HOST, re.S | re.M).group(0)
+        body = f'ffi_outside=({" ".join(OUTSIDE)})\n' + re.search(r"^warm_same\(\) \{\n.*?^\}\n", HOST, re.S | re.M).group(0)
         script = f'set -euo pipefail\nbase_root="{self.tmp}/root" mirror="{mirror or self.src}" app_cache_mode={cache}\n{body}'
         p = subprocess.run(["bash", "-c", script + f'if from="$(warm_same 1 {tip})"; then echo "$from"; else echo build; fi'],
                            capture_output=True, text=True)
@@ -61,13 +111,16 @@ class WarmSameApp(unittest.TestCase):
         for path in ("cmux-next-ios/App/a.swift", "cmux-next-ios/project.yml", "cmux-tui/crates/cmux-egress/src/lib.rs",
                      "Packages/Shared/CmuxTheme/T.swift", "Packages/iOS/CmuxTabsKit/T.swift", "vendor/sdk/a.swift",
                      "AppIcon.icon/icon.json", ".xcode-version", "cmux-tui/Cargo.toml", "scripts/ios-live/host.sh",
-                     "scripts/ci/cmux-next-ios-sim.sh", "scripts/ci/ios_ffi_cache.py"):
+                     "scripts/ci/cmux-next-ios-sim.sh", "scripts/ci/ios_ffi_cache.py", *OUTSIDE):
             with self.subTest(path):
                 tip = self.commit(path)
                 self.assertEqual(self.same(tip), "build")
                 self.state(dd_base=tip, base=tip)
                 (self.slot / "logs" / "warm.tested").write_text(tip + "\n")
                 self.assertEqual(self.same(self.commit("web/x.ts")), tip)
+
+    def test_the_list_names_every_file_the_ffi_crates_compile_in_from_outside(self) -> None:
+        self.assertEqual(sorted(OUTSIDE), sorted(outside_files(ffi_crates())))
 
     def test_every_doubt_is_a_build(self) -> None:
         tip = self.commit("web/x.ts")
