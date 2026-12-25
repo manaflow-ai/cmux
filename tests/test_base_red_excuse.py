@@ -14080,6 +14080,8 @@ RAW_LOG_READERS = {
     "gallery_replay_crash": "the gallery health gate; the verdict compares gallery artifacts (gallery_classify)",
     "gallery_crash_verdict": "compares gallery health artifacts, per state, never log lines",
     "web_test_verdict": "per-test webview verdicts from run-webviews-tests.sh's own per-file blocks",
+    "fleet_swift_red_steps": "the fleet Swift step's own closing list of its steps and exit codes; compares nothing",
+    "fleet_swift_verdict": "per-test Swift verdicts of the PR's fleet job against the tip Swift suite's (classify_any)",
     "failing_annotations": "a parser of a whole log's `##[error]` lines, each sorted by whether a failing step's exit "
                            "line closes it; feeds annotation_verdict alone",
     "annotation_verdict": "compares the two sides' failing_annotations only when neither names a test, crash or "
@@ -14089,7 +14091,7 @@ RAW_LOG_READERS = {
 # The functions that read a log from GitHub: they hand it to failed_view, a gate or a per-test verdict above, and
 # return no raw log to a comparator.
 LOG_FETCHERS = frozenset({"annotation_evidence", "lost_runner_log", "read_head", "base_evidence", "unplaced_base_evidence", "unplaced_head_evidence", "compile_base_evidence", "shared_generated_host", "shared_catalog_host", "pr_only_step_verdict", "other_pr_setup_verdict", "passed_on_base_verdict", "guard_routes_view", "guard_group_report",
-                          "web_test_verdict", "cut_short_web_verdict", "windows", "rollup_no_verdict", "log"})
+                          "web_test_verdict", "fleet_swift_verdict", "cut_short_web_verdict", "windows", "rollup_no_verdict", "log"})
 RAW_NAME = re.compile(r"^(?:\w+_)?logs?$")
 
 

@@ -10,7 +10,8 @@ target's bundle starts.
 
 FILTER is a suite filter as the lanes write it: Target, Target.Suite, Target.Suite/test, Suite or Suite/test, with or without
 a leading ^ and escaped dots. `swift test` matches it unanchored, so a bare name is given a product only when the test
-sources of exactly one target hold that name anywhere. The product must be built. In every other case nothing is
+sources of exactly one target hold that name anywhere but in a comment line, which names no test (3 of 28 suites started
+every bundle, about 100 s more each, because a comment of another target mentions them). The product must be built. In every other case nothing is
 printed, and the caller runs every bundle, as before.
 """
 from __future__ import annotations
@@ -21,10 +22,12 @@ from pathlib import Path
 
 PRODUCTS = Path(".build") / "out" / "Products" / "Debug"
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+COMMENT_LINE = re.compile(r"^[ \t]*//.*$", re.M)
 
 
 def holds(target: Path, word: str) -> bool:
-    return any(word in path.read_text(encoding="utf-8", errors="replace") for path in target.rglob("*.swift"))
+    texts = (path.read_text(encoding="utf-8", errors="replace") for path in target.rglob("*.swift"))
+    return any(word in text and word in COMMENT_LINE.sub("", text) for text in texts)
 
 
 def product_of(package: Path, wanted: str) -> str | None:

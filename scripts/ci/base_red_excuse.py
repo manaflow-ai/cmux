@@ -10976,6 +10976,81 @@ def web_test_verdict(repo: str, base: str, name: str, job: dict, head_log: str, 
     return f"excused '{name}': each failing webview test is red the same way on {base}: " + "; ".join(verdict.shared)[:600]
 
 
+# A pull request's own Swift suites run in cmux-next.yml's fleet job (cmux#76118), and that job never has a base verdict:
+# base runs give the whole suite to the tip Swift suite's Mac job, under another name, whose steps have other names too.
+# So compared by job, every red would be the PR's, on a base where about 77 tests were red at once (2026-12-24). Its
+# failing tests are compared with the tip suite's instead (test_reds.classify_any), over the same window as any job's:
+# up to BASE_WINDOW red verdicts back to the first green (no test failed there; a suite that needs a display may not have
+# run, so it is never said to pass). A tip run that died before its tests names none; it says nothing
+# about a test, so it is passed over (three of the five newest that day). Only the test step may be red, with the
+# exit code of failed tests: a build, a missing suite, a crash or a run cut short stays the head's.
+# When the newest tip result tested an older commit than the PR's merge-base, it still decides, and the answer says
+# so: a test red there is the base's, and one the base broke since then is refused until the next tip suite has it.
+FLEET_SWIFT_JOB = "cmux-next swift test (build fleet)"
+FLEET_SWIFT_BASE_JOB = "cmux-next swift test"
+FLEET_SWIFT_TEST_STEP = "Run the changed Swift suites"
+FLEET_SWIFT_RESULTS = "cmux-next swift test (fleet step):"  # swift-test-fleet-step.sh's closing list of its steps
+FLEET_SWIFT_RESULT = re.compile(r"^- (.+): exit (\d+) \(\d+s\)$")
+
+
+def fleet_swift_red_steps(head_log: str) -> dict[str, int]:
+    """{step: exit code} of each red step in the fleet step's closing list; empty when the log holds no such list."""
+    lines = test_reds.lines_of(head_log)
+    if FLEET_SWIFT_RESULTS not in lines:
+        return {}
+    closing = lines[len(lines) - lines[::-1].index(FLEET_SWIFT_RESULTS):]
+    found = (FLEET_SWIFT_RESULT.match(line) for line in closing)
+    return {match[1]: int(match[2]) for match in found if match and int(match[2])}
+
+
+def fleet_swift_verdict(repo: str, base: str, sha: str, name: str, head_log: str, workflow_info: dict, github,
+                        evidence: "Evidence") -> str | None:
+    """The audit line for a red FLEET_SWIFT_JOB whose every failing test the base's tip Swift suite fails too (the rule
+    above); None for any other job, or one red outside its test step (judged by its name as before). Raises Refused
+    when a test is not red on the base, or nothing could be judged."""
+    if repo != HOME_REPO or name != FLEET_SWIFT_JOB:
+        return None
+    red = fleet_swift_red_steps(head_log)
+    if set(red) != {FLEET_SWIFT_TEST_STEP}:
+        return None
+    if red[FLEET_SWIFT_TEST_STEP] != 1:
+        raise Refused(f"'{name}': {FLEET_SWIFT_TEST_STEP} ended with exit {red[FLEET_SWIFT_TEST_STEP]}, not with "
+                      "failed tests: it was cut short, which is never a base red")
+    window: list[tuple[str, str]] = []
+    green = newest = None
+    verdict = None
+    for run, found in base_verdicts(repo, workflow_info["workflow_id"], FLEET_SWIFT_BASE_JOB, github, evidence, {}, {}):
+        when = created(run)
+        newest = newest or run
+        if created(newest) and when and created(newest) - when > timedelta(hours=BASE_WINDOW_HOURS):
+            break
+        if found.get("conclusion") != "failure":
+            green = run
+            break
+        text = github.log(evidence.verdict_repo, found)
+        if not test_reds.read(text).failed:
+            continue
+        window.append((f"{base} run {run['id']}", text))
+        verdict = test_reds.classify_any(head_log, window, name)
+        if verdict is None:
+            return None  # no failing test is named: its red is not a test's
+        head = test_reds.read(head_log)
+        if not verdict.own or head.crashes or head.truncated or len(window) >= BASE_WINDOW:
+            break
+    stale = before_merge_base(repo, base, sha, newest, github, evidence) if newest is not None else None
+    age = (f" (the newest tip Swift suite result, run {newest['id']}, {stale}: a test {base} broke since then is "
+           "refused until the next tip suite ends)" if stale else "")
+    if verdict is None:
+        raise Refused(f"'{name}': no {base} tip Swift suite result to compare its failing tests with"
+                      + (f"; no test failed on {base} run {green['id']}" if green else "") + age)
+    if verdict.own:
+        raise Refused(f"'{name}' judged per test against {base}'s tip Swift suite: {'; '.join(verdict.reasons)[:800]}"
+                      + (f" (no test failed on {base} run {green['id']}, which ends the window)" if green else "")
+                      + age)
+    return (f"excused '{name}': each failing test is red in {base}'s tip Swift suite too: "
+            f"{'; '.join(verdict.shared)[:600]}{age}")
+
+
 # A head shard GitHub cancelled or timed out mid-run is judged per file (test_reds.classify_web_cut_short): cmux#39676's
 # `web / react-apps-check (1)` was cancelled after 31 min (jobs 129249378930 and 129359593602) while every file it
 # failed fails on feat-cmux-next too, and every merge was refused as "no verdict" (the coordinator, 2026-11-09: "a
@@ -11646,7 +11721,8 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
 
     def per_test(workflow_info: dict) -> str | None:
         return (gallery_crash_verdict(repo, base, name, job, head_log, workflow_info, github, evidence)
-                or web_test_verdict(repo, base, name, job, head_log, workflow_info, github, evidence))
+                or web_test_verdict(repo, base, name, job, head_log, workflow_info, github, evidence)
+                or fleet_swift_verdict(repo, base, sha, name, head_log, workflow_info, github, evidence))
     # A placed head whose failed sections name no failing test, error line or crash (hq#9191's `FAIL: plist content`)
     # is compared whole too, never refused for want of a key: the whole-log identity is the fallback either way.
     bare = (early is not UNPLACED and not early[1] and not early[2] and not crash_signals(view)

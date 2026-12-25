@@ -42,6 +42,13 @@ class ProductOfAFilter(unittest.TestCase):
         self.assertEqual(self.of("RowTests"), "CmuxNextAppTests")
         self.assertEqual(self.of("TabTests/aTab"), "CmuxNextTabsTests")
 
+    def test_a_comment_line_in_another_target_is_no_second_match(self):
+        tabs = self.SOURCES["CmuxNextTabsTests"]
+        for comment in ("/// RowTests drive the store end to end.", "    // see `RowTests`"):
+            sources = {**self.SOURCES, "CmuxNextTabsTests": f"{comment}\n{tabs}"}
+            self.assertEqual(self.of("RowTests", sources), "CmuxNextAppTests", comment)
+        self.assertIsNone(self.of("RowTests", {**self.SOURCES, "CmuxNextTabsTests": "let a = RowTests.run() // a"}))
+
     def test_a_name_two_targets_could_match_runs_every_bundle(self):
         self.assertIsNone(self.of("SharedTests"))  # the filter is unanchored: it matches MySharedTestsToo as well
         self.assertIsNone(self.of("CmuxNext"))

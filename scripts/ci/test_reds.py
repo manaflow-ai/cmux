@@ -189,7 +189,9 @@ def go_build_failures(lines) -> list[str]:
 # red then reads as the head's own. The arguments clause is skipped non-greedily, since an argument value may
 # hold a `.swift:` of its own (cmux#35902). The filename class takes `/` so a module-relative location
 # (`Package/CloudPlanTests.swift`) records its file instead of nothing (cmux#35961).
-ISSUE_SITE = re.compile(r'✘ Test ("[^"\n]*") recorded an issue(?: with \d+ argument.*?)? at '
+# A function name (`offByDefault()`) prints with no suite either, and 107 of CmuxNext's 27,533 are in more than one suite
+# (2026-12-25), so its files are read too. The name stops at the next ✘, so a long line is read once.
+ISSUE_SITE = re.compile(r'✘ Test ("[^"\n]*"|[^"\s✘][^✘\n]*?\)) recorded an issue(?: with \d+ argument.*?)? at '
                         r'([\w/+.-]+\.swift):\d+:\d+')
 # Swift Testing emits type suites without quotes and custom suite names in quotes.
 SUITE_FAILED = re.compile(r'✘ Suite ("[^"]+"|\S+) (?:recorded an issue|failed)\b')
@@ -398,7 +400,7 @@ class Result:
         self.failed: set = set()
         self.passed: set = set()
         self.messages: dict = {}
-        # A display-named failure's issue files (ISSUE_SITE): {'"a name"': {"ATests.swift"}}. Empty for a test
+        # A Swift Testing failure's issue files (ISSUE_SITE): {'"a name"': {"ATests.swift"}}. Empty for a test
         # whose name already says its suite (`a()`, `Suite.test()`), and for a log that prints no issue line.
         self.sites: dict = {}
         # A unittest failure's offender units (offender_units): {"test_x (m.C.test_x)": {"tests/a.py"}}, the files and
@@ -1090,7 +1092,7 @@ def offender_units(lines: list[str]) -> dict:
 
 
 def issue_sites(lines: list[str]) -> dict:
-    """The files each display-named failure in LINES recorded an issue in (ISSUE_SITE)."""
+    """The files each Swift Testing failure in LINES recorded an issue in (ISSUE_SITE)."""
     found: dict = {}
     for text in lines:
         if match := ISSUE_SITE.search(text):
@@ -2146,15 +2148,20 @@ def classify(head_log: str | None, base_log: str | None, job: str = "", base: st
     # A display name says nothing about its suite, so the same one in two suites is two tests: compare the files
     # their issues name, and call it the head's own when neither side's files are the other's. The same test
     # failing at another line, or at a second expectation, still overlaps; with no file on a side, the name alone
-    # decides, as before (cmux#35902).
-    elsewhere = [name for name in sorted(head.failed & seen)
-                 if head.sites.get(name) and base_result.sites.get(name)
-                 and not (head.sites[name] & base_result.sites[name])
+    # decides, as before (cmux#35902). A function name may also be red here in two suites and there in one: a file of tests
+    # (`...Tests.swift`) that the base's reds of that name do not touch is one more red test, whatever else they share.
+    def another_test(name: str) -> bool:
+        here, there = head.sites.get(name), base_result.sites.get(name)
+        if not here or not there:
+            return False
+        return not here & there or (not name.startswith('"') and any(f.endswith("Tests.swift") for f in here - there))
+
+    elsewhere = [name for name in sorted(head.failed & seen) if another_test(name)
                  and name not in flaky and name not in differ]
     if elsewhere:
         said = [f"{name} (here in {', '.join(sorted(head.sites[name]))}; "
                 f"on {base} in {', '.join(sorted(base_result.sites[name]))})" for name in elsewhere]
-        reasons.append(f"{len(elsewhere)} display-named test(s) fail in different files on {base}, so the name is "
+        reasons.append(f"{len(elsewhere)} test(s) fail in other files than on {base}, so the name is "
                        f"two tests, not one red: {'; '.join(said)[:600]}")
     # A test failing on both sides fails as the base's only when the offenders its message lists are among the base's
     # (offender_units). With no offender read on a side, the name decides as before, and stderr says so.
