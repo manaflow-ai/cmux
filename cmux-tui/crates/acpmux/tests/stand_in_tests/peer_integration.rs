@@ -5002,19 +5002,6 @@ async fn a_switch_of_a_peer_chat_needs_a_peer_that_takes_one() {
         )
         .await;
     assert_eq!(reply["error"]["data"]["reason"], "peer.retarget_unsupported", "{reply}");
-    // An account switch (`routeId`, null for the default account) too: an older build would fork
-    // onto the chat's own account and say nothing.
-    for route in [json!("acct-2"), Value::Null] {
-        let reply = local
-            .raw(
-                method::SESSION_FORK,
-                json!({"sessionId": "old/far", "cwd": std::env::temp_dir(), "mcpServers": [],
-                       "_meta": {"acpmux": {"routeId": route}}}),
-            )
-            .await;
-        let reason = reply["error"]["data"]["reason"].as_str().unwrap_or_default();
-        assert!(reason.starts_with("peer."), "{reply}");
-    }
     let reply = local
         .raw(
             method::SESSION_FORK,

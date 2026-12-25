@@ -88,7 +88,7 @@ scale. Ranks match the RFD: 1 is the highest risk.
 | 11 | Cloud start | `cmux-tui/crates/cmux-cloud-start-core`, `cmux-tui/crates/cmux-cloud-environment` | `cloud-journey-first-text-production`, `cloud-start-matrix-production` | real production start, every folder x team x bypass combination | no | Probes only; no offline bench of start steps a PR runs. |
 | 11 | Cloud chat and client | `cmux-tui/crates/cmux-cloud-client`, `Packages/macOS/CmuxNext/Sources/CmuxNextCloud`, `Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI`, `Packages/Shared/CmuxAPIClient` | `cloud-chat-replies-production`, `cloud-chat-attach-production` | real production chat | no | Probes only; no PR-run bench of attach. |
 | 11 | Cloud machines | `cmux-tui/crates/cmux-cloud-machine` | `machine-ready-after-create`, `machine-resume`, `cloud-last-seen-cold-start` | real production machine | no | Probes only; cold-start probe needs a Nightly carrying cmux#49806. |
-| 11 | Cloud sign-in | `Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials`, `Packages/Shared/CmuxAuthRuntime` | `cloud-chat-pro-no-relogin` | real signed-in Nightly | no | Probe only. |
+| 11 | Cloud sign-in | `Packages/macOS/CmuxNext/Sources/CmuxNextCloud`, `Packages/Shared/CmuxAuthRuntime` | `cloud-chat-pro-no-relogin` | real signed-in Nightly | no | Probe only. |
 | 11 | Cloud carrier | `cmux-tui/crates/cmux-remote` | `cloud-carrier-ssh-failover`, `cloud-carrier-chaos-staging` | relay killed mid-turn | no | Probes only; chaos probe runs on staging. |
 | 11 | Cloud vault | `cmux-tui/crates/cmux-vault-e2e`, `cmux-tui/crates/cmux-vault-egress` | `cloud-machine-no-plaintext-secrets-production`, `cloud-vault-adversarial-production`, `cloud-vault-no-bypass-production` | live production machine, every census attack class | no | Probes only; pass/fail, no timing. |
 | 11 | Session transfer | `Packages/macOS/CmuxNext/Sources/CmuxNextSessionTransfer`, `cmux-tui/crates/cmux-session-cloud` | `cloud-session-move-to-cloud-production`, `cloud-session-move-to-local-production`, `session-move-gcp`, `super-highway-moves` | real moves between local, Cloud and GCP | no | Probes only; the offload round trip metric (offload_roundtrip_p95_ms) has no row here. |
@@ -225,6 +225,7 @@ whether it fails on a number.
 | `AgentPaneTransportBudgets` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBudgets.swift` | none | per-unit budget at 10n and a 3x flat-cost ratio on four transport paths |
 | `BrowserChromeMemoryBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserChromeMemoryBench.swift` | none | no |
 | `BrowserChromeSwitchBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserChromeSwitchBench.swift` | none | one render per switch |
+| `CEFPumpSource0Tests` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/CEFPumpSource0Tests.swift` | none | yes: counts (0 timer syscalls for immediate work, every immediate pass delivered before the turn's commit) |
 | `CEFFasterThanRealTimeBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/CEFFasterThanRealTimeBench.swift` | none | yes: counts (120 geometry frames, 200 tab activations, no repeated background shim IPC), a virtual-clock pump over 1,000x real time, and the suite under 5 s |
 | `ChangingBytesTests` | `Packages/Shared/CmuxVNCWebRTC/Tests/CmuxVNCWebRTCTests/ChangingBytesTests.swift` | none | yes |
 | `ChatTailJSONPathBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/ChatTailJSONPathBench.swift` | `CMUX_CHAT_TAIL_BENCH` | after faster than before |
@@ -250,7 +251,7 @@ whether it fails on a number.
 | `InstantPerfTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileInstantPerfTests/InstantPerfTests.swift` | `CMUX_INSTANT_PERF_STRICT` makes the small-case budget fail (else warns) | yes: small p95 frame within one frame |
 | `KeyRouterBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/KeyRouterBench.swift` | `CMUX_BENCH` | no |
 | `LaunchRecordAtScaleTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/LaunchRecordAtScaleTests.swift` | none | yes: 0 sidebar rows converted on main and no refused save at 200 and 1,600 workspaces |
-| `LayoutDragBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/LayoutDragBench.swift` | `CMUX_DRAG_BENCH` | no |
+| `LayoutDragBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextLayoutTests/LayoutDragBench.swift` | `CMUX_DRAG_BENCH` | no |
 | `LineTransportReaderBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/LineTransportReaderBench.swift` | `CMUX_LINE_TRANSPORT_BENCH` | no (prints the daemon line readers' CPU per line and request p50/p95 at 150 connections under a replayed daemon stream, #70355) |
 | `LinkSmoothnessBenchTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/LinkSmoothnessBenchTests.swift` | none | yes |
 | `MachineWorkspaceResourceLookupBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MachineWorkspaceResourceLookupBenchTests.swift` | none | a lookup at 11,000 workspaces at most 4x one at 110 (#61663) |
@@ -294,7 +295,7 @@ whether it fails on a number.
 | `SidebarWorkspaceLookupCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/SidebarWorkspaceLookupCostTests.swift` | none | yes |
 | `SpaceSwitchBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SpaceSwitchBench.swift` | none | no |
 | `TabStripFollowsPaneTickBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TabStripFollowsPaneTickBench.swift` | `CMUX_KEY_RESIZE_STRIP_BENCH` | no |
-| `TabStripSelectionBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TabStripSelectionBench.swift` | none | no |
+| `TabStripSelectionBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextTabsTests/TabStripSelectionBench.swift` | none | no |
 | `TabSwitchCycleBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TabSwitchCycleBench.swift` | none | no |
 | `TabSwitchPathBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TabSwitchPathBench.swift` | none | no |
 | `TabSwitchViewSwapBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TabSwitchViewSwapBench.swift` | `CMUX_TAB_SWITCH_BENCH` | no |
@@ -317,6 +318,7 @@ whether it fails on a number.
 | `NewTabPageAnswersBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/NewTabPageAnswersBench.swift` | none | no |
 | `RemoteDecode120HzHotPathBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextRemoteViewTests/RemoteDecode120HzHotPathBenchTests.swift` | none | no |
 | `StoreIndexRebuildPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/StoreIndexRebuildPerfTests.swift` | none | no |
+| `StoreScanLookupPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/StoreScanLookupPerfTests.swift` | none | yes: indexed lookups take less time than the linear scans they replaced, at 1,500 and 5,000 workspaces |
 | `TerminalBenchProbeAccountingTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalBenchProbeAccountingTests.swift` | none | no |
 | `WorkspaceAutoNameNewTabBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextWorkspaceNamingTests/WorkspaceAutoNameNewTabBenchTests.swift` | none | no |
 

@@ -88,7 +88,7 @@ nonisolated public struct WebUpdatePointer: Sendable, Equatable, Codable {
     /// for `channel`.
     public static func verified(_ data: Data, keys: WebUpdateKeys, channel: String) throws(WebUpdateRefusal) -> WebUpdatePointer {
         guard data.count <= maximumEnvelopeBytes else { throw .malformed("pointer envelope too large") }
-        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data), envelope.schema == 1,
+        guard let envelope = try? JSONCoders.decode(Envelope.self, from: data), envelope.schema == 1,
               envelope.signatures.count <= maximumSignatures,
               let payload = Self.canonicalBase64Decode(envelope.payload)
         else { throw .malformed("not a pointer envelope") }
@@ -125,7 +125,7 @@ nonisolated public struct WebUpdatePointer: Sendable, Equatable, Codable {
         }
         let reply = UpdaterRust.call("web_updates.read_pointer", ["payload": text, "channel": channel]) as? [String: Any]
         guard let body = reply?["pointer"], let data = try? JSONSerialization.data(withJSONObject: body),
-              let pointer = try? JSONDecoder().decode(WebUpdatePointer.self, from: data)
+              let pointer = try? JSONCoders.decode(WebUpdatePointer.self, from: data)
         else { throw WebUpdateRefusal(rust: reply?["refusal"]) }
         return pointer
     }
@@ -189,7 +189,7 @@ nonisolated public struct WebUpdateKeys: Sendable {
             var keys: [Key]
         }
         var keys: [String: Curve25519.Signing.PublicKey] = [:]
-        for entry in (try? JSONDecoder().decode(File.self, from: data))?.keys ?? [] {
+        for entry in (try? JSONCoders.decode(File.self, from: data))?.keys ?? [] {
             guard let raw = WebUpdatePointer.canonicalBase64Decode(entry.ed25519), raw.count == 32,
                   Self.id(of: raw) == entry.id,
                   let key = try? Curve25519.Signing.PublicKey(rawRepresentation: raw)
