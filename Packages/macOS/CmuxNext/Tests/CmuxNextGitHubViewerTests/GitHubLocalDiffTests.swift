@@ -1,6 +1,5 @@
 import CmuxNextAgentPane
 import CmuxNextDaemon
-import CmuxNextPages
 import CmuxNextSettings
 import Foundation
 import Testing

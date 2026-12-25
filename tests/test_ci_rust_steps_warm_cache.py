@@ -27,6 +27,7 @@ _DEBUG_CMUX_TUI_TARGET_STEPS = (
     "cas-replay-tests",
     "cmux-computer-use-lib",
     "cmux-next-terminal-find",
+    "cmux-rd-link-net",
     "cmux-startup-timings-unit",
     "cmux-view-rows-unit",
     "session-move-tests",

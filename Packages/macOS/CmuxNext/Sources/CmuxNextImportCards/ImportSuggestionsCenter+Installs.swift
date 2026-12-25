@@ -5,6 +5,7 @@ import CmuxNextDesign
 import CmuxNextImportSuggestions
 import Foundation
 import os
+import CmuxNextCompat
 
 /// Another cmux install's settings and setup (a DEV build, NIGHTLY, RC, the release), through the
 /// bundled `cmux import`: the Rust `cmux-install-import` crate finds the installs, plans the dry run
@@ -230,8 +231,6 @@ extension ImportSuggestionsCenter {
     }
 
     nonisolated static func decodeReply<T: Decodable>(_ type: T.Type, _ data: Data) -> T? {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try? decoder.decode(type, from: data)
+        return try? JSONCoders.decodeSnakeCase(type, from: data)
     }
 }

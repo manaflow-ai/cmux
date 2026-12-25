@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// The signed flags document the nightly publishes beside its notes (`notes/flags.json`, from the
 /// reviewed `release-notes/next/flags.json`), read for its per-PR kill switches:
@@ -18,7 +19,7 @@ nonisolated public struct KillSwitchDocument: Equatable, Sendable {
     public init?(data: Data, now: Date = Date()) {
         // JSONSerialization reads `true` as an NSNumber that `as? Int` takes for 1; a Decodable Int
         // takes only an integer.
-        guard let meta = try? JSONDecoder().decode(KillSwitchDocumentMeta.self, from: data),
+        guard let meta = try? JSONCoders.decode(KillSwitchDocumentMeta.self, from: data),
               meta.version == 1,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         if let seq = meta.seq, seq < 0 { return nil }

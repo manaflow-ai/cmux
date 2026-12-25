@@ -80,7 +80,7 @@ fn a_pull_request_is_open_until_closed_or_past_the_window() {
     assert!(open_pull_request(&m, now, &|_| false));
     assert!(!open_pull_request(&m, now, &|u| u == url), "another chat's gh closed it");
     let mut closed = m.clone();
-    closed.closed_pull_requests = vec![url.into()];
+    closed.closed_pull_requests = std::collections::VecDeque::from([url.into()]);
     assert!(!open_pull_request(&closed, now, &|_| false));
     assert!(!open_pull_request(&m, now + super::super::review_queue::PR_WINDOW_MS, &|_| false));
 }

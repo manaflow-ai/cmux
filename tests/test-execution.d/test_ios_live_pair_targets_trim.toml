@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ios_live_pair_targets_trim.py"
+lane = "linux-guard"

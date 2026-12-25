@@ -21,11 +21,13 @@ pub const MAX_FRAME_SHARDS: u32 = 4096;
 /// Both ends derive the layout from the header alone; no field carries it.
 pub fn fec_blocks(count: u16, fec_count: u16) -> usize {
     let (k, m) = (usize::from(count).max(1), usize::from(fec_count));
-    if m == 0 {
+    let max = MAX_FEC_BLOCK as usize;
+    if m == 0 || k + m <= max {
         return 1;
     }
-    let fits = |b: usize| k.div_ceil(b) + m.div_ceil(b) <= MAX_FEC_BLOCK as usize;
-    (1..=k).find(|&b| fits(b)).unwrap_or(k)
+    // Lower bound: k/b + m/b <= ceil(k/b) + ceil(m/b) <= max => b >= ceil((k + m) / max).
+    let start = (k + m).div_ceil(max).max(1);
+    (start..=k).find(|&b| k.div_ceil(b) + m.div_ceil(b) <= max).unwrap_or(k)
 }
 
 /// The FEC block of shard `index` (data `0..count`, parity after) in [`fec_blocks`]' layout.
@@ -149,23 +151,35 @@ pub struct DatagramDeparture {
 impl DatagramHeader {
     /// Appends the header to `out`.
     pub fn encode_into(&self, out: &mut Vec<u8>) {
-        out.push((VERSION << 4) | (self.flags & flags::ALL));
-        out.push(self.kind as u8);
-        out.extend_from_slice(&self.stream.to_le_bytes());
-        out.extend_from_slice(&self.frame.to_le_bytes());
-        out.extend_from_slice(&self.index.to_le_bytes());
-        out.extend_from_slice(&self.count.to_le_bytes());
-        out.extend_from_slice(&self.fec_count.to_le_bytes());
-        out.extend_from_slice(&self.transport_seq.to_le_bytes());
+        out.extend_from_slice(&self.encode());
     }
 
     /// Returns the header as a 16-byte array.
     pub fn encode(&self) -> [u8; HEADER_LEN] {
-        let mut v = Vec::with_capacity(HEADER_LEN);
-        self.encode_into(&mut v);
-        let mut out = [0u8; HEADER_LEN];
-        out.copy_from_slice(&v);
-        out
+        let [st0, st1] = self.stream.to_le_bytes();
+        let [f0, f1, f2, f3] = self.frame.to_le_bytes();
+        let [i0, i1] = self.index.to_le_bytes();
+        let [c0, c1] = self.count.to_le_bytes();
+        let [fc0, fc1] = self.fec_count.to_le_bytes();
+        let [ts0, ts1] = self.transport_seq.to_le_bytes();
+        [
+            (VERSION << 4) | (self.flags & flags::ALL),
+            self.kind as u8,
+            st0,
+            st1,
+            f0,
+            f1,
+            f2,
+            f3,
+            i0,
+            i1,
+            c0,
+            c1,
+            fc0,
+            fc1,
+            ts0,
+            ts1,
+        ]
     }
 
     /// Splits a datagram into its header and payload.

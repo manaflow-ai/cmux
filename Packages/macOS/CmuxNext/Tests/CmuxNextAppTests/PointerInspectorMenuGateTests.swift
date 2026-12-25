@@ -18,7 +18,8 @@ import Testing
         }
     }
 
-    private func rows(for context: ActionMenuContext, inspector on: Bool?, inMenus: Bool = true) -> [String] {
+    private func rows(for context: ActionMenuContext, inspector on: Bool?, inMenus: Bool = true,
+                      entries: [ContextMenuEntry]? = nil) -> [String] {
         let wasInMenus = DesignSettings.shared.pointAtElementInMenus
         DesignSettings.shared.pointAtElementInMenus = inMenus
         defer { DesignSettings.shared.pointAtElementInMenus = wasInMenus }
@@ -32,7 +33,7 @@ import Testing
         registry.bind(Self.inspector, invoke: { _ in })
         AgentHandlers.gatePointerInspectorMenuRows(in: registry)
         let target = context == .agentChat ? ActionTargetRef(kind: .tab, id: "tab_chat") : ActionTargetRef(kind: .pane, id: "p")
-        return ids(registry.makeContextMenu(for: context, target: target))
+        return ids(registry.makeContextMenu(for: context, target: target, entries: entries))
     }
 
     @Test func theInspectorIsOnByDefault() {
@@ -49,11 +50,14 @@ import Testing
     }
 
     /// Leo 2026-12-10: "flag the point at element in context menus as a dev feature and have it normally off".
-    /// Off (the default), a pane's menu has no Point at Element…; Settings > Developer's switch brings it back.
-    @Test func aPaneMenuOffersPointAtElementOnlyWithTheDeveloperSwitch() {
-        #expect(!rows(for: .pane, inspector: true, inMenus: false).contains(Self.inspector.rawValue))
-        #expect(rows(for: .pane, inspector: true, inMenus: true).contains(Self.inspector.rawValue))
-        #expect(!rows(for: .pane, inspector: false, inMenus: true).contains(Self.inspector.rawValue))
+    /// A menu that lists Point at Element… shows it only with Settings > Developer's switch on. The short pane menu
+    /// lists it never (#76346).
+    @Test func itsRowShowsOnlyWithTheDeveloperSwitch() {
+        let listed = [ContextMenuEntry.action(Self.inspector)]
+        #expect(!rows(for: .pane, inspector: true, inMenus: false, entries: listed).contains(Self.inspector.rawValue))
+        #expect(rows(for: .pane, inspector: true, inMenus: true, entries: listed).contains(Self.inspector.rawValue))
+        #expect(!rows(for: .pane, inspector: false, inMenus: true, entries: listed).contains(Self.inspector.rawValue))
+        #expect(!rows(for: .pane, inspector: true, inMenus: true).contains(Self.inspector.rawValue))
     }
 
     @Test func theNewTabMenuNeverOffersInspectElement() {
