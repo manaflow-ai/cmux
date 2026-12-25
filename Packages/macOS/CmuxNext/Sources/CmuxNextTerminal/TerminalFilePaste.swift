@@ -65,6 +65,7 @@ nonisolated enum TerminalOutgoingWriter {
                 await io.resyncRequested(reason: reason)
                 continue
             }
+            input.pastes.holds(hold.waiting)
             for step in steps {
                 switch step {
                 case .write(let data, let echoes):
@@ -124,8 +125,20 @@ extension TerminalSession {
         return true
     }
 
-    func filePasteFailed() {
-        guard !isClosed, surfaceView.window != nil else { return }
+    /// Closes this view for the one that replaces it. Nil without a paste underway. With one, the upload ends here and
+    /// its file does not come: what was typed behind it and may still go out, for the new view, which then says so
+    /// (``filePasteFailed()``).
+    public func closeHandingOffPaste() -> [Data]? {
+        let text = input.pastes.any ? input.pastes.textWithoutPaste : nil
+        close()
+        return text
+    }
+
+    /// Says that a paste did not arrive: now, or as soon as this view is in a window.
+    public func filePasteFailed() {
+        guard !isClosed else { return }
+        owesPasteNotice = surfaceView.window == nil
+        guard !owesPasteNotice else { return }
         let spec = CmuxDialogSpec(usesTransientMaterial: true,
             title: String(localized: "terminal.filePaste.failed.title", defaultValue: "Couldn’t paste the file", table: "TerminalFilePaste", bundle: .localizedModule),
             lines: [String(localized: "terminal.filePaste.failed.message", defaultValue: "The upload could not be confirmed. Check the terminal before pasting again.", table: "TerminalFilePaste", bundle: .localizedModule)],

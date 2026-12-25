@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextCompat
+import CmuxNextDesign
 import CmuxNextWakeupsTestSupport
 @testable import CmuxNextTerminal
 import Foundation
@@ -271,6 +272,37 @@ struct TerminalPasteHoldTests {
         await lane.drained()
         terminal.ghostty("\u{1B}[<35;10;5M", typed: false)
         #expect(await terminal.next() == .input("\u{1B}[<35;10;5M"), "an answer went out before the mouse report")
+    }
+
+    /// The view is replaced while a paste uploads: the text up to the first Return, or the next paste, goes to the new
+    /// one, and nothing more out of the old.
+    @Test func aReplacedViewHandsOverTheTextThatRunsNothing() async throws {
+        for (typed, expected) in [(["folder", "\r", "ls\r"], ["folder"]), (["a", "PASTE", "b"], ["a"]), ([], [])] {
+            let clock = ManualClock(), terminal = Harness(clock: clock)
+            terminal.paste("/tmp/a.png")
+            for text in typed { if text == "PASTE" { terminal.paste("/tmp/b.png") } else { terminal.type(text) } }
+            terminal.input.focusGained()
+            #expect(await terminal.next() == .upload("/tmp/a.png"))
+            #expect(await terminal.next() == .focused, "the writer has taken all of it")
+            try await clock.waitForSleeper()
+            #expect(terminal.session.closeHandingOffPaste()?.map { String(decoding: $0, as: UTF8.self) } == expected)
+            #expect(await terminal.next() == .cancelled("/tmp/a.png"))
+        }
+        let idle = Harness(clock: ManualClock())
+        idle.type("folder")
+        #expect(await idle.next() == .input("folder"))
+        #expect(idle.session.closeHandingOffPaste() == nil, "no paste, nothing to say")
+    }
+
+    @Test func aPasteThatFailedOutOfAWindowIsSaidOnceTheViewIsInOne() {
+        let session = Harness(clock: ManualClock()).session
+        session.filePasteFailed()
+        #expect(session.owesPasteNotice)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 320), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { CmuxDialogCenter.shared.dismissAll(); session.close(); window.close() }
+        window.contentView?.addSubview(session.view)
+        #expect(!session.owesPasteNotice && CmuxDialogCenter.shared.dialogBlockingKeys(in: window, focusedArea: session.surfaceView) != nil)
     }
 
     @Test func onlyAControlCPressEndsAnUpload() {

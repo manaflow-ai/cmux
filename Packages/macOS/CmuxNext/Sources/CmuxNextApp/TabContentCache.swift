@@ -154,21 +154,24 @@ final class TabContentCache {
             return entry
         }
         let identity = daemon.terminalIdentity(of: tab), carried = terminals[tab.id]?.session.carriedFrame(for: identity)
-        var heldInput: [Data] = []
+        var handed = TerminalEntry.HandedOver()
         if let stale = terminals.removeValue(forKey: tab.id) {
             // Daemon restarted or the tab's surface changed: the old pane lets the view go first; a new view of the same terminal shows its frame.
             if let owner = ledger.remove(tab.id) { presenters[owner]?.value?.surfaceWasDisplaced(tab.id) }
             applyLifecycle(lifecycle.send(.removed(tab.id)))
             pendingMounts[tab.id] = nil
-            heldInput = stale.close(handingOffInput: true) // keys typed while it attached (a launch's snapshot view) go to the new view
+            handed = stale.close(handingOffInput: true) // keys typed while it attached (a launch's snapshot view) go to the new view
+            // What waited behind a paste goes there too, unless the tab now shows another terminal.
+            if stale.session.terminalIdentity == identity { handed.keys += handed.behindPaste ?? [] }
         }
         // Paused (and not claiming geometry) until a visible pane presents it; a visible pane that waited for its surface attached it ahead (``attachAhead(_:daemon:)``).
         let render = ledger.isRendering(tab.id)
         let gate = ProvisionalTab.isProvisional(surface: tab.surface) ? TerminalTargetGate() : nil
         let io = gate == nil ? attachAhead.take(tab.id, validity: validity).map { io in io.setVisible(render); return io } ?? newIO(for: tab, daemon: daemon, visible: render, gate: nil, targetSize: targetSize) : newIO(for: tab, daemon: daemon, visible: render, gate: gate, targetSize: targetSize)
-        io.carry(heldInput)
+        io.carry(handed.keys)
         let session = makeSession(io: io, tab: tab, daemon: daemon, initialFrame: initialFrame, initialScale: initialScale)
         session.showsTerminal(identity, carrying: carried)
+        if handed.behindPaste != nil { session.filePasteFailed() } // the paste ended with the old view: say so, as after a failed one
         let entry = TerminalEntry(validity: validity, session: session, io: io,
                                   store: daemon.store, surface: tab.surface, gate: gate)
         terminals[tab.id] = entry

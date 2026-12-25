@@ -315,6 +315,7 @@ public final class TerminalSurfaceView: NSView {
         syncWindowState()
         // In another window, its last shown-size change's commit is reported by that window's presenter.
         frameOwnershipDidReveal()
+        if window != nil, session?.owesPasteNotice == true { session?.filePasteFailed() }
     }
 
     public override func viewDidHide() {

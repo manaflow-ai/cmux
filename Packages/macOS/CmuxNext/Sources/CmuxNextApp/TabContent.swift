@@ -127,13 +127,21 @@ final class TerminalEntry {
         gate.resolve(target)
     }
 
-    /// `handingOffInput`: returns the keys queued before the view went live, for its replacement (`TabContentCache`).
-    @discardableResult func close(handingOffInput: Bool = false) -> [Data] {
+    /// What a view hands to the one replacing it (`TabContentCache`).
+    struct HandedOver {
+        /// Keys queued before the view went live.
+        var keys: [Data] = []
+        /// What was typed behind a paste that ends with this view; nil without one (``TerminalSession/closeHandingOffPaste()``).
+        var behindPaste: [Data]?
+    }
+
+    /// `handingOffInput`: returns what goes on in its replacement (``HandedOver``).
+    @discardableResult func close(handingOffInput: Bool = false) -> HandedOver {
         gate?.cancel()
         confirmation?.cancel()
         watch.stop()
-        session.close()
-        let held = io.close(handingOffInput: handingOffInput)
+        let behindPaste = session.closeHandingOffPaste()
+        let held = HandedOver(keys: io.close(handingOffInput: handingOffInput), behindPaste: behindPaste)
         session.view.removeFromSuperview() // parked hidden in a pane until now
         return held
     }

@@ -26,6 +26,8 @@ nonisolated struct TerminalPasteHold {
 
     /// Whether a paste uploads: without one, bytes go straight out.
     var isHolding: Bool { running != nil }
+    /// What waits behind the running paste.
+    var waiting: [TerminalOutgoing] { held }
 
     /// Typed bytes for the program, or a paste.
     mutating func take(_ item: TerminalOutgoing) -> [Step] {
@@ -69,7 +71,17 @@ nonisolated struct TerminalPasteHold {
 nonisolated final class TerminalPastesUnderway: Sendable {
     private let count = Atomic<Int>(0)
 
+    /// What the writer holds behind the running paste, for a view that is replaced meanwhile. Written only while a paste
+    /// runs: a key typed without one never comes here.
+    private let waiting = Mutex<[TerminalOutgoing]>([])
+
     var any: Bool { count.load(ordering: .relaxed) > 0 }
+    func holds(_ items: [TerminalOutgoing]) { waiting.withLock { $0 = items } }
+    /// The text behind the running paste that may still go out although its file never came: up to the first Return, as
+    /// after a failed one (``TerminalPasteHold/ended(_:failed:)``), and up to the next paste.
+    var textWithoutPaste: [Data] {
+        TerminalKeyBytes.beforeReturn(waiting.withLock { $0 }).prefix { $0.typed != nil }.compactMap { $0.typed?.data }
+    }
     func began() { _ = count.add(1, ordering: .relaxed) }
     func over(_ pastes: Int) { _ = count.subtract(pastes, ordering: .relaxed) }
 }

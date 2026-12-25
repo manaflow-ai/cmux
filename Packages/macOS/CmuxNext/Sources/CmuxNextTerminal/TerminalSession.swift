@@ -151,6 +151,8 @@ public final class TerminalSession {
     let io: any TerminalIO
     private let ioMode: ghostty_surface_io_mode_e
     let input: TerminalInputSink
+    /// A paste failed while this view was in no window: it says so once it is (``filePasteFailed()``).
+    var owesPasteNotice = false
     private var eventsTask: Task<Void, Never>?
     private var writerTask: Task<Void, Never>?
     /// Tasks an owner ties to this session's lifetime: ``close()`` cancels them.
