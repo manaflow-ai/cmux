@@ -1,0 +1,118 @@
+//! `cmux chat send` to a chat that moved to Cloud: the chat's own daemon refuses the prompt here,
+//! and the bridge beside this `cmux` sends it on. The daemon is real; the app and the bridge stand
+//! in.
+
+use std::ffi::{OsStr, OsString};
+
+use super::*;
+
+/// The bridge: notes the words of each run and answers as a turn that ended.
+const BRIDGE: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "runs"), "a") as runs:
+    runs.write(json.dumps(sys.argv[1:]) + "\n")
+print(json.dumps({"thread_id": "th_1", "session_id": "cv2_1", "sent": True, "state": "ended",
+                  "reply": "from Cloud", "timed_out": False, "exit": 0}))
+"#;
+
+/// A daemon with one chat that ran a turn, and a `cmux` with a bridge beside it.
+struct Beside {
+    daemon: Daemon,
+    chat: String,
+    root: tempfile::TempDir,
+}
+
+impl Beside {
+    fn new(name: &str) -> Self {
+        let daemon = machine(name);
+        let chat = chat(&daemon, Some(&workspace(&daemon)));
+        let hello = json!({"sessionId": chat, "prompt": [{"type": "text", "text": "hello"}]});
+        let ran = Acp::connect(&daemon).call("session/prompt", hello);
+        assert!(ran["error"].is_null(), "{ran}");
+        let root = tempfile::tempdir().unwrap();
+        // The app names its chats' acpmux: `/{target}.sock`.
+        let acpmux = daemon.dir.join("acpmux/acpmux");
+        let target = acpmux.to_str().unwrap().trim_start_matches('/').to_owned();
+        fake_app(&root.path().join("app.sock"), Box::leak(target.into_boxed_str()));
+        fs::copy(bin(), root.path().join("cmux")).unwrap();
+        let bridge = root.path().join("cmux-cloud-v2-bridge");
+        fs::write(&bridge, BRIDGE).unwrap();
+        let runs = <fs::Permissions as PermissionsExt>::from_mode(0o755);
+        fs::set_permissions(&bridge, runs).unwrap();
+        Self { daemon, chat, root }
+    }
+
+    /// `_acpmux/pause` with what the bridge says of the chat, on a connection of its own.
+    fn pause(&self, in_cloud: Value) -> Acp {
+        let mut acp = Acp::connect(&self.daemon);
+        let paused =
+            acp.call("_acpmux/pause", json!({"sessionId": self.chat, "inCloud": in_cloud}));
+        assert!(paused["result"]["inCloud"].is_object(), "{paused}");
+        acp
+    }
+
+    /// `cmux --json chat send CHAT <args>`, run beside the bridge: its exit, JSON and stderr.
+    fn send(&self, args: &[&str]) -> (Option<i32>, Value, String) {
+        let person = cmux(&self.daemon, None);
+        let mut words: Vec<OsString> = person.get_args().map(OsStr::to_owned).collect();
+        words.extend(["--app-socket".into(), self.root.path().join("app.sock").into()]);
+        words.extend(["--json", "chat", "send", self.chat.as_str()].map(Into::into));
+        let mut command = Command::new(self.root.path().join("cmux"));
+        for (key, value) in person.get_envs() {
+            match value {
+                Some(value) => command.env(key, value),
+                None => command.env_remove(key),
+            };
+        }
+        let output = command.args(words).args(args).output().unwrap();
+        let answer = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|_| json!({"unparsed": String::from_utf8_lossy(&output.stdout)}));
+        (output.status.code(), answer, String::from_utf8_lossy(&output.stderr).into_owned())
+    }
+
+    /// The words of each run of the bridge.
+    fn bridge_runs(&self) -> Vec<Vec<String>> {
+        let runs = fs::read_to_string(self.root.path().join("runs")).unwrap_or_default();
+        runs.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+    }
+}
+
+#[test]
+fn a_prompt_to_a_chat_in_cloud_goes_there_and_says_so() {
+    let at = Beside::new("send-in-cloud");
+    at.pause(json!({"chatId": "mv_1", "threadId": "th_1"}));
+    let (code, answer, said) = at.send(&["go on"]);
+    assert_eq!(code, Some(0), "{answer} {said}");
+    let answer = answer.get("data").unwrap_or(&answer);
+    assert_eq!(answer["thread_id"], "th_1", "{answer}");
+    assert_eq!(answer["session_id"], at.chat.as_str(), "{answer}");
+    assert_eq!(said.lines().count(), 1, "{said}");
+    assert!(said.contains("runs in Cloud now"), "{said}");
+    let (code, answer, said) = at.send(&["-w", "and then"]);
+    assert_eq!(code, Some(0), "{answer} {said}");
+    let runs = at.bridge_runs();
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    let plain = ["cloud", "send", "--no-model-login", "--json", "--", &at.chat, "go on"];
+    assert_eq!(runs[0], plain);
+    assert!(runs[1].contains(&"--wait".to_owned()), "{runs:?}");
+    assert_eq!(runs[1].last().unwrap(), "and then");
+}
+
+#[test]
+fn a_prompt_to_a_chat_on_its_way_to_cloud_is_refused_and_goes_nowhere() {
+    let at = Beside::new("send-moving");
+    let _mover = at.pause(json!({"list": at.root.path().join("moves.json")}));
+    let (code, answer, said) = at.send(&["go on"]);
+    assert_ne!(code, Some(0), "{answer} {said}");
+    assert!(format!("{answer}{said}").contains("moving to Cloud"), "{answer} {said}");
+    assert!(at.bridge_runs().is_empty());
+}
+
+#[test]
+fn a_prompt_to_a_chat_here_runs_no_bridge() {
+    let at = Beside::new("send-here");
+    let (code, answer, said) = at.send(&["-w", "go on"]);
+    assert_eq!(code, Some(0), "{answer} {said}");
+    assert!(!said.contains("Cloud"), "{said}");
+    assert!(at.bridge_runs().is_empty());
+}

@@ -1139,7 +1139,7 @@ pub(in crate::cli) mod acp {
 
     /// `work` on the shared connection to the acpmux at `socket` (see [`READS`]): dialed once,
     /// again once the daemon closed it (a restart, an update), and then `work` runs again.
-    fn read_on<T>(
+    pub(in crate::cli) fn read_on<T>(
         socket: Option<&Path>,
         work: impl AsyncFn(Arc<acpmux::client::Client>) -> anyhow::Result<T>,
     ) -> Result<T, String> {
@@ -1176,16 +1176,6 @@ pub(in crate::cli) mod acp {
                 work(client).await
             })
             .map_err(|error| format!("{error:#}"))
-    }
-
-    /// Whether `session` runs in a Cloud thread now (acpmux `hub/in_cloud.rs`), so its copy here
-    /// takes no prompt. A chat still on its way there runs in none yet.
-    pub(in crate::cli) fn in_cloud(session: &str, socket: Option<&Path>) -> Result<bool, String> {
-        read_on(socket, async |client| {
-            let ask = json!({"sessionId": session, "fromCloud": "ask"});
-            let answer = client.request("_acpmux/wake", ask).await?;
-            Ok(answer.pointer("/inCloud/threadId").is_some_and(Value::is_string))
-        })
     }
 
     /// Whether `session`'s queue still holds prompt `prompt_id` (`_acpmux/queue_get` finds it);

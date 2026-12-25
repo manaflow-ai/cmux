@@ -23,6 +23,7 @@ use super::Send;
 const START_SLACK: Duration = Duration::from_secs(60);
 /// A send without `--wait` returns once Cloud has the prompt (a chat not ready yet waits up to 60 s).
 const SEND_DEADLINE: Duration = Duration::from_secs(120);
+
 /// Whether `--on` names Cloud: `cloud`, or a VM (`vm:ID|NAME`, never `vm:new` for a running chat).
 pub(super) fn names_cloud(on: &str) -> bool {
     on == "cloud" || on.strip_prefix("vm:").is_some_and(|vm| !vm.is_empty() && vm != "new")
@@ -111,6 +112,16 @@ pub(super) fn refused_for_cloud(receipt: &Value) -> bool {
         .is_some_and(|reason| reason.starts_with("chat.in_cloud"))
 }
 
+/// Whether `session` runs in a Cloud thread now (acpmux `hub/in_cloud.rs`), so its copy here takes
+/// no prompt. A chat still on its way there runs in none yet.
+fn in_cloud(session: &str, socket: Option<&Path>) -> Result<bool, String> {
+    chat::acp::read_on(socket, async |client| {
+        let ask = json!({"sessionId": session, "fromCloud": "ask"});
+        let answer = client.request("_acpmux/wake", ask).await?;
+        Ok(answer.pointer("/inCloud/threadId").is_some_and(Value::is_string))
+    })
+}
+
 /// Sends on to Cloud a prompt the chat here refused, when it runs there now, and says so on
 /// stderr; None leaves the refusal to be printed.
 pub(super) fn follow(global: &GlobalArgs, send: &Send, receipt: &Value) -> Option<i32> {
@@ -118,7 +129,7 @@ pub(super) fn follow(global: &GlobalArgs, send: &Send, receipt: &Value) -> Optio
         return None;
     }
     let found = chat::scoped_chat(global, &send.session).ok()?;
-    if !chat::acp::in_cloud(&found.id, found.socket()).ok()? {
+    if !in_cloud(&found.id, found.socket()).ok()? {
         return None;
     }
     let exe = std::env::current_exe().ok()?;
