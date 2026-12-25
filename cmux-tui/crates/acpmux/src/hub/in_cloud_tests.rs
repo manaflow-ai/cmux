@@ -121,20 +121,24 @@ async fn an_answer_wakes_nothing() {
     let turn = tokio::spawn(async move { h.prompt(&c, text("ask: go"), "test", false).await });
     let asked = async {
         loop {
-            let open = s.permissions.lock().unwrap().pending.keys().next().cloned();
+            let open = s.permissions.lock().unwrap().pending.iter().next().map(|(id, asked)| {
+                let options = asked.request["options"].as_array().unwrap();
+                let allow = options.iter().find(|o| o["kind"] == "allow_once").unwrap();
+                (id.clone(), allow["optionId"].as_str().unwrap().to_owned())
+            });
             match open {
-                Some(id) => break id,
+                Some(open) => break open,
                 None => tokio::time::sleep(Duration::from_millis(5)).await,
             }
         }
     };
-    let id = tokio::time::timeout(Duration::from_secs(20), asked).await.expect("no question came");
+    let (id, allow) =
+        tokio::time::timeout(Duration::from_secs(20), asked).await.expect("no question came");
     hub.pause_for_cloud(&s, Some(there())).await.expect_err("a chat left with a question open");
     assert!(s.in_cloud().is_none());
     let answer = || {
         let person = super::person::Answerer { person: true, ..Default::default() };
-        let allow = Some("allow".to_owned());
-        hub.respond_permission(&s, &id, allow, None, None, person, Control::Local)
+        hub.respond_permission(&s, &id, Some(allow.clone()), None, None, person, Control::Local)
     };
     answer().await.unwrap();
     turn.await.unwrap().unwrap();
