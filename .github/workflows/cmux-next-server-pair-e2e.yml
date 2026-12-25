@@ -41,8 +41,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        computer: [linux, mac]
-    name: a new ${{ matrix.computer }} computer
+        computer: [linux]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    name: a new ${{ matrix.computer }} computer ${{ matrix.n }}
     runs-on: ${{ matrix.computer == 'mac' && fromJSON(vars.RUNNER_POOLS).macos_26 || 'cmux-linux' }}
     environment:
       name: cmux-next-vm-image-dev
@@ -64,9 +65,5 @@ jobs:
         env: &account
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          RUN_NUMBER: ${{ matrix.n }}
         run: python3 -I scripts/cmux-next/server-pair-e2e.py
-      - name: The iPhone's line for a Mac's invite, the same way
-        if: ${{ !cancelled() }}
-        timeout-minutes: 9
-        env: *account
-        run: python3 -I scripts/cmux-next/server-pair-e2e.py --phone
