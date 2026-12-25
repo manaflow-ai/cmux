@@ -35,19 +35,14 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  add-device:
+  who:
     if: github.repository == 'manaflow-ai/cmux'
-    # Linux on the owned pool; the Mac is an ephemeral VM, as cmux-next-pair-e2e-vm.yml with the same account.
-    strategy:
-      fail-fast: false
-      matrix:
-        computer: [linux, mac]
-    name: a new ${{ matrix.computer }} computer
-    runs-on: ${{ matrix.computer == 'mac' && fromJSON(vars.RUNNER_POOLS).macos_26 || 'cmux-linux' }}
+    name: three computers, two test accounts
+    runs-on: ${{ fromJSON(vars.RUNNER_POOLS).overflow_linux_l }}
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         timeout-minutes: 10
@@ -55,18 +50,25 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /scripts/cmux-next/server-pair-e2e.py
+            /scripts/cmux-next/who.py
+            /scripts/cmux-next/guest_open.py
+            /scripts/cmux-next/guest_hub.py
             /Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/AddDevicePlatform.swift
-            /cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MachineInvite.swift
             /cmux-tui/crates/cmux-server-core/src/pairing/bip39-english.txt
           sparse-checkout-cone-mode: false
-      - name: The app's line, the code, the check words, the approval
-        timeout-minutes: 9
-        env: &account
+      - name: KVM and qemu
+        timeout-minutes: 8
+        run: |
+          test -e /dev/kvm || { echo "::error::this runner has no /dev/kvm"; exit 1; }
+          sudo chmod 666 /dev/kvm
+          sudo apt-get update -qq >/dev/null
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-system-x86 qemu-utils cloud-image-utils >/dev/null
+          nproc; free -m | awk '/Mem:/ {print $2" MiB"}'
+      - name: Who gets a terminal on a computer added with the code
+        timeout-minutes: 45
+        env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-        run: python3 -I scripts/cmux-next/server-pair-e2e.py
-      - name: The iPhone's line for a Mac's invite, the same way
-        if: ${{ !cancelled() }}
-        timeout-minutes: 9
-        env: *account
-        run: python3 -I scripts/cmux-next/server-pair-e2e.py --phone
+          CMUX_DOGFOOD_GUEST_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_GUEST_STACK_EMAIL }}
+          CMUX_DOGFOOD_GUEST_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_GUEST_STACK_PASSWORD }}
+        run: python3 -I scripts/cmux-next/who.py
