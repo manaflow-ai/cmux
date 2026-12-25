@@ -118,4 +118,22 @@ async fn antigravity_reactive_updates_do_not_open_an_unbounded_background_turn()
         marks(&hub, &session, seq).is_empty(),
         "antigravity has no background-turn terminator and must not open a zombie bracket"
     );
+
+    // Explicit trigger turns (`start_trigger_background` .. `end_trigger_background`) still track
+    // reply text and message ids on Antigravity so non-quiet reports do not end quiet: true.
+    let seq2 = last_seq(&hub, &session);
+    hub.start_trigger_background(&session, "trig-1");
+    let reply = json!({
+        "sessionUpdate": "agent_message_chunk",
+        "messageId": "m-trig",
+        "content": {"type": "text", "text": "Merged https://example.com/pr/1\nAll checks green."}
+    });
+    hub.background_turn_update(&session, &reply);
+    assert!(hub.background_message(&session, &reply));
+    hub.end_trigger_background(&session, "completed");
+    let ended = marks(&hub, &session, seq2);
+    assert_eq!(ended.len(), 2);
+    assert_eq!(ended[0]["state"], "started");
+    assert_eq!(ended[1]["state"], "ended");
+    assert_eq!(ended[1]["quiet"], false);
 }

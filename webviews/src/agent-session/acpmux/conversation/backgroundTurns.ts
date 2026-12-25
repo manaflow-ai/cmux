@@ -260,15 +260,15 @@ export function foldedWithoutWork(
   if (folded.size === 0 || !backgroundTurnsInline(experimentArm(backgroundTurnLook))) return folded;
   // Per ended turn whose line this stretch holds: the most its rows draw inline, a call outranking
   // a thought. Per running turn whose line this stretch holds: once it has already produced
-  // anything that can never end as `quiet: true` (a non-quiet reply, a second non-empty reply, a
-  // tool call after a reply, or a file-changing tool call), reveal its replies immediately rather
-  // than hiding them behind a running bracket that may stay open for hours.
+  // anything that can never end as `quiet: true` on the server (joined reply text crossing the
+  // quiet threshold, or a file-changing tool call), reveal its replies immediately rather than
+  // hiding them behind a running bracket that may stay open for hours.
   let work: Map<string, "thought" | "call" | undefined> | undefined;
-  let running: Map<string, { replies: number; loud: boolean }> | undefined;
+  let running: Map<string, { text: string; loud: boolean }> | undefined;
   for (let at = start; at < end; at += 1) {
     const row = rows[at]!;
     if (row.kind === BACKGROUND_TURN && row.background && folded.has(row.background.id)) {
-      if (row.background.running) (running ??= new Map()).set(row.background.id, { replies: 0, loud: false });
+      if (row.background.running) (running ??= new Map()).set(row.background.id, { text: "", loud: false });
       else (work ??= new Map()).set(row.background.id, undefined);
       continue;
     }
@@ -277,9 +277,9 @@ export function foldedWithoutWork(
     const live = running?.get(id);
     if (live && !live.loud) {
       if (row.kind === "assistant" && !isVisiblyEmptyMessage(row)) {
-        live.replies += 1;
-        if (live.replies > 1 || !isQuietReply(row.text ?? "")) live.loud = true;
-      } else if (hasChangingTool(row) || (live.replies > 0 && inlineWork(row) === "call")) {
+        live.text += row.text ?? "";
+        if (!isQuietReply(live.text)) live.loud = true;
+      } else if (hasChangingTool(row)) {
         live.loud = true;
       }
       continue;

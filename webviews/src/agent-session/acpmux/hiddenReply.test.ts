@@ -29,7 +29,10 @@ const reply = (text: string, version: number, extra: Partial<AcpmuxRow> = {}): A
   ...extra,
 });
 
-afterEach(() => hiddenReply.reset());
+afterEach(() => {
+  hiddenReply.reset();
+  delete globalThis.cmuxExperiments;
+});
 
 test("a hidden background reply's chunk keeps the pane's snapshot", () => {
   const drawn = snapshot([user, line, reply("Checking", 1)]);
@@ -42,6 +45,9 @@ test("a hidden background reply's chunk keeps the pane's snapshot", () => {
   // Once the streaming reply crosses the quiet threshold (e.g. a link or newline), the pane redraws.
   expect(hiddenReplyOnly(drawn, snapshot([user, line, reply("Merged https://example.com/pr/1", 4)]))).toBe(-1);
   expect(hiddenReplyOnly(drawn, snapshot([user, line, reply("Line one\nLine two", 5)]))).toBe(-1);
+  // In the "line" arm, a closed running background turn keeps hiding its reply regardless of length.
+  globalThis.cmuxExperiments = { "background-turn-look": "line" };
+  expect(hiddenReplyOnly(drawn, snapshot([user, line, reply("Merged https://example.com/pr/1", 6)]))).toBe(2);
 });
 
 test("a reply the transcript draws, an empty one, a prompt after it or another change redraws", () => {
