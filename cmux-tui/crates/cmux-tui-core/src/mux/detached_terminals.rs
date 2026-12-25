@@ -204,39 +204,73 @@ impl Mux {
     /// an app that reads it as running asks for that id at once, and took
     /// "none" for a terminal the machine does not have. Its runtime enters the
     /// catalog first, which the projection reads. Nothing to do for any other
-    /// terminal. An error leaves the terminal adopting, for the next try.
+    /// terminal.
+    ///
+    /// A failed save never fails the adoption: a holder's terminal is only
+    /// adopted again by the next daemon, and until then nobody could reach a
+    /// shell that runs. It is adopted without a saved id instead, and
+    /// [`SavedDetachedTerminal::keep`] tries once more.
     #[cfg(any(unix, windows))]
     pub(super) fn save_detached_terminal_id<'a>(
         &'a self,
+        terminal_id: &'a str,
+        incarnation: &str,
+        surface: &Arc<Surface>,
+    ) -> SavedDetachedTerminal<'a> {
+        let mut saved =
+            SavedDetachedTerminal { mux: self, terminal_id, in_catalog: None, failed: false };
+        let result = self.catalog_unsaved_detached_terminal(terminal_id, incarnation, surface);
+        let result = result.and_then(|public_id| {
+            saved.in_catalog = public_id;
+            if saved.in_catalog.is_some() {
+                self.commit_detached_terminal(terminal_id)
+            } else {
+                Ok(())
+            }
+        });
+        if let Err(error) = result {
+            eprintln!(
+                "cmux-tui: save the id of adopted detached terminal {terminal_id}: {error:#}"
+            );
+            saved.take_out_of_catalog();
+            saved.failed = true;
+        }
+        saved
+    }
+
+    /// Puts the runtime of an adopting detached terminal with no saved id in
+    /// the catalog and returns its id; `None` for any other terminal.
+    #[cfg(any(unix, windows))]
+    fn catalog_unsaved_detached_terminal(
+        &self,
         terminal_id: &str,
         incarnation: &str,
         surface: &Arc<Surface>,
-    ) -> anyhow::Result<SavedDetachedTerminal<'a>> {
-        let mut saved = SavedDetachedTerminal { mux: self, public_id: None };
-        {
-            let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
-            let unsaved = registry.terminal_record(terminal_id)?.is_some_and(|terminal| {
-                is_detached_key(&terminal.workspace_key)
-                    && terminal.lifecycle == TerminalLifecycle::Adopting
-                    && terminal.incarnation.as_deref() == Some(incarnation)
-            }) && registry.terminal_resource_id(terminal_id)?.is_none();
-            if !unsaved {
-                return Ok(saved);
-            }
-            let mut state =
-                self.lock_state_pinned(&registry).unwrap_or_else(PoisonError::into_inner);
-            insert_restored_terminal_runtime_checked(&mut state, surface.clone())?;
-            saved.public_id = surface.terminal_public_id().cloned();
+    ) -> anyhow::Result<Option<TerminalPublicId>> {
+        let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
+        let unsaved = registry.terminal_record(terminal_id)?.is_some_and(|terminal| {
+            is_detached_key(&terminal.workspace_key)
+                && terminal.lifecycle == TerminalLifecycle::Adopting
+                && terminal.incarnation.as_deref() == Some(incarnation)
+        }) && registry.terminal_resource_id(terminal_id)?.is_none();
+        if !unsaved {
+            return Ok(None);
         }
+        let mut state = self.lock_state_pinned(&registry).unwrap_or_else(PoisonError::into_inner);
+        insert_restored_terminal_runtime_checked(&mut state, surface.clone())?;
+        Ok(surface.terminal_public_id().cloned())
+    }
+
+    #[cfg(any(unix, windows))]
+    fn commit_detached_terminal(&self, terminal_id: &str) -> anyhow::Result<()> {
         let detail = serde_json::json!({"terminal_id": terminal_id, "detached": true});
         self.commit_full_resource_projection_with_mutation(
             &WorkspaceMutation::daemon_local("cmux-tui-detached-adoption"),
             "raw.terminal.adopt_detached",
             &detail,
             detail.clone(),
-        )
-        .with_context(|| format!("save the public id of detached terminal {terminal_id}"))?;
-        Ok(saved)
+        )?;
+        Ok(())
     }
 }
 
@@ -248,26 +282,48 @@ impl Mux {
 #[must_use = "dropping it takes the terminal out of the catalog"]
 pub(super) struct SavedDetachedTerminal<'a> {
     mux: &'a Mux,
-    public_id: Option<TerminalPublicId>,
+    terminal_id: &'a str,
+    in_catalog: Option<TerminalPublicId>,
+    failed: bool,
 }
 
 #[cfg(any(unix, windows))]
 impl SavedDetachedTerminal<'_> {
-    /// The adoption committed: the terminal stays.
+    /// The adoption committed: the terminal stays. One whose save failed is
+    /// saved now, and clients are told, because they already read it as running
+    /// without an id. If that fails too, the next projection saves it.
     pub(super) fn keep(mut self) {
-        self.public_id = None;
+        self.in_catalog = None;
+        if !self.failed {
+            return;
+        }
+        if let Err(error) = self.mux.commit_detached_terminal(self.terminal_id) {
+            eprintln!(
+                "cmux-tui: detached terminal {} runs without a saved id: {error:#}",
+                self.terminal_id
+            );
+            return;
+        }
+        let registry = self.mux.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Ok(revision) = registry.terminal_revision() {
+            self.mux.emit_terminal_registry_changed(&registry, revision);
+        }
+    }
+
+    fn take_out_of_catalog(&mut self) {
+        if let Some(public_id) = self.in_catalog.take() {
+            let mut state = self.mux.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let removed = remove_terminal_content_from_state(self.mux, &mut state, &public_id);
+            drop(state);
+            drop(removed);
+        }
     }
 }
 
 #[cfg(any(unix, windows))]
 impl Drop for SavedDetachedTerminal<'_> {
     fn drop(&mut self) {
-        if let Some(public_id) = self.public_id.take() {
-            let mut state = self.mux.state.lock().unwrap_or_else(PoisonError::into_inner);
-            let removed = remove_terminal_content_from_state(self.mux, &mut state, &public_id);
-            drop(state);
-            drop(removed);
-        }
+        self.take_out_of_catalog();
     }
 }
 

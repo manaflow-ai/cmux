@@ -711,7 +711,7 @@ impl Mux {
             self.persist_terminal_exit(terminal_id, Some(incarnation), &end)?;
             anyhow::bail!("terminal host exited during adoption");
         }
-        let saved = self.save_detached_terminal_id(terminal_id, incarnation, &surface)?;
+        let saved = self.save_detached_terminal_id(terminal_id, incarnation, &surface);
         let mut registry = self.workspace_registry.lock().unwrap();
         let mut state = self.lock_state_pinned(&registry).unwrap();
         let terminal = registry

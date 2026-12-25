@@ -113,3 +113,66 @@ fn cmux_next_a_failed_detached_adoption_is_tried_again_under_the_same_public_id(
     assert_eq!(second.terminal_public_id(), Some(&saved));
     assert_eq!(mux.terminal_public_id_for_host(TERMINAL).unwrap(), Some(saved));
 }
+
+/// The registry refuses the id (a full disk): the terminal runs all the same, and gets its id with
+/// the next save that works.
+#[test]
+fn cmux_next_a_detached_terminal_whose_id_cannot_be_saved_is_adopted_all_the_same() {
+    let root = TempRoot::new();
+    let mux = daemon_after_the_crash(&root.0);
+    let file = registry_file(&root.0).expect("the registry file");
+    let registry = rusqlite::Connection::open(file).unwrap();
+    registry
+        .execute_batch(
+            "CREATE TRIGGER no_room BEFORE INSERT ON resource_terminals
+             BEGIN SELECT RAISE(ABORT, 'no room'); END;",
+        )
+        .unwrap();
+    let (adopted, surface, _host) = adopt(&mux);
+    adopted.expect("adopted without a saved id");
+    let resolved = mux.resolve_terminal(TERMINAL).unwrap().unwrap();
+    assert_eq!(resolved.terminal.lifecycle, TerminalLifecycle::Running);
+    assert_eq!(mux.terminal_public_id_for_host(TERMINAL).unwrap(), None, "setup: nothing saved");
+    let running = mux.detached_terminal_result(TERMINAL, false).unwrap();
+    assert_eq!(running.created_surface, Some(surface.id), "the running shell can be reached");
+
+    registry.execute_batch("DROP TRIGGER no_room;").unwrap();
+    let next = serde_json::json!({"next": true});
+    mux.commit_full_resource_projection_with_mutation(
+        &WorkspaceMutation::daemon_local("detached-adoption-test"),
+        "test.next_projection",
+        &next,
+        next.clone(),
+    )
+    .unwrap();
+    let saved = mux.terminal_public_id_for_host(TERMINAL).unwrap();
+    assert_eq!(saved.as_ref(), surface.terminal_public_id(), "the next projection saves it");
+}
+
+/// Only the first save fails: the second, right after "running", saves the id and tells clients.
+#[test]
+fn cmux_next_an_id_saved_late_is_announced() {
+    let root = TempRoot::new();
+    let mux = daemon_after_the_crash(&root.0);
+    let file = registry_file(&root.0).expect("the registry file");
+    rusqlite::Connection::open(&file)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER no_room BEFORE INSERT ON resource_terminals
+             BEGIN SELECT RAISE(ABORT, 'no room'); END;",
+        )
+        .unwrap();
+    let events = mux.subscribe();
+    set_committed_before_route_publish_hook(move || {
+        rusqlite::Connection::open(file).unwrap().execute_batch("DROP TRIGGER no_room;").unwrap();
+    });
+    let (adopted, surface, _host) = adopt(&mux);
+    adopted.unwrap();
+    let saved = mux.terminal_public_id_for_host(TERMINAL).unwrap();
+    assert_eq!(saved.as_ref(), surface.terminal_public_id());
+    let told = events
+        .try_iter()
+        .filter(|event| matches!(event, MuxEvent::TerminalRegistryChanged { .. }))
+        .count();
+    assert_eq!(told, 2, "once for running, once for the id");
+}
