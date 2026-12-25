@@ -1,0 +1,59 @@
+name: ci lay build proof
+
+# A throwaway branch's proof for the lay order fix: one full release-shaped build of every shipped Unix target with
+# the current scripts/ci. It calls the build workflow alone and passes no secrets, so nothing it makes can be
+# published, signed or saved to a shared cache; its artifacts expire after one day. The two write rights are the ones
+# the called workflow declares for its attestation job, which attest_packages false keeps from running.
+on:
+  push:
+    branches:
+      - lane/ci-lay-build-proof
+
+permissions: {}
+
+concurrency:
+  group: ci-lay-build-proof
+  cancel-in-progress: false
+
+jobs:
+  build-linux:
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/cmux-tui-build-package.yml
+    with:
+      version: 0.0.0-lay-proof.sha-${{ github.sha }}
+      package_npm: false
+      package_pypi: false
+      include_windows: false
+      target_set: linux
+      lto: fat
+      release_profile: nightly
+      build_cmux_rd: true
+      darwin_builder: linux
+      linux_runner: cmux-linux
+      nightly_runner: true
+      linux_fat_runner: ${{ fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && !vars.CI_OVERFLOW_LINUX && 'cmux-owned-build-x64' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || '' }}
+      attest_packages: false
+
+  build-darwin:
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/cmux-tui-build-package.yml
+    with:
+      version: 0.0.0-lay-proof.sha-${{ github.sha }}
+      package_npm: false
+      package_pypi: false
+      include_windows: false
+      target_set: macos
+      lto: fat
+      release_profile: nightly
+      build_cmux_rd: true
+      darwin_builder: linux
+      linux_runner: cmux-linux
+      nightly_runner: true
+      linux_fat_runner: ${{ fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && !vars.CI_OVERFLOW_LINUX && 'cmux-owned-build-x64' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || '' }}
+      attest_packages: false
