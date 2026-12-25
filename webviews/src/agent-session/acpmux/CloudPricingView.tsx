@@ -22,6 +22,7 @@ function defaultOpenURL(url: string) {
 
 export function CloudPricingView({
   plans = CLOUD_PLAN_IDS,
+  ownPlan = false,
   planStore,
   runHereLabel,
   onRunHere,
@@ -29,6 +30,8 @@ export function CloudPricingView({
   openURL = defaultOpenURL,
 }: {
   plans?: readonly CloudPlanId[];
+  /// The refusal is about the person's own plan: say so, for someone whose team has one.
+  ownPlan?: boolean;
   planStore?: CloudPlanSubscribeStore;
   runHereLabel?: string;
   onRunHere?: () => void;
@@ -65,7 +68,9 @@ export function CloudPricingView({
         plans={plans}
         title={<DialogTitle className="acpmux-pricing-studio__title">{t("cloudStart.plans.title")}</DialogTitle>}
         description={
-          <DialogDescription className="acpmux-pricing-studio__sub">{t("pricing.chat.body")}</DialogDescription>
+          <DialogDescription className="acpmux-pricing-studio__sub">
+            {ownPlan ? `${t("cloudStart.plans.own")} ${t("pricing.chat.body")}` : t("pricing.chat.body")}
+          </DialogDescription>
         }
         pendingPlan={subscriber.state.pending}
         error={subscriber.state.error}

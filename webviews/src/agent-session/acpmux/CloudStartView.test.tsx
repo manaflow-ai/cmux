@@ -342,6 +342,17 @@ test("a plan refusal opens the pricing dialog over the message, with no startup 
   expect(generic).toContain('data-action="run-here" data-role="default">Run on This Mac</button>');
 });
 
+test("a refusal about the person's own plan says a team's does not cover the chat, in the dialog and with pricing off", async () => {
+  const refusal = { ...start, state: "failed" as const, code: "cloud_plan_required", ownPlan: true as const };
+  root = createRoot(installDom());
+  await act(async () => root?.render(<CloudStartView start={refusal} onRunHere={() => undefined} />));
+  const pricing = document.querySelector('[role="dialog"]')!;
+  expect(document.getElementById(pricing.getAttribute("aria-describedby")!)?.textContent).toBe(
+    "Cloud chats run on your own plan, not a team's. Your message sends as soon as your plan is active.",
+  );
+  expect(pricing.querySelector('[data-action="subscribe"][data-plan="next_pro"]')).toBeTruthy();
+});
+
 test("a plan refusal in a team says so, names the team and switches to the person's own; no Retry, no wait", async () => {
   const refusal: CloudStartProgress = {
     ...start,

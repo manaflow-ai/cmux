@@ -85,6 +85,12 @@ export function cloudPlansNamed(details: unknown): CloudPlanId[] | undefined {
   return plans.length > 0 ? plans : undefined;
 }
 
+/// Whether a `cloud_plan_required` refusal's `details.own_plan` says the plan it needs is the person's own, whatever
+/// the picked team has.
+export function cloudOwnPlanNeeded(details: unknown): boolean {
+  return (details as { own_plan?: unknown } | null | undefined)?.own_plan === true;
+}
+
 /// The `plan` of a `cloudMachine.list` reply; `unknown` for a reply without one (an older app) or a malformed one.
 export function cloudPlanFromReply(reply: unknown): CloudPlanView {
   const raw = (reply as { plan?: unknown } | null | undefined)?.plan;

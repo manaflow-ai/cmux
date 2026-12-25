@@ -235,6 +235,7 @@ function PlanOffer({
 function PlanCard({
   refusal,
   plans: offered = CLOUD_PLAN_IDS,
+  ownPlan = false,
   look,
   planStore,
   onSwitchTeam,
@@ -247,6 +248,8 @@ function PlanCard({
   steps?: CloudSetupStepsLook;
   refusal?: CloudPlanTeamRefusal;
   plans?: readonly CloudPlanId[];
+  /// The refusal is about the person's own plan: say so under the title.
+  ownPlan?: boolean;
   look: CloudPlanTeamLook;
   planStore?: CloudPlanSubscribeStore;
   onSwitchTeam?: (team: CloudPlanTeam) => void;
@@ -289,8 +292,10 @@ function PlanCard({
       {t(refusal ? "cloudStart.planTeam.title" : "cloudStart.plans.title")}
     </strong>
   );
-  const team = refusal && (
-    <span className="acpmux-cloud-plan-team__team">{t("cloudStart.planTeam.selected", { team: refusal.team })}</span>
+  const team = (refusal || ownPlan) && (
+    <span className="acpmux-cloud-plan-team__team">
+      {refusal ? t("cloudStart.planTeam.selected", { team: refusal.team }) : t("cloudStart.plans.own")}
+    </span>
   );
   // No plans to subscribe to while pricing is off by release flag: the card says a plan is needed, nothing more.
   const pricingOn = useReleaseFlag("pricingRelease");
@@ -317,6 +322,7 @@ function PlanCard({
       <div className="acpmux-cloud-plan-team" data-look={look} data-plans="true" data-setup-step="plan">
         <CloudSetupSteps current="plan" look={steps} />
         {title}
+        {team}
         {plans}
         {actions}
         {error}
@@ -820,6 +826,7 @@ export function CloudStartView({
           runHereLabel={planLabels.runHere}
           {...(onRunHere ? { onRunHere } : {})}
           {...(start.plans ? { plans: start.plans } : {})}
+          {...(start.ownPlan ? { ownPlan: true } : {})}
           {...(planStore ? { planStore } : {})}
           onDismiss={() => onDismiss?.()}
         />
@@ -833,6 +840,7 @@ export function CloudStartView({
       runHereLabel={planLabels.runHere}
       {...(start.planTeam ? { refusal: start.planTeam } : {})}
       {...(start.plans ? { plans: start.plans } : {})}
+      {...(start.ownPlan ? { ownPlan: true } : {})}
       {...(planStore ? { planStore } : {})}
       {...(onSwitchTeam ? { onSwitchTeam } : {})}
       {...(onRunHere ? { onRunHere } : {})}

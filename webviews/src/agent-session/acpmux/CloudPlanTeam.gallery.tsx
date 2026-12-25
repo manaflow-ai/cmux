@@ -88,6 +88,11 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
       props: { start: noPlan, ...actions },
       height: 480,
     },
+    "pricing-own": {
+      note: "A Cloud chat refused for the person's own plan while a team with a plan is picked: the same dialog, its line says Cloud chats run on your own plan, not a team's.",
+      props: { start: { ...noPlan, ownPlan: true }, ...actions },
+      height: 480,
+    },
     "pricing-two": {
       note: "Before: a refusal that names only cmux NEXT Pro and cmux NEXT Max (a server from before cmux NEXT Plus): two cards, Pro featured.",
       props: { start: { ...noPlan, plans: ["next_pro", "next_max"] }, ...actions },

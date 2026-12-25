@@ -3,6 +3,7 @@ import type { CloudStartAnswer } from "./cloudRun";
 import type { CloudStartPick } from "./newtab/draftFolder";
 import { cloudPlanTeamRefusal, type CloudPlanTeamRefusal } from "./cloudPlanTeams";
 import {
+  cloudOwnPlanNeeded,
   cloudPlansNamed,
   cloudSizeLocked,
   cloudSizeLockedMessage,
@@ -61,6 +62,9 @@ export type CloudStartProgress = {
   /// Plans a `cloud_plan_required` refusal named for the pricing card (cloudPlans.ts `cloudPlansNamed`); none: the
   /// card offers cmux NEXT's own.
   plans?: CloudPlanId[];
+  /// A `cloud_plan_required` refusal about the person's own plan (`details.own_plan`): a Cloud chat runs on it also
+  /// where the team picked has a plan, so the card says that.
+  ownPlan?: true;
   /// Waiting on the person's browser sign-in (`cloud.signIn`): the card says so, not "starting".
   signingIn?: true;
   /// No connection serves the picker's model (`cloud_setup_required`): the chat shows Set up Cloud (cloudSetup.ts);
@@ -624,6 +628,7 @@ export function cloudStartEnded(
       retryable: _r,
       planTeam: _p,
       plans: _pl,
+      ownPlan: _op,
       stalled: _st,
       sizeLocked: _sl,
       surface: _su,
@@ -644,7 +649,7 @@ export function cloudStartEnded(
   // and the plan with it; Retry stays for after an upgrade.
   const locked = answer.code === "cloud_size_locked" ? cloudSizeLocked(answer.details) : undefined;
   if (locked) {
-    const { signingIn: _s, planTeam: _p, plans: _pl, stalled: _st, ...rest } = current;
+    const { signingIn: _s, planTeam: _p, plans: _pl, ownPlan: _op, stalled: _st, ...rest } = current;
     return {
       ...rest,
       state: "failed",
@@ -656,7 +661,7 @@ export function cloudStartEnded(
   }
   // A folder too big to copy (the host's check before any machine): no step ran, no Retry, the folder's way on instead.
   if (answer.code === "cloud_folder_too_big") {
-    const { signingIn: _s, retryable: _r, planTeam: _p, plans: _pl, stalled: _st, ...rest } = current;
+    const { signingIn: _s, retryable: _r, planTeam: _p, plans: _pl, ownPlan: _op, stalled: _st, ...rest } = current;
     const tooBig = cloudFolderTooBig(answer.details);
     return {
       ...rest,
@@ -677,6 +682,7 @@ export function cloudStartEnded(
     signingIn: _signingIn,
     planTeam: _planTeam,
     plans: _plans,
+    ownPlan: _ownPlan,
     stalled: _stalled,
     cloudSetup: _cloudSetup,
     sizeLocked: _sizeLocked,
@@ -686,6 +692,7 @@ export function cloudStartEnded(
   const surface = refusedHere ? undefined : cloudStartSurface(answer.details);
   const planTeam = answer.code === "cloud_plan_required" ? cloudPlanTeamRefusal(answer.details) : undefined;
   const plans = answer.code === "cloud_plan_required" ? cloudPlansNamed(answer.details) : undefined;
+  const ownPlan = answer.code === "cloud_plan_required" && cloudOwnPlanNeeded(answer.details);
   const cloudSetup = answer.code === CLOUD_SETUP_REQUIRED ? readCloudSetupNeed(answer.details) : undefined;
   return {
     ...ended,
@@ -696,6 +703,7 @@ export function cloudStartEnded(
     ...(answer.retryable ? { retryable: true } : {}),
     ...(planTeam ? { planTeam } : {}),
     ...(plans ? { plans } : {}),
+    ...(ownPlan ? { ownPlan } : {}),
     ...(cloudSetup ? { cloudSetup } : {}),
     ...(surface ? { surface } : {}),
   };

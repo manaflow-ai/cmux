@@ -1,0 +1,138 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "cloudStart.plans.own": {
+      "comment": "Cloud pricing dialog and plan card: a Cloud chat was refused for the person's own plan while a team with a plan may be picked. Stands before pricing.chat.body in the dialog, alone in the card.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud chats run on your own plan, not a team's."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعمل محادثات Cloud على خطتك الخاصة، وليس على خطة فريق."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud razgovori koriste vaš vlastiti paket, a ne paket tima."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud-chats kører på dit eget abonnement, ikke et teams."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud-Chats laufen über deinen eigenen Tarif, nicht über den eines Teams."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los chats de Cloud usan tu propio plan, no el de un equipo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les chats Cloud utilisent votre propre forfait, pas celui d’une équipe."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le chat Cloud usano il tuo piano personale, non quello di un team."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud チャットは、チームのプランではなくご自身のプランで動作します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ការជជែក Cloud ដំណើរការលើគម្រោងផ្ទាល់ខ្លួនរបស់អ្នក មិនមែនគម្រោងរបស់ក្រុមទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud 채팅은 팀 요금제가 아닌 본인의 요금제로 실행됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud-chatter bruker ditt eget abonnement, ikke et teams."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Czaty Cloud działają w ramach Twojego własnego planu, a nie planu zespołu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os chats do Cloud usam o seu próprio plano, não o de uma equipe."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чаты Cloud работают по вашему личному тарифу, а не по тарифу команды."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แชต Cloud ใช้แผนของคุณเอง ไม่ใช่แผนของทีม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud sohbetleri bir ekibin planıyla değil, kendi planınızla çalışır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чати Cloud працюють за вашим власним тарифом, а не за тарифом команди."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Các cuộc trò chuyện Cloud dùng gói của riêng bạn, không dùng gói của nhóm."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud 对话使用你自己的套餐，而不是团队的套餐。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud 對話使用你自己的方案，而不是團隊的方案。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
