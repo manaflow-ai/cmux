@@ -7,39 +7,43 @@ import { CmuxLinkChip } from "./CmuxLinkChip";
 import { cmuxLinkTarget } from "../conversation/cmuxLinks";
 import { deeplinks } from "../composer/deeplinks";
 import { SoftBroken } from "../conversation/softBreaks";
+import { PROSE_DOT_ALPHA, PROSE_LIBFILE, PROSE_LINKS_MASK, PROSE_SCHEME, PROSE_SLASH } from "../conversation/proseScan";
 
 /// Plain reply text with its paths and URLs as chips (D4); `key` prefixes the chips' keys. A cmux
 /// app link (`cmux://workspace/ws_…`, `cmux-nightly://agent/…`) draws as what it names, else as a
 /// link the host opens in the app (CmuxLinkChip.tsx), never as a path.
-export function linkedText(text: string, key: string): ReactNode[] {
-  const app = text.includes("://") ? deeplinks(text).filter((link) => !link.href.startsWith("https:")) : [];
-  if (app.length) {
-    const out: ReactNode[] = [];
-    let at = 0;
-    app.forEach((link, index) => {
-      if (link.start > at) out.push(...webLinkedText(text.slice(at, link.start), `${key}-${index}-app-before`));
-      out.push(
-        <CmuxLinkChip
-          key={`${key}-${index}-app`}
-          href={link.href}
-          fallback={
-            <a className="cv-link is-app" href={link.href}>
-              <SoftBroken text={link.href} />
-            </a>
-          }
-        />,
-      );
-      at = link.end;
-    });
-    if (at < text.length) out.push(...webLinkedText(text.slice(at), `${key}-app-after`));
-    return out;
+export function linkedText(text: string, key: string, preScannedFlags?: number): ReactNode[] {
+  if (preScannedFlags !== undefined && (preScannedFlags & PROSE_LINKS_MASK) === 0) return [text];
+  if ((preScannedFlags === undefined || (preScannedFlags & PROSE_SCHEME) !== 0) && text.includes("://")) {
+    const app = deeplinks(text).filter((link) => !link.href.startsWith("https:"));
+    if (app.length) {
+      const out: ReactNode[] = [];
+      let at = 0;
+      app.forEach((link, index) => {
+        if (link.start > at) out.push(...webLinkedText(text.slice(at, link.start), `${key}-${index}-app-before`));
+        out.push(
+          <CmuxLinkChip
+            key={`${key}-${index}-app`}
+            href={link.href}
+            fallback={
+              <a className="cv-link is-app" href={link.href}>
+                <SoftBroken text={link.href} />
+              </a>
+            }
+          />,
+        );
+        at = link.end;
+      });
+      if (at < text.length) out.push(...webLinkedText(text.slice(at), `${key}-app-after`));
+      return out;
+    }
   }
-  return webLinkedText(text, key);
+  return webLinkedText(text, key, preScannedFlags);
 }
 
-function webLinkedText(text: string, key: string): ReactNode[] {
-  const links = textLinks(text);
-  if (!links.length) return namedText(text, key);
+function webLinkedText(text: string, key: string, flags?: number): ReactNode[] {
+  const links = flags === undefined || (flags & PROSE_SLASH) !== 0 ? textLinks(text) : [];
+  if (!links.length) return namedText(text, key, flags);
   const out: ReactNode[] = [];
   let at = 0;
   links.forEach((link, index) => {
@@ -93,8 +97,18 @@ export function withForeignFiles(
 }
 
 /// Text between a reply's paths: each bare file name may be a file in a folder the reply names.
-function namedText(text: string, key: string): ReactNode[] {
+function namedText(text: string, key: string, flags?: number): ReactNode[] {
+  if (flags !== undefined) {
+    const checkForeign = (flags & (PROSE_SCHEME | PROSE_LIBFILE)) !== 0;
+    const checkBare = (flags & PROSE_DOT_ALPHA) !== 0;
+    if (!checkForeign) return checkBare ? siblingText(text, key) : [text];
+    if (!checkBare) return withForeignFiles(text, key, plainText);
+  }
   return withForeignFiles(text, key, siblingText);
+}
+
+function plainText(text: string): ReactNode[] {
+  return [text];
 }
 
 function siblingText(text: string, key: string): ReactNode[] {
