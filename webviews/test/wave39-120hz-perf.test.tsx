@@ -393,10 +393,14 @@ describe("Wave 39: 120Hz layout batching + bounded RAM caches", () => {
         },
       },
     });
-    for (let i = 0; i < 210; i += 1) {
+    for (let i = 0; i < 200; i += 1) {
       setDetail(`blocked-${i}`, "verbose");
     }
-    expect(readDetail("blocked-0")).toBe("messages");
-    expect(readDetail("blocked-209")).toBe("verbose");
+    // Promote blocked-0 via readDetail before overflowing so blocked-1 (LRU) is evicted instead.
+    expect(readDetail("blocked-0")).toBe("verbose");
+    setDetail("blocked-200", "verbose");
+    expect(readDetail("blocked-0")).toBe("verbose");
+    expect(readDetail("blocked-1")).toBe("messages");
+    expect(readDetail("blocked-200")).toBe("verbose");
   });
 });

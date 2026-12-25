@@ -42,7 +42,11 @@ function storedMap(): Record<string, unknown> {
 export function readDetail(conversation?: string): ChatDetail {
   if (!conversation) return DEFAULT_DETAIL;
   const kept = fallback.get(conversation);
-  if (kept) return kept;
+  if (kept) {
+    fallback.delete(conversation);
+    fallback.set(conversation, kept);
+    return kept;
+  }
   try {
     if (typeof window === "undefined") return DEFAULT_DETAIL;
     const own = storedMap()[conversation];
