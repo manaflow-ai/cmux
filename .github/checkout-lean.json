@@ -68,6 +68,9 @@
     }
   },
   "full": {
+    "cmux-next-mainline-bench.yml": {
+      "bisect": "builds a worktree of every merged commit in a regression window and measures each, so it reads any blob of those commits"
+    },
     "cmux-next-merged-before-compile.yml": {
       "check": "reverts the merge commit at the tip with git revert and pushes the revert, whose diff may touch any path; the push keeps the full tree rather than a sparse index"
     },
