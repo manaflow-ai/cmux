@@ -24,6 +24,10 @@ const NAME: &str = "desktop-zoe";
 /// A state folder and a home whose Claude store holds one live desktop session (this test
 /// process stands in for the app's Claude Code) with a one-line transcript.
 fn stage(tag: &str) -> daemon_env::Scratch {
+    stage_entrypoint(tag, "claude-desktop")
+}
+
+fn stage_entrypoint(tag: &str, entrypoint: &str) -> daemon_env::Scratch {
     // Short: the socket path must stay under the macOS limit.
     let dir = daemon_env::Scratch::new(&format!("amx-dsk-{tag}"));
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
@@ -45,7 +49,7 @@ fn stage(tag: &str) -> daemon_env::Scratch {
     let pid = std::process::id();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
     let entry = json!({
-        "pid": pid, "sessionId": SESSION, "cwd": cwd, "entrypoint": "claude-desktop",
+        "pid": pid, "sessionId": SESSION, "cwd": cwd, "entrypoint": entrypoint,
         "kind": "interactive", "name": NAME, "version": "2.1.310", "status": "idle",
         "messagingSocketPath": work.join("inbox.sock").display().to_string(),
         "startedAt": u64::try_from(now.as_millis()).unwrap(),
@@ -217,4 +221,38 @@ fn the_setting_turned_off_lists_no_desktop_session() {
         std::thread::sleep(Duration::from_millis(500));
     }
     stop(&dir);
+}
+
+#[test]
+fn entrypoint_changes_refresh_unchanged_session_folders_while_listing_stays_on() {
+    // Repeat with fresh daemons so each change starts from a stable, complete scan. There is no
+    // registry write after startup: only the settings notification can invalidate the cache.
+    for attempt in 0..3 {
+        let dir = stage_entrypoint(&format!("refresh-{attempt}"), "cli");
+        let sessions = daemon_env::home(&dir).join(".claude/sessions");
+        let modified = fs::metadata(&sessions).unwrap().modified().unwrap();
+        let settings = daemon_env::home(&dir).join(".config/cmux");
+        fs::create_dir_all(&settings).unwrap();
+        fs::write(settings.join("cmux-next.json"), "{}").unwrap();
+        start(&dir);
+        std::thread::sleep(Duration::from_secs(6));
+        let (rows, all) = listed(&dir);
+        assert!(rows.is_empty(), "CLI session is excluded by default: {all}");
+        fs::write(
+            settings.join("cmux-next.json"),
+            r#"{"agents":{"desktopBridge":{"entrypoints":["cli"]}}}"#,
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let (rows, all) = listed(&dir);
+            if !rows.is_empty() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "settings did not refresh the live scan: {all}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(fs::metadata(&sessions).unwrap().modified().unwrap(), modified);
+        stop(&dir);
+    }
 }
