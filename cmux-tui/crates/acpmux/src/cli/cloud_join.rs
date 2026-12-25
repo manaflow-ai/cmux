@@ -624,7 +624,11 @@ pub async fn join_with_token(
     if after.is_some() && after != before {
         let _ = tokio::task::spawn_blocking(|| {
             authority().and_then(|authority| {
-                super::consent_grant::open_window(&authority, crate::store::now_ms())
+                super::consent_grant::open_window(
+                    &authority,
+                    crate::store::now_ms(),
+                    super::consent_grant::EnrollmentWindowSource::CliJoin,
+                )
             })
         })
         .await;
