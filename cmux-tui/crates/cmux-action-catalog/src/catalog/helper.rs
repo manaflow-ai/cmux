@@ -254,4 +254,20 @@ pub static ACTIONS: &[Action] = &[
         request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.quit", params: &[TAB] }),
         ..Action::DEFAULT
     },
+    // The helper pane's menu row, checked while on. It lets a third-party app start with cmux, so only a person switches
+    // it: the control socket refuses a person-only action whatever origin the caller claims, and no surface lists it.
+    Action {
+        id: "helper.openAtLaunch",
+        group: GROUP,
+        title: t("ActionCatalog", "action.helper.openAtLaunch", "Open at Launch"),
+        keywords: &["helper", "app", "pane", "open", "launch", "login", "start"],
+        category: "pane",
+        symbol: "power",
+        surfaces: KEYBOARD,
+        surface_plan: SurfacePlan { palette: Decision::Exempt("noTargetSurface"), cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("noTargetSurface"), ..SurfacePlan::DEFAULT },
+        targets: &["tab"],
+        cli_name: "action helper-open-at-launch",
+        is_person_only: true,
+        ..Action::DEFAULT
+    },
 ];

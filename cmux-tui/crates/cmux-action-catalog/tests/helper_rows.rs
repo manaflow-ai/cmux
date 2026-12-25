@@ -73,7 +73,23 @@ fn each_row_sends_its_app_method_with_its_arguments() {
         .filter(|a| a.group == "HelperActionCatalog")
         .map(|a| a.id)
         .collect();
-    assert_eq!(ids, ROWS.iter().map(|(id, ..)| *id).collect::<Vec<_>>(), "the group's rows");
+    let mut rows: Vec<&str> = ROWS.iter().map(|(id, ..)| *id).collect();
+    rows.push(OPEN_AT_LAUNCH);
+    assert_eq!(ids, rows, "the group's rows");
+}
+
+/// The one row that is no `cmux helper` verb: only a person lets a helper app start with cmux.
+const OPEN_AT_LAUNCH: &str = "helper.openAtLaunch";
+
+#[test]
+fn open_at_launch_is_a_persons_and_no_command_or_agent_reaches_it() {
+    let action = row(OPEN_AT_LAUNCH);
+    assert!(action.is_person_only, "the control socket refuses it whatever origin is claimed");
+    assert_eq!(action.surface_plan.cli, Some(Decision::Exempt("guiOnly")), "no `cmux` verb");
+    assert_eq!(action.surface_plan.mcp(), Some(Decision::Exempt("guiOnly")), "no MCP tool");
+    assert!(action.request.is_none(), "no control request either");
+    assert!(!action.is_palette_visible());
+    assert_eq!(action.targets, ["tab"], "the helper pane's own tab");
 }
 
 /// `helper tree` tells its caller where it answers: the app refuses it from outside cmux.
@@ -93,7 +109,7 @@ fn open_says_what_a_parked_tab_is() {
     assert!(description.contains("focus moves nothing"), "{description}");
 }
 
-/// The approval card is cmux's own and the person answers it there, so no row is person-only, and
+/// The approval card is cmux's own and the person answers it there, so no verb is person-only, and
 /// every row reaches MCP. Nothing deletes a person's data: Remove narrows trust, Quit keeps the tab.
 #[test]
 fn every_row_reaches_mcp_and_none_is_person_only_or_destructive() {
