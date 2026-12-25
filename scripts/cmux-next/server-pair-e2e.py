@@ -169,12 +169,21 @@ class Computer:
                 if isinstance(said_now, dict) and said_now.get("code") and said_now.get("words"):
                     self.progress = said_now
                     self.seen.set()
+                elif not (isinstance(said_now, dict) and (said_now.get("code") or said_now.get("collect_secret"))):
+                    self.tail.append(text.rstrip()[:300])  # a refusal, as JSON
             self.seen.set()
 
         self.readers = [threading.Thread(target=errors, daemon=True),
                         threading.Thread(target=lambda: self.out.extend(self.child.stdout), daemon=True)]
         for reader in self.readers:
             reader.start()
+
+    def last_words(self, what):
+        """What the line said last on both streams (never the code or the words: those are parsed, not kept)."""
+        for reader in self.readers:
+            reader.join(5)
+        said_out = [t.rstrip()[:200] for t in self.out if t.strip() and '"code"' not in t]
+        return f"{what} (exit {self.child.poll()}): " + " | ".join((said_out + self.tail)[-8:])
 
     def run(self, *args):
         done = subprocess.run([self.cmux, *args, "--json"], env=self.env, cwd=self.home, stdin=subprocess.DEVNULL,
@@ -227,7 +236,7 @@ def journey(app, computer, words, log):
 
     computer.add(line)
     if not computer.seen.wait(CODE_S) or not computer.progress:
-        raise Failed("the new computer showed no code: " + " | ".join(computer.tail[-6:]))
+        raise Failed(computer.last_words("the new computer showed no code"))
     code, shown = computer.progress["code"], list(computer.progress["words"])
     log(f"the app's line installed cmux and showed a code after {time.monotonic() - began:.0f} s")
 
@@ -253,7 +262,7 @@ def journey(app, computer, words, log):
         for reader in computer.readers:
             reader.join(10)
         if computer.child.returncode != 0:
-            raise Failed(f"`server pair` ended with {computer.child.returncode}: " + " | ".join(computer.tail[-4:]))
+            raise Failed(computer.last_words("`server pair` did not end paired"))
         result = {}
         for text in computer.out:  # the installer's lines come first; `server pair --json` prints one object
             try:
