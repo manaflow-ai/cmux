@@ -36,11 +36,6 @@ path = "tests/acpmux_ended.rs"
 
 # crate-level inner attribute
 [[test]]
-name = "acpmux_leftover_handoff"
-path = "tests/acpmux_leftover_handoff.rs"
-
-# crate-level inner attribute
-[[test]]
 name = "acpmux_peer_moved"
 path = "tests/acpmux_peer_moved.rs"
 
@@ -78,11 +73,6 @@ path = "tests/chiefs_daemon.rs"
 [[test]]
 name = "cloud"
 path = "tests/cloud.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "cloud_pair"
-path = "tests/cloud_pair.rs"
 
 # referenced by --test in CI/scripts; mutates process env/cwd
 [[test]]
@@ -194,11 +184,6 @@ path = "tests/live.rs"
 name = "live_subagent_goal"
 path = "tests/live_subagent_goal.rs"
 
-# crate-level inner attribute
-[[test]]
-name = "mcp_code_runtime"
-path = "tests/mcp_code_runtime.rs"
-
 # mutates process env/cwd
 [[test]]
 name = "mcp_hub"
@@ -218,11 +203,6 @@ path = "tests/mid_turn_message.rs"
 [[test]]
 name = "no_shell_daemon"
 path = "tests/no_shell_daemon.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "person_profile"
-path = "tests/person_profile.rs"
 
 # referenced by --test in CI/scripts; owns submodule(s): live_grants
 [[test]]
