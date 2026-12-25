@@ -37,7 +37,7 @@ use super::*;
 
 mod pr_archive;
 pub(in crate::hub) mod revive;
-pub(in crate::hub) mod scratch;
+pub(crate) mod scratch;
 
 /// The refusal of a prompt for session `name` whose folder `cwd` is gone: `session.folder_missing`,
 /// naming the folder in its message and data. Retryable: a folder can come back (put back

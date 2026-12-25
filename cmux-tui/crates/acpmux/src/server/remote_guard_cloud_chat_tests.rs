@@ -8,7 +8,7 @@ fn a_device_chat_on_a_cloud_machine_gets_a_fresh_durable_folder() {
     let (PeerFolder::Chats(a), PeerFolder::Chats(b)) = (of(false, true), of(false, true)) else {
         panic!("a device chat on a Cloud machine left ~/chats");
     };
-    assert!(crate::hub::is_device_chat_name(&a), "{a}");
+    assert!(crate::hub::worktree_care::scratch::is_device_chat_name(&a), "{a}");
     assert_ne!(a, b);
     // A Cloud peer keeps its name, and any other machine its temporary folder.
     assert_eq!(of(true, true), PeerFolder::Chats("chat-1".into()));

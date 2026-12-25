@@ -113,8 +113,8 @@ pub(super) use hint::POLICY_REFUSED;
 pub(super) use hint::check;
 use hint::{CWD_MISSING, CWD_OUTSIDE_ROOTS, MODE_REFUSED};
 use peer_folder::{
-    configured_web_roots, cwd_refused, guarded_roots, make_inside_root, outside_told,
-    owner_checkout, owner_home_folder,
+    PeerFolder, configured_web_roots, cwd_refused, guarded_roots, make_inside_root, outside_told,
+    owner_checkout, owner_home_folder, peer_folder,
 };
 
 /// Whether a session method acpmux does not handle itself goes on to the
@@ -1416,33 +1416,6 @@ fn folder_refused(field: &str) -> RpcError {
         "{field} is refused: from a WebSocket connection it must be an absolute path to an existing directory"
     ))
     .with_data(serde_json::json!({"reason": CWD_MISSING, "field": field}))
-}
-
-/// Where a proven peer's chat with no folder runs.
-#[derive(Debug, PartialEq, Eq)]
-enum PeerFolder {
-    /// `~/chats/<name>`, which lasts across reboots.
-    Chats(String),
-    /// `<peer scratch root>/<name>` in the temporary folder.
-    Temp(String),
-}
-
-/// The folder for a chat `name`: a Cloud peer (`vm_boundary::asked`) keeps its own name below
-/// `~/chats`; any other peer of a Cloud machine (a paired device, held in the sandbox) gets a
-/// fresh name there (`scratch::device_chat_name`), never the one it asked for, so it can never
-/// name, and write in, the folder of a chat that runs with full access. On any other machine it
-/// stays in the temporary folder.
-fn peer_folder(name: String, cloud_peer: bool, cloud_vm: bool) -> PeerFolder {
-    if cloud_peer {
-        // Daemon starts use numeric surface ids. Keep a peer's numeric session
-        // name in its own namespace so the two paths cannot share a chat.
-        let numeric = name.parse::<u64>().is_ok();
-        PeerFolder::Chats(if numeric { format!("peer-{name}") } else { name })
-    } else if cloud_vm {
-        PeerFolder::Chats(crate::hub::device_chat_name())
-    } else {
-        PeerFolder::Temp(name)
-    }
 }
 
 /// The folder a proven peer's `session/new` with no `cwd` runs in (`peer_folder`). On a Cloud

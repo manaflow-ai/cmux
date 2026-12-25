@@ -382,7 +382,7 @@ fn get_at(paths: &Paths, cwd: &str, home: Option<&Path>) -> Result<Value, Failur
     // A folder acpmux made for a proven peer's chat with no folder (the host's agent-home).
     // On a Cloud machine a paired device's is `~/chats/device-<32 hex>`, which only acpmux names.
     let device_chat = Path::new(&cwd).file_name().and_then(|n| n.to_str()).is_some_and(|name| {
-        crate::hub::is_device_chat_name(name)
+        crate::hub::worktree_care::scratch::is_device_chat_name(name)
             && home.is_some_and(|home| made_by_cmux(&home.join("chats"), &cwd))
     });
     let scratch =
@@ -660,9 +660,10 @@ mod scope_tests {
     fn a_device_chat_folder_is_acpmuxs_own() {
         let (root, paths) = scratch("device-chat");
         let home = root.join("home");
-        for (name, level) in
-            [(crate::hub::device_chat_name(), "trusted"), ("chat-1".into(), "unknown")]
-        {
+        for (name, level) in [
+            (crate::hub::worktree_care::scratch::device_chat_name(), "trusted"),
+            ("chat-1".into(), "unknown"),
+        ] {
             let cwd = home.join("chats").join(name);
             std::fs::create_dir_all(&cwd).unwrap();
             std::fs::write(cwd.join(AGENT_HOME_MARKER), "").unwrap();
