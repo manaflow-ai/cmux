@@ -255,9 +255,12 @@ let pinged = false;
 // also open and then carry nothing, with no close: the hello is lost and nobody says so. So a hello with no answer in
 // HELLO_WAIT_MS is a dead link, dialed again; the wait doubles per try. At most HELLO_TRIES times in a row: a plane that
 // takes hellos and answers none keeps its link after that, and is never cut every few seconds.
+// The wait is counted in turns of the 1 s check below, not on a clock: a machine paused between its hello and the
+// answer (a spare) wakes with the answer waiting to be read, and its link, which may carry a start already, is good.
 const HELLO_WAIT_MS = Number(process.env.CLOUD_TS_HELLO_WAIT_MS ?? 5_000);
 const HELLO_TRIES = 3;
 let helloTries = 0; // links dropped in a row for an unanswered hello
+let helloTurns = 0; // checks this process has run since the current link's hello
 const LINK_SILENT_MS = Number(process.env.CLOUD_TS_LINK_SILENT_MS ?? 50_000);
 let gen = 0; // bumped on every rebind, park and forced redial, so an older socket stops retrying
 let parked = false; // link closed on purpose before a pause; a resume or a boot-file write reopens it
@@ -395,6 +398,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
         } satisfies FromMachine),
       );
       helloAt = performance.now();
+      helloTurns = 0;
       connecting = false;
       linkTouched();
       linkLog("hello", `${Math.round(performance.now())} ms after the agent began`, ` try=${n}`);
@@ -795,7 +799,8 @@ setInterval(() => {
     dbg("link silent: redial");
     dial();
   }
-  if (!parked && ws && helloAt !== null && performance.now() - helloAt > HELLO_WAIT_MS * 2 ** Math.min(helloTries, HELLO_TRIES)) {
+  // More turns than seconds: the first comes anywhere in the second after the hello.
+  if (!parked && ws && helloAt !== null && ++helloTurns * 1000 >= HELLO_WAIT_MS * 2 ** Math.min(helloTries, HELLO_TRIES) + 1000) {
     helloTries++;
     linkLog("unanswered", helloTries > HELLO_TRIES ? "link kept" : "dialing again");
     if (helloTries > HELLO_TRIES) answered();

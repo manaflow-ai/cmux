@@ -6,8 +6,8 @@ import { join, resolve } from "node:path";
 
 const MAIN = resolve(import.meta.dir, "../apps/machine/src/main.ts");
 
-/** A control plane that answers hellos after the first `lost`, and a machine agent dialing it. */
-const machine = (lost = 0) => {
+/** A control plane that answers hellos after the first `lost`, each `answerMs` later, and a machine agent dialing it. */
+const machine = (lost = 0, answerMs = 0) => {
   const hellos: number[] = [];
   const server = Bun.serve({
     port: 0,
@@ -17,7 +17,7 @@ const machine = (lost = 0) => {
       message: (ws, m) => {
         if (typeof m !== "string" || JSON.parse(m).op !== "hello") return;
         hellos.push(performance.now());
-        if (hellos.length > lost) ws.send(JSON.stringify({ op: "link.seq", seq: null }));
+        if (hellos.length > lost) setTimeout(() => ws.send(JSON.stringify({ op: "link.seq", seq: null })), answerMs);
       },
     },
   });
@@ -161,6 +161,24 @@ test("a clone frozen before its source's hello was answered says none of its own
     await Bun.sleep(5_000); // past the wait for an answer, twice over
     expect(m.hellos.length).toBe(1);
   } finally {
+    proc.kill();
+    m.server.stop(true);
+  }
+}, 30_000);
+
+// The pool pauses its spares; one can be frozen between its hello and the answer.
+test("an agent paused before it read the answer keeps its link when it wakes", async () => {
+  const m = machine(0, 300);
+  const proc = m.run();
+  try {
+    expect(await until(() => m.hellos.length === 1, 15_000)).toBe(true);
+    proc.kill("SIGSTOP"); // before the answer is sent
+    await Bun.sleep(4_000); // longer than the wait for one
+    proc.kill("SIGCONT");
+    await Bun.sleep(3_000);
+    expect(m.hellos.length).toBe(1);
+  } finally {
+    proc.kill("SIGCONT");
     proc.kill();
     m.server.stop(true);
   }
