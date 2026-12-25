@@ -1,5 +1,4 @@
-import CmuxNextCompat
-public import Foundation
+import Foundation
 
 /// The classic keys already imported into one settings file, kept beside it (`cmux-next.json.classic-imported.json`).
 /// Stable, RC and NIGHTLY share the file but not their UserDefaults: with only each channel's own markers, the first
@@ -64,77 +63,17 @@ extension CmuxConfigFile {
         readBeside(suffix: ClassicImportRecord.suffix).flatMap(ClassicImportRecord.init(text:))
     }
 
-    /// Adds `keys` to the record on disk now, so another channel's keys stay.
-    @discardableResult
-    func recordClassicImport(_ keys: [ClassicImportRecord.Part: Set<String>]) throws -> ClassicImportRecord {
+    /// Adds `keys` to the record on disk now; `created` when there was none. Another running channel can add its own at
+    /// the same moment, so the read and the write hold a lock on the settings folder (which leaves no file behind).
+    func recordClassicImport(_ keys: [ClassicImportRecord.Part: Set<String>]) throws -> (record: ClassicImportRecord, created: Bool) {
+        let folder = open(url.resolvingSymlinksInPath().deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard folder >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(folder) }
+        guard flock(folder, LOCK_EX) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         let before = classicImportRecord()
         var record = before ?? ClassicImportRecord()
         record.add(keys)
         if record != before { try writeBeside(suffix: ClassicImportRecord.suffix, text: record.text) }
-        return record
-    }
-}
-
-extension SettingsController {
-    /// The preferences of the other channels that share this build's settings file, stable first. A DEV build has its
-    /// own file and never derives settings from another build's preferences (`BuildStatePaths`): none.
-    public static func otherClassicChannels(bundleIdentifier: String? = Bundle.main.bundleIdentifier) -> [UserDefaults] {
-        BuildIdentity(bundleID: bundleIdentifier, bundledTag: nil).isolatesSharedState ? []
-            : ClassicShortcutImport.domains.filter { $0 != bundleIdentifier }.compactMap { UserDefaults(suiteName: $0) }
-    }
-
-    /// The file's record, first completed from the markers of `channels` (this channel's `marker` and any other): an
-    /// import made before the record existed left only those. Which keys such an import brought is read from classic as
-    /// it is now. Nil when no channel imported anything.
-    @discardableResult
-    func classicImportRecord(marker: UserDefaults, otherChannels: [UserDefaults] = [], classicURL: URL? = nil) async throws -> ClassicImportRecord? {
-        let channels = [marker] + otherChannels
-        let record = await file.classicImportRecord()
-        var found: [ClassicImportRecord.Part: Set<String>] = [:]
-        if record?.keys[.config] == nil, channels.contains(where: { $0.bool(forKey: Self.classicConfigImportedKey) }) {
-            // Classic's file may be broken now: the config import reports that itself.
-            found[.config] = try? await file.classicSettingKeys(from: classicURL ?? CmuxConfigFile.classicURL())
-        }
-        let preferences = Set(channels.flatMap { $0.stringArray(forKey: ClassicPreferenceImport.importedKey) ?? [] })
-        if !preferences.isSubset(of: record?.keys[.preferences] ?? []) { found[.preferences] = preferences }
-        if record?.keys[.shortcuts] == nil, channels.contains(where: { $0.bool(forKey: ClassicShortcutImport.importedKey) }) {
-            found[.shortcuts] = Set(classicShortcuts(in: channels).flatMap(\.keys))
-        }
-        guard !found.isEmpty || (record == nil && channels.contains { Self.hasClassicMarker($0) }) else { return record }
-        return try await recordClassicImport(found, marker: marker, owns: Self.hasClassicMarker(marker))
-    }
-
-    /// Records imported `keys` beside the file; the channel that starts the record `owns` it.
-    @discardableResult
-    func recordClassicImport(_ keys: [ClassicImportRecord.Part: Set<String>], marker: UserDefaults, owns: Bool = true) async throws -> ClassicImportRecord {
-        if owns, await file.classicImportRecord() == nil { marker.set(true, forKey: ClassicImportRecord.ownerKey) }
-        return try await file.recordClassicImport(keys)
-    }
-
-    /// Writes a classic import's `edits` where the file holds no value. Returns whether it wrote. A write can land and
-    /// still throw (the daemon's answer is lost when its connection drops), which leaves values and no marker: the keys
-    /// that landed are recorded before the error goes on, so the retry never writes one the person removed meanwhile.
-    func writeClassicImport(_ edits: [(path: [String], value: JSONValue)], as part: ClassicImportRecord.Part, marker: UserDefaults) async throws -> Bool {
-        guard !edits.isEmpty else { return false }
-        do {
-            let applied = try await file.setUnset(edits)
-            if !applied.isEmpty { await reloadAfterWrite() }
-            return !applied.isEmpty
-        } catch {
-            if let root = try? await file.document() {
-                let landed = edits.filter { root.value(at: $0.path) == $0.value }
-                if !landed.isEmpty {
-                    let keys = landed.reduce(into: Set<String>()) { $0.formUnion(ClassicImportRecord.leaves($1.value, at: $1.path)) }
-                    _ = try? await recordClassicImport([part: keys], marker: marker)
-                }
-            }
-            throw error
-        }
-    }
-
-    /// Whether `channel` ran any part of a classic import or upgrade.
-    private static func hasClassicMarker(_ channel: UserDefaults) -> Bool {
-        [classicConfigImportedKey, ClassicShortcutImport.importedKey, ClassicUpgradeDefaults.terminalAppliedKey].contains { channel.bool(forKey: $0) }
-            || channel.stringArray(forKey: ClassicPreferenceImport.importedKey) != nil
+        return (record, before == nil)
     }
 }

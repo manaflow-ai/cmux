@@ -50,7 +50,7 @@ public nonisolated struct ClassicUpgradeDefaults {
 extension SettingsController {
     /// ``applyClassicUpgradeDefaults(marker:)`` at launch: a failure is logged and the next launch tries again.
     public func applyClassicUpgradeDefaults(marker: UserDefaults, log: Logger) async {
-        do { try await applyClassicUpgradeDefaults(marker: marker, otherChannels: Self.otherClassicChannels()) } catch {
+        do { try await applyClassicUpgradeDefaults(marker: marker, channels: UserDefaults.classicImportChannels(own: marker)) } catch {
             log.error("classic upgrade defaults not written: \(String(describing: error), privacy: .public)")
         }
     }
@@ -62,8 +62,9 @@ extension SettingsController {
     /// already brought classic into (``ClassicImportRecord``) gets none: an unset key there is the person's choice.
     /// Returns the paths written.
     @discardableResult
-    public func applyClassicUpgradeDefaults(marker: UserDefaults, otherChannels: [UserDefaults] = []) async throws -> [[String]] {
-        if try await classicImportRecord(marker: marker, otherChannels: otherChannels) != nil, !marker.bool(forKey: ClassicImportRecord.ownerKey) {
+    public func applyClassicUpgradeDefaults(marker: UserDefaults, channels: [UserDefaults] = []) async throws -> [[String]] {
+        let ledger = ClassicImportLedger(self, marker: marker, channels: channels)
+        if try await ledger.startedElsewhere() {
             marker.set(true, forKey: ClassicUpgradeDefaults.terminalAppliedKey)
             marker.set(true, forKey: ClassicUpgradeDefaults.appliedKey)
             return []
@@ -100,7 +101,7 @@ extension SettingsController {
         }
         let applied = edits.isEmpty ? [] : try await file.setUnset(edits)
         if !applied.isEmpty { await reloadAfterWrite() }
-        try await recordClassicImport([:], marker: marker)
+        try await ledger.add()
         if terminalPending { marker.set(true, forKey: ClassicUpgradeDefaults.terminalAppliedKey) }
         if keysPending { marker.set(true, forKey: ClassicUpgradeDefaults.appliedKey) }
         return applied

@@ -49,17 +49,17 @@ extension SettingsController {
         async throws -> Bool {
         let done = marker.stringArray(forKey: ClassicPreferenceImport.importedKey) ?? []
         guard try ClassicPreferenceImport.pendingKeys(done: done) != nil else { return false }
-        return try await importClassicPreferences(from: [marker] + Self.otherClassicChannels(bundleIdentifier: bundleIdentifier), marker: marker)
+        return try await importClassicPreferences(from: [marker] + UserDefaults.otherClassicChannels(bundleIdentifier: bundleIdentifier), marker: marker)
     }
 
     /// Writes each classic preference Rust's table names to `cmux.json` from
-    /// the first of `sources` that holds one, once per key (`marker` records it
-    /// for this channel, ``ClassicImportRecord`` for every channel on the file). A value `cmux.json` already has wins, and a value equal to next's
-    /// default isn't written. Returns whether it wrote.
+    /// the first of `sources` that holds one, once per key (`marker` records it, and
+    /// ``ClassicImportRecord`` for every channel). A value `cmux.json` already has wins,
+    /// and a value equal to next's default isn't written. Returns whether it wrote.
     @discardableResult
     public func importClassicPreferences(from sources: [UserDefaults], marker: UserDefaults) async throws -> Bool {
-        let record = try await classicImportRecord(marker: marker, otherChannels: sources)
-        let done = (record?.keys[.preferences] ?? []).sorted()
+        let ledger = ClassicImportLedger(self, marker: marker, channels: sources)
+        let done = (try await ledger.record()?.keys[.preferences] ?? []).sorted()
         guard let keys = try ClassicPreferenceImport.pendingKeys(done: done) else { return false }
         let root = try await file.value(at: []) ?? .object([:])
         let reply = try SettingsRust.call("import.classic_preferences", .object([
@@ -71,9 +71,9 @@ extension SettingsController {
             guard let value = edit["value"] else { return nil }
             return ((edit["path"]?.arrayValue ?? []).compactMap(\.stringValue), value)
         }
-        let wrote = try await writeClassicImport(edits, as: .preferences, marker: marker)
+        let wrote = try await ledger.write(edits, as: .preferences)
         let imported = (reply["done"]?.arrayValue ?? []).compactMap(\.stringValue)
-        try await recordClassicImport([.preferences: Set(imported)], marker: marker)
+        try await ledger.add([.preferences: Set(imported)])
         marker.set(imported, forKey: ClassicPreferenceImport.importedKey)
         return wrote
     }

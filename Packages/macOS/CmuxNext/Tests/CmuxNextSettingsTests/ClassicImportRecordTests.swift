@@ -14,7 +14,7 @@ import Testing
     static let toggle = ["shortcuts", "bindings", "toggleSidebar"]
 
     /// A Mac with classic's settings and one NEXT settings file; each channel is its own defaults over that file.
-    final class Mac {
+    @MainActor final class Mac {
         let home = FileManager.default.temporaryDirectory.appending(path: "cn-classic-record-\(UUID().uuidString)")
         var classic: URL { home.appending(path: "cmux.json") }
         var record: URL { home.appending(path: "cmux-next.json.\(ClassicImportRecord.suffix)") }
@@ -68,10 +68,10 @@ import Testing
 
     /// The app's whole import, as `AppDelegate` and the migration run it.
     func importAll(_ settings: SettingsController, mac: Mac, channel: UserDefaults, others: [UserDefaults]) async throws {
-        try await settings.importClassicConfig(marker: channel, otherChannels: others, classicURL: mac.classic)
+        try await settings.importClassicConfig(marker: channel, channels: others, classicURL: mac.classic)
         try await settings.importClassicShortcuts(from: [channel] + others, marker: channel)
         try await settings.importClassicPreferences(from: [channel] + others, marker: channel)
-        try await settings.applyClassicUpgradeDefaults(marker: channel, otherChannels: others)
+        try await settings.applyClassicUpgradeDefaults(marker: channel, channels: others)
     }
 
     /// Every value the import brought, set back to default by the person.
@@ -121,11 +121,45 @@ import Testing
 
         // The launch pass's step, with classic's file given. The shortcut was recorded in another channel's classic.
         if nightlyLaunchesFirst {
-            try await settings.classicImportRecord(marker: nightly, otherChannels: [classic], classicURL: mac.classic)
+            try await ClassicImportLedger(settings, marker: nightly, channels: [classic], classicURL: mac.classic).record()
             #expect(FileManager.default.fileExists(atPath: mac.record.path))
         }
         try await importAll(settings, mac: mac, channel: rc, others: nightlyLaunchesFirst ? [classic] : [classic, nightly])
         try await expectNothingBack(settings)
+    }
+
+    /// Two channels recorded different shortcuts in classic. Only NIGHTLY imported: its shortcut counts, RC's does not.
+    @Test func onlyTheImportingChannelsShortcutsCount() async throws {
+        let mac = try Mac()
+        let (nightly, rc) = (try mac.classicPreferences(), try mac.channel())
+        rc.set(try ClassicShortcutsUpgradeTests.stored("y", command: true, option: true, control: true), forKey: "shortcut.showWindowHints")
+        nightly.set(true, forKey: ClassicShortcutImport.importedKey)
+        let settings = await mac.launch()
+        let record = try #require(try await ClassicImportLedger(settings, marker: rc, channels: [nightly, rc]).record())
+        #expect(record.keys[.shortcuts] == [Self.toggle.joined(separator: ".")])
+        #expect(!rc.bool(forKey: ClassicImportRecord.ownerKey))
+        try await settings.importClassicShortcuts(from: [rc, nightly], marker: rc)
+        #expect(try await settings.file.value(at: ["shortcuts", "bindings", "hints.show"]) != nil)
+        #expect(try await settings.file.value(at: Self.toggle) == nil)
+    }
+
+    /// Two apps on one file record at the same moment: neither drops the other's keys.
+    @Test func recordsMadeAtTheSameTimeKeepEveryKey() async throws {
+        let mac = try Mac()
+        let url = mac.home.appending(path: "cmux-next.json")
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for index in 0..<40 {
+                group.addTask { _ = try await CmuxConfigFile(url: url).recordClassicImport([.config: ["key\(index)"]]) }
+            }
+            try await group.waitForAll()
+        }
+        #expect(await CmuxConfigFile(url: url).classicImportRecord()?.keys[.config]?.count == 40)
+    }
+
+    @Test func everyShippingAppOnTheFileCounts() {
+        let own = UserDefaults.standard
+        #expect(UserDefaults.classicImportChannels(own: own, bundleIdentifier: "com.cmuxterm.app.rc").count == 6)
+        #expect(UserDefaults.classicImportChannels(own: own, bundleIdentifier: "com.cmuxterm.app.debug.tag") == [own])
     }
 
     @Test func aRefusedImportLeavesNoRecordAndRetries() async throws {
