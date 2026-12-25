@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51849763752",
+  "recorded_at": "2026-12-25T21:36:03Z",
+  "reason": "cmux-tui 4b6a99c4d079 changes the image's cmux-tui (pinned 4d48db6521ff)",
+  "dry_run": false,
+  "cmux_tui": "4b6a99c4d079123d24f10d840123df88ea19af6b",
+  "fixes": [
+    {
+      "sha": "4b6a99c4d079123d24f10d840123df88ea19af6b",
+      "mergedAt": "2026-12-25T20:57:15Z",
+      "subject": "Add Device: the shown line works on a Mac again (#89195)"
+    },
+    {
+      "sha": "3f64b50016f30e4d3402bc67839ab07a0bb9e7a1",
+      "mergedAt": "2026-12-25T12:48:54-08:00",
+      "subject": "perf(cmux-rd-core): 45x keyframe & 15x stream reassembly, 5.4x SeqMap CC/loss, 4.1x packetize & 3.7x pacer (#89201)"
+    },
+    {
+      "sha": "8f2328397f6805ab3762aca4bbb64dc3454f5713",
+      "mergedAt": "2026-12-25T20:40:46Z",
+      "subject": "perf(cmux-classic-import): eliminate redundant session-history scans, unbuffered writes, and scrollback copies (#89249)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T21:36:03Z",
+    "snapshot_id": "sh-d7cd72be7e59418990dee5f3ae81384c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51849763752): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8308bf07329549ad824e548fbf012271154941d9",
+    "image": "cloud-native-auto-4b6a99c4-51849763752-1",
+    "revision": "ci-51849763752-1",
+    "at": "2026-12-25T21:36:03Z"
+  },
+  "rolled_back": false
+}
