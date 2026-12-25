@@ -954,14 +954,7 @@ impl Driver {
         {
             self.initiate_handshake();
         }
-        if let Some(age) = handshake_age {
-            self.handshake_retry.on_session();
-            for reply in self.handshake_waiters.drain(..) {
-                let _ = reply.send(age);
-            }
-        } else {
-            self.handshake_retry.set_waiting(now, waiting);
-        }
+        self.note_handshake_state(now, waiting, handshake_age);
         while !self.underlay.backlogged() && self.tunn.time_since_last_handshake().is_some() {
             let (packet, priority) = match self.pacer.pop_classified(now) {
                 Ok(Some(popped)) => popped,
@@ -1044,14 +1037,7 @@ impl Driver {
             Command::LastHandshake { reply } => {
                 let _ = reply.send(self.tunn.time_since_last_handshake());
             }
-            Command::WaitForHandshake { reply } => {
-                if let Some(age) = self.tunn.time_since_last_handshake() {
-                    let _ = reply.send(age);
-                } else {
-                    self.handshake_waiters.retain(|tx| !tx.is_closed());
-                    self.handshake_waiters.push(reply);
-                }
-            }
+            Command::WaitForHandshake { reply } => self.register_handshake_waiter(reply),
             Command::Hold { hold, reply } => {
                 self.stack.set_hold(hold);
                 self.schedule
