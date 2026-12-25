@@ -66,7 +66,7 @@ class Detector(unittest.TestCase):
     ]
     PINNED = [
         'd="$(mktemp -d)" && curl -fsSL https://cmux.com/tui/install-static/' + "a" * 64 + '.sh -o "$d/install.sh"'
-        ' && echo "' + "a" * 64 + '  $d/install.sh" | $(command -v sha256sum || echo shasum -a 256) -c'
+        ' && echo "' + "a" * 64 + '  $d/install.sh" | $(command -v sha256sum || echo shasum -a 256) -c -'
         ' && sh "$d/install.sh"; rm -rf "$d"',
         "curl -fsSL https://claude.ai/install.sh | bash",
         "curl -fsSL https://cmux.com/coderouter/install.sh | sh",
@@ -80,6 +80,15 @@ class Detector(unittest.TestCase):
     def test_pinned_and_other_lines_pass(self) -> None:
         for line in self.PINNED:
             self.assertEqual(pin.bare_lines(line), [], line)
+
+    def test_every_line_names_stdin_for_the_check(self) -> None:
+        """A Mac's /sbin/sha256sum answers a bare `-c` with its usage: until 2026-12-25 no shown line worked there."""
+        lines = 0
+        for site in (*pin.SITES, pin.README):
+            for rest in re.findall(r"echo shasum -a 256\) (.{4})", (ROOT / site).read_text()):
+                lines += 1
+                self.assertEqual(rest, "-c -", site)
+        self.assertGreaterEqual(lines, 4)
 
     def test_a_wrapped_pin_constant_reads(self) -> None:
         text = 'const INSTALL_STATIC_SHA256: &str =\n    "' + "b" * 64 + '";\n'
@@ -109,8 +118,11 @@ class ReadmeCommandRuns(unittest.TestCase):
         url = f"https://raw.githubusercontent.com/manaflow-ai/cmux/{commit}/web/public/tui/install-static.sh"
         return line.replace(url, "https://fixture.invalid/install.sh").replace(readme_digest, digest)
 
-    def bin_dir(self, with_sha256sum: bool) -> Path:
-        bin_dir = self.dir / ("bin-sum" if with_sha256sum else "bin-shasum")
+    # Linux's sha256sum, a recent Mac's (a bare `-c` prints its usage and fails), an older Mac's shasum.
+    TOOLS = ("linux", "mac", "shasum")
+
+    def bin_dir(self, tool_set: str) -> Path:
+        bin_dir = self.dir / tool_set
         bin_dir.mkdir()
         for tool in ("mktemp", "rm", "cp", "sh", "cat"):
             os.symlink(shutil.which(tool), bin_dir / tool)
@@ -121,38 +133,41 @@ class ReadmeCommandRuns(unittest.TestCase):
         )
         curl.chmod(0o755)
         sha256sum = shutil.which("sha256sum")
-        if with_sha256sum:
+        if tool_set == "linux":
             os.symlink(sha256sum, bin_dir / "sha256sum")
+        elif tool_set == "mac":
+            mac = bin_dir / "sha256sum"
+            mac.write_text(f'#!/bin/sh\n[ "$*" = "-c" ] && {{ echo usage >&2; exit 1; }}\nexec {sha256sum} "$@"\n')
+            mac.chmod(0o755)
         else:
-            # A Mac has `shasum -a 256` and no sha256sum.
             shasum = bin_dir / "shasum"
             shasum.write_text(f'#!/bin/sh\n[ "$1 $2" = "-a 256" ] || exit 9\nshift 2\nexec {sha256sum} "$@"\n')
             shasum.chmod(0o755)
         return bin_dir
 
-    def run_line(self, digest: str, with_sha256sum: bool) -> int:
-        env = {"PATH": str(self.bin_dir(with_sha256sum)), "TMPDIR": str(self.tmp), "HOME": str(self.dir)}
+    def run_line(self, digest: str, tool_set: str) -> int:
+        env = {"PATH": str(self.bin_dir(tool_set)), "TMPDIR": str(self.tmp), "HOME": str(self.dir)}
         line = self.command(digest)
         return subprocess.run(["/bin/sh", "-c", line + '; [ -e "' + str(self.ran) + '" ]'], env=env,
                               capture_output=True, text=True).returncode
 
     def test_a_matching_script_runs(self) -> None:
-        for with_sha256sum in (True, False):
-            with self.subTest(with_sha256sum=with_sha256sum):
+        for tool_set in self.TOOLS:
+            with self.subTest(tool_set=tool_set):
                 digest = hashlib.sha256(self.fixture.read_bytes()).hexdigest()
-                self.assertEqual(self.run_line(digest, with_sha256sum), 0)
+                self.assertEqual(self.run_line(digest, tool_set), 0)
                 self.assertTrue(self.ran.exists())
                 self.assertEqual(list(self.tmp.iterdir()), [], "the folder stayed")
                 self.ran.unlink()
-                shutil.rmtree(self.dir / ("bin-sum" if with_sha256sum else "bin-shasum"))
+                shutil.rmtree(self.dir / tool_set)
 
     def test_a_script_off_its_pin_never_runs(self) -> None:
-        for with_sha256sum in (True, False):
-            with self.subTest(with_sha256sum=with_sha256sum):
-                self.assertNotEqual(self.run_line("0" * 64, with_sha256sum), 0)
+        for tool_set in self.TOOLS:
+            with self.subTest(tool_set=tool_set):
+                self.assertNotEqual(self.run_line("0" * 64, tool_set), 0)
                 self.assertFalse(self.ran.exists(), "the script ran without matching its pin")
                 self.assertEqual(list(self.tmp.iterdir()), [], "the folder stayed")
-                shutil.rmtree(self.dir / ("bin-sum" if with_sha256sum else "bin-shasum"))
+                shutil.rmtree(self.dir / tool_set)
 
 
 if __name__ == "__main__":
