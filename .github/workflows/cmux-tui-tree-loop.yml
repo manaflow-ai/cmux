@@ -139,7 +139,8 @@ jobs:
           set -euo pipefail
           git fetch --no-recurse-submodules -q --no-tags --depth=200 origin feat-cmux-next
           tip="$(git rev-parse FETCH_HEAD)"
-          git checkout -q --detach "$tip"
+          # The tip is keyed from git objects, never by switching the worktree: the ci-stable scripts/ci laid above
+          # is local changes, and a tip that changed one of those files refused the switch (run 49438980843).
           key="$(python3 scripts/ci/cmux_tui_tree_key.py "$tip")"
           base=https://files.cmux.com/cmux-tui/tree/$key
           universal_published() {
