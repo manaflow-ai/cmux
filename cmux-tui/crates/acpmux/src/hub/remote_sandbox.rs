@@ -1294,6 +1294,14 @@ pub(super) async fn canary(exec: &Path, bound: &Bound, linux: bool) -> Result<()
         }
         Err(_) => return Err("the sandbox canary did not finish in 20 s".into()),
     };
+    // The keeper planned again because a file of the HOME was replaced under it: which kind of
+    // place, a fixed word, never its name.
+    #[cfg(target_os = "linux")]
+    for line in String::from_utf8_lossy(&out.stderr).lines() {
+        if let Some((_, kind)) = line.split_once(crate::linux_sandbox::keeper::REPLACED) {
+            tracing::warn!(kind, "remote sandbox: a pinned source was replaced, planned again");
+        }
+    }
     let text = String::from_utf8_lossy(&out.stdout);
     let fields = parse_canary_report(&text).unwrap_or([None; 9]);
     let [o, l, t, u, _, _, _, _, _] = fields;
