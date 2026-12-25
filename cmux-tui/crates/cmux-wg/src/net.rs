@@ -322,24 +322,17 @@ impl WgNet {
         reply_rx.await.map_err(|_| WgError::Shutdown)
     }
 
-    /// Wait until the peer completes a WireGuard handshake.
-    ///
-    /// Starting the driver only proves that the local UDP socket and the
-    /// userspace stack are alive. A hub must also prove that its peer can be
-    /// reached before it advertises a ready SOCKS socket. The driver sends an
-    /// initial handshake during startup, so polling this value is a bounded
-    /// end-to-end readiness check.
+    /// Wait until the peer completes a WireGuard handshake (event-driven: no polling wakeups).
     pub async fn wait_for_handshake(&self, timeout: Duration) -> Result<Duration, WgError> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            if let Some(age) = self.time_since_last_handshake().await? {
-                return Ok(age);
-            }
-            let now = Instant::now();
-            if now >= deadline {
-                return Err(WgError::HandshakeTimeout(timeout));
-            }
-            tokio::time::sleep_until(deadline.min(now + Duration::from_millis(100))).await;
+        let (reply, receiver) = oneshot::channel();
+        self.commands
+            .send(Command::WaitForHandshake { reply })
+            .await
+            .map_err(|_| WgError::Shutdown)?;
+        match tokio::time::timeout(timeout, receiver).await {
+            Ok(Ok(age)) => Ok(age),
+            Ok(Err(_)) => Err(WgError::Shutdown),
+            Err(_) => Err(WgError::HandshakeTimeout(timeout)),
         }
     }
 
@@ -387,6 +380,7 @@ enum Command {
     Connect { remote: SocketAddr, reply: oneshot::Sender<Result<WgStream, WgError>> },
     Listen { port: u16, reply: oneshot::Sender<Result<WgListener, WgError>> },
     LastHandshake { reply: oneshot::Sender<Option<Duration>> },
+    WaitForHandshake { reply: oneshot::Sender<Duration> },
     Hold { hold: Option<Duration>, reply: oneshot::Sender<()> },
     IdleAirGap { gap: Option<Duration>, reply: oneshot::Sender<()> },
     AirFloor { floor: Option<Duration>, reply: oneshot::Sender<()> },
@@ -461,6 +455,7 @@ struct Driver {
     responded_at: Option<(Instant, u32)>,
     /// Dials waiting for a session ([`Driver::begin_connect`]).
     held_connects: Vec<HeldConnect>,
+    handshake_waiters: Vec<oneshot::Sender<Duration>>,
     scratch: Vec<u8>,
     /// `CMUX_WG_STALL_TRACE` only.
     trace: Option<crate::stall_trace::Trace>,
@@ -626,6 +621,7 @@ impl Driver {
             handshake_rtt: None,
             responded_at: None,
             held_connects: Vec::new(),
+            handshake_waiters: Vec::new(),
             scratch: vec![0u8; BUFFER_BYTES + 32],
             trace: crate::stall_trace::Trace::new("net"),
         })
@@ -948,7 +944,8 @@ impl Driver {
         // Nor does a side start again within INITIATION_PENDING of its own
         // last initiation: duplicated copies of a crossed initiation would
         // otherwise restart both ends until REKEY_TIMEOUT.
-        let no_session = self.tunn.time_since_last_handshake().is_none();
+        let handshake_age = self.tunn.time_since_last_handshake();
+        let no_session = handshake_age.is_none();
         let waiting = self.pacer.has_queued() || !self.held_connects.is_empty();
         if no_session
             && waiting
@@ -957,11 +954,7 @@ impl Driver {
         {
             self.initiate_handshake();
         }
-        if no_session {
-            self.handshake_retry.set_waiting(now, waiting);
-        } else {
-            self.handshake_retry.on_session();
-        }
+        self.note_handshake_state(now, waiting, handshake_age);
         while !self.underlay.backlogged() && self.tunn.time_since_last_handshake().is_some() {
             let (packet, priority) = match self.pacer.pop_classified(now) {
                 Ok(Some(popped)) => popped,
@@ -1044,6 +1037,7 @@ impl Driver {
             Command::LastHandshake { reply } => {
                 let _ = reply.send(self.tunn.time_since_last_handshake());
             }
+            Command::WaitForHandshake { reply } => self.register_handshake_waiter(reply),
             Command::Hold { hold, reply } => {
                 self.stack.set_hold(hold);
                 self.schedule

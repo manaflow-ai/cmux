@@ -121,11 +121,18 @@ impl Row {
 
     /// A hint row below the options ("Esc to cancel · Tab to amend", "Press enter to confirm").
     fn hint(&self) -> bool {
-        let lower = self.text.to_lowercase();
-        self.rule()
-            || ["esc", "enter", "tab", "ctrl", "↑", "↓", "navigate", "cancel", "confirm"]
+        if self.rule() {
+            return true;
+        }
+        if self.text.is_ascii() {
+            return ["esc", "enter", "tab", "ctrl", "navigate", "cancel", "confirm"]
                 .iter()
-                .any(|word| lower.contains(word))
+                .any(|word| contains_ascii_ignore_case(&self.text, word));
+        }
+        let lower = self.text.to_lowercase();
+        ["esc", "enter", "tab", "ctrl", "↑", "↓", "navigate", "cancel", "confirm"]
+            .iter()
+            .any(|word| lower.contains(word))
     }
 }
 
@@ -162,15 +169,43 @@ fn split_hint(label: &str) -> (String, Option<String>) {
     (label.to_owned(), None)
 }
 
+fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
+    needle.is_empty()
+        || haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
+fn starts_with_ascii_ignore_case(text: &str, prefix: &str) -> bool {
+    text.as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
 /// What an option does, from its words, as an ACP option's kind.
 fn kind(label: &str) -> &'static str {
+    let allow_words = ["yes", "allow", "approve", "proceed", "accept"];
+    let reject_words = ["no", "deny", "reject", "decline", "cancel", "abort"];
+    let lasting = ["don't ask again", "do not ask again", "always", "allow all", "this session"];
+    if label.is_ascii() {
+        if allow_words.iter().any(|w| starts_with_ascii_ignore_case(label, w)) {
+            return if lasting.iter().any(|w| contains_ascii_ignore_case(label, w)) {
+                "allow_always"
+            } else {
+                "allow_once"
+            };
+        }
+        return if reject_words.iter().any(|w| starts_with_ascii_ignore_case(label, w)) {
+            "reject_once"
+        } else {
+            "other"
+        };
+    }
     let lower = label.to_lowercase();
-    let starts = |words: &[&str]| words.iter().any(|w| lower.starts_with(w));
-    if starts(&["yes", "allow", "approve", "proceed", "accept"]) {
-        let lasting =
-            ["don't ask again", "do not ask again", "always", "allow all", "this session"];
+    if allow_words.iter().any(|w| lower.starts_with(w)) {
         if lasting.iter().any(|w| lower.contains(w)) { "allow_always" } else { "allow_once" }
-    } else if starts(&["no", "deny", "reject", "decline", "cancel", "abort"]) {
+    } else if reject_words.iter().any(|w| lower.starts_with(w)) {
         "reject_once"
     } else {
         "other"
@@ -261,8 +296,11 @@ pub fn terminal_approval(facts: &ApprovalScreen) -> Option<TerminalApproval> {
     let body = before.get(usize::from(header.is_some())..).unwrap_or_default();
     let mut detail: Vec<String> = Vec::new();
     let mut command = None;
-    if header.as_deref().is_some_and(|h| h.to_lowercase().ends_with("command"))
-        && let Some(first) = body.first()
+    if header.as_deref().is_some_and(|h| {
+        h.as_bytes()
+            .get(h.len().saturating_sub(7)..)
+            .is_some_and(|t| t.eq_ignore_ascii_case(b"command"))
+    }) && let Some(first) = body.first()
     {
         command = Some(first.text.clone());
         detail.extend(body.get(1..).unwrap_or_default().iter().map(|r| r.text.clone()));

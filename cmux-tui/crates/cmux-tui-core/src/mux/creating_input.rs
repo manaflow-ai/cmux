@@ -76,6 +76,9 @@ struct TerminalInput<'a> {
 
 impl TerminalInput<'_> {
     fn write(self, surface: &Surface) -> anyhow::Result<bool> {
+        if !self.bytes.is_empty() {
+            surface.note_input_starts();
+        }
         let write = || {
             if self.bytes.is_empty() {
                 Ok(())

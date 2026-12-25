@@ -24,7 +24,7 @@ public struct InstallHTTPTransport: InstallAuthTransport {
 
     /// ``post(_:json:bearer:headers:)`` where one attempt waits `attempt` seconds (a create waits for the provider);
     /// `resent` is whether a second attempt started, so the first may have reached the server.
-    public func send(_ path: String, json: Data, bearer: String?, headers: [String: String], attempt: Int = 15) async throws -> (status: Int, body: Data, resent: Bool) {
+    @concurrent public func send(_ path: String, json: Data, bearer: String?, headers: [String: String], attempt: Int = 15) async throws -> (status: Int, body: Data, resent: Bool) {
         try buildSpace.check()
         guard let machineIO else { throw URLError(.cannotConnectToHost) }
         var request: [String: Any] = ["api": baseURL.absoluteString, "path": path, "body": String(decoding: json, as: UTF8.self), "headers": headers, "timeout_secs": attempt]

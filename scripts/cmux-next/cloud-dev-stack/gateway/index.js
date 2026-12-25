@@ -17,6 +17,8 @@
 const HOST = /^(api|mobile|hub)\.(s[0-9]{1,3})\.wdev\.cmux\.dev$/
 const STACK_PROJECT = "454ecd03-1db2-4050-845e-4ce5b0cd9895"
 const STACK_ISSUER = `https://api.stack-auth.com/api/v1/projects/${STACK_PROJECT}`
+// Stack's one hosted API has two names, and a token's `iss` is the one that served its sign-in or refresh.
+const STACK_ISSUERS = [STACK_ISSUER, `https://api.hexclave.com/api/v1/projects/${STACK_PROJECT}`]
 const STACK_JWKS = `${STACK_ISSUER}/.well-known/jwks.json`
 const OPEN = [
   (svc, method, path) => method === "GET" && path === "/v1/health",
@@ -105,7 +107,7 @@ export async function refusal(token, ctx) {
   const nowS = Math.floor(ctx.now / 1000)
   if (typeof claims.exp !== "number" || claims.exp <= nowS) return "expired"
   if (typeof claims.nbf === "number" && claims.nbf > nowS + 60) return "not yet valid"
-  if (claims.iss === STACK_ISSUER) {
+  if (STACK_ISSUERS.includes(claims.iss)) {
     const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud]
     if (!aud.includes(STACK_PROJECT)) return "another Stack project"
     if (claims.is_anonymous === true || claims.is_restricted === true) return "anonymous or restricted account"

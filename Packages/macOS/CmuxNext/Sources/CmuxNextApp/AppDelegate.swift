@@ -5,7 +5,7 @@ import CmuxNextAgentIntegrations
 import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextBridge
-import CmuxNextBrowser
+import CmuxNextBrowser; import CmuxNextBrowserCore
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextControl
@@ -291,9 +291,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.startChromiumRuntime(); DebugTimings.markLaunch("dfl.chromium_runtime"); launchHold.whenReleased { [weak services] in services?.startHiddenPageSpares() } // pages nobody sees (CMUX-629)
         // Other apps' sign-ins, before any request a launch by one delivers.
         // The engines' incognito profiles and the Chromium engine's sign-in tabs (AppServices).
-        let webAuthWindows = WebAuthSessionWindows(host: services, logger: services.daemon.logger,
-                                                   profiles: services.browserStores.offTheRecord, signInCallbacks: services.signInCallbacks,
-                                                   contextMenus: services.contextMenus, activeLook: services.activeLook)
+        services.popups.makePageInfoWebContent = Self.makePageInfoWebContent
+        let webAuthWindows = WebAuthSessionWindows(host: services, logger: services.daemon.logger, profiles: services.browserStores.offTheRecord, signInCallbacks: services.signInCallbacks, contextMenus: services.contextMenus, activeLook: services.activeLook, makePageInfoWebContent: Self.makePageInfoWebContent)
         // The same panel opens Connect GitHub's pages over the app's window; the app finishes GitHub's return itself, and Add project's palette steps back when it ends (cmux#55104).
         webAuthHandler = GitHubInstallSheet.install(opener: webAuthWindows, auth: services.cloud.auth); webAuthWindows.onSessionEnded = { [weak palette = services.palette] in palette?.stepBackIfAside() }; DebugTimings.markLaunch("dfl.web_auth")
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURLEvent(_:reply:)),
@@ -440,7 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Agent-launched builds never take system-wide keys from the person's app, nor a menu bar item; nor does a side copy add a menu bar icon (GuestLaunch).
         if !environment.noActivate { services.globalHotKeys.start() }; if GuestLaunch.showsMenuBarExtra(noActivate: environment.noActivate, bundleID: Bundle.main.bundleIdentifier, environment: ProcessInfo.processInfo.environment) { services.menuBarExtra.follow(settings, background: services.background) }
         services.cache.browserTabs.preference.follow(settings)
-        if settings.snapshot.browserDefaultEngine == .chromium, AgentPaneTunables.chromium.value, !services.crashRecovery.recovery.isSafeRestart { if AgentPaneLaunchImages.snapshotRestoresChromiumPage(launchSnapshot) { services.cache.cef.beginRestoredLaunch(prepareKeychain: !WebDevOverride.current.isActive && !WebProjection.shared.isActive) } else { launchReads.chromium.preload(services.cache.cef, firstFrame: firstFrame) } }
+        if settings.snapshot.browserDefaultEngine == .chromium, AgentPaneTunables.chromium.value, !services.crashRecovery.recovery.isSafeRestart { if AgentPaneLaunchImages.snapshotRestoresChromiumPage(launchSnapshot) { services.cache.cef.beginRestoredLaunch(prepareKeychain: !WebDevOverride.current.isActive && !WebProjection.shared.isActive) } else { launchReads.chromium.preload(services.cache.cef, firstFrame: firstFrame, isLiveWebActive: { WebDevOverride.current.isActive || WebProjection.shared.isActive }) } }
         BrowserLinkClickPreference.follow(settings, webKit: services.cache.webKit, cef: services.cache.cef)
         launchSettle.whenSettled { [weak services] in services.map { WorkspaceAutoNameWiring(services: $0).start(settings: settings) } } // hq#1957; its per-workspace watches: after launch settles
         BrowserOmnibarPreference.follow(settings, cache: services.cache)
@@ -629,4 +628,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let onb = services?.onboarding.immersiveController, onb.isPresented { onb.handleAppReopen() } else { services?.windows.reopenOrCreateWindow() }
         return false
     }
+    static func makePageInfoWebContent(_ page: BrowserChromeWebPage) -> (any BrowserChromeWebContent)? { BrowserChromeWebHost(page) }
 }

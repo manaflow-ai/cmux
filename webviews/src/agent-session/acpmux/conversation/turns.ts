@@ -2530,22 +2530,45 @@ function aroundReplies(
       return;
     }
     const work = all.flatMap(withoutDrafts);
-    const runs = work.filter(isRun);
-    if (!runs.length) return;
-    const from = work.indexOf(runs[0]!);
-    const to = work.lastIndexOf(runs.at(-1)!);
-    const received = work.filter(isReceivedLine);
-    const parts = work.slice(from, to + 1).filter((row) => isRun(row) || isShortNote(row));
+    let from = -1;
+    let to = -1;
+    let toolCount = 0;
+    for (let i = 0; i < work.length; i += 1) {
+      const row = work[i]!;
+      if (isRun(row)) {
+        if (from === -1) from = i;
+        to = i;
+        toolCount += row.toolCount ?? 0;
+      }
+    }
+    if (from === -1) return;
+    const receivedBefore: typeof work = [];
+    const receivedAfter: typeof work = [];
+    const parts: typeof work = [];
+    const joined: string[] = [];
+    let version = 0;
+    for (let i = 0; i < work.length; i += 1) {
+      const row = work[i]!;
+      if (i >= from && i <= to && (isRun(row) || isShortNote(row))) {
+        parts.push(row);
+        joined.push(row.id);
+        version = mixVersion(version, row.version);
+      }
+      if (isReceivedLine(row)) {
+        if (i < from) receivedBefore.push(row);
+        else if (i > from) receivedAfter.push(row);
+      }
+    }
     shaped.push(
-      ...received.filter((row) => work.indexOf(row) < from),
+      ...receivedBefore,
       line({
-        ...runs[0]!,
+        ...work[from]!,
         items: parts.flatMap((row) => (isRun(row) ? (row.items ?? []) : [{ kind: "note", text: row.text!.trim() }])),
-        toolCount: runs.reduce((n, run) => n + (run.toolCount ?? 0), 0),
-        joined: parts.map((row) => row.id),
-        version: parts.reduce((version, row) => mixVersion(version, row.version), 0),
+        toolCount,
+        joined,
+        version,
       }),
-      ...received.filter((row) => work.indexOf(row) > from),
+      ...receivedAfter,
     );
   };
   for (const row of rows) {

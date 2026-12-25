@@ -33,7 +33,7 @@ public struct LogFileErrorSource: ErrorHarvestSource {
         self.maxReadBytes = maxReadBytes
     }
 
-    public func collect(after cursor: String?) async throws -> ErrorHarvest {
+    @concurrent public func collect(after cursor: String?) async throws -> ErrorHarvest {
         let files = FileManager()
         guard let attributes = try? files.attributesOfItem(atPath: url.path),
               let size = (attributes[.size] as? NSNumber)?.intValue else { return ErrorHarvest(events: [], cursor: cursor) }

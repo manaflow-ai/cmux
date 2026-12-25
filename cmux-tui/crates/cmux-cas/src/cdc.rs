@@ -53,12 +53,21 @@ pub fn cut(data: &[u8]) -> usize {
         return n;
     }
     let end = n.min(MAX);
+    let normal = end.min(AVG);
+    let (Some(hard), Some(easy)) = (data.get(MIN..normal), data.get(normal..end)) else {
+        return end;
+    };
     let mut hash = 0u64;
-    for (i, byte) in data.iter().enumerate().take(end).skip(MIN) {
-        hash = (hash << 1).wrapping_add(gear_entry(*byte));
-        let mask = if i < AVG { MASK_S } else { MASK_L };
-        if hash & mask == 0 {
-            return i + 1;
+    for (offset, &byte) in hard.iter().enumerate() {
+        hash = (hash << 1).wrapping_add(gear_entry(byte));
+        if hash & MASK_S == 0 {
+            return MIN + offset + 1;
+        }
+    }
+    for (offset, &byte) in easy.iter().enumerate() {
+        hash = (hash << 1).wrapping_add(gear_entry(byte));
+        if hash & MASK_L == 0 {
+            return normal + offset + 1;
         }
     }
     end
