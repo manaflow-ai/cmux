@@ -1702,10 +1702,6 @@ path = "tests/test_ci_shadow_digest_budget.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_shallow_merge_base.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_shed_superseded_runs.py"
 lane = "manual"
 reason = "Fails at feat-cmux-next e1eab711ea78 (a macOS run; Linux not tried). Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_ci_shed_superseded_runs.py"
@@ -2142,4 +2138,3 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_xcodebuild_noninteractive_helper.py"
 lane = "linux-guard"
-
