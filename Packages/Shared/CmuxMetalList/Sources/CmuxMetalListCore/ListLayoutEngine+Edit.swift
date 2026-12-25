@@ -100,6 +100,12 @@ extension ListLayoutEngine {
             old[row.id] = (index, items[index].row, geometry.heights.height(index))
         }
 
+        // As a whole apply: rows gone are no longer selected or hovered (before the new rows' heights read their state).
+        if !plan.gone.isEmpty {
+            if selection.contains(where: { plan.gone.contains($0) }) { selection.subtract(plan.gone) }
+            if let hovered = hoveredID, plan.gone.contains(hovered) { hoveredID = nil }
+        }
+
         // Out, from the last place up, a run of a section's rows at a time.
         var at = plan.removals.count
         while at > 0 {
@@ -151,10 +157,6 @@ extension ListLayoutEngine {
             }
         }
         counters.rowsIndexed += indexByID.writes - indexed
-        if !plan.gone.isEmpty {
-            if selection.contains(where: { plan.gone.contains($0) }) { selection.subtract(plan.gone) }
-            if let hovered = hoveredID, plan.gone.contains(hovered) { hoveredID = nil }
-        }
         geometry.drag = nil
 
         // A row's index before the edit: a moved or changed row's as it was, a kept row's from its index now (less the

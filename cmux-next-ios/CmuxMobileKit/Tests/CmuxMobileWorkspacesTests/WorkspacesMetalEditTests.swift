@@ -77,6 +77,7 @@ import UIKit
                 creator.setGroupCollapsed(group, on: Self.macID, collapsed)
                 for _ in 0..<3 { Fold.Host.settle() }
                 let counts = probe.takeCounts()
+                print("WorkspacesMetalEditTests n5000 fold (collapsed \(collapsed)): \(counts.filter { $0.key.hasPrefix("ws.metal.") })")
                 let edits = counts["ws.metal.edit"] ?? 0
                 #expect(edits >= 1, "the fold was not an edit: \(counts)")
                 #expect((counts["ws.metal.moved"] ?? 0) + (counts["ws.metal.whole"] ?? 0) == 0, "a whole snapshot: \(counts)")
@@ -87,6 +88,12 @@ import UIKit
                 #expect(shown == !collapsed)
                 Self.expectWhole(controller, "fold (collapsed \(collapsed))")
             }
+            // What the same list cost shown whole (as every fold and splice was before the edit path).
+            controller.show(animated: false)
+            let whole = probe.takeCounts()
+            print("WorkspacesMetalEditTests n5000 whole show: \(whole.filter { $0.key.hasPrefix("ws.metal.") })")
+            #expect((whole["ws.metal.rowsSnapshotted"] ?? 0) > 4_000, "a whole snapshot: \(whole)")
+            #expect((whole["ws.metal.rowsApplied"] ?? 0) > 4_000 && (whole["ws.metal.rowsIndexed"] ?? 0) > 4_000, "a whole apply: \(whole)")
             var added = Workspace(id: "w-new", macID: Self.macID, title: "new agent", directory: "~/src/new", tabs: [],
                                   lastActivityAt: now)
             added.sidebarIndex = -1
@@ -94,6 +101,7 @@ import UIKit
                 store.replaceWorkspaces(macID: Self.macID, with: rows)
                 for _ in 0..<3 { Fold.Host.settle() }
                 let counts = probe.takeCounts()
+                print("WorkspacesMetalEditTests n5000 splice (\(rows.count) rows): \(counts.filter { $0.key.hasPrefix("ws.metal.") })")
                 let edits = counts["ws.metal.edit"] ?? 0
                 #expect(edits >= 1, "the splice was not an edit: \(counts)")
                 #expect((counts["ws.metal.moved"] ?? 0) + (counts["ws.metal.whole"] ?? 0) == 0, "a whole snapshot: \(counts)")

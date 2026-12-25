@@ -470,7 +470,7 @@ final class WorkspacesMetalController: NSObject {
             ListApplyProbe.shared.count("ws.metal.rowsIndexed", list.engine.counters.rowsIndexed - rowsBefore.indexed)
         }
         #endif
-        if let changed, moved, let before,
+        if let changed, moved, let before, drawsSections(before),
            let edit = timed("ws.metal.snap", {
                snapshots.edit(from: before, to: shownSections, items: items, now: now, changed: changed,
                               shown: { list.engine.index(of: $0) != nil })
@@ -495,6 +495,13 @@ final class WorkspacesMetalController: NSObject {
             timed("ws.metal.hosted") { updateHosted() }
         }
         realizeNearRows()
+    }
+
+    /// Whether the engine draws `sections`' rows (by section, its id and row count): an edit from them fits it. The
+    /// engine's sections are read here alone, so nothing holds them when the edit writes them.
+    private func drawsSections(_ sections: [ListSectionIDs]) -> Bool {
+        guard let drawn = list?.engine.snapshot.sections, drawn.count == sections.count else { return false }
+        return zip(drawn, sections).allSatisfy { $0.id == $1.id && $0.rows.count == $1.items.count }
     }
 
     /// The engine's selection from the items' `isSelected`: of `ids` only (the rest kept), or of every item.

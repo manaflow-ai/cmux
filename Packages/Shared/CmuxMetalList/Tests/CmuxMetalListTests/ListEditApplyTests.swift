@@ -349,6 +349,7 @@ struct EditListModel {
             let collapsing = model.groups[0].collapsed
             let a = cost(whole) { whole.apply(model.snapshot, animated: true) }
             let b = cost(edited) { #expect(edited.apply(edit, animated: true)) }
+            print("ListEditApplyTests n5000 fold \(step) (collapsing \(collapsing)): whole \(a), edit \(b)")
             #expect(a.applied == whole.items.count && a.indexed == whole.items.count, "whole fold: \(a)")
             #expect(b.applied == 11, "fold \(step) (collapsing \(collapsing)): rows applied \(b)")
             #expect(b.indexed == 10, "fold \(step): rows indexed \(b)")
@@ -368,6 +369,7 @@ struct EditListModel {
         let remove = model.edit(removed: [row.id], inserted: [], changed: [])
         let c = cost(edited) { #expect(edited.apply(remove, animated: true)) }
         whole.apply(model.snapshot, animated: true)
+        print("ListEditApplyTests n5000 insert: whole \(a), edit \(b); remove: edit \(c)")
         #expect(c.applied == 1 && c.indexed == 1 && c.estimated == 0, "remove: \(c)")
         Self.expectSame(whole, edited, "splice")
     }
@@ -440,7 +442,7 @@ struct EditListModel {
                 index.remove(at..<end, ids: ids)
             }
             #expect(index.count == items.count)
-            for _ in 0..<8 {
+            for _ in 0..<8 where !items.isEmpty {
                 let probe = Int(rng.next() % UInt64(items.count))
                 #expect(index[items[probe].row.id] == probe, "step \(step)")
             }

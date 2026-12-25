@@ -139,7 +139,7 @@ final class WorkspacesMetalSnapshotBuilder {
     /// The sections the list draws now (the engine's snapshot), read as the last snapshot's in place of `lastSections`:
     /// a builder that kept its own copy shared the engine's rows, and the engine's first write to them (an edit, a
     /// patched row) copied every row of the section. Nil: the builder keeps `lastSections`.
-    var drawnSections: (() -> [ListSection])?
+    var drawnSections: (@MainActor () -> [ListSection])?
     /// The minute every converted row's time was read at, when one was (a whole snapshot, or a minute's turn of every
     /// converted row): an edit converts only its own rows, so it needs the rest at `now` too (`edit`).
     var rowsMinute: Date?
