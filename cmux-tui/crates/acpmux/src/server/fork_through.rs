@@ -97,6 +97,30 @@ pub(super) fn start_unsupported(peer: &str) -> RpcError {
     .with_data(serde_json::json!({"reason": "peer.fork_subagent_unsupported", "peer": peer}))
 }
 
+/// Whether a `session/fork` of a chat on `peer` may be sent there: refused here where that machine
+/// would drop part of it and answer with an ordinary fork.
+pub(super) fn check_peer(
+    peer: &str,
+    lists: impl Fn(&str) -> bool,
+    params: &Value,
+) -> Result<(), RpcError> {
+    if asks_account(params) {
+        return Err(account_switch_unsupported(peer));
+    }
+    // A switch onto another harness goes only to a peer that takes one: an older build forks
+    // on the chat's own harness and the next message would reach the old provider (review of
+    // cmux#41030, F3).
+    if asks_retarget(params) && !lists(RETARGET_FEATURE) {
+        return Err(retarget_unsupported(peer));
+    }
+    // A subagent's fork, or one in a picked mode or on a model of the chat's own harness, goes
+    // only to a peer that takes them: an older build would fork the whole chat as it is.
+    if asks_start(params) && !lists(crate::hub::fork_subagent::FEATURE) {
+        return Err(start_unsupported(peer));
+    }
+    Ok(())
+}
+
 /// Whether `session/fork` params ask for a switch onto another harness.
 pub(super) fn asks_retarget(params: &Value) -> bool {
     params.pointer("/_meta/acpmux/harness").is_some_and(|v| !v.is_null())
