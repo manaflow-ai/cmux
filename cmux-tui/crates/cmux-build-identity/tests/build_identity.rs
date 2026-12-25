@@ -41,8 +41,10 @@ impl BuildFixture {
             "[package]\nname = \"cmux-tui-source-watch\"\nversion = \"0.0.0\"\nedition = \"2024\"\nbuild = \"source-watch-build.rs\"\n\n[lib]\npath = \"source-watch.rs\"\n\n[workspace]\nmembers = [\"crates/cmux-build-identity\"]\nresolver = \"2\"\n",
         )
         .unwrap();
-        fs::write(root.join("cmux-tui/source-watch.rs"), "pub const ACTIVE: () = ();\n").unwrap();
-        fs::write(root.join("cmux-tui/source-watch-build.rs"), "fn main() {}\n").unwrap();
+        let watch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build-support");
+        for file in ["source-watch.rs", "source-watch-build.rs"] {
+            fs::copy(watch.join(file), root.join("cmux-tui").join(file)).unwrap();
+        }
         fs::create_dir_all(manifest_dir.join("src")).unwrap();
         fs::write(
             manifest_dir.join("src/main.rs"),
@@ -85,6 +87,7 @@ impl BuildFixture {
         let output = Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
             .arg("--crate-name=cmux_tui_source_watch")
             .arg("--crate-type=rlib")
+            .arg("--edition=2024")
             .arg(root.join("cmux-tui/source-watch.rs"))
             .arg("-o")
             .arg(&source_watch)
