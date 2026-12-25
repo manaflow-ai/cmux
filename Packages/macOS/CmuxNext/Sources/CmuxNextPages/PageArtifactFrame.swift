@@ -10,7 +10,8 @@ public nonisolated struct PageArtifactFrame {
     public static let parentIDs: Set<String> = [pageID, "cmux.artifacts"]
     public static let prefix = "__artifact"
     public static func extraDynamicPrefixes(for pageID: String) -> Set<String> {
-        parentIDs.contains(pageID.lowercased()) ? ["__shared", prefix] : ["__shared"]
+        let common: Set<String> = ["__shared", "locales", "pane-locales"]
+        return parentIDs.contains(pageID.lowercased()) ? common.union([prefix]) : common
     }
     static let path = "/__artifact"
     static let csp = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors cmux-page://cmux.agent cmux-page://cmux.artifacts"

@@ -240,6 +240,38 @@ struct AppLanguageTests {
         #expect(bundle.inAppLanguage === bundle)
     }
 
+    @Test func languagePackFileResolvesBothLocalesAndPaneLocales() throws {
+        let scratch = try Scratch()
+        let name = "CmuxNext_PagesTest-\(UUID().uuidString).bundle"
+        let appBundle = try scratch.bundleURL(["en": Self.english], name: name)
+        let packRoot = scratch.root.appending(path: "pack", directoryHint: .isDirectory)
+        let packBundle = try scratch.bundleURL(["de": ["greeting": "Hallo"]], name: name, in: packRoot)
+        let packLocales = packBundle.appending(path: "Contents/Resources/pages/home-channels/locales", directoryHint: .isDirectory)
+        let packPaneLocales = packBundle.appending(path: "Contents/Resources/pages/home-channels/pane-locales", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: packLocales, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: packPaneLocales, withIntermediateDirectories: true)
+        let packDe = packLocales.appending(path: "de.js")
+        let packPaneDe = packPaneLocales.appending(path: "de.js")
+        try Data("window.__home = \"de\";".utf8).write(to: packDe)
+        try Data("window.__homePane = \"de\";".utf8).write(to: packPaneDe)
+        defer { Bundle.deactivateLanguagePack() }
+
+        let appDe = appBundle.appending(path: "Contents/Resources/pages/home-channels/locales/de.js")
+        let appPaneDe = appBundle.appending(path: "Contents/Resources/pages/home-channels/pane-locales/de.js")
+        let appEn = appBundle.appending(path: "Contents/Resources/pages/home-channels/locales/en.js")
+        #expect(Bundle.languagePackFile(for: appDe) == nil)
+        #expect(Bundle.languagePackFile(for: appPaneDe) == nil)
+
+        Bundle.activateLanguagePack(root: packRoot)
+        #expect(Bundle.languagePackFile(for: appDe)?.standardizedFileURL == packDe.standardizedFileURL)
+        #expect(Bundle.languagePackFile(for: appPaneDe)?.standardizedFileURL == packPaneDe.standardizedFileURL)
+        #expect(Bundle.languagePackFile(for: appEn) == nil)
+
+        Bundle.deactivateLanguagePack()
+        #expect(Bundle.languagePackFile(for: appDe) == nil)
+        #expect(Bundle.languagePackFile(for: appPaneDe) == nil)
+    }
+
     /// f91b413573: a native view can resolve many strings in one redraw. Once warm, both System
     /// and an explicit language must do zero path/localization work at 1x, 4x and 10x volume.
     @Test(arguments: [1, 4, 10]) func warmLookupsDoNotResolveBundlePaths(scale: Int) throws {
