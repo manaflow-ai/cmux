@@ -210,7 +210,7 @@ export function cloudV2MachinesCall(
   wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 ): Call {
   let last: { at: number; rows: CloudV2MachineRow[] | undefined } | undefined;
-  let running: Promise<CloudV2MachineRow[] | undefined> | undefined;
+  let running: { result: Promise<CloudV2MachineRow[] | undefined>; refused: Set<string> } | undefined;
   let failed: number | undefined;
   /// The bridge's reason its last list could not be read; a signed-out account must not read as signed in.
   let listError: string | undefined;
@@ -219,21 +219,33 @@ export function cloudV2MachinesCall(
   // Only the current wake may replace the cached list. Once a machine has moved on,
   // even another pause belongs to a different wake.
   const wakes = new Map<string, Promise<unknown>>();
-  const keep = (rows: CloudV2MachineRow[]) => {
+  const keep = (rows: CloudV2MachineRow[], refused?: ReadonlySet<string>) => {
     for (const id of wakes.keys()) {
       const machine = rows.find((row) => row.id === id);
       if (!machineWakePending(machine?.stage)) wakes.delete(id);
     }
-    last = { at: now(), rows };
+    // A read started before a refusal can still report a terminal state or removal.
+    // Its progress for that wake is stale. Show the refusal and read again next time.
+    let stale = false;
+    if (refused?.size) {
+      for (const row of rows) {
+        if (refused.has(row.id) && !wakes.has(row.id) && machineWakePending(row.stage)) {
+          row.stage = "failed";
+          stale = true;
+        }
+      }
+    }
+    last = stale ? undefined : { at: now(), rows };
     known = rows;
     return rows;
   };
   // What the bridge tells of the machines; undefined when it said nothing (an older bridge, Cloud v2 unreachable).
   const read = (fresh: boolean): Promise<CloudV2MachineRow[] | undefined> => {
     if (!fresh && last?.rows && now() - last.at < CLOUD_V2_MACHINES_FRESH_MS) return Promise.resolve(last.rows);
-    if (running) return running;
+    if (running) return running.result;
     if (failed !== undefined && now() - failed < CLOUD_V2_MACHINES_RETRY_MS) return Promise.resolve(last?.rows);
     const before = last;
+    const refused = new Set<string>();
     let heardRows: CloudV2MachineRow[] | undefined;
     const heard = (meta: unknown) => {
       const rows = cloudV2MachineRows(meta);
@@ -261,9 +273,9 @@ export function cloudV2MachinesCall(
       if (last !== before) return last?.rows;
       // Only a bridge that was asked and said nothing holds the next reads back.
       failed = heardRows || !reached ? undefined : now();
-      return heardRows ? keep(heardRows) : undefined;
+      return heardRows ? keep(heardRows, refused) : undefined;
     })();
-    running = reading;
+    running = { result: reading, refused };
     return reading;
   };
   const act = async (action: "resume" | "pause" | "delete", id: string) => {
@@ -277,9 +289,11 @@ export function cloudV2MachinesCall(
       else last = undefined;
       return {};
     } catch (error) {
-      // Drop cached progress, but keep the snapshot identity so a list already in flight
-      // can publish its answer. Only a newer snapshot supersedes that read.
-      if (wakes.get(id) === answer && last) last.rows = undefined;
+      // Invalidate both sources of progress for the current wake: cached and in flight.
+      if (wakes.get(id) === answer) {
+        if (last) last.rows = undefined;
+        running?.refused.add(id);
+      }
       throw error;
     } finally {
       if (wakes.get(id) === answer) wakes.delete(id);
