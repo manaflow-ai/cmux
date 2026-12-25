@@ -776,6 +776,8 @@ pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
     let mut file = open_private(path, true)?;
     file.write_all(bytes)?;
+    #[cfg(test)]
+    crate::config::startup_seams::sync(path);
     file.sync_all()
 }
 
