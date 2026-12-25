@@ -544,7 +544,19 @@ async fn a_persons_send_now_stops_the_step_through_a_flood_of_helpers() {
     );
     let own: Vec<&Value> = lines.iter().filter(|l| l["type"] == "user").collect();
     assert_eq!(own.len(), 1, "{lines:#?}");
-    assert_eq!(text_of(own[0]), "Stop and answer me", "the person's words went into a batch");
+    // The person's words, as sent, then the note that the stop was the delivery
+    // (`STEP_STOPPED_NOTE`): nothing of the helpers' batch.
+    let blocks: Vec<&str> = own[0]["message"]["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|b| b["text"].as_str())
+        .collect();
+    assert_eq!(
+        blocks,
+        ["Stop and answer me", super::steer_batch::STEP_STOPPED_NOTE],
+        "the person's words went into a batch"
+    );
     q.take(lines.clone());
     q.settle(&t).await;
     assert!(
