@@ -9,16 +9,17 @@ import Foundation
 /// Keychain (`cmux cloud secret set`), read for one delivery and never kept, written or logged here.
 /// Moved from CmuxNextApp (CloudHandlers+OwnMachineSecrets): a machine's delivery and a chat's share them.
 /// Localized refusal messages for secret delivery (supplied by the app from `CloudStrings`).
-public nonisolated struct ChatSecretMessages: Sendable {
-    public var namesInvalid: @Sendable (String) -> String
-    public var repoInvalid: @Sendable (String) -> String
-    public var unreadable: @Sendable (String) -> String
-    public var notDelivered: @Sendable (String) -> String
+@MainActor
+public struct ChatSecretMessages: Sendable {
+    public var namesInvalid: @MainActor (String) -> String
+    public var repoInvalid: @MainActor (String) -> String
+    public var unreadable: @MainActor (String) -> String
+    public var notDelivered: @MainActor (String) -> String
 
-    public init(namesInvalid: @escaping @Sendable (String) -> String = { "--names \($0) is not a comma-separated list of secret names (letters, digits and _)." },
-                repoInvalid: @escaping @Sendable (String) -> String = { "--repo \($0) is not OWNER/NAME." },
-                unreadable: @escaping @Sendable (String) -> String = { "Can't read the secret \($0) from this Mac's Keychain. Unlock it, or store it again with cmux cloud secret set." },
-                notDelivered: @escaping @Sendable (String) -> String = { "The secrets were not delivered: \($0)" }) {
+    public init(namesInvalid: @escaping @MainActor (String) -> String = { "--names \($0) is not a comma-separated list of secret names (letters, digits and _)." },
+                repoInvalid: @escaping @MainActor (String) -> String = { "--repo \($0) is not OWNER/NAME." },
+                unreadable: @escaping @MainActor (String) -> String = { "Can't read the secret \($0) from this Mac's Keychain. Unlock it, or store it again with cmux cloud secret set." },
+                notDelivered: @escaping @MainActor (String) -> String = { "The secrets were not delivered: \($0)" }) {
         self.namesInvalid = namesInvalid; self.repoInvalid = repoInvalid
         self.unreadable = unreadable; self.notDelivered = notDelivered
     }

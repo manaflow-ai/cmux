@@ -91,7 +91,7 @@ enum SettingsHandlers {
             try FeatureFlagsPage(services: services).open(invocation)
         })
         UpgradeToPro.bind(into: registry, context: context)
-        SettingsHistoryPage.bindUndo(into: registry, write: { [daemon = context.services.daemon.settingsFile] op, params, key, origin in try await daemon.historyWrite(op, params: params, idempotencyKey: key, origin: origin) }) // Undo Settings Change
+        SettingsHistoryPage.bindUndo(into: registry, write: { [file = context.services.daemon.settingsFile] op, params, key, origin in try await file.historyWrite(op, params: params, idempotencyKey: key, origin: origin) }) // Undo Settings Change
     }
 
     private static func openEffect(_ url: URL, _ context: AppActionContext) -> ActionEffect {

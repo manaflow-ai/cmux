@@ -3,10 +3,10 @@ import Foundation
 import CmuxNextActions
 import CmuxNextAgentLanes; import CmuxNextAgentPane
 import CmuxNextDaemonService
-import CmuxNextNowPlaying
+public import CmuxNextNowPlaying
 import CmuxNextPages
 import CmuxNextSettings
-import CmuxNextSidebar
+public import CmuxNextSidebar
 import CmuxNextUpdater
 import Observation
 

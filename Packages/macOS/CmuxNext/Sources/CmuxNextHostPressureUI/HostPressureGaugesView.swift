@@ -38,8 +38,7 @@ public final class HostPressureGaugesView: NSStackView {
     /// The name, the bar and its percent on one line; the numbers behind it under the bar.
     private static func row(_ gauge: HostPressureGauge, segmented: Bool, width: CGFloat, percentWidth: CGFloat, theme: HostPressureGaugeTheme) -> NSView {
         let name = label(HostPressureGaugeStrings.name(gauge.kind), font: theme.captionFont, ink: .secondary, theme: theme)
-        let percent = label(percentText(gauge.percent), font: theme.captionDigitsFont, ink: .primary, theme: theme)
-        percent.alignment = .right
+        let percent = label(percentText(gauge.percent), font: theme.captionDigitsFont, ink: .primary, theme: theme, alignment: .right)
         let bar = HostPressureGaugeBar(gauge: gauge, segments: segmented ? 10 : 0, theme: theme)
         let detail = label(gauge.detail, font: theme.captionFont, ink: .tertiary, theme: theme)
         let grid = NSGridView(views: [[name, bar, percent], [NSView(), detail, NSView()]])
@@ -81,11 +80,8 @@ public final class HostPressureGaugesView: NSStackView {
         (percent / 100).formatted(.percent.precision(.fractionLength(0)))
     }
 
-    private static func label(_ text: String, font: NSFont, ink: HostPressureGaugeTheme.Ink, theme: HostPressureGaugeTheme, color: (() -> NSColor)? = nil) -> NSTextField {
-        let label = theme.makeLabel(text, font, ink, color)
-        label.lineBreakMode = .byTruncatingTail
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return label
+    private static func label(_ text: String, font: NSFont, ink: HostPressureGaugeTheme.Ink, theme: HostPressureGaugeTheme, alignment: NSTextAlignment = .natural, color: (() -> NSColor)? = nil) -> NSView {
+        theme.makeLabel(text, font, ink, alignment, color)
     }
 }
 

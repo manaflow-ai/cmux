@@ -8,7 +8,7 @@ public struct HostPressureGaugeTheme {
     public var space2: CGFloat
     public var captionFont: NSFont
     public var captionDigitsFont: NSFont
-    public var makeLabel: @MainActor (String, NSFont, Ink, (() -> NSColor)?) -> NSTextField
+    public var makeLabel: @MainActor (String, NSFont, Ink, NSTextAlignment, (() -> NSColor)?) -> NSView
     public var barColors: @MainActor (NSView, String) -> (track: CGColor, fill: CGColor)
     public var chipFill: @MainActor (NSView) -> CGColor
     public var levelColor: @MainActor (String) -> NSColor
@@ -17,7 +17,7 @@ public struct HostPressureGaugeTheme {
     public init(space1: CGFloat = 4, space2: CGFloat = 8,
                 captionFont: NSFont = .systemFont(ofSize: NSFont.smallSystemFontSize),
                 captionDigitsFont: NSFont = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular),
-                makeLabel: @escaping @MainActor (String, NSFont, Ink, (() -> NSColor)?) -> NSTextField = Self.defaultLabel,
+                makeLabel: @escaping @MainActor (String, NSFont, Ink, NSTextAlignment, (() -> NSColor)?) -> NSView = Self.defaultLabel,
                 barColors: @escaping @MainActor (NSView, String) -> (track: CGColor, fill: CGColor) = Self.defaultBarColors,
                 chipFill: @escaping @MainActor (NSView) -> CGColor = { _ in NSColor.quaternaryLabelColor.cgColor },
                 levelColor: @escaping @MainActor (String) -> NSColor = Self.defaultLevelColor,
@@ -36,9 +36,12 @@ public struct HostPressureGaugeTheme {
         (NSColor.quaternaryLabelColor.cgColor, defaultLevelColor(level).cgColor)
     }
 
-    public static func defaultLabel(_ text: String, _ font: NSFont, _ ink: Ink, _ color: (() -> NSColor)?) -> NSTextField {
+    public static func defaultLabel(_ text: String, _ font: NSFont, _ ink: Ink, _ alignment: NSTextAlignment, _ color: (() -> NSColor)?) -> NSView {
         let label = NSTextField(labelWithString: text)
         label.font = font
+        label.alignment = alignment
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.textColor = color?() ?? { switch ink { case .primary: .labelColor; case .secondary: .secondaryLabelColor; case .tertiary: .tertiaryLabelColor } }()
         return label
     }
