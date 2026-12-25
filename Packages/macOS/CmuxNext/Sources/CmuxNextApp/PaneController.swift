@@ -123,6 +123,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         isSuspended = workspace?.drawsNothing == true // a pane made in a parked workspace starts suspended
         let views = spare ?? Spare(services: services)
         (stripModel, view) = (views.stripModel, views.view)
+        if let workspace { view.paneScope.setParent(workspace.themeScope) } // before the pane is in its tree: its first colors
         stripModel.intentHandler = { [weak self] intent in self?.handle(intent) }
         stripModel.closeSuccessor = { [weak state] in state?.selection.closeRule.successor(of: $0, old: $1, surviving: $2, shown: $3, groups: $4) } // the window's one close rule
         view.stripView.contextMenuProvider = { [weak self] target in self?.contextMenu(for: target) }
