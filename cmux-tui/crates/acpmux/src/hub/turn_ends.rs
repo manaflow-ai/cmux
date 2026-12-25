@@ -8,7 +8,7 @@
 //! memory: `since`, when this daemon started, names the counts, so the Cloud adds a restarted
 //! daemon's to the ones before it.
 
-use super::*;
+use crate::hub::*;
 use std::collections::{BTreeMap, HashSet};
 
 /// The failure codes a count names: `errorCode` or `errorKind` of a failed `turn_result`, or the
@@ -145,15 +145,15 @@ fn code_of(result: &Value) -> &'static str {
 
 impl Hub {
     /// Counts the end of a turn (`record_last_turn`, which every turn's end passes once).
-    pub(super) fn count_turn_end(&self, session: &Session, result: &Value) {
+    pub(in crate::hub) fn count_turn_end(&self, session: &Session, result: &Value) {
         let (created, device) = session.read_meta(|m| (m.created_at, m.remote_origin));
-        let mut ends = self.turn_ends.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ends = self.cloud_report.turn_ends.lock().unwrap_or_else(|e| e.into_inner());
         ends.ended(&session.id, created, device, result);
     }
 
     /// The activity report's `turn_ends` block; None for a build with no hash.
     pub(crate) fn turn_ends_block(&self) -> Option<Value> {
-        let ends = self.turn_ends.lock().unwrap_or_else(|e| e.into_inner());
+        let ends = self.cloud_report.turn_ends.lock().unwrap_or_else(|e| e.into_inner());
         ends.block(crate::build_info::build())
     }
 }
