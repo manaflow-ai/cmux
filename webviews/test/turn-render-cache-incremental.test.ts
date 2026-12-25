@@ -1,5 +1,6 @@
 // l10n-allow-file: incremental putRowHeights and hydrateRows equivalence and O(1) streaming tests.
 import { describe, expect, test } from "bun:test";
+import { noteRemeasuredHeight } from "../src/agent-session/acpmux/conversation/heightChanges";
 import { noteKeptPrefix } from "../src/agent-session/acpmux/conversation/prefixFlatMap";
 import {
   TurnRenderCache,
@@ -228,4 +229,41 @@ test("rewinding an oversized chat rechecks the newly exposed edge and honors lat
   cache.putRowHeights([...kept], heights, 760, 1, "look");
   for (const row of kept) expect(cache.getRowHeight(row, 760, 1, "look")).toEqual(heights.get(row));
   await cache.flush();
+});
+
+test("an exact remembered width wins over a nearby width and keeps the new state even at equal height", async () => {
+  const disk = createDisk();
+  const cache = new TurnRenderCache({ backend: disk.backend });
+  const row = { id: "reply", version: 1, text: "Result" };
+  const heights = new WeakMap<object, RowHeight>();
+  heights.set(row, { width: 760, height: 80, scale: 1.25 });
+  cache.putRowHeights([row], heights, 760, 1.25, "look");
+  await cache.flush();
+
+  const measured = {
+    width: 760.25,
+    height: 64,
+    scale: 1.25,
+    edge: "footer",
+    open: "m",
+    older: [
+      { width: 710, height: 96 },
+      { width: 760, height: 80 },
+    ],
+  };
+  heights.set(row, measured);
+  noteRemeasuredHeight(heights, 0, 760);
+  cache.putRowHeights([row], heights, 760, 1.25, "look");
+  await cache.flush();
+  cache.clearMemory();
+  await cache.hydrateRows([row], 760, 1.25, "look");
+  expect(cache.getRowHeight(row, 760, 1.25, "look")).toEqual({
+    width: 760,
+    height: 80,
+    scale: 1.25,
+    edge: "footer",
+    open: "m",
+  });
+  expect(heights.get(row)).toBe(measured);
+  expect(measured.width).toBe(760.25);
 });
