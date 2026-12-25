@@ -675,6 +675,8 @@ fn read_ops_keep_raw_body_for_default_and_non_vm_calls_even_with_backend_header(
     assert_eq!(default_vm, Ok(expected_net.clone()));
 
     // 3) Debug non-prod VM read op with explicit `cloud_backend: "v1"` wraps with diagnostics.
+    // The stand-in names `v3` as the backend that answered, whatever was asked: this checks that
+    // its answer is passed on, not which backend is right.
     let mut v1_vm_params = params(&origin, "worker", json!({}));
     v1_vm_params["cloud_backend"] = json!("v1");
     let v1_vm = daemon.send("cloud.vm.networks", v1_vm_params, None).unwrap();
