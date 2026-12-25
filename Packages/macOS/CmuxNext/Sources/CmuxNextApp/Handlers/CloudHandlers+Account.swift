@@ -44,7 +44,7 @@ extension CloudHandlers {
                 return .init(account: account, userID: cloud.auth.user?.id, platformUserID: cloud.auth.platformUserID, released: context.design.releaseGate("cloudRelease"),
                              team: (try? cloud.auth.accessTokenTeam(requested: nil)) ?? nil, managed: cloud.auth.managedTeamID != nil)
             },
-            appOp: cloud.appOps, teamCall: { cloud.sessionCall(team: $0) }, rules: CloudHandlerRules(), errorText: CloudStrings.errorText)
+            appOp: cloud.appOps, teamCall: { cloud.sessionCall(team: $0) }, approved: { op, args, key in try await cloud.appServerApprovedCall(op, args: args, key: key, confirm: { true }) }, rules: CloudHandlerRules(), errorText: CloudStrings.errorText)
         discovery.install(into: registry, unavailable: reason, words: CloudHandlerRules.text) { CloudPresenter.show($0, summary: $1, details: $2, in: window(context)) }
     }
 }

@@ -1,10 +1,10 @@
 public import CmuxNextActions
 public import CmuxNextCloud
 public import CmuxNextControl
-import CmuxNextDaemon
+public import CmuxNextDaemon
 import Foundation
 
-/// The VM catalog actions: the list, one machine's status, and pause and resume. The platform answers one team
+/// The VM catalog actions: the list, one machine's status, and pause, resume and delete. The platform answers one team
 /// per request, and a person looks for a machine, not for the team it is in: so both of the person's lists are read, the
 /// selected team's first and then the personal one, at the same time. Never publish a partial list, or one read across a
 /// change of account or team.
@@ -44,18 +44,23 @@ public struct CloudMachineDiscovery {
     private let scope: @MainActor () -> Scope
     private let appOp: CloudAppOp
     private let teamCall: @MainActor (_ team: String) -> CloudApprovalAnswer.Call
+    private let approved: CloudApproved
     private let rules: CloudHandlerRules
     private let errorText: @MainActor (any Error) -> String
 
+    /// One op the person has confirmed, answering the platform's approval for it (`CloudService.appServerApprovedCall`).
+    public typealias CloudApproved = @MainActor (_ op: String, _ args: CmuxNextDaemon.JSONValue, _ key: String) async throws -> CmuxNextDaemon.JSONValue
+
     public init(listWait: Duration = .seconds(25), changeWait: Duration = .seconds(30), restore: @escaping @MainActor () async -> Void, scope: @escaping @MainActor () -> Scope,
                 appOp: @escaping CloudAppOp, teamCall: @escaping @MainActor (_ team: String) -> CloudApprovalAnswer.Call,
-                rules: CloudHandlerRules, errorText: @escaping @MainActor (any Error) -> String) {
+                approved: @escaping CloudApproved, rules: CloudHandlerRules, errorText: @escaping @MainActor (any Error) -> String) {
         self.listWait = listWait
         self.changeWait = changeWait
         self.restore = restore
         self.scope = scope
         self.appOp = appOp
         self.teamCall = teamCall
+        self.approved = approved
         self.rules = rules
         self.errorText = errorText
     }
@@ -102,6 +107,7 @@ public struct CloudMachineDiscovery {
         }
         bindChange("cloudPauseMachine", Change(op: "cloud.machine.pause", doing: "pausing", done: .paused), registry, unavailable)
         bindChange("cloudResumeMachine", Change(op: "cloud.machine.start", doing: "starting", done: .running), registry, unavailable)
+        bindChange("cloudKillMachine", Change(op: "cloud.machine.delete", doing: "deleting"), registry, unavailable)
         registry.bindEffect("cloudDiagnostics", unavailable: { nil }) { [weak registry] invocation in
             let byPerson = invocation.origin == .user
             // task-owner: the registry tracks this action until its network read resolves.
@@ -123,12 +129,12 @@ public struct CloudMachineDiscovery {
         return titled.count == 1 ? titled.first : nil
     }
 
-    /// `vm pause` or `vm resume`.
+    /// One of `vm pause`, `vm resume` and `vm rm`. The registry has asked before a delete, or was told `confirm: true`.
     private struct Change {
         var op: String
-        /// The status while the server works on it, and when it is done.
+        /// The status while the server works on it, and when it is done. A delete's answer is always the first.
         var doing: String
-        var done: CloudMachine.Status
+        var done: CloudMachine.Status?
     }
 
     private func bindChange(_ id: ActionID, _ change: Change, _ registry: ActionRegistry, _ unavailable: @escaping @MainActor () -> String?) {
@@ -144,8 +150,8 @@ public struct CloudMachineDiscovery {
                     return .failure(ActionWorkFailure(refusal: .notFound, reason: CloudStrings.noMachine))
                 }
                 let pending = rules.machineFields(machine.id, ["status": .string(change.doing), "pending": .bool(true)])
-                let done = rules.machineFields(machine.id, ["status": .string(change.done.rawValue)])
-                if machine.shownStatus == change.done { return .success(done) }
+                let done = change.done.map { rules.machineFields(machine.id, ["status": .string($0.rawValue)]) } ?? pending
+                if let wanted = change.done, machine.shownStatus == wanted { return .success(done) }
                 // task-owner: the change itself; it goes on after `pending` was answered, as the server does.
                 let work: ActionResultWork = Task {
                     do { try await run(change.op, machine.id, in: team) } catch { return .failure(ActionWorkFailure(errorText(error))) }
@@ -164,6 +170,7 @@ public struct CloudMachineDiscovery {
         for attempt in 1...attempts {
             do {
                 if let id = team.id { _ = try await asPerson("v1/ops", op, args, team: id, key: key) }
+                else if op == "cloud.machine.delete" { _ = try await approved(op, args, key) }
                 else { _ = try await appOp(op, args, key, .user) }
                 return
             } catch let failure as CloudAppOpFailure where failure.code.hasSuffix(".indeterminate") && attempt < attempts {}

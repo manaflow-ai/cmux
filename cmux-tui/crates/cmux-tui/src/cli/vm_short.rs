@@ -762,6 +762,22 @@ fn made_by(row: &Value, listed: &Value) -> Option<bool> {
     Some(maker == listed.pointer("/account/user").and_then(Value::as_str)?)
 }
 
+/// The question before a delete: it says when a teammate made the VM, and how much of the disk is
+/// somebody's files.
+fn delete_question(name: &str, row: Option<&Value>, listed: &Value) -> String {
+    let row = row.unwrap_or(&Value::Null);
+    let files = row.pointer("/disk/segments").and_then(Value::as_array).and_then(|segments| {
+        let project = segments
+            .iter()
+            .find(|part| part.get("kind").and_then(Value::as_str) == Some("project"))?;
+        project.get("gb").and_then(Value::as_f64).filter(|gb| *gb > 0.0)
+    });
+    let files = files.map(|gb| format!(" ({} GB of project files)", cmux_cloud_disk::number(gb)));
+    let theirs = (made_by(row, listed) == Some(false)).then_some("Someone else made this VM. ");
+    let (theirs, files) = (theirs.unwrap_or_default(), files.unwrap_or_default());
+    format!("{theirs}Delete {name} and everything on it{files}?")
+}
+
 /// `cmux vm pause --all` (and `shutdown --all`): pause every running VM, one app `pause-machine`
 /// each, and say which paused and which did not. Leo, 2026-11-20 (ask-b97d36a28a): a mass pause.
 /// Exit 0 when every one paused (or none was running), 1 when any failed.
@@ -836,12 +852,10 @@ fn ask_delete(global: &GlobalArgs, short: &Short, id: &str, listed: &Value) -> O
     if confirmed(short) {
         return None;
     }
-    let name = listed
-        .get("machines")
-        .and_then(Value::as_array)
-        .and_then(|rows| {
-            rows.iter().find(|row| row.get("machine_id").and_then(Value::as_str) == Some(id))
-        })
+    let row = listed.get("machines").and_then(Value::as_array).and_then(|rows| {
+        rows.iter().find(|row| row.get("machine_id").and_then(Value::as_str) == Some(id))
+    });
+    let name = row
         .and_then(|row| row.get("title").and_then(Value::as_str))
         .map(super::wire::sanitize_remote_text)
         .map_or_else(|| format!("vm:{id}"), |title| format!("{title} (vm:{id})"));
@@ -855,7 +869,7 @@ fn ask_delete(global: &GlobalArgs, short: &Short, id: &str, listed: &Value) -> O
         );
         return Some(super::wire::print_local_error(&error, global.output, 2));
     }
-    if super::machine_join::confirm(&format!("Delete {name} and everything on it?")) {
+    if super::machine_join::confirm(&delete_question(&name, row, listed)) {
         return None;
     }
     eprintln!("cmux: kept {name}");

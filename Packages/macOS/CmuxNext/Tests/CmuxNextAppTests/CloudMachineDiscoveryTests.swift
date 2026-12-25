@@ -53,7 +53,7 @@ struct CloudMachineDiscoveryTests {
                     try await Task.sleep(for: self.answerTime)
                     return try await self.teamPage(team, JSONDecoder().decode(Value.self, from: body))
                 }
-            }, rules: CloudHandlerRules(), errorText: CloudStrings.errorText)
+            }, approved: { _, _, _ in throw CloudAPIError.notSignedIn }, rules: CloudHandlerRules(), errorText: CloudStrings.errorText)
             reader.install(into: registry, unavailable: { [unowned self] in self.unavailable }, words: CloudHandlerRules.text) { _, _, _ in
                 Issue.record("A CLI read presented a window")
             }
