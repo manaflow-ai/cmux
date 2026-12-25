@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51730564216",
+  "recorded_at": "2026-12-25T05:30:36Z",
+  "reason": "cmux-tui 12b50353288c changes the image's cmux-tui (pinned fd8e0a81f5a2)",
+  "dry_run": false,
+  "cmux_tui": "12b50353288cfd95836f8d6b5fefad877751aff5",
+  "fixes": [
+    {
+      "sha": "12b50353288cfd95836f8d6b5fefad877751aff5",
+      "mergedAt": "2026-12-25T04:56:14Z",
+      "subject": "cmux-github-refs: a reference list is read without indexing (#88712)"
+    },
+    {
+      "sha": "e9d396f6afb9c9c151af88a38acc3bc94ac7d0c3",
+      "mergedAt": "2026-12-24T20:41:34-08:00",
+      "subject": "perf(bundle): enable tree-shaking in cmux-extension-sdk to drop 296 KiB of dead scope/event JSON from shipped store widgets (#88708)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T05:30:36Z",
+    "snapshot_id": "sh-e54f5a67e53e43eea3a418569272a637",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51730564216): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0ceb25aa42c5636aa2ba1f87837a1661cec60c5e",
+    "image": "cloud-native-auto-12b50353-51730564216-1",
+    "revision": "ci-51730564216-1",
+    "at": "2026-12-25T05:30:36Z"
+  },
+  "rolled_back": false
+}
