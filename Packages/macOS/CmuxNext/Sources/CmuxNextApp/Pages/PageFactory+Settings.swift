@@ -1,14 +1,15 @@
 import AppKit; import CmuxNextAccounts; import CmuxNextActions; import CmuxNextAgentIntegrations; import CmuxNextAgentPane; import CmuxNextAgentUpdates; import CmuxNextApps; import CmuxNextCloud; import CmuxNextControl
 import CmuxNextCloudUI; import CmuxNextDaemon; import CmuxNextDaemonService; import CmuxNextDesign; import CmuxNextHistoryPages; import CmuxNextHomeEngine; import CmuxNextKeys; import CmuxNextMacScreen; import CmuxNextPages; import CmuxNextRemoteLayerPane; import CmuxNextRemoteLocalhostService; import CmuxNextServer; import CmuxNextSettings; import CmuxNextSettingsWindow; import CmuxNextSidebarActions; import CmuxNextTerminal; import CmuxNextUpdater; import Foundation; import UniformTypeIdentifiers; import CmuxNextMobileHost; import CmuxNextWebUpdates
+import CmuxNextCompat
 extension PageFactory {
     @concurrent private static func encodeJSON<Value: Encodable & Sendable>(_ value: Value) async throws -> Data {
-        try JSONEncoder().encode(value)
+        try JSONCoders.encode(value)
     }
     @concurrent private static func decodeJSON<Value: Decodable & Sendable>(_ type: Value.Type, from data: Data) async throws -> Value {
-        try JSONDecoder().decode(type, from: data)
+        try JSONCoders.decode(type, from: data)
     }
     @concurrent private static func json<Value: Encodable & Sendable>(_ value: Value) async throws -> CmuxNextSettings.JSONValue {
-        try CmuxNextSettings.JSONValue.parse(JSONEncoder().encode(value))
+        try CmuxNextSettings.JSONValue.parse(JSONCoders.encode(value))
     }
 
     func makeSettingsPageParts() -> (SettingsPageProvider, AppPageNativeProvider, [PageRoute], SettingsBackdropThumbnails)? {

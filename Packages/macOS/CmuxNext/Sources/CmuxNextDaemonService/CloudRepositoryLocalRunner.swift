@@ -1,4 +1,5 @@
 import CmuxNextAgentPane
+import CmuxNextCompat
 import CmuxNextDaemon
 public import Foundation
 
@@ -10,6 +11,6 @@ extension DaemonService {
         let value = try await perform("cloud.repo.local") { connection in
             try await connection.request(AgentPaneCloudRepositoryLocalRequest(), timeout: .seconds(30))
         }
-        return try JSONEncoder().encode(value)
+        return try JSONCoders.encode(value)
     }
 }

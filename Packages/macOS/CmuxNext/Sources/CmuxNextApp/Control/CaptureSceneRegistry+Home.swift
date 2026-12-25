@@ -3,6 +3,7 @@ import AppKit
 import CmuxHomeCore
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextFeedClient
 import CmuxNextHome
@@ -214,7 +215,7 @@ extension CaptureSceneRegistry {
 
     /// One `feed.*` op (params: a JSON object) on the app's local daemon connection, and what it answered.
     nonisolated static func feedOp(_ connection: DaemonConnection?, _ operation: String, _ params: Data) async -> String {
-        guard let connection, let value = try? JSONDecoder().decode([String: CmuxNextDaemon.JSONValue].self, from: params) else { return "\(operation): no daemon connection" }
+        guard let connection, let value = try? JSONCoders.decode([String: CmuxNextDaemon.JSONValue].self, from: params) else { return "\(operation): no daemon connection" }
         do { return "\(operation): \(try await ResourceRelayClient(connection: connection).send(operation: operation, params: value, idempotencyKey: "capture-\(UUID().uuidString)"))" } catch { return "\(operation): \(error)" }
     }
 }

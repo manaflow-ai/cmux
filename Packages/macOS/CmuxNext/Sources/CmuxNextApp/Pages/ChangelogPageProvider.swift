@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextAgentPane
+import CmuxNextCompat
 import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextUpdater
@@ -115,5 +116,5 @@ final class ChangelogPageProvider: PageProvider {
         return true
     }
 
-    @concurrent static func json(_ value: some Encodable & Sendable) async throws -> JSONValue { try JSONValue.parse(JSONEncoder().encode(value)) }
+    @concurrent static func json(_ value: some Encodable & Sendable) async throws -> JSONValue { try JSONValue.parse(JSONCoders.encode(value)) }
 }

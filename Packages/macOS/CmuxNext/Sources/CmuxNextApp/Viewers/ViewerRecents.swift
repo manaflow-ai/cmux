@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 
 /// The viewers' recent folders and files (R89), in one place: the cmux
@@ -50,7 +51,7 @@ final class ViewerRecents {
         self.key = key
         self.now = now
         let data = defaults.data(forKey: key)
-        let decoded = data.flatMap { try? JSONDecoder().decode([String: [Entry]].self, from: $0) } ?? [:]
+        let decoded = data.flatMap { try? JSONCoders.decode([String: [Entry]].self, from: $0) } ?? [:]
         entries = Dictionary(uniqueKeysWithValues: Kind.allCases.map { ($0, decoded[$0.rawValue] ?? []) })
     }
 
@@ -100,6 +101,6 @@ final class ViewerRecents {
 
     private func save() {
         let encoded = Dictionary(uniqueKeysWithValues: entries.map { ($0.key.rawValue, $0.value) })
-        if let data = try? JSONEncoder().encode(encoded) { defaults.set(data, forKey: key) }
+        if let data = try? JSONCoders.encode(encoded) { defaults.set(data, forKey: key) }
     }
 }
